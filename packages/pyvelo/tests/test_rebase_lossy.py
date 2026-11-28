@@ -365,3 +365,17 @@ def test_a_default_generated_per_parse_in_a_field_the_level_omits_is_not_a_chang
     base, cur = Tagging.model_validate({}), Tagging.model_validate({})
     assert base.mine.tag != cur.mine.tag
     assert lossy_at(PROFILE, base, cur) == []
+
+
+class Filtered(VcoModel):
+    ids: Annotated[tuple[str, ...] | list[str], EdgeOnly] = ("sameAsOutbound",)
+
+
+def test_a_list_equal_to_a_held_tuple_in_a_field_the_level_omits_is_not_a_change() -> (
+    None
+):
+    base, cur = Filtered.model_validate({}), Filtered.model_validate({})
+    cur.ids = ["sameAsOutbound"]  # a patch validates the tuple's JSON to a list
+    assert lossy_at(PROFILE, base, cur) == []
+    cur.ids = ["other"]
+    assert lossy_at(PROFILE, base, cur) == ["ids"]

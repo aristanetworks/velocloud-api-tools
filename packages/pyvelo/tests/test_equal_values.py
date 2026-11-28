@@ -18,8 +18,9 @@ from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     FirewallConfigurationModule,
+    QosConfigurationModule,
 )
-from pyvelo.core import HIDDEN, ConfigContext
+from pyvelo.core import HIDDEN, ConfigContext, PatchError
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.owned import bind_layers
 from pyvelo.core.rebase import find_lossy_assignments
@@ -34,7 +35,9 @@ from .test_list_value_reconcile import (
     rules_patch,
 )
 from .test_module_write import DS_RAW, EDGE_RAW, desc, ds, fw
+from .test_qos_scenarios import COS_PROFILE, RULE, segment_of
 from .test_rebase import Root
+from .write_helpers import qos_mod
 
 EDGE = ConfigContext.EDGE
 NEIGHBOR_IP = "192.0.2.1"
@@ -124,6 +127,131 @@ def test_a_list_value_of_full_dumps_plans_nothing() -> None:
     value = [r.model_dump(mode="json") for r in guest_rules(module)]
     _ = module.data.merge_patch(rules_patch(value))
     assert plan_module(module).operation == "none"
+
+
+# --- an edge module given back -----------------------------------------------
+
+GUEST_SEGMENT: dict[str, Any] = {
+    "segment": desc(1, "Guest"),
+    "rules": [],
+}
+
+
+def qos_edge() -> tuple[QosConfigurationModule[Edge], QosConfigurationModule[Profile]]:
+    """An edge QoS module that stores a ``null`` and both forms of a flagged object.
+
+    ``serviceRateLimit`` is a stored ``null``. The global segment's
+    ``cosMapping`` is local (its flag on); the guest segment's is stored with
+    its flag off, which the backend runs with.
+    """
+    edge_raw = {
+        "serviceRateLimit": None,
+        "segments": [
+            segment_of(cosMapping={**COS_PROFILE, "override": True}, rules=[RULE]),
+            {**GUEST_SEGMENT, "cosMapping": {**COS_PROFILE, "override": False}},
+        ],
+    }
+    edge = qos_mod(edge_raw, layer=Edge)
+    profile = qos_mod(
+        {"segments": [segment_of(cosMapping=COS_PROFILE)]}, layer=Profile, module_id=2
+    )
+    edge.data.bind_profile(profile.raw_data)
+    return edge, profile
+
+
+def firewall_edge() -> tuple[
+    FirewallConfigurationModule[Edge], FirewallConfigurationModule[Profile]
+]:
+    """An edge firewall that stores ``null`` for a value and for a group member."""
+    edge, profile = firewall_pair()
+    raw = {
+        "segments": [{"segment": desc(0, "Global Segment")}],
+        "firewall_logging_enabled": None,
+        "statefulFirewallSettingsV6": None,
+        "syslog_forwarding": True,
+    }
+    edge = fw(raw, layer=Edge)
+    bind_layers(edge.data, profile.data)
+    return edge, profile
+
+
+@pytest.mark.parametrize("form", ["model_dump", "named_dump"])
+@pytest.mark.parametrize("pair", [qos_edge, firewall_edge], ids=["qos", "firewall"])
+def test_an_edge_module_given_back_plans_nothing(pair: Any, form: str) -> None:
+    edge, profile = pair()
+    raw = copy.deepcopy(edge.raw_data)
+    document = (
+        edge.data.model_dump(mode="json")
+        if form == "model_dump"
+        else edge.data.named_dump()
+    )
+    _ = edge.data.merge_patch(document)
+    plan = plan_module(edge, level=EDGE, profile=profile)
+    assert plan.operation == "none"
+    assert plan.data == raw
+
+
+def test_null_given_for_a_stored_null_is_no_change() -> None:
+    edge, profile = firewall_edge()
+    _ = edge.data.merge_patch({"firewall_logging_enabled": None})
+    assert edge.data.firewall_logging_enabled.stored is None
+    _ = edge.data.merge_patch({"stateful_firewall_settings_v6": None})
+    assert edge.data.stateful_firewall_settings_v6.stored is None
+    assert plan_module(edge, level=EDGE, profile=profile).operation == "none"
+
+
+def test_null_for_a_stored_null_beside_a_local_member_inherits_the_group() -> None:
+    edge, _ = firewall_edge()
+    edge.data.stateful.localize()
+    assert edge.data.stateful_firewall_settings_v6.is_local
+    edge.data.stateful_firewall_settings.stored = None  # pyright: ignore[reportAttributeAccessIssue]
+    _ = edge.data.merge_patch({"stateful_firewall_settings": None})
+    assert edge.data.stateful_firewall_settings_v6.stored is MISSING
+    assert edge.data.stateful_firewall_settings.stored is MISSING
+
+
+def test_a_flag_key_equal_to_the_stored_flag_is_no_change() -> None:
+    edge, profile = qos_edge()
+    local, flag_off = (s.cos_mapping for s in edge.data.segments)
+    _ = edge.data.merge_patch(
+        {
+            "segments": {
+                "Global Segment": {"cos_mapping": {"override": True}},
+                "Guest": {"cos_mapping": {"override": False}},
+            }
+        }
+    )
+    assert local.is_local is True
+    assert flag_off.is_local is False
+    plan = plan_module(edge, level=EDGE, profile=profile)
+    assert plan.operation == "none"
+
+    # Beside a changed value, an equal flag key is left out and the value
+    # is merged: the flag follows the value.
+    _ = edge.data.merge_patch(
+        {
+            "segments": {
+                "Guest": {"cos_mapping": {"override": False, "ls_input_type": "weight"}}
+            }
+        }
+    )
+    assert flag_off.is_local is True
+
+
+@pytest.mark.parametrize(
+    ("segment", "flag"), [("Global Segment", False), ("Guest", True)]
+)
+def test_a_flag_key_that_differs_from_the_stored_flag_is_still_refused(
+    segment: str, *, flag: bool
+) -> None:
+    edge, _ = qos_edge()
+    with pytest.raises(
+        PatchError, match="is the flag that says whether the edge"
+    ) as caught:
+        _ = edge.data.merge_patch(
+            {"segments": {segment: {"cos_mapping": {"override": flag}}}}
+        )
+    assert caught.value.path.parts[-2:] == ("cos_mapping", "override")
 
 
 # --- the default of a key absent when read ----------------------------------
@@ -230,6 +358,12 @@ def test_an_equal_value_leaves_an_inherited_value_inherited() -> None:
     plan = plan_module(edge, level=EDGE, profile=profile)
     assert [str(c.path) for c in plan.changes] == ["services"]
     assert plan.data["services"]["localUi"]["portNumber"] == 8443
+    # The profile's IDs the patch gave are not the edge's: its copy holds none.
+    assert "ruleLogicalId" not in plan.data["services"]["ssh"]
+    services = edge.data.services.local
+    assert services is not MISSING
+    assert services.ssh is not MISSING
+    assert services.ssh.rule_logical_id is MISSING
 
 
 def test_an_empty_object_makes_an_inherited_value_local() -> None:

@@ -60,6 +60,7 @@ from .base import (
     list_kind,
     python_name,
     same_held,
+    same_json,
 )
 from .fields import (
     ConfigContext,
@@ -608,32 +609,35 @@ def _merge_model(
     the default it holds for a key absent when read stays a default the
     model reads. A value equal to the one an inherited field of an edge
     layer runs with leaves it inherited (``_equal_when_local``): it is left
-    out before any group is made local.
+    out before any group is made local. So is ``null`` where inheriting
+    leaves the edge storing what it stores (``_null_unchanged``), and the
+    flag key of a ``ByFlag`` object equal to the stored object's flag
+    (``_without_held_flag``). A value the patch makes the edge's own from a
+    copy of the profile's holds no ``ServerOwned`` field once merged
+    (``clear_server_owned``): an ID the patch gives for one is the
+    profile's, as a document made from the profile's dump has it.
     """
-    model_cls = type(model)
-    fields = model_cls.model_fields
-    names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
-
-    # (python_name, value) for each patch key, but a mask that keeps a secret.
-    updates = [
-        (name, value)
-        for _, name, value in _patch_fields(names, model_cls.__name__, patch, path)
-        if not _keeps_secret(model, name, value, path.child(name), built=built)
-    ]
+    fields = type(model).model_fields
+    updates = _patch_updates(model, patch, path, built=built)
     if not built:
-        inherited = _inherited_unchanged(model, updates, resolvers, path)
-        updates = [(name, value) for name, value in updates if name not in inherited]
+        unchanged = _inherited_unchanged(model, updates, resolvers, path)
+        unchanged |= _null_unchanged(model, updates)
+        updates = [(name, value) for name, value in updates if name not in unchanged]
     # Copy the touched fields first so OverrideFlag logic can see what changed.
     before: JsonObject = {
         name: copy.deepcopy(_field_value(model, name)) for name, _ in updates
     }
     was_set = set(model.model_fields_set)
+    copied = _copied_from_profile(model, updates)
     _localize_groups(model, updates)
 
     for name, value in updates:
         _merge_field(
             model, name, fields[name], value, resolvers, path.child(name), built=built
         )
+    for owned in copied:
+        if owned.is_local:
+            _ = clear_server_owned(owned.stored)
 
     if not built:
         for name in [n for n in before if _held_unchanged(model, n, before, was_set)]:
@@ -642,6 +646,26 @@ def _merge_model(
                 model.model_fields_set.discard(name)
 
     _auto_set_override_flags(model, before)
+
+
+def _patch_updates(
+    model: VcoModel, patch: Mapping[object, object], path: Path, *, built: bool
+) -> list[tuple[str, object]]:
+    """(python name, value) for each key of *patch*, as ``_merge_model`` merges them.
+
+    A mask that keeps a secret is left out (``_keeps_secret``), and so is a
+    flag key equal to the stored flag (``_without_held_flag``).
+    """
+    model_cls = type(model)
+    names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
+    updates: list[tuple[str, object]] = []
+    for _, name, value in _patch_fields(names, model_cls.__name__, patch, path):
+        if _keeps_secret(model, name, value, path.child(name), built=built):
+            continue
+        given = _without_held_flag(model, name, value)
+        if given is not _HELD_FLAG_ONLY:
+            updates.append((name, given))
+    return updates
 
 
 def _held_unchanged(
@@ -680,7 +704,8 @@ def _inherited_unchanged(
     merging it into the value it would be made local with gives that value
     again (``_equal_when_local``). A member of a coupled group is judged with
     the group's other members the patch gives, and all are left out or none
-    is: a group is made local whole. ``null`` is never left out: it inherits.
+    is: a group is made local whole. ``null`` is not judged here: it inherits
+    (``_null_unchanged``).
     Nor is an empty object, which gives no value: it makes the value local as
     it runs, as ``localize()`` does, so a value the edge stores with its flag
     off gets its flag on (the ``flag_off_in_use`` warning's patch to keep it).
@@ -758,6 +783,91 @@ def _equal_when_local(
         same_held(local[name], clear_server_owned(unwrap(_field_value(trial, name))))
         for name in members
     )
+
+
+_HELD_FLAG_ONLY: Final = object()
+"""What ``_without_held_flag`` gives for an object that held the stored flag alone."""
+
+
+def _without_held_flag(model: VcoModel, name: str, value: object) -> object:
+    """*value* without the flag key of a ``ByFlag`` object, where it is the stored flag.
+
+    Field *name* of *model* is an ``Owned`` that stores an object, and
+    *value*, an object, names the flag once with the value the stored object
+    holds: a dump of the field given back. The key is no change, so it is
+    left out before ``_refuse_flag_key`` refuses a flag key; one that differs
+    is still refused. ``_HELD_FLAG_ONLY`` when the flag key was all *value*
+    gave: the field is left out of the merge, and an empty object, which
+    makes a value local, is not made of it.
+    """
+    held = _field_value(model, name)
+    if not (isinstance(held, Owned) and is_dict(value)):
+        return value
+    encoding = field_kind(type(model).model_fields[name]).encoding
+    stored: object = held.stored  # pyright: ignore[reportUnknownMemberType]
+    if not (isinstance(encoding, ByFlag) and isinstance(stored, VcoModel)):
+        return value
+    names = type(stored)._alias_map()  # pyright: ignore[reportPrivateUsage]
+    keys = [k for k in value if isinstance(k, str) and names.get(k) == encoding.flag]
+    if len(keys) != 1 or not same_json(value[keys[0]], getattr(stored, encoding.flag)):
+        return value
+    rest = {k: v for k, v in value.items() if k != keys[0]}
+    return rest or _HELD_FLAG_ONLY
+
+
+def _null_unchanged(model: VcoModel, updates: Sequence[tuple[str, object]]) -> set[str]:
+    """The fields *updates* gives ``null`` that inheriting leaves as they are stored.
+
+    *model* is an edge layer. ``null`` on an ``Owned`` inherits it, and a
+    member of a coupled group inherits the whole group (``_merge_owned``).
+    It is no change when each ``Owned`` it inherits stores what it would
+    store inherited (``Owned.stored_when_inherited``: nothing, or a reset
+    object), or stores a ``null`` the patch gives back: a stored ``null``
+    dumps as ``null``. A field whose ``null`` would store a reset object in
+    place of a stored ``null`` changes.
+    """
+    if not isinstance(model, Layered):
+        return set()
+    given = dict(updates)
+    unchanged: set[str] = set()
+    for name, value in updates:
+        if value is not None or not isinstance(_field_value(model, name), Owned):
+            continue
+        group = group_of(cast("Layered[Edge]", model), name)
+        members = (name,) if group is None else group.members(type(model))
+        if all(
+            _inherits_as_stored(
+                cast("Owned[object]", _field_value(model, member)),
+                null_given=member in given and given[member] is None,
+            )
+            for member in members
+        ):
+            unchanged.add(name)
+    return unchanged
+
+
+def _inherits_as_stored(owned: Owned[object], *, null_given: bool) -> bool:
+    """Whether *owned* inherited stores what it stores, or a ``null`` it is given."""
+    inherited = owned.stored_when_inherited
+    if null_given and owned.stored is None and inherited is MISSING:
+        return True
+    return same_held(inherited, owned.stored)
+
+
+def _copied_from_profile(
+    model: VcoModel, updates: Sequence[tuple[str, object]]
+) -> list[Owned[object]]:
+    """The ``Owned`` of *model* that *updates* gives a value and that copy the profile.
+
+    Each one is not local, so the merge makes it local from a copy of the
+    profile's value (``Owned.localize_copies``).
+    """
+    copied: list[Owned[object]] = []
+    for name, value in updates:
+        held = _field_value(model, name)
+        if value is not None and isinstance(held, Owned) and held.localize_copies:
+            copied.append(cast("Owned[object]", held))
+    return copied
 
 
 _MASK: Final = (
@@ -1055,7 +1165,8 @@ def _merge_owned(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
     whole group, and any other value localizes the group first, when it is
     not local, and then applies as above.
 
-    The flag of a ``ByFlag`` field is not patchable (``_refuse_flag_key``).
+    The flag of a ``ByFlag`` field is not patchable (``_refuse_flag_key``), but
+    for a flag key equal to the stored flag, which ``_merge_model`` leaves out.
     """
     group = group_of(model, name)  # pyright: ignore[reportArgumentType]
     if value is None:

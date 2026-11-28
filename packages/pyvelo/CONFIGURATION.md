@@ -277,9 +277,14 @@ A patch is strict and all or nothing:
   shows it. On an edge, a value equal to the one an inherited field runs with
   (the profile's, or the display default) leaves it inherited; the IDs the
   VCO assigns (a rule's `ruleLogicalId`) are not compared, since the edge's
-  copy holds none. An empty object `{}` gives no value: on an inherited object
-  it makes the value the edge's own as it runs, as `localize()` does. `null`
-  inherits whatever the value.
+  copy holds none, and a value that differs is made the edge's own without
+  them, whatever IDs the patch gives. An empty object `{}` gives no value: on
+  an inherited object it makes the value the edge's own as it runs, as
+  `localize()` does. `null` inherits whatever the value, and is no change
+  where the edge stores `null` already (a stored `null` dumps as `null`) or
+  stores what inheriting stores. The flag of an object the edge stores
+  (a segment's `cos_mapping.override`), given with the value it holds, is no
+  change; one that differs is refused.
 - A hub is added to a `vpn` list (`hub_edges.vpn_hubs`,
   `edge_to_edge_detail.vpn_hubs`, `backhaul_edges`) or to a QoS rule's
   `backhaul_edges` by its name, `{"+": add({"name": "Hub-A"})}`, or by its
@@ -639,8 +644,9 @@ profile's value (or the display default) and stores it whole:
 on an edge that has no `Voice` entry makes the entry from the profile's
 segment, with the profile's `cosMapping`, `override` true and that one value
 changed; the plan lists the `cosMapping` as your change. The flag is never
-patched: a patch naming `override` is refused, and `{"cosMapping": null}`
-inherits. A segment's `defaults` belong to the profile: a patch of `defaults`
+patched: a patch naming `override` with another value than the stored
+object's is refused, and `{"cosMapping": null}` inherits. The stored flag
+given back, as a dump of the module has it, is no change. A segment's `defaults` belong to the profile: a patch of `defaults`
 on an edge is refused (the VCO would add an edge's to the profile's); patch
 the profile's state.
 

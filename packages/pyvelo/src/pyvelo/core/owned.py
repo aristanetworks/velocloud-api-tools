@@ -189,6 +189,27 @@ class Owned[T]:
         """*stored* when it is local (``is_local``), else ``MISSING``."""
         return self.stored if self.is_local else MISSING  # pyright: ignore[reportReturnType]
 
+    @property
+    def stored_when_inherited(self) -> object:
+        """What *stored* is once the field inherits (``inherit``).
+
+        ``MISSING``, or on a ``ByFlag`` field with ``inherit_as`` a new reset object.
+        """
+        encoding = self._encoding
+        if isinstance(encoding, ByFlag) and encoding.inherit_as is not None:
+            return encoding.inherit_as()
+        return MISSING
+
+    @property
+    def localize_copies(self) -> bool:
+        """Whether ``localize`` makes local a copy of the profile's value.
+
+        It does when the value is not local and the edge stores no object the
+        backend runs with (a ``presence_wins`` object with its flag off, which
+        ``localize`` keeps).
+        """
+        return not self.is_local and self._kept_object() is None
+
     # -- the intents ----------------------------------------------------------
 
     def set_local(self, value: T) -> None:
@@ -263,11 +284,7 @@ class Owned[T]:
             _refuse_member(owner, self._field, found, intent)
 
     def _inherit(self) -> None:
-        encoding = self._encoding
-        if isinstance(encoding, ByFlag) and encoding.inherit_as is not None:
-            self.stored = encoding.inherit_as()  # pyright: ignore[reportAttributeAccessIssue]
-        else:
-            self.stored = MISSING
+        self.stored = self.stored_when_inherited  # pyright: ignore[reportAttributeAccessIssue]
 
     def _local_value(self, value: object) -> object:
         """A copy of *value* validated as this field's type, ready to store as local."""

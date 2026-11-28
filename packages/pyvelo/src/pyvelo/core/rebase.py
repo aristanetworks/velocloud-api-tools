@@ -53,6 +53,7 @@ from .base import (
     list_item_type,
     python_name,
     ref_only_fields,
+    same_held,
     same_json,
 )
 from .fields import ConfigContext, KeySpec, get_key_spec, has_override_flag
@@ -1500,31 +1501,17 @@ def _is_unset_scalar(a: VcoModel, b: VcoModel, name: str) -> bool:
     )
 
 
+def _is_compared(a: VcoModel, b: VcoModel, name: str) -> bool:
+    return not _is_unset_scalar(a, b, name)
+
+
 def _same_value(a: object, b: object) -> bool:
     """Whether two model values hold the same data, whatever config level they carry.
 
-    ``==`` on models also compares private state, which includes the level. A
-    scalar that neither model has set is not compared (see ``_is_unset_scalar``).
+    It is ``same_held``, except that a scalar neither model has set is not
+    compared (see ``_is_unset_scalar``).
     """
-    if isinstance(a, VcoModel) and isinstance(b, VcoModel):
-        return (
-            type(a) is type(b)
-            and _same_value(a.model_extra or {}, b.model_extra or {})
-            and all(
-                _same_value(
-                    unwrap(_field_value(a, name)), unwrap(_field_value(b, name))
-                )
-                for name in type(a).model_fields
-                if not _is_unset_scalar(a, b, name)
-            )
-        )
-    if is_list(a) and is_list(b):
-        return len(a) == len(b) and all(
-            _same_value(x, y) for x, y in zip(a, b, strict=True)
-        )
-    if is_dict(a) and is_dict(b):
-        return a.keys() == b.keys() and all(_same_value(a[k], b[k]) for k in a)
-    return same_json(a, b)
+    return same_held(a, b, compare=_is_compared)
 
 
 def _lossy_in_model(walk: _LossyWalk, path: Path, held: _Held) -> None:

@@ -507,7 +507,11 @@ def same_state(a: object, b: object) -> bool:
     )
 
 
-def same_held(a: object, b: object) -> bool:
+type FieldFilter = Callable[[VcoModel, VcoModel, str], bool]
+"""Whether to compare field ``name`` of two models of one class."""
+
+
+def same_held(a: object, b: object, *, compare: FieldFilter | None = None) -> bool:
     """Whether *a* and *b*, values models hold, are the same as a save compares them.
 
     That is ``same_json`` of what they hold, whatever a dump leaves out. Two
@@ -515,6 +519,7 @@ def same_held(a: object, b: object) -> bool:
     same, a field the config level or the layer leaves out of a dump
     included; their private state and ``model_fields_set`` are not compared.
     An ``Owned`` is what it stores, and a tuple is a list, as JSON has them.
+    With *compare*, a field of two models is compared only where it is true.
     """
     a, b = unwrap(a), unwrap(b)
     if a is b:
@@ -522,20 +527,24 @@ def same_held(a: object, b: object) -> bool:
     if isinstance(a, VcoModel) and isinstance(b, VcoModel):
         return (
             type(a) is type(b)
-            and same_held(a.model_extra or {}, b.model_extra or {})
+            and same_held(a.model_extra or {}, b.model_extra or {}, compare=compare)
             and all(
-                same_held(_field_value(a, name), _field_value(b, name))
+                same_held(_field_value(a, name), _field_value(b, name), compare=compare)
                 for name in type(a).model_fields
+                if compare is None or compare(a, b, name)
             )
         )
     if isinstance(a, list | tuple) and isinstance(b, list | tuple):
         a_items = cast("Sequence[object]", a)
         b_items = cast("Sequence[object]", b)
         return len(a_items) == len(b_items) and all(
-            same_held(x, y) for x, y in zip(a_items, b_items, strict=True)
+            same_held(x, y, compare=compare)
+            for x, y in zip(a_items, b_items, strict=True)
         )
     if is_dict(a) and is_dict(b):
-        return a.keys() == b.keys() and all(same_held(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(
+            same_held(a[k], b[k], compare=compare) for k in a
+        )
     return same_json(a, b)
 
 
@@ -1262,7 +1271,8 @@ class VcoModel(BaseModel):
 
         - ``null``: inherits (``Owned.inherit``), whatever the inner type
           takes; the edge stores nothing, or the reset object of a ``ByFlag``
-          field that declares one;
+          field that declares one. It is no change where the edge stores
+          ``null`` (as a dump gives it back) or what inheriting stores;
         - a value that is not an object: sets the value local
           (``Owned.set_local``), validated as above;
         - an object, on a field that is local: merged into the local value;
@@ -1273,7 +1283,8 @@ class VcoModel(BaseModel):
         - an object, on a field that is not local: ``Owned.localize`` makes
           the value the edge's own first, and the object is merged into it.
           That is a copy of the profile's value, or of the field's display
-          default where the profile stores none; or, on a ``presence_wins``
+          default where the profile stores none, with no ``ServerOwned``
+          field once merged, whatever the object gives; or, on a ``presence_wins``
           field where the edge stores an object with its flag off, that
           object, kept (nothing is copied). ``UnboundError`` on a model
           that was not read from a loaded state, which does not know its
@@ -1287,7 +1298,7 @@ class VcoModel(BaseModel):
           the same;
         - the flag of a ``ByFlag`` field (``override``) is not patchable: it
           follows the value, set when an object is given, and ``null``
-          inherits.
+          inherits. A flag key equal to the stored object's flag is no change.
 
         The profile layer (``Data[Profile]``) holds a plain value: the rows
         above this one apply, with ``null`` as its inner type takes it. A
