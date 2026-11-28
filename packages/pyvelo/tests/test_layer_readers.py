@@ -68,6 +68,7 @@ from pyvelo.core import (
     field_models,
     kind_default,
     list_kind,
+    named_path,
 )
 from pyvelo.core.base import list_item_type
 from pyvelo.core.fields import (
@@ -93,7 +94,6 @@ from pyvelo.core.layers import L, unwrap
 from pyvelo.core.rebase import (
     carry_unset_defaults,
     find_lossy_assignments,
-    python_path,
     raw_changes,
     rebase,
 )
@@ -761,7 +761,7 @@ class _Wired(Layered[L]):
     )
 
 
-def test_raw_changes_name_python_paths_through_kinds() -> None:
+def test_raw_changes_name_attribute_paths_through_kinds() -> None:
     baseline = _profile(settings={"a": 1})
     current = copy.deepcopy(baseline)
     current.settings.a = 2
@@ -772,7 +772,7 @@ def test_raw_changes_name_python_paths_through_kinds() -> None:
     )
     (change,) = changes
     assert str(change.path) == "settings.a"
-    assert str(python_path(change.path, Mod[Profile])) == "settings.a"
+    assert str(named_path(change.path, Mod[Profile])) == "settings.a"
     assert (change.before, change.after) == (1, 2)
 
 
@@ -793,7 +793,7 @@ def test_a_wire_key_below_a_kind_is_named_by_its_python_name(
         wire_dump(baseline, level), wire_dump(current, level), model_type
     )
     assert str(change.path) == "limits.maxRate"
-    assert str(python_path(change.path, model_type)) == "limits.max_rate"
+    assert str(named_path(change.path, model_type)) == "limits.max_rate"
 
 
 # ---------------------------------------------------------------------------

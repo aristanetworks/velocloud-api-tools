@@ -26,10 +26,10 @@ from pyvelo.core import (
     Path,
     VcoModel,
     field_models,
+    named_path,
     python_name,
     wire_name,
 )
-from pyvelo.core.rebase import python_path
 
 from .patch_models import Hop, Root, Rule, Sub
 
@@ -54,10 +54,10 @@ def test_python_name_reads_every_key_a_patch_accepts() -> None:
     assert python_name(FirewallData, "nope") is None
 
 
-def test_python_path_and_python_name_give_one_answer() -> None:
+def test_named_path_and_python_name_give_one_answer() -> None:
     for key in ("inboundV6", "inbound_v6", "firewallEnabled", "nope"):
         expected = python_name(FirewallData, key) or key
-        assert python_path(Path((key,)), FirewallData).parts == (expected,)
+        assert named_path(Path((key,)), FirewallData).parts == (expected,)
 
 
 def models(model: type[VcoModel], name: str) -> tuple[type[VcoModel], ...]:

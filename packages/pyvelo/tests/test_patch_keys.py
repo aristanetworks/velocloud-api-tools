@@ -29,6 +29,7 @@ from pyvelo.core import (
     at,
     delete,
     move,
+    named_path,
 )
 from pyvelo.core import rebase as rebase_module
 from pyvelo.core.base import list_item_type, same_json
@@ -45,7 +46,6 @@ from pyvelo.core.rebase import (
     node_child,
     pair_items,
     pair_same,
-    python_path,
 )
 
 from .patch_models import Link, Root, Route, Rule
@@ -863,11 +863,11 @@ def test_a_union_list_names_the_variant_of_each_item() -> None:
     assert routed.variant_of("junk") is routed.variants[0]
 
 
-def test_python_path_goes_through_a_union_item_to_a_field_of_its_variant() -> None:
+def test_named_path_goes_through_a_union_item_to_a_field_of_its_variant() -> None:
     path = Path.parse(
         "models.edge510.routedInterfaces[LAG1].slaveInterfaces[GE5].portPriority"
     )
-    assert str(python_path(path, DeviceSettingsData)) == (
+    assert str(named_path(path, DeviceSettingsData)) == (
         "models.edge510.routed_interfaces[LAG1].slave_interfaces[GE5].port_priority"
     )
 

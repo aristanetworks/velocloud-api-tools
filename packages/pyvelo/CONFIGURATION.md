@@ -2087,9 +2087,9 @@ the message shows them (below), and a secret among their values is `"***"`, as
 in the message, and so is each value of a ref row: `lost_edits` holds the
 secret, and `redo_patch()` writes it in full. For a lost or stored edit,
 `error.plan.named(change.path, removed=change.intended is MISSING)` is the path
-the message shows; `change.python_path(type(data))`, with `data` the module's
-data (`state.module("firewall").data`), renames the fields only, and keeps each
-item's key.
+the message shows; `named_path(change.path, data)` (from `pyvelo.core`), with
+`data` the module's data (`state.module("firewall").data`), names each field by
+attribute and each item by what names it there.
 
 The message (`str(error)`, `error.render()`) lists them by path, and reads as
 the plan's text does. The module is named by its python name, which
