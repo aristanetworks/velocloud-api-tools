@@ -8,7 +8,9 @@ composed modules and calls it for each module that is converted.
 The comparison computes in the VCO's keys: a path there is wire keys, dotted,
 a segment is ``segments[<segmentId>]`` and any other list item ``[<index>]``;
 a path in an ``Additive`` list is the item's position in the view (the edge's
-entries, then the profile's). An ``EffectiveIgnore`` is written in that form.
+entries, then the profile's). An ``EffectiveIgnore`` is written in that form,
+and one written in the form a difference is shown in is refused
+(``EffectiveIgnoreError``), since it would match nothing.
 
 A difference ``compare_module`` returns is shown as every other output is
 (``shown_effective_path``): the module by its python name, each field by its
@@ -36,6 +38,7 @@ group are expected from the enterprise's security objects
 the rule's own keys.
 """
 
+import contextlib
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -48,7 +51,11 @@ from typing import Annotated, Any, cast, get_args, get_origin
 from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
-from pyvelo.client.enums.configuration import python_module_name
+from pyvelo.client.enums.configuration import (
+    ConfigurationModuleName,
+    python_module_name,
+)
+from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.config.composed_security import (
     UNRESOLVED,
     SecurityObjects,
@@ -73,6 +80,7 @@ __all__ = [
     "EffectiveComparison",
     "EffectiveDifference",
     "EffectiveIgnore",
+    "EffectiveIgnoreError",
     "compare_module",
     "module_attribute",
     "shown_effective_path",
@@ -174,11 +182,64 @@ class EffectiveIgnore:
     ``[...]`` list item), from its start: ``segments[*].outbound[0]`` matches
     that path and everything below it. ``*`` matches any one part and ``[*]``
     any one list item.
+
+    An ignore written as a difference is shown (the python name of the module,
+    a field by its attribute name, a segment by its name, an item as ``[#n]``)
+    would match nothing, and the difference it names would still be shown.
+    ``compare_module`` refuses it with ``EffectiveIgnoreError``, which gives
+    the form to write. Until the comparison's walk is split (fixes-10), when
+    both forms are to be accepted and the refusal dropped, an ignore is
+    written in the VCO's keys only.
     """
 
     module: str
     path: str
     reason: str
+
+
+class EffectiveIgnoreError(ValueError):
+    """An ``EffectiveIgnore`` is written as a difference is shown.
+
+    An ignore is matched against the comparison's own paths, in the VCO's keys,
+    so one in another form would match nothing and the difference it names
+    would still be shown, with no error. The message says so and gives the
+    form to write, as in::
+
+        EffectiveIgnore('business_policy', 'segments[Guest].rules[#0].rule_logical_id')
+        is written as a difference is shown, and an ignore is matched in the VCO's
+        keys: it would match nothing, so the difference it names would still be
+        shown. Write it as EffectiveIgnore('QOS', 'segments[2].rules[0].ruleLogicalId').
+
+    (as one line). *ignore* is the one refused. *vco_form* is the same ignore
+    in the VCO's keys, or None where it has none: a segment the view lacks,
+    which has no ID to write, or an item below a segment written by name.
+    """
+
+    def __init__(
+        self, ignore: EffectiveIgnore, vco_form: EffectiveIgnore | None, module: str
+    ) -> None:
+        """*module* is the VCO's name of the module compared."""
+        shown = _written(ignore.module, ignore.path)
+        if vco_form is None:
+            how = (
+                f"Write the module by the VCO's name ({module}), each field by its "
+                "wire key, a segment as segments[<segmentId>] and any other item "
+                "as [<index>]."
+            )
+        else:
+            how = f"Write it as {_written(vco_form.module, vco_form.path)}."
+        super().__init__(
+            f"{shown} is written as a difference is shown, and an ignore is "
+            "matched in the VCO's keys: it would match nothing, so the "
+            f"difference it names would still be shown. {how}"
+        )
+        self.ignore: EffectiveIgnore = ignore
+        self.vco_form: EffectiveIgnore | None = vco_form
+
+
+def _written(module: str, path: str) -> str:
+    """The ignore of *module* and *path* as code writes it, with no reason."""
+    return f"EffectiveIgnore({module!r}, {path!r})"
 
 
 EFFECTIVE_IGNORES: tuple[EffectiveIgnore, ...] = ()
@@ -317,6 +378,9 @@ def compare_module(
     The ignores of other modules are not applied. See the module's text for how
     the two are matched.
 
+    Raises ``EffectiveIgnoreError`` before comparing anything if an ignore of
+    *module* is written as a difference is shown, and not in the VCO's keys.
+
     With *security_objects*, each rule of the view that names a security
     service group also has the keys the composer adds to it
     (``composed_security``), expected from the objects the group names: they
@@ -326,6 +390,7 @@ def compare_module(
     that reason. Without *security_objects* those keys are not expected, and a
     rule with a group has them as ``server_only``.
     """
+    _refuse_shown_ignores(module, view, ignores)
     client, resolved = effective_dump(view)
     reasons: dict[str, str] = {}
     if security_objects is not None:
@@ -334,6 +399,108 @@ def compare_module(
     run = _Comparison(module, ignores, resolved, reasons)
     run.model(view, client, server, "")
     return [_shown(entry, view, client, server) for entry in run.entries]
+
+
+@cache
+def _python_module_names() -> dict[str, str]:
+    """The VCO's name of each module, by the python name it is shown as."""
+    return {python_module_name(name): name.value for name in ConfigurationModuleName}
+
+
+def _refuse_shown_ignores(
+    module: str, view: Layered[Effective], ignores: Sequence[EffectiveIgnore]
+) -> None:
+    """Raise ``EffectiveIgnoreError`` for an ignore of *module* not in the VCO's form.
+
+    An ignore is of *module* when it names it by the VCO's name or by its python
+    name; one of any other module is left alone. An ignore is refused when
+    its module is the python name, or its path (``_in_vco_keys``) has a part
+    that is not in the VCO's keys, so that it would match nothing.
+    """
+    for ignore in ignores:
+        shown_module = (
+            ignore.module != module
+            and _python_module_names().get(ignore.module) == module
+        )
+        if ignore.module != module and not shown_module:
+            continue
+        path, exact, changed = _in_vco_keys(view, ignore.path)
+        if not (shown_module or changed or not exact):
+            continue
+        vco_form = EffectiveIgnore(module, path, ignore.reason) if exact else None
+        raise EffectiveIgnoreError(ignore, vco_form, module)
+
+
+def _in_vco_keys(view: Layered[Effective], path: str) -> tuple[str, bool, bool]:
+    """The ignore path *path* with each part in the VCO's keys.
+
+    The parts are followed through the classes of *view* as ``_wire_path``
+    follows them. Returns the converted text, whether every part has a VCO
+    form, and whether any part was converted.
+
+    A name that is a wire key of its class is kept, even where it is also the
+    attribute name of another field. A name that is only an attribute name is
+    its wire key; ``[#n]`` is ``[n]``; ``[<digits>]`` and ``[*]`` are kept. Any
+    other bracket is a name, which is read only directly below ``segments``
+    (quoted as JSON or not) and is that segment's ``[<segmentId>]``; a segment
+    the view lacks stays ``[<segmentId>]``, and a name anywhere else has no
+    form. Below a key no class declares, or ``*``, nothing is checked.
+    """
+    model: type[VcoModel] | None = type(view)
+    out: list[str] = []
+    exact = True
+    changed = False
+    for part in _parts(path):
+        if model is None:
+            out.append(part)
+        elif part.startswith("["):
+            text = part[1:-1]
+            if text == "*" or _INDEX.fullmatch(text):
+                out.append(part)
+            elif text.startswith("#") and _INDEX.fullmatch(text[1:]):
+                out.append(f"[{text[1:]}]")
+                changed = True
+            else:
+                found = _segment_id(view, text) if out == ["segments"] else None
+                out.append(f"[{'<segmentId>' if found is None else found}]")
+                exact = exact and found is not None
+                changed = True
+        else:
+            wire = _wire_fields(model)
+            if part in wire:
+                key, info = part, wire[part]
+            elif part in model.model_fields:
+                key, info = wire_name(model, part), model.model_fields[part]
+                changed = changed or key != part
+            else:
+                out.append(part)
+                model = None
+                continue
+            out.append(key)
+            model = _model_of(field_kind(info).inner_type)
+    text = ""
+    for part in out:
+        text += part if part.startswith("[") or not text else f".{part}"
+    return text, exact, changed
+
+
+def _segment_id(view: Layered[Effective], name: str) -> int | None:
+    """The ID of the segment of *view* named *name*, or None.
+
+    *name* may be quoted as JSON, as a path shows a name that needs it. None
+    where the view has no such segment, or two.
+    """
+    if name.startswith('"'):
+        with contextlib.suppress(ValueError):
+            name = cast("str", json.loads(name))
+    items: object = getattr(view, "segments", None)
+    ids: set[int] = set()
+    if is_list(items):
+        for item in items:
+            descriptor: object = getattr(item, "segment", None)
+            if isinstance(descriptor, SegmentMetadata) and descriptor.name == name:
+                ids.add(descriptor.segment_id)
+    return ids.pop() if len(ids) == 1 else None
 
 
 def _expect_security_keys(
@@ -369,6 +536,7 @@ def _expect_security_keys(
 
 
 _PART = re.compile(r"[^.\[\]]+|\[[^\]]*\]")
+_INDEX = re.compile(r"[0-9]+")
 
 
 def _parts(path: str) -> list[str]:
