@@ -969,7 +969,9 @@ segment (`several_refs`) is at the provider's field
 them; with no row such a provider is not set, and that is no warning. A row
 that nothing in the data names (`ref_without_owner`) has no field: it is at its
 ref name under `refs` (`refs."deviceSettings:css:provider"`), and `segment`
-holds the name of the segment the row is of.
+holds the name of the segment the row is of. Every other warning about one
+segment has its name in `segment` too, taken from its path, so filtering
+`ConfigPlan.warnings` by `segment` finds all of them.
 An edge module that stores an object the VCO uses although its flag says it
 inherits (a segment's `cos_mapping` with `override` false: the composer takes a
 present edge object whatever its flag) has a `flag_off_in_use` warning, at the

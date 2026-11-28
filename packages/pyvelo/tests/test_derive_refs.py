@@ -505,7 +505,7 @@ def test_a_warning_with_an_owner_is_at_the_owners_field() -> None:
     assert str(warning.path) == 'segments["Global Segment"].css.provider.logical_id'
     round_trips(warning.path)
     assert reached(module.data, warning.path) == UUID(CSS)
-    assert warning.segment is None  # the path names the segment
+    assert warning.segment == "Global Segment"
     assert f"at {warning.path}, but" in warning.message
 
 
@@ -525,7 +525,7 @@ def test_several_rows_of_a_provider_warn_at_the_providers_field() -> None:
     assert isinstance(warning.path, Path)
     assert str(warning.path) == "segments[Guest].dns.primary_provider.service"
     assert reached(module.data, warning.path) == UUID(DNS_A)
-    assert warning.segment is None
+    assert warning.segment == "Guest"
     assert f"and {warning.path} shows the first" in warning.message
 
 

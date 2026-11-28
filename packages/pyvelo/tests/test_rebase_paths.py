@@ -15,6 +15,7 @@ from pyvelo.core.rebase import (
     find_lossy_assignments,
     key_text,
     parse_key_text,
+    path_segment,
     python_path,
     raw_changes,
     rebase,
@@ -386,3 +387,13 @@ def test_python_path_goes_through_a_map_of_models() -> None:
     assert python_path(path, DeviceSettingsData) == (
         "loopback_interfaces.LO1.disable_ipv4"
     )
+
+
+def test_path_segment_is_the_name_of_the_leading_segment() -> None:
+    path = Path.parse('segments["Global Segment"].css.provider')
+    assert path_segment(path) == "Global Segment"
+    assert path_segment(Path.parse("segments[Guest]")) == "Guest"
+    assert path_segment(Path.parse("segments[#0].rules")) is None
+    assert path_segment(Path.parse("segments")) is None
+    assert path_segment(Path.parse("refs.segments")) is None
+    assert path_segment(Path(())) is None

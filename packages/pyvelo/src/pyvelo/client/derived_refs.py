@@ -49,7 +49,7 @@ from pyvelo.core.identity import (
     entity_label,
 )
 from pyvelo.core.names import named_path
-from pyvelo.core.rebase import Path
+from pyvelo.core.rebase import Path, path_segment
 from pyvelo.core.show import patch_text
 
 if TYPE_CHECKING:
@@ -127,11 +127,18 @@ class PlanWarning:
     """
     message: str
     segment: str | None = None
-    """The name of the segment a row that nothing names is of.
+    """The name of the segment the warning is about, where it is about one.
 
-    None for a row of the module, for a row of a segment the data does not
-    have, and for every warning whose path names its segment.
+    A warning whose path names its segment (``segments[Guest]...``) has that
+    name, taken from the path (``path_segment``) when none is given. A row
+    that nothing names is given the name of the segment it is of. None for a
+    row of the module and for a row of a segment the data does not have.
     """
+
+    def __post_init__(self) -> None:
+        """Take the segment from the path where none is given."""
+        if self.segment is None:
+            object.__setattr__(self, "segment", path_segment(self.path))
 
 
 @dataclass(frozen=True)

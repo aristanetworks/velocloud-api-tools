@@ -336,6 +336,20 @@ class Path(str):
         return type(self)((*self.parts, part))
 
 
+def path_segment(path: Path) -> str | None:
+    """The name of the segment *path* is in, where the path names it.
+
+    It is the name in a path that starts ``segments[<name>]``, as pyvelo
+    shows a path. None for any other path, a segment at a position
+    (``segments[#0]``) included.
+    """
+    match path.parts:
+        case ("segments", Key(value=str() as name), *_):
+            return name
+        case _:
+            return None
+
+
 def _name(key: object) -> str:
     """An object key as a path name. JSON object keys are strings already."""
     return key if isinstance(key, str) else str(key)

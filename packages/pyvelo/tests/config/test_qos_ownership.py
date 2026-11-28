@@ -360,7 +360,7 @@ def test_the_flag_off_warning_is_at_the_object_in_attribute_names() -> None:
     assert (warning.module, str(warning.path), warning.segment) == (
         "business_policy",
         "segments[Voice].cos_mapping",
-        None,
+        "Voice",
     )
     round_trips(warning.path)
     owned = state.edge.qos.segments[0].cos_mapping

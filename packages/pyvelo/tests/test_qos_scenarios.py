@@ -284,7 +284,11 @@ def test_plan_warns_of_a_cos_mapping_the_backend_uses_with_its_flag_off() -> Non
     plan = plan_module(edge, level=EDGE, profile=profile)
     assert plan.operation == "none"
     assert [(w.code, w.path.parts, w.segment) for w in plan.warnings] == [
-        ("flag_off_in_use", ("segments", Key("Global Segment"), "cos_mapping"), None)
+        (
+            "flag_off_in_use",
+            ("segments", Key("Global Segment"), "cos_mapping"),
+            "Global Segment",
+        )
     ]
     assert isinstance(plan.warnings[0].path, Path)
     assert str(plan.warnings[0].path) == 'segments["Global Segment"].cos_mapping'
