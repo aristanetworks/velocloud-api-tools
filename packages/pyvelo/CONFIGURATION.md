@@ -1976,10 +1976,12 @@ marked them (below), and every module of an edge save, are not rebased: a
 changed version raises as above. A device settings write that changes such a
 module on the VCO after it was stored leaves the state with the module as it
 was stored: in a profile, the next write of it is rebased (below); in an edge,
-it meets the changed version. The cost is one version read per module written
-after the device settings, in that save or, for a profile's QoS and firewall, at
-their next write in a later save, and one full read of the module when its
-version changed.
+it meets the changed version. The cost is one version read after the device
+settings write, which gives the version of every module of the configuration,
+and one read of the configuration with its modules when a version changed,
+which gives every module's row: the save keeps both for its later writes
+(`ModuleReads`), so QoS and firewall rebased in one save cost two reads in all,
+not two each. A rebase at the next write in a later save reads again.
 
 A later save rebases them too: a profile's QoS and firewall that a device
 settings write may have changed are written with a rebase the next time they

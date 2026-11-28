@@ -35,6 +35,7 @@ from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.configuration.ref_owners import ref_only_values
 from pyvelo.client.module_check import ModuleWrite, is_vco_assigned
+from pyvelo.client.module_reads import ModuleReads
 from pyvelo.client.module_write import ModulePlan, has_version, with_hub_rows
 from pyvelo.client.operations.configuration import (
     check_found_insert,
@@ -349,6 +350,13 @@ class _Sending:
     """
     failed: str | None = None
     """The name of the module being written, until its write is stored."""
+    reads: ModuleReads = field(default_factory=ModuleReads)
+    """What the save's reads gave of each module's version and row.
+
+    Each read takes every module of a configuration, and every write of the
+    save uses what it gave (``write_module``'s *reads*). It is forgotten
+    once the role steps are sent: they write rows of the device settings.
+    """
     device_settings_stored: bool = False
     """Whether a profile's device settings write is stored.
 
@@ -1508,6 +1516,7 @@ class ConfigPipeline:
                 module,
                 sending.changed[at],
                 enterprise_id=state.resolver_context.enterprise_id,
+                reads=sending.reads,
             )
         except ModuleWriteError as error:
             # As a write refused for a stale version does: the state holds
@@ -1700,7 +1709,11 @@ class ConfigPipeline:
         result.warnings.extend(run.warnings)
         at = sending.device_settings_at
         await self._write_modules(sending, range(at))
-        await self._send_steps(sending, plan)
+        try:
+            await self._send_steps(sending, plan)
+        finally:
+            # The role calls write rows of the device settings module.
+            sending.reads.forget()
         result.steps = tuple(run.outcomes)
         await self._write_modules(sending, range(at, len(changed)))
         return result
@@ -1758,6 +1771,7 @@ class ConfigPipeline:
                         profile_device_settings=(
                             _profile_device_settings(state) if rebase else None
                         ),
+                        reads=sending.reads,
                     )
                 except ModuleWriteError as error:
                     if sending.is_device_settings(mod) and _may_be_stored(error):
@@ -3124,10 +3138,11 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
     version_checked: bool,
     resolvers: IdentityLookup,
     profile_device_settings: DeviceSettingsConfigurationModule | None,
+    reads: ModuleReads,
 ) -> ModuleWrite[Any]:
     """``client.write_module``, with ``version_checked`` passed only when it is true.
 
-    A save without steps calls it as it always did.
+    A save without steps calls it as it always did, with the save's *reads*.
 
     *resolvers* and *profile_device_settings* are for the rebase's derivation
     of the module's refs, and make no difference to a write that is not rebased.
@@ -3142,6 +3157,7 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
             version_checked=True,
             resolvers=resolvers,
             profile_device_settings=profile_device_settings,
+            reads=reads,
         )
     return await client.write_module(
         module,
@@ -3151,6 +3167,7 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
         rebase=rebase,
         resolvers=resolvers,
         profile_device_settings=profile_device_settings,
+        reads=reads,
     )
 
 

@@ -23,10 +23,8 @@ from pydantic import (
 )
 
 from pyvelo.client.enums.configuration import (
-    ConfigurationModuleName,
     python_module_name,
 )
-from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import (
     ConfigConflictError,
     DetachedObjectError,
@@ -49,6 +47,7 @@ from pyvelo.client.module_check import (
     check_module_write,
     has_checkable_change,
 )
+from pyvelo.client.module_reads import ModuleReads
 from pyvelo.client.module_write import (
     ModulePlan,
     insert_request,
@@ -221,25 +220,6 @@ def _unknown_outcome(
     )
 
 
-async def _read_rows(
-    client: _ConfiguringClient, configuration_id: int, enterprise_id: int | None
-) -> list[dict[str, Any]]:
-    """The module rows of configuration *configuration_id*.
-
-    Each is left as the JSON object it came as.
-
-    Raises ``ValidationError`` when what the VCO answers is not a
-    configuration; an error of the request itself propagates.
-    """
-    return await client.get_configuration_rows(
-        GetConfiguration(
-            id_=configuration_id,
-            enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
-            with_=[GetConfigurationWith.MODULES],
-        )
-    )
-
-
 def _parse_row(
     module: ConfigurationModuleBase, row: dict[str, Any]
 ) -> ConfigurationModuleBase:
@@ -261,63 +241,17 @@ def _parse_row(
     ).root[0]
 
 
-async def _read_versions(
-    client: _ConfiguringClient,
-    configuration_id: int,
-    enterprise_id: int | None,
-    *,
-    modules: Sequence[ConfigurationModuleName] | None = None,
-) -> dict[int, str | None]:
-    """The ``version`` the VCO holds now for each module of a configuration.
-
-    By module ID, read from the rows without their data: of every module of
-    configuration *configuration_id*, or with *modules* of the modules of
-    those names only. A module the configuration does not hold has no entry.
-
-    One request: ``configuration/getConfigurationModules`` with ``noData``.
-    Any error of the request propagates.
-    """
-    rows = await client.get_configuration_module_versions(
-        GetConfigurationModules(
-            enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
-            configuration_id=configuration_id,
-            modules=MISSING if modules is None else list(modules),
-        )
-    )
-    return {row.id_: row.version for row in rows}
-
-
-async def _read_version(
-    client: _ConfiguringClient,
-    module: ConfigurationModuleBase,
-    enterprise_id: int | None,
-) -> str | None:
-    """The ``version`` the VCO holds for *module* now; None when no row has its ID.
-
-    ``_read_versions`` of its configuration, filtered to the module's name.
-    Raises ``ValueError`` when *module* has no ``configuration_id``.
-    """
-    configuration_id = module.configuration_id
-    if configuration_id is None:
-        raise ValueError("the module has no configuration ID to read its version by")
-    versions = await _read_versions(
-        client,
-        configuration_id,
-        enterprise_id,
-        modules=[ConfigurationModuleName(str(getattr(module, "name", MISSING)))],
-    )
-    return versions.get(module.id_)
-
-
 async def _read_held(
     client: _ConfiguringClient,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     enterprise_id: int | None,
+    reads: ModuleReads,
 ) -> ConfigurationModuleBase:
     """*module* as the VCO holds it now, read before anything is sent.
 
-    It is read with its refs from its configuration.
+    It is read with its refs from its configuration, or taken from what
+    *reads* holds of it (``ModuleReads.row``).
 
     Raises ``ConfigConflictError`` with nothing sent and no module when the
     configuration no longer holds the module, and ``ValueError`` when
@@ -327,8 +261,7 @@ async def _read_held(
     configuration_id = module.configuration_id
     if configuration_id is None:
         raise ValueError("the module has no configuration ID to read it by")
-    held = await _read_rows(client, configuration_id, enterprise_id)
-    row = next((r for r in held if r.get("id") == module.id_), None)
+    row = await reads.row(client, configuration_id, enterprise_id, module.id_)
     if row is None:
         raise ConfigConflictError(
             module.id_,
@@ -350,6 +283,7 @@ async def _check_stale[M: ConfigurationModuleBase](
     module: M,
     plan: ModulePlan,
     enterprise_id: int | None,
+    reads: ModuleReads,
 ) -> ModuleWrite[M]:
     """The outcome of *plan* for a stale module, with nothing sent.
 
@@ -363,7 +297,7 @@ async def _check_stale[M: ConfigurationModuleBase](
     return check_module_write(
         module,
         plan,
-        await _read_held(client, module, plan, enterprise_id),
+        await _read_held(client, module, plan, enterprise_id, reads),
         answer="stale",
     )
 
@@ -376,10 +310,12 @@ async def _read_stored(  # noqa: PLR0913 (existing: split it when it next change
     *,
     answer: WriteAnswer,
     module_id: int | None = None,
+    reads: ModuleReads,
 ) -> ConfigurationModuleBase:
     """*module* as the VCO holds it, read after a write that returned no row.
 
-    It is read from its configuration.
+    It is read from its configuration now (``ModuleReads.fresh_rows``, which
+    keeps every row read in *reads*).
 
     It is the module with *module_id*, by default the ID of *module* (for an
     insert, the ID the VCO answered). Only that module's row is parsed, as an
@@ -401,7 +337,7 @@ async def _read_stored(  # noqa: PLR0913 (existing: split it when it next change
             module_id=wanted,
         )
     try:
-        held = await _read_rows(client, configuration_id, enterprise_id)
+        held = await reads.fresh_rows(client, configuration_id, enterprise_id)
     except ValidationError as error:
         raise _unknown_outcome(
             module,
@@ -437,10 +373,12 @@ async def find_named_module(
     plan: ModulePlan,
     *,
     enterprise_id: int | None = None,
+    reads: ModuleReads | None = None,
 ) -> ConfigurationModuleBase | None:
     """The module of the name of *plan* already held by the configuration of *module*.
 
-    One read of the configuration with its modules. Of several rows of that
+    One read of the configuration with its modules, or what *reads* holds of
+    every row of it (``ModuleReads.all_rows``). Of several rows of that
     name it is the one with the highest ID, the last inserted. Only that row
     is parsed, at the config level of *module*, as ``_read_stored`` parses its
     row. None when *module* has no ``configuration_id`` or the configuration
@@ -454,7 +392,9 @@ async def find_named_module(
     if configuration_id is None:
         return None
     try:
-        held = await _read_rows(client, configuration_id, enterprise_id)
+        held = await (reads or ModuleReads()).all_rows(
+            client, configuration_id, enterprise_id
+        )
     except ValidationError as error:
         raise _unknown_outcome(
             module,
@@ -594,6 +534,7 @@ class _Sending[M: ConfigurationModuleBase]:
     plan: ModulePlan
     enterprise_id: int | None
     level: ConfigContext | None
+    reads: ModuleReads
 
 
 async def _send_insert[M: ConfigurationModuleBase](
@@ -610,12 +551,15 @@ async def _send_insert[M: ConfigurationModuleBase](
     answer: WriteAnswer = "row"
     insert = insert_request(module, plan, enterprise_id)
     found = (
-        await find_named_module(client, module, plan, enterprise_id=enterprise_id)
+        await find_named_module(
+            client, module, plan, enterprise_id=enterprise_id, reads=sending.reads
+        )
         if if_absent
         else None
     )
     if found is not None:
         return found, answer
+    sending.reads.sending(module, enterprise_id, insert=True)
     try:
         inserted = await client.insert_configuration_module(insert, level=sending.level)
     except ValidationError as error:
@@ -640,6 +584,7 @@ async def _send_insert[M: ConfigurationModuleBase](
         enterprise_id,
         answer=answer,
         module_id=inserted_id,
+        reads=sending.reads,
     )
     return stored, answer
 
@@ -649,7 +594,7 @@ async def _version_changed[M: ConfigurationModuleBase](
 ) -> bool:
     """Whether the version the VCO holds for an update's module is not the one read.
 
-    It is read (``_read_version``) with *rebase*, or when the plan sends refs
+    It is read (``ModuleReads.version``) with *rebase*, or when the plan sends refs
     and the caller has not checked the version itself; never for a module
     with no ``version`` or no ``configuration_id``.
     """
@@ -658,7 +603,7 @@ async def _version_changed[M: ConfigurationModuleBase](
         (rebase or (sending.plan.refs is not None and not version_checked))
         and bool(module.version)
         and module.configuration_id is not None
-        and await _read_version(sending.client, module, sending.enterprise_id)
+        and await sending.reads.version(sending.client, module, sending.enterprise_id)
         != module.version
     )
 
@@ -679,7 +624,9 @@ async def _rebase[M: ConfigurationModuleBase](
     fresh = _require_this_module(
         module,
         plan,
-        await _read_held(sending.client, module, plan, sending.enterprise_id),
+        await _read_held(
+            sending.client, module, plan, sending.enterprise_id, sending.reads
+        ),
         answer="stale",
     )
     rebased, plan, merged = rebase_onto(
@@ -712,6 +659,7 @@ async def _send_update[M: ConfigurationModuleBase](
         enterprise_id,
         return_data=has_checkable_change(module, plan),
     )
+    sending.reads.sending(module, enterprise_id, insert=False)
     try:
         stored = await client.update_configuration_module(update, level=sending.level)
     except ConfigConflictError as error:
@@ -720,7 +668,9 @@ async def _send_update[M: ConfigurationModuleBase](
         # error of the read has the refusal as its context.
         refusal = error
         answer = "refused"
-        stored = await _read_stored(client, module, plan, enterprise_id, answer=answer)
+        stored = await _read_stored(
+            client, module, plan, enterprise_id, answer=answer, reads=sending.reads
+        )
     except ValidationError as error:
         raise _unknown_outcome(
             module,
@@ -731,7 +681,9 @@ async def _send_update[M: ConfigurationModuleBase](
         ) from error
     if stored is None:
         answer = "counted"
-        stored = await _read_stored(client, module, plan, enterprise_id, answer=answer)
+        stored = await _read_stored(
+            client, module, plan, enterprise_id, answer=answer, reads=sending.reads
+        )
     return stored, answer, refusal
 
 
@@ -755,6 +707,7 @@ async def _read_back_version[M: ConfigurationModuleBase](
             sending.enterprise_id,
             answer=answer,
             module_id=checked.id_,
+            reads=sending.reads,
         )
         checked = _require_this_module(module, plan, reread, answer=answer)
     return checked
@@ -1075,6 +1028,7 @@ class ConfigurationMixin(Protocol):
         plan: ModulePlan,
         *,
         enterprise_id: int | None = None,
+        reads: ModuleReads | None = None,
     ) -> ModuleWrite[M] | None:
         """The version read of ``write_module``, made on its own.
 
@@ -1087,7 +1041,9 @@ class ConfigurationMixin(Protocol):
         again.
 
         Answers ``None`` when the VCO's ``version`` of the module is the one
-        read, after one request (``_read_version``). It answers ``None``
+        read, after one request (``ModuleReads.version``: the version of
+        every module of its configuration, or what *reads* holds of it, as
+        ``write_module`` takes it). It answers ``None``
         without a request for a module with no ``version`` or no
         ``configuration_id``, and for a plan that is not an update or sends no
         refs (``plan.refs`` is None): ``write_module`` reads none for those
@@ -1108,9 +1064,10 @@ class ConfigurationMixin(Protocol):
             or module.configuration_id is None
         ):
             return None
-        if await _read_version(self, module, enterprise_id) == module.version:
+        reads = reads or ModuleReads()
+        if await reads.version(self, module, enterprise_id) == module.version:
             return None
-        return await _check_stale(self, module, plan, enterprise_id)
+        return await _check_stale(self, module, plan, enterprise_id, reads)
 
     async def write_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (a public operation: each argument is an option of the write)
         self: _ConfiguringClient,
@@ -1123,6 +1080,7 @@ class ConfigurationMixin(Protocol):
         version_checked: bool = False,
         resolvers: IdentityLookup | None = None,
         profile_device_settings: ConfigurationModuleBase | None = None,
+        reads: ModuleReads | None = None,
     ) -> ModuleWrite[M]:
         """Send *plan* for *module* and check what the VCO stored.
 
@@ -1151,7 +1109,7 @@ class ConfigurationMixin(Protocol):
 
         An update whose plan carries refs (``plan.refs`` is not None; a
         module with a ``version`` and a ``configuration_id``) first reads the
-        module's ``version`` (``_read_version``, one request). With the VCO's
+        module's ``version`` (``ModuleReads.version``, one request). With the VCO's
         precheck off, a stale write is refused for the data but still replaces
         the refs, so a version that is not the one read is not sent over. The
         configuration is read with its modules, and the module there is
@@ -1202,6 +1160,16 @@ class ConfigurationMixin(Protocol):
         makes the next write conditional. When the module read back has no
         version either, it is returned as it is: the VCO holds none for it.
 
+        Each read takes every module of the configuration at once, and
+        *reads* (``ModuleReads``) keeps what it gave: a write given the
+        *reads* of an earlier write of the same run finds another module's
+        version or row there and sends no read for it, while what a write
+        can change is forgotten before it is sent (a device settings write
+        or an insert forgets the whole configuration). Without *reads* the
+        write keeps them for itself only. A save passes one to each of its
+        writes; one kept from one save to the next would hide another
+        writer's change.
+
         Returns a ``ModuleWrite`` with the module as stored, of the class of
         *module* and at its config level (at none when it has none), whichever
         way the VCO answered, when every planned change is stored. Otherwise
@@ -1238,7 +1206,14 @@ class ConfigurationMixin(Protocol):
         _require_plan_for(plan, module)
         if plan.operation == "none":
             return ModuleWrite(plan.name, "none", module, plan)
-        sending = _Sending(self, module, plan, enterprise_id, module.config_context)
+        sending = _Sending(
+            self,
+            module,
+            plan,
+            enterprise_id,
+            module.config_context,
+            ModuleReads() if reads is None else reads,
+        )
         merged: tuple[ServerChange, ...] = ()
         refusal: ConfigConflictError | None = None
         if plan.operation == "insert":
@@ -1248,7 +1223,9 @@ class ConfigurationMixin(Protocol):
                 sending, rebase=rebase, version_checked=version_checked
             ):
                 if not rebase:
-                    return await _check_stale(self, module, plan, enterprise_id)
+                    return await _check_stale(
+                        self, module, plan, enterprise_id, sending.reads
+                    )
                 fresh, sending, merged = await _rebase(
                     sending,
                     resolvers=resolvers,
@@ -1264,9 +1241,11 @@ class ConfigurationMixin(Protocol):
                     )
             stored, answer, refusal = await _send_update(sending)
         stored = await _read_back_version(sending, stored, answer=answer)
-        return _check_stored(
+        write = _check_stored(
             sending, stored, answer=answer, merged=merged, refusal=refusal
         )
+        sending.reads.stored(write.module, enterprise_id)
+        return write
 
     @domain_tag(CONFIG)
     async def update_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (existing: split it when it next changes)

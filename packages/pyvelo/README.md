@@ -346,7 +346,8 @@ A write that sends refs (an update whose plan carries them: a device settings or
 QoS module with segments always does) costs one more request. With the VCO's
 version precheck off, a stale write is refused for `data` but still replaces the
 refs, so `write_module` first reads the module's `version`
-(`configuration/getConfigurationModules` with `noData`, filtered to its name).
+(`configuration/getConfigurationModules` with `noData`, which gives the version
+of every module of the configuration in that one request).
 When it is the one read, the update is sent. When it is not, `write_module`
 reads the configuration with its modules and checks the module there against the
 plan: it returns that module as the write when it already holds the changes (a
@@ -356,6 +357,17 @@ module with no `version` is not written: `VersionRequiredError` (its
 `module_name` is the module's python name), unless the plan
 is `unconditional` (`save(..., unconditional=True)`). A write that sends no refs
 makes no extra request.
+
+Each such read, and each read of the configuration with its modules, answers
+for every module of the configuration, and `write_module(..., reads=...)` keeps
+what it gave in a `ModuleReads` (`pyvelo.client.module_reads`): pass the same
+one to the writes of one run, and a write of another module of that
+configuration finds its version or row there and sends no read for it. What a
+write can change is forgotten before it is sent: its own module, or the whole
+configuration for a device settings write (the VCO can change the other
+modules as it stores them) and an insert. A save passes one to each of its
+writes. Do not keep one from one run to the next: a version read in an earlier
+run would hide another writer's change since.
 
 `check_module_version(module, plan)` makes that read on its own, for a caller
 that changes other objects before it writes the module (a save that sends hub

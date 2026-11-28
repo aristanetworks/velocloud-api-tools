@@ -1310,3 +1310,88 @@ async def test_an_edge_save_does_not_rebase() -> None:
     ]
     assert (caught.value.stated, caught.value.sent) == (False, False)
     assert "after a device settings write of this profile" not in caught.value.detail
+
+
+FW_ID = 53
+
+
+def firewall_json() -> dict[str, Any]:
+    """A profile firewall module with the Global Segment and firewall on."""
+    data = {
+        "firewall_enabled": True,
+        "segments": [
+            {
+                "segment": {
+                    "segmentId": 0,
+                    "name": "Global Segment",
+                    "type": "REGULAR",
+                    "segmentLogicalId": ZERO,
+                },
+                "outbound": [],
+            }
+        ],
+    }
+    return make_module_json("firewall", data, module_id=FW_ID, configuration_id=CONFIG)
+
+
+async def test_one_read_of_the_configuration_serves_every_rebased_module() -> None:
+    modules = [
+        module_json(
+            module_id=DS_ID, configuration_id=CONFIG, refs=refs_of(None), primary=False
+        ),
+        qos_json(module_id=QOS_ID, configuration_id=CONFIG),
+        firewall_json(),
+    ]
+    state = ConfigState(
+        edge_config=None,
+        profile_config=EnterpriseConfigurationProfile.model_validate(
+            {"name": "P", "id": CONFIG, "modules": modules}
+        ),
+        target_type="profile",
+        resolver_context=ResolverContext(),
+    )
+    client = served(state)
+
+    def log(row: dict[str, Any]) -> None:
+        row["data"]["firewall_logging_enabled"] = True
+
+    def hook(new: dict[str, Any], old: dict[str, Any] | None) -> None:
+        del old
+        if new["name"] == "deviceSettings":
+            client.store.other_writer(FW_ID, log)
+
+    propagating(client, QOS_ID)
+    client.store.on_store.append(hook)
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    client.store.requests.clear()
+    device_settings(state).lan.networks[0].name = "renamed"
+    rate_limit(state.profile.qos).value = 5
+    state.profile.firewall.syslog_forwarding = True
+
+    result = await pipeline.save(state)
+
+    # Before: a version read and a configuration read for each of QoS and
+    # firewall. The reads after the device settings write take both modules.
+    assert methods(client.store) == [
+        VERSION_READ,
+        UPDATE,
+        VERSION_READ,
+        CONFIGURATION_READ,
+        UPDATE,
+        UPDATE,
+    ]
+    assert [r.configuration_module_id for r in client.update_requests] == [
+        DS_ID,
+        QOS_ID,
+        FW_ID,
+    ]
+    assert [str(n) for n in result.modules_updated] == [
+        "deviceSettings",
+        "QOS",
+        "firewall",
+    ]
+    # Each rebased write is sent at the version the propagation left.
+    assert client.store.rows[FW_ID]["data"]["firewall_logging_enabled"] is True
+    assert client.store.rows[FW_ID]["data"]["syslog_forwarding"] is True
+    assert state.plan().changed == ()
