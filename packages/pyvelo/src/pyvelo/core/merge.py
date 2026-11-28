@@ -104,6 +104,7 @@ from .rebase import (
     parse_key_text,
 )
 from .secrets import HIDDEN
+from .walk import fill_new_item_ids
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -1601,6 +1602,7 @@ def _new_item(
     )
     item = _validated(item_type.validate, item_input, item_type.variants, path)
     _refuse_unread_keys(item, item_input, path)
+    fill_new_item_ids(item)
     if context is not None:
         _ = item.for_context(context)
         _fill_context_defaults(item)

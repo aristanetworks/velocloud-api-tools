@@ -17,14 +17,16 @@ model of a given class, or a field a predicate accepts).
 """
 
 import functools
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import cast
 
+from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
 from .base import VcoModel, field_models, is_dict, is_list
-from .fields import get_key_spec
+from .fields import get_key_spec, is_new_item_id
 from .owned import unwrap
 from .rebase import Key, Path, item_key
 
@@ -156,3 +158,38 @@ def walk_fields(  # noqa: C901 (existing: split it when it next changes)
                         yield from walk(item, here.child(str(key)), segment, root=False)
 
     yield from walk(data, Path(()), None, root=True)
+
+
+def fill_new_item_ids(
+    model: VcoModel,
+    *,
+    keep: frozenset[int] = frozenset(),  # pyright: ignore[reportCallInDefaultInitializer]
+) -> None:
+    """Give *model* and every model below it the ID of each ``NewItemId`` field.
+
+    A marked field that is ``MISSING`` is set to a new ``uuid.uuid4()``, with
+    ``setattr``, so it joins ``model_fields_set``; a field that holds a value is
+    left alone, so a second call changes nothing. A model whose ``id()`` is in
+    *keep*, and every model below it, is left as it is: they are models that
+    were read, and a read model has no ID the library made.
+    """
+    kept: list[tuple[object, ...]] = []
+    sites = walk_fields(
+        model,
+        holds=lambda cls: can_hold_field(cls, is_new_item_id),
+        # Finding what is below a kept model needs its own fields as sites.
+        fields=None if keep else is_new_item_id,
+    )
+    for site in sites:
+        if id(site.model) in keep:
+            # The first field of a model comes before anything below it.
+            parts = site.path.parts[:-1]
+            if parts not in kept:
+                kept.append(parts)
+        if not is_new_item_id(site.field_info):
+            continue
+        parts = site.path.parts
+        if any(parts[: len(prefix)] == prefix for prefix in kept):
+            continue
+        if getattr(site.model, site.name) is MISSING:
+            setattr(site.model, site.name, uuid.uuid4())

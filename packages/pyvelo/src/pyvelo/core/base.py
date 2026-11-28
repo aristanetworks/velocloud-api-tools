@@ -98,6 +98,7 @@ from .fields import (
     get_context_defaults,
     get_key_spec,
     get_normalizer,
+    is_new_item_id,
     is_positional,
     ref_only_defaults,
     resolve_ctx_default,
@@ -702,6 +703,25 @@ def _register_parametrization(cls: type[BaseModel]) -> None:
         _ = module.__dict__.setdefault(cls.__qualname__, cls)
 
 
+@functools.cache
+def _holds_new_item_id(model_cls: type[VcoModel]) -> bool:
+    """Whether a model of *model_cls*, or one below it, has a ``NewItemId`` field."""
+    from .walk import can_hold_field  # noqa: PLC0415 (walk imports this module)
+
+    return can_hold_field(model_cls, is_new_item_id)
+
+
+def _models_in(values: Iterable[object]) -> Iterator[int]:
+    """The ``id()`` of each model in *values*, through lists, tuples and dict values."""
+    for value in values:
+        if isinstance(value, VcoModel):
+            yield id(value)
+        elif isinstance(value, list | tuple):
+            yield from _models_in(cast("Iterable[object]", value))
+        elif isinstance(value, dict):
+            yield from _models_in(cast("Iterable[object]", value.values()))
+
+
 class VcoModel(BaseModel):
     """The base of every VCO model: python field names, camelCase on the wire.
 
@@ -730,6 +750,22 @@ class VcoModel(BaseModel):
 
     A field is named by its python name and by its alias.
     """
+
+    def __init__(self, /, **data: Any) -> None:
+        """Build the model from *data*.
+
+        It makes the ID of each ``NewItemId`` field. A model passed in *data*
+        is kept as it is. Validation of a document does not come through here.
+        """
+        super().__init__(**data)
+        if _holds_new_item_id(type(self)):
+            from .walk import fill_new_item_ids  # noqa: PLC0415 (walk imports this module)
+
+            fill_new_item_ids(self, keep=frozenset(_models_in(tuple(data.values()))))
+
+    # A parse (model_validate, and the validation of a nested dict) must not run the
+    # constructor's fill; pydantic skips an __init__ it knows as the base one.
+    __init__.__pydantic_base_init__ = True  # pyright: ignore[reportFunctionMemberAccess]
 
     @override
     def model_post_init(self, validation_context: object, /) -> None:

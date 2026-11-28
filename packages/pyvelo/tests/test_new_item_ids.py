@@ -1,0 +1,185 @@
+"""``NewItemId``: an ID the library makes when it builds an item, never on a parse."""
+
+import copy
+import json
+import uuid
+from typing import Annotated
+
+import pytest
+from pydantic import MISSING, Field
+from pyvelo.core import (
+    Alias,
+    ConfigContext,
+    KeyField,
+    NewItemId,
+    VcoModel,
+    add,
+    fill_new_item_ids,
+)
+from pyvelo.core import walk as walk_module
+
+READ_ID = "11111111-2222-4333-8444-555555555555"
+
+
+class Leaf(VcoModel):
+    name: str
+    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
+
+
+class Tree(VcoModel):
+    leaves: Annotated[list[Leaf], KeyField("name", alt="id_")] = Field(
+        default_factory=list
+    )
+    one: Leaf | MISSING = MISSING
+
+
+class Plain(VcoModel):
+    plain: list[Leaf] = Field(default_factory=list)
+
+
+class Unmarked(VcoModel):
+    name: str = ""
+
+
+def _leaves(tree: Tree) -> list[Leaf]:
+    found = list(tree.leaves)
+    if isinstance(tree.one, Leaf):
+        found.append(tree.one)
+    return found
+
+
+def _has_key(value: object, key: str) -> bool:
+    if isinstance(value, dict):
+        return key in value or any(_has_key(v, key) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_key(v, key) for v in value)
+    return False
+
+
+def _is_v4(value: object) -> bool:
+    return isinstance(value, uuid.UUID) and value.version == 4
+
+
+def test_a_parse_makes_no_id() -> None:
+    tree = Tree.model_validate({"leaves": [{"name": "a"}], "one": {"name": "b"}})
+    for leaf in _leaves(tree):
+        assert leaf.id_ is MISSING
+        assert "id_" not in leaf.model_fields_set
+    dumped = json.loads(tree.model_dump_json(by_alias=True))
+    assert not _has_key(dumped, "id")
+
+
+def test_a_parse_keeps_the_id_it_reads() -> None:
+    tree = Tree.model_validate({"leaves": [{"name": "a", "id": READ_ID}]})
+    assert tree.leaves[0].id_ == uuid.UUID(READ_ID)
+
+
+def test_the_constructor_makes_an_id() -> None:
+    first = Leaf(name="a")
+    second = Leaf(name="a")
+    assert _is_v4(first.id_)
+    assert "id_" in first.model_fields_set
+    assert first.id_ != second.id_
+
+
+def test_the_constructor_fills_models_it_built_from_data() -> None:
+    tree = Tree(leaves=[{"name": "a"}], one={"name": "b"})  # pyright: ignore[reportArgumentType]
+    for leaf in _leaves(tree):
+        assert _is_v4(leaf.id_)
+
+
+def test_a_model_instance_passed_to_a_constructor_is_left_as_it_is() -> None:
+    read = Leaf.model_validate({"name": "a"})
+    tree = Tree(leaves=[read], one=read)
+    assert tree.leaves[0] is read
+    assert read.id_ is MISSING
+
+
+def test_a_model_below_a_passed_instance_is_left_as_it_is() -> None:
+    class Forest(VcoModel):
+        trees: list[Tree] = Field(default_factory=list)
+        extra: Leaf | MISSING = MISSING
+
+    read = Tree.model_validate({"leaves": [{"name": "a"}], "one": {"name": "b"}})
+    forest = Forest(trees=[read], extra={"name": "c"})  # pyright: ignore[reportArgumentType]
+    assert forest.trees[0] is read
+    for leaf in _leaves(read):
+        assert leaf.id_ is MISSING
+    assert isinstance(forest.extra, Leaf)
+    assert _is_v4(forest.extra.id_)
+
+
+def test_an_instance_inside_a_dict_or_tuple_is_left_as_it_is() -> None:
+    class Holder(VcoModel):
+        by_name: dict[str, Leaf] = Field(default_factory=dict)
+        pair: tuple[Leaf, Leaf] | MISSING = MISSING
+
+    read = Leaf.model_validate({"name": "a"})
+    _ = Holder(by_name={"a": read}, pair=(read, read))
+    assert read.id_ is MISSING
+
+
+def test_an_id_given_to_the_constructor_is_kept() -> None:
+    assert Leaf(name="a", id=READ_ID).id_ == uuid.UUID(READ_ID)  # pyright: ignore[reportCallIssue]
+
+
+def test_copies_make_no_id() -> None:
+    tree = Tree.model_validate({"leaves": [{"name": "a"}], "one": {"name": "b"}})
+    copies = [
+        copy.deepcopy(tree),
+        tree.model_copy(),
+        tree.model_copy(deep=True),
+        tree.for_context(ConfigContext.EDGE),
+    ]
+    for copied in copies:
+        for leaf in _leaves(copied):
+            assert leaf.id_ is MISSING
+
+
+def test_an_add_makes_an_id_and_a_list_value_does_not() -> None:
+    tree = Tree.model_validate({"leaves": [{"name": "a"}, {"name": "b"}]})
+    _ = tree.merge_patch({"leaves": {"c": add({})}})
+    by_name = {leaf.name: leaf for leaf in tree.leaves}
+    assert _is_v4(by_name["c"].id_)
+    assert by_name["a"].id_ is MISSING
+    assert by_name["b"].id_ is MISSING
+
+    valued = Tree.model_validate({"leaves": [{"name": "a"}]})
+    _ = valued.merge_patch({"leaves": [{"name": "z"}]})
+    assert [leaf.name for leaf in valued.leaves] == ["z"]
+    assert valued.leaves[0].id_ is MISSING
+
+
+def test_an_add_into_an_undeclared_list_makes_an_id() -> None:
+    model = Plain.model_validate({"plain": [{"name": "a"}]})
+    _ = model.merge_patch({"plain": {"+": add({"name": "n"})}})
+    assert model.plain[0].id_ is MISSING
+    assert _is_v4(model.plain[1].id_)
+
+
+def test_fill_new_item_ids_is_idempotent() -> None:
+    tree = Tree.model_validate({"leaves": [{"name": "a"}]})
+    fill_new_item_ids(tree)
+    first = tree.leaves[0].id_
+    assert _is_v4(first)
+    fill_new_item_ids(tree)
+    assert tree.leaves[0].id_ == first
+
+
+def test_fill_new_item_ids_skips_what_keep_names() -> None:
+    tree = Tree.model_validate({"leaves": [{"name": "a"}], "one": {"name": "b"}})
+    fill_new_item_ids(tree, keep=frozenset({id(tree.leaves[0])}))
+    assert tree.leaves[0].id_ is MISSING
+    assert _is_v4(_leaves(tree)[1].id_)
+
+
+def test_classes_without_a_marked_field_skip_the_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("walk_fields ran")
+
+    monkeypatch.setattr(walk_module, "walk_fields", refuse)
+    assert Unmarked(name="x").name == "x"
+    with pytest.raises(AssertionError):
+        _ = Leaf(name="a")
