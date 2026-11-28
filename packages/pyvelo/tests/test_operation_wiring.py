@@ -267,3 +267,51 @@ class TestNoOrphanedMixins:
         assert not orphaned, (
             f"Mixin(s) defined but not composed into VcoClientProtocol: {orphaned}"
         )
+
+
+_TRANSPORT_CALLS = frozenset(
+    {
+        "portal",
+        "portal_list",
+        "portal_paginated",
+        "portal_paginated_list",
+        "rest",
+        "rest_list",
+    }
+)
+
+
+def _transport_calls_outside_mixins(source_path: Path) -> list[str]:
+    """Each call of the transport in *source_path* that no mixin's method makes.
+
+    As ``"<call> at line <n>"``.
+    """
+    tree = ast.parse(source_path.read_text())
+    in_mixins = {
+        id(node)
+        for mixin in ast.walk(tree)
+        if isinstance(mixin, ast.ClassDef) and mixin.name.endswith("Mixin")
+        for node in ast.walk(mixin)
+    }
+    return [
+        f"{node.func.attr} at line {node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _TRANSPORT_CALLS
+        and id(node) not in in_mixins
+    ]
+
+
+def test_every_api_call_is_an_operation_of_a_mixin() -> None:
+    """A request is sent only by a mixin's operation, never by a helper beside it.
+
+    A helper that sends its own request is a second route to the same call,
+    which the operation's changes do not reach.
+    """
+    found = {
+        str(path.relative_to(_OPERATIONS_DIR)): calls
+        for path in sorted(_OPERATIONS_DIR.rglob("*.py"))
+        if (calls := _transport_calls_outside_mixins(path))
+    }
+    assert found == {}

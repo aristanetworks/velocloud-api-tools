@@ -222,7 +222,7 @@ def _unknown_outcome(
 
 
 async def _read_rows(
-    client: VcoClientBaseProtocol, configuration_id: int, enterprise_id: int | None
+    client: _ConfiguringClient, configuration_id: int, enterprise_id: int | None
 ) -> list[dict[str, Any]]:
     """The module rows of configuration *configuration_id*.
 
@@ -231,16 +231,13 @@ async def _read_rows(
     Raises ``ValidationError`` when what the VCO answers is not a
     configuration; an error of the request itself propagates.
     """
-    config = await client.portal(
-        "configuration/getConfiguration",
+    return await client.get_configuration_rows(
         GetConfiguration(
             id_=configuration_id,
             enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
             with_=[GetConfigurationWith.MODULES],
-        ),
-        _ConfigurationRows,
+        )
     )
-    return config.modules if config.modules is not MISSING else []
 
 
 def _parse_row(
@@ -265,7 +262,7 @@ def _parse_row(
 
 
 async def _read_version(
-    client: VcoClientBaseProtocol,
+    client: _ConfiguringClient,
     module: ConfigurationModuleBase,
     enterprise_id: int | None,
 ) -> str | None:
@@ -280,21 +277,18 @@ async def _read_version(
     configuration_id = module.configuration_id
     if configuration_id is None:
         raise ValueError("the module has no configuration ID to read its version by")
-    rows = await client.portal_list(
-        "configuration/getConfigurationModules",
+    rows = await client.get_configuration_module_versions(
         GetConfigurationModules(
             enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
             configuration_id=configuration_id,
-            no_data=True,
             modules=[ConfigurationModuleName(str(getattr(module, "name", MISSING)))],
-        ),
-        ConfigurationModuleVersion,
+        )
     )
     return next((row.version for row in rows if row.id_ == module.id_), None)
 
 
 async def _read_held(
-    client: VcoClientBaseProtocol,
+    client: _ConfiguringClient,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     enterprise_id: int | None,
@@ -330,7 +324,7 @@ async def _read_held(
 
 
 async def _check_stale[M: ConfigurationModuleBase](
-    client: VcoClientBaseProtocol,
+    client: _ConfiguringClient,
     module: M,
     plan: ModulePlan,
     enterprise_id: int | None,
@@ -353,7 +347,7 @@ async def _check_stale[M: ConfigurationModuleBase](
 
 
 async def _read_stored(  # noqa: PLR0913 (existing: split it when it next changes)
-    client: VcoClientBaseProtocol,
+    client: _ConfiguringClient,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     enterprise_id: int | None,
@@ -416,7 +410,7 @@ async def _read_stored(  # noqa: PLR0913 (existing: split it when it next change
 
 
 async def find_named_module(
-    client: VcoClientBaseProtocol,
+    client: _ConfiguringClient,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     *,
@@ -803,6 +797,27 @@ class ConfigurationMixin(Protocol):
         return EnterpriseConfigurationProfile.model_validate_json(text).for_profile()
 
     @domain_tag(CONFIG)
+    async def get_configuration_rows(
+        self: VcoClientBaseProtocol, request: GetConfiguration
+    ) -> list[dict[str, Any]]:
+        """The module rows of a configuration, each as the JSON object it came as.
+
+        One ``configuration/getConfiguration`` request, which holds the rows
+        only when *request* asks for its modules (``with_`` holds
+        ``GetConfigurationWith.MODULES``); a configuration with none answers
+        an empty list. No row is parsed, so a row that does not parse as its
+        module is returned like the others: a write reads back the one row it
+        wrote and parses only that (``write_module``).
+
+        Raises ``ValidationError`` when what the VCO answers is not a
+        configuration.
+        """
+        config = await self.portal(
+            "configuration/getConfiguration", request, _ConfigurationRows
+        )
+        return config.modules if config.modules is not MISSING else []
+
+    @domain_tag(CONFIG)
     async def delete_enterprise_profile(
         self: VcoClientBaseProtocol, request: DeleteConfiguration
     ) -> RowsModifiedConfirmation:
@@ -877,6 +892,23 @@ class ConfigurationMixin(Protocol):
             validation_context=_level_context(None, refs_loaded=False),
         )
         return result.root
+
+    @domain_tag(CONFIG)
+    async def get_configuration_module_versions(
+        self: VcoClientBaseProtocol, request: GetConfigurationModules
+    ) -> Sequence[ConfigurationModuleVersion]:
+        """The identity and ``version`` of each module row *request* selects.
+
+        One ``configuration/getConfigurationModules`` request, sent with
+        ``noData`` whatever *request* says, so that no row's data or refs is
+        read or parsed. ``write_module`` reads a module's version so before
+        an update that sends refs.
+        """
+        return await self.portal_list(
+            "configuration/getConfigurationModules",
+            request.model_copy(update={"no_data": True}),
+            ConfigurationModuleVersion,
+        )
 
     @domain_tag(CONFIG)
     async def insert_configuration_module(
@@ -1016,7 +1048,7 @@ class ConfigurationMixin(Protocol):
         return None
 
     async def check_module_version[M: ConfigurationModuleBase](
-        self: VcoClientBaseProtocol,
+        self: _ConfiguringClient,
         module: M,
         plan: ModulePlan,
         *,
