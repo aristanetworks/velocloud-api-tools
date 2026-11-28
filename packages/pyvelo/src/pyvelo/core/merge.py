@@ -2693,23 +2693,44 @@ def _list_value_input(
         if not is_dict(item):
             built.append(item)
             continue
-        named = item
-        key = _patch_key(item_type.fields, named, spec.key_paths)
-        if key is not None and spec.name_identity is not None and resolvers is not None:
-            name = _canonical_name(spec.name_identity, str(key), resolvers)
-            if name != key:
-                named, key = _inject_key_path(named, spec.key_paths[0], name), name
-        part: PathPart = index if key is None else _key_path_part(key)
+        named, key = _named_item_input(spec, item, resolvers)
         built.append(
             _build_input(
                 item_type.fields,
                 named,
                 resolvers,
-                path.child(part),
+                _value_item_path(path, index, key),
                 owner=item_type.name,
             )
         )
     return built
+
+
+def _named_item_input(
+    spec: _ListSpec,
+    item: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+) -> tuple[dict[object, object], KeyValue | None]:
+    """*item*, an object of a list value, and the key it gives (``_patch_key``).
+
+    In a list whose key is a name (``NameOf``), the item takes the resolver's
+    name for the key it gives, written in, as an add under that name does (an
+    unknown name raises ``ResolutionError``). The key is None in a list that
+    is not keyed, or for an item that gives none.
+    """
+    item_type = _item_type_of(spec)
+    named = dict(item)
+    key = _patch_key(item_type.fields, named, spec.key_paths)
+    if key is not None and spec.name_identity is not None and resolvers is not None:
+        name = _canonical_name(spec.name_identity, str(key), resolvers)
+        if name != key:
+            named, key = _inject_key_path(named, spec.key_paths[0], name), name
+    return named, key
+
+
+def _value_item_path(path: Path, index: int, key: KeyValue | None) -> Path:
+    """Where item *index* of the list value at *path* is: by its key, else ``#n``."""
+    return path.child(index if key is None else _key_path_part(key))
 
 
 def _check_list_value(
@@ -3173,7 +3194,9 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
     model that holds the list.
     """
     given = _read_value_items(spec, value, resolvers, path)
-    partners = _pair_value_items(items, spec, given, path)
+    partners = _unpair_other_variants(
+        spec, items, given, _pair_value_items(items, spec, given, path)
+    )
     _refuse_repeated_value_keys(spec, given, partners, path)
 
     built: dict[int, _ItemEntry] = {}
@@ -3223,22 +3246,18 @@ def _read_value_items(
     ``PatchError`` (``duplicate``) at *path*.
     """
     item_type = _item_type_of(spec)
-    keyed = spec.kind == "keyed"
     read: list[_ValueItem] = []
     seen_alt: dict[KeyForm, int] = {}
     for index, item in enumerate(value):
-        body = dict(cast("Mapping[object, object]", item))
-        key = _patch_key(item_type.fields, body, spec.key_paths) if keyed else None
-        if key is not None and spec.name_identity is not None and resolvers is not None:
-            name = _canonical_name(spec.name_identity, str(key), resolvers)
-            if name != key:
-                body, key = _inject_key_path(body, spec.key_paths[0], name), name
-        alt_value = (
-            _patch_value(item_type.fields, body, spec.alt_path)
-            if keyed and spec.alt_path is not None
-            else None
+        body, key = _named_item_input(
+            spec, cast("Mapping[object, object]", item), resolvers
         )
-        alt = None if alt_value is None else key_form(key_part(alt_value))
+        alt_value = (
+            None
+            if spec.alt_path is None
+            else _patch_value(item_type.fields, body, spec.alt_path)
+        )
+        alt = None if alt_value is None else _alt_form(spec, alt_value)
         if alt is not None:
             if alt in seen_alt:
                 first = seen_alt[alt]
@@ -3246,9 +3265,36 @@ def _read_value_items(
                     first, index, alt, _shown_value_item(read[first], first), path
                 )
             seen_alt[alt] = index
-        part: PathPart = index if key is None else _key_path_part(key)
-        read.append(_ValueItem(body, key, alt, path.child(part)))
+        read.append(_ValueItem(body, key, alt, _value_item_path(path, index, key)))
     return read
+
+
+def _alt_form(spec: _ListSpec, given: object) -> KeyForm | None:
+    """The alt key *given* in a patch, in string form as the list compares it.
+
+    *given* is read as the alt key's field reads it, so a UUID in capitals or
+    without dashes is the UUID an item holds; a value the field refuses is
+    compared as its text.
+    """
+    text = key_form(key_part(given))
+    *parents, last = (spec.alt_path or "").split(".")
+    classes: tuple[type[VcoModel], ...] = _item_type_of(spec).variants
+    for name in parents:
+        owner = next((c for c in classes if name in c.model_fields), None)
+        sub = None if owner is None else _field_model_type(owner.model_fields[name])
+        if sub is None:
+            return text
+        classes = (sub,)
+    owner = next((c for c in classes if last in c.model_fields), None)
+    if owner is None:
+        return text
+    try:
+        read = inner_adapter(owner, last).validate_python(
+            given, context={"patch": True}
+        )
+    except ValidationError:
+        return text
+    return text if read is None or read is MISSING else key_form(key_part(read))
 
 
 def _shown_value_item(item: _ValueItem, index: int) -> str:
@@ -3303,6 +3349,53 @@ def _pair_value_items(
             partners[index] = match
             paired.add(match)
     return partners
+
+
+def _unpair_other_variants(
+    spec: _ListSpec,
+    items: Sequence[object],
+    given: Sequence[_ValueItem],
+    partners: Sequence[int | None],
+) -> list[int | None]:
+    """*partners*, with None for each item of *given* of another type than its partner.
+
+    In a list of several model types, such an item is no change of the item
+    it pairs with: that item is deleted, and the value's item added
+    (``_keeps_variant``).
+    """
+    item_type = _item_type_of(spec)
+    if len(item_type.variants) == 1:
+        return list(partners)
+    return [
+        p if p is None or _keeps_variant(item_type, items[p], given[i].body) else None
+        for i, p in enumerate(partners)
+    ]
+
+
+def _keeps_variant(
+    item_type: ListItemType, current: object, body: Mapping[object, object]
+) -> bool:
+    """Whether *body*, a change of *current*, leaves it the model type it is.
+
+    It does not when it gives a field that another type of the list has and
+    *current*'s lacks, or when the list's own validation (its discriminator)
+    reads *current* with *body* over it as another type. A body that does not
+    validate so is taken as a change, whose merge reports what is wrong.
+    """
+    if not isinstance(current, VcoModel):
+        return True
+    held = type(current)
+    names = _field_names_by_key(item_type.fields)
+    given = {names.get(k, k): v for k, v in body.items() if isinstance(k, str)}
+    if any(n in item_type.fields and n not in held.model_fields for n in given):
+        return False
+    try:
+        changed = item_type.validate(
+            {**current.model_dump(by_alias=False), **given}, context={"patch": True}
+        )
+    except (ValidationError, TypeError, ValueError, KeyError, AttributeError):
+        return True
+    return type(changed) is held
 
 
 def _check_fixed_keys(

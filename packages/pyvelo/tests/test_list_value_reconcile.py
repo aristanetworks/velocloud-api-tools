@@ -9,13 +9,18 @@ order.
 
 import copy
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pytest
 from profile_state import profile_state
 from pydantic import MISSING, Field
 from pyvelo.client.exceptions import UnboundError
-from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
+from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
+from pyvelo.client.models.configuration.device_settings.segment import (
+    NsdEdgeRoute,
+    NsdVcgRoute,
+    SegmentBgp,
+)
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.module_write import ModulePlan, plan_module
@@ -323,6 +328,22 @@ def test_a_masked_secret_in_a_list_value_keeps_the_stored_secret() -> None:
     assert sent["neighbors"][0]["connect"] == "60"
 
 
+def test_an_alt_key_in_another_text_form_pairs_with_the_item_that_holds_it() -> None:
+    lettered = "abcdefab-2222-4222-8222-222222222222"
+    mod = bgp_module(filters=[{"name": "f1", "id": lettered, "rules": [FILTER_RULE]}])
+    (held,) = bgp_config(mod).filters
+
+    patch = bgp_patch(filters=[{"name": "renamed", "id": lettered.upper()}])
+    _ = mod.data.merge_patch(patch)
+
+    (after,) = bgp_config(mod).filters
+    assert after is held
+    assert not after.is_added
+    assert after.name == "renamed"
+    assert after.id_ == uuid.UUID(lettered)
+    assert len(after.rules) == 1
+
+
 # --- a WAN link's classes of service: a positional list ------------------------
 
 LINK = {
@@ -362,6 +383,120 @@ def test_a_positional_list_pairs_by_position() -> None:
     assert c0.policing
     assert c1.id is MISSING
     assert _is_v4(after[2].id)
+
+
+# --- lists of several model types ---------------------------------------------
+
+
+class _A(VcoModel):
+    kind: Literal["a"] = "a"
+    x: int = 0
+
+
+class _B(VcoModel):
+    kind: Literal["b"] = "b"
+    y: int = 0
+
+
+class _Mixed(VcoModel):
+    things: list[Annotated[_A | _B, Field(discriminator="kind")]] = Field(
+        default_factory=list
+    )
+
+
+def test_a_positional_item_of_another_type_replaces_its_partner() -> None:
+    holder = _Mixed.model_validate({"things": [{"kind": "a", "x": 1}, {"kind": "a"}]})
+    first, second = holder.things
+
+    _ = holder.merge_patch({"things": [{"x": 5}, {"kind": "b", "y": 2}]})
+
+    after = holder.things
+    assert after[0] is first
+    assert isinstance(first, _A)
+    assert first.x == 5
+    assert isinstance(after[1], _B)
+    assert after[1].y == 2
+    assert second not in after
+
+
+NSD_ROUTE: dict[str, Any] = {
+    "cidrIp": "10.5.0.0",
+    "cidrPrefix": 24,
+    "netMask": "255.255.255.0",
+    "destination": "10.5.0.0",
+    "nsdLogicalId": str(uuid.UUID(int=5)),
+}
+
+
+def unions() -> DeviceSettingsData:
+    data = {
+        "lan": {"networks": [], "interfaces": []},
+        "routedInterfaces": [{"name": "GE3"}, {"name": "SFP1"}],
+        "segments": [
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "routes": {
+                    "static": [],
+                    "nsd": [
+                        {**NSD_ROUTE, "name": "by-edge"},
+                        {
+                            **NSD_ROUTE,
+                            "name": "by-gateway",
+                            "nsdType": "dataCenter",
+                            "nextHop": ["10.0.0.1"],
+                        },
+                    ],
+                },
+            }
+        ],
+    }
+    return DeviceSettingsData.model_validate(data).for_edge()
+
+
+def test_an_nsd_route_of_another_type_replaces_its_partner() -> None:
+    data = unions()
+    routes = data.segments[0].routes
+    assert routes is not MISSING
+    by_edge, by_gateway = routes.nsd
+    edge_dump = by_edge.model_dump(mode="json", by_alias=False, exclude_unset=True)
+    value = [
+        {**edge_dump, "cost": 9},
+        {**edge_dump, "name": "now-by-edge", "metric": 7},
+    ]
+
+    _ = data.merge_patch({"segments": {"Global Segment": {"routes": {"nsd": value}}}})
+
+    after = routes.nsd
+    assert after[0] is by_edge
+    assert by_edge.cost == 9
+    assert isinstance(after[1], NsdEdgeRoute)
+    assert (after[1].name, after[1].metric) == ("now-by-edge", 7)
+    assert by_gateway not in after
+    assert isinstance(by_gateway, NsdVcgRoute)
+
+
+def test_a_routed_interface_of_another_type_replaces_the_one_of_its_key() -> None:
+    data = unions()
+    assert data.routed_interfaces is not None
+    ge3, sfp1 = data.routed_interfaces
+    assert type(sfp1).__name__ == "RoutedInterfaceSfpStandard"
+    gpon = {
+        "name": "SFP1",
+        "sfp_type": "gpon",
+        "gpon_settings": {
+            "subscriber_location_id": "x",
+            "subscriber_location_mode": "ASCII",
+        },
+    }
+
+    _ = data.merge_patch({"routed_interfaces": [{"name": "GE3"}, gpon]})
+
+    after = data.routed_interfaces
+    assert after is not None
+    assert after[0] is ge3
+    assert type(after[1]).__name__ == "RoutedInterfaceSfpGpon"
+    assert after[1].name == "SFP1"
+    assert sfp1 not in after
 
 
 # --- an inherited list ----------------------------------------------------------
