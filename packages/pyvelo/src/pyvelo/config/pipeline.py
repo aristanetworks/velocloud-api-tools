@@ -2996,8 +2996,8 @@ def _qos_rules_json(
             if rule[key] in seen:
                 raise ValueError(
                     f"qos_rules holds more than one rule with the {shown} "
-                    f"{rule[key]!r}: each rule of a QoS entry has a name and a "
-                    "rule_logical_id of its own."
+                    f"{rule[key]!r}: two rules of a QoS entry cannot share a "
+                    f"{shown}."
                 )
             seen.add(rule[key])
     return dumped

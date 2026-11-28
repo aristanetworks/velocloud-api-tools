@@ -233,7 +233,8 @@ async def test_qos_rules_with_a_repeated_name_or_id_raise(
         _ = await pipeline.assign_segment(state, "Guest", qos_rules=rules)
 
     assert state.plan().render() == before
-    assert "has a name and a rule_logical_id of its own" in str(raised.value)
+    shown = "name" if rules[0]["name"] == rules[1]["name"] else "rule_logical_id"
+    assert f"two rules of a QoS entry cannot share a {shown}." in str(raised.value)
     assert "ruleLogicalId" not in str(raised.value)
 
 
