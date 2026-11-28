@@ -53,6 +53,7 @@ from .base import (
     _union_members,  # pyright: ignore[reportPrivateUsage]
     _unwrap_annotated,  # pyright: ignore[reportPrivateUsage]
     _variant_names,  # pyright: ignore[reportPrivateUsage]
+    field_model_union,
     field_models,
     is_dict,
     is_list,
@@ -76,7 +77,7 @@ from .fields import (
     is_secret,
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
-from .kinds import changed_kind, shared_fields
+from .kinds import carried_fields, changed_kind, shared_fields
 from .layers import Edge, Kind, Layered, field_kind, inner_adapter
 from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
 from .patch import (
@@ -1164,18 +1165,17 @@ def _merge_sub_model(  # noqa: PLR0913, PLR0917 (the place of a sub-model, as _m
     holds a new model that keeps the fields the two share (``_change_kind``).
     The result is checked as the field reads it (``_check_merged``).
     """
-    variants = _field_model_types(type(model).model_fields[name])
-    several = len(variants) > 1
+    place = field_model_union(type(model).model_fields[name])
     validate = (
-        inner_adapter(type(model), name).validate_python
-        if several
-        else type(current).model_validate
+        type(current).model_validate
+        if place is None
+        else inner_adapter(type(model), name).validate_python
     )
-    new_cls = _kind_of_change(validate, variants, current, value) if several else None
-    if new_cls is None:
+    change = None if place is None else _kind_of_change(place, validate, current, value)
+    if change is None:
         _merge_model(current, value, resolvers, path, built=built)
     else:
-        current = _change_kind(current, new_cls, value, resolvers, path, built=built)
+        current = _change_kind(current, change, value, resolvers, path, built=built)
         setattr(model, name, current)
     _check_merged(current, validate, path)
 
@@ -3403,15 +3403,15 @@ def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its calle
     fixed_before = _fixed_dump(spec, item)
     item_type = spec.item_type
     several = item_type is not None and len(item_type.variants) > 1
-    new_cls = (
-        _kind_of_change(item_type.validate, item_type.variants, item, body)
+    change = (
+        _kind_of_change(item_type, item_type.validate, item, body)
         if item_type is not None and several
         else None
     )
-    if new_cls is None:
+    if change is None:
         _merge_model(item, body, resolvers, where)
     else:
-        item = _change_kind(item, new_cls, body, resolvers, where)
+        item = _change_kind(item, change, body, resolvers, where)
     _check_fixed_change(spec, item, fixed_before, where, path)
     _check_merged(
         item,
@@ -3678,29 +3678,105 @@ def _pair_value_items(
     return partners
 
 
+@dataclass(frozen=True, slots=True)
+class _KindChange:
+    """The kind a change makes an item, and the keys of the change that decide it."""
+
+    new: type[VcoModel]
+    old: type[VcoModel]
+    by: tuple[tuple[str, str | None], ...]
+    """Each key that decides the kind, as a python name, with the value given.
+
+    The value is shown for a scalar that is not a secret, else None.
+    """
+
+    def made(self, path: Path) -> str:
+        """What the change does to the item at *path*, said in a refusal."""
+        shown = ", ".join(
+            name if value is None else f"{name} {value}" for name, value in self.by
+        )
+        return f"this change makes {path} a {self.new.__name__}" + (
+            f" ({shown})" if shown else ""
+        )
+
+    def refusal(self, error: PatchError, path: Path) -> PatchError:
+        """*error*, met in building or merging the new kind, said as the new kind's."""
+        names = " and ".join(name for name, _ in self.by) or "the change of kind"
+        moved = PatchError(
+            f"{error.message}; {self.made(path)}, so what it holds must be what a "
+            f"{self.new.__name__} takes. Give that, or leave out {names} to keep "
+            f"it a {self.old.__name__}",
+            error.path,
+            error.kind,
+        )
+        moved.__cause__ = error.__cause__
+        return moved
+
+
 def _kind_of_change(
+    place: ListItemType,
     validate: Callable[..., object],
-    variants: Sequence[type[VcoModel]],
+    current: VcoModel,
+    body: Mapping[object, object],
+) -> _KindChange | None:
+    """The other kind of *place* that *body*, a change of *current*, makes it, or None.
+
+    *place* is the union of models of the place that holds *current*, a
+    list's items or a field, and *validate* its validator (``_kind_read``).
+    The kind is read from *current* with *body*'s top-level keys over it: a
+    type other than *current*'s is the new kind. When *body* gives a key
+    another variant reads and *current*'s type does not, the new kind is the
+    one variant that reads every key of *body* a variant reads and that the
+    fields it shares with *current* (``shared_fields``), with *body* over
+    them, are read as. A body that makes no other variant is a change of
+    *current*, whose merge reports what is wrong.
+
+    The keys that decide it are those without which the body would not make
+    the item the new kind.
+    """
+    new = _new_kind(place, validate, current, body)
+    if new is None:
+        return None
+    names = type(current)._alias_map() | new._alias_map()  # pyright: ignore[reportPrivateUsage]
+    fields = type(current).model_fields | new.model_fields
+    by = tuple(
+        (name, _shown_tag(fields.get(name), value))
+        for key, value in body.items()
+        if isinstance(key, str)
+        and _new_kind(
+            place, validate, current, {k: v for k, v in body.items() if k != key}
+        )
+        is not new
+        for name in [names.get(key, key)]
+    )
+    return _KindChange(new, type(current), by)
+
+
+def _shown_tag(field_info: FieldInfo | None, value: object) -> str | None:
+    """*value*, given to a field that decides a kind, as a refusal shows it, or None.
+
+    A scalar is shown, but not that of a secret field.
+    """
+    if field_info is not None and is_secret(field_info):
+        return None
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return repr(value)
+    return None
+
+
+def _new_kind(
+    place: ListItemType,
+    validate: Callable[..., object],
     current: VcoModel,
     body: Mapping[object, object],
 ) -> type[VcoModel] | None:
-    """The other of *variants* that *body*, a change of *current*, makes it; else None.
-
-    *validate* is the validator of the place that holds *current*, a list's
-    items or a field, so its discriminator decides. It reads *current* with
-    *body*'s top-level keys over it: a type other than *current*'s is the
-    new kind. When *body* gives a key another variant reads and *current*'s
-    type does not, the new kind is the one variant that reads every key of
-    *body* a variant reads and that the fields it shares with *current*
-    (``shared_fields``), with *body* over them, are read as. A body that
-    validates as no other variant is a change of *current*, whose merge
-    reports what is wrong.
-    """
+    """The other variant *body* makes *current*, or None (``_kind_of_change``)."""
     held = type(current)
     dump = current.model_dump(by_alias=False)
-    read = _validated_kind(validate, {**dump, **_named_by(held, body)})
+    read = _kind_read(place, validate, {**dump, **_named_by(held, body)})
     if read is not None and read is not held:
         return read
+    variants = place.variants
     known = [
         key
         for key in body
@@ -3713,7 +3789,8 @@ def _kind_of_change(
         for variant in variants
         if variant is not held
         and all(key in variant._alias_map() for key in known)  # pyright: ignore[reportPrivateUsage]
-        and _validated_kind(
+        and _kind_read(
+            place,
             validate,
             {
                 **{n: dump[n] for n in shared_fields(held, variant) if n in dump},
@@ -3733,10 +3810,18 @@ def _named_by(
     return {names.get(k, k): v for k, v in body.items() if isinstance(k, str)}
 
 
-def _validated_kind(
-    validate: Callable[..., object], data: Mapping[str, object]
+def _kind_read(
+    place: ListItemType, validate: Callable[..., object], data: Mapping[str, object]
 ) -> type[VcoModel] | None:
-    """The model type *validate* reads *data* as, or None if it refuses it."""
+    """The variant of *place* that *data* is, or None.
+
+    Where the union has a discriminator, the one it gives (``kind_of``): it
+    reads only what decides the kind, so the rest of *data* need not be
+    valid, and what is wrong there is reported against the kind it decides.
+    Otherwise the type *validate* reads *data* as, or None if it refuses it.
+    """
+    if place.discriminated:
+        return place.kind_of(data)
     try:
         read = validate(data, context={"patch": True})
     except (ValidationError, TypeError, ValueError, KeyError, AttributeError):
@@ -3746,37 +3831,35 @@ def _validated_kind(
 
 def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have it)
     current: VcoModel,
-    new_cls: type[VcoModel],
+    change: _KindChange,
     body: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
     *,
     built: bool = False,
 ) -> VcoModel:
-    """*current* made a *new_cls*, with *body* merged into it; *path* is the place.
+    """*current* made the new kind of *change*, with *body* merged into it, at *path*.
 
-    The new model keeps what *current* holds in the fields the two types
-    share (``changed_kind``): a field only *current*'s type has is dropped,
-    and so is a stored key no model declares. A field *new_cls* requires and
+    The new model keeps what *current* holds that the new kind keeps
+    (``changed_kind``): a field only *current*'s type has is dropped, and so
+    is a stored key no model declares. A field the new kind requires and
     *current* cannot give is built from *body*, as an add builds it
-    (``_build_input``); one *body* does not give raises ``PatchError``. A
-    field only *current*'s type has, given in *body* as it holds it, goes
-    with the old kind, as a document of the item given back has it. The rest
-    of *body* is then merged as a change (``_merge_model``): a field it
-    leaves out keeps its value, and one it gives that neither type has, or
-    that only the old one has with another value, raises ``PatchError``.
+    (``_build_input``). A field only *current*'s type has, given in *body* as
+    it holds it, goes with the old kind, as a document of the item given back
+    has it; given another value it raises ``PatchError``: that value would be
+    lost with the old kind. The rest of *body* is then merged as a change
+    (``_merge_model``): a field it leaves out keeps its value. What the new
+    kind refuses, a required field *body* leaves out among it, raises
+    ``PatchError`` that says the change makes the item the new kind.
 
     A change of kind is a change: an override flag of the new model is
     turned on, as by a change of any field it guards.
     """
+    new_cls = change.new
     held = type(current)
     old_names = held._alias_map()  # pyright: ignore[reportPrivateUsage]
     new_names = new_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
-    kept = {
-        name
-        for name in shared_fields(held, new_cls)
-        if name in current.model_fields_set
-    }
+    kept = carried_fields(current, new_cls)
     required = {
         name: field_info
         for name, field_info in new_cls.model_fields.items()
@@ -3789,25 +3872,40 @@ def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have i
         old_name = old_names.get(key) if isinstance(key, str) else None
         if new_name is not None and new_name in required:
             to_build[key] = value
-        elif (
-            new_name is None
-            and old_name is not None
-            and _given_as_held(current, old_name, value)
-        ):
-            continue
+        elif new_name is None and old_name is not None:
+            if not _given_as_held(current, old_name, value):
+                raise _old_kind_field(change, old_name, path)
         else:
             rest[key] = value
-    given = _build_input(required, to_build, resolvers, path, owner=new_cls.__name__)
 
     def build(data: object, *, context: object) -> VcoModel:
         del context
         return changed_kind(current, new_cls, cast("Mapping[str, object]", data))
 
-    new = _validated(build, given, (new_cls,), path)
-    _refuse_unread_keys(new, given, path)
-    _merge_model(new, rest, resolvers, path, built=built)
-    _turn_on_override_flags(new)
-    return new
+    try:
+        given = _build_input(
+            required, to_build, resolvers, path, owner=new_cls.__name__
+        )
+        new = _validated(build, given, (new_cls,), path)
+        _refuse_unread_keys(new, given, path)
+        _merge_model(new, rest, resolvers, path, built=built)
+    except PatchError as error:
+        refusal = change.refusal(error, path)
+    else:
+        _turn_on_override_flags(new)
+        return new
+    raise refusal
+
+
+def _old_kind_field(change: _KindChange, name: str, path: Path) -> PatchError:
+    """The refusal of field *name*, which only the old kind has, given another value."""
+    return PatchError(
+        f"{change.made(path)}, and {name} is a field of {change.old.__name__}, "
+        "the kind it leaves: the field goes with that kind, and the value given "
+        f"with it. Leave {name} out, or give it as the item holds it",
+        path.child(name),
+        "unknown_field",
+    )
 
 
 def _given_as_held(model: VcoModel, name: str, value: object) -> bool:

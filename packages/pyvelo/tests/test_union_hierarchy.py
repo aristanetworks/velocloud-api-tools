@@ -28,31 +28,29 @@ from pyvelo.core.walk import models_below
 
 TYPES_DIFFER = "the two declarations take other values"
 DISCRIMINATOR = "it tells the kinds apart: each kind takes its own value"
+LAG_MODEM = (
+    "a LAG and a port share no base of their own (theirs is also the cellular "
+    "and USB interfaces', which have no modem); a base for the two would hold "
+    "this field alone"
+)
 
 ALLOWED: dict[tuple[str, str, str], str] = {
     # An SFP port of each kind: sfp_type is its kind.
     ("RoutedInterfaceSfpStandard", "RoutedInterfaceSfpDsl", "sfp_type"): DISCRIMINATOR,
     ("RoutedInterfaceSfpStandard", "RoutedInterfaceSfpGpon", "sfp_type"): DISCRIMINATOR,
     ("RoutedInterfaceSfpDsl", "RoutedInterfaceSfpGpon", "sfp_type"): DISCRIMINATOR,
-    # A LAG and a GE or SFP port: an interface's name sets its kind, so no
-    # change makes one the other, and the one base they share is also the
-    # cellular and USB interfaces', which have no modem.
-    ("RoutedInterfaceGe", "RoutedInterfaceLag", "evdsl_modem_attached"): (
-        "a LAG never changes kind to or from a port; a base for it would hold "
-        "this field alone"
-    ),
-    ("RoutedInterfaceSfpStandard", "RoutedInterfaceLag", "evdsl_modem_attached"): (
-        "a LAG never changes kind to or from a port; a base for it would hold "
-        "this field alone"
-    ),
-    ("RoutedInterfaceSfpDsl", "RoutedInterfaceLag", "evdsl_modem_attached"): (
-        "a LAG never changes kind to or from a port; a base for it would hold "
-        "this field alone"
-    ),
-    ("RoutedInterfaceSfpGpon", "RoutedInterfaceLag", "evdsl_modem_attached"): (
-        "a LAG never changes kind to or from a port; a base for it would hold "
-        "this field alone"
-    ),
+    # A LAG and a GE or SFP port: an interface's name sets its kind, so a
+    # rename can make one the other (GE3 to LAG7). The field means the same in
+    # both, and a change of kind keeps the value held when the new kind takes
+    # it, as it does here.
+    ("RoutedInterfaceGe", "RoutedInterfaceLag", "evdsl_modem_attached"): LAG_MODEM,
+    (
+        "RoutedInterfaceSfpStandard",
+        "RoutedInterfaceLag",
+        "evdsl_modem_attached",
+    ): LAG_MODEM,
+    ("RoutedInterfaceSfpDsl", "RoutedInterfaceLag", "evdsl_modem_attached"): LAG_MODEM,
+    ("RoutedInterfaceSfpGpon", "RoutedInterfaceLag", "evdsl_modem_attached"): LAG_MODEM,
     ("CssConfigGre", "CssConfigZscalerIpsec", "tunneling_protocol"): DISCRIMINATOR,
     ("CssConfigGre", "CssConfigGenericIpsec", "tunneling_protocol"): DISCRIMINATOR,
     (

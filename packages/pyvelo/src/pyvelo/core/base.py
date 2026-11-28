@@ -88,6 +88,7 @@ from pydantic import (
     model_serializer,
 )
 from pydantic.alias_generators import to_camel
+from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
 from .fields import (
@@ -107,8 +108,6 @@ from .fields import (
 from .owned import Owned, unwrap
 
 if TYPE_CHECKING:
-    from pydantic.fields import FieldInfo
-
     from .rebase import Path
 
 type JsonObject = dict[str, object]
@@ -1616,6 +1615,100 @@ def _variant_names(variants: Iterable[type[VcoModel]]) -> str:
     return " | ".join(variant.__name__ for variant in variants)
 
 
+def _discriminator_of(annotation: object) -> object | None:
+    """The discriminator of the union *annotation* is, or None if it has none.
+
+    It is read from the ``Annotated`` layers around the union: a
+    ``Discriminator``'s, or a ``Field(discriminator=...)``'s. It is a callable
+    or the name of a field.
+    """
+    while get_origin(annotation) is Annotated:
+        args = get_args(annotation)
+        for meta in args[1:]:
+            found = (
+                meta.discriminator
+                if isinstance(meta, (Discriminator, FieldInfo))
+                else None
+            )
+            if isinstance(found, Discriminator):
+                found = found.discriminator
+            if found is not None:
+                return found
+        annotation = args[0]
+    return None
+
+
+def _literal_values(annotation: object) -> tuple[object, ...]:
+    """The values of the ``Literal`` members of *annotation*."""
+    return tuple(
+        value
+        for member in _union_members(_unwrap_annotated(annotation))
+        if get_origin(inner := _unwrap_annotated(member)) is Literal
+        for value in get_args(inner)
+    )
+
+
+type _KindReader = Callable[[object], type[VcoModel] | None]
+
+
+def _kind_reader(
+    annotation: object, variants: Sequence[type[VcoModel]]
+) -> _KindReader | None:
+    """What gives the variant of a value of the union *annotation*, or None.
+
+    None when the union has no discriminator. A callable discriminator gives
+    a tag, and the variant is the one with that ``Tag``. A discriminator that
+    names a field gives the variant whose ``Literal`` holds the value of that
+    field (``_field_kind_reader``). The reader gives None for a value whose
+    tag no variant has.
+    """
+    discriminator = _discriminator_of(annotation)
+    if isinstance(discriminator, str):
+        return _field_kind_reader(discriminator, variants)
+    if not callable(discriminator):
+        return None
+    by_tag: dict[Hashable, type[VcoModel]] = {}
+    for member in _union_members(_unwrap_annotated(annotation)):
+        variant = _unwrap_annotated(member)
+        if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
+            continue
+        for meta in get_args(member)[1:]:
+            if isinstance(meta, Tag):
+                _ = by_tag.setdefault(meta.tag, variant)
+    tagged = cast("Callable[[object], Hashable]", discriminator)
+    return lambda value: by_tag.get(tagged(value))
+
+
+def _field_kind_reader(name: str, variants: Sequence[type[VcoModel]]) -> _KindReader:
+    """The variant whose ``Literal`` field *name* holds a value's, else None.
+
+    The value of the field is read from an object under the field's key or
+    its python name, and from a model as its attribute.
+    """
+    by_value: dict[object, type[VcoModel]] = {}
+    keys: list[str] = []
+    for variant in variants:
+        field_info = variant.model_fields.get(name)
+        if field_info is None:
+            continue
+        keys.append(_field_alias(field_info, name))
+        for value in _literal_values(_held_type(field_info)):
+            _ = by_value.setdefault(value, variant)
+    keys.append(name)
+
+    def read(value: object) -> type[VcoModel] | None:
+        if is_dict(value):
+            tag = next((value[k] for k in keys if k in value), None)
+        else:
+            tag = cast("object", getattr(value, name, None))
+        try:
+            return by_value.get(tag)
+        except TypeError:  # a value no Literal holds, and not hashable
+            return None
+
+    return read
+
+
 @dataclass(frozen=True)
 class ListItemType:
     """The VcoModel element type of a ``list[...]`` field.
@@ -1625,6 +1718,9 @@ class ListItemType:
     variant. ``fields`` are the fields of every variant; where two variants
     have a field of one name, the first variant's wins. Variants are expected
     to share the Resolvable / KeyField fields that ``_build_input`` looks at.
+
+    A field that holds one of several models, not in a list, has one too
+    (``field_model_union``).
     """
 
     annotation: object
@@ -1639,43 +1735,52 @@ class ListItemType:
         )
 
     @functools.cached_property
-    def _tagged_variants(
-        self,
-    ) -> tuple[Callable[[Any], Hashable], dict[Hashable, type[VcoModel]]] | None:
-        """The union's callable discriminator and the variant of each tag, or None.
+    def _reader(self) -> _KindReader | None:
+        return (
+            None
+            if len(self.variants) == 1
+            else _kind_reader(self.annotation, self.variants)
+        )
 
-        None when the element annotation carries no ``Discriminator`` whose
-        ``discriminator`` is a callable.
+    @property
+    def discriminated(self) -> bool:
+        """Whether a union whose discriminator picks the variant (``kind_of``)."""
+        return self._reader is not None
+
+    def kind_of(self, value: object) -> type[VcoModel] | None:
+        """The variant the union's discriminator gives for *value*, JSON or a model.
+
+        It reads only what the discriminator reads, so the rest of *value*
+        need not be valid. None for a union without a discriminator, and for
+        a value whose tag no variant has. The one variant of a single type.
         """
-        discriminators = [
-            meta.discriminator
-            for meta in get_args(self.annotation)[1:]
-            if isinstance(meta, Discriminator) and callable(meta.discriminator)
-        ]
-        if not discriminators:
+        if len(self.variants) == 1:
+            return self.variants[0]
+        reader = self._reader
+        return None if reader is None else reader(value)
+
+    def read_kind(self, value: object) -> type[VcoModel] | None:
+        """The variant *value*, a JSON item, is read as; None if none reads it.
+
+        The discriminator's (``kind_of``), or for a union without one the
+        variant validation reads it as.
+        """
+        if self.discriminated or len(self.variants) == 1:
+            return self.kind_of(value)
+        try:
+            read = self._union_adapter.validate_python(value)
+        except ValidationError:
             return None
-        by_tag: dict[Hashable, type[VcoModel]] = {}
-        for member in _union_members(_unwrap_annotated(self.annotation)):
-            variant = _unwrap_annotated(member)
-            if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
-                continue
-            for meta in get_args(member)[1:]:
-                if isinstance(meta, Tag):
-                    _ = by_tag.setdefault(meta.tag, variant)
-        return discriminators[0], by_tag
+        return type(read)
 
     def variant_of(self, value: object) -> type[VcoModel]:
         """The variant *value*, a JSON item or a model, is.
 
-        For a union, the variant whose ``Tag`` the union's callable
-        discriminator gives for *value*. The first variant with one variant,
-        with no callable discriminator, or for a tag that no variant carries.
+        The variant the discriminator gives (``kind_of``); the first variant
+        with one variant, with no discriminator, or for a tag that no variant
+        carries.
         """
-        tagged = self._tagged_variants
-        if len(self.variants) == 1 or tagged is None:
-            return self.variants[0]
-        discriminator, by_tag = tagged
-        return by_tag.get(discriminator(value), self.variants[0])
+        return self.kind_of(value) or self.variants[0]
 
     def validate(self, value: object, *, context: JsonObject | None = None) -> VcoModel:
         """*value* as the element type; for a union, the discriminator picks one."""
@@ -1692,6 +1797,35 @@ class ListItemType:
     def fields(self) -> dict[str, FieldInfo]:
         """The fields of every variant; for a name two variants have, the first's."""
         return _merged_fields(self.variants)
+
+
+def field_model_union(fi: FieldInfo) -> ListItemType | None:
+    """The union of models a field holds, not in a list; None for any other field.
+
+    ``MISSING`` and ``None`` are set aside. The union is taken as written, with
+    the discriminator of the field (``Field(discriminator=...)`` or a
+    ``Discriminator`` in its markers) or of an ``Annotated`` around it.
+    """
+    variants = _field_model_types(fi)
+    if len(variants) < 2:  # noqa: PLR2004  # a union has two members or more
+        return None
+    members = [
+        member
+        for member in _union_members(_held_type(fi))
+        if _unwrap_annotated(member) is not MISSING
+        and _unwrap_annotated(member) is not type(None)
+    ]
+    annotation: object = (
+        members[0] if len(members) == 1 else Union[tuple(members)]  # pyright: ignore[reportDeprecated]  # noqa: UP007
+    )
+    markers = [m for m in (fi.discriminator, *fi.metadata) if m is not None]
+    found = next((m for m in markers if isinstance(m, (str, Discriminator))), None)
+    if found is not None and _discriminator_of(annotation) is None:
+        annotation = Annotated[
+            annotation,
+            found if isinstance(found, Discriminator) else Discriminator(found),
+        ]
+    return ListItemType(annotation, variants)
 
 
 def list_item_type(fi: FieldInfo) -> ListItemType | None:

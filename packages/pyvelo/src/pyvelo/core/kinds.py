@@ -4,15 +4,18 @@ The members of a union of models (the kinds of a routed interface, of an NSD
 route) are subclasses of one base where they hold the same thing. A field the
 nearest common base declares means the same in both kinds, so an item that
 changes kind keeps it (``changed_kind``). A field each member declares for
-itself does not count, whatever its name: it may mean another thing, or take
-other values.
+itself is not shared, whatever its name: it may take other values. The item
+keeps its value only when the new kind's field takes it (``carried_fields``).
 """
 
 from collections.abc import Mapping
 
+from pydantic import ValidationError
 from pydantic.fields import FieldInfo
 
 from .base import VcoModel
+from .fields import is_new_item_id
+from .layers import inner_adapter
 
 
 def common_base(a: type[VcoModel], b: type[VcoModel]) -> type[VcoModel]:
@@ -53,20 +56,55 @@ def shared_fields(a: type[VcoModel], b: type[VcoModel]) -> tuple[str, ...]:
     )
 
 
+def carried_fields(item: VcoModel, new_cls: type[VcoModel]) -> dict[str, object]:
+    """What *item* holds that a *new_cls* made from it keeps, by python name.
+
+    The fields the two kinds share (``shared_fields``) that the item had set
+    (``model_fields_set``), as the item holds them. Then each field both
+    kinds declare that they do not share, when the value the item holds is
+    one the new kind's field takes: validated alone, as a patch value is
+    (``inner_adapter``). A value it refuses (another kind's tag, a model of
+    another class) is not kept, and the field takes its default. An item ID
+    (``NewItemId``) each kind declares for itself is the old kind's own, and
+    is not kept.
+    """
+    held = type(item)
+    shared = shared_fields(held, new_cls)
+    carried: dict[str, object] = {
+        name: getattr(item, name) for name in shared if name in item.model_fields_set
+    }
+    for name in held.model_fields:
+        if name in shared or name not in new_cls.model_fields:
+            continue
+        if name not in item.model_fields_set or is_new_item_id(
+            new_cls.model_fields[name]
+        ):
+            continue
+        value: object = getattr(item, name)
+        try:
+            _ = inner_adapter(new_cls, name).validate_python(
+                value, context={"patch": True}
+            )
+        except ValidationError:
+            continue
+        carried[name] = value
+    return carried
+
+
 def changed_kind[M: VcoModel](
     item: VcoModel,
     new_cls: type[M],
     given: Mapping[str, object] | None = None,
 ) -> M:
-    """A *new_cls* that holds what *item* holds in the fields the two kinds share.
+    """A *new_cls* that holds what *item* holds and the new kind keeps.
 
-    It is built with ``model_validate`` from the item's shared fields
-    (``shared_fields``), as the item holds them, in python names. Only the
-    fields the item had set (``model_fields_set``) are given, so a field the
-    item never read stays unset, and a field only *new_cls* has takes its
-    default. *given* holds the input of the fields *new_cls* requires and the
-    item cannot give, under the keys its validation reads; it is validated
-    with the rest, and a required field neither gives raises
+    It is built with ``model_validate`` from what the new kind keeps of the
+    item (``carried_fields``), in python names: the fields the two kinds
+    share, and those both declare where the new kind takes the value held.
+    A field the item never read stays unset, and a field only *new_cls* has
+    takes its default. *given* holds the input of the fields *new_cls*
+    requires and the item cannot give, under the keys its validation reads;
+    it is validated with the rest, and a required field neither gives raises
     ``ValidationError``.
 
     The new model takes the item's config context (``for_context``). It holds
@@ -74,11 +112,7 @@ def changed_kind[M: VcoModel](
     makes no ``NewItemId``: an ID the base declares is carried, and one that
     is not shared stays unset. It is not marked added.
     """
-    data: dict[str, object] = {
-        name: getattr(item, name)
-        for name in shared_fields(type(item), new_cls)
-        if name in item.model_fields_set
-    }
+    data = carried_fields(item, new_cls)
     if given is not None:
         data.update(given)
     context = item.config_context

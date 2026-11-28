@@ -48,6 +48,7 @@ from .base import (
     _is_mapping,  # pyright: ignore[reportPrivateUsage]
     _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
     _members_without_missing_and_none,  # pyright: ignore[reportPrivateUsage]
+    field_model_union,
     is_dict,
     is_list,
     list_item_type,
@@ -1047,8 +1048,8 @@ def _rebase_object(
         if dump_key not in before:
             out[key] = after[dump_key]
         else:
-            out[key] = _rebase(
-                value, before[dump_key], after[dump_key], node_child(node, dump_key)
+            out[key] = _rebase_field(
+                value, before[dump_key], after[dump_key], node, dump_key
             )
     out.update(
         {
@@ -1115,17 +1116,45 @@ def _rebase_keyed_list(
     ]
 
 
-def _rebase_item(raw: object, before: object, after: object, node: KeyedList) -> object:
-    """Rebase one item of a keyed list as the kind of item it now is.
+def _rebase_field(
+    raw: object, before: object, after: object, node: Node, key: object
+) -> object:
+    """Rebase the value of field *key* of the object *node* is.
 
-    An item whose kind changed (another variant of the list's union) keeps
-    none of the keys of *raw* that its new kind does not read: the keys only
-    its old kind read are dropped with that kind, and so are those no model
-    declares.
+    A field that holds one of several models is rebased as the kind of model
+    it now holds (``_rebase_union``).
     """
-    kind = node.item_of(after)
-    old_kind = node.item_of(before)
-    if kind is not old_kind and is_dict(raw) and is_dict(before):
+    child = node_child(node, key)
+    found = node_field(node, key)
+    union = None if found is None else field_model_union(found[1])
+    if union is None:
+        return _rebase(raw, before, after, child)
+    return _rebase_union(raw, before, after, union, child)
+
+
+def _rebase_item(raw: object, before: object, after: object, node: KeyedList) -> object:
+    """Rebase one item of a keyed list as the kind it now is (``_rebase_union``)."""
+    return _rebase_union(raw, before, after, node.items, node.item_of(after))
+
+
+def _rebase_union(
+    raw: object, before: object, after: object, union: ListItemType, node: Node
+) -> object:
+    """Rebase a value of the union of models *union* as the kind it now is.
+
+    The kinds are read from *before* and *after* (``ListItemType.read_kind``).
+    A value whose kind changed keeps none of the keys of *raw* that its new
+    kind does not read: the keys only its old kind read are dropped with that
+    kind, and so are those no model declares. When a kind cannot be read,
+    the value is rebased as *node*.
+    """
+    if not is_dict(before) or not is_dict(after) or same_json(before, after):
+        return _rebase(raw, before, after, node)
+    kind = union.read_kind(after)
+    old_kind = union.read_kind(before)
+    if kind is None or old_kind is None:
+        return _rebase(raw, before, after, node)
+    if kind is not old_kind and is_dict(raw):
         raw = {
             key: value
             for key, value in raw.items()

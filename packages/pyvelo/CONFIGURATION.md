@@ -411,21 +411,34 @@ through an edge or through a data center; the DSL settings of an SFP port are
 ADSL2 or VDSL2. A change of such an item, as an object under its selector or
 as an item of a list value, or an object on such a field, that makes it
 another kind changes its kind: `{"routed_interfaces": {"SFP1": {"sfp_type":
-"standard"}}}` makes a GPON port a standard SFP port. The kind is the one the
-item's own validation reads from the item with the change over it, or, when
-the change gives a field that another kind has and the item's kind lacks, the
-one kind that has every field the change gives. The item keeps its key, its
-place in the list and the fields the two kinds share: those their common base
-class declares (`pyvelo.core.kinds.shared_fields`), such as the port's
-addressing, OSPF settings and `trusted`. What only the old kind has is dropped
-(the GPON settings), and so are the item's keys that pyvelo does not model; the
+"standard"}}}` makes a GPON port a standard SFP port. A routed interface's
+name decides whether it is a GE port, an SFP port, a LAG, a cellular or a USB
+interface, and an SFP port's `sfp_type` decides its kind of SFP, so a rename
+can change the kind too: `{"GE3": {"name": "LAG7"}}` makes a GE port a LAG.
+Where the union has a discriminator, the kind is the one it reads from the
+item with the change over it, and the rest of the change need not be valid
+for that; a union without one takes the kind its validation reads. When the
+change gives a field that another kind has and the item's kind lacks, the
+kind is the one kind that has every field the change gives. The item keeps
+its key, its place in the list and the fields the two kinds share: those
+their common base class declares (`pyvelo.core.kinds.shared_fields`), such as
+the port's addressing, OSPF settings and `trusted`. A field both kinds declare
+for themselves keeps the value held when the new kind takes it (a Zscaler CSS
+tunnel's `SHA_256` stays `SHA_256` in a generic IPsec one), and otherwise
+takes the new kind's default (`pyvelo.core.kinds.carried_fields`). What only
+the old kind has is dropped (the GPON settings), and so are the item's keys
+that pyvelo does not model, in a field of such a union as in a list item; the
 plan removes them from the stored item. What only the new kind has takes what
-the change gives, or its default; a field the new kind requires must be in the
-change. The rest of the change is merged as any change is, so a full document
-of the item given back with its kind changed is accepted: a field only the old
-kind has, given as the item holds it, goes with the old kind, while one given
-another value, or a field neither kind has, raises. The item is not a new
-item: it plans as a change, and on an edge it turns on its override flag.
+the change gives, or its default. The new kind must be valid: a field it
+requires must be in the change, and what it refuses is refused with a message
+that says the change makes the item that kind and which keys of the change
+decide it, so the change can be completed or those keys left out. The rest of
+the change is merged as any change is, so a full document of the item given
+back with its kind changed is accepted: a field only the old kind has, given
+as the item holds it, goes with the old kind; given another value it is
+refused, since it would be dropped with the old kind; a field neither kind
+has raises. The item is not a new item: it plans as a change, and on an edge
+it turns on its override flag.
 
 `list_kind` (`pyvelo.core`) reports a sixth value, `"undeclared"`, for a list
 of models that declares neither `KeyField` nor `Positional()`. A patch treats

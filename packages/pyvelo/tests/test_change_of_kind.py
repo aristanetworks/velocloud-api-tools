@@ -141,11 +141,11 @@ def test_the_same_change_as_a_list_value() -> None:
 
 def test_a_field_only_the_old_kind_has_given_another_value_is_refused() -> None:
     # Given back as held it goes with the old kind; given another value it is
-    # an edit the new kind cannot hold.
+    # an edit the new kind cannot hold, and would be lost with the old kind.
     module = edge_ds(SFP1_GPON)
     other = {**GPON_SETTINGS, "subscriberLocationId": "y"}
 
-    with pytest.raises(PatchError, match="has no field 'gpon_settings'"):
+    with pytest.raises(PatchError) as raised:
         _ = module.data.merge_patch(
             {
                 "routed_interfaces": {
@@ -153,6 +153,14 @@ def test_a_field_only_the_old_kind_has_given_another_value_is_refused() -> None:
                 }
             }
         )
+    assert str(raised.value.path) == "routed_interfaces[SFP1].gpon_settings"
+    assert raised.value.message == (
+        "this change makes routed_interfaces[SFP1] a RoutedInterfaceSfpStandard "
+        "(sfp_type 'standard'), and gpon_settings is a field of "
+        "RoutedInterfaceSfpGpon, the kind it leaves: the field goes with that "
+        "kind, and the value given with it. Leave gpon_settings out, or give it "
+        "as the item holds it"
+    )
 
 
 def test_a_field_of_neither_kind_is_refused() -> None:
@@ -198,22 +206,117 @@ def test_standard_to_gpon_takes_the_required_settings_from_the_change() -> None:
 MISSING_SETTINGS: dict[str, Any] = {"subscriber_location_mode": "ASCII"}
 
 
-def test_a_new_kind_with_a_required_field_the_change_lacks_is_refused() -> None:
-    standard = {
-        k: v for k, v in SFP1_GPON.items() if k not in ("sfpType", "gponSettings")
-    }
-    module = edge_ds(standard)
-    before = interfaces(module)
+STANDARD: dict[str, Any] = {
+    k: v for k, v in SFP1_GPON.items() if k not in ("sfpType", "gponSettings")
+}
 
-    with pytest.raises(PatchError, match="gpon_settings"):
-        _ = module.data.merge_patch(
-            {
-                "routed_interfaces": {
-                    "SFP1": {"sfp_type": "gpon", "gpon_settings": MISSING_SETTINGS}
-                }
-            }
-        )
+
+def refusal(module: DeviceSettingsConfigurationModule, change: object) -> PatchError:
+    before = interfaces(module)
+    with pytest.raises(PatchError) as raised:
+        _ = module.data.merge_patch({"routed_interfaces": change})
     assert interfaces(module) == before
+    return raised.value
+
+
+def made(new: str, by: str, old: str, item: str = "SFP1") -> str:
+    """The part of a refusal that says the change makes the item another kind."""
+    keys = " and ".join(part.split(" ")[0] for part in by.split(", "))
+    return (
+        f"this change makes routed_interfaces[{item}] a {new} ({by}), so what it "
+        f"holds must be what a {new} takes. Give that, or leave out {keys} to "
+        f"keep it a {old}"
+    )
+
+
+def test_a_new_kind_with_a_required_field_the_change_lacks_is_refused() -> None:
+    error = refusal(
+        edge_ds(STANDARD),
+        {"SFP1": {"sfp_type": "gpon", "gpon_settings": MISSING_SETTINGS}},
+    )
+
+    assert str(error.path) == "routed_interfaces[SFP1]"
+    assert error.message == (
+        "invalid value: gpon_settings.subscriber_location_id: Field required; "
+        + made(
+            "RoutedInterfaceSfpGpon", "sfp_type 'gpon'", "RoutedInterfaceSfpStandard"
+        )
+    )
+
+
+def test_a_new_kind_whose_required_field_the_change_leaves_out_is_refused() -> None:
+    error = refusal(edge_ds(STANDARD), {"SFP1": {"sfp_type": "gpon"}})
+
+    assert str(error.path) == "routed_interfaces[SFP1]"
+    assert error.message.startswith("invalid value: gpon_settings: Field required; ")
+    assert error.message.endswith(
+        made("RoutedInterfaceSfpGpon", "sfp_type 'gpon'", "RoutedInterfaceSfpStandard")
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "change", "new", "old"),
+    [
+        (
+            STANDARD,
+            {
+                "sfp_type": "gpon",
+                "trusted": "zz",
+                "gpon_settings": {
+                    "subscriber_location_id": "x",
+                    "subscriber_location_mode": "ASCII",
+                },
+            },
+            ("RoutedInterfaceSfpGpon", "sfp_type 'gpon'"),
+            "RoutedInterfaceSfpStandard",
+        ),
+        (
+            SFP1_GPON,
+            {"sfp_type": "standard", "trusted": "zz"},
+            ("RoutedInterfaceSfpStandard", "sfp_type 'standard'"),
+            "RoutedInterfaceSfpGpon",
+        ),
+    ],
+)
+def test_a_bad_value_in_a_change_of_kind_is_refused_as_the_new_kind(
+    raw: dict[str, Any], change: dict[str, Any], new: tuple[str, str], old: str
+) -> None:
+    error = refusal(edge_ds(raw), {"SFP1": change})
+
+    assert str(error.path) == "routed_interfaces[SFP1].trusted"
+    assert error.message.startswith("invalid value: ")
+    assert "valid boolean" in error.message
+    assert error.message.endswith(made(*new, old))
+
+
+def test_a_rename_to_a_kind_whose_criteria_the_item_does_not_meet_is_refused() -> None:
+    error = refusal(edge_ds(STANDARD), {"GE3": {"name": "SFP5", "sfp_type": "gpon"}})
+
+    assert str(error.path) == "routed_interfaces[GE3]"
+    assert error.message.startswith("invalid value: gpon_settings: Field required; ")
+    assert error.message.endswith(
+        made(
+            "RoutedInterfaceSfpGpon",
+            "name 'SFP5', sfp_type 'gpon'",
+            "RoutedInterfaceGe",
+            item="GE3",
+        )
+    )
+
+
+def test_a_rename_to_a_lag_keeps_a_field_both_kinds_declare() -> None:
+    # A GE port and a LAG each declare evdsl_modem_attached: the value held
+    # is one a LAG takes, so the LAG keeps it.
+    module = edge_ds(STANDARD)
+    _ = module.data.merge_patch(
+        {"routed_interfaces": {"GE3": {"evdsl_modem_attached": True}}}
+    )
+
+    _ = module.data.merge_patch({"routed_interfaces": {"GE3": {"name": "LAG7"}}})
+
+    lag = interfaces(module)[0]
+    assert type(lag).__name__ == "RoutedInterfaceLag"
+    assert lag.evdsl_modem_attached is True
 
 
 # --- NSD routes: an undeclared list ----------------------------------------------
@@ -386,6 +489,61 @@ def test_a_union_field_changing_kind_keeps_its_shared_fields() -> None:
     }
 
 
+def dsl_sfp_with_a_future_key() -> DeviceSettingsConfigurationModule:
+    module = dsl_sfp()
+    raw = ds_raw(
+        {
+            "name": "SFP1",
+            "sfpType": "dsl",
+            "trusted": True,
+            "dslSettings": {
+                **module.data.model_dump(mode="json")["routedInterfaces"][1][
+                    "dslSettings"
+                ],
+                "futureDsl": 1,
+            },
+        }
+    )
+    module = DeviceSettingsConfigurationModule.model_validate(
+        make_module_json("deviceSettings", raw)
+    )
+    _ = module.data.for_edge()
+    return module
+
+
+def test_a_union_field_changing_kind_drops_the_keys_no_model_declares() -> None:
+    module = dsl_sfp_with_a_future_key()
+
+    _ = module.data.merge_patch(
+        {
+            "routed_interfaces": {
+                "SFP1": {
+                    "dsl_settings": {"mode": "vdsl2", "properties": {"profile": "17a"}}
+                }
+            }
+        }
+    )
+
+    plan = plan_module(module, level=EDGE)
+    assert plan.data["routedInterfaces"][1]["dslSettings"] == {
+        "mode": "vdsl2",
+        "properties": {"profile": "17a"},
+    }
+
+
+def test_a_union_field_edit_that_keeps_its_kind_keeps_the_undeclared_keys() -> None:
+    module = dsl_sfp_with_a_future_key()
+
+    _ = module.data.merge_patch(
+        {"routed_interfaces": {"SFP1": {"dsl_settings": {"properties": {"pvc": "2"}}}}}
+    )
+
+    written = plan_module(module, level=EDGE).data["routedInterfaces"][1]
+    assert written["dslSettings"]["futureDsl"] == 1
+    assert written["dslSettings"]["mode"] == "adsl2"
+    assert written["dslSettings"]["properties"]["pvc"] == "2"
+
+
 def test_a_css_config_changing_kind_keeps_its_shared_fields() -> None:
     css = SegmentCss.model_validate(
         {
@@ -410,7 +568,10 @@ def test_a_css_config_changing_kind_keeps_its_shared_fields() -> None:
     for name in shared:
         assert getattr(generic, name) == getattr(zscaler, name), name
     assert generic.ipsec_proposal.life_time_seconds == 3600
-    assert generic.authentication_algorithm == "SHA_1"
+    # Both kinds declare it, with other values: the one held is one the new
+    # kind takes, so it is kept. The IKE proposals are models of their own.
+    assert generic.authentication_algorithm == "SHA_256"
+    assert type(generic.ike_proposal) is not type(zscaler.ike_proposal)
 
 
 # --- local models -------------------------------------------------------------------
@@ -494,6 +655,34 @@ def test_a_change_of_kind_is_a_change_when_the_shared_fields_are_equal() -> None
     assert holder.model_dump(mode="json")["things"] == [
         {"id": ID, "name": "n", "kind": "b", "b": 0}
     ]
+
+
+class _Sized(VcoModel):
+    name: str = ""
+
+
+class _SizedA(_Sized):
+    size: Literal["s", "m"] = "s"
+    weight: int = 1
+
+
+class _SizedB(_Sized):
+    size: Literal["m", "l"] = "l"
+    weight: Literal[1, 2] = 2
+
+
+def test_a_field_both_kinds_declare_keeps_a_held_value_the_new_kind_takes() -> None:
+    changed = changed_kind(_SizedA.model_validate({"size": "m", "weight": 1}), _SizedB)
+
+    assert (changed.size, changed.weight) == ("m", 1)
+    assert changed.model_fields_set == {"size", "weight"}
+
+
+def test_a_field_both_kinds_declare_takes_its_default_for_a_value_it_refuses() -> None:
+    changed = changed_kind(_SizedA.model_validate({"size": "s", "weight": 5}), _SizedB)
+
+    assert (changed.size, changed.weight) == ("l", 2)
+    assert changed.model_fields_set == set()
 
 
 # --- the helpers ----------------------------------------------------------------------
