@@ -244,6 +244,20 @@ def test_null_on_a_stored_null_is_no_change_unless_inheriting_stores_a_reset() -
     assert _dump(e)["affinity"] == {"override": False, "affinity": []}
 
 
+def test_a_flag_off_object_given_back_as_stored_is_no_change() -> None:
+    # The field is not presence_wins: the edge runs with the profile's value,
+    # not the stored object, so the object given back is compared whole.
+    e, _ = _bound(affinity={"override": False, "affinity": ["stale"]})
+    before = _dump(e)
+    _ = e.merge_patch(e.model_dump(mode="json"))
+    assert _dump(e) == before
+    assert e.affinity.is_local is False
+    # One that differs names the flag: refused, as before.
+    with pytest.raises(PatchError, match="is the flag that says"):
+        _ = e.merge_patch({"affinity": {"override": False, "affinity": ["new"]}})
+    assert _dump(e) == before
+
+
 def test_the_flag_is_refused_beside_a_value_too() -> None:
     e, _ = _bound(affinity={"override": True})
     with pytest.raises(PatchError, match="null") as exc:

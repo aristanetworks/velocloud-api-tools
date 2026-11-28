@@ -618,7 +618,7 @@ def _merge_model(
     profile's, as a document made from the profile's dump has it.
     """
     fields = type(model).model_fields
-    updates = _patch_updates(model, patch, path, built=built)
+    updates = _patch_updates(model, patch, resolvers, path, built=built)
     if not built:
         unchanged = _inherited_unchanged(model, updates, resolvers, path)
         unchanged |= _null_unchanged(model, updates)
@@ -649,7 +649,12 @@ def _merge_model(
 
 
 def _patch_updates(
-    model: VcoModel, patch: Mapping[object, object], path: Path, *, built: bool
+    model: VcoModel,
+    patch: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    *,
+    built: bool,
 ) -> list[tuple[str, object]]:
     """(python name, value) for each key of *patch*, as ``_merge_model`` merges them.
 
@@ -662,8 +667,8 @@ def _patch_updates(
     for _, name, value in _patch_fields(names, model_cls.__name__, patch, path):
         if _keeps_secret(model, name, value, path.child(name), built=built):
             continue
-        given = _without_held_flag(model, name, value)
-        if given is not _HELD_FLAG_ONLY:
+        given = _without_held_flag(model, name, value, resolvers, path.child(name))
+        if given is not _NO_CHANGE:
             updates.append((name, given))
     return updates
 
@@ -785,20 +790,31 @@ def _equal_when_local(
     )
 
 
-_HELD_FLAG_ONLY: Final = object()
-"""What ``_without_held_flag`` gives for an object that held the stored flag alone."""
+_NO_CHANGE: Final = object()
+"""What ``_without_held_flag`` gives for an object that is no change to the field."""
 
 
-def _without_held_flag(model: VcoModel, name: str, value: object) -> object:
-    """*value* without the flag key of a ``ByFlag`` object, where it is the stored flag.
+def _without_held_flag(
+    model: VcoModel,
+    name: str,
+    value: object,
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> object:
+    """*value*, an object for a ``ByFlag`` field, less a flag key equal to the stored.
 
     Field *name* of *model* is an ``Owned`` that stores an object, and
-    *value*, an object, names the flag once with the value the stored object
-    holds: a dump of the field given back. The key is no change, so it is
-    left out before ``_refuse_flag_key`` refuses a flag key; one that differs
-    is still refused. ``_HELD_FLAG_ONLY`` when the flag key was all *value*
-    gave: the field is left out of the merge, and an empty object, which
-    makes a value local, is not made of it.
+    *value* names the flag once with the value the stored object holds: a
+    dump of the field given back. Where the edge runs with the stored object
+    (it is local, or a ``presence_wins`` object kept with its flag off), the
+    key is no change and is left out before ``_refuse_flag_key`` refuses a
+    flag key. Elsewhere the edge runs with the profile's value, not the one
+    stored, so the flag is no change only beside an object that, merged into
+    a copy of the stored one, leaves it as it is: the whole object is then
+    no change. ``_NO_CHANGE`` when nothing is left to merge: the field is
+    left out, and an empty object, which makes a value local, is not made
+    of it. A flag key that differs, or beside a change to an object the edge
+    does not run with, is left in, to be refused.
     """
     held = _field_value(model, name)
     if not (isinstance(held, Owned) and is_dict(value)):
@@ -812,46 +828,66 @@ def _without_held_flag(model: VcoModel, name: str, value: object) -> object:
     if len(keys) != 1 or not same_json(value[keys[0]], getattr(stored, encoding.flag)):
         return value
     rest = {k: v for k, v in value.items() if k != keys[0]}
-    return rest or _HELD_FLAG_ONLY
+    if not held.localize_copies:
+        return rest or _NO_CHANGE
+    return _NO_CHANGE if _leaves_as_stored(stored, rest, resolvers, path) else value
+
+
+def _leaves_as_stored(
+    stored: VcoModel,
+    patch: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> bool:
+    """Whether *patch*, merged into a copy of *stored*, leaves it as it is.
+
+    A patch the merge refuses is not: the merge of the real value decides.
+    """
+    trial = copy.deepcopy(stored)
+    try:
+        _merge_model(trial, patch, resolvers, path)
+    except PatchError:
+        return False
+    return same_held(trial, stored)
 
 
 def _null_unchanged(model: VcoModel, updates: Sequence[tuple[str, object]]) -> set[str]:
-    """The fields *updates* gives ``null`` that inheriting leaves as they are stored.
+    """The fields *updates* gives ``null`` where it leaves the edge as it is stored.
 
     *model* is an edge layer. ``null`` on an ``Owned`` inherits it, and a
     member of a coupled group inherits the whole group (``_merge_owned``).
-    It is no change when each ``Owned`` it inherits stores what it would
-    store inherited (``Owned.stored_when_inherited``: nothing, or a reset
-    object), or stores a ``null`` the patch gives back: a stored ``null``
-    dumps as ``null``. A field whose ``null`` would store a reset object in
-    place of a stored ``null`` changes.
+    A ``null`` given to an ``Owned`` that stores ``null`` is that value given
+    back (a stored ``null`` dumps as ``null``, and cannot be local), so it is
+    no change, whether its group is local or not; but where inheriting
+    stores a reset object, it stores that in place of the ``null``. Any
+    other ``null`` is no change when each ``Owned`` it inherits stores what
+    it would store inherited (``Owned.stored_when_inherited``: nothing, or a
+    reset object).
     """
     if not isinstance(model, Layered):
         return set()
-    given = dict(updates)
     unchanged: set[str] = set()
     for name, value in updates:
-        if value is not None or not isinstance(_field_value(model, name), Owned):
+        held = _field_value(model, name)
+        if value is not None or not isinstance(held, Owned):
+            continue
+        owned = cast("Owned[object]", held)
+        if owned.stored is None and owned.stored_when_inherited is MISSING:
+            unchanged.add(name)
             continue
         group = group_of(cast("Layered[Edge]", model), name)
         members = (name,) if group is None else group.members(type(model))
         if all(
-            _inherits_as_stored(
-                cast("Owned[object]", _field_value(model, member)),
-                null_given=member in given and given[member] is None,
-            )
+            _inherits_as_stored(cast("Owned[object]", _field_value(model, member)))
             for member in members
         ):
             unchanged.add(name)
     return unchanged
 
 
-def _inherits_as_stored(owned: Owned[object], *, null_given: bool) -> bool:
-    """Whether *owned* inherited stores what it stores, or a ``null`` it is given."""
-    inherited = owned.stored_when_inherited
-    if null_given and owned.stored is None and inherited is MISSING:
-        return True
-    return same_held(inherited, owned.stored)
+def _inherits_as_stored(owned: Owned[object]) -> bool:
+    """Whether *owned*, inherited, stores what it stores now."""
+    return same_held(owned.stored_when_inherited, owned.stored)
 
 
 def _copied_from_profile(

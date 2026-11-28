@@ -175,8 +175,34 @@ def firewall_edge() -> tuple[
     return edge, profile
 
 
+def firewall_local_group_edge() -> tuple[
+    FirewallConfigurationModule[Edge], FirewallConfigurationModule[Profile]
+]:
+    """An edge firewall whose stateful group is local, with ``null`` for one member.
+
+    The anchor ``statefulFirewallSettings`` is the edge's own object, so the
+    group is local; ``statefulFirewallSettingsV6`` is a stored ``null``.
+    """
+    local, profile = firewall_edge()
+    local.data.stateful.localize()
+    anchor = local.data.model_dump(mode="json", by_alias=True)
+    raw = {
+        "segments": [{"segment": desc(0, "Global Segment")}],
+        "statefulFirewallSettings": anchor["statefulFirewallSettings"],
+        "statefulFirewallSettingsV6": None,
+    }
+    edge = fw(raw, layer=Edge)
+    bind_layers(edge.data, profile.data)
+    assert edge.data.stateful.is_local
+    return edge, profile
+
+
 @pytest.mark.parametrize("form", ["model_dump", "named_dump"])
-@pytest.mark.parametrize("pair", [qos_edge, firewall_edge], ids=["qos", "firewall"])
+@pytest.mark.parametrize(
+    "pair",
+    [qos_edge, firewall_edge, firewall_local_group_edge],
+    ids=["qos", "firewall", "firewall_local_group"],
+)
 def test_an_edge_module_given_back_plans_nothing(pair: Any, form: str) -> None:
     edge, profile = pair()
     raw = copy.deepcopy(edge.raw_data)
@@ -200,12 +226,11 @@ def test_null_given_for_a_stored_null_is_no_change() -> None:
     assert plan_module(edge, level=EDGE, profile=profile).operation == "none"
 
 
-def test_null_for_a_stored_null_beside_a_local_member_inherits_the_group() -> None:
+def test_null_on_a_member_holding_an_object_inherits_the_group() -> None:
     edge, _ = firewall_edge()
     edge.data.stateful.localize()
     assert edge.data.stateful_firewall_settings_v6.is_local
-    edge.data.stateful_firewall_settings.stored = None  # pyright: ignore[reportAttributeAccessIssue]
-    _ = edge.data.merge_patch({"stateful_firewall_settings": None})
+    _ = edge.data.merge_patch({"stateful_firewall_settings_v6": None})
     assert edge.data.stateful_firewall_settings_v6.stored is MISSING
     assert edge.data.stateful_firewall_settings.stored is MISSING
 
