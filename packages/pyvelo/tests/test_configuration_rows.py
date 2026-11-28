@@ -9,6 +9,9 @@ import copy
 
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import GetConfigurationWith
+from pyvelo.client.operations.configuration import (
+    _read_versions,  # pyright: ignore[reportPrivateUsage]
+)
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleVersion,
     GetConfiguration,
@@ -75,3 +78,23 @@ async def test_the_versions_of_a_configurations_modules_are_read_without_data(
         )
     )
     assert [v.id_ for v in named] == [BROKEN_ID]
+
+
+async def test_the_versions_of_all_a_configurations_modules_take_one_request(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = a_store_holding(unset_provider_module())
+    _ = with_a_row_that_does_not_parse(store)
+    store.rows[BROKEN_ID]["version"] = "v7"
+    client = await mock_vco_client(store)
+    assert await _read_versions(client, CONFIG, None) == {
+        DS_ID: "v1",
+        BROKEN_ID: "v7",
+    }
+    assert methods(store) == ["configuration/getConfigurationModules"]
+    assert "modules" not in store.requests[0][1]
+    named = await _read_versions(
+        client, CONFIG, None, modules=[ConfigurationModuleName.QOS]
+    )
+    assert named == {BROKEN_ID: "v7"}
+    assert store.requests[1][1]["modules"] == ["QOS"]

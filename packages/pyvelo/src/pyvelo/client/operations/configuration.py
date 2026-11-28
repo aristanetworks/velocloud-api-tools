@@ -261,30 +261,52 @@ def _parse_row(
     ).root[0]
 
 
+async def _read_versions(
+    client: _ConfiguringClient,
+    configuration_id: int,
+    enterprise_id: int | None,
+    *,
+    modules: Sequence[ConfigurationModuleName] | None = None,
+) -> dict[int, str | None]:
+    """The ``version`` the VCO holds now for each module of a configuration.
+
+    By module ID, read from the rows without their data: of every module of
+    configuration *configuration_id*, or with *modules* of the modules of
+    those names only. A module the configuration does not hold has no entry.
+
+    One request: ``configuration/getConfigurationModules`` with ``noData``.
+    Any error of the request propagates.
+    """
+    rows = await client.get_configuration_module_versions(
+        GetConfigurationModules(
+            enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+            configuration_id=configuration_id,
+            modules=MISSING if modules is None else list(modules),
+        )
+    )
+    return {row.id_: row.version for row in rows}
+
+
 async def _read_version(
     client: _ConfiguringClient,
     module: ConfigurationModuleBase,
     enterprise_id: int | None,
 ) -> str | None:
-    """The ``version`` the VCO holds for *module* now.
+    """The ``version`` the VCO holds for *module* now; None when no row has its ID.
 
-    It is read from the row with its ID, without its data; None when no row has it.
-
-    One request: ``configuration/getConfigurationModules`` with ``noData``,
-    filtered to the module's name. Raises ``ValueError`` when *module* has no
-    ``configuration_id``. Any error of the request propagates.
+    ``_read_versions`` of its configuration, filtered to the module's name.
+    Raises ``ValueError`` when *module* has no ``configuration_id``.
     """
     configuration_id = module.configuration_id
     if configuration_id is None:
         raise ValueError("the module has no configuration ID to read its version by")
-    rows = await client.get_configuration_module_versions(
-        GetConfigurationModules(
-            enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
-            configuration_id=configuration_id,
-            modules=[ConfigurationModuleName(str(getattr(module, "name", MISSING)))],
-        )
+    versions = await _read_versions(
+        client,
+        configuration_id,
+        enterprise_id,
+        modules=[ConfigurationModuleName(str(getattr(module, "name", MISSING)))],
     )
-    return next((row.version for row in rows if row.id_ == module.id_), None)
+    return versions.get(module.id_)
 
 
 async def _read_held(
