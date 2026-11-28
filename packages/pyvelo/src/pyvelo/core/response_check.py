@@ -100,7 +100,6 @@ from .rebase import (
     pair_same,
     pair_unique,
     place_of,
-    python_path,
     read_path,
     staying,
 )
@@ -178,14 +177,6 @@ class PlannedChange:
         """Whether this is the order entry of a keyed list."""
         return self.moves is not None
 
-    def python_path(self, model: type[VcoModel] | None) -> Path:
-        """The path in the names a patch of *model* is written in.
-
-        *model* is the module's data class. The path of a ``refs`` entry is
-        returned as it is: a row of refs is not a field of the data.
-        """
-        return self.path if self.part == "refs" else python_path(self.path, model)
-
     @property
     def clash(self) -> bool:
         """The stored value is not the one read: something else changed it too.
@@ -222,14 +213,6 @@ class ServerChange:
     merged: bool = False
     """The change was found before the write and merged into it: the plan was
     rebased onto the module as it was then, so the write sent it as it was."""
-
-    def python_path(self, model: type[VcoModel] | None) -> Path:
-        """The path in the names a patch of *model* is written in.
-
-        *model* is the module's data class. The path of a ``refs`` entry is
-        returned as it is: a row of refs is not a field of the data.
-        """
-        return self.path if self.part == "refs" else python_path(self.path, model)
 
 
 @dataclass(frozen=True, slots=True)

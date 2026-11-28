@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from pyvelo.core.rebase import Path
+from pyvelo.core.rebase import Path, path_segment
 
 
 @dataclass
@@ -31,7 +31,14 @@ class ValidationWarning:
     segment: str | None = None
     """The name of the segment the warning is about, where it is about one.
 
-    For a ref row that nothing in the data names it is the one place that
-    says which segment the row is of. None for a warning a module's plan
-    gives at a field: there the path names the segment.
+    A warning whose path names its segment (``segments[Guest]...``) has that
+    name, taken from the path (``path_segment``) when none is given, so that
+    every warning about one segment is found by its name. For a ref row that
+    nothing in the data names it is the one place that says which segment
+    the row is of.
     """
+
+    def __post_init__(self) -> None:
+        """Take the segment from the path where none is given."""
+        if self.segment is None:
+            self.segment = path_segment(self.path)

@@ -36,6 +36,7 @@ from pyvelo.config.effective import (
     FINDINGS,
     UNMODELED_KEYS,
     EffectiveIgnore,
+    EffectiveIgnoreError,
     compare_module,
     module_attribute,
     shown_effective_path,
@@ -1974,14 +1975,156 @@ async def test_an_ignore_is_written_in_the_vcos_keys_and_shown_in_names() -> Non
     (entry,) = (e for e in entries if e.category is EffectiveCategory.IGNORED)
     assert (entry.module, entry.reason) == ("business_policy", "known")
     assert entry.path == "segments[Guest].rules[#0].rule_logical_id"
-    # The same text in names is no ignore: it matches no path of the comparison.
+    # The same text in names is refused: it would match no path of the comparison.
     named = [EffectiveIgnore("QOS", str(entry.path), "known")]
-    entries = compare_module(
-        "QOS", state.effective.qos, composed_qos(client), ignores=named
+    with pytest.raises(EffectiveIgnoreError) as refused:
+        compare_module("QOS", state.effective.qos, composed_qos(client), ignores=named)
+    assert refused.value.vco_form == ignores[0]
+
+
+SHOWN = 'segments["Global Segment"].rules[#0].rule_logical_id'
+VCO = "segments[0].rules[0].ruleLogicalId"
+
+
+async def refused_ignore(module: str, path: str) -> EffectiveIgnoreError:
+    _, state, client = await loaded()
+    with pytest.raises(EffectiveIgnoreError) as refused:
+        compare_module(
+            "QOS",
+            state.effective.qos,
+            composed_qos(client),
+            ignores=[EffectiveIgnore(module, path, "r")],
+        )
+    return refused.value
+
+
+async def test_an_ignore_copied_from_a_shown_difference_is_refused() -> None:
+    refused = await refused_ignore("business_policy", SHOWN)
+
+    assert refused.ignore == EffectiveIgnore("business_policy", SHOWN, "r")
+    assert refused.vco_form == EffectiveIgnore("QOS", VCO, "r")
+    text = str(refused)
+    assert "would match nothing" in text
+    assert "the difference it names would still be shown" in text
+    assert (
+        text == f"EffectiveIgnore('business_policy', {SHOWN!r}) is written as a "
+        "difference is shown, and an ignore is matched in the VCO's keys: it "
+        "would match nothing, so the difference it names would still be shown. "
+        f"Write it as EffectiveIgnore('QOS', {VCO!r})."
     )
-    assert [e.category for e in entries if e.path == entry.path] == [
-        EffectiveCategory.DIFFERS
+
+
+@pytest.mark.parametrize(
+    ("module", "path", "vco_path"),
+    [
+        ("business_policy", VCO, VCO),
+        ("QOS", "segments[0].rules[#0].ruleLogicalId", VCO),
+        ("QOS", "segments[0].rules[0].rule_logical_id", VCO),
+        ("QOS", 'segments["Global Segment"].rules[0].ruleLogicalId', VCO),
+        ("QOS", "segments[Global Segment].rules[0].ruleLogicalId", VCO),
+    ],
+)
+async def test_one_part_in_the_shown_form_is_refused_with_the_vco_form(
+    module: str, path: str, vco_path: str
+) -> None:
+    refused = await refused_ignore(module, path)
+
+    assert refused.vco_form == EffectiveIgnore("QOS", vco_path, "r")
+    assert f"Write it as EffectiveIgnore('QOS', {vco_path!r})." in str(refused)
+
+
+async def test_an_ignore_with_no_vco_form_is_refused_without_one() -> None:
+    refused = await refused_ignore("QOS", "segments[Nobody].rules[0].ruleLogicalId")
+
+    assert refused.vco_form is None
+    text = str(refused)
+    assert "would match nothing" in text
+    assert "segments[<segmentId>]" in text
+    assert "[<index>]" in text
+    assert "Write it as" not in text
+
+
+async def test_an_item_written_by_name_below_another_list_has_no_vco_form() -> None:
+    refused = await refused_ignore("QOS", "segments[0].rules[e1].ruleLogicalId")
+
+    assert refused.vco_form is None
+
+
+async def test_an_ignore_in_the_vcos_form_still_matches() -> None:
+    _, state, client = await loaded()
+    composed_segment(composed_qos(client), 0)["rules"][0]["ruleLogicalId"] = OTHER_RULE
+    ignores = [EffectiveIgnore("QOS", VCO, "r")]
+    entries = compare_module(
+        "QOS", state.effective.qos, composed_qos(client), ignores=ignores
+    )
+
+    (entry,) = (e for e in entries if e.category is EffectiveCategory.IGNORED)
+    assert (entry.path, entry.reason) == (f"{GLOBAL}.rules[#0].rule_logical_id", "r")
+
+
+async def test_wildcards_are_not_refused() -> None:
+    _, state, client = await loaded()
+    ignores = [
+        EffectiveIgnore("QOS", "segments[*].rules[*]", "r"),
+        EffectiveIgnore("QOS", "*.rules", "r"),
+        EffectiveIgnore("QOS", "segments[*].rules[*].ruleLogicalId", "r"),
     ]
+    entries = compare_module(
+        "QOS", state.effective.qos, composed_qos(client), ignores=ignores
+    )
+    assert not [e for e in entries if e.category in FINDINGS]
+
+
+async def test_a_field_whose_attribute_and_wire_key_are_the_same_is_not_refused() -> (
+    None
+):
+    _, state, client = await loaded()
+    server = composed_modules(client)
+    server["syslog_forwarding"] = False
+    entries = compare_module(
+        "firewall",
+        state.effective.firewall,
+        server,
+        ignores=[EffectiveIgnore("firewall", "syslog_forwarding", "r")],
+    )
+    ignored = [e for e in entries if e.category is EffectiveCategory.IGNORED]
+    assert [e.path for e in ignored] == ["syslog_forwarding"]
+
+
+class Crossed(Layered[L]):
+    """A field whose attribute is the wire key of another."""
+
+    first: Annotated[str, Alias("second")] = ""
+    second: Annotated[str, Alias("third")] = ""
+
+
+def test_a_name_that_is_a_wire_key_and_another_fields_attribute_is_not_refused() -> (
+    None
+):
+    profile = Crossed[Profile].model_validate({"second": "a", "third": "b"})
+    view = effective_view(None, profile, Crossed[Effective])
+    server: Json = {"second": "a", "third": "b"}
+
+    # `second` is the wire key of `first` and the attribute of another field.
+    ignores = [EffectiveIgnore("m", "second", "r"), EffectiveIgnore("m", "third", "r")]
+    entries = compare_module("m", view, server, ignores=ignores)
+    assert not [e for e in entries if e.category in FINDINGS]
+    assert "second" in {e.path for e in entries}
+    # `first` is only an attribute: the VCO writes it `second`.
+    with pytest.raises(EffectiveIgnoreError) as refused:
+        compare_module("m", view, server, ignores=[EffectiveIgnore("m", "first", "r")])
+    assert refused.value.vco_form == EffectiveIgnore("m", "second", "r")
+
+
+async def test_an_ignore_of_another_module_is_neither_applied_nor_refused() -> None:
+    _, state, client = await loaded()
+    server = composed_modules(client)
+    # Written in the shown form, but for the module the comparison is not of.
+    ignores = [EffectiveIgnore("business_policy", SHOWN, "r")]
+    entries = compare_module(
+        "firewall", state.effective.firewall, server, ignores=ignores
+    )
+    assert not [e for e in entries if e.category is EffectiveCategory.IGNORED]
 
 
 # --- the comparison's text --------------------------------------------------------

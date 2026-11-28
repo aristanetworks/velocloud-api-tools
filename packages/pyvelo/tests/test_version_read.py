@@ -111,7 +111,7 @@ async def test_a_write_that_sends_refs_reads_the_version_first(
     method, params = store.requests[0]
     assert (method, params["configurationId"]) == (VERSION, CONFIG)
     assert params["noData"] is True
-    assert params["modules"] == ["deviceSettings"]
+    assert "modules" not in params  # every module's version, in the one read
     assert store.requests[1][1]["version"] == "v1"
     assert write.module.version == store.rows[DS_ID]["version"]
 

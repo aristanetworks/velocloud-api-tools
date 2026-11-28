@@ -969,7 +969,9 @@ segment (`several_refs`) is at the provider's field
 them; with no row such a provider is not set, and that is no warning. A row
 that nothing in the data names (`ref_without_owner`) has no field: it is at its
 ref name under `refs` (`refs."deviceSettings:css:provider"`), and `segment`
-holds the name of the segment the row is of.
+holds the name of the segment the row is of. Every other warning about one
+segment has its name in `segment` too, taken from its path, so filtering
+`ConfigPlan.warnings` by `segment` finds all of them.
 An edge module that stores an object the VCO uses although its flag says it
 inherits (a segment's `cos_mapping` with `override` false: the composer takes a
 present edge object whatever its flag) has a `flag_off_in_use` warning, at the
@@ -1974,10 +1976,12 @@ marked them (below), and every module of an edge save, are not rebased: a
 changed version raises as above. A device settings write that changes such a
 module on the VCO after it was stored leaves the state with the module as it
 was stored: in a profile, the next write of it is rebased (below); in an edge,
-it meets the changed version. The cost is one version read per module written
-after the device settings, in that save or, for a profile's QoS and firewall, at
-their next write in a later save, and one full read of the module when its
-version changed.
+it meets the changed version. The cost is one version read after the device
+settings write, which gives the version of every module of the configuration,
+and one read of the configuration with its modules when a version changed,
+which gives every module's row: the save keeps both for its later writes
+(`ModuleReads`), so QoS and firewall rebased in one save cost two reads in all,
+not two each. A rebase at the next write in a later save reads again.
 
 A later save rebases them too: a profile's QoS and firewall that a device
 settings write may have changed are written with a rebase the next time they
@@ -2085,9 +2089,9 @@ the message shows them (below), and a secret among their values is `"***"`, as
 in the message, and so is each value of a ref row: `lost_edits` holds the
 secret, and `redo_patch()` writes it in full. For a lost or stored edit,
 `error.plan.named(change.path, removed=change.intended is MISSING)` is the path
-the message shows; `change.python_path(type(data))`, with `data` the module's
-data (`state.module("firewall").data`), renames the fields only, and keeps each
-item's key.
+the message shows; `named_path(change.path, data)` (from `pyvelo.core`), with
+`data` the module's data (`state.module("firewall").data`), names each field by
+attribute and each item by what names it there.
 
 The message (`str(error)`, `error.render()`) lists them by path, and reads as
 the plan's text does. The module is named by its python name, which

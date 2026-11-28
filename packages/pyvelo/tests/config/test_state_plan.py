@@ -144,7 +144,11 @@ def test_the_flag_off_warning_reaches_config_plan_warnings() -> None:
     assert qos.operation == "none"
     flagged = [w for w in plan.warnings if w.code == "flag_off_in_use"]
     assert [(w.module, w.path, w.segment) for w in flagged] == [
-        ("business_policy", 'segments["Global Segment"].cos_mapping', None)
+        (
+            "business_policy",
+            'segments["Global Segment"].cos_mapping',
+            "Global Segment",
+        )
     ]
     assert isinstance(flagged[0].path, Path)
     assert flagged[0].path.parts == ("segments", Key("Global Segment"), "cos_mapping")

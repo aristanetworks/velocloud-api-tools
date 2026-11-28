@@ -363,3 +363,11 @@ class TestValidationWarning:
     def test_warning_defaults(self) -> None:
         w = ValidationWarning(path=Path(("segments",)), message="test", code="TEST")
         assert w.severity == "warning"
+        assert w.segment is None
+
+    def test_a_warning_at_a_segment_names_it(self) -> None:
+        path = Path.parse("segments[Guest].rules")
+        w = ValidationWarning(path=path, message="test", code="TEST")
+        assert w.segment == "Guest"
+        given = ValidationWarning(path=path, message="m", code="C", segment="Other")
+        assert given.segment == "Other"

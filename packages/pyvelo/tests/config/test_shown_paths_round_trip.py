@@ -693,11 +693,22 @@ async def test_a_plan_warning_with_an_owner_is_at_the_owners_field() -> None:
     (module_plan,) = plan.modules
     (warning,) = [w for w in module_plan.warnings if w.code == "owner_without_ref"]
     assert warning.path == 'segments["Global Segment"].css.provider.logical_id'
-    assert warning.segment is None  # the path names the segment
+    assert warning.segment == "Global Segment"
     round_trips(warning.path)
     assert reached(state.profile.device_settings, warning.path) == uuid.UUID(CSS)
     (lifted,) = [w for w in plan.warnings if w.code == "owner_without_ref"]
     assert (lifted.module, lifted.path) == ("device_settings", warning.path)
+    assert lifted.segment == "Global Segment"
+
+
+async def test_the_plans_warnings_of_a_segment_are_all_found_by_its_name() -> None:
+    """A warning with an owner and a row that nothing names: both name the segment."""
+    state = one_segment_profile(
+        segment_entry(0, "Global Segment", SEG0, css={"provider": {"logicalId": CSS}}),
+        **{PRIMARY: service_row(PRIMARY, DNS_A, 701, SEG0_OBJECT, SEG0)},
+    )
+    found = [w for w in state.plan().warnings if w.segment == "Global Segment"]
+    assert {w.code for w in found} == {"owner_without_ref", "ref_without_owner"}
 
 
 WARNING_CODES = {

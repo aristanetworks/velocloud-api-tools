@@ -5,7 +5,7 @@ from typing import Annotated
 
 import pytest
 from pydantic import MISSING, Field
-from pyvelo.core import KeyField, Positional, VcoModel
+from pyvelo.core import KeyField, Positional, VcoModel, named_path
 from pyvelo.core.rebase import ItemMove, ItemPlace, Key
 from pyvelo.core.response_check import (
     PlannedChange,
@@ -658,21 +658,19 @@ def test_item_taken_for_a_removal_is_not_paired_again() -> None:
     assert not_applied_at(check, "links[u2,IPv4]").stored == two
 
 
-def test_a_change_gives_its_path_in_python_names() -> None:
+def test_a_change_path_is_shown_in_attribute_names() -> None:
     check = chk(
         {"sub": {"v": 1}, **rules(rule("a", i="i1"))},
         {"sub": {"v": 1}, **rules(rule("a", i="i2"))},
         {"sub": {"v": 1, "note": "n"}, **rules(rule("a", i="i1"))},
     )
     (lost,) = check.not_applied
-    assert (lost.path, lost.python_path(Root)) == (
+    assert (lost.path, named_path(lost.path, Root)) == (
         "rules[a].ruleId",
         "rules[a].rule_id",
     )
     (extra,) = check.server_changes
-    assert (extra.path, extra.python_path(Root)) == ("sub.note", "sub.note")
-    row = PlannedChange(lost.path, MISSING, {}, MISSING, part="refs")
-    assert row.python_path(Root) == "rules[a].ruleId"
+    assert (extra.path, named_path(extra.path, Root)) == ("sub.note", "sub.note")
 
 
 def test_an_item_no_selector_names_has_no_stored_part() -> None:
