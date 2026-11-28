@@ -18,12 +18,10 @@ from hub_state import (
     NEW_PASSWORD,
     NEW_PASSWORD_PATCH,
     OLD_PASSWORD,
-    bgp_with_a_password,
     hub_pipeline,
     state_with_a_bgp_password,
 )
 from pydantic import MISSING, Field
-from pyvelo.client.models.configuration.device_settings.segment import BgpNeighbor
 from pyvelo.config.state import ConfigState
 from pyvelo.core import HIDDEN, KeyField, PatchError, Positional, Secret, VcoModel, add
 
@@ -100,17 +98,11 @@ async def test_a_new_secret_given_in_full_is_still_written() -> None:
     assert f'"md5Password": "{NEW_PASSWORD}"' in sent
 
 
-def every_key_of_a_neighbour() -> dict[str, Any]:
-    """A BGP neighbour as the VCO stores one, with every key it writes."""
-    sparse = bgp_with_a_password(OLD_PASSWORD)["neighbors"][0]
-    return BgpNeighbor.model_validate(sparse).model_dump(mode="json", by_alias=True)
-
-
 async def test_a_neighbour_copied_whole_from_the_named_dump_plans_no_change() -> None:
-    # The neighbour is stored with every key: a key the VCO did not store
-    # reads as its default, and a patch that gives that default is refused as
-    # an edit a save cannot write, mask or no mask.
-    state = await state_with_a_bgp_password(OLD_PASSWORD, **every_key_of_a_neighbour())
+    # The neighbour is stored with few keys: one the VCO did not store reads
+    # as its default, which the named dump shows, and a patch that gives it
+    # back changes nothing.
+    state = await state_with_a_bgp_password(OLD_PASSWORD)
     pipeline, store = hub_pipeline(state, vpn_check=True)
     named: dict[str, Any] = state.profile_config.device_settings.named_dump()
     (shown,) = [

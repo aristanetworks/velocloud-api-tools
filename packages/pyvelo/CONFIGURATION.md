@@ -262,6 +262,24 @@ A patch is strict and all or nothing:
   secret the model requires, such as a WLAN `passphrase`, must be given). To
   keep the secret of a stored item, change the item, under its selector or
   as an item of a list value that pairs with it. See "The mask".
+- A value equal to what the field holds changes nothing, in every patch form:
+  a field, an object under a selector, an item of a list value. The field is
+  left as it was, so a document pyvelo gave (`model_dump(mode="json")` or
+  `named_dump()`), given back as a patch, plans nothing, and the same
+  document with one value edited plans that edit alone. Such a document holds
+  the model's default for each key the module as read lacks; the field keeps
+  reading as that default and nothing is written for it. Values are compared
+  as a save compares them (`true` is not `1`, `1` is `1.0`), once the patch
+  value is merged, so an object that gives part of what a field holds, equal,
+  is no change either. A value that differs is merged, and one a save cannot
+  write still raises `LossyFieldError`. On a profile, an inherited value's
+  display default given where the profile stores none is stored, and the plan
+  shows it. On an edge, a value equal to the one an inherited field runs with
+  (the profile's, or the display default) leaves it inherited; the IDs the
+  VCO assigns (a rule's `ruleLogicalId`) are not compared, since the edge's
+  copy holds none. An empty object `{}` gives no value: on an inherited object
+  it makes the value the edge's own as it runs, as `localize()` does. `null`
+  inherits whatever the value.
 - A hub is added to a `vpn` list (`hub_edges.vpn_hubs`,
   `edge_to_edge_detail.vpn_hubs`, `backhaul_edges`) or to a QoS rule's
   `backhaul_edges` by its name, `{"+": add({"name": "Hub-A"})}`, or by its
@@ -595,7 +613,9 @@ The firewall's module-level values (`firewall_enabled`, `syslog_forwarding`,
 `services` and the rest) have no flag: the edge stores a key or inherits it.
 A patch on a value the edge inherits starts from the profile's value, or from
 the display default (the packaged profile template's) where the profile stores
-none, and the whole value becomes the edge's own and shows in `plan()`.
+none, and when the patch changes it the whole value becomes the edge's own
+and shows in `plan()`. A patch that leaves the value as the edge runs with it
+leaves it inherited (an empty object `{}` makes it the edge's own unchanged).
 `{"services": {"ssh": {"enabled": true}}}` stores the whole `services` object,
 with `ssh.enabled` true and the rest of what the model holds as the profile has
 it (no `icmp`, which the model does not hold), and the plan shows one added
@@ -1307,10 +1327,11 @@ firewall: update
   drops it from every segment entry and the plan lists each removal (`-
   segments[...].outboundOverride`). A module with nothing else to write stays
   `none`: the plan reports the key under "legacy keys" and the save leaves it.
-- An edit that a save could not write raises `LossyFieldError`: setting a
-  field to its default where the module as read has no key for it (on an edge,
+- An edit that a save could not write raises `LossyFieldError`: assigning a
+  field its default where the module as read has no key for it (on an edge,
   a field the edge inherits), and an edit to a section this library does not
-  write at that level. `apply` raises it and leaves the state as it was. An
+  write at that level. A patch that gives such a field the value it holds
+  changes nothing (see "The patch format"). `apply` raises it and leaves the state as it was. An
   edit made by assigning to the models is found later: `plan()`,
   `get_changed_modules()` and `save()` raise it, before anything is sent, until
   the assignment is changed to a value that can be written or the state is

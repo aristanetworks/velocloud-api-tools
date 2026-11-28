@@ -59,6 +59,7 @@ from .base import (
     list_item_type,
     list_kind,
     python_name,
+    same_held,
 )
 from .fields import (
     ConfigContext,
@@ -75,7 +76,7 @@ from .fields import (
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
 from .layers import Edge, Kind, Layered, field_kind, inner_adapter
-from .owned import ByFlag, Owned, group_of, groups_of, unwrap
+from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
 from .patch import (
     ItemOp,
     PatchError,
@@ -108,6 +109,7 @@ from .walk import fill_new_item_ids
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Set as AbstractSet
 
     from pydantic.fields import FieldInfo
 
@@ -598,6 +600,15 @@ def _merge_model(
 
     The mask of a secret keeps what *model* holds (``_keeps_secret``): the
     field is left out of the merge, as if the patch had no key for it.
+
+    A value equal to what the field holds is no change, in a model the patch
+    did not build. A field the merge leaves equal to what it held
+    (``_held_unchanged``) is not added to ``model_fields_set`` and turns on no
+    override flag, so a document pyvelo gave, given back, plans nothing:
+    the default it holds for a key absent when read stays a default the
+    model reads. A value equal to the one an inherited field of an edge
+    layer runs with leaves it inherited (``_equal_when_local``): it is left
+    out before any group is made local.
     """
     model_cls = type(model)
     fields = model_cls.model_fields
@@ -609,10 +620,14 @@ def _merge_model(
         for _, name, value in _patch_fields(names, model_cls.__name__, patch, path)
         if not _keeps_secret(model, name, value, path.child(name), built=built)
     ]
+    if not built:
+        inherited = _inherited_unchanged(model, updates, resolvers, path)
+        updates = [(name, value) for name, value in updates if name not in inherited]
     # Copy the touched fields first so OverrideFlag logic can see what changed.
     before: JsonObject = {
         name: copy.deepcopy(_field_value(model, name)) for name, _ in updates
     }
+    was_set = set(model.model_fields_set)
     _localize_groups(model, updates)
 
     for name, value in updates:
@@ -620,7 +635,129 @@ def _merge_model(
             model, name, fields[name], value, resolvers, path.child(name), built=built
         )
 
+    if not built:
+        for name in [n for n in before if _held_unchanged(model, n, before, was_set)]:
+            del before[name]
+            if name not in was_set:
+                model.model_fields_set.discard(name)
+
     _auto_set_override_flags(model, before)
+
+
+def _held_unchanged(
+    model: VcoModel, name: str, before: Mapping[str, object], was_set: AbstractSet[str]
+) -> bool:
+    """Whether field *name* of *model* holds what it held before the merge.
+
+    *before* holds a copy of each field as it was, and *was_set* the
+    ``model_fields_set`` of then. The values are compared as a save compares
+    them (``same_held``): models by their fields, whatever a dump at their
+    level leaves out, and an ``Owned`` by what it stores. An ``Inheritable``
+    field of a profile changed when the profile now stores it and did not
+    (``profile_stores``): a patch that gives its display default stores it,
+    so a save writes it.
+    """
+    held = _field_value(model, name)
+    if (
+        field_kind(type(model).model_fields[name]).kind is Kind.INHERITABLE
+        and not isinstance(held, Owned)
+        and (name in was_set) != (name in model.model_fields_set)
+    ):
+        return False
+    return same_held(before[name], held)
+
+
+def _inherited_unchanged(
+    model: VcoModel,
+    updates: Sequence[tuple[str, object]],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> set[str]:
+    """The fields of *updates* that are inherited and whose value it leaves as it runs.
+
+    *model* is an edge layer. A value given for an inherited field (an
+    ``Owned`` that is not local) would make it local; it is left out when
+    merging it into the value it would be made local with gives that value
+    again (``_equal_when_local``). A member of a coupled group is judged with
+    the group's other members the patch gives, and all are left out or none
+    is: a group is made local whole. ``null`` is never left out: it inherits.
+    Nor is an empty object, which gives no value: it makes the value local as
+    it runs, as ``localize()`` does, so a value the edge stores with its flag
+    off gets its flag on (the ``flag_off_in_use`` warning's patch to keep it).
+    """
+    if not isinstance(model, Layered):
+        return set()
+    given = dict(updates)
+    unchanged: set[str] = set()
+    judged: set[str] = set()
+    for name in given:
+        held = _field_value(model, name)
+        if name in judged or not isinstance(held, Owned):
+            continue
+        group = group_of(cast("Layered[Edge]", model), name)
+        members = (
+            (name,)
+            if group is None
+            else tuple(m for m in group.members(type(model)) if m in given)
+        )
+        judged.update(members)
+        if any(given[m] is None or given[m] == {} for m in members):
+            continue
+        local = held.is_local if group is None else group.handle(model).is_local  # pyright: ignore[reportArgumentType]
+        if not local and _equal_when_local(model, members, given, resolvers, path):
+            unchanged.update(members)
+    return unchanged
+
+
+def _equal_when_local(
+    model: VcoModel,
+    members: Sequence[str],
+    given: Mapping[str, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> bool:
+    """Whether merging *given* into *members* made local leaves each what it was made.
+
+    *members* are inherited fields of *model*, an edge layer: one field, or
+    the members of a coupled group the patch gives. They are made local in a
+    shallow copy of *model* whose ``Owned`` values store deep copies of their
+    own (``localize``, of the group with *members* given), and *given* is
+    merged into that copy, so *model*, its profile and what they hold are
+    left as they were. The ``ServerOwned`` fields of both values are cleared
+    before they are compared: a copy the edge makes of the profile's value
+    carries none (``clear_server_owned``), so an ID the patch gives for one
+    is the profile's, which the edge does not hold. ``False`` when making
+    them local needs a profile the object does not know (``UnboundError``):
+    the merge then decides what the value means.
+    """
+    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+
+    trial = cast("Layered[Edge]", model.model_copy())
+    group = group_of(trial, members[0])
+    copied = group.members(type(trial)) if group is not None else members
+    for name in copied:
+        owned = cast("Owned[object]", _field_value(trial, name))
+        owned.stored = copy.deepcopy(owned.stored)
+    try:
+        if group is None:
+            _ = cast("Owned[object]", _field_value(trial, members[0])).localize()
+        else:
+            group.handle(trial).localize(given=members)
+    except UnboundError:
+        return False
+    local = {
+        name: clear_server_owned(copy.deepcopy(unwrap(_field_value(trial, name))))
+        for name in members
+    }
+    fields = type(trial).model_fields
+    for name in members:
+        _merge_field(
+            trial, name, fields[name], given[name], resolvers, path.child(name)
+        )
+    return all(
+        same_held(local[name], clear_server_owned(unwrap(_field_value(trial, name))))
+        for name in members
+    )
 
 
 _MASK: Final = (

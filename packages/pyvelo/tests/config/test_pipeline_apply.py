@@ -1530,15 +1530,12 @@ async def test_non_mapping_patch_without_an_address_raises_type_error() -> None:
     ("patch", "field"),
     [({"inbound": []}, "inbound"), ({"inbound_v6": []}, "inbound_v6")],
 )
-async def test_apply_refuses_a_default_for_a_key_the_edge_layer_lacks(
+async def test_apply_of_the_default_for_a_key_the_edge_layer_lacks_is_no_change(
     patch: dict[str, object], field: str
 ) -> None:
+    # The value is what the field holds, so the patch changes nothing.
     state = make_raw_state()
-    with pytest.raises(LossyFieldError) as exc:
-        _ = await ConfigPipeline(client=None).apply(
-            state, module="firewall", patch=patch
-        )
-    assert exc.value.fields == [field]
+    _ = await ConfigPipeline(client=None).apply(state, module="firewall", patch=patch)
     assert state.plan().changed == ()
     assert field not in state.edge.firewall.model_fields_set
     # The state still takes edits and plans them.
@@ -1552,10 +1549,12 @@ async def test_apply_refuses_a_default_for_a_key_the_edge_layer_lacks(
 @pytest.mark.parametrize(
     ("patch", "paths"),
     [
-        ({"firewall_enabled": True}, ["firewall_enabled"]),
+        # Each value differs from the display default the edge inherits: one
+        # equal to it would leave the field inherited.
+        ({"firewall_enabled": False}, ["firewall_enabled"]),
         # A group is made local whole, the other members copied from the profile
         # (here the display default: the profile stores neither).
-        ({"atp_enabled": False}, ["atp_enabled", "securityFeatures"]),
+        ({"atp_enabled": True}, ["atp_enabled", "securityFeatures"]),
         (
             {"stateful_firewall_enabled": True},
             [
@@ -1609,11 +1608,11 @@ async def test_apply_refuses_an_edit_to_a_section_the_edge_layer_does_not_write(
 @pytest.mark.asyncio
 async def test_a_refused_edit_removes_the_module_apply_created() -> None:
     state = make_raw_state(edge_modules=[])
-    with pytest.raises(LossyFieldError) as exc:
+    with pytest.raises(PatchError) as exc:
         _ = await ConfigPipeline(client=None).apply(
-            state, module="firewall", patch={"inbound": []}
+            state, module="firewall", patch={"syslog_forwarding": "abc"}
         )
-    assert exc.value.fields == ["inbound"]
+    assert str(exc.value.path) == "syslog_forwarding"
     assert state.find_module("firewall") is None
     assert state.plan().modules == ()
 

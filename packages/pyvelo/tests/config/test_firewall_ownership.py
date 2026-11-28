@@ -158,7 +158,7 @@ async def test_a_member_patch_localizes_the_stateful_group() -> None:
         {**PROFILE_FW, "statefulFirewallSettings": profile_settings},
     )
     await ConfigPipeline(client=None).apply(
-        state, module="firewall", patch={"stateful_firewall_enabled": False}
+        state, module="firewall", patch={"stateful_firewall_enabled": True}
     )
     plan = firewall_plan(state)
     assert [str(c.path) for c in plan.changes] == [
@@ -166,7 +166,7 @@ async def test_a_member_patch_localizes_the_stateful_group() -> None:
         "statefulFirewallSettings",
         "statefulFirewallSettingsV6",
     ]
-    assert plan.data["stateful_firewall_enabled"] is False
+    assert plan.data["stateful_firewall_enabled"] is True
     assert plan.data["statefulFirewallSettings"] == profile_settings
     assert plan.data["statefulFirewallSettingsV6"] == module_template_value(
         "firewall", "statefulFirewallSettingsV6"

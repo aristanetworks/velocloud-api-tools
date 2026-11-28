@@ -507,6 +507,38 @@ def same_state(a: object, b: object) -> bool:
     )
 
 
+def same_held(a: object, b: object) -> bool:
+    """Whether *a* and *b*, values models hold, are the same as a save compares them.
+
+    That is ``same_json`` of what they hold, whatever a dump leaves out. Two
+    models are the same when they are of one class and each field holds the
+    same, a field the config level or the layer leaves out of a dump
+    included; their private state and ``model_fields_set`` are not compared.
+    An ``Owned`` is what it stores, and a tuple is a list, as JSON has them.
+    """
+    a, b = unwrap(a), unwrap(b)
+    if a is b:
+        return True
+    if isinstance(a, VcoModel) and isinstance(b, VcoModel):
+        return (
+            type(a) is type(b)
+            and same_held(a.model_extra or {}, b.model_extra or {})
+            and all(
+                same_held(_field_value(a, name), _field_value(b, name))
+                for name in type(a).model_fields
+            )
+        )
+    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
+        a_items = cast("Sequence[object]", a)
+        b_items = cast("Sequence[object]", b)
+        return len(a_items) == len(b_items) and all(
+            same_held(x, y) for x, y in zip(a_items, b_items, strict=True)
+        )
+    if is_dict(a) and is_dict(b):
+        return a.keys() == b.keys() and all(same_held(a[k], b[k]) for k in a)
+    return same_json(a, b)
+
+
 def _propagate_context(value: object, level: ConfigContext) -> None:
     """Set the config level on every VcoModel inside *value*, at any depth."""
     if isinstance(value, VcoModel):
@@ -1214,6 +1246,16 @@ class VcoModel(BaseModel):
           full, or leave the key out;
         - anything else: replaces the value.
 
+        **Equal values.** A value equal to what the field holds is no change,
+        in a model the patch does not build: the field is left as it was, not
+        marked set, and turns on no override flag. Equal is as a save
+        compares values (``same_held``), once the value is merged, so a part
+        of an object given equal to what it holds is no change either. So a
+        document this model gave (``model_dump(mode="json")``,
+        ``named_dump()``) given back plans nothing, though it holds the
+        model's default for each key the data as read lacks. A value that
+        differs is merged as below and above.
+
         **Inheritable fields.** On an edge layer (``Data[Edge]``) an
         ``Inheritable`` field holds an ``Owned``, and a patch changes who owns
         the value:
@@ -1224,6 +1266,10 @@ class VcoModel(BaseModel):
         - a value that is not an object: sets the value local
           (``Owned.set_local``), validated as above;
         - an object, on a field that is local: merged into the local value;
+        - a value equal to the one a field that is not local runs with: no
+          change, and the field stays inherited (see *Equal values*; the
+          ``ServerOwned`` fields, which the edge's copy does not hold, are
+          not compared). An empty object gives no value and is not one;
         - an object, on a field that is not local: ``Owned.localize`` makes
           the value the edge's own first, and the object is merged into it.
           That is a copy of the profile's value, or of the field's display
@@ -1245,8 +1291,9 @@ class VcoModel(BaseModel):
 
         The profile layer (``Data[Profile]``) holds a plain value: the rows
         above this one apply, with ``null`` as its inner type takes it. A
-        patch that changes it, in place or not, marks it stored, so a value
-        equal to the display default is written all the same.
+        patch that gives it a value, in place or not, marks it stored, so a
+        value equal to the display default is written all the same where the
+        profile stores none.
 
         Every value assigned is first validated as pydantic validates the
         field when it parses a response: the same coercions and constraints,

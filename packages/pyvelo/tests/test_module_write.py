@@ -953,10 +953,19 @@ LOOPBACK_RAW: dict[str, Any] = {
 def test_the_default_of_an_absent_key_below_the_loopback_map_is_refused() -> None:
     mod = ds(LOOPBACK_RAW)
     _ = mod.data.for_edge()
-    _ = mod.data.merge_patch({"loopback_interfaces": {"LO1": {"advertise": True}}})
+    mod.data.loopback_interfaces["LO1"].advertise = True
     with pytest.raises(LossyFieldError) as exc:
         plan_module(mod, level=EDGE)
     assert exc.value.fields == ["loopback_interfaces.LO1.advertise"]
+
+
+def test_a_patch_of_the_default_of_an_absent_key_below_the_loopback_map_is_no_change() -> (  # noqa: E501 (a test's name)
+    None
+):
+    mod = ds(LOOPBACK_RAW)
+    _ = mod.data.for_edge()
+    _ = mod.data.merge_patch({"loopback_interfaces": {"LO1": {"advertise": True}}})
+    assert plan_module(mod, level=EDGE).operation == "none"
 
 
 def test_an_edit_below_the_loopback_map_is_written_to_the_key_as_read() -> None:
