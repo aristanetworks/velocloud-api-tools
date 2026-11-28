@@ -64,7 +64,7 @@ def test_a_class_read_without_an_id_is_sent_without_one() -> None:
 
 def test_a_class_the_caller_adds_is_sent_with_its_own_uuid() -> None:
     mod = wan({"dscpTags": ["AF11"]}, {"dscpTags": ["AF12"]})
-    new = WanLinkCosEntry.model_validate({"dscpTags": ["AF13"]})
+    new = WanLinkCosEntry(dscp_tags=["AF13"])
     entries(mod).append(new)
     first, second = plan_module(mod), plan_module(mod)
     assert ["id" in entry for entry in sent(first)] == [False, False, True]

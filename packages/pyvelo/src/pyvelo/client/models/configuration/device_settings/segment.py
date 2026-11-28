@@ -27,6 +27,7 @@ from pyvelo.core import (
     EdgeOnly,
     GatewayLogicalId,
     NameOf,
+    NewItemId,
     NoneIsFalse,
     OwnsRef,
     Positional,
@@ -313,7 +314,7 @@ class BgpFilterRule(VcoModel):
 
 
 class BgpFilter(VcoModel):
-    id_: Annotated[uuid.UUID, Alias("id")] = Field(default_factory=uuid.uuid4)
+    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
     name: str
     is_locked_by_profile: Annotated[bool, ProfileOnly] = False
     rules: Annotated[list[BgpFilterRule], Positional()] = Field(default_factory=list)
@@ -347,7 +348,7 @@ class BgpNeighbor(VcoModel):
     connect: str = "120"
     enable_md5: bool = False
     md5_password: Annotated[str, Secret()] = ""
-    id_: Annotated[uuid.UUID, Alias("id")] = Field(default_factory=uuid.uuid4)
+    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
 
 
 class BgpDefaultRoute(VcoModel):
