@@ -405,6 +405,28 @@ a list value for a list the edge inherits pairs with the profile's items, and
 the edge then holds the list as its own. A list of values, an untyped list and
 a list in an item the patch builds take the value as it is.
 
+Some items are one of several kinds: a routed interface is a GE port, an SFP
+port of the standard, DSL or GPON kind, a LAG and so on; an NSD route goes
+through an edge or through a data center; the DSL settings of an SFP port are
+ADSL2 or VDSL2. A change of such an item, as an object under its selector or
+as an item of a list value, or an object on such a field, that makes it
+another kind changes its kind: `{"routed_interfaces": {"SFP1": {"sfp_type":
+"standard"}}}` makes a GPON port a standard SFP port. The kind is the one the
+item's own validation reads from the item with the change over it, or, when
+the change gives a field that another kind has and the item's kind lacks, the
+one kind that has every field the change gives. The item keeps its key, its
+place in the list and the fields the two kinds share: those their common base
+class declares (`pyvelo.core.kinds.shared_fields`), such as the port's
+addressing, OSPF settings and `trusted`. What only the old kind has is dropped
+(the GPON settings), and so are the item's keys that pyvelo does not model; the
+plan removes them from the stored item. What only the new kind has takes what
+the change gives, or its default; a field the new kind requires must be in the
+change. The rest of the change is merged as any change is, so a full document
+of the item given back with its kind changed is accepted: a field only the old
+kind has, given as the item holds it, goes with the old kind, while one given
+another value, or a field neither kind has, raises. The item is not a new
+item: it plans as a change, and on an edge it turns on its override flag.
+
 `list_kind` (`pyvelo.core`) reports a sixth value, `"undeclared"`, for a list
 of models that declares neither `KeyField` nor `Positional()`. A patch treats
 such a list as positional; the separate value marks a list whose kind has not

@@ -76,6 +76,7 @@ from .fields import (
     is_secret,
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
+from .kinds import changed_kind, shared_fields
 from .layers import Edge, Kind, Layered, field_kind, inner_adapter
 from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
 from .patch import (
@@ -1086,7 +1087,9 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
     *path* is where the value is in the patch. Every value assigned is first
     validated (``_validate_field``). *built* is true when *model* is one the
-    patch builds (``_merge_model``).
+    patch builds (``_merge_model``). An object on a field typed as a union of
+    models that makes the value another member changes its kind, keeping the
+    fields the two share (``_change_kind``).
     """
     model_cls = type(model)
     _refuse_profile_only(model, name, field_info, path)
@@ -1120,14 +1123,7 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
         # Sub-model that already exists: merge into it.
         if isinstance(current, VcoModel):
-            _merge_model(current, value, resolvers, path, built=built)
-            _check_merged(
-                current,
-                inner_adapter(model_cls, name).validate_python
-                if len(_field_model_types(field_info)) > 1
-                else type(current).model_validate,
-                path,
-            )
+            _merge_sub_model(model, name, current, value, resolvers, path, built=built)
             if field_kind(field_info).kind is Kind.INHERITABLE:
                 # The profile stores what a patch gave, a value equal to the
                 # display default too, as an assignment would.
@@ -1149,6 +1145,39 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         value = _resolve_name(field_info, value, resolvers, path)
 
     setattr(model, name, _validate_field(model_cls, name, value, path))
+
+
+def _merge_sub_model(  # noqa: PLR0913, PLR0917 (the place of a sub-model, as _merge_field has it)
+    model: VcoModel,
+    name: str,
+    current: VcoModel,
+    value: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    *,
+    built: bool,
+) -> None:
+    """Merge the object *value* into *current*, the sub-model ``model.<name>`` holds.
+
+    In a field typed as a union of models, a value that makes *current*
+    another of them changes its kind (``_kind_of_change``): the field then
+    holds a new model that keeps the fields the two share (``_change_kind``).
+    The result is checked as the field reads it (``_check_merged``).
+    """
+    variants = _field_model_types(type(model).model_fields[name])
+    several = len(variants) > 1
+    validate = (
+        inner_adapter(type(model), name).validate_python
+        if several
+        else type(current).model_validate
+    )
+    new_cls = _kind_of_change(validate, variants, current, value) if several else None
+    if new_cls is None:
+        _merge_model(current, value, resolvers, path, built=built)
+    else:
+        current = _change_kind(current, new_cls, value, resolvers, path, built=built)
+        setattr(model, name, current)
+    _check_merged(current, validate, path)
 
 
 def _refuse_profile_only(
@@ -3324,7 +3353,7 @@ def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         item = slot.value
         if not isinstance(item, VcoModel):
             raise TypeError("_resolve_items let a change of a non-model through")
-        new_key, new_alt = _change_item(
+        slot.value, new_key, new_alt = _change_item(
             spec, item, entry.body, resolvers, entry.path, path
         )
         if new_key:
@@ -3356,28 +3385,42 @@ def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its calle
     resolvers: IdentityResolver | None,
     where: Path,
     path: Path,
-) -> tuple[bool, bool]:
+) -> tuple[VcoModel, bool, bool]:
     """Merge *body* into *item*, an item of the list at *path*, as a change at *where*.
 
-    The item is then checked: a ``FixedList`` entry keeps its fixed parts
-    (``_check_fixed_change``) and the item is valid as the place that holds
-    it reads it (``_check_merged``). Returns whether its key changed and
-    whether its alt key changed, for ``_refuse_key_clashes``.
+    In a list of several model types, a body that makes the item another of
+    them changes its kind (``_kind_of_change``, ``_change_kind``): the item
+    is then a new model that keeps the fields the two types share, and the
+    caller puts it in the item's place. The item is then checked: a
+    ``FixedList`` entry keeps its fixed parts (``_check_fixed_change``) and
+    the item is valid as the place that holds it reads it (``_check_merged``).
+    Returns the item, whether its key changed and whether its alt key changed,
+    for ``_refuse_key_clashes``.
     """
     paths = spec.key_paths
     before = _item_key(item, paths)
     alt_before = _alt_key(spec, item)
     fixed_before = _fixed_dump(spec, item)
-    _merge_model(item, body, resolvers, where)
+    item_type = spec.item_type
+    several = item_type is not None and len(item_type.variants) > 1
+    new_cls = (
+        _kind_of_change(item_type.validate, item_type.variants, item, body)
+        if item_type is not None and several
+        else None
+    )
+    if new_cls is None:
+        _merge_model(item, body, resolvers, where)
+    else:
+        item = _change_kind(item, new_cls, body, resolvers, where)
     _check_fixed_change(spec, item, fixed_before, where, path)
     _check_merged(
         item,
-        spec.item_type.validate
-        if spec.item_type is not None and len(spec.item_type.variants) > 1
+        item_type.validate
+        if item_type is not None and several
         else type(item).model_validate,
         where,
     )
-    return _item_key(item, paths) != before, _alt_key(spec, item) != alt_before
+    return item, _item_key(item, paths) != before, _alt_key(spec, item) != alt_before
 
 
 def _refuse_key_clashes(
@@ -3465,7 +3508,9 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
 
     - a paired item is a change of the item it pairs with, as an object
       under its selector is (``_change_item``): a field it leaves out keeps
-      its value, and a secret given as the mask keeps the stored one;
+      its value, and a secret given as the mask keeps the stored one. One of
+      another model type of the list changes the item's kind, and keeps the
+      fields the two types share;
     - an item that pairs with none is an add, built as an ``add`` builds one
       (``_new_keyed_item`` or ``_new_item``, then ``_new_list_item``): it is
       marked added and gets the IDs the library makes;
@@ -3474,13 +3519,11 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
     The list is then in the order of *value*. A changed key or alt key that
     another item of the result has raises (``_refuse_key_clashes``), as in
     ``_merge_items``. Every check runs before *items* changes, and the items
-    it keeps are the same objects. *context* is the config level of the
-    model that holds the list.
+    it keeps are the same objects, but for one whose kind changed. *context*
+    is the config level of the model that holds the list.
     """
     given = _read_value_items(spec, value, resolvers, path)
-    partners = _unpair_other_variants(
-        spec, items, given, _pair_value_items(items, spec, given, path)
-    )
+    partners = _pair_value_items(items, spec, given, path)
     _refuse_repeated_value_keys(spec, given, partners, path)
 
     built: dict[int, _ItemEntry] = {}
@@ -3501,7 +3544,7 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
         current = items[partner] if partner is not None else None
         if not isinstance(current, VcoModel):
             continue
-        new_key, new_alt = _change_item(
+        slot.value, new_key, new_alt = _change_item(
             spec, current, item.body, resolvers, item.path, path
         )
         if new_key:
@@ -3635,51 +3678,147 @@ def _pair_value_items(
     return partners
 
 
-def _unpair_other_variants(
-    spec: _ListSpec,
-    items: Sequence[object],
-    given: Sequence[_ValueItem],
-    partners: Sequence[int | None],
-) -> list[int | None]:
-    """*partners*, with None for each item of *given* of another type than its partner.
+def _kind_of_change(
+    validate: Callable[..., object],
+    variants: Sequence[type[VcoModel]],
+    current: VcoModel,
+    body: Mapping[object, object],
+) -> type[VcoModel] | None:
+    """The other of *variants* that *body*, a change of *current*, makes it; else None.
 
-    In a list of several model types, such an item is no change of the item
-    it pairs with: that item is deleted, and the value's item added
-    (``_keeps_variant``).
+    *validate* is the validator of the place that holds *current*, a list's
+    items or a field, so its discriminator decides. It reads *current* with
+    *body*'s top-level keys over it: a type other than *current*'s is the
+    new kind. When *body* gives a key another variant reads and *current*'s
+    type does not, the new kind is the one variant that reads every key of
+    *body* a variant reads and that the fields it shares with *current*
+    (``shared_fields``), with *body* over them, are read as. A body that
+    validates as no other variant is a change of *current*, whose merge
+    reports what is wrong.
     """
-    item_type = _item_type_of(spec)
-    if len(item_type.variants) == 1:
-        return list(partners)
-    return [
-        p if p is None or _keeps_variant(item_type, items[p], given[i].body) else None
-        for i, p in enumerate(partners)
-    ]
-
-
-def _keeps_variant(
-    item_type: ListItemType, current: object, body: Mapping[object, object]
-) -> bool:
-    """Whether *body*, a change of *current*, leaves it the model type it is.
-
-    It does not when it gives a field that another type of the list has and
-    *current*'s lacks, or when the list's own validation (its discriminator)
-    reads *current* with *body* over it as another type. A body that does not
-    validate so is taken as a change, whose merge reports what is wrong.
-    """
-    if not isinstance(current, VcoModel):
-        return True
     held = type(current)
-    names = _field_names_by_key(item_type.fields)
-    given = {names.get(k, k): v for k, v in body.items() if isinstance(k, str)}
-    if any(n in item_type.fields and n not in held.model_fields for n in given):
-        return False
-    try:
-        changed = item_type.validate(
-            {**current.model_dump(by_alias=False), **given}, context={"patch": True}
+    dump = current.model_dump(by_alias=False)
+    read = _validated_kind(validate, {**dump, **_named_by(held, body)})
+    if read is not None and read is not held:
+        return read
+    known = [
+        key
+        for key in body
+        if isinstance(key, str) and any(key in v._alias_map() for v in variants)  # pyright: ignore[reportPrivateUsage]
+    ]
+    if all(key in held._alias_map() for key in known):  # pyright: ignore[reportPrivateUsage]
+        return None
+    found = [
+        variant
+        for variant in variants
+        if variant is not held
+        and all(key in variant._alias_map() for key in known)  # pyright: ignore[reportPrivateUsage]
+        and _validated_kind(
+            validate,
+            {
+                **{n: dump[n] for n in shared_fields(held, variant) if n in dump},
+                **_named_by(variant, body),
+            },
         )
+        is variant
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _named_by(
+    model_cls: type[VcoModel], body: Mapping[object, object]
+) -> dict[str, object]:
+    """The text keys of *body*, each a field of *model_cls* reads as its python name."""
+    names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
+    return {names.get(k, k): v for k, v in body.items() if isinstance(k, str)}
+
+
+def _validated_kind(
+    validate: Callable[..., object], data: Mapping[str, object]
+) -> type[VcoModel] | None:
+    """The model type *validate* reads *data* as, or None if it refuses it."""
+    try:
+        read = validate(data, context={"patch": True})
     except (ValidationError, TypeError, ValueError, KeyError, AttributeError):
-        return True
-    return type(changed) is held
+        return None
+    return type(read) if isinstance(read, VcoModel) else None
+
+
+def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have it)
+    current: VcoModel,
+    new_cls: type[VcoModel],
+    body: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    *,
+    built: bool = False,
+) -> VcoModel:
+    """*current* made a *new_cls*, with *body* merged into it; *path* is the place.
+
+    The new model keeps what *current* holds in the fields the two types
+    share (``changed_kind``): a field only *current*'s type has is dropped,
+    and so is a stored key no model declares. A field *new_cls* requires and
+    *current* cannot give is built from *body*, as an add builds it
+    (``_build_input``); one *body* does not give raises ``PatchError``. A
+    field only *current*'s type has, given in *body* as it holds it, goes
+    with the old kind, as a document of the item given back has it. The rest
+    of *body* is then merged as a change (``_merge_model``): a field it
+    leaves out keeps its value, and one it gives that neither type has, or
+    that only the old one has with another value, raises ``PatchError``.
+
+    A change of kind is a change: an override flag of the new model is
+    turned on, as by a change of any field it guards.
+    """
+    held = type(current)
+    old_names = held._alias_map()  # pyright: ignore[reportPrivateUsage]
+    new_names = new_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
+    kept = {
+        name
+        for name in shared_fields(held, new_cls)
+        if name in current.model_fields_set
+    }
+    required = {
+        name: field_info
+        for name, field_info in new_cls.model_fields.items()
+        if field_info.is_required() and name not in kept
+    }
+    to_build: dict[object, object] = {}
+    rest: dict[object, object] = {}
+    for key, value in body.items():
+        new_name = new_names.get(key) if isinstance(key, str) else None
+        old_name = old_names.get(key) if isinstance(key, str) else None
+        if new_name is not None and new_name in required:
+            to_build[key] = value
+        elif (
+            new_name is None
+            and old_name is not None
+            and _given_as_held(current, old_name, value)
+        ):
+            continue
+        else:
+            rest[key] = value
+    given = _build_input(required, to_build, resolvers, path, owner=new_cls.__name__)
+
+    def build(data: object, *, context: object) -> VcoModel:
+        del context
+        return changed_kind(current, new_cls, cast("Mapping[str, object]", data))
+
+    new = _validated(build, given, (new_cls,), path)
+    _refuse_unread_keys(new, given, path)
+    _merge_model(new, rest, resolvers, path, built=built)
+    _turn_on_override_flags(new)
+    return new
+
+
+def _given_as_held(model: VcoModel, name: str, value: object) -> bool:
+    """Whether *value*, read as field *name* of *model* reads it, is what it holds."""
+    try:
+        read = inner_adapter(type(model), name).validate_python(
+            value, context={"patch": True}
+        )
+    except ValidationError:
+        return False
+    return same_held(_field_value(model, name), read)
 
 
 def _check_fixed_keys(
@@ -4397,9 +4536,16 @@ def _auto_set_override_flags(model: VcoModel, before: Mapping[str, object]) -> N
     turned on (``ModulePlan.overrides_turned_on``).
     """
     fields = type(model).model_fields
-    flag_names = [name for name, fi in fields.items() if has_override_flag(fi)]
-    if flag_names and _has_non_edge_local_changes(model, before):
-        for name in flag_names:
+    if any(has_override_flag(fi) for fi in fields.values()) and (
+        _has_non_edge_local_changes(model, before)
+    ):
+        _turn_on_override_flags(model)
+
+
+def _turn_on_override_flags(model: VcoModel) -> None:
+    """Set each ``OverrideFlag`` field of *model* to True."""
+    for name, field_info in type(model).model_fields.items():
+        if has_override_flag(field_info):
             setattr(model, name, True)
 
 

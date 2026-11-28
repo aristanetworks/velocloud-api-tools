@@ -19,6 +19,7 @@ from pyvelo.client.models.configuration.device_settings.root import (
     DeviceSettingsData,
 )
 from pyvelo.core import KeyField, PatchError, Positional, VcoModel, add, at, delete
+from pyvelo.core.kinds import shared_fields
 
 from .patch_models import Root, Rule
 from .test_patch_strict import raises_at
@@ -295,17 +296,22 @@ def test_a_change_that_keeps_its_type_applies_to_each_nsd_route_type(
     assert route.cost == 9
 
 
-def test_a_nested_union_field_can_be_changed_and_cannot_change_type() -> None:
+def test_a_nested_union_field_can_be_changed_and_a_rename_can_change_kind() -> None:
     data = unions()
     patch = {"SFP2": {"dsl_settings": {"properties": {"profile": "30a"}}}}
     _ = data.merge_patch({"routed_interfaces": patch})
-    _ = raises_at(
-        data,
-        {"routed_interfaces": {"GE3": {"name": "LAG7"}}},
-        "routed_interfaces[GE3]",
-    )
     assert data.routed_interfaces is not None
-    assert data.routed_interfaces[0].name == "GE3"
+    ge3 = data.routed_interfaces[0]
+    # The interface's name is its kind: a GE port renamed LAG7 is a LAG, with
+    # the fields the two kinds share as the port held them. On the edge the
+    # change turns on its override flag.
+    _ = data.merge_patch({"routed_interfaces": {"GE3": {"name": "LAG7"}}})
+    lag = data.routed_interfaces[0]
+    assert type(lag).__name__ == "RoutedInterfaceLag"
+    assert (lag.name, lag.override) == ("LAG7", True)
+    for name in shared_fields(type(ge3), type(lag)):
+        if name not in ("name", "override"):
+            assert getattr(lag, name) == getattr(ge3, name), name
 
 
 class Dicty(VcoModel):

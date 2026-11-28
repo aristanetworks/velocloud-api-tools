@@ -404,7 +404,7 @@ class _Mixed(VcoModel):
     )
 
 
-def test_a_positional_item_of_another_type_replaces_its_partner() -> None:
+def test_a_positional_item_of_another_type_changes_the_kind_of_its_partner() -> None:
     holder = _Mixed.model_validate({"things": [{"kind": "a", "x": 1}, {"kind": "a"}]})
     first, second = holder.things
 
@@ -416,6 +416,7 @@ def test_a_positional_item_of_another_type_replaces_its_partner() -> None:
     assert first.x == 5
     assert isinstance(after[1], _B)
     assert after[1].y == 2
+    assert not after[1].is_added
     assert second not in after
 
 
@@ -453,7 +454,7 @@ def unions() -> DeviceSettingsData:
     return DeviceSettingsData.model_validate(data).for_edge()
 
 
-def test_an_nsd_route_of_another_type_replaces_its_partner() -> None:
+def test_an_nsd_route_of_another_type_changes_the_kind_of_its_partner() -> None:
     data = unions()
     routes = data.segments[0].routes
     assert routes is not MISSING
@@ -471,11 +472,13 @@ def test_an_nsd_route_of_another_type_replaces_its_partner() -> None:
     assert by_edge.cost == 9
     assert isinstance(after[1], NsdEdgeRoute)
     assert (after[1].name, after[1].metric) == ("now-by-edge", 7)
+    assert not after[1].is_added
+    assert after[1].nsd_logical_id == by_gateway.nsd_logical_id
     assert by_gateway not in after
     assert isinstance(by_gateway, NsdVcgRoute)
 
 
-def test_a_routed_interface_of_another_type_replaces_the_one_of_its_key() -> None:
+def test_a_routed_interface_of_another_type_changes_the_kind_of_its_key() -> None:
     data = unions()
     assert data.routed_interfaces is not None
     ge3, sfp1 = data.routed_interfaces
@@ -496,6 +499,7 @@ def test_a_routed_interface_of_another_type_replaces_the_one_of_its_key() -> Non
     assert after[0] is ge3
     assert type(after[1]).__name__ == "RoutedInterfaceSfpGpon"
     assert after[1].name == "SFP1"
+    assert not after[1].is_added
     assert sfp1 not in after
 
 

@@ -989,6 +989,8 @@ def rebase(
       an item with no key, or of a repeated key, that did not change stays the
       item as read; item order comes from *after*, paired items recurse, each
       as the kind of item it now is, and the others are taken from *after*.
+      A paired item of another kind than it was keeps no key of *raw* its new
+      kind does not read (``_rebase_item``).
       A list without a key is replaced whole. So is a keyed list that
       ``pair_items`` cannot pair, or whose length in *raw* differs from
       *before* (raw items cannot be paired up with *before*'s).
@@ -1106,11 +1108,30 @@ def _rebase_keyed_list(
         return None
     old_of = {new: old for old, new in pairing.pairs}
     return [
-        _rebase(raw[old_of[j]], before[old_of[j]], item, node.item_of(item))
+        _rebase_item(raw[old_of[j]], before[old_of[j]], item, node)
         if j in old_of
         else item
         for j, item in enumerate(after)
     ]
+
+
+def _rebase_item(raw: object, before: object, after: object, node: KeyedList) -> object:
+    """Rebase one item of a keyed list as the kind of item it now is.
+
+    An item whose kind changed (another variant of the list's union) keeps
+    none of the keys of *raw* that its new kind does not read: the keys only
+    its old kind read are dropped with that kind, and so are those no model
+    declares.
+    """
+    kind = node.item_of(after)
+    old_kind = node.item_of(before)
+    if kind is not old_kind and is_dict(raw) and is_dict(before):
+        raw = {
+            key: value
+            for key, value in raw.items()
+            if node_field(kind, key) is not None or _dump_key(old_kind, key) in before
+        }
+    return _rebase(raw, before, after, kind)
 
 
 # ---------------------------------------------------------------------------
