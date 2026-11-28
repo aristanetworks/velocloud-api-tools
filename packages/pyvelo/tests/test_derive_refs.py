@@ -21,7 +21,7 @@ from pyvelo.client.derived_refs import (
     DerivedRefs,
     PlanWarning,
     RefChange,
-    changed_owners,
+    changed_owner_paths,
     derive_refs,
     sends_refs_always,
 )
@@ -947,16 +947,13 @@ def test_the_owners_that_changed_need_no_refs_and_no_resolvers() -> None:
     assert isinstance(data, DeviceSettingsData)
     level = data.config_context
     current = edited(module)
-    assert changed_owners(data, current, level) == ()
+    assert changed_owner_paths(data, current, level) == ()
     set_primary(current, UUID(DNS_A))
-    (added,) = changed_owners(data, current, level)
-    assert (added.name, added.value, added.path) == (
-        PRIMARY,
-        UUID(DNS_A),
-        PRIMARY_PATH,
-    )
-    (removed,) = changed_owners(current, data, level)
-    assert removed.path == PRIMARY_PATH
+    (added,) = changed_owner_paths(data, current, level)
+    assert isinstance(added, Path)
+    assert added == PRIMARY_PATH
+    (removed,) = changed_owner_paths(current, data, level)
+    assert removed == PRIMARY_PATH
 
 
 def test_a_write_always_sends_its_refs_for_a_module_with_segments_that_is_not_new() -> (

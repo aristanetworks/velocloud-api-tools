@@ -606,23 +606,6 @@ def sends_refs_always(
     )
 
 
-def changed_owners(
-    baseline: VcoModel, current: VcoModel, level: ConfigContext | None
-) -> tuple[RefOwner, ...]:
-    """The owners that only one of *baseline* and *current* has.
-
-    First those *baseline* has and *current* has not, then those *current* has
-    and *baseline* has not.
-
-    Owners are told apart as ``derive_refs`` tells them (ref name, identity
-    and segment), so an owner that moved to another place with the same
-    identity is no change. It needs no resolver, no refs and no rows: for a
-    module whose refs were not read, it says which edit would need them.
-    """
-    gone, new = _owners_apart(baseline, current, level)
-    return (*gone, *new)
-
-
 def _owners_apart(
     baseline: VcoModel, current: VcoModel, level: ConfigContext | None
 ) -> tuple[tuple[RefOwner, ...], tuple[RefOwner, ...]]:
@@ -638,12 +621,19 @@ def _owners_apart(
 def changed_owner_paths(
     baseline: VcoModel, current: VcoModel, level: ConfigContext | None
 ) -> tuple[Path, ...]:
-    """The path of each owner ``changed_owners`` gives, as pyvelo shows it.
+    """The path of each owner that only one of *baseline* and *current* has.
 
-    Each once, in that order. An owner only *baseline* has is named in
-    *baseline*, where its item may be gone from *current*, and one only
-    *current* has in *current*: an item is shown by what names it there
-    (``named_path``), and a position is one of the list it counts in.
+    First those *baseline* has and *current* has not, then those *current* has
+    and *baseline* has not, each path once, as pyvelo shows it. Owners are
+    told apart as ``derive_refs`` tells them (ref name, identity and segment),
+    so an owner that moved to another place with the same identity is no
+    change. It needs no resolver, no refs and no rows: for a module whose refs
+    were not read, it says which edit would need them.
+
+    An owner only *baseline* has is named in *baseline*, where its item may be
+    gone from *current*, and one only *current* has in *current*: an item is
+    shown by what names it there (``named_path``), and a position is one of
+    the list it counts in.
     """
     gone, new = _owners_apart(baseline, current, level)
     return tuple(
