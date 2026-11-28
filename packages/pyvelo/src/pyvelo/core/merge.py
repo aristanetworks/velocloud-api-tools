@@ -632,19 +632,21 @@ _MASK: Final = (
 _MASK_UNSET: Final = ("this {owner} holds no {name}", "leave {name} out of the patch")
 _MASK_BUILT: Final = (
     (
-        "this {owner} is one the patch builds (an add, an item of a list value, or "
-        "an object where none was stored), so nothing is stored for it"
+        "this {owner} is one the patch builds (an add, an item of a list value "
+        "that pairs with no stored item, or an object where none was stored), so "
+        "nothing is stored for it"
     ),
     (
         "leave {name} out to build it without one; to keep the secret of an item "
-        "that is stored, change that item under its selector in place of a list value"
+        "that is stored, change that item, under its selector or as an item of a "
+        "list value that gives its key"
     ),
 )
 _MASK_BUILT_REQUIRED: Final = (
     _MASK_BUILT[0] + ", and a {owner} cannot be built without its {name}",
     (
-        "to keep the secret of an item that is stored, change that item under its "
-        "selector in place of a list value"
+        "to keep the secret of an item that is stored, change that item, under its "
+        "selector or as an item of a list value that gives its key"
     ),
 )
 """Why a mask has nothing to keep, and what to write instead of it."""
@@ -2505,11 +2507,13 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
 ) -> None:
     """Merge one patch value into ``model.<name>``, a list or a map of models.
 
-    A list value replaces a list (``_list_value_input``, then validated and
-    ``_check_list_value``). An object is item operations, by selector
-    (``_merge_items``) or, for a map, by map key (``_merge_map``). A map takes
-    an object only and an untyped list a list only. Any other value is
-    validated as the field's value, which refuses it.
+    A list value for a list of models whose items are objects is paired with
+    the list item by item (``_reconcile_list``). Any other list value replaces
+    the list (``_list_value_input``, then validated and ``_check_list_value``).
+    An object is item operations, by selector (``_merge_items``) or, for a
+    map, by map key (``_merge_map``). A map takes an object only and an
+    untyped list a list only. Any other value is validated as the field's
+    value, which refuses it.
     """
     model_cls = type(model)
     held = _field_value(model, name)
@@ -2528,22 +2532,38 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
                 path,
                 "operation",
             )
-        data = _list_value_input(spec, value, resolvers, path)
-        built = _validate_field(model_cls, name, data, path)
-        if is_list(data) and is_list(built):
-            _check_list_value(spec, data, built, path)
-            if spec.fixed is not None and is_list(value):
-                _check_fixed_value(spec, value, built, unwrap(held), path)
-        store(built)
-        return
-    if spec.kind == "untyped":
+        if not _pairs_items(spec, value):
+            data = _list_value_input(spec, value, resolvers, path)
+            built = _validate_field(model_cls, name, data, path)
+            if is_list(data) and is_list(built):
+                _check_list_value(spec, data, built, path)
+            store(built)
+            return
+    elif spec.kind == "untyped":
         raise PatchError(
             f"{name} is a list of untyped items: give a list value", path, "operation"
         )
 
     # An inherited list starts from the profile's.
-    current = held if owned is None else owned.localize()
+    current = held if owned is None else _localized(owned, value)
     unset = current is MISSING or current is None
+    if not is_dict(value):
+        # A list value of objects (``_pairs_items``).
+        items = _paired_list(spec, current, path)
+        _reconcile_list(
+            items,
+            spec,
+            cast("list[object]", value),
+            resolvers,
+            path,
+            model.config_context,
+        )
+        if items is not current:
+            store(_validate_field(model_cls, name, items, path))
+        elif owned is None:
+            # The patch gives the field, so it is stored, as an assignment is.
+            model.model_fields_set.add(name)
+        return
     entries: list[object] | dict[object, object]
     if spec.kind == "map":
         if unset:
@@ -2575,6 +2595,48 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
         model.model_fields_set.add(name)
 
 
+def _localized(owned: Owned[object], value: object) -> object:
+    """``owned.localize()``, for a patch *value* on the field that holds *owned*.
+
+    A list value on a field that is not local and whose object does not know
+    its profile (not read from a loaded state) gets ``MISSING``: it has
+    nothing to pair with, so each of its items is new, and the list is set
+    local, as the ``UnboundError`` of ``localize`` says a patch value does.
+    Item operations need the profile's list, so they raise it.
+    """
+    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+
+    try:
+        return owned.localize()
+    except UnboundError:
+        if is_dict(value):
+            raise
+        return MISSING
+
+
+def _paired_list(spec: _ListSpec, current: object, path: Path) -> list[object]:
+    """The list that a list value for a field that holds *current* pairs with.
+
+    *current* itself when it is a list. A new empty list where the field is
+    unset (``MISSING`` or None) or holds what is no list (a field that takes a
+    sub-model or a list of them): a list value makes it a list.
+    ``PatchError`` (``fixed_list``) for a ``FixedList`` that holds no list:
+    only an assignment or a repair makes its entries.
+    """
+    if is_list(current):
+        return current
+    if spec.fixed is not None:
+        raise PatchError(
+            f"{_fixed_rule(spec, path)}: a list value cannot build the list "
+            "where there was none. Leave the field out of the patch: its "
+            "entries come from the template when the segment is assigned, or "
+            "are repaired when the module is written",
+            path,
+            "fixed_list",
+        )
+    return []
+
+
 def _new_list_input(
     spec: _ListSpec,
     value: list[object] | dict[object, object],
@@ -2583,9 +2645,9 @@ def _new_list_input(
 ) -> object:
     """The input for a list or map field of an item the patch builds (``_build_input``).
 
-    A list value is built as ``_merge_list`` builds one. An object is item
-    operations on an empty list or map, so every one must be an ``add``:
-    nothing exists yet to name.
+    A list value is built item by item (``_list_value_input``): nothing is
+    stored to pair it with. An object is item operations on an empty list or
+    map, so every one must be an ``add``: nothing exists yet to name.
     """
     if spec.kind == "map":
         if not is_dict(value):
@@ -2691,27 +2753,41 @@ def _check_list_value(
         form = _compared_key(spec, key_form(key))
         if key is not None and form is not None:
             if form in seen:
-                raise PatchError(
-                    f"items #{seen[form]} and #{index} have one key, "
-                    f"{_show_key(key)}: the items of a keyed list have "
-                    "distinct keys",
-                    path,
-                    "duplicate",
-                )
+                raise _repeated_key(seen[form], index, key, path)
             seen[form] = index
         alt = _alt_key(spec, item)
         if alt is not None:
             if alt in seen_alt:
                 first = seen_alt[alt]
-                raise PatchError(
-                    f"items #{first} and #{index} have one alt key, {alt!r}: "
-                    "the items of a keyed list have distinct alt keys; "
-                    f"{_show_item(spec, built[first], first)} holds it "
-                    f"already, so give item #{index} another alt key",
-                    path,
-                    "duplicate",
-                )
+                shown = _show_item(spec, built[first], first)
+                raise _repeated_alt(first, index, alt, shown, path)
             seen_alt[alt] = index
+
+
+def _repeated_key(first: int, index: int, key: KeyValue, path: Path) -> PatchError:
+    """The refusal of items *first* and *index* of a list value, which repeat *key*."""
+    return PatchError(
+        f"items #{first} and #{index} have one key, {_show_key(key)}: the items "
+        "of a keyed list have distinct keys",
+        path,
+        "duplicate",
+    )
+
+
+def _repeated_alt(
+    first: int, index: int, alt: KeyForm, shown: str, path: Path
+) -> PatchError:
+    """The refusal of items *first* and *index* of a list value, which repeat *alt*.
+
+    *shown* names item *first* (``_show_item``).
+    """
+    return PatchError(
+        f"items #{first} and #{index} have one alt key, {alt!r}: the items of a "
+        f"keyed list have distinct alt keys; {shown} holds it already, so give "
+        f"item #{index} another alt key",
+        path,
+        "duplicate",
+    )
 
 
 def _fixed_dump(spec: _ListSpec, item: object) -> JsonObject | None:
@@ -2872,87 +2948,6 @@ def _check_fixed_change(
     )
 
 
-def _check_fixed_value(
-    spec: _ListSpec,
-    value: Sequence[object],
-    built: Sequence[object],
-    current: object,
-    path: Path,
-) -> None:
-    """Check *built*, for a ``FixedList``, against the *current* list.
-
-    *built* is validated from the list value *value*.
-
-    Accepted when it has the current keys in the current order and each item
-    equals the current one but for the editable fields. An item object that
-    gives no alt key (under any of its names) takes the current item's: that
-    is decided from *value*, the patch, because a built item may hold an ID
-    its model made up. Anything else raises ``PatchError`` at *path* or at
-    the item.
-    """
-    item_type = _item_type_of(spec)
-    rule = _fixed_rule(spec, path)
-    if not is_list(current):
-        raise PatchError(
-            f"{rule}: a list value cannot build the list where there was "
-            "none. Leave the field out of the patch: its entries come from "
-            "the template when the segment is assigned, or are repaired "
-            "when the module is written",
-            path,
-            "fixed_list",
-        )
-    keys = [item_key(i, spec.key_paths) for i in current]
-    if [_item_key(i, spec.key_paths) for i in built] != [key_form(k) for k in keys]:
-        shown = ", ".join(repr(str(k)) for k in keys)
-        raise PatchError(
-            f"{rule}: a list value must give the current entries ({shown}) "
-            "in that order, and no other. To edit an entry, send "
-            + _fixed_form(spec, "<key>" if not keys else keys[0], path),
-            path,
-            "fixed_list",
-        )
-    for index, (data, new, old) in enumerate(zip(value, built, current, strict=True)):
-        where = path.child(_item_part(spec, old, index))
-        if (
-            spec.alt_path is not None
-            and is_dict(data)
-            and _patch_value(item_type.fields, data, spec.alt_path) is None
-        ):
-            _copy_path(old, new, spec.alt_path)
-        before, after = _fixed_model_dump(spec, old), _fixed_model_dump(spec, new)
-        if before != after:
-            key = item_key(old, spec.key_paths)
-            raise PatchError(
-                f"{rule}: the list value changes "
-                f"{_fixed_differences(before, after, _model_class(old))} of "
-                f"{_show_item(spec, old, index)}. "
-                + _alt_key_advice(spec, old, new)
-                + "Give each entry as it is, "
-                + "with its editable fields changed, or send "
-                + _fixed_form(spec, "<key>" if key is None else key, path),
-                where,
-                "fixed_list",
-            )
-
-
-def _alt_key_advice(spec: _ListSpec, old: object, new: object) -> str:
-    """The sentence that says how to keep the alt key, or empty.
-
-    It is not empty when *new* gives another alt key than *old*'s.
-    """
-    if spec.alt_path is None or _alt_key(spec, old) == _alt_key(spec, new):
-        return ""
-    return f"Leave `{spec.alt_path}` out of the item and it keeps the current one. "
-
-
-def _copy_path(source: object, target: object, dotted: str) -> None:
-    """Set *target*'s attribute at *dotted* (python names) to *source*'s."""
-    *parents, last = dotted.split(".")
-    for name in parents:
-        source, target = getattr(source, name), getattr(target, name)
-    setattr(target, last, getattr(source, last))
-
-
 def _item_part(spec: _ListSpec, item: object, index: int) -> PathPart:
     """The path part of a list item: its key in a keyed list, else its position."""
     key = item_key(item, spec.key_paths)
@@ -2985,7 +2980,7 @@ class _ItemEntry:
     """The item a ``before`` or ``after`` place names."""
 
 
-def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)
+def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
     items: list[object],
     spec: _ListSpec,
     ops: Mapping[object, object],
@@ -3015,9 +3010,8 @@ def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it w
         slots, spec, ops, resolvers, path, context, new_only=new_only
     )
 
-    paths = spec.key_paths
-    renamed: list[tuple[_ItemEntry, _Slot]] = []
-    alt_changed: list[tuple[_ItemEntry, _Slot]] = []
+    renamed: list[tuple[Path, _Slot]] = []
+    alt_changed: list[tuple[Path, _Slot]] = []
     for entry in entries:
         slot = entry.slot
         if entry.kind != "change" or slot is None:
@@ -3025,44 +3019,14 @@ def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it w
         item = slot.value
         if not isinstance(item, VcoModel):
             raise TypeError("_resolve_items let a change of a non-model through")
-        before = _item_key(item, paths)
-        alt_before = _alt_key(spec, item)
-        fixed_before = _fixed_dump(spec, item)
-        _merge_model(item, entry.body, resolvers, entry.path)
-        _check_fixed_change(spec, item, fixed_before, entry.path, path)
-        _check_merged(
-            item,
-            spec.item_type.validate
-            if spec.item_type is not None and len(spec.item_type.variants) > 1
-            else type(item).model_validate,
-            entry.path,
+        new_key, new_alt = _change_item(
+            spec, item, entry.body, resolvers, entry.path, path
         )
-        if _item_key(item, paths) != before:
-            renamed.append((entry, slot))
-        if _alt_key(spec, item) != alt_before:
-            alt_changed.append((entry, slot))
-    for entry, slot in renamed:
-        key = item_key(slot.value, paths)
-        form = key_form(key)
-        if key is not None and any(
-            s is not slot and _item_key(s.value, paths) == form for s in slots
-        ):
-            raise PatchError(
-                f"another item has the key {_show_key(key)}", entry.path, "exists"
-            )
-    for entry, slot in alt_changed:
-        alt = _alt_key(spec, slot.value)
-        if alt is None:
-            continue
-        for index, other in enumerate(slots):
-            if other is not slot and _alt_key(spec, other.value) == alt:
-                raise PatchError(
-                    f"{_show_item(spec, other.value, index)} already has the "
-                    f"alt key {alt!r}: give this item another alt key, or "
-                    "change that item instead",
-                    entry.path,
-                    "exists",
-                )
+        if new_key:
+            renamed.append((entry.path, slot))
+        if new_alt:
+            alt_changed.append((entry.path, slot))
+    _refuse_key_clashes(spec, slots, renamed, alt_changed)
 
     deleted = {id(e.slot) for e in entries if e.kind == "delete"}
     slots = [s for s in slots if id(s) not in deleted]
@@ -3078,6 +3042,338 @@ def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it w
         slots.insert(_place_index(slots, entry.place, entry.anchor), slot)
 
     items[:] = [s.value for s in slots]
+
+
+def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its callers have it)
+    spec: _ListSpec,
+    item: VcoModel,
+    body: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    where: Path,
+    path: Path,
+) -> tuple[bool, bool]:
+    """Merge *body* into *item*, an item of the list at *path*, as a change at *where*.
+
+    The item is then checked: a ``FixedList`` entry keeps its fixed parts
+    (``_check_fixed_change``) and the item is valid as the place that holds
+    it reads it (``_check_merged``). Returns whether its key changed and
+    whether its alt key changed, for ``_refuse_key_clashes``.
+    """
+    paths = spec.key_paths
+    before = _item_key(item, paths)
+    alt_before = _alt_key(spec, item)
+    fixed_before = _fixed_dump(spec, item)
+    _merge_model(item, body, resolvers, where)
+    _check_fixed_change(spec, item, fixed_before, where, path)
+    _check_merged(
+        item,
+        spec.item_type.validate
+        if spec.item_type is not None and len(spec.item_type.variants) > 1
+        else type(item).model_validate,
+        where,
+    )
+    return _item_key(item, paths) != before, _alt_key(spec, item) != alt_before
+
+
+def _refuse_key_clashes(
+    spec: _ListSpec,
+    slots: Sequence[_Slot],
+    renamed: Sequence[tuple[Path, _Slot]],
+    alt_changed: Sequence[tuple[Path, _Slot]],
+) -> None:
+    """Refuse a changed key or alt key that another item of *slots* has.
+
+    *renamed* holds each item whose key a change changed, and *alt_changed*
+    each whose alt key it changed, with where the change is in the patch.
+    ``PatchError`` (``exists``) at that place.
+    """
+    paths = spec.key_paths
+    for where, slot in renamed:
+        key = item_key(slot.value, paths)
+        form = key_form(key)
+        if key is not None and any(
+            s is not slot and _item_key(s.value, paths) == form for s in slots
+        ):
+            raise PatchError(
+                f"another item has the key {_show_key(key)}", where, "exists"
+            )
+    for where, slot in alt_changed:
+        alt = _alt_key(spec, slot.value)
+        if alt is None:
+            continue
+        for index, other in enumerate(slots):
+            if other is not slot and _alt_key(spec, other.value) == alt:
+                raise PatchError(
+                    f"{_show_item(spec, other.value, index)} already has the "
+                    f"alt key {alt!r}: give this item another alt key, or "
+                    "change that item instead",
+                    where,
+                    "exists",
+                )
+
+
+def _pairs_items(spec: _ListSpec, value: object) -> bool:
+    """Whether the list value *value* is paired with the list (``_reconcile_list``).
+
+    It is when the list is a keyed, positional or undeclared list of models
+    and every item of *value* is an object. Any other list value replaces the
+    list, and validation refuses an item that is not an object.
+    """
+    return (
+        spec.item_type is not None
+        and spec.kind in ("keyed", "positional", "undeclared")
+        and is_list(value)
+        and all(is_dict(item) for item in value)
+    )
+
+
+@dataclass(frozen=True)
+class _ValueItem:
+    """One item of a list value, as the patch writes it, before anything is built."""
+
+    body: dict[object, object]
+    """The item object, with the resolver's name for its key in a ``NameOf`` list."""
+    key: KeyValue | None
+    """The key it gives (``_patch_key``), in a keyed list; else None."""
+    alt: KeyForm | None
+    """The alt key it gives, in string form, in a keyed list that has one; else None."""
+    path: Path
+    """Where it is in the patch.
+
+    ``path[key]`` when it gives its key, else ``path[#n]``.
+    """
+
+
+def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_items has it)
+    items: list[object],
+    spec: _ListSpec,
+    value: list[object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    context: ConfigContext | None,
+) -> None:
+    """Pair the list value *value* with *items*, the list it is for, in place.
+
+    *value* holds objects only (``_pairs_items``). Each item of *value* is
+    paired with an item of *items* (``_pair_value_items``), on the patch as
+    written, so a paired item may leave out a field its model requires:
+
+    - a paired item is a change of the item it pairs with, as an object
+      under its selector is (``_change_item``): a field it leaves out keeps
+      its value, and a secret given as the mask keeps the stored one;
+    - an item that pairs with none is an add, built as an ``add`` builds one
+      (``_new_keyed_item`` or ``_new_item``, then ``_new_list_item``): it is
+      marked added and gets the IDs the library makes;
+    - an item of *items* that no item of *value* pairs with is deleted.
+
+    The list is then in the order of *value*. A changed key or alt key that
+    another item of the result has raises (``_refuse_key_clashes``), as in
+    ``_merge_items``. Every check runs before *items* changes, and the items
+    it keeps are the same objects. *context* is the config level of the
+    model that holds the list.
+    """
+    given = _read_value_items(spec, value, resolvers, path)
+    partners = _pair_value_items(items, spec, given, path)
+    _refuse_repeated_value_keys(spec, given, partners, path)
+
+    built: dict[int, _ItemEntry] = {}
+    for index, (item, partner) in enumerate(zip(given, partners, strict=True)):
+        if partner is None:
+            new = _new_value_item(spec, item, resolvers, context)
+            built[index] = _ItemEntry(
+                "add", item.body, None, item.path, None, new, None
+            )
+    slots = [
+        _Slot(items[p] if p is not None else built[i].new)
+        for i, p in enumerate(partners)
+    ]
+
+    renamed: list[tuple[Path, _Slot]] = []
+    alt_changed: list[tuple[Path, _Slot]] = []
+    for item, partner, slot in zip(given, partners, slots, strict=True):
+        current = items[partner] if partner is not None else None
+        if not isinstance(current, VcoModel):
+            continue
+        new_key, new_alt = _change_item(
+            spec, current, item.body, resolvers, item.path, path
+        )
+        if new_key:
+            renamed.append((item.path, slot))
+        if new_alt:
+            alt_changed.append((item.path, slot))
+    _refuse_key_clashes(spec, slots, renamed, alt_changed)
+
+    for index, entry in built.items():
+        others = [s for i, s in enumerate(slots) if i != index]
+        slots[index].value = _new_list_item(spec, entry, others)
+    items[:] = [s.value for s in slots]
+
+
+def _read_value_items(
+    spec: _ListSpec,
+    value: Sequence[object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> list[_ValueItem]:
+    """The items of the list value *value*, each with the key and alt key it gives.
+
+    In a list whose key is a name (``NameOf``), an item that gives one takes
+    the resolver's name for it, as an add under that name does (an unknown
+    name raises ``ResolutionError``). Two items that give one alt key raise
+    ``PatchError`` (``duplicate``) at *path*.
+    """
+    item_type = _item_type_of(spec)
+    keyed = spec.kind == "keyed"
+    read: list[_ValueItem] = []
+    seen_alt: dict[KeyForm, int] = {}
+    for index, item in enumerate(value):
+        body = dict(cast("Mapping[object, object]", item))
+        key = _patch_key(item_type.fields, body, spec.key_paths) if keyed else None
+        if key is not None and spec.name_identity is not None and resolvers is not None:
+            name = _canonical_name(spec.name_identity, str(key), resolvers)
+            if name != key:
+                body, key = _inject_key_path(body, spec.key_paths[0], name), name
+        alt_value = (
+            _patch_value(item_type.fields, body, spec.alt_path)
+            if keyed and spec.alt_path is not None
+            else None
+        )
+        alt = None if alt_value is None else key_form(key_part(alt_value))
+        if alt is not None:
+            if alt in seen_alt:
+                first = seen_alt[alt]
+                raise _repeated_alt(
+                    first, index, alt, _shown_value_item(read[first], first), path
+                )
+            seen_alt[alt] = index
+        part: PathPart = index if key is None else _key_path_part(key)
+        read.append(_ValueItem(body, key, alt, path.child(part)))
+    return read
+
+
+def _shown_value_item(item: _ValueItem, index: int) -> str:
+    """The item at position *index* of a list value, for a message (``_show_item``)."""
+    return f"item #{index}" if item.key is None else f"item {_show_key(item.key)}"
+
+
+def _pair_value_items(
+    items: Sequence[object],
+    spec: _ListSpec,
+    given: Sequence[_ValueItem],
+    path: Path,
+) -> list[int | None]:
+    """The position in *items* of the item each of *given* pairs with; None for none.
+
+    In a keyed list, an item that gives an alt key pairs with the item of
+    *items* that has it, and with none if no item has it. An item that gives
+    no alt key pairs by its key: the n-th such item of a key with the n-th
+    item of that key not paired yet, in list order, keys compared as the
+    list compares them (``_compared_key``). In a positional or undeclared
+    list, item *i* pairs with item *i*. A ``FixedList`` is paired by position
+    once its value gives the current keys in the current order
+    (``_check_fixed_keys``).
+    """
+    if spec.fixed is not None:
+        _check_fixed_keys(spec, items, given, path)
+    if spec.kind != "keyed" or spec.fixed is not None:
+        return [i if i < len(items) else None for i in range(len(given))]
+    partners: list[int | None] = [None] * len(given)
+    paired: set[int] = set()
+    alts = [_alt_key(spec, item) for item in items]
+    for index, item in enumerate(given):
+        if item.alt is None:
+            continue
+        match = next(
+            (j for j, alt in enumerate(alts) if alt == item.alt and j not in paired),
+            None,
+        )
+        if match is not None:
+            partners[index] = match
+            paired.add(match)
+    keys = [_compared_key(spec, _item_key(item, spec.key_paths)) for item in items]
+    for index, item in enumerate(given):
+        if item.alt is not None or item.key is None:
+            continue
+        form = _compared_key(spec, key_form(item.key))
+        match = next(
+            (j for j, key in enumerate(keys) if key == form and j not in paired),
+            None,
+        )
+        if match is not None:
+            partners[index] = match
+            paired.add(match)
+    return partners
+
+
+def _check_fixed_keys(
+    spec: _ListSpec,
+    items: Sequence[object],
+    given: Sequence[_ValueItem],
+    path: Path,
+) -> None:
+    """Refuse a list value for a ``FixedList`` that adds, drops or reorders an entry.
+
+    The keys *given* gives must be those of *items*, in their order.
+    ``PatchError`` (``fixed_list``) at *path*.
+    """
+    keys = [item_key(i, spec.key_paths) for i in items]
+    if [key_form(i.key) for i in given] != [key_form(k) for k in keys]:
+        shown = ", ".join(repr(str(k)) for k in keys)
+        raise PatchError(
+            f"{_fixed_rule(spec, path)}: a list value must give the current "
+            f"entries ({shown}) in that order, and no other. To edit an entry, send "
+            + _fixed_form(spec, "<key>" if not keys else keys[0], path),
+            path,
+            "fixed_list",
+        )
+
+
+def _refuse_repeated_value_keys(
+    spec: _ListSpec,
+    given: Sequence[_ValueItem],
+    partners: Sequence[int | None],
+    path: Path,
+) -> None:
+    """Refuse a key that items of a list value repeat where one of them is an add.
+
+    An item is an add when it pairs with no item (*partners*). Items that
+    each pair with an item of one key, which the list as read repeats, are
+    kept. ``PatchError`` (``duplicate``) at *path*.
+    """
+    by_key: dict[KeyForm, list[int]] = {}
+    for index, item in enumerate(given):
+        form = _compared_key(spec, key_form(item.key))
+        if form is not None:
+            by_key.setdefault(form, []).append(index)
+    for indexes in by_key.values():
+        added = [i for i in indexes if partners[i] is None]
+        if len(indexes) < 2 or not added:  # noqa: PLR2004 (two items repeat a key)
+            continue
+        first = indexes[0]
+        second = indexes[1] if first in added else added[0]
+        key = given[second].key
+        if key is None:
+            raise AssertionError("a repeated key is a key")
+        raise _repeated_key(first, second, key, path)
+
+
+def _new_value_item(
+    spec: _ListSpec,
+    item: _ValueItem,
+    resolvers: IdentityResolver | None,
+    context: ConfigContext | None,
+) -> VcoModel:
+    """The item an item of a list value that pairs with none adds, built.
+
+    It is built as an ``add`` under its key builds one (``_new_keyed_item``),
+    or, where it gives no key, under ``"+"`` (``_new_item``).
+    """
+    item_type = _item_type_of(spec)
+    if spec.kind == "keyed" and item.key is not None:
+        return _new_keyed_item(
+            spec, item_type, item.body, item.key, resolvers, item.path, context
+        )
+    return _new_item(item_type, item.body, resolvers, item.path, context)
 
 
 def _resolve_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)

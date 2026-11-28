@@ -1207,7 +1207,8 @@ class VcoModel(BaseModel):
           the stored value, as it does in a named document. The field is left
           as it is and nothing is planned for it. Where nothing is stored to
           keep (the field is unset, or the patch builds the model: an
-          ``add``, an item of a list value, a sub-model that was unset) it
+          ``add``, an item of a list value that pairs with no stored item, a
+          sub-model that was unset) it
           raises ``PatchError`` of kind ``masked_secret``, since the mask
           would be written to the VCO as the secret: give the secret in
           full, or leave the key out;
@@ -1292,13 +1293,21 @@ class VcoModel(BaseModel):
           (``"2"`` adds the key ``2`` of a ``dict[int, ...]``). A ``dict`` of
           anything else is a plain value.
 
-        A list value replaces the list, its items validated; a keyed list's
-        items must have distinct keys, and distinct alt keys where the list
-        has one. In a list keyed by a ``NameOf`` field,
-        an item given as an object is treated as an ``add`` under its name:
-        it takes the resolver's name and IDs, and one that gets its IDs from
-        neither a resolver nor its own fields raises ``LookupError``.
-        An object is item operations, keyed by selector.
+        A list value for a keyed or positional list of models, its items
+        objects, is paired with the list item by item. In a keyed list an
+        item that gives an alt key pairs with the item that has it, and any
+        other item with an item of its key (the n-th of a key with the n-th);
+        in a positional list item *i* pairs with item *i*. A paired item is a
+        change of that item, so a field it leaves out keeps its value. An
+        item that pairs with none is built as an ``add`` builds one, and an
+        item that none pairs with is deleted; the list is then in the order
+        of the value. An item the value adds must not repeat the key of
+        another of its items, and no two items may give one alt key. In a
+        list keyed by a ``NameOf`` field an item takes the resolver's name,
+        and an added one takes its IDs: one that gets them from neither a
+        resolver nor its own fields raises ``LookupError``. Any other list
+        value replaces the list, its items validated. An object is item
+        operations, keyed by selector.
 
         **Selectors.** In a keyed list, tried in this order:
 

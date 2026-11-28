@@ -218,7 +218,7 @@ A patch is strict and all or nothing:
 | Value | Field | Effect |
 |---|---|---|
 | object | holds a sub-model | merged into it; built from the patch when unset |
-| object or list | a list | item operations, or a list value that replaces the list (below) |
+| object or list | a list | item operations, or a list value that is paired with the list item by item (below) |
 | object | takes one sub-model or a list of them, and holds no list | merged into the sub-model; built from the patch when unset. A list value makes the field a list |
 | object | a map of models (`dict[K, Model]`) | item operations by map key |
 | `null` | type includes `MISSING` | unset |
@@ -256,12 +256,12 @@ A patch is strict and all or nothing:
   `named_dump()` can be given back as it is. Where no secret is stored to
   keep, the patch raises `PatchError` of kind `masked_secret`, because the
   mask would be written to the VCO as the secret: on a field that is unset,
-  and in anything the patch builds (an `add`, an item of a list value, a
-  sub-model that was unset). There, give the secret in full, or leave the
+  and in anything the patch builds (an `add`, an item of a list value that
+  pairs with no stored item, a sub-model that was unset). There, give the secret in full, or leave the
   field out where it may be left out (the object is then built without it; a
   secret the model requires, such as a WLAN `passphrase`, must be given). To
-  keep the secret of a stored item, change the item under its selector in
-  place of giving its list as a list value. See "The mask".
+  keep the secret of a stored item, change the item, under its selector or
+  as an item of a list value that pairs with it. See "The mask".
 - A hub is added to a `vpn` list (`hub_edges.vpn_hubs`,
   `edge_to_edge_detail.vpn_hubs`, `backhaul_edges`) or to a QoS rule's
   `backhaul_edges` by its name, `{"+": add({"name": "Hub-A"})}`, or by its
@@ -362,6 +362,25 @@ raises with nothing of the edit stored, and `redo_patch()` leaves it out. Apply
 the delete and the add again on the module as stored, and save (see "After a
 save"). A re-add of an item the VCO deleted meanwhile is carried, and so is one
 whose item is the same as stored, key for key.
+
+A list value for a keyed or positional list of models is paired with the list
+item by item, so it plans only what it changes. In a keyed list, an item that
+gives an alt key pairs with the item that has that alt key, and an item that
+gives none pairs with an item of its key; where the list repeats a key, the
+first such item of the value pairs with the first item of that key, the second
+with the second. In a positional list, each item pairs with the item at its
+position. A paired item is a change of that item, as a plain object under its
+selector is: a field it leaves out keeps its value, the mask keeps a stored
+secret, and an item given back as read is no change, its logical ID and the
+keys pyvelo does not model kept. An item that gives the alt key of an item and
+another key renames it, refused as a change is when another item has that key.
+An item that pairs with none is a new item, built as an `add` builds one, and
+an item that none pairs with is deleted. The list then holds the items in the
+order of the value. Two items that give one alt key are refused, and so are
+two that give one key where the list has fewer items of that key. On an edge,
+a list value for a list the edge inherits pairs with the profile's items, and
+the edge then holds the list as its own. A list of values, an untyped list and
+a list in an item the patch builds take the value as it is.
 
 `list_kind` (`pyvelo.core`) reports a sixth value, `"undeclared"`, for a list
 of models that declares neither `KeyField` nor `Positional()`. A patch treats
@@ -515,8 +534,8 @@ The `segments` lists have rules of their own:
   `segmentId`, type or logical ID raises `segment_rule`, and so does an add on
   a profile that lacks one of the three modules. A list value for `segments`
   assigns the same way: an item for a segment the module had no entry for is
-  merged into the template entry, and the other items replace the module's as
-  given. An `add` of a segment the module already had as read raises `exists`:
+  merged into the template entry, and the other items are paired with the
+  module's entries as in any list value. An `add` of a segment the module already had as read raises `exists`:
   change it with a plain object. The segment is judged per module, as read, so
   the second and third adds of a segment, after the first assigned it, are
   accepted, and an add to a module that lacks a segment the others have
@@ -538,7 +557,7 @@ The `segments` lists have rules of their own:
   and every field outside `action`, and an item that gives no `ruleLogicalId`
   keeps the current one, so an entry read, changed in its actions and sent
   back is a valid list value; one that gives another `ruleLogicalId` is
-  refused (`fixed_list`), and the message says to leave it out. The entry an
+  refused (`fixed_list`), and the message says to send the editable fields only. The entry an
   assignment creates is the exception: in the body of an assigning `add` and
   in a new item of a list value, a `defaults` item takes the `ruleLogicalId`
   the assignment gave it, whatever the body says, so an entry copied from

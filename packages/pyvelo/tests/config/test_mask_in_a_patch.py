@@ -159,18 +159,39 @@ async def test_a_mask_in_a_new_neighbour_is_refused() -> None:
     assert stored_password(state) == OLD_PASSWORD
 
 
-async def test_a_mask_in_an_item_of_a_list_value_is_refused() -> None:
-    # A list value replaces the list: each item of it is built, and holds
-    # nothing of the stored item it stands for.
+async def test_a_mask_in_an_item_of_a_list_value_keeps_the_stored_secret() -> None:
+    # A list value is paired with the list: the item of the stored neighbour
+    # is a change of it, so the mask keeps its secret as under its selector.
+    state = await state_with_a_bgp_password(OLD_PASSWORD)
+    pipeline, store = hub_pipeline(state, vpn_check=True)
+    item = {"neighbor_ip": NEIGHBOR_IP, "neighbor_as": "65009", "md5_password": HIDDEN}
+    _ = await pipeline.apply(
+        state, module="device_settings", patch=neighbors_patch([item])
+    )
+
+    assert stored_password(state) == OLD_PASSWORD
+    assert [str(change.path) for change in state.get_field_changes()] == [
+        f"{NEIGHBOR}.neighbor_as"
+    ]
+    since = len(store.requests)
+    _ = await pipeline.save(state)
+    (sent,) = device_settings_writes(store.requests[since:])
+    assert f'"md5Password": "{OLD_PASSWORD}"' in sent
+    assert f'"{HIDDEN}"' not in sent
+
+
+async def test_a_mask_in_a_new_item_of_a_list_value_is_refused() -> None:
+    # An item that pairs with no stored neighbour is built, and holds nothing
+    # of the stored one.
     state = await state_with_a_bgp_password(OLD_PASSWORD)
     pipeline, _ = hub_pipeline(state, vpn_check=True)
-    item = {"neighbor_ip": NEIGHBOR_IP, "neighbor_as": "65001", "md5_password": HIDDEN}
+    item = {"neighbor_ip": "192.0.2.7", "neighbor_as": "65001", "md5_password": HIDDEN}
     with pytest.raises(PatchError) as caught:
         _ = await pipeline.apply(
             state, module="device_settings", patch=neighbors_patch([item])
         )
-    message = refused(caught, f"{NEIGHBOR}.md5_password")
-    assert "change that item under its selector" in message
+    message = refused(caught, f'{NEIGHBORS}["192.0.2.7"].md5_password')
+    assert "the patch builds" in message
     assert stored_password(state) == OLD_PASSWORD
 
 
@@ -218,6 +239,14 @@ def vault() -> Vault:
         {"login": {"pass_word": HIDDEN}},
         {"login": {"passWord": HIDDEN}},
         {"logins": {"b": {"pass_word": HIDDEN}}},
+        # An item of a list value that pairs with a stored item changes it.
+        {
+            "logins": [
+                {"user_name": "b", "pass_word": HIDDEN},
+                {"user_name": "c"},
+                {"user_name": "d", "pass_word": HIDDEN},
+            ]
+        },
         {"by_site": {"x": {"pass_word": HIDDEN}}},
         # A stored null is a stored value: a named dump masks it too.
         {"logins": {"d": {"pass_word": HIDDEN}}},
@@ -257,10 +286,10 @@ def test_the_rest_of_a_patch_with_a_mask_is_merged() -> None:
             "by_site[y].pass_word",
             "the patch builds",
         ),
-        # A list value: every item of it is built.
+        # An item of a list value that pairs with no stored item is built.
         (
-            {"logins": [{"user_name": "b", "pass_word": HIDDEN}]},
-            "logins[b].pass_word",
+            {"logins": [{"user_name": "n", "pass_word": HIDDEN}]},
+            "logins[n].pass_word",
             "the patch builds",
         ),
         # A sub-model that was unset, built from its fields.
@@ -299,7 +328,7 @@ def test_a_built_object_is_offered_leaving_out_only_a_secret_it_does_not_need() 
     message = refused(caught, "token.value")
     assert "a Token cannot be built without its value" in message
     assert "leave value out" not in message
-    assert "change that item under its selector" in message
+    assert "change that item, under its selector" in message
     with pytest.raises(PatchError) as caught:
         _ = vault().merge_patch({"logins": {"n": add({"pass_word": HIDDEN})}})
     message = refused(caught, "logins[n].pass_word")

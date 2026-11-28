@@ -195,7 +195,7 @@ def test_copies_make_no_id() -> None:
             assert leaf.id_ is MISSING
 
 
-def test_an_add_makes_an_id_and_a_list_value_does_not() -> None:
+def test_an_add_makes_an_id_and_so_does_a_new_item_of_a_list_value() -> None:
     tree = Tree.model_validate({"leaves": [{"name": "a"}, {"name": "b"}]})
     _ = tree.merge_patch({"leaves": {"c": add({})}})
     by_name = {leaf.name: leaf for leaf in tree.leaves}
@@ -204,9 +204,13 @@ def test_an_add_makes_an_id_and_a_list_value_does_not() -> None:
     assert by_name["b"].id_ is MISSING
 
     valued = Tree.model_validate({"leaves": [{"name": "a"}]})
-    _ = valued.merge_patch({"leaves": [{"name": "z"}]})
-    assert [leaf.name for leaf in valued.leaves] == ["z"]
-    assert valued.leaves[0].id_ is MISSING
+    (read,) = valued.leaves
+    _ = valued.merge_patch({"leaves": [{"name": "a"}, {"name": "z"}]})
+    assert [leaf.name for leaf in valued.leaves] == ["a", "z"]
+    # The item that pairs with the read one is it, still without an ID.
+    assert valued.leaves[0] is read
+    assert read.id_ is MISSING
+    assert _is_v4(valued.leaves[1].id_)
 
 
 def test_an_add_into_an_undeclared_list_makes_an_id() -> None:
