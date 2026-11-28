@@ -1636,7 +1636,6 @@ class _DefaultsRepair:
 
 
 def _repaired_defaults(
-    module: ConfigurationModuleBase,
     repair_targets: list[Any],
     repairs: list[tuple[str, object, tuple[str, ...]]],
     options: _DefaultsRepair,
@@ -1667,7 +1666,6 @@ def _repaired_defaults(
                     and (str(segment_id), n) in carried_repairs
                     else repaired_entry(
                         n,
-                        module.defaults_rule_id(segment_id, n),
                         conditional_backhaul=conditional_backhaul.get(
                             cast("int", segment_id)
                         )
@@ -1770,13 +1768,13 @@ def plan_module(  # noqa: PLR0913 (a public call: each option is a keyword its c
     A QoS module at the profile level whose segments lack template ``defaults``
     (see the module text) gets them when it is written, unless *repair_defaults*
     is false; the plan warns either way, and lists them in ``missing_defaults``.
-    A repaired entry's ``ruleLogicalId`` is kept on the module
-    (``defaults_rule_id``), or is the one *carried_repairs* gives for
-    ``(str(segment ID), name)``, which is used as it is. A repaired entry's
+    A repaired entry has no ``ruleLogicalId`` (the VCO makes one), and its
     ``action.allowConditionalBh`` is *conditional_backhaul*'s value for the
     segment (``vpn.conditionalBackhaul`` of its device settings), and the
     template action's, which has none, when that is None or lacks the
-    segment.
+    segment. An entry *carried_repairs* gives for ``(str(segment ID), name)``
+    is used as it is instead: a rebase puts back the entries planned with
+    the mapping it does not have.
     Raises ``LossyFieldError`` if the caller assigned a value that cannot reach
     the written data (the default of a key that was absent when read).
 
@@ -1846,7 +1844,6 @@ def plan_module(  # noqa: PLR0913 (a public call: each option is a keyword its c
     paired: dict[Path, PairedList] = {}
     changes = tuple(raw_changes(planned_from, payload, model_type, lists=paired))
     missing_defaults, repair_warnings = _repaired_defaults(
-        module,
         repair_targets,
         repairs,
         _DefaultsRepair(repair_defaults, conditional_backhaul, carried_repairs),

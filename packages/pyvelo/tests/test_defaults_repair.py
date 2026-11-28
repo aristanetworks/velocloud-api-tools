@@ -49,7 +49,11 @@ def present(*names: str) -> list[dict[str, Any]]:
 
 
 def rules_of_template() -> list[dict[str, Any]]:
-    return new_segment_entry("QOS", identity(GLOBAL))["rules"]
+    """The template's rules, each with an ID, as the VCO stores them."""
+    rules = new_segment_entry("QOS", identity(GLOBAL))["rules"]
+    for rule in rules:
+        rule["ruleLogicalId"] = str(uuid.uuid4())
+    return rules
 
 
 def qos_module(
@@ -126,11 +130,12 @@ def test_insert_defaults_into_no_list_gives_the_entries() -> None:
     assert insert_defaults(None, entries) == entries
 
 
-def test_repaired_entry_is_the_template_entry_with_an_id_and_the_flag() -> None:
-    entry = repaired_entry(ANY_UDP, "abc", conditional_backhaul=None)
-    assert entry == {**TEMPLATE[ANY_UDP], "ruleLogicalId": "abc"}
+def test_repaired_entry_is_the_template_entry_with_the_flag_and_no_id() -> None:
+    entry = repaired_entry(ANY_UDP, conditional_backhaul=None)
+    assert entry == TEMPLATE[ANY_UDP]
+    assert "ruleLogicalId" not in entry
     assert "allowConditionalBh" not in entry["action"]
-    flagged = repaired_entry(ANY_UDP, "abc", conditional_backhaul=False)
+    flagged = repaired_entry(ANY_UDP, conditional_backhaul=False)
     assert flagged["action"]["allowConditionalBh"] is False
     assert TEMPLATE[ANY_UDP]["action"] == entry["action"]  # the template is not changed
 
@@ -163,8 +168,8 @@ def test_a_segment_with_no_defaults_is_repaired_with_the_four() -> None:
         template = TEMPLATE[rule["name"]]
         assert rule["match"] == template["match"]
         assert rule["action"] == template["action"]
-    ids = [rule["ruleLogicalId"] for rule in guest_defaults_of(plan.data)]
-    assert len(set(ids)) == 4
+    for rule in guest_defaults_of(plan.data):
+        assert "ruleLogicalId" not in rule  # the VCO makes it
     assert (
         plan.data["segments"][0]["defaults"]
         == raw_of(module)["segments"][0]["defaults"]
@@ -190,7 +195,7 @@ def test_three_of_four_get_the_one_missing_in_its_place() -> None:
     assert [written[0], written[1], written[3]] == kept  # raw equal, untouched
     new = written[2]
     assert new["match"] == TEMPLATE[ANY_UDP]["match"]
-    assert new["ruleLogicalId"] not in {rule["ruleLogicalId"] for rule in kept}
+    assert "ruleLogicalId" not in new
 
 
 def test_a_shared_match_pairs_one_to_one() -> None:
@@ -275,26 +280,24 @@ def test_a_module_with_nothing_else_to_write_is_not_written() -> None:
     assert not any(line.startswith("  repaired defaults") for line in lines)
 
 
-def test_the_repaired_ids_are_the_same_on_a_re_plan_and_on_a_copy() -> None:
+def test_a_re_plan_and_a_plan_of_a_copy_send_the_same_repairs_and_no_id() -> None:
     module = qos_module(MISSING)
     edit_global(module)
     first = plan_module(module)
+    assert all("ruleLogicalId" not in r for r in guest_defaults_of(first.data))
     assert plan_module(module).data == first.data
     assert plan_module(copy.deepcopy(module)).data == first.data
 
 
-def test_with_data_parsed_from_does_not_share_the_repaired_ids() -> None:
+def test_a_copy_made_by_with_data_parsed_from_plans_the_same_repairs() -> None:
     module = qos_module(MISSING)
     edit_global(module)
     first = plan_module(module)
-    other = module.with_data_parsed_from(copy.deepcopy(module.raw_data))
-    assert module.defaults_rule_id(GUEST_ID, ANY_UDP) == module.defaults_rule_id(
-        GUEST_ID, ANY_UDP
-    )
-    assert other.defaults_rule_id(GUEST_ID, ANY_UDP) != module.defaults_rule_id(
-        GUEST_ID, ANY_UDP
-    )
-    assert first.missing_defaults  # the plan made before the copy is unchanged
+    edited = copy.deepcopy(raw_of(module))
+    edited["segments"][0]["rules"][0]["name"] = "Edited"
+    other = module.with_data_parsed_from(edited)
+    assert plan_module(other).data == first.data
+    assert all("ruleLogicalId" not in r for r in guest_defaults_of(first.data))
 
 
 def test_allow_conditional_bh_follows_the_mapping() -> None:

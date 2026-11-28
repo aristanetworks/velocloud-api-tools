@@ -277,7 +277,7 @@ def test_the_refusal_names_the_module_and_the_field_that_differs_by_python_names
     None
 ):
     module = qos_module(qos_entry(GUEST), layer=Profile)
-    module.data.segments[0].defaults[0].rule_logical_id = uuid.uuid4()  # pyright: ignore[reportIndexIssue]
+    module.data.segments[0].defaults[0].rule_logical_id = str(uuid.uuid4())  # pyright: ignore[reportIndexIssue]
     with pytest.raises(FixedListError) as caught:
         plan_module(module, level=ConfigContext.PROFILE)
     error = caught.value

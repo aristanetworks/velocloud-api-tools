@@ -391,7 +391,7 @@ async def test_save_with_repair_defaults_false_sends_no_repair() -> None:
     assert missing.repaired is False
 
 
-async def test_dry_run_and_save_plan_the_same_repaired_ids() -> None:
+async def test_dry_run_and_save_plan_the_same_repairs_and_send_no_ids() -> None:
     state = await lacking_defaults_state()
     edit_global_qos(state)
     pipeline, store = module_store_pipeline(state)
@@ -401,13 +401,18 @@ async def test_dry_run_and_save_plan_the_same_repaired_ids() -> None:
     planned = guest_defaults(next(m for m in dry.plan.modules if m.name == QOS).data)
     assert len(planned) == 4
     repaired = ("Default-Any-UDP", "Default-Any-Other")
-    ids = {n: planned[n]["ruleLogicalId"] for n in repaired}
-    assert len(set(ids.values())) == 2
+    assert all("ruleLogicalId" not in planned[n] for n in repaired)
 
     _ = await pipeline.save(state)
 
+    (sent,) = [
+        p
+        for m, p in store.requests
+        if m.endswith("updateConfigurationModule") and p["id"] == QOS_ID
+    ]
+    assert guest_defaults(sent["_update"]["data"]) == planned
     stored = guest_defaults(store.rows[QOS_ID]["data"])
-    assert {n: stored[n]["ruleLogicalId"] for n in repaired} == ids
+    assert {n: stored[n] for n in repaired} == {n: planned[n] for n in repaired}
 
 
 # --- what the plan lists -------------------------------------------------------

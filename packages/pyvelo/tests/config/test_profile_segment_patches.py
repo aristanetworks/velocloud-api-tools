@@ -139,6 +139,15 @@ def assigned_defaults(state: ConfigState) -> list[dict[str, Any]]:
     return added_entry(state, QOS)["defaults"]
 
 
+NO_IDS: list[object] = [None] * 4
+"""The ``ruleLogicalId`` of each of four ``defaults`` sent without one."""
+
+
+def default_ids(defaults: list[dict[str, Any]]) -> list[object]:
+    """The ``ruleLogicalId`` of each item of *defaults*, None where it has none."""
+    return [d.get("ruleLogicalId") for d in defaults]
+
+
 # --- an add assigns, from any module, in any order -----------------------------
 
 
@@ -173,13 +182,9 @@ async def test_adds_in_any_module_order_each_merge_their_own_body(
     qos = entry_of(plan_of(state, QOS), "Guest")
     assert [r["name"] for r in qos["rules"]] == ["Box"]
     assert qos["rules"][0]["ruleLogicalId"] == the_rule["ruleLogicalId"]
-    # The defaults are the template's, with the IDs the assignment made once.
-    assert without_rule_ids({"defaults": qos["defaults"]}) == without_rule_ids(
-        {"defaults": template[QOS]["defaults"]}
-    )
-    assert [d["ruleLogicalId"] for d in qos["defaults"]] == [
-        d["ruleLogicalId"] for d in assigned_defaults(state)
-    ]
+    # The defaults are the template's, sent without IDs: the VCO makes them.
+    assert qos["defaults"] == template[QOS]["defaults"]
+    assert default_ids(qos["defaults"]) == NO_IDS
     assert qos["cosMapping"] == template[QOS]["cosMapping"]
     assert qos["webProxy"] == template[QOS]["webProxy"]
     assert "vpn" not in qos
@@ -282,9 +287,8 @@ async def test_an_add_after_assign_segment_merges_into_the_entry() -> None:
     assert added_entry(state, QOS) == made[1]
     guest = entry_of(plan_of(state, QOS), "Guest")
     assert [r["name"] for r in guest["rules"]] == ["Box"]
-    assert [d["ruleLogicalId"] for d in guest["defaults"]] == [
-        d["ruleLogicalId"] for d in made[1]["defaults"]
-    ]
+    assert guest["defaults"] == made[1]["defaults"]
+    assert default_ids(guest["defaults"]) == NO_IDS
     assert [m.added_segments for m in state.plan().changed] == [("Guest",)] * 3
 
 
@@ -329,16 +333,13 @@ async def test_an_add_to_a_module_that_has_it_completes_the_others_too() -> None
 async def test_an_add_with_its_own_descriptor_is_taken() -> None:
     state = await global_only()
     body = new_segment_entry(QOS, identity(GUEST))
-    for default in body["defaults"]:
-        del default["ruleLogicalId"]
 
     _ = await patch(state, QOS, {"Guest": add(body)})
 
     qos = entry_of(plan_of(state, QOS), "Guest")
     assert qos["segment"] == descriptor(GUEST)
-    assert [d["ruleLogicalId"] for d in qos["defaults"]] == [
-        d["ruleLogicalId"] for d in assigned_defaults(state)
-    ]
+    assert qos["defaults"] == assigned_defaults(state)
+    assert default_ids(qos["defaults"]) == NO_IDS
     assert [m.added_segments for m in state.plan().changed] == [("Guest",)] * 3
 
 
@@ -523,9 +524,7 @@ async def test_a_list_value_with_a_new_segment_assigns_it() -> None:
     )
     assert guest["cosMapping"] == template["cosMapping"]
     assert guest["webProxy"] == template["webProxy"]
-    assert [d["ruleLogicalId"] for d in guest["defaults"]] == [
-        d["ruleLogicalId"] for d in assigned_defaults(state)
-    ]
+    assert default_ids(guest["defaults"]) == NO_IDS
     assert entry_of(plan_of(state, DS), "Guest") == new_segment_entry(
         DS, identity(GUEST)
     )
@@ -700,16 +699,18 @@ async def test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form(
 
 def copied_guest_entry() -> dict[str, Any]:
     """A full QoS entry for Guest as another profile holds it: its own rule IDs."""
-    return new_segment_entry(QOS, identity(GUEST))
+    entry = new_segment_entry(QOS, identity(GUEST))
+    for item in (*entry["rules"], *entry["defaults"]):
+        item["ruleLogicalId"] = str(uuid.uuid4())
+    return entry
 
 
-def stored_default_ids(state: ConfigState) -> list[str]:
-    guest = entry_of(plan_of(state, QOS), "Guest")
-    return [d["ruleLogicalId"] for d in guest["defaults"]]
+def stored_default_ids(state: ConfigState) -> list[object]:
+    return default_ids(entry_of(plan_of(state, QOS), "Guest")["defaults"])
 
 
 @pytest.mark.parametrize("key", ["ruleLogicalId", "rule_logical_id"])
-async def test_an_add_of_a_copied_entry_takes_the_assignments_defaults_ids(
+async def test_an_add_of_a_copied_entry_sends_none_of_its_defaults_ids(
     key: str,
 ) -> None:
     state = await global_only()
@@ -719,10 +720,8 @@ async def test_an_add_of_a_copied_entry_takes_the_assignments_defaults_ids(
 
     _ = await patch(state, QOS, {"Guest": add(copied)})
 
-    ids = [d["ruleLogicalId"] for d in assigned_defaults(state)]
-    assert stored_default_ids(state) == ids
-    assert len(set(ids)) == 4
-    assert not set(ids) & {d[key] for d in copied["defaults"]}
+    assert stored_default_ids(state) == NO_IDS
+    assert default_ids(assigned_defaults(state)) == NO_IDS
     assert names_in(state, DS) == ["Global Segment", "Guest"]
 
 
@@ -740,19 +739,17 @@ async def test_an_add_of_a_copied_entry_keeps_its_rules_and_actions() -> None:
     assert guest["defaults"][0]["action"] == copied["defaults"][0]["action"]
 
 
-async def test_an_add_of_defaults_given_as_changes_takes_the_assignments_ids() -> None:
+async def test_an_add_of_defaults_given_as_changes_sends_none_of_their_ids() -> None:
     state = await global_only()
     copied = copied_guest_entry()
     copied["defaults"] = {d["name"]: d for d in copied["defaults"]}
 
     _ = await patch(state, QOS, {"Guest": add(copied)})
 
-    assert stored_default_ids(state) == [
-        d["ruleLogicalId"] for d in assigned_defaults(state)
-    ]
+    assert stored_default_ids(state) == NO_IDS
 
 
-async def test_a_list_item_that_copies_an_entry_takes_the_assignments_defaults_ids() -> (  # noqa: E501 (a test's name)
+async def test_a_list_item_that_copies_an_entry_sends_none_of_its_defaults_ids() -> (
     None
 ):
     state = await global_only()
@@ -761,9 +758,7 @@ async def test_a_list_item_that_copies_an_entry_takes_the_assignments_defaults_i
 
     _ = await patch(state, QOS, [first, copied])
 
-    ids = [d["ruleLogicalId"] for d in assigned_defaults(state)]
-    assert stored_default_ids(state) == ids
-    assert not set(ids) & {d["ruleLogicalId"] for d in copied["defaults"]}
+    assert stored_default_ids(state) == NO_IDS
 
 
 @pytest.mark.parametrize("form", ["add", "list"])

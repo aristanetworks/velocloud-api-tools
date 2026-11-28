@@ -398,7 +398,7 @@ def _qos_rule_steps(data: AnyQosData, version: str = "IPv4v6") -> list[Step]:
             deep=True
         )
         added.name = name
-        added.rule_logical_id = uuid.uuid4()  # as the model gives a new rule
+        added.rule_logical_id = MISSING  # the VCO makes the new rule's ID
         rule_list.append(added)
         return [rules.child(Key(name))]
 

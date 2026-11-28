@@ -1177,9 +1177,9 @@ def test_generated_alt_keys_pair_by_key_and_cause_no_write() -> None:
     ]
 
 
-def test_repeated_names_without_ids_are_replaced_whole_not_paired_by_position() -> None:
-    # The IDs each parse makes up are carried over by position, but an ID the
-    # document lacks must not pair the rules: the list is replaced whole.
+def test_repeated_names_without_ids_are_paired_as_the_model_has_them() -> None:
+    # No ID is made for a rule read without one, so twins of one name pair as
+    # the model holds them, not by position: each keeps its own unknown keys.
     first = {**QOS_RULE, "name": "dup", "futureA": 1}
     second = {**QOS_RULE, "name": "dup", "futureB": 2}
     second["action"] = {**QOS_RULE["action"], "edgeToEdgeEncryption": False}
@@ -1191,7 +1191,10 @@ def test_repeated_names_without_ids_are_replaced_whole_not_paired_by_position() 
         False,
         True,
     ]
-    assert not any("futureA" in r or "futureB" in r for r in rules)
+    assert [(r.get("futureA"), r.get("futureB")) for r in rules] == [
+        (None, 2),
+        (1, None),
+    ]
 
     replaced = qos(first, second)
     model_rules = replaced.data.segments[0].rules
@@ -1208,13 +1211,18 @@ def test_repeated_names_without_ids_are_replaced_whole_not_paired_by_position() 
 
 def test_a_new_item_keeps_the_id_it_is_given() -> None:
     mod = qos(QOS_RULE)
+    rule_type = type(mod.data.segments[0].rules[0])
     mod.data.segments[0].rules.append(
-        type(mod.data.segments[0].rules[0]).model_validate({**QOS_RULE, "name": "r2"})
+        rule_type.model_validate({**QOS_RULE, "name": "r2", "ruleLogicalId": "given"})
+    )
+    mod.data.segments[0].rules.append(
+        rule_type.model_validate({**QOS_RULE, "name": "r3"})
     )
     plan = plan_module(mod, level=EDGE)
-    r1, r2 = plan.data["segments"][0]["rules"]
+    r1, r2, r3 = plan.data["segments"][0]["rules"]
     assert "ruleLogicalId" not in r1
-    assert "ruleLogicalId" in r2
+    assert r2["ruleLogicalId"] == "given"
+    assert "ruleLogicalId" not in r3  # the VCO makes it
 
 
 # --- a deviceSettings segment the edge lacks -------------------------------

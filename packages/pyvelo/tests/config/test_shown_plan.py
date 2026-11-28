@@ -24,6 +24,7 @@ from hub_state import (
     rule_uses_hub,
 )
 from profile_state import profile_state
+from pydantic import MISSING
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.module_write import ModulePlan, plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
@@ -523,7 +524,7 @@ async def test_an_added_item_nothing_names_keeps_its_position_as_edited() -> Non
 
 
 def rule_without_id(name: str, port: int) -> dict[str, Any]:
-    """A QoS rule as read without a ``ruleLogicalId``: each parse makes it one."""
+    """A QoS rule as read without a ``ruleLogicalId``: a parse leaves it unset."""
     rule = hub_backhaul_rule(name, HUB_A)
     del rule["ruleLogicalId"]
     rule["match"]["dport_low"] = port
@@ -533,9 +534,9 @@ def rule_without_id(name: str, port: int) -> dict[str, Any]:
 async def test_items_read_without_an_id_are_paired_as_the_documents_have_them() -> None:
     """Two rules of one name and no ID as read, and a rule added at each end.
 
-    The ID each parse makes for them is in no document, so the save pairs
-    each with itself, and places the last rule after ``#2`` as read. That
-    rule is ``#3`` as edited, where ``#2`` is the rule ``Other``.
+    No ID is made for them, so the save pairs each with itself, and places
+    the last rule after ``#2`` as read. That rule is ``#3`` as edited, where
+    ``#2`` is the rule ``Other``.
     """
     state = await guest_backhaul_state(
         rule_without_id("Web", 80),
@@ -551,10 +552,9 @@ async def test_items_read_without_an_id_are_paired_as_the_documents_have_them() 
     assert last.place == ItemPlace(2)
     second_web = state.profile.qos.segments[1].rules[3]
     assert (second_web.name, second_web.match.destination_port_low) == ("Web", 82)
-    # No name and no key is that rule's alone: it is shown by its alt key.
-    assert module.shown_change(last).place == ItemPlace(
-        Key(str(second_web.rule_logical_id))
-    )
+    assert second_web.rule_logical_id is MISSING
+    # Its name is not its alone and it has no alt key: it is shown by its place.
+    assert module.shown_change(last).place == ItemPlace(3)
 
 
 @pytest.mark.parametrize(
@@ -592,14 +592,13 @@ def rule_with_id(name: str, port: int) -> dict[str, Any]:
     return rule
 
 
-async def test_a_second_item_of_a_name_put_first_names_each_item_itself() -> None:
+async def test_a_second_item_of_a_name_put_first_is_the_one_added() -> None:
     """``Other`` and ``Web`` read without an ID, and a second ``Web`` put first.
 
-    It is put in the list through the model, so the save pairs neither
-    ``Web``: the one as read is removed, and the two as edited are added, at
-    ``#0`` and ``#2``. The removal is named in the data as read, where the
-    name is that rule's alone; each added rule is the one at its position as
-    edited, and no name or key is its alone, so it is shown by its alt key.
+    It is put in the list through the model, with an ID. The ``Web`` read
+    without one has no ID as edited either, so the save pairs it with itself,
+    and the rule put first is the one added. Its name is not its alone, so it
+    is shown by its alt key.
     """
     state = await guest_backhaul_state(
         rule_without_id("Other", 81),
@@ -610,30 +609,19 @@ async def test_a_second_item_of_a_name_put_first_names_each_item_itself() -> Non
     rules = state.profile.qos.segments[1].rules
     rules.insert(0, type(rules[0]).model_validate(rule_with_id("Web", 99)))
     (module,) = [m for m in state.plan().modules if m.name == "QOS"]
-    removal, first, second = module.changes
-    assert (str(removal.path), str(first.path), str(second.path)) == (
-        "segments[Guest].rules[Web]",
-        "segments[Guest].rules[#0]",
-        "segments[Guest].rules[#2]",
-    )
-    assert second.place == ItemPlace(Key("Other"))
+    (added,) = module.changes
+    assert str(added.path) == "segments[Guest].rules[#0]"
     in_guest = Path(("segments", Key("Guest"), "rules"))
-    new_web, _, old_web = (Key(str(rule.rule_logical_id)) for rule in rules[:3])
+    new_web = in_guest.child(Key(str(rules[0].rule_logical_id)))
     assert [line.split(": {", maxsplit=1)[0] for line in module.render().splitlines()][
-        1:4
-    ] == [
-        "  - segments[Guest].rules[Web]",
-        f"  + {in_guest.child(new_web)} (first)",
-        f"  + {in_guest.child(old_web)} (after Other)",
-    ]
+        1:2
+    ] == [f"  + {new_web} (first)"]
     changes = state.get_field_changes("business_policy")
     assert [(str(change.path), change.place) for change in changes] == [
-        ("segments[Guest].rules[Web]", None),
-        (str(in_guest.child(new_web)), ItemPlace()),
-        (str(in_guest.child(old_web)), ItemPlace(Key("Other"))),
+        (str(new_web), ItemPlace())
     ]
-    assert reached(state.profile.qos, changes[2].path) is rules[2]
-    assert module.paired_lists[in_guest].pairs == ((0, 1), (2, 3), (3, 4))
+    assert reached(state.profile.qos, changes[0].path) is rules[0]
+    assert module.paired_lists[in_guest].pairs == ((0, 1), (1, 2), (2, 3), (3, 4))
 
 
 async def test_items_of_one_key_made_through_the_model_are_named_where_they_are() -> (

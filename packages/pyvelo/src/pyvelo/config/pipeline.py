@@ -1021,10 +1021,11 @@ class ConfigPipeline:
         of the enterprise's name, and ``ResolutionError``, with suggestions,
         for one it does not know. *qos_rules* are the rules of the new QoS
         entry, in place of the template's, in order: each a ``QosRule`` or its
-        JSON (a missing ``ruleLogicalId`` is made). Two of one name or one
-        ``ruleLogicalId`` raise ``ValueError``, and so do *qos_rules* for a
-        profile whose QoS module already has the segment, which would drop
-        them: change those rules with a patch.
+        JSON (a rule without a ``ruleLogicalId`` is sent without one, and
+        the VCO makes it). Two of one name, or two of one ``ruleLogicalId``
+        among those that have one, raise ``ValueError``, and so do
+        *qos_rules* for a profile whose QoS module already has the segment,
+        which would drop them: change those rules with a patch.
 
         Raises ``ValueError`` for an edge target (an edge has the segments of
         its profile), for a profile that lacks one of the three modules, for a
@@ -2974,8 +2975,10 @@ def _qos_rules_json(
 ) -> list[dict[str, object]] | None:
     """The JSON of *rules*, each validated as a ``QosRule``, in order; None for None.
 
-    Raises ``ValueError`` for two rules of one name or one ``rule_logical_id``,
-    and pydantic's ``ValidationError`` (a ``ValueError``) for a rule that is not one.
+    Raises ``ValueError`` for two rules of one name, or two of one
+    ``rule_logical_id`` among the rules that have one (a rule without one is
+    fine), and pydantic's ``ValidationError`` (a ``ValueError``) for a rule that
+    is not one.
     """
     if rules is None:
         return None
@@ -2988,6 +2991,8 @@ def _qos_rules_json(
     for key, shown in (("name", "name"), ("ruleLogicalId", "rule_logical_id")):
         seen: set[object] = set()
         for rule in dumped:
+            if key not in rule:
+                continue
             if rule[key] in seen:
                 raise ValueError(
                     f"qos_rules holds more than one rule with the {shown} "

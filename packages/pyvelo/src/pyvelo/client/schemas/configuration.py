@@ -133,7 +133,6 @@ class ConfigurationModuleBase(VcoModel):
     _is_new: bool = PrivateAttr(default=False)
     _refs_loaded: bool = PrivateAttr(default=True)
     _additions: tuple[SegmentAddition, ...] = PrivateAttr(default=())
-    _repair_ids: dict[tuple[str, str], str] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -336,20 +335,6 @@ class ConfigurationModuleBase(VcoModel):
                 return list(found) if isinstance(found, list) else []
         return []
 
-    def defaults_rule_id(self, segment_id: object, name: str) -> str:
-        """The ``ruleLogicalId`` kept for the repaired default *name*.
-
-        The default is of segment *segment_id*.
-
-        A new ``uuid4`` text the first time, the same every time after, so a
-        plan, a re-plan and a plan of a copy of this module send one ID. A
-        copy made by ``with_data_parsed_from`` starts with none.
-        """
-        key = (str(segment_id), name)
-        if key not in self._repair_ids:
-            self._repair_ids[key] = str(uuid.uuid4())
-        return self._repair_ids[key]
-
     def with_data_parsed_from(
         self, raw_data: object, *, additions: Sequence[SegmentAddition] = ()
     ) -> Self:
@@ -362,12 +347,10 @@ class ConfigurationModuleBase(VcoModel):
         ``plan_module`` of the copy is then the change from this module's raw
         data, plus *additions*, to *raw_data*. ``version``, the raw refs and
         ``refs_loaded`` are this module's. The copy's additions are
-        *additions*, never this module's, and it keeps its own repair IDs
-        (``defaults_rule_id``), none to begin with.
+        *additions*, never this module's.
         """
         copied = self.model_copy()
         copied._additions = tuple(additions)
-        copied._repair_ids = {}
         data: object = getattr(self, "data", MISSING)
         if isinstance(data, VcoModel):
             level = self.config_context

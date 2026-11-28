@@ -124,26 +124,17 @@ def rule_ids(mod: QosConfigurationModule[Edge]) -> list[tuple[str, str | None]]:
     return [(rule["name"], rule.get("ruleLogicalId")) for rule in first]
 
 
-def model_id(mod: QosConfigurationModule[Edge], name: str) -> str:
-    (rule,) = (r for r in mod.data.segments[0].rules if r.name == name)
-    return str(rule.rule_logical_id)
-
-
-def test_a_rule_added_after_a_deletion_among_twins_keeps_its_own_uuid() -> None:
+def test_a_rule_added_after_a_deletion_among_twins_is_sent_without_an_id() -> None:
     mod = qos("dup", "dup")
     del mod.data.segments[0].rules[0]
     add_rule(mod, "new")
-    assert rule_ids(mod) == [("dup", None), ("new", model_id(mod, "new"))]
+    assert rule_ids(mod) == [("dup", None), ("new", None)]
 
 
 def test_rules_read_behind_a_rule_added_first_are_sent_without_ids() -> None:
     mod = qos("dup", "dup")
     add_rule(mod, "new", first=True)
-    assert rule_ids(mod) == [
-        ("new", model_id(mod, "new")),
-        ("dup", None),
-        ("dup", None),
-    ]
+    assert rule_ids(mod) == [("new", None), ("dup", None), ("dup", None)]
 
 
 def test_rules_read_around_rules_added_in_the_middle_are_sent_without_ids() -> None:
@@ -153,9 +144,9 @@ def test_rules_read_around_rules_added_in_the_middle_are_sent_without_ids() -> N
     assert rule_ids(mod) == [
         ("dup", None),
         ("dup", None),
-        ("new", model_id(mod, "new")),
+        ("new", None),
         ("r3", None),
-        ("last", model_id(mod, "last")),
+        ("last", None),
     ]
 
 
@@ -195,7 +186,7 @@ def test_a_deletion_that_shifts_a_rule_onto_one_read_with_an_id_plans_it_alone()
     assert [rule["vcoOnly"] for rule in plan.data["segments"][0]["rules"]] == [0, 2]
 
 
-def test_a_rule_inserted_as_a_model_keeps_its_uuid_and_the_rules_read_none() -> None:
+def test_a_rule_inserted_as_a_model_and_the_rules_read_without_one_send_no_id() -> None:
     """A model put in the list without ``add`` shifts the rules after it."""
     mod = qos_read(("x", None), ("x", None), ("w", READ_ID), ("y", None))
     new = QosRule.model_validate({"name": "z", "match": {}, "action": ACTION})
@@ -203,7 +194,7 @@ def test_a_rule_inserted_as_a_model_keeps_its_uuid_and_the_rules_read_none() -> 
     assert rule_ids(mod) == [
         ("x", None),
         ("x", None),
-        ("z", str(new.rule_logical_id)),
+        ("z", None),
         ("w", READ_ID),
         ("y", None),
     ]

@@ -44,11 +44,11 @@ def with_guest(
 ) -> ModulePlan:
     """The plan of *module* with Guest added.
 
-    Its first rule is renamed to ``Box2`` when *edited*.
+    Its first rule matches port 8080 when *edited*.
     """
     item: Any = module.add_segment_entry(new_segment_entry("QOS", identity(GUEST)))
     if edited:
-        item.rules[0].name = "Box2"
+        item.rules[0].match.destination_port_low = 8080
     return plan_module(module, via_pipeline=True)
 
 
@@ -72,7 +72,10 @@ def test_a_lost_added_segment_is_redone_as_an_add_with_its_edits() -> None:
     patch = error.redo_patch()
     assert patch == {
         "segments": {
-            "Guest": {"_op": "add", "rules": {original: {"name": "Box2"}}},
+            "Guest": {
+                "_op": "add",
+                "rules": {original: {"match": {"destination_port_low": 8080}}},
+            },
         }
     }
     assert json.loads(json.dumps(patch)) == patch

@@ -43,18 +43,20 @@ def guest_added(
 ) -> ModulePlan:
     """The plan of *module* with Guest added.
 
-    Its first rule is renamed to ``Box2`` when *edited*.
+    Its first rule matches port 8080 when *edited*.
     """
     item: Any = module.add_segment_entry(new_segment_entry("QOS", identity(GUEST)))
     if edited:
-        item.rules[0].name = "Box2"
+        item.rules[0].match.destination_port_low = 8080
     return plan_module(module, via_pipeline=True)
 
 
 def test_rebase_onto_carries_the_additions() -> None:
     qos = qos_at("q1", qos_entry(GLOBAL))
     plan = guest_added(qos)
-    assert [str(c.path) for c in plan.changes] == ["segments[Guest].rules[Box].name"]
+    assert [str(c.path) for c in plan.changes] == [
+        "segments[Guest].rules[Box].match.dport_low"
+    ]
     fresh = qos_at("q2", qos_entry(GLOBAL), enabled=True)
 
     rebased, rebased_plan, merged = rebase_onto(qos, plan, fresh)

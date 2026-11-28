@@ -1,6 +1,5 @@
 """Tests for marker introspection helpers."""
 
-import uuid
 from typing import Annotated
 
 import pyvelo.core
@@ -90,10 +89,9 @@ def test_server_owned_is_exported() -> None:
     assert "ServerOwned" in pyvelo.core.__all__
 
 
-def test_a_new_firewall_rule_has_no_id_and_a_new_qos_rule_has_one() -> None:
-    firewall_id = FirewallOutboundRule.model_fields["rule_logical_id"]
-    assert is_server_owned(firewall_id)
-    assert firewall_id.default is MISSING
-    qos_id = QosRule.model_fields["rule_logical_id"]
-    assert not is_server_owned(qos_id)
-    assert qos_id.default_factory is uuid.uuid4
+def test_a_new_firewall_rule_and_a_new_qos_rule_have_no_id() -> None:
+    for model in (FirewallOutboundRule, QosRule):
+        rule_id = model.model_fields["rule_logical_id"]
+        assert is_server_owned(rule_id)
+        assert rule_id.default is MISSING
+        assert rule_id.default_factory is None

@@ -107,14 +107,31 @@ def test_an_added_entry_nobody_edited_is_written_as_the_template() -> None:
 def test_an_edit_to_an_added_entry_is_a_change_from_the_template() -> None:
     module, entry, item = add_guest_to_qos()
     original = entry["rules"][0]["name"]
-    item.rules[0].name = "Box2"
+    item.rules[0].match.destination_port_low = 8080
     plan = plan_module(module, via_pipeline=True)
     (change,) = plan.changes
-    assert change.path == Path.parse(f'{GUEST_QOS}.rules["{original}"].name')
-    assert (change.before, change.after) == (original, "Box2")
+    assert change.path == Path.parse(f'{GUEST_QOS}.rules["{original}"].match.dport_low')
+    assert (change.before, change.after) == (-1, 8080)
     expected = copy.deepcopy(entry)
-    expected["rules"][0]["name"] = "Box2"
+    expected["rules"][0]["match"]["dport_low"] = 8080
     assert plan.data["segments"][1] == expected
+
+
+def test_a_renamed_rule_of_an_added_entry_is_removed_and_added() -> None:
+    """A rule of an added entry has no ID, so its name alone pairs it."""
+    module, entry, item = add_guest_to_qos()
+    original = entry["rules"][0]["name"]
+    item.rules[0].name = "Box2"
+    plan = plan_module(module, via_pipeline=True)
+    removed, added = plan.changes
+    assert removed.path == Path.parse(f'{GUEST_QOS}.rules["{original}"]')
+    assert removed.after is MISSING
+    assert added.path == Path.parse(f'{GUEST_QOS}.rules["Box2"]')
+    assert added.before is MISSING
+    first, *rest = plan.data["segments"][1]["rules"]
+    assert first["name"] == "Box2"
+    assert "ruleLogicalId" not in first  # the VCO makes it
+    assert rest == entry["rules"][1:]
 
 
 def test_the_render_lists_added_segments() -> None:

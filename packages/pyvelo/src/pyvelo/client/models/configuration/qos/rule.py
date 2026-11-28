@@ -16,7 +16,7 @@ from pyvelo.client.models.configuration.common import (
     ServiceGroupRef,
     VlanType,
 )
-from pyvelo.core import Alias, NameOf, Normalizer, VcoModel
+from pyvelo.core import Alias, NameOf, Normalizer, ServerOwned, VcoModel
 from pyvelo.core.fields import KeyField, OwnsRef, RefersTo, Resolvable
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, HubService
 
@@ -225,4 +225,4 @@ class QosRule(VcoModel):
     name: str
     match: QosRuleMatch
     action: QosRuleAction
-    rule_logical_id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING

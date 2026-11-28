@@ -112,7 +112,7 @@ MODULE_REWRITES: Final[dict[str, Rewrites]] = {
 """Per module name, the rewrites of the VCO that no model field is marked for.
 
 Seeded from what is known of the VCO's rewrites; a rewrite a live test finds
-is added here. A firewall rule's ``ruleLogicalId`` and a WAN link's
+is added here. A firewall or QoS rule's ``ruleLogicalId`` and a WAN link's
 ``internalId`` are ``ServerOwned`` fields instead.
 """
 
