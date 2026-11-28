@@ -326,29 +326,29 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
     subinterfaces: list[RoutedSubInterface] | MISSING = MISSING
 
 
-class RoutedInterfaceGe(RoutedInterfaceCommon):
+class RoutedInterfacePort(RoutedInterfaceCommon):
+    """An Ethernet port, GE or SFP of any kind: what a LAG takes as a member."""
+
     slave: Annotated[bool | MISSING, EdgeOnly] = MISSING
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
-class RoutedInterfaceSfpStandard(RoutedInterfaceCommon):
+class RoutedInterfaceGe(RoutedInterfacePort):
+    pass
+
+
+class RoutedInterfaceSfpStandard(RoutedInterfacePort):
     sfp_type: Literal["standard"] | MISSING = MISSING
-    slave: Annotated[bool | MISSING, EdgeOnly] = MISSING
-    evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
-class RoutedInterfaceSfpDsl(RoutedInterfaceCommon):
+class RoutedInterfaceSfpDsl(RoutedInterfacePort):
     sfp_type: Literal["dsl"]
     dsl_settings: DslSettings
-    slave: Annotated[bool | MISSING, EdgeOnly] = MISSING
-    evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
-class RoutedInterfaceSfpGpon(RoutedInterfaceCommon):
+class RoutedInterfaceSfpGpon(RoutedInterfacePort):
     sfp_type: Literal["gpon"]
     gpon_settings: GponSettings
-    slave: Annotated[bool | MISSING, EdgeOnly] = MISSING
-    evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
 def _sfp_discriminator(v: Any) -> str:

@@ -16,6 +16,8 @@ This package is split into these submodules:
   kinds, Default and field_kind
 - effective: Origin and Resolved, a value of the effective view, and effective_view and
   effective_dump, which compute and write the view
+- kinds: common_base and shared_fields, what two kinds of an item (members of a union
+  of models) share through their class hierarchy
 - walk: walk_fields, the walk over the fields of a model and the models below it;
   models_below, can_hold and can_hold_field, what a model class can hold; and
   fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
@@ -159,6 +161,7 @@ from .identity import (
     ServiceGroupLogicalId,
     ServiceGroupName,
 )
+from .kinds import common_base, shared_fields
 from .layers import (
     Additive,
     Authority,
@@ -371,6 +374,7 @@ __all__ = [
     "can_hold_field",
     "check_references",
     "check_time_is_never",
+    "common_base",
     "delete",
     "effective_dump",
     "effective_view",
@@ -418,6 +422,7 @@ __all__ = [
     "restore_secrets",
     "select_items",
     "selector_of",
+    "shared_fields",
     "shown_value",
     "union",
     "unwrap",
