@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import copy
 import functools
-import json
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -993,17 +992,6 @@ class UnflaggedInUse:
     flag: str
     """The wire key of the flag inside the object."""
 
-    @property
-    def path(self) -> str:
-        """The route as ``segments["Voice"].cosMapping``.
-
-        Keys are joined by ``.``, and an item is written as ``[<json of its key>]``.
-        """
-        return ".".join(
-            key if item is None else f"{key}[{json.dumps(item)}]"
-            for key, item in self.steps
-        )
-
 
 def _wire_value(model: type[VcoModel], item: object, path: str) -> object:
     """The value at the python-name *path* below *item*; None when a step is absent.
@@ -1028,7 +1016,14 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
 ) -> list[UnflaggedInUse]:
     """Every object in raw *data* that the backend uses although its flag is off.
 
-    See also ``unflagged_in_use``.
+    *data* is read as *model*'s wire keys. A field declared
+    ``ByFlag(..., presence_wins=True)`` is read by the backend composer
+    whenever the edge stores the object, so an object that is present, not
+    ``null``, and has its flag absent or false, is the one the edge runs with
+    although ``is_local`` reads False. It walks structural ``Layered`` fields
+    and keyed lists of ``Layered`` items, an item by its key or else its alt
+    key; an item with neither is not walked. The plan names each place found
+    in its ``flag_off_in_use`` warning.
     """
     from .base import field_models, is_dict, is_list, wire_name  # noqa: PLC0415 (base imports this module)
     from .layers import Kind, Layered, field_kind  # noqa: PLC0415 (layers imports this module)
@@ -1082,20 +1077,3 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
 
     walk(model, cast("Mapping[object, object]", data), ())
     return found
-
-
-def unflagged_in_use(
-    model: type[Layered[Any]], data: Mapping[str, object]
-) -> list[str]:
-    """The path of every object in raw *data* the backend uses although its flag is off.
-
-    *data* is read as *model*'s wire keys. A field declared
-    ``ByFlag(..., presence_wins=True)`` is read by the backend composer
-    whenever the edge stores the object, so an object that is present, not
-    ``null``, and has its flag absent or false, is the one the edge runs with
-    although ``is_local`` reads False. It walks structural ``Layered`` fields
-    and keyed lists of ``Layered`` items; a path is wire keys joined by ``.``,
-    a keyed list item written ``[<json of its key>]`` as in
-    ``segments["Voice"].cosMapping``. An item with no key is not walked.
-    """
-    return [found.path for found in unflagged_in_use_at(model, data)]

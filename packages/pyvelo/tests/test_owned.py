@@ -34,7 +34,11 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.layers import L, inner_adapter
-from pyvelo.core.owned import clear_server_owned, unflagged_in_use
+from pyvelo.core.owned import (
+    UnflaggedInUse,
+    clear_server_owned,
+    unflagged_in_use_at,
+)
 
 # Fields that hold their plain default in every dump and say nothing about ownership.
 _PLAIN = {"legacy", "edge_note", "profile_note"}
@@ -948,18 +952,20 @@ def test_unflagged_in_use_finds_each_present_object_with_its_flag_off() -> None:
             _segment(4, "W", mapping=None),
         ]
     )
-    assert unflagged_in_use(Mod, data) == [
-        'segments["S"].mapping',
-        'segments["V"].mapping',
+    assert unflagged_in_use_at(Mod, data) == [
+        UnflaggedInUse((("segments", "S"), ("mapping", None)), "override"),
+        UnflaggedInUse((("segments", "V"), ("mapping", None)), "override"),
     ]
 
 
 def test_unflagged_in_use_names_a_segment_with_no_name_by_its_id() -> None:
     data = mod_json(segments=[{"segment": {"segmentId": 7}, "mapping": {}}])
-    assert unflagged_in_use(Mod, data) == ['segments["7"].mapping']
+    assert unflagged_in_use_at(Mod, data) == [
+        UnflaggedInUse((("segments", "7"), ("mapping", None)), "override")
+    ]
 
 
 def test_unflagged_in_use_leaves_other_encodings_and_a_missing_list_alone() -> None:
-    assert unflagged_in_use(Mod, {}) == []
+    assert unflagged_in_use_at(Mod, {}) == []
     data = mod_json(affinity={"override": False}, settings={"a": 2})
-    assert unflagged_in_use(Mod, data) == []
+    assert unflagged_in_use_at(Mod, data) == []
