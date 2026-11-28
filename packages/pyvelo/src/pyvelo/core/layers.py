@@ -70,7 +70,7 @@ from pydantic import (
 from pydantic.fields import FieldInfo
 from pydantic_core import CoreSchema, core_schema
 
-from .base import JsonObject, VcoModel, same_state, wire_name
+from .base import JsonObject, VcoModel, note_read_copy, same_state, wire_name
 from .fields import ConfigContext
 from .owned import (
     Binding,
@@ -365,7 +365,9 @@ class _InheritableCarrier(_Carrier[L, T]):
                 stored: object = value.stored  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
                 if stored is MISSING:
                     return Owned(MISSING)
-                return Owned(validate(copy.deepcopy(stored)))
+                held = validate(copy.deepcopy(stored))
+                note_read_copy(held)
+                return Owned(held)
             return Owned(validate(value))
 
         def stored_of(value: Owned[Any], dump: Callable[[object], object]) -> object:

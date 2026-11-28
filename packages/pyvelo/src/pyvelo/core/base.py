@@ -48,6 +48,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, IntEnum, auto
 from typing import (
@@ -711,15 +712,34 @@ def _holds_new_item_id(model_cls: type[VcoModel]) -> bool:
     return can_hold_field(model_cls, is_new_item_id)
 
 
-def _models_in(values: Iterable[object]) -> Iterator[int]:
-    """The ``id()`` of each model in *values*, through lists, tuples and dict values."""
+def _models_in(values: Iterable[object]) -> Iterator[VcoModel]:
+    """Each model in *values*, through lists and dict values."""
     for value in values:
         if isinstance(value, VcoModel):
-            yield id(value)
-        elif isinstance(value, list | tuple):
+            yield value
+        elif isinstance(value, list):
             yield from _models_in(cast("Iterable[object]", value))
         elif isinstance(value, dict):
             yield from _models_in(cast("Iterable[object]", value.values()))
+
+
+_READ_COPIES: ContextVar[list[VcoModel] | None] = ContextVar(
+    "_READ_COPIES", default=None
+)
+"""The copies a constructor's validation made of models its data holds."""
+
+
+def note_read_copy(value: object) -> None:
+    """Say that *value* is the copy of a model, or of a list of them, the caller read.
+
+    An ``Owned`` given to a constructor is stored as a copy, so the model it
+    holds is not the one in the data. The constructor leaves the models in a
+    noted copy as they are, as it does the models it was given. It does nothing
+    outside a constructor of a model that holds a ``NewItemId`` field.
+    """
+    noted = _READ_COPIES.get()
+    if noted is not None:
+        noted.extend(_models_in((value,)))
 
 
 class VcoModel(BaseModel):
@@ -755,13 +775,25 @@ class VcoModel(BaseModel):
         """Build the model from *data*.
 
         It makes the ID of each ``NewItemId`` field. A model passed in *data*
-        is kept as it is. Validation of a document does not come through here.
+        (in a list or a dict, or in an ``Owned``) is kept as it is. Validation
+        of a document does not come through here.
         """
-        super().__init__(**data)
-        if _holds_new_item_id(type(self)):
-            from .walk import fill_new_item_ids  # noqa: PLC0415 (walk imports this module)
+        if not _holds_new_item_id(type(self)):
+            super().__init__(**data)
+            return
+        from .walk import (  # noqa: PLC0415 (walk imports this module)
+            fill_new_item_ids,
+            new_item_id_models,
+        )
 
-            fill_new_item_ids(self, keep=frozenset(_models_in(tuple(data.values()))))
+        copies: list[VcoModel] = []
+        token = _READ_COPIES.set(copies)
+        try:
+            super().__init__(**data)
+        finally:
+            _READ_COPIES.reset(token)
+        read = [*_models_in(data.values()), *copies]
+        fill_new_item_ids(self, keep=new_item_id_models(read))
 
     # A parse (model_validate, and the validation of a nested dict) must not run the
     # constructor's fill; pydantic skips an __init__ it knows as the base one.

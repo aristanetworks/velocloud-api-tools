@@ -9,14 +9,22 @@ import pytest
 from pydantic import MISSING, Field
 from pyvelo.core import (
     Alias,
+    ByPresence,
     ConfigContext,
+    Default,
+    Edge,
+    Inheritable,
     KeyField,
+    Layered,
     NewItemId,
+    Owned,
     VcoModel,
     add,
     fill_new_item_ids,
 )
 from pyvelo.core import walk as walk_module
+from pyvelo.core.layers import L
+from pyvelo.core.walk import new_item_id_models
 
 READ_ID = "11111111-2222-4333-8444-555555555555"
 
@@ -109,14 +117,52 @@ def test_a_model_below_a_passed_instance_is_left_as_it_is() -> None:
     assert _is_v4(forest.extra.id_)
 
 
-def test_an_instance_inside_a_dict_or_tuple_is_left_as_it_is() -> None:
+def test_an_instance_inside_a_dict_is_left_as_it_is() -> None:
     class Holder(VcoModel):
         by_name: dict[str, Leaf] = Field(default_factory=dict)
-        pair: tuple[Leaf, Leaf] | MISSING = MISSING
 
     read = Leaf.model_validate({"name": "a"})
-    _ = Holder(by_name={"a": read}, pair=(read, read))
+    holder = Holder(by_name={"a": read})
+    assert holder.by_name["a"] is read
     assert read.id_ is MISSING
+
+
+def test_a_new_model_with_the_key_of_a_read_one_gets_an_id() -> None:
+    read = Leaf.model_validate({"name": "a"})
+    tree = Tree(leaves=[read, {"name": "a"}])  # pyright: ignore[reportArgumentType]
+    assert tree.leaves[0] is read
+    assert read.id_ is MISSING
+    assert _is_v4(tree.leaves[1].id_)
+
+
+def test_many_read_models_are_all_kept() -> None:
+    reads = [Leaf.model_validate({"name": f"n{i}"}) for i in range(5000)]
+    tree = Tree(leaves=reads)
+    assert all(leaf.id_ is MISSING for leaf in tree.leaves)
+
+
+def test_a_read_model_given_as_owned_is_left_as_it_is() -> None:
+    class Owner(Layered[L]):
+        leaf: Annotated[
+            Inheritable[Leaf], ByPresence(), Default(factory=lambda: Leaf(name=""))
+        ] = Field(default=...)
+        tree: Annotated[Inheritable[Tree], ByPresence(), Default(factory=Tree)] = Field(
+            default=...
+        )
+
+    read = Leaf.model_validate({"name": "a"})
+    read_tree = Tree.model_validate({"leaves": [{"name": "b"}]})
+    kept = Owner[Edge](leaf=Owned(read), tree=Owned(read_tree))  # pyright: ignore[reportUnknownVariableType, reportCallIssue, reportArgumentType]
+    assert isinstance(kept.leaf.stored, Leaf)
+    assert kept.leaf.stored.id_ is MISSING
+    assert isinstance(kept.tree.stored, Tree)
+    assert kept.tree.stored.leaves[0].id_ is MISSING
+
+    made = Owner[Edge](leaf={"name": "a"}, tree={"leaves": [{"name": "b"}]})  # pyright: ignore[reportUnknownVariableType, reportCallIssue, reportArgumentType]
+    assert isinstance(made.leaf.stored, Leaf)
+    assert _is_v4(made.leaf.stored.id_)
+    assert isinstance(made.tree.stored, Tree)
+    assert _is_v4(made.tree.stored.leaves[0].id_)
 
 
 def test_an_id_given_to_the_constructor_is_kept() -> None:
@@ -168,7 +214,7 @@ def test_fill_new_item_ids_is_idempotent() -> None:
 
 def test_fill_new_item_ids_skips_what_keep_names() -> None:
     tree = Tree.model_validate({"leaves": [{"name": "a"}], "one": {"name": "b"}})
-    fill_new_item_ids(tree, keep=frozenset({id(tree.leaves[0])}))
+    fill_new_item_ids(tree, keep=new_item_id_models([tree.leaves[0]]))
     assert tree.leaves[0].id_ is MISSING
     assert _is_v4(_leaves(tree)[1].id_)
 
