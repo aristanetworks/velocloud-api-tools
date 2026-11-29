@@ -461,3 +461,24 @@ def test_a_list_value_reads_under_the_list_variant_its_items_fit() -> None:
     reading = read_document(root, doc, stored, ctx=Context(scope))
     value = cast("dict[str, Any]", reading.value)
     assert value["segments"][0]["css"]["sites"] == [site]
+
+
+def test_an_item_change_reads_under_the_list_variant_the_stored_items_fit() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    addressing: dict[str, Json] = {
+        "internalRouterIp": "",
+        "internalRouterMask": "",
+        "internalZenIp": "",
+        "internalZenMask": "",
+    }
+    data: dict[str, Json] = {
+        "linkInternalLogicalId": str(uuid.UUID(int=0)),
+        "primaryAddressing": addressing,
+        "secondaryAddressing": addressing,
+    }
+    segment: Json = {"segment": {"segmentId": 0, "name": "g"}}
+    stored: Json = {"segments": [{**segment, "css": {"sites": [{"data": data}]}}]}
+    doc: Json = {"segments": {"g": {"css": {"sites": {"#0": {"data": data}}}}}}
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    assert same_json(reading.value, stored)

@@ -1100,6 +1100,10 @@ class _Reader:
             chosen = place_variant(here, value)
             if chosen is not None and isinstance(chosen.node, List):
                 return self.list_value(chosen, value, old, profile)
+        elif is_dict(value) and is_list(old) and old:
+            chosen = place_variant(here, old)
+            if chosen is not None and isinstance(chosen.node, List):
+                return _Items(self, chosen, old, profile).read(value, old)
         for node in _variants(here.node):
             at = Place(here.path, node, here.field)
             if isinstance(node, List) and is_list(value):
