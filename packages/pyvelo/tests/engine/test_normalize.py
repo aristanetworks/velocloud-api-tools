@@ -1,5 +1,6 @@
-from typing import Annotated
+from typing import Annotated, get_args
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import Field as PydanticField
@@ -28,6 +29,7 @@ from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Scalar, schema_of
 
+from .schema_support import stated_defaults
 from .strategies import PROPERTY_SETTINGS, documents, documents_and_edits, opaque_json
 
 PROFILE = Scope(layer="profile", module="deviceSettings")
@@ -279,3 +281,13 @@ def test_normalize_never_raises_on_an_edited_document(
         scope = Scope(layer=layer, module=module)
         _ = normalize(root, doc, scope)
         _ = normalize(root, edited, scope)
+
+
+@pytest.mark.parametrize("layer", get_args(Layer.__value__))
+def test_normalize_drops_a_stated_default(layer: Layer) -> None:
+    kept = [
+        (scope.module, obj.cls.__name__, wire)
+        for scope, obj, wire, default in stated_defaults(layer)
+        if normalize(obj, {wire: default}, scope) != {}
+    ]
+    assert kept == []

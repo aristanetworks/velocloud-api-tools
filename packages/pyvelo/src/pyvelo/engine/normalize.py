@@ -224,11 +224,9 @@ def _object(
         if is_owned(child, scope):
             continue
         walked = _walk(child, value[key], scope)
-        if child.field is not None and key not in keep:
-            default = default_of(child.field, scope)
-            if not isinstance(default, Absent) and same_json(
-                walked, canon(child, default, scope)
-            ):
+        if key not in keep:
+            default = normal_default(child, scope)
+            if not isinstance(default, Absent) and same_json(walked, default):
                 continue
         out[key] = walked
     return out
@@ -291,6 +289,27 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
     else:
         out = _copy(value)
     return canon(chosen, out, scope)
+
+
+_NORMAL_DEFAULTS: dict[
+    tuple[int, Scope, tuple[str | None, ...]], tuple[Field, Value]
+] = {}
+
+
+def normal_default(place: Place, scope: Scope) -> Value:
+    field = place.field
+    if field is None:
+        return ABSENT
+    key = (id(field), scope, _names(place.path))
+    found = _NORMAL_DEFAULTS.get(key)
+    if found is None:
+        default = default_of(field, scope)
+        normal = (
+            default if isinstance(default, Absent) else _walk(place, default, scope)
+        )
+        # the field is held so that its id is not reused while the entry lives
+        found = _NORMAL_DEFAULTS[key] = (field, normal)
+    return found[1]
 
 
 def normalize_at(place: Place, value: Json, scope: Scope) -> Json:

@@ -34,7 +34,12 @@ from pyvelo.engine.annotations import (
     Secret,
     ServerOwned,
 )
+from pyvelo.engine.json import Absent, Json
+from pyvelo.engine.normalize import default_of
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    ROOTS,
     ByValue,
     Field,
     Keyed,
@@ -82,6 +87,22 @@ def reachable_classes(roots: tuple[type[BaseModel], ...]) -> list[type[BaseModel
         for field in current.fields:
             pending.extend(_objects_in(field.node))
     return list(found)
+
+
+def stated_defaults(layer: Layer) -> list[tuple[Scope, Object, str, Json]]:
+    scopes = [
+        *((Scope(layer, module), (root,)) for module, root in MODULE_ROOTS.items()),
+        (Scope(layer), ROOTS),
+    ]
+    found: list[tuple[Scope, Object, str, Json]] = []
+    for scope, roots in scopes:
+        for cls in reachable_classes(roots):
+            obj = schema_of(cls)
+            for field in obj.fields:
+                default = default_of(field, scope)
+                if not isinstance(default, Absent):
+                    found.append((scope, obj, field.wire, default))
+    return found
 
 
 MARKER_READERS: tuple[tuple[Callable[[FieldInfo], object], type], ...] = (

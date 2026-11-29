@@ -12,6 +12,7 @@ from pyvelo.engine.pairing import value_at
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
+from .schema_support import stated_defaults
 from .strategies import (
     PROPERTY_SETTINGS,
     documents,
@@ -139,3 +140,14 @@ def test_d4_a_value_and_its_normal_form_do_not_differ(
     root, scope = _setup(module, layer)
     a = data.draw(documents(root))
     assert diff(root, a, normalize(root, a, scope), scope) == ()
+
+
+@pytest.mark.parametrize("layer", get_args(Layer.__value__))
+def test_stating_a_default_is_no_difference(layer: Layer) -> None:
+    changed = [
+        (scope.module, obj.cls.__name__, wire)
+        for scope, obj, wire, default in stated_defaults(layer)
+        if diff(obj, {wire: default}, {}, scope)
+        or diff(obj, {}, {wire: default}, scope)
+    ]
+    assert changed == []
