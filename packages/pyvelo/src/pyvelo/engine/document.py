@@ -181,6 +181,7 @@ class Reading:
     notes: tuple[Note, ...] = ()
     pins: tuple[Path, ...] = ()
     reached: tuple[Path, ...] = ()
+    ordered: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -958,6 +959,7 @@ class _Reader:
     owns: Owns = ()
     pins: list[Path] = field(default_factory=list[Path])
     reached: list[Path] = field(default_factory=list[Path])
+    ordered: list[Path] = field(default_factory=list[Path])
     notes: list[Note] = field(default_factory=list[Note])
     building: int = 0
 
@@ -1638,7 +1640,7 @@ class _Items:
             if op.kind == "delete":
                 self.reader.reached.append(self.named[found.positions[0]])
             elif not isinstance(op.position, Absent):
-                self.reader.reached.append(self.here.path)
+                self.reader.ordered.append(self.here.path)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
@@ -1716,7 +1718,7 @@ class _Items:
             self.keys[key_text(key)] = where
             self.reader.close(self.here, where, value, self.stored)
         to = self.to(where, op, slot)
-        self.reader.reached.append(self.here.path)
+        self.reader.ordered.append(self.here.path)
         self.values[slot] = value
         self.added.append(slot)
         self.entries.append(_Entry(where, op, slot, new=True, key=key, to=to))
@@ -1804,8 +1806,11 @@ class _Items:
         )
         at = item_place(self.here, cast("ItemStep | AtStep", step))
         value = self.reader.item(at, entry.op.body, item, prof)
-        if key_of(self.here, value, self.scope) != key_of(self.here, item, self.scope):
-            self.reader.reached.append(self.here.path)
+        renamed = key_of(self.here, value, self.scope)
+        if renamed != key_of(self.here, item, self.scope):
+            self.reader.ordered.append(self.here.path)
+            if renamed is not None:
+                self.reader.reached.append(self.here.path.child(ItemStep(renamed)))
             if Note(entry.where, "not_idempotent") not in self.reader.notes:
                 self.reader.note(entry.where, "not_idempotent")
         return value
@@ -1846,9 +1851,14 @@ class _Items:
         deleted = self.deleted()
         order = [i for i in range(len(self.stored)) if i not in deleted]
         order.extend(e.slot for e in self.entries if e.new and e.to is None)
-        for entry in self.entries:
-            if entry.to is not None:
-                _placed(order, entry.slot, entry.to)
+        placed = [e for e in self.entries if e.to is not None]
+        for index, entry in enumerate(placed):
+            to = cast("_To", entry.to)
+            if to.anchor is not None and any(
+                later.slot == to.anchor for later in placed[index + 1 :]
+            ):
+                self.reader.note(entry.where, "not_idempotent")
+            _placed(order, entry.slot, to)
         return _list_result(old, self.stored, [values[slot] for slot in order])
 
 
@@ -1877,6 +1887,7 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
         notes=tuple(reader.notes),
         pins=tuple(reader.pins),
         reached=tuple(dict.fromkeys(reader.reached)),
+        ordered=tuple(dict.fromkeys(reader.ordered)),
     )
 
 
@@ -1972,6 +1983,7 @@ def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Js
         for key, child in object_children(chosen, value):
             if (
                 child.field is not None
+                and child.field.held_key(value) == key
                 and child.field.wire not in derived
                 and (child.path in kept or not is_owned(child, scope))
                 and not _unstatable_null(child.field, value[key], scope)

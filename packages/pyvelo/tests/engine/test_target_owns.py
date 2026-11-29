@@ -25,6 +25,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    covered,
     qos,
     rules_of,
 )
@@ -145,9 +146,7 @@ def _covered(reading: Reading, root: Object, stored: Json, scope: Scope) -> None
     edits = plan_edits(root, stored, reading, scope)
     assert edits
     for edit in edits:
-        assert any(
-            edit.path.steps[: len(p.steps)] == p.steps for p in reading.reached
-        ), edit
+        assert covered(reading, edit), edit
 
 
 def test_reached_covers_every_edit() -> None:

@@ -745,3 +745,15 @@ def test_an_add_is_not_read_as_another_items_label() -> None:
     assert result == {
         "vlans": [{"vlanId": 1, "name": "40"}, {"vlanId": 40, "name": "n"}]
     }
+
+
+def test_an_anchor_on_an_item_the_document_places_later_is_not_idempotent() -> None:
+    doc = nest(
+        RULES,
+        {"New": body(_position={"after": "Mail"}), "Mail": {"_position": "first"}},
+    )
+    reading = read(QOS, doc, qos(rule("Web"), rule("Mail")))
+    assert [n.rule for n in reading.notes] == ["not_idempotent"]
+    assert reading.notes[0].path == RULES.child(ItemStep("New"))
+    calm = nest(RULES, {"Mail": {"_position": "first"}, "New": body(_position="last")})
+    assert read(QOS, calm, qos(rule("Web"), rule("Mail"))).notes == ()

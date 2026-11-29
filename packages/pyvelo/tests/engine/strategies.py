@@ -487,7 +487,7 @@ def _invalid_in(root: Object, s: Json, t: Json, scope: Scope) -> set[str]:
     }
 
 
-def _expected_refusal(
+def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
@@ -509,17 +509,23 @@ _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
 
 @st.composite
-def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
-    layer = draw(st.sampled_from(_LAYERS))
-    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root))
+def reachable_edits(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     drawn = draw(edited(root, s))
     t = reachable(root, s, drawn, scope)
     for rule in _UNREACHABLE:
         if not same_json(reachable(root, s, drawn, scope, rule), t):
             event(f"unreachable: {rule}")
             reject()
+    return t
+
+
+@st.composite
+def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
+    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    s = draw(documents(root))
+    t = draw(reachable_edits(root, s, scope))
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
         doc = document(
@@ -533,7 +539,7 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     try:
         _ = target(root, doc, stripped_s, ctx=Context(scope))
     except DocumentError as error:
-        if not _expected_refusal(root, error, stripped_s, stripped_t, scope):
+        if not expected_refusal(root, error, stripped_s, stripped_t, scope):
             raise
         event(f"document refused: {error.rule}")
         reject()

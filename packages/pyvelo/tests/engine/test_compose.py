@@ -1,5 +1,5 @@
 import itertools
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from hypothesis import event, given, reject
@@ -7,7 +7,8 @@ from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import diff
+from pyvelo.engine import legacy
+from pyvelo.engine.diff import Edit, Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -22,6 +23,10 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
+from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
+    blank_new_ids,
+)
+
 from .document_support import (
     EDGE_FW,
     FIREWALL,
@@ -31,7 +36,15 @@ from .document_support import (
     RULES,
     qos,
 )
-from .strategies import PROPERTY_SETTINGS, documents, edit, strip_secrets
+from .strategies import (
+    PROPERTY_SETTINGS,
+    documents,
+    expected_refusal,
+    fields_at,
+    patches,
+    reachable_edits,
+    strip_secrets,
+)
 from .test_target_lists import rule
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
@@ -63,7 +76,7 @@ def _sequential(root: Object, scope: Scope, s: Json, *docs: Json) -> Json:
     here = s
     for doc in docs:
         here = target(root, doc, here, ctx=Context(scope))
-    return here
+    return blank_new_ids(root, s, here)
 
 
 def test_two_objects_merge() -> None:
@@ -160,7 +173,8 @@ def _reads_in_order(
 
 def test_a_pin_beside_other_keys_is_refused_as_the_reader_refuses_it() -> None:
     bad: Json = {"left": {"_pin": 1, "alpha": 2}}
-    for p, q in ((bad, {"left": 2}), ({"left": 2}, bad)):
+    plain: Json = {"left": 2}
+    for p, q in ((bad, plain), (plain, bad)):
         with pytest.raises(DocumentError) as caught:
             _ = compose(PAIR, p, q)
         assert (caught.value.rule, caught.value.path) == (
@@ -303,32 +317,68 @@ def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
 def _written(
     draw: st.DrawFn, root: Object, scope: Scope, s: Json, ids: Iterator[int]
 ) -> tuple[Json, Json]:
-    rng = draw(st.randoms(use_true_random=False))
-    t = strip_secrets(root, edit(root, s, rng))
-    numbered = Context(
-        scope, new_id=lambda: f"00000000-0000-4000-9000-{next(ids):012d}"
-    )
+    t = strip_secrets(root, draw(reachable_edits(root, s, scope)))
+    built = _read(root, _expressed(root, scope, s, t), s, t, _numbered(scope, ids))
+    doc = _expressed(root, scope, s, built)
+    return doc, _read(root, doc, s, built, Context(scope))
+
+
+def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
-        first = document(root, diff(root, s, t, scope), s, scope)
-        built = target(root, first, s, ctx=numbered)
-        doc = document(root, diff(root, s, built, scope), s, scope)
-        after = target(root, doc, s, ctx=Context(scope))
+        return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
+        if error.rule != "duplicate" and not expected_refusal(
+            root, error, s, t, ctx.scope
+        ):
+            raise
         event(f"document refused: {error.rule}")
+        return reject()
+
+
+def _expressed(root: Object, scope: Scope, s: Json, t: Json) -> Json:
+    try:
+        return document(root, diff(root, s, t, scope), s, scope)
+    except DocumentError as error:
+        if error.rule != "not_expressible":
+            raise
+        event("not expressible")
+        return reject()
+
+
+def _patched(
+    draw: st.DrawFn, root: Object, scope: Scope, s: Json, ids: Iterator[int]
+) -> tuple[Json, Json]:
+    doc = draw(patches(root, s, scope))
+    try:
+        after = target(root, doc, s, ctx=_numbered(scope, ids))
+    except DocumentError as error:
+        event(f"patch refused: {error.rule}")
         reject()
     return doc, after
+
+
+def _numbered(scope: Scope, ids: Iterator[int]) -> Context:
+    return Context(scope, new_id=lambda: f"00000000-0000-4000-9000-{next(ids):012d}")
 
 
 type Case = tuple[Object, Scope, Json, tuple[Json, ...]]
 
 
+type _Source = Callable[
+    [st.DrawFn, Object, Scope, Json, Iterator[int]], tuple[Json, Json]
+]
+
+_SOURCES: tuple[_Source, ...] = (_written, _patched)
+
+
 @st.composite
 def successive(draw: st.DrawFn, count: int) -> Case:
     root, scope, s = draw(_start())
+    source = draw(st.sampled_from(_SOURCES))
     docs: list[Json] = []
     here, ids = s, itertools.count()
     for _ in range(count):
-        doc, here = _written(draw, root, scope, here, ids)
+        doc, here = source(draw, root, scope, here, ids)
         docs.append(doc)
     return root, scope, s, tuple(docs)
 
@@ -336,9 +386,10 @@ def successive(draw: st.DrawFn, count: int) -> Case:
 @st.composite
 def side_by_side(draw: st.DrawFn) -> Case:
     root, scope, s = draw(_start())
+    source = draw(st.sampled_from(_SOURCES))
     ids = itertools.count()
-    first, _ = _written(draw, root, scope, s, ids)
-    second, _ = _written(draw, root, scope, s, ids)
+    first, _ = source(draw, root, scope, s, ids)
+    second, _ = source(draw, root, scope, s, ids)
     return root, scope, s, (first, second)
 
 
@@ -362,7 +413,24 @@ def test_c5_composition_is_one_then_the_other(case: Case) -> None:
     if composed is None:
         return
     want = _sequential(root, scope, s, p, q)
-    assert diff(root, want, _sequential(root, scope, s, composed), scope) == ()
+    found = diff(root, want, _sequential(root, scope, s, composed), scope)
+    if found and all(_legacy_flag_turned_on(root, e) for e in found):
+        event("a legacy flag only an object built whole turns on")
+        return
+    assert found == ()
+
+
+def _legacy_flag_turned_on(root: Object, edit: Edit) -> bool:
+    if not isinstance(edit, Set) or edit.after is not True or not edit.path.steps:
+        return False
+    holders = fields_at(root, Path(edit.path.steps[:-1]))
+    named = fields_at(root, edit.path)
+    return any(
+        f in legacy.flag_fields(h.node)
+        for h in holders
+        if isinstance(h.node, Object)
+        for f in named
+    )
 
 
 @PROPERTY_SETTINGS

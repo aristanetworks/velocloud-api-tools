@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import pytest
 from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
 from pyvelo.engine import layers
 from pyvelo.engine.diff import apply
 from pyvelo.engine.document import (
@@ -15,7 +16,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import Absent, Json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.normalize import default_of, is_owned
 from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
@@ -43,13 +44,16 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import MASK, is_secret
 
+from .document_support import covered
 from .generate import Gen
 from .strategies import PROPERTY_SETTINGS, documents, patches, strip_secrets
+from .test_names import LOOKUP
 
 _ATTEMPTS = 6
 
-type Case = tuple[Object, Scope, Json, Json]
-type PlaceCase = tuple[Object, Scope, Json, Path, Json]
+type Case = tuple[Object, Context, Json, Json]
+type OneCase = tuple[Object, Context, Json]
+type PlaceCase = tuple[Object, Context, Json, Path, Json]
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
@@ -62,23 +66,33 @@ def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
 
 
 @st.composite
-def cases_of_one(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
+def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
+    profile: Value = ABSENT
+    if scope.layer == "edge" and draw(st.booleans()):
+        profile = strip_secrets(root, draw(documents(root)))
+        event("edge with a profile")
+    return Context(scope, profile=profile, names=LOOKUP)
+
+
+@st.composite
+def cases_of_one(draw: st.DrawFn) -> OneCase:
     root, scope = draw(_root_and_scope())
-    return root, scope, strip_secrets(root, draw(documents(root)))
+    s = strip_secrets(root, draw(documents(root)))
+    return root, draw(_context(root, scope)), s
 
 
 @st.composite
 def cases_with_patch(draw: st.DrawFn) -> Case:
-    root, scope, s = draw(cases_of_one())
+    root, ctx, s = draw(cases_of_one())
     for _ in range(_ATTEMPTS):
-        d = draw(patches(root, s, scope))
+        d = draw(patches(root, s, ctx.scope))
         try:
-            _ = target(root, d, s, ctx=Context(scope))
+            _ = target(root, d, s, ctx=ctx)
         except DocumentError as error:
             event(f"document refused: {error.rule}")
             continue
         event("document read")
-        return root, scope, s, d
+        return root, ctx, s, d
     return reject()
 
 
@@ -150,13 +164,13 @@ def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json
 
 @st.composite
 def cases_with_place(draw: st.DrawFn) -> PlaceCase:
-    root, scope, s = draw(cases_of_one())
-    found = _scalar_places(root, s, scope)
+    root, ctx, s = draw(cases_of_one())
+    found = _scalar_places(root, s, ctx.scope)
     if not found:
         event("no scalar place")
         reject()
     path, held = draw(st.sampled_from(found))
-    return root, scope, s, path, held
+    return root, ctx, s, path, held
 
 
 def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
@@ -191,7 +205,7 @@ def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
         event("no absent default")
         reject()
     path, held = draw(st.sampled_from(found))
-    return root, scope, s, path, held
+    return root, Context(scope, names=LOOKUP), s, path, held
 
 
 def _first_secret_value() -> tuple[Object, Scope, Json, Path]:
@@ -262,8 +276,8 @@ def remove_at(root: Object, value: Json, path: Path, scope: Scope) -> Json:
 @PROPERTY_SETTINGS
 @given(cases_with_patch())
 def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
-    root, scope, s, d = case
-    ctx = Context(scope)
+    root, ctx, s, d = case
+    scope = ctx.scope
     first = read_document(root, d, s, ctx=ctx)
     assume(not any(n.rule == "not_idempotent" for n in first.notes))
     t = apply(root, plan_edits(root, s, first, scope), s, scope)
@@ -273,34 +287,36 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
 @PROPERTY_SETTINGS
 @given(cases_with_patch())
 def test_c2_every_edit_is_under_a_place_the_document_reaches(case: Case) -> None:
-    root, scope, s, d = case
-    reading = read_document(root, d, s, ctx=Context(scope))
-    for edit in plan_edits(root, s, reading, scope):
-        assert any(is_prefix(p, edit.path) for p in reading.reached), edit
+    root, ctx, s, d = case
+    reading = read_document(root, d, s, ctx=ctx)
+    for edit in plan_edits(root, s, reading, ctx.scope):
+        assert covered(reading, edit), edit
 
 
 @PROPERTY_SETTINGS
 @given(cases_of_one())
-def test_c3_the_export_plans_nothing(case: tuple[Object, Scope, Json]) -> None:
-    root, scope, s = case
-    reading = read_document(root, named(root, s, scope), s, ctx=Context(scope))
+def test_c3_the_export_plans_nothing(case: OneCase) -> None:
+    root, ctx, s = case
+    scope = ctx.scope
+    reading = read_document(root, named(root, s, scope), s, ctx=ctx)
     assert plan_edits(root, s, reading, scope) == ()
 
 
 @PROPERTY_SETTINGS
 @given(cases_with_place())
 def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
-    root, scope, s, path, held = case
-    reading = read_document(root, nest(path, held), s, ctx=Context(scope))
-    assert plan_edits(root, s, reading, scope) == ()
+    root, ctx, s, path, held = case
+    reading = read_document(root, nest(path, held), s, ctx=ctx)
+    assert plan_edits(root, s, reading, ctx.scope) == ()
 
 
 @PROPERTY_SETTINGS
 @given(cases_with_absent_default())
 def test_c4_pin_writes_the_held_value(case: PlaceCase) -> None:
-    root, scope, s, path, held = case
-    reading = read_document(root, nest(path, {"_pin": held}), s, ctx=Context(scope))
-    assert any(is_prefix(path, e.path) for e in plan_edits(root, s, reading, scope))
+    root, ctx, s, path, held = case
+    reading = read_document(root, nest(path, {"_pin": held}), s, ctx=ctx)
+    edits = plan_edits(root, s, reading, ctx.scope)
+    assert any(is_prefix(path, e.path) for e in edits)
 
 
 def test_n4_a_mask_on_a_stored_secret_is_no_edit() -> None:
@@ -316,3 +332,17 @@ def test_n4_a_mask_with_nothing_stored_is_refused() -> None:
             root, nest(path, MASK), remove_at(root, s, path, scope), ctx=Context(scope)
         )
     assert raised.value.rule == "masked_secret"
+
+
+@pytest.mark.parametrize("layer", _LAYERS)
+def test_c3_a_field_stored_under_two_spellings_exports_the_value_read(
+    layer: Layer,
+) -> None:
+    root = schema_of(SegmentBgp)
+    scope = Scope(layer, "deviceSettings")
+    s: Json = {"ASN": "65001", "asn": None}
+    exported = named(root, s, scope)
+    assert is_dict(exported)
+    assert exported["asn"] == "65001"
+    reading = read_document(root, exported, s, ctx=Context(scope))
+    assert plan_edits(root, s, reading, scope) == ()
