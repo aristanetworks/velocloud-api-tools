@@ -31,7 +31,16 @@ def _walk(place: Place, value: Json) -> Json:
     if is_secret(place.field) and value is not None:
         return MASK
     chosen = variant(place, value)
+    if is_list(value) and _objects(place.node) and not _fits_list(chosen):
+        return [
+            _walk(Place(place.path.child(AtStep(index)), place.node, None), item)
+            for index, item in enumerate(value)
+        ]
     return copy_json(value) if chosen is None else _below(chosen, value)
+
+
+def _fits_list(chosen: Place | None) -> bool:
+    return chosen is not None and not isinstance(chosen.node, Object)
 
 
 def _objects(node: Node) -> tuple[Object, ...]:
@@ -43,6 +52,11 @@ def _objects(node: Node) -> tuple[Object, ...]:
 
 
 def _both_ways(path: Path, node: Node, value: Json) -> Json:
+    if is_list(value):
+        return [
+            _both_ways(path.child(AtStep(index)), node, item)
+            for index, item in enumerate(value)
+        ]
     if not is_dict(value):
         return _walk(Place(path, node, None), value)
     entries = {

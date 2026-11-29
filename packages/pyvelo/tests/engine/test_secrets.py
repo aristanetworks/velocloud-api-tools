@@ -1,6 +1,8 @@
 from typing import Annotated
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import WanData
 from pyvelo.core import VcoModel
@@ -13,6 +15,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
 from pyvelo.engine.secrets import MASK, is_mask, is_secret, masked
 
 from .schema_support import reachable_classes
+from .strategies import PROPERTY_SETTINGS
 
 UNSCOPED = Scope()
 
@@ -116,7 +119,33 @@ def test_an_entry_that_is_no_object_is_read_as_a_field() -> None:
         {"byName": [{"password": "a"}, {"k": {"password": "b"}}]},
         {"byName": {"password": "a", "k": {"password": "b"}, "note": 3}},
         {"items": [{"password": "a"}], "byName": {"k": {"password": "c"}}},
+        {"byName": {"k": [{"password": "a"}]}},
+        {"byName": [[{"password": "a"}]]},
+        {"byName": [{"k": [{"password": "a"}]}]},
+        {"items": {"x": [{"password": "a"}]}},
+        {"items": [[{"password": "a"}]]},
     ],
 )
 def test_the_mask_falls_where_the_old_one_does(value: dict[str, Json]) -> None:
+    assert masked(OUTER, value, UNSCOPED) == hide_secrets(Outer, Path(()), value)
+
+
+KEYS = st.sampled_from(["password", "note", "items", "byName", "k", "x"])
+LEAVES = st.one_of(
+    st.text(alphabet="abc", max_size=3), st.integers(0, 9), st.booleans()
+)
+MISSHAPEN = st.recursive(
+    LEAVES,
+    lambda inner: st.one_of(
+        st.lists(inner, max_size=3), st.dictionaries(KEYS, inner, max_size=4)
+    ),
+    max_leaves=16,
+)
+
+
+@PROPERTY_SETTINGS
+@given(st.dictionaries(KEYS, MISSHAPEN, max_size=3))
+def test_a_misshapen_value_is_masked_as_the_old_mask_does(
+    value: dict[str, Json],
+) -> None:
     assert masked(OUTER, value, UNSCOPED) == hide_secrets(Outer, Path(()), value)
