@@ -28,7 +28,7 @@ def test_an_inheritable_field_has_its_layering_and_display_default() -> None:
     layering = field.annotation(Layering)
     assert layering is not None
     assert layering.kind == "inheritable"
-    assert layering.encoding == Presence()
+    assert layering.encoding == Presence(null_inherits=True)
     assert field.annotation(Default) is not None
 
 

@@ -45,6 +45,7 @@ from pyvelo.engine.schema import (
     Opaque,
     Positional,
     Scalar,
+    Tag,
     Tuple,
     Union,
     Whole,
@@ -102,7 +103,15 @@ MARKER_READERS: tuple[tuple[Callable[[FieldInfo], object], type], ...] = (
 
 
 def _name(value: object) -> str:
-    return value.__qualname__ if isinstance(value, type) else repr(value)
+    if isinstance(value, type):
+        return f"{value.__module__}.{value.__qualname__}"
+    return repr(value)
+
+
+def _tag(tag: Tag | None) -> str:
+    if tag is None:
+        return "none"
+    return "callable" if tag.field is None else f"field:{tag.field}"
 
 
 def _identity(identity: object) -> str:
@@ -138,7 +147,7 @@ def _node(node: Node) -> str:
             )
         case Union(variants=variants, tag=tag):
             names = ", ".join(_node(v) for v in variants)
-            text = f"Union[{names}; tag={tag.field if tag else None!r}]"
+            text = f"Union[{names}; tag={_tag(tag)}]"
         case Object(cls=cls):
             text = f"Object({cls.__module__}.{cls.__qualname__})"
     return text

@@ -330,7 +330,7 @@ def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | Non
 def _encoding(cls: type[VcoModel], attr: str, found: object) -> Encoding | None:
     match found:
         case core_owned.ByPresence():
-            return Presence()
+            return Presence(null_inherits=True)
         case core_owned.ByFlag(flag=flag, inherit_as=factory, presence_wins=wins):
             inherit = None if factory is None else _dump(cls, attr, factory())
             return Flag(flag, wins, inherit_as=inherit)
