@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from types import NoneType
 from typing import (
+    Annotated,
     Any,
     Literal,
     NamedTuple,
@@ -14,7 +15,7 @@ from typing import (
     get_origin,
 )
 
-from pydantic import MISSING, BaseModel, RootModel
+from pydantic import MISSING, BaseModel, Discriminator, RootModel
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
 
@@ -193,7 +194,7 @@ def _read_field(cls: type[BaseModel], attr: str, fi: FieldInfo) -> Field:
     where = f"{cls.__module__}.{cls.__qualname__}.{attr}"
     if not _is_model(cls):
         raise SchemaError(f"{where}: not a VcoModel")
-    read = _read(field_kind(fi).inner_type, where, _field_identity(fi))
+    read = _read(_with_field_discriminator(fi), where, _field_identity(fi))
     keys = dict.fromkeys(
         key
         for key in (
@@ -213,6 +214,17 @@ def _read_field(cls: type[BaseModel], attr: str, fi: FieldInfo) -> Field:
         nullable=read.nullable,
         annotations=(),
     )
+
+
+def _with_field_discriminator(fi: FieldInfo) -> object:
+    tp = field_kind(fi).inner_type
+    declared = (fi.discriminator, *fi.metadata)
+    found = next((m for m in declared if isinstance(m, str | Discriminator)), None)
+    if found is None or discriminator_of(tp) is not None:
+        return tp
+    return Annotated[
+        tp, found if isinstance(found, Discriminator) else Discriminator(found)
+    ]
 
 
 def _field_identity(fi: FieldInfo) -> Identity | None:
@@ -281,6 +293,11 @@ def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
             return _Read(Scalar(()), nullable=True, missing=missing)
         raise SchemaError(f"{where}: {tp!r} holds no value")
     if len(others) == 1:
+        if _is_union(_strip(others[0], where)):
+            inner = _read(others[0], where, identity)
+            return _Read(
+                inner.node, nullable or inner.nullable, missing or inner.missing
+            )
         return _Read(_read_one(others[0], where, identity), nullable, missing)
     stripped = [_strip(other, where) for other in others]
     if all(_is_scalar(s) for s in stripped):
@@ -352,9 +369,10 @@ def _read_map(args: tuple[object, ...], where: str) -> Node:
     key = _read(key_type, where).node
     if not isinstance(key, Scalar):
         raise SchemaError(f"{where}: a map key that is not a scalar {key_type!r}")
-    value = _read(value_type, where)
-    if isinstance(value.node, Opaque):
+    value_stripped = _strip(value_type, where)
+    if value_stripped is Any or value_stripped is object:
         return Opaque()
+    value = _read(value_type, where)
     return Map(key, value.node, value.nullable)
 
 

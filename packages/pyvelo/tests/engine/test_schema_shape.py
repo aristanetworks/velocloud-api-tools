@@ -1,5 +1,8 @@
-from typing import cast
+from typing import Annotated, Any, Literal, NewType, cast
 
+import pytest
+from pydantic import Discriminator
+from pydantic import Field as PydanticField
 from pyvelo.client.models.configuration import (
     ControlPlaneData,
     DeviceSettingsData,
@@ -13,25 +16,75 @@ from pyvelo.client.models.configuration.device_settings.root import (
     ModelLanInterfaces,
     NtpServer,
 )
+from pyvelo.client.models.configuration.device_settings.routed_interface import (
+    AdslSettings,
+    RoutedInterfaceSfpDsl,
+    VdslSettings,
+)
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
     SegmentMulticast,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
+from pyvelo.core import VcoModel
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.schema import (
     ROOTS,
+    ByValue,
     Keyed,
     List,
+    Map,
     Object,
     Opaque,
     Positional,
     Scalar,
+    SchemaError,
+    Tuple,
     Union,
+    Whole,
     schema_of,
 )
 
 from .schema_support import reachable_classes
+
+UserId = NewType("UserId", str)
+type Plain = int
+type Generic[T] = list[T]
+
+
+class _A(VcoModel):
+    kind: Literal["a"]
+
+
+class _B(VcoModel):
+    kind: Literal["b"]
+
+
+class _Shapes(VcoModel):
+    pair: tuple[str, int]
+    tail: tuple[str, ...]
+    mapped: dict[str, _A]
+    mapped_nullable: dict[str, _A | None]
+    dict_of_dicts: dict[str, dict[str, Any]]
+    dict_of_lists: dict[str, list]  # pyright: ignore[reportMissingTypeArgument]  # a bare list is the shape under test
+    dict_of_any: dict[str, Any]
+    bare_dict: dict  # pyright: ignore[reportMissingTypeArgument]  # a bare dict is the shape under test
+    numbers: int | str
+    literal: Literal["x", "y"]
+    mixed: Literal["x"] | int
+    user: Annotated[UserId, "meta"]
+    users: dict[str, list[UserId]]
+    plain: Plain
+    plain_map: dict[str, Plain]
+    models: dict[str, list[_A]]
+    values: dict[str, list[str]]
+    others: dict[str, list[float]]
+    tagged: Annotated[_A | _B, Discriminator("kind")] | None = None
+    renamed: str = PydanticField(alias="Renamed", default="")
+
+
+class _Bad(VcoModel):
+    bad: Generic[int]
 
 
 def test_layers_share_one_schema() -> None:
@@ -101,3 +154,111 @@ def test_a_root_model_field_reads_as_its_root_type() -> None:
     assert field.node == Opaque()
     assert field.nullable
     assert not field.required
+
+
+def test_a_discriminator_declared_on_the_field_makes_a_tag() -> None:
+    node = schema_of(RoutedInterfaceSfpDsl).field("dsl_settings").node
+    assert isinstance(node, Union)
+    assert [cast("Object", v).cls for v in node.variants] == [
+        AdslSettings,
+        VdslSettings,
+    ]
+    assert node.tag is not None
+    assert node.tag.read({"mode": "adsl2"}) == 0
+    assert node.tag.read({"mode": "vdsl2"}) == 1
+    assert node.tag.read({"mode": "other"}) is None
+
+
+def test_a_discriminated_union_inside_a_nullable_is_a_tagged_union() -> None:
+    field = schema_of(_Shapes).field("tagged")
+    assert field.nullable
+    assert isinstance(field.node, Union)
+    assert field.node.tag is not None
+    assert field.node.tag.read({"kind": "b"}) == 1
+
+
+def test_a_dict_whose_value_is_opaque_stays_a_map() -> None:
+    shapes = schema_of(_Shapes)
+    assert shapes.field("dict_of_dicts").node == Map(Scalar((str,)), Opaque())
+    assert shapes.field("dict_of_lists").node == Map(Scalar((str,)), Opaque())
+
+
+def test_a_dict_of_any_or_a_bare_dict_is_opaque() -> None:
+    shapes = schema_of(_Shapes)
+    assert shapes.field("dict_of_any").node == Opaque()
+    assert shapes.field("bare_dict").node == Opaque()
+
+
+def test_a_fixed_tuple_has_one_node_per_item() -> None:
+    assert schema_of(_Shapes).field("pair").node == Tuple(
+        (Scalar((str,)), Scalar((int,)))
+    )
+
+
+def test_a_variable_tuple_is_a_list() -> None:
+    assert schema_of(_Shapes).field("tail").node == List(Scalar((str,)), ByValue())
+
+
+def test_a_map_has_a_scalar_key_and_a_nullable_flag_for_its_value() -> None:
+    shapes = schema_of(_Shapes)
+    assert shapes.field("mapped").node == Map(Scalar((str,)), schema_of(_A))
+    assert shapes.field("mapped_nullable").node == Map(
+        Scalar((str,)), schema_of(_A), value_nullable=True
+    )
+
+
+def test_scalar_members_make_one_scalar_and_a_literal_stays_one_type() -> None:
+    shapes = schema_of(_Shapes)
+    assert shapes.field("numbers").node == Scalar((int, str))
+    assert shapes.field("literal").node == Scalar((Literal["x", "y"],))
+    assert shapes.field("mixed").node == Scalar((Literal["x"], int))
+
+
+def test_a_new_type_and_a_plain_alias_unwrap_at_every_depth() -> None:
+    shapes = schema_of(_Shapes)
+    assert shapes.field("user").node == Scalar((str,))
+    assert shapes.field("users").node == Map(
+        Scalar((str,)), List(Scalar((str,)), ByValue())
+    )
+    assert shapes.field("plain").node == Scalar((int,))
+    assert shapes.field("plain_map").node == Map(Scalar((str,)), Scalar((int,)))
+
+
+def test_a_generic_alias_raises_naming_the_field() -> None:
+    with pytest.raises(SchemaError, match=r"test_schema_shape\._Bad\.bad"):
+        _ = schema_of(_Bad).fields
+
+
+def test_a_field_is_found_under_each_of_its_keys() -> None:
+    qos_rule = schema_of(QosRule)
+    field = qos_rule.field("rule_logical_id")
+    assert qos_rule.by_key("rule_logical_id") is field
+    assert qos_rule.by_key("ruleLogicalId") is field
+    assert qos_rule.by_key("missing") is None
+    with pytest.raises(KeyError):
+        _ = qos_rule.field("missing")
+
+
+def test_a_field_key_is_listed_once() -> None:
+    renamed = schema_of(_Shapes).field("renamed")
+    assert renamed.wire == "Renamed"
+    assert renamed.keys == ("renamed", "Renamed")
+
+
+def test_a_field_with_no_annotations_has_none_of_any_kind() -> None:
+    field = schema_of(_Shapes).field("renamed")
+    assert field.annotations == ()
+    assert field.annotation(Positional) is None
+
+
+def test_lists_nested_in_a_map_read_their_identity_from_the_item() -> None:
+    shapes = schema_of(_Shapes)
+    assert cast("Map", shapes.field("models").node).value == List(
+        schema_of(_A), Positional(declared=False)
+    )
+    assert cast("Map", shapes.field("values").node).value == List(
+        Scalar((str,)), ByValue()
+    )
+    assert cast("Map", shapes.field("others").node).value == List(
+        Scalar((float,)), Whole()
+    )
