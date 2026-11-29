@@ -54,7 +54,7 @@ def _item(place: Place) -> Place:
     return item_place(place, AtStep(0))
 
 
-def _read(place: Place, item: Json, dotted: str) -> tuple[Place, Json] | None:
+def read_attr(place: Place, item: Json, dotted: str) -> tuple[Place, Json] | None:
     here, value = place, item
     for attr in dotted.split("."):
         chosen = variant(here, value)
@@ -84,7 +84,7 @@ def _scalar(
 def _part(
     place: Place, item: Json, dotted: str, scope: Scope, *, fold: bool = False
 ) -> KeyScalar | None:
-    found = _read(place, item, dotted)
+    found = read_attr(place, item, dotted)
     return None if found is None else _scalar(*found, scope, fold=fold)
 
 
@@ -134,7 +134,7 @@ def _probe(place: Place, item: Json, key: KeyValue, scope: Scope) -> KeyValue | 
             if len(parts) != len(paths):
                 return None
             item_at = _item(place)
-            reads = [_read(item_at, item, p) for p in paths]
+            reads = [read_attr(item_at, item, p) for p in paths]
             return _key(
                 [
                     None if read is None else _scalar(read[0], part, scope, fold=fold)

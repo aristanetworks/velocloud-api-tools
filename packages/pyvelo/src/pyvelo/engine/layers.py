@@ -10,9 +10,9 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of, strip_owned
-from pyvelo.engine.pairing import index_of
+from pyvelo.engine.pairing import index_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
-from pyvelo.engine.places import Layer, Place, Scope, field_place, item_place, variant
+from pyvelo.engine.places import Layer, Place, Scope, item_place, variant
 from pyvelo.engine.schema import Field, Group, Keyed, List, Object
 
 _PRESENCE = Presence()
@@ -131,27 +131,17 @@ def group_of(obj: Object, field: Field) -> Group | None:
     return next((g for g in obj.groups if g.name == member.group), None)
 
 
-def _attr_at(place: Place, item: Json, dotted: str) -> Json:
-    here, value = place, item
-    for attr in dotted.split("."):
-        chosen = variant(here, value)
-        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
-            return None
-        try:
-            field = chosen.node.field(attr)
-        except KeyError:
-            return None
-        found = next((value[k] for k in (field.wire, *field.keys) if k in value), None)
-        here, value = field_place(chosen, field), found
-    return value
+def _raw_at(place: Place, item: Json, dotted: str) -> Json:
+    found = read_attr(place, item, dotted)
+    return None if found is None else found[1]
 
 
-def _identity(place: Place, identity: Keyed, item: Json) -> tuple[str, Json]:
+def _named_by(place: Place, identity: Keyed, item: Json) -> tuple[str, Json]:
     if identity.alt is not None:
-        found = _attr_at(place, item, identity.alt)
+        found = _raw_at(place, item, identity.alt)
         if found is not None:
             return ("alt", found)
-    return ("key", [_attr_at(place, item, path) for path in identity.key])
+    return ("key", [_raw_at(place, item, path) for path in identity.key])
 
 
 def _paired(place: Place, items: list[Json], edge_item: Json) -> Value:
@@ -159,12 +149,12 @@ def _paired(place: Place, items: list[Json], edge_item: Json) -> Value:
     if not isinstance(identity, Keyed):
         return ABSENT
     item_at = item_place(place, AtStep(0))
-    wanted = _identity(item_at, identity, edge_item)
+    wanted = _named_by(item_at, identity, edge_item)
     return next(
         (
             item
             for item in items
-            if same_json(_identity(item_at, identity, item), wanted)
+            if same_json(_named_by(item_at, identity, item), wanted)
         ),
         ABSENT,
     )
