@@ -22,7 +22,15 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
-from .document_support import FIREWALL, PROFILE_QOS, QOS, RULES, qos
+from .document_support import (
+    EDGE_FW,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    qos,
+)
 from .strategies import PROPERTY_SETTINGS, documents, edit, strip_secrets
 from .test_target_lists import rule
 
@@ -43,6 +51,8 @@ class _Pair(VcoModel):
 PAIR = schema_of(_Pair)
 SERVICES = FIREWALL.field("services").wire
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
+ATP = FIREWALL.field("atp_enabled").wire
+FEATURES = FIREWALL.field("security_features").wire
 
 
 def _rule_at(name: str) -> Path:
@@ -129,13 +139,63 @@ def test_a_key_the_first_renames_away_is_refused() -> None:
     assert raised.value.data == {"first": render(_rule_at("Web"), QOS, "wire")}
 
 
-def test_a_changed_value_under_an_inheritable_field_is_refused() -> None:
-    where = Path((FieldStep(SYSLOG),))
+def _read_on(scope: Scope, profile: Json, s: Json, *docs: Json) -> Json:
+    ctx = Context(scope, profile=profile) if scope.layer == "edge" else Context(scope)
+    for doc in docs:
+        s = target(FIREWALL, doc, s, ctx=ctx)
+    return s
+
+
+def _reads_in_order(
+    composed: Json, *docs: Json, scopes: tuple[Scope, ...] = (EDGE_FW, PROFILE_FW)
+) -> None:
+    profiles: tuple[Json, ...] = ({SYSLOG: True}, {SYSLOG: False})
+    for scope, profile in itertools.product(scopes, profiles):
+        stored: tuple[Json, ...] = ({}, profile, {SYSLOG: profile != {SYSLOG: True}})
+        for s in stored:
+            want = _read_on(scope, profile, s, *docs)
+            got = _read_on(scope, profile, s, composed)
+            assert diff(FIREWALL, want, got, scope) == ()
+
+
+def test_a_changed_value_under_an_inheritable_field_is_pinned() -> None:
+    p: Json = {SYSLOG: True}
+    q: Json = {SYSLOG: False}
+    composed = compose(FIREWALL, p, q)
+    assert composed == {SYSLOG: {"_pin": False}}
+    _reads_in_order(composed, p, q)
+    assert compose(FIREWALL, p, p) == p
+
+
+def test_a_changed_value_inside_an_inheritable_field_pins_the_field() -> None:
+    p: Json = {SERVICES: {"loggingEnabled": True}}
+    q: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    composed = compose(FIREWALL, p, q)
+    assert composed == {SERVICES: {"_pin": q[SERVICES]}}
+
+
+def test_a_value_after_an_inherited_null_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
-        _ = compose(FIREWALL, {SYSLOG: True}, {SYSLOG: False})
+        _ = compose(FIREWALL, {SYSLOG: None}, {SYSLOG: True})
     assert raised.value.rule == "compose"
-    assert raised.value.path == where
-    assert compose(FIREWALL, {SYSLOG: True}, {SYSLOG: True}) == {SYSLOG: True}
+    assert raised.value.path == Path((FieldStep(SYSLOG),))
+    p: Json = {SYSLOG: None}
+    q: Json = {SYSLOG: {"_pin": True}}
+    composed = compose(FIREWALL, p, q)
+    assert composed == q
+    _reads_in_order(composed, p, q, scopes=(EDGE_FW,))
+
+
+def test_a_member_value_after_its_group_is_inherited_is_refused() -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, {ATP: None}, {FEATURES: {"idpsEnabled": True}})
+    assert raised.value.rule == "compose"
+    assert raised.value.path == Path((FieldStep(FEATURES),))
+
+
+def test_a_member_inherited_after_a_change_inherits_the_whole_group() -> None:
+    p: Json = {ATP: True, FEATURES: {"idpsEnabled": True}}
+    assert compose(FIREWALL, p, {ATP: None}) == {ATP: None, FEATURES: None}
 
 
 def test_a_rename_of_an_item_the_first_may_create_is_refused() -> None:

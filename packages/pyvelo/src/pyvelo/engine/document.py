@@ -2324,14 +2324,20 @@ class _Merged:
                 self.away[_token(at, selector)] = selector
 
 
+def _members(obj: Object, group: Group, doc: dict[str, Json]) -> list[str]:
+    wires = {obj.field(attr).wire for attr in group.members}
+    return [k for k in doc if (n := obj.by_key(k)) is not None and n.wire in wires]
+
+
 @dataclass(slots=True)
 class _Composer:
     root: Object
     inheritable: int = 0
+    disagreed: bool = False
 
-    def replaced(self, p: Json, pp: Path, q: Json, qp: Path) -> Json:
+    def replaced(self, p: Json, q: Json) -> Json:
         if self.inheritable and not same_json(p, q):
-            raise self.refuse(qp, pp)
+            self.disagreed = True
         return copy_json(q)
 
     def refuse(self, at: Path, first: Path) -> DocumentError:
@@ -2343,7 +2349,7 @@ class _Composer:
         p_pin, p_value = _pinned(p)
         q_pin, q_value = _pinned(q)
         if q_value is None and not q_pin:
-            return None
+            return self.replaced(p_value, None)
         inner = self.inner(here, p_value, pp, q_value, qp)
         return {_PIN: inner} if p_pin or q_pin else inner
 
@@ -2352,7 +2358,7 @@ class _Composer:
             return self.list_value(here, p, pp, q, qp)
         form, at = _dict_form(here, q, p) if is_dict(q) else ("literal", here)
         if form == "literal" or not is_dict(q):
-            return self.replaced(p, pp, q, qp)
+            return self.replaced(p, q)
         if form == "items" and is_list(p):
             return self.onto_list(at, p, pp, q, qp)
         if not is_dict(p):
@@ -2389,25 +2395,54 @@ class _Composer:
             named = obj.by_key(key)
             mine = None if named is None else held.get(named.wire)
             if named is None and key in p:
-                out[key] = self.replaced(p[key], pp, value, qp.child(FieldStep(key)))
+                out[key] = self.replaced(p[key], value)
                 continue
             if named is None or mine is None:
                 out[key] = copy_json(value)
                 continue
             step = FieldStep(named.wire)
             inherits = layers.kind(named) == "inheritable"
-            self.inheritable += inherits
-            try:
-                out[mine] = self.value(
-                    field_place(chosen, named),
-                    p[mine],
-                    pp.child(step),
-                    value,
-                    qp.child(step),
-                )
-            finally:
-                self.inheritable -= inherits
+            merge = self.inherited if inherits else self.value
+            out[mine] = merge(
+                field_place(chosen, named),
+                p[mine],
+                pp.child(step),
+                value,
+                qp.child(step),
+            )
+        self.groups(obj, (p, pp), (q, qp), out)
         return out
+
+    def groups(
+        self,
+        obj: Object,
+        first: tuple[dict[str, Json], Path],
+        then: tuple[dict[str, Json], Path],
+        out: dict[str, Json],
+    ) -> None:
+        (p, pp), (q, qp) = first, then
+        for group in obj.groups:
+            stated = _members(obj, group, q)
+            if any(q[key] is None for key in stated):
+                out.update(dict.fromkeys(_members(obj, group, out)))
+            elif stated and any(p[key] is None for key in _members(obj, group, p)):
+                wire = cast("Field", obj.by_key(stated[0])).wire
+                raise self.refuse(qp.child(FieldStep(wire)), pp)
+
+    def inherited(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
+        q_pin, q_value = _pinned(q)
+        if p is None and q_value is not None and not q_pin:
+            raise self.refuse(qp, pp)
+        outer, self.disagreed = self.disagreed, False
+        self.inheritable += 1
+        try:
+            found = self.value(here, p, pp, q, qp)
+        finally:
+            self.inheritable -= 1
+        disagreed, self.disagreed = self.disagreed, outer or self.disagreed
+        if not disagreed or found is None or _pinned(found)[0]:
+            return found
+        return {_PIN: found}
 
     def list_value(
         self, here: Place, p: Json, pp: Path, q: list[Json], qp: Path
@@ -2420,7 +2455,7 @@ class _Composer:
             or not isinstance(node.identity, Keyed | Positional | ByValue)
             or not _objects(node.item)
         ):
-            return self.replaced(p, pp, q, qp)
+            return self.replaced(p, q)
         if is_list(p):
             return self.lists(at, p, pp, q, qp)
         if is_dict(p) and _dict_form(here, p, None)[0] == "items":
