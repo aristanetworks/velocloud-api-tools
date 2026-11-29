@@ -2,9 +2,9 @@ import dataclasses
 import os
 from collections.abc import Iterator
 from itertools import count
-from typing import Literal, cast, get_args
+from typing import Literal, get_args
 
-from hypothesis import HealthCheck, assume, event, settings
+from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
 from pyvelo.engine import layers
 from pyvelo.engine.diff import diff, diff_at
@@ -15,7 +15,15 @@ from pyvelo.engine.document import (
     target,
     turn_on_flags,
 )
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.normalize import (
     default_of,
     is_owned,
@@ -51,6 +59,7 @@ from pyvelo.engine.schema import (
     Tuple,
     Union,
     Whole,
+    check_value,
     schema_of,
 )
 from pyvelo.engine.secrets import is_secret
@@ -271,6 +280,9 @@ def raw_and_edits(
     )
 
 
+_PLACEHOLDER = "placeholder"
+
+
 def _without_secrets(place: Place, value: Json) -> Json:
     chosen = place_variant(place, value)
     if chosen is None:
@@ -278,9 +290,11 @@ def _without_secrets(place: Place, value: Json) -> Json:
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
         return {
-            key: _without_secrets(child, value[key])
+            key: _PLACEHOLDER
+            if is_secret(child.field)
+            else _without_secrets(child, value[key])
             for key, child in object_children(chosen, value)
-            if not is_secret(child.field)
+            if not is_secret(child.field) or _required(child.field)
         }
     if isinstance(node, List) and is_list(value):
         return [
@@ -302,28 +316,33 @@ def _without_secrets(place: Place, value: Json) -> Json:
     return value
 
 
+def _required(named: Field | None) -> bool:
+    return named is not None and named.required
+
+
 def strip_secrets(root: Object, value: Json) -> Json:
     return _without_secrets(root_place(root), value)
 
 
-type _NullReading = Literal["inherit", "null", "remove", "refused"]
+def _null_removes(named: Field | None, scope: Scope) -> bool:
+    return (
+        named is not None
+        and not layers.inherits_here(named, scope)
+        and not named.nullable
+        and not named.required
+        and isinstance(default_of(named, scope), Absent)
+    )
 
 
-def _null_reading(named: Field | None, scope: Scope) -> _NullReading:
-    if named is None:
-        return "refused"
-    if layers.inherits_here(named, scope):
-        return "inherit"
-    if named.nullable:
-        return "null"
-    if isinstance(default_of(named, scope), Absent) and not named.required:
-        return "remove"
-    return "refused"
+type _Unreachable = Literal["flag turned on", "readded removed", "inherited changed"]
+
+_UNREACHABLE: tuple[_Unreachable, ...] = get_args(_Unreachable.__value__)
 
 
 @dataclasses.dataclass(slots=True)
 class _Reachable:
     scope: Scope
+    rule: _Unreachable | None = None
     ids: Iterator[int] = dataclasses.field(default_factory=count)
 
     def value(self, place: Place, a: Value, b: Json) -> Json:
@@ -356,21 +375,18 @@ class _Reachable:
             if (
                 b[key] is None
                 and held.get(key, ABSENT) is not None
-                and _null_reading(child.field, self.scope) == "remove"
+                and _null_removes(child.field, self.scope)
             ):
                 continue
             found = self.field(child, held.get(key, ABSENT), b[key])
             if not isinstance(found, Absent):
                 out[key] = found
-        for key, child in object_children(chosen, held):
-            if key in b:
-                continue
-            if is_readded(child, self.scope):
-                out[key] = held[key]
-            elif _null_reading(child.field, self.scope) == "null" and isinstance(
-                default_of(cast("Field", child.field), self.scope), Absent
-            ):
-                out[key] = None
+        if self.rule == "readded removed":
+            for key, child in object_children(chosen, held):
+                if key not in b and is_readded(child, self.scope):
+                    out[key] = held[key]
+        if self.rule != "flag turned on":
+            return out
         node = chosen.node
         assert isinstance(node, Object)
         before = held if is_dict(a) else ABSENT
@@ -380,7 +396,11 @@ class _Reachable:
 
     def field(self, child: Place, a: Value, b: Json) -> Value:
         named = child.field
-        if named is None or not layers.inherits_here(named, self.scope):
+        if (
+            self.rule != "inherited changed"
+            or named is None
+            or not layers.inherits_here(named, self.scope)
+        ):
             return self.value(child, a, b)
         if layers.is_local(named, b):
             if not layers.is_local(named, a) and self.runs_as(child, named, a, b):
@@ -419,8 +439,70 @@ class _Reachable:
         return {**item, id_field.wire: f"00000000-0000-4000-8000-{next(self.ids):012d}"}
 
 
-def reachable(root: Object, s: Json, t: Json, scope: Scope) -> Json:
-    return _Reachable(scope).value(root_place(root), s, t)
+def reachable(
+    root: Object, s: Json, t: Json, scope: Scope, rule: _Unreachable | None = None
+) -> Json:
+    return _Reachable(scope, rule).value(root_place(root), s, t)
+
+
+def _fields_at(root: Object, path: Path) -> list[Field]:
+    nodes: list[Node] = [root]
+    fields: list[Field] = []
+    for step in path.steps:
+        reached: list[Node] = []
+        fields = []
+        for node in _flat(nodes):
+            match node, step:
+                case Object(), FieldStep(wire=wire) if (
+                    found := node.by_key(wire)
+                ) is not None:
+                    fields.append(found)
+                    reached.append(found.node)
+                case List(), ItemStep() | AtStep():
+                    reached.append(node.item)
+                case Tuple(), AtStep(index=index) if index < len(node.items):
+                    reached.append(node.items[index])
+                case Map(), EntryStep():
+                    reached.append(node.value)
+                case _:
+                    pass
+        nodes = reached
+    return fields
+
+
+def _flat(nodes: list[Node]) -> Iterator[Node]:
+    for node in nodes:
+        if isinstance(node, Union):
+            yield from _flat(list(node.variants))
+        else:
+            yield node
+
+
+def _invalid_in(root: Object, s: Json, t: Json, scope: Scope) -> set[str]:
+    stored = set(check_value(root, s, scope.layer))
+    return {
+        kind
+        for loc, kind in check_value(root, t, scope.layer)
+        if (loc, kind) not in stored
+    }
+
+
+def _expected_refusal(
+    root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
+) -> bool:
+    last = error.path.steps[-1] if error.path.steps else None
+    if error.rule == "invalid":
+        return error.data.get("type") in _invalid_in(root, s, t, scope)
+    if error.rule == "layer":
+        return any(
+            not layers.writable(named, scope.layer)
+            for named in _fields_at(root, error.path)
+        )
+    return (
+        error.rule in {"directive", "unknown_key"}
+        and isinstance(last, FieldStep)
+        and last.wire.startswith(("__extra_", "__added_"))
+    )
 
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
@@ -432,14 +514,28 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     s = draw(documents(root))
-    t = reachable(root, s, draw(edited(root, s)), scope)
+    drawn = draw(edited(root, s))
+    t = reachable(root, s, drawn, scope)
+    for rule in _UNREACHABLE:
+        if not same_json(reachable(root, s, drawn, scope, rule), t):
+            event(f"unreachable: {rule}")
+            reject()
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
-    doc = document(root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope)
-    refused: str | None = None
+    try:
+        doc = document(
+            root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope
+        )
+    except DocumentError as error:
+        if error.rule != "not_expressible":
+            raise
+        event("not expressible")
+        reject()
     try:
         _ = target(root, doc, stripped_s, ctx=Context(scope))
     except DocumentError as error:
-        refused = error.rule
-    event("document read" if refused is None else f"document refused: {refused}")
-    assume(refused is None)
+        if not _expected_refusal(root, error, stripped_s, stripped_t, scope):
+            raise
+        event(f"document refused: {error.rule}")
+        reject()
+    event("document read")
     return module, layer, s, t

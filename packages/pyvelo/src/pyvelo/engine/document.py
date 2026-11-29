@@ -123,6 +123,7 @@ type DocumentRule = Literal[
     "owns_place",
     "address",
     "compose",
+    "not_expressible",
 ]
 
 type NoteRule = Literal["nothing_to_delete", "close_name", "not_idempotent"]
@@ -1706,10 +1707,16 @@ def named(root: Object, value: Json, scope: Scope) -> Json:
 
 def _removal(child: Place, scope: Scope) -> Json:
     named = child.field
-    if named is None or layers.inherits_here(named, scope):
+    if named is None:
+        raise DocumentError(child.path, "not_expressible")
+    if layers.inherits_here(named, scope):
         return None
     default = default_of(named, scope)
-    return None if isinstance(default, Absent) else copy_json(default)
+    if not isinstance(default, Absent):
+        return copy_json(default)
+    if named.nullable or named.required:
+        raise DocumentError(child.path, "not_expressible")
+    return None
 
 
 def _identity_attrs(place: Place, item_at: Place, item: Json) -> list[str]:
@@ -1767,6 +1774,9 @@ class _Writer:
     def whole(self, place: Place, value: Json) -> Json:
         return strip_owned(place, value, self.scope)
 
+    def at(self, place: Place, items: list[Json], index: int) -> Place:
+        return item_place(place, item_step(place, items, index, self.scope))
+
     def value(self, place: Place, a: Json, b: Json, *, exact: bool = False) -> Value:
         if not self.changed(place, a, b, exact=exact):
             return ABSENT
@@ -1785,8 +1795,12 @@ class _Writer:
             return self.whole(now, b)
         if not is_dict(a) or not is_dict(b):
             return self.whole(now, b)
-        if was.node != now.node and node.tag is not None:
-            return self.rebuilt(was, now, a, b)
+        if was.node != now.node:
+            out = None if node.tag is None else self.rebuilt(was, now, a, b)
+            picked = None if out is None else place_variant(place, {**a, **out})
+            if out is None or picked is None or picked.node != now.node:
+                raise DocumentError(place.path, "not_expressible")
+            return out
         replaced = any(
             isinstance(e, Replace) and e.path == place.path
             for e in diff_at(place, a, b, self.scope)
@@ -1795,7 +1809,7 @@ class _Writer:
 
     def rebuilt(
         self, was: Place, now: Place, a: dict[str, Json], b: dict[str, Json]
-    ) -> Json:
+    ) -> dict[str, Json]:
         out = cast("dict[str, Json]", self.whole(now, b))
         before, after = cast("Object", was.node), cast("Object", now.node)
         stated = {f.wire for key in b if (f := after.by_key(key)) is not None}
@@ -1956,7 +1970,7 @@ class _Writer:
             if i is None:
                 body = self.whole(item_place(place, AtStep(j)), item)
             else:
-                inner = self.value(item_place(place, AtStep(i)), a[i], item)
+                inner = self.value(self.at(place, a, i), a[i], item)
                 body = {} if isinstance(inner, Absent) else inner
             if not is_dict(body):
                 return None
@@ -1979,9 +1993,9 @@ class _Writer:
         paired = {j for _, j in pairs}
         for _, j in pair_document(place, a, bodies, self.scope).pairs:
             if j not in paired:
-                bodies[j] = copy_json(b[j])
+                raise DocumentError(self.at(place, b, j).path, "not_expressible")
         for i, j in pairs:
-            inner = self.value(item_place(place, AtStep(i)), a[i], b[j])
+            inner = self.value(self.at(place, a, i), a[i], b[j])
             if isinstance(inner, Absent):
                 inner = {}
             if not is_dict(inner):
@@ -2009,6 +2023,8 @@ class _Writer:
             child = entry_place(place, key)
             if key not in b:
                 out[key] = {_OP: "delete"}
+            elif b[key] is None:
+                raise DocumentError(child.path, "not_expressible")
             elif key not in a:
                 out[key] = self.whole(child, b[key])
             else:

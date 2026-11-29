@@ -1,15 +1,17 @@
 import pytest
 from hypothesis import given
+from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceSfpDsl,
 )
+from pyvelo.client.models.configuration.device_settings.segment import SegmentRoutes
 from pyvelo.core import VcoModel
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, document, nest, target
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.paths import FieldStep, ItemStep
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
@@ -29,7 +31,22 @@ class _Hops(VcoModel):
     hops: list[_Hop] = ModelField(default_factory=list[_Hop])
 
 
+class _Gamma(VcoModel):
+    gamma: int = 0
+
+
+class _Delta(VcoModel):
+    delta: int = 0
+
+
+class _Loose(VcoModel):
+    note: str | None | MISSING = MISSING
+    choice: _Gamma | _Delta | MISSING = MISSING
+    hops: dict[str, _Hop] = ModelField(default_factory=dict[str, _Hop])
+
+
 HOPS = schema_of(_Hops)
+LOOSE = schema_of(_Loose)
 
 
 def written(root: Object, s: Json, t: Json, scope: Scope) -> Json:
@@ -111,16 +128,60 @@ def test_a_removed_field_with_a_default_writes_the_default() -> None:
     assert doc == {"qoe": {"video": default_of(qoe.field("video"), PROFILE_QOS)}}
 
 
-def test_a_changed_server_owned_alt_key_is_written_and_refused() -> None:
+def test_a_required_secret_placeholder_lets_a_wireless_interface_be_added() -> None:
+    root, scope = (
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        Scope("edge", "deviceSettings"),
+    )
+    wireless: Json = {"name": "WLAN1", "ssid": "guest", "passphrase": "hunter22"}
+    s: Json = {"lan": {"interfaces": []}}
+    t = strip_secrets(root, {"lan": {"interfaces": [wireless]}})
+    assert t == {"lan": {"interfaces": [{**wireless, "passphrase": "placeholder"}]}}
+    _ = written(root, s, t, scope)
+
+
+def refusal(root: Object, s: Json, t: Json, scope: Scope) -> DocumentError:
+    with pytest.raises(DocumentError) as raised:
+        _ = document(root, diff(root, s, t, scope), s, scope)
+    assert raised.value.rule == "not_expressible"
+    return raised.value
+
+
+def test_a_changed_server_owned_alt_key_is_not_expressible() -> None:
     s = qos(rule("Web", ruleLogicalId="a"))
     t = qos(rule("Web", ruleLogicalId="b"))
-    doc = document(QOS, diff(QOS, s, t, PROFILE_QOS), s, PROFILE_QOS)
-    assert doc == nest(RULES, [rule("Web", ruleLogicalId="b")])
-    with pytest.raises(DocumentError) as raised:
-        _ = target(QOS, doc, s, ctx=Context(PROFILE_QOS))
-    assert raised.value.rule == "server_owned"
-    assert raised.value.path == RULES.child(ItemStep("Web")).child(
-        FieldStep("ruleLogicalId")
+    assert refusal(QOS, s, t, PROFILE_QOS).path == RULES.child(ItemStep("Web"))
+
+
+def test_removing_a_nullable_field_with_no_default_is_not_expressible() -> None:
+    error = refusal(LOOSE, {"note": "kept"}, {}, UNSCOPED)
+    assert error.path == Path((FieldStep("note"),))
+
+
+def test_removing_a_stored_unmodeled_key_is_not_expressible() -> None:
+    error = refusal(LOOSE, {"note": "kept", "legacy": 1}, {"note": "kept"}, UNSCOPED)
+    assert error.path == Path((FieldStep("legacy"),))
+
+
+def test_a_change_of_variant_at_an_untagged_union_is_not_expressible() -> None:
+    s: Json = {"choice": {"gamma": 1}}
+    t: Json = {"choice": {"delta": 2}}
+    assert refusal(LOOSE, s, t, UNSCOPED).path == Path((FieldStep("choice"),))
+
+
+def test_a_change_of_variant_the_stored_keys_still_pick_is_not_expressible() -> None:
+    root = schema_of(SegmentRoutes)
+    s: Json = {"nsd": [{"name": "a", "nextHop": ["10.0.0.1"]}]}
+    t: Json = {"nsd": [{"name": "a", "metric": 3}]}
+    error = refusal(root, s, t, Scope("edge", "deviceSettings"))
+    assert error.path == Path((FieldStep("nsd"), AtStep(0)))
+
+
+def test_a_null_map_entry_is_not_expressible() -> None:
+    s: Json = {"hops": {"a": {"address": "x"}}}
+    t: Json = {"hops": {"a": {"address": "x"}, "b": None}}
+    assert refusal(LOOSE, s, t, UNSCOPED).path == Path(
+        (FieldStep("hops"), EntryStep("b"))
     )
 
 
