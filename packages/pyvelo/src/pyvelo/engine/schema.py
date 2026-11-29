@@ -334,8 +334,11 @@ def _encoding(cls: type[VcoModel], attr: str, found: object) -> Encoding | None:
         case core_owned.ByFlag(flag=flag, inherit_as=factory, presence_wins=wins):
             inherit = None if factory is None else _dump(cls, attr, factory())
             return Flag(flag, wins, inherit_as=inherit)
-        case _:
+        case None:
             return None
+        case _:
+            where = f"{cls.__module__}.{cls.__qualname__}.{attr}"
+            raise SchemaError(f"{where}: unknown encoding {found!r}")
 
 
 def _layered_annotations(
@@ -379,7 +382,7 @@ def _legacy_annotations(
             ),
             normalizer,
         )
-        out.append(LegacyNormalizer(fn.__qualname__))
+        out.append(LegacyNormalizer(fn.__qualname__, fn))
     return out
 
 
@@ -571,7 +574,7 @@ def _is_scalar(tp: object) -> bool:
         return True
     return (
         isinstance(tp, type)
-        and tp not in (object, list, dict, tuple)
+        and tp not in (object, list, dict, tuple, Any)
         and not issubclass(tp, BaseModel)
     )
 

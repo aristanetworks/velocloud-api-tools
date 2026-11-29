@@ -1,12 +1,14 @@
-from typing import cast
+from typing import Annotated, Any, cast
 
+import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
     QosData,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.core import Layered, get_key_spec
+from pyvelo.core import ByPresence, EdgeLocal, Layered, VcoModel, get_key_spec
+from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
     Default,
     Layering,
@@ -18,7 +20,16 @@ from pyvelo.engine.annotations import (
     Resolve,
     ServerOwned,
 )
-from pyvelo.engine.schema import ROOTS, Keyed, List, schema_of
+from pyvelo.engine.schema import (
+    ROOTS,
+    Keyed,
+    List,
+    Opaque,
+    Scalar,
+    SchemaError,
+    Union,
+    schema_of,
+)
 
 from .schema_support import MARKER_READERS, reachable_classes
 
@@ -102,3 +113,40 @@ def test_a_context_default_that_cannot_be_built_is_absent() -> None:
     assert found.profile_absent
     assert found.profile is None
     assert found.edge_absent
+
+
+class _LegacyOnLayered(Layered[Edge]):
+    value: Annotated[int, EdgeLocal()] = 0
+
+
+class _LayeredOnPlain(VcoModel):
+    value: Annotated[bool, ByPresence()] = False
+
+
+class _UnknownCoreMarker(VcoModel):
+    value: Annotated[int, type("Unknown", (), {"__module__": "pyvelo.core.fake"})()] = 0
+
+
+class _AnyInAUnion(VcoModel):
+    value: int | Any
+
+
+def test_a_legacy_marker_on_a_layered_class_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_LegacyOnLayered\.value: EdgeLocal"):
+        _ = schema_of(_LegacyOnLayered).fields
+
+
+def test_a_layered_marker_on_a_plain_class_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_LayeredOnPlain\.value: ByPresence"):
+        _ = schema_of(_LayeredOnPlain).fields
+
+
+def test_an_unknown_core_marker_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_UnknownCoreMarker\.value: Unknown"):
+        _ = schema_of(_UnknownCoreMarker).fields
+
+
+def test_any_in_a_union_is_not_a_scalar() -> None:
+    node = schema_of(_AnyInAUnion).field("value").node
+    assert isinstance(node, Union)
+    assert [type(v) for v in node.variants] == [Scalar, Opaque]

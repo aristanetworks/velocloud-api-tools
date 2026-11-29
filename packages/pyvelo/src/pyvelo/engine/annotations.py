@@ -125,6 +125,7 @@ class LegacyContextDefault:
 @dataclass(frozen=True, slots=True)
 class LegacyNormalizer:
     name: str
+    fn: Callable[..., object] = field(compare=False)
 
 
 type Annotation = (

@@ -165,6 +165,7 @@ def _annotation(annotation: Annotation) -> str:
     parts = ", ".join(
         f"{f.name}={_value(getattr(annotation, f.name))}"
         for f in dataclasses.fields(annotation)
+        if f.compare
     )
     return f"{type(annotation).__name__}({parts})"
 
