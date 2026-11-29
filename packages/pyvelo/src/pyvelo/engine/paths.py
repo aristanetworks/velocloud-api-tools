@@ -206,7 +206,7 @@ def _advance(node: Node, token: Token, lookup: Form, emit: Form) -> _Hit | None:
             return None
 
 
-def _takes_union(node: Union) -> str:
+def _expected_in_union(node: Union) -> str:
     names = [v.cls.__name__ for v in node.variants if isinstance(v, Object)]
     takes = [f"a field of {' or '.join(names)}"] if names else []
     if any(isinstance(v, List | Tuple) for v in node.variants):
@@ -214,7 +214,7 @@ def _takes_union(node: Union) -> str:
     return " or ".join(takes) or "no step"
 
 
-def _takes_list(node: List) -> str:
+def _expected_in_list(node: List) -> str:
     match node.identity:
         case Keyed(key=parts):
             noun = "part" if len(parts) == 1 else "parts"
@@ -227,14 +227,14 @@ def _takes_list(node: List) -> str:
             return "no step, the list is taken whole"
 
 
-def _takes(node: Node) -> str:
+def _expected_step(node: Node) -> str:
     match node:
         case Object():
             return f"a field of {node.cls.__name__}"
         case Union():
-            return _takes_union(node)
+            return _expected_in_union(node)
         case List():
-            return _takes_list(node)
+            return _expected_in_list(node)
         case Tuple():
             return f"a position below {len(node.items)}"
         case Map():
@@ -255,10 +255,10 @@ def _describe(token: Token) -> str:
 
 def _refusal(node: Node, token: Token, before: str) -> str:
     place = before or "the root"
-    return f"at {place}: expected {_takes(node)}, got {_describe(token)}"
+    return f"at {place}: expected {_expected_step(node)}, got {_describe(token)}"
 
 
-def _token_of(step: Step) -> Token:
+def _step_to_token(step: Step) -> Token:
     match step:
         case FieldStep(wire):
             return Name(wire)
@@ -274,7 +274,7 @@ def render(path: Path, root: Object, form: Form = "shown") -> str:
     node: Node = root
     tokens: list[Token] = []
     for index, step in enumerate(path.steps):
-        token = _token_of(step)
+        token = _step_to_token(step)
         hit = _advance(node, token, "wire", form)
         if hit is None or hit.step != step:
             before = render_tokens(tokens)

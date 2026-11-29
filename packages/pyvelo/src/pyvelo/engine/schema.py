@@ -359,14 +359,76 @@ def _layered_annotations(
     return out
 
 
+type _Reader = Callable[[FieldInfo], Annotation | None]
+
+
+def _flag(test: Callable[[FieldInfo], bool], annotation: Annotation) -> _Reader:
+    return lambda fi: annotation if test(fi) else None
+
+
+def _marker[T](
+    read: Callable[[FieldInfo], T | None], build: Callable[[T], Annotation]
+) -> _Reader:
+    def reader(fi: FieldInfo) -> Annotation | None:
+        found = read(fi)
+        return None if found is None else build(found)
+
+    return reader
+
+
+def _scope(*, per_segment: bool) -> str | None:
+    return "segment" if per_segment else None
+
+
+def _owned_row(owns: markers.OwnsRef[Any]) -> RefRow:
+    return RefRow(
+        owns.name,
+        row_only=False,
+        identity=owns.identity,
+        attribute=owns.attribute,
+        row=owns.row,
+        value=owns.value,
+        scope=_scope(per_segment=owns.per_segment),
+        level=None if owns.level is None else owns.level.value,
+    )
+
+
+_LEGACY_FLAGS: tuple[_Reader, ...] = (
+    _flag(markers.has_override_flag, LegacyOverrideFlag()),
+    _flag(markers.is_edge_local, LegacyEdgeLocal()),
+)
+
+_MARKER_READERS: tuple[_Reader, ...] = (
+    _flag(markers.is_server_owned, ServerOwned()),
+    _flag(markers.is_new_item_id, NewItemId()),
+    _flag(markers.is_secret, Secret()),
+    _marker(markers.get_fixed_list, lambda m: FixedList(m.editable)),
+    _marker(
+        markers.get_refers_to,
+        lambda m: RefersTo(
+            m.name, cast("tuple[Json, ...]", m.none), _scope(per_segment=m.per_segment)
+        ),
+    ),
+    _marker(
+        markers.get_provides,
+        lambda m: Provides(m.name, m.key, _scope(per_segment=m.per_segment)),
+    ),
+    _marker(markers.get_owns_ref, _owned_row),
+    _marker(markers.get_ref_only, lambda m: RefRow(m.default, row_only=True)),
+    _marker(markers.get_hub_role, lambda m: HubRole(m.role)),
+    _marker(markers.get_resolvable, lambda m: Names(m.identity_type, m.attribute)),
+    _marker(markers.get_name_of, lambda m: Names(m, None)),
+)
+
+
+def _read_markers(readers: tuple[_Reader, ...], fi: FieldInfo) -> list[Annotation]:
+    return [found for read in readers if (found := read(fi)) is not None]
+
+
 def _legacy_annotations(
     cls: type[VcoModel], attr: str, fi: FieldInfo, own: Default | None
 ) -> list[Annotation]:
-    out: list[Annotation] = []
-    if markers.has_override_flag(fi):
-        out.append(LegacyOverrideFlag())
-    if markers.is_edge_local(fi):
-        out.append(LegacyEdgeLocal())
+    out = _read_markers(_LEGACY_FLAGS, fi)
     levels = markers.get_context_defaults(fi)
     if levels is not None:
         edge, edge_absent = _level_default(cls, attr, levels.edge, own)
@@ -400,47 +462,6 @@ def _level_default(
     return _dump(cls, attr, value), False
 
 
-def _ref_annotations(fi: FieldInfo) -> list[Annotation]:
-    out: list[Annotation] = []
-    refers = markers.get_refers_to(fi)
-    if refers is not None:
-        out.append(
-            RefersTo(
-                refers.name,
-                cast("tuple[Json, ...]", refers.none),
-                "segment" if refers.per_segment else None,
-            )
-        )
-    provides = markers.get_provides(fi)
-    if provides is not None:
-        out.append(
-            Provides(
-                provides.name, provides.key, "segment" if provides.per_segment else None
-            )
-        )
-    owns = markers.get_owns_ref(fi)
-    if owns is not None:
-        out.append(
-            RefRow(
-                owns.name,
-                row_only=False,
-                identity=owns.identity,
-                attribute=owns.attribute,
-                row=owns.row,
-                value=owns.value,
-                scope="segment" if owns.per_segment else None,
-                level=None if owns.level is None else owns.level.value,
-            )
-        )
-    ref_only = markers.get_ref_only(fi)
-    if ref_only is not None:
-        out.append(RefRow(ref_only.default, row_only=True))
-    hub = markers.get_hub_role(fi)
-    if hub is not None:
-        out.append(HubRole(hub.role))
-    return out
-
-
 def _annotations(
     cls: type[BaseModel], attr: str, fi: FieldInfo, where: str
 ) -> tuple[Annotation, ...]:
@@ -456,22 +477,7 @@ def _annotations(
         out.extend(_legacy_annotations(cls, attr, fi, own))
     if own is not None:
         out.append(own)
-    if markers.is_server_owned(fi):
-        out.append(ServerOwned())
-    if markers.is_new_item_id(fi):
-        out.append(NewItemId())
-    if markers.is_secret(fi):
-        out.append(Secret())
-    fixed = markers.get_fixed_list(fi)
-    if fixed is not None:
-        out.append(FixedList(fixed.editable))
-    out.extend(_ref_annotations(fi))
-    resolvable = markers.get_resolvable(fi)
-    if resolvable is not None:
-        out.append(Names(resolvable.identity_type, resolvable.attribute))
-    name_of = markers.get_name_of(fi)
-    if name_of is not None:
-        out.append(Names(name_of, None))
+    out.extend(_read_markers(_MARKER_READERS, fi))
     return tuple(out)
 
 
