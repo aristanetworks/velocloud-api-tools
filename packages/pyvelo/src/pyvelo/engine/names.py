@@ -1,0 +1,241 @@
+import enum
+import re
+import uuid
+from collections.abc import Callable, Collection
+from typing import Literal, Protocol, get_args, get_origin
+
+from pyvelo.engine.annotations import Names
+from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.schema import Field, Object, Scalar
+
+_INTEGER = re.compile(r"\s*[+-]?[0-9]+(?:_[0-9]+)*(?:\.0*)?\s*")
+
+
+class NameLookup(Protocol):
+    def lookup[T](self, key: type[T], name: str, /) -> T: ...
+
+    def lookup_by[T](
+        self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
+    ) -> T: ...
+
+    def identities[T](self, identity_type: type[T], /) -> Collection[T]: ...
+
+
+class NameNotFound(LookupError):  # noqa: N818 (named by its callers)
+    identity: type
+    text: str
+
+    def __init__(self, identity: type, text: str) -> None:
+        super().__init__(f"no {identity.__name__} named {text!r}")
+        self.identity = identity
+        self.text = text
+
+
+class NamesNotLoaded(LookupError):  # noqa: N818 (named by its callers)
+    identity: type
+
+    def __init__(self, identity: type) -> None:
+        super().__init__(f"no {identity.__name__} names are loaded")
+        self.identity = identity
+
+
+def names_of(field: Field | None) -> Names | None:
+    return None if field is None else field.annotation(Names)
+
+
+def _types(field: Field) -> tuple[object, ...]:
+    return field.node.types if isinstance(field.node, Scalar) else ()
+
+
+def _is_value_set(tp: object) -> bool:
+    return get_origin(tp) is Literal or (
+        isinstance(tp, type) and issubclass(tp, enum.Enum)
+    )
+
+
+def _members(tp: object) -> tuple[object, ...]:
+    if get_origin(tp) is Literal:
+        return get_args(tp)
+    if isinstance(tp, type) and issubclass(tp, enum.Enum):
+        return tuple(member.value for member in tp)
+    return ()
+
+
+def _uuid(text: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        return None
+
+
+def _integer(text: str) -> int | None:
+    if _INTEGER.fullmatch(text) is None:
+        return None
+    return int(text.strip().replace("_", "").partition(".")[0])
+
+
+def _holds_text(tp: object, text: str) -> bool:
+    if tp is int:
+        return _integer(text) is not None
+    if tp is uuid.UUID:
+        return _uuid(text) is not None
+    return text in _members(tp)
+
+
+def is_name(field: Field, text: str) -> bool:
+    names = names_of(field)
+    types = _types(field)
+    return (
+        names is not None
+        and names.attribute is not None
+        and bool(types)
+        and str not in types
+        and not any(_holds_text(tp, text) for tp in types)
+    )
+
+
+def _json(value: object) -> Json:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, enum.Enum):
+        return _json(value.value)
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    raise TypeError(f"{type(value).__name__} is not an ID")
+
+
+def _attribute(identity: object, attribute: str) -> Json:
+    found: object = getattr(identity, attribute)
+    return _json(found)
+
+
+def _lookup(identity_type: type, text: str, names: NameLookup) -> object:
+    try:
+        return names.lookup(identity_type, text)
+    except LookupError as error:
+        raise NameNotFound(identity_type, text) from error
+
+
+def resolve_text(field: Field, text: str, names: NameLookup | None) -> Json:
+    found = names_of(field)
+    if found is None or found.attribute is None or not is_name(field, text):
+        raise ValueError(f"{text!r} is not a name at {field.wire}")
+    if names is None:
+        raise NamesNotLoaded(found.identity)
+    return _attribute(_lookup(found.identity, text, names), found.attribute)
+
+
+def canonical_key(field: Field, text: str, names: NameLookup | None) -> str | None:
+    found = names_of(field)
+    if found is None or found.attribute is not None or names is None:
+        return None
+    fold = text.casefold()
+    matching: list[str] = []
+    for identity in names.identities(found.identity):
+        name: object = getattr(identity, "name", None)
+        if isinstance(name, str) and name.casefold() == fold:
+            matching.append(name)
+    if text in matching:
+        return text
+    return matching[0] if matching else None
+
+
+def _given(field: Field, item: dict[str, Json]) -> str | None:
+    return next((key for key in (field.wire, *field.keys) if key in item), None)
+
+
+def _int_id(given: Json) -> int | None:
+    if isinstance(given, bool):
+        return None
+    if isinstance(given, int):
+        return given
+    if isinstance(given, float) and given.is_integer():
+        return int(given)
+    return _integer(given) if isinstance(given, str) else None
+
+
+def _id_value(field: Field, given: Json) -> object | None:
+    types = [tp for tp in _types(field) if _members(tp) != ("",)]
+    if len(types) != 1 or _is_value_set(types[0]):
+        return None
+    tp = types[0]
+    if tp is int:
+        return _int_id(given)
+    if tp is uuid.UUID:
+        return _uuid(given) if isinstance(given, str) else None
+    return given if tp is str and isinstance(given, str) else None
+
+
+def _by_id(
+    siblings: list[tuple[Field, str]],
+    item: dict[str, Json],
+    identity_type: type,
+    names: NameLookup,
+) -> object | None:
+    for field, attribute in siblings:
+        key = _given(field, item)
+        if key is None or item[key] is None:
+            continue
+        value = _id_value(field, item[key])
+        if value is None:
+            continue
+
+        def read(identity: object, attribute: str = attribute) -> object:
+            found: object = getattr(identity, attribute)
+            return found
+
+        try:
+            return names.lookup_by(identity_type, read, value)
+        except LookupError as error:
+            raise NameNotFound(identity_type, str(item[key])) from error
+    return None
+
+
+def _fill(
+    obj: Object,
+    name_field: Field,
+    identity_type: type,
+    item: dict[str, Json],
+    names: NameLookup,
+) -> None:
+    siblings = [
+        (field, found.attribute)
+        for field in obj.fields
+        if (found := names_of(field)) is not None
+        and found.identity is identity_type
+        and found.attribute is not None
+    ]
+    missing = [(f, a) for f, a in siblings if _given(f, item) is None]
+    name_key = _given(name_field, item)
+    identity: object
+    if name_key is not None:
+        name = item[name_key]
+        if not isinstance(name, str) or not missing:
+            return
+        try:
+            identity = names.lookup(identity_type, name)
+        except LookupError:
+            return
+    else:
+        found = _by_id(siblings, item, identity_type, names)
+        if found is None:
+            return
+        identity = found
+        given_name: object = getattr(identity, "name", None)
+        if isinstance(given_name, str):
+            item[name_field.wire] = given_name
+    for field, attribute in missing:
+        item[field.wire] = _attribute(identity, attribute)
+
+
+def fill_named(
+    obj: Object, item: dict[str, Json], names: NameLookup | None
+) -> dict[str, Json]:
+    filled = copy_json(item)
+    if names is None:
+        return filled
+    for field in obj.fields:
+        found = names_of(field)
+        if found is not None and found.attribute is None:
+            _fill(obj, field, found.identity, filled, names)
+    return filled

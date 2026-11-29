@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine.names import NameLookup
 from pyvelo.engine.paths import (
     AtStep,
     EntryStep,
@@ -76,7 +77,7 @@ _UNSCOPED = Scope()
 class Context:
     scope: Scope = _UNSCOPED
     profile: Value = ABSENT
-    names: object | None = None
+    names: NameLookup | None = None
     new_id: Callable[[], Json] = field(default=new_uuid, compare=False)
 
 
