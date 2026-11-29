@@ -10,6 +10,7 @@ ENGINE = "pyvelo.engine"
 ANNOTATIONS = f"{ENGINE}.annotations"
 SCHEMA = f"{ENGINE}.schema"
 TEXT = f"{ENGINE}.text"
+JSON = f"{ENGINE}.json"
 OWNER_OF = {cls.__name__: owner for cls, owner in OWNERS.items()}
 
 
@@ -95,9 +96,12 @@ def _module_violations(module: str, source: str, *, is_package: bool) -> list[st
                     f"{where}: rule 1: only {SCHEMA} imports pyvelo.core or pydantic",
                 )
             )
-        if module == TEXT and any(_within(name, "pyvelo") for name in imported):
+        if module in {TEXT, JSON} and any(_within(name, "pyvelo") for name in imported):
             found.append(
-                (node.lineno, f"{where}: rule 2: {TEXT} imports nothing from pyvelo")
+                (
+                    node.lineno,
+                    f"{where}: rule 2: {TEXT} and {JSON} import nothing from pyvelo",
+                )
             )
         if module in {ANNOTATIONS, SCHEMA}:
             continue
@@ -203,6 +207,17 @@ def test_text_imports_nothing_of_pyvelo(source: str) -> None:
     assert len(found) == 1
     assert f"{TEXT}:1" in found[0]
     assert "rule 2" in found[0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from . import schema\n", "from pyvelo.core import base\n", "import pyvelo\n"],
+)
+def test_json_imports_nothing_of_pyvelo(source: str) -> None:
+    found = owner_violations({JSON: source})
+    assert found
+    assert all("rule" in line and f"{JSON}:1" in line for line in found)
+    assert any("rule 2" in line for line in found)
 
 
 def test_text_may_import_the_standard_library() -> None:

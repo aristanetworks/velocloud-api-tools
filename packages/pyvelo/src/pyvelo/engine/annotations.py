@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
+from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
 
 
 @dataclass(frozen=True, slots=True)
