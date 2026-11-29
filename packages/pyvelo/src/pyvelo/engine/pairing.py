@@ -130,6 +130,17 @@ def alt_of(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
     return None if path is None else _part(item_at, item, path, scope)
 
 
+def _as_held(part: KeyScalar, held: Json) -> KeyScalar:
+    if (
+        isinstance(part, str)
+        and isinstance(held, int | float)
+        and not isinstance(held, bool)
+        and parsed_key(part) == held
+    ):
+        return held
+    return part
+
+
 def _probe(place: Place, item: Json, key: KeyValue, scope: Scope) -> KeyValue | None:
     match _identity(place):
         case Keyed(key=paths, fold_case=fold):
@@ -140,7 +151,9 @@ def _probe(place: Place, item: Json, key: KeyValue, scope: Scope) -> KeyValue | 
             reads = [read_attr(item_at, item, p) for p in paths]
             return _key(
                 [
-                    None if read is None else _scalar(read[0], part, scope, fold=fold)
+                    None
+                    if read is None
+                    else _scalar(read[0], _as_held(part, read[1]), scope, fold=fold)
                     for read, part in zip(reads, parts, strict=True)
                 ]
             )
@@ -494,7 +507,7 @@ def _takes_text(node: Node) -> bool:
     )
 
 
-def _part_of(text: str, node: Node) -> KeyScalar:
+def typed_text(text: str, node: Node) -> KeyScalar:
     if _takes_text(node):
         return text
     parsed = parsed_key(text)
@@ -509,13 +522,16 @@ def written_key(place: Place, selector: str) -> KeyValue | None:
     parsed = parsed_key(selector)
     parts = parsed if isinstance(parsed, tuple) else (parsed,)
     if parsed is not None and len(parts) == len(nodes):
-        if len(nodes) == 1 and not isinstance(parsed, str):
-            return _part_of(selector, nodes[0])
-        return parsed
+        if not isinstance(parsed, tuple):
+            return parsed if isinstance(parsed, str) else typed_text(selector, nodes[0])
+        return tuple(
+            typed_text(p, n) if isinstance(p, str) else p
+            for p, n in zip(parsed, nodes, strict=True)
+        )
     texts = selector.split(",") if len(nodes) > 1 else [selector]
     if len(texts) != len(nodes):
         return None
-    written = tuple(_part_of(t, n) for t, n in zip(texts, nodes, strict=True))
+    written = tuple(typed_text(t, n) for t, n in zip(texts, nodes, strict=True))
     return written[0] if len(written) == 1 else written
 
 

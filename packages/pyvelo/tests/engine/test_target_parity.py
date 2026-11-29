@@ -5,8 +5,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration.device_settings.segment import (
     DnsPrimaryProvider,
 )
-from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
-from pyvelo.core import Layered, OverrideFlag, PatchError, Profile, VcoModel
+from pyvelo.core import Layered, OverrideFlag, PatchError, VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.core.layers import L
 from pyvelo.core.rebase import Path as PatchPath
@@ -140,13 +139,6 @@ def test_a_stated_flag_the_old_engine_refuses_is_listed() -> None:
 def test_a_flag_that_contradicts_a_change_is_listed() -> None:
     new = DocumentError(Path((FieldStep("override"),)), "flag_contradicts")
     assert classify({}, new, {}, (), "edge") == "flag_contradicts"
-
-
-def test_a_change_to_an_unconverted_field_is_listed() -> None:
-    root = schema_of(FirewallSegment[Profile])
-    wire = root.field("firewall_logging_enabled").wire
-    new = DocumentError(Path((FieldStep(wire),)), "layer")
-    assert classify({}, new, {}, (), "profile", root=root) == "unconverted_refused"
 
 
 def test_a_value_only_a_ref_row_holds_is_listed() -> None:

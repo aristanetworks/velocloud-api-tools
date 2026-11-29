@@ -350,13 +350,13 @@ def test_null_on_a_group_member_inherits_the_group() -> None:
     assert set(reading.reached) == {at(enabled), at(settings), at(settings_v6)}
 
 
-def test_an_unconverted_field_is_refused_only_when_it_changes() -> None:
+def test_an_unconverted_field_reads_as_a_plain_field_on_both_layers() -> None:
     inbound = wire(FIREWALL, "inbound")
-    stored: Json = {inbound: []}
-    ctx = Context(scope=PROFILE_FW)
-    assert target(FIREWALL, {inbound: []}, stored, ctx=ctx) is stored
-    error = refused(FIREWALL, {inbound: [{"name": "x"}]}, stored, ctx=ctx)
-    assert (error.rule, error.path) == ("layer", at(inbound))
+    stored: Json = {inbound: [{"name": "x"}]}
+    for scope in (PROFILE_FW, EDGE_FW):
+        changed = target(FIREWALL, {inbound: []}, stored, ctx=Context(scope=scope))
+        assert is_dict(changed)
+        assert changed[inbound] == []
 
 
 def test_at_nests_the_document() -> None:
@@ -394,3 +394,12 @@ def test_a_group_whose_anchor_runs_null_cannot_be_made_local() -> None:
     doc: Json = {"first": {"a": 9}, "second": {"a": 3}}
     error = refused(root, doc, {}, ctx=ctx)
     assert (error.rule, error.path) == ("layer", at("second"))
+
+
+def test_a_number_written_as_text_reads_as_the_number_its_field_holds() -> None:
+    count = PROBE.field("count").wire
+    note = PROBE.field("note").wire
+    assert target(PROBE, {count: "8443"}, {count: 0}) == {count: 8443}
+    assert target(PROBE, {note: "7"}, {}) == {note: "7"}
+    stored: Json = {count: 7}
+    assert target(PROBE, {count: "7"}, stored) is stored

@@ -311,6 +311,38 @@ def test_a_composite_key_is_written_into_a_created_item() -> None:
         assert result[field.wire] == [expected]
 
 
+def test_a_composite_key_part_in_text_reads_as_its_key_fields_type() -> None:
+    root, field, _, keys = _composite_list()
+    parts: tuple[KeyScalar, ...] = tuple(
+        "10.0.0.0" if _scalar_type(k) is str else 24 for k in keys
+    )
+    stored = {k.wire: part for k, part in zip(keys, parts, strict=True)}
+    texts = tuple(str(part) for part in parts)
+    for selector in (key_text(texts), ",".join(texts)):
+        result = target(root, {field.wire: {selector: {}}}, {field.wire: [stored]})
+        assert result == {field.wire: [stored]}
+
+
+class _Hop(VcoModel):
+    dest: str
+    prefix: int | str
+    cost: int = 0
+
+
+class _Hops(VcoModel):
+    hops: Annotated[list[_Hop], KeyField("dest", "prefix")] = ModelField(
+        default_factory=list
+    )
+
+
+def test_a_text_key_part_pairs_a_stored_number_a_field_of_both_holds() -> None:
+    root = schema_of(_Hops)
+    stored: Json = {"hops": [{"dest": "d", "prefix": 24, "cost": 0}]}
+    for selector in (key_text(("d", "24")), "d,24"):
+        result = target(root, {"hops": {selector: {"cost": 5}}}, stored)
+        assert result == {"hops": [{"dest": "d", "prefix": 24, "cost": 5}]}
+
+
 def test_a_segment_by_name_in_any_case() -> None:
     stored = qos(rule("Web"))
     doc = {"segments": {"global segment": {"rules": {"Mail": body()}}}}

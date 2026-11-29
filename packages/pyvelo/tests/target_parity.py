@@ -12,7 +12,6 @@ from pyvelo.client.exceptions import DetachedObjectError, UnboundError
 from pyvelo.core import PatchError, VcoModel
 from pyvelo.core.base import IdentityResolver
 from pyvelo.core.fields import ConfigContext
-from pyvelo.engine import layers
 from pyvelo.engine.annotations import NewItemId, RefRow
 from pyvelo.engine.diff import Add, Edit, Move, Remove, diff
 from pyvelo.engine.document import Context, DocumentError, Reading, read_document
@@ -64,7 +63,6 @@ type Category = Literal[
     "flag_contradicts",
     "flag_stated",
     "ref_row_unowned",
-    "unconverted_refused",
 ]
 type Kind = Literal["same", "both_refused", "listed", "differs", "skipped"]
 
@@ -78,7 +76,6 @@ CATEGORIES: tuple[Category, ...] = (
     "flag_contradicts",
     "flag_stated",
     "ref_row_unowned",
-    "unconverted_refused",
 )
 
 GOLDEN = FilePath(__file__).parent / "engine" / "golden" / "target_parity.txt"
@@ -234,18 +231,12 @@ def classify(  # noqa: PLR0913 (both outcomes, the patch, its edits and where it
     if isinstance(new, Reading) and isinstance(old, BaseException):
         return _old_refused(old, new)
     if isinstance(new, DocumentError) and not isinstance(old, BaseException):
-        if new.rule == "layer" and root is not None and _unconverted(root, new.path):
-            return "unconverted_refused"
         return _NEW_REFUSALS.get(new.rule)
     if isinstance(new, Reading) and layer == "edge" and _left_inherited(patch, edits):
         return "empty_object_stays_inherited"
     if isinstance(new, Reading) and root is not None and _all_ref_rows(root, edits):
         return "ref_row_unowned"
     return None
-
-
-def _unconverted(root: Object, path: Path) -> bool:
-    return any(layers.kind(f) == "unconverted" for f in fields_at(root, path))
 
 
 def _row_only(field: Field) -> bool:

@@ -59,6 +59,7 @@ from pyvelo.engine.pairing import (
     select_all,
     selection,
     selector_of,
+    typed_text,
     value_at,
     written_key,
 )
@@ -602,6 +603,14 @@ def _takes_bool(node: Node) -> bool:
     return any(_holds_bool(tp) for v in scalars for tp in v.types)
 
 
+def _typed(node: Node, text: str) -> Json:
+    if not all(isinstance(v, Scalar) for v in _variants(node)):
+        return text
+    typed = typed_text(text, node)
+    held = {tp for v in _variants(node) if isinstance(v, Scalar) for tp in v.types}
+    return typed if type(typed) in held else text
+
+
 def _absent_or_null(value: Value) -> bool:
     return value is None or isinstance(value, Absent)
 
@@ -974,7 +983,9 @@ class _Reader:
         )
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
-        if not layers.writable(named, self.scope.layer):
+        if layers.kind(named) != "unconverted" and not layers.writable(
+            named, self.scope.layer
+        ):
             if isinstance(outcome, _Keep):
                 return _KEEP
             raise DocumentError(slot.here.path, "layer")
@@ -998,6 +1009,8 @@ class _Reader:
             return self.mask(slot, pinned=pinned)
         if isinstance(value, bool) and not _takes_bool(slot.here.node):
             raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
+        if isinstance(value, str):
+            value = _typed(slot.here.node, value)
         if isinstance(value, str) and is_name(named, value):
             value = self.resolved(slot, value)
         if is_owned(slot.here, self.scope):
