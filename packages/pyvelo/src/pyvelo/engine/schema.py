@@ -2,7 +2,7 @@ import dataclasses
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import NoneType
+from types import MappingProxyType, NoneType
 from typing import (
     Annotated,
     Any,
@@ -705,12 +705,14 @@ ROOTS: tuple[type[BaseModel], ...] = (
     *_enterprise_models(),
 )
 
-MODULE_ROOTS: Mapping[str, type[BaseModel]] = {
-    "deviceSettings": DeviceSettingsData,
-    "QOS": QosData,
-    "firewall": FirewallData,
-    "WAN": WanData,
-    "controlPlane": ControlPlaneData,
-    "imageUpdate": ImageUpdateData,
-    "managementPlane": ManagementPlaneData,
-}
+MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
+    {
+        "deviceSettings": DeviceSettingsData,
+        "QOS": QosData,
+        "firewall": FirewallData,
+        "WAN": WanData,
+        "controlPlane": ControlPlaneData,
+        "imageUpdate": ImageUpdateData,
+        "managementPlane": ManagementPlaneData,
+    }
+)
