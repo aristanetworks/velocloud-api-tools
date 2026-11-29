@@ -193,12 +193,22 @@ def _order_text(node: List, item: Json) -> str:
     return json.dumps(item, sort_keys=True)
 
 
-def _leaves(place: Place, value: Json, scope: Scope) -> Json:
+def _leaves(place: Place, root: Place, value: Json, scope: Scope) -> Json:
     if is_dict(value):
-        return {k: _leaves(place, v, scope) for k, v in value.items()}
+        out: dict[str, Json] = {}
+        for key, item in value.items():
+            below = Place(place.path.child(FieldStep(key)), Opaque(), None)
+            if not is_owned(below, scope):
+                out[key] = _leaves(below, root, item, scope)
+        return out
     if is_list(value):
-        return [_leaves(place, v, scope) for v in value]
-    return canon(place, value, scope)
+        return [
+            _leaves(
+                Place(place.path.child(AtStep(i)), Opaque(), None), root, item, scope
+            )
+            for i, item in enumerate(value)
+        ]
+    return canon(root, value, scope)
 
 
 def _object(place: Place, value: dict[str, Json], scope: Scope) -> Json:
@@ -242,7 +252,7 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
         return _copy(value)
     node = chosen.node
     if isinstance(node, Opaque):
-        return _leaves(chosen, value, scope)
+        return _leaves(chosen, chosen, value, scope)
     out: Json
     if isinstance(node, Object) and is_dict(value):
         out = _object(chosen, value, scope)

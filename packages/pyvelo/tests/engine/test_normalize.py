@@ -138,6 +138,19 @@ def test_normalize_leaves_wrongly_shaped_values_as_they_are() -> None:
     assert normalize(schema_of(_Holder), [1], Scope()) == [1]
 
 
+def test_a_key_the_module_table_owns_is_left_out_below_a_value_no_model_holds() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    doc: Json = {
+        "clientConnector": {"name": "x", "a": 1},
+        "extra": {"deep": [{"clientConnector": {"name": "y", "b": 2}}]},
+    }
+    assert normalize(root, doc, EDGE) == {
+        "clientConnector": {"a": 1},
+        "extra": {"deep": [{"clientConnector": {"b": 2}}]},
+    }
+    assert normalize(root, doc, Scope(layer="edge")) == doc
+
+
 def test_vco_rewrites_of_device_settings() -> None:
     facts = vco_rewrites("deviceSettings")
     assert set(facts.readded) == {
