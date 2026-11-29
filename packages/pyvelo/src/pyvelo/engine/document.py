@@ -561,6 +561,24 @@ def _assembled(
     return result
 
 
+def _context_free(
+    obj: Object, result: dict[str, Json], layer: Layer | None
+) -> dict[str, Json] | None:
+    filled = dict(result)
+    flags = legacy.flag_fields(obj)
+    for named in obj.fields:
+        if named in flags:
+            continue
+        default = default_of(named, Scope())
+        if (
+            named.wire not in filled
+            and isinstance(legacy.context_default(named, layer), Absent)
+            and not isinstance(default, Absent)
+        ):
+            filled[named.wire] = copy_json(default)
+    return filled if len(filled) > len(result) else None
+
+
 def _selects_items(node: Union, picked: Place | None, value: dict[str, Json]) -> bool:
     return (
         picked is not None
@@ -582,12 +600,68 @@ def _choose(
         if is_list(old) and _selects_items(node, picked, value):
             return None, False
         return picked, False
-    if node.tag is None:
+    if node.tag is not None:
+        picked = place_variant(here, {**old, **_wired(node, value)})
+        if picked is not None and picked.node != stored.node:
+            return picked, True
+    other = _other_kind(node, stored.node, value, old)
+    if other is None:
         return stored, False
-    picked = place_variant(here, {**old, **value})
-    if picked is None or picked.node == stored.node:
-        return stored, False
-    return picked, True
+    return Place(here.path, other, here.field), True
+
+
+def _wired(node: Union, value: dict[str, Json]) -> dict[str, Json]:
+    wired: dict[str, Json] = {}
+    for key, item in value.items():
+        found = next(
+            (f for v in _variant_objects(node) if (f := v.by_key(key)) is not None),
+            None,
+        )
+        wired[key if found is None else found.wire] = item
+    return wired
+
+
+def _shared(held: Object, other: Object, old: dict[str, Json]) -> dict[str, Json]:
+    return {
+        key: item
+        for key, item in old.items()
+        if (field := held.by_key(key)) is not None
+        and (found := other.by_key(field.wire)) is not None
+        and found.attr == field.attr
+    }
+
+
+def _other_kind(
+    node: Union, held: Object, value: dict[str, Json], old: dict[str, Json]
+) -> Object | None:
+    objects = _variant_objects(node)
+    known = [key for key in value if any(v.by_key(key) for v in objects)]
+    if all(held.by_key(key) is not None for key in known):
+        return None
+    found = [
+        v
+        for v in objects
+        if v != held
+        and all(v.by_key(key) is not None for key in known)
+        and (
+            node.tag is None
+            or node.tag.read({**_shared(held, v, old), **_wired(node, value)})
+            == node.variants.index(v)
+        )
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _variant_objects(node: Union) -> list[Object]:
+    return [v for v in node.variants if isinstance(v, Object)]
+
+
+def _refused_literal(node: Node, value: Json) -> bool:
+    return (
+        isinstance(node, Scalar)
+        and all(get_origin(tp) is Literal for tp in node.types)
+        and not any(value in get_args(tp) for tp in node.types)
+    )
 
 
 def _holds_bool(tp: object) -> bool:
@@ -620,19 +694,6 @@ def _refuse_selector_entry(
         raise DocumentError(where, "directive")
     if position_of(key) is not None:
         raise DocumentError(where, "no_item")
-
-
-def _unset_by_null(slot: "_Slot", scope: Scope) -> bool:
-    named = slot.named
-    return (
-        not _absent_or_null(slot.old)
-        and named.nullable
-        and not named.required
-        and not layers.inherits_here(named, scope)
-        and layers.writable(named, scope.layer)
-        and not is_owned(slot.here, scope)
-        and isinstance(default_of(named, scope), Absent)
-    )
 
 
 def _names_nothing(place: Place, selector: str, written: KeyValue | None) -> bool:
@@ -992,7 +1053,7 @@ class _Reader:
                 outcomes[wire] = self.field(
                     within, named, value, built=not is_dict(stored)
                 )
-        result = _assembled(obj, within.held, outcomes)
+        result = self.assembled(place, obj, stored, outcomes)
         if result is None:
             return stored if is_dict(stored) else {}
         turned = (
@@ -1007,6 +1068,18 @@ class _Reader:
                     raise DocumentError(at, "flag_contradicts")
                 self.reached.append(at)
         return turned
+
+    def assembled(
+        self,
+        place: Place,
+        obj: Object,
+        stored: Value,
+        outcomes: dict[str, _Outcome],
+    ) -> dict[str, Json] | None:
+        result = _assembled(obj, stored if is_dict(stored) else {}, outcomes)
+        if is_dict(stored) or place.field is None:
+            return result
+        return _context_free(obj, result or {}, self.scope.layer) or result
 
     def slot(self, within: _Within, named: Field) -> _Slot:
         profile = layers.profile_counterpart(
@@ -1026,9 +1099,6 @@ class _Reader:
         pinned, value = _unpinned(slot.here, value)
         if pinned or not is_dict(value):
             self.reached.append(slot.here.path)
-        if value is None and not built and _unset_by_null(slot, self.scope):
-            self.reached.append(slot.here.path)
-            return ABSENT
         outcome = self.value(
             slot, value, pinned=pinned, whole=self.whole(within, named)
         )
@@ -1358,6 +1428,22 @@ class _Reader:
             return old if is_dict(old) else result
         return {k: copy_json(v) if v is stored.get(k) else v for k, v in result.items()}
 
+    def goes_with_old_kind(
+        self, was: Place, after: Object, key: str, item: Json, old: dict[str, Json]
+    ) -> bool:
+        before = was.node
+        then = before.by_key(key) if isinstance(before, Object) else None
+        if then is None or after.by_key(key) is not None or then.wire not in old:
+            return False
+        if is_secret(then) and is_mask(item):
+            return True
+        held = old[then.wire]
+        try:
+            read = self.plain(field_place(was, then), item, held, ABSENT)
+        except DocumentError:
+            return False
+        return same_json(read, held)
+
     def rebuilt(
         self,
         here: Place,
@@ -1367,10 +1453,18 @@ class _Reader:
         profile: Value,
     ) -> Json:
         obj = chosen.node
-        body = self.object(chosen, value, ABSENT, profile)
-        if not isinstance(obj, Object) or not is_dict(body):
-            return body
         was = place_variant(here, old)
+        if not isinstance(obj, Object):
+            return self.object(chosen, value, ABSENT, profile)
+        if was is not None:
+            value = {
+                key: item
+                for key, item in value.items()
+                if not self.goes_with_old_kind(was, obj, key, item, old)
+            }
+        body = self.object(chosen, value, ABSENT, profile)
+        if not is_dict(body):
+            return body
         before = was.node if was is not None and isinstance(was.node, Object) else obj
         stated = {f.wire for key in value if (f := obj.by_key(key)) is not None}
         result = dict(body)
@@ -1382,6 +1476,7 @@ class _Reader:
                 and then.wire == now.wire
                 and now.wire not in stated
                 and now.wire not in result
+                and not _refused_literal(now.node, item)
             ):
                 result[now.wire] = copy_json(item)
         return turn_on_flags(obj, old, result, self.scope, rebuilt=True, place=chosen)

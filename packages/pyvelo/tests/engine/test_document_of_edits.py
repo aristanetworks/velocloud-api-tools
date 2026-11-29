@@ -177,6 +177,10 @@ def test_a_change_of_variant_the_stored_keys_still_pick_is_not_expressible() -> 
     assert error.path == Path((FieldStep("nsd"), AtStep(0)))
 
 
+def test_a_value_set_to_null_reads_back_as_null() -> None:
+    assert written(LOOSE, {"note": "a"}, {"note": None}, UNSCOPED) == {"note": None}
+
+
 def test_a_null_map_entry_is_not_expressible() -> None:
     s: Json = {"hops": {"a": {"address": "x"}}}
     t: Json = {"hops": {"a": {"address": "x"}, "b": None}}

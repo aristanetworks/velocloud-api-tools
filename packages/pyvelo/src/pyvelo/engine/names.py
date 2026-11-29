@@ -5,7 +5,7 @@ from collections.abc import Callable, Collection
 from typing import ClassVar, Literal, Protocol, get_args, get_origin
 
 from pyvelo.engine.annotations import Names
-from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.schema import Field, Object, Scalar
 
 _INTEGER = re.compile(r"\s*[+-]?[0-9]+(?:_[0-9]+)*(?:\.0*)?\s*")
@@ -221,7 +221,7 @@ def _fill(
     identity_type: type,
     item: dict[str, Json],
     names: NameLookup,
-) -> None:
+) -> object | None:
     siblings = [
         (field, found.attribute)
         for field in obj.fields
@@ -236,27 +236,32 @@ def _fill(
         name = item[name_key]
         state = _state(names, identity_type)
         if not isinstance(name, str) or not missing or state == "absent":
-            return
+            return None
         if state == "unloaded":
             raise NamesNotLoaded(identity_type)
         try:
             identity = names.lookup(identity_type, name)
         except LookupError:
-            return
+            return None
     else:
         found = _by_id(siblings, item, identity_type, names)
         if found is None:
-            return
+            return None
         identity = found
         given_name: object = getattr(identity, "name", None)
         if isinstance(given_name, str):
             item[name_field.wire] = given_name
     for field, attribute in missing:
         item[field.wire] = _attribute(identity, attribute)
+    return identity
 
 
 def fill_named(
-    obj: Object, item: dict[str, Json], names: NameLookup | None
+    obj: Object,
+    item: dict[str, Json],
+    names: NameLookup | None,
+    *,
+    record: bool = False,
 ) -> dict[str, Json]:
     filled = copy_json(item)
     if names is None:
@@ -264,5 +269,14 @@ def fill_named(
     for field in obj.fields:
         found = names_of(field)
         if found is not None and found.attribute is None:
-            _fill(obj, field, found.identity, filled, names)
+            identity = _fill(obj, field, found.identity, filled, names)
+            canonical: object = getattr(identity, "name", None)
+            given = _given(field, filled)
+            if record and given is not None and isinstance(canonical, str):
+                filled[given] = canonical
+        key = _given(field, filled)
+        if key is not None and isinstance(field.node, Object):
+            inner = filled[key]
+            if is_dict(inner):
+                filled[key] = fill_named(field.node, inner, names, record=True)
     return filled

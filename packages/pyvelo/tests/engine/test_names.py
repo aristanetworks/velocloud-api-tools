@@ -5,6 +5,7 @@ from typing import ClassVar
 import pytest
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.device_settings.segment import VpnHub
+from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import HubIdentity, SegmentIdentity
@@ -240,3 +241,16 @@ def test_fill_named_with_no_table_fills_nothing(
     lookup: NameLookup, item: dict[str, Json]
 ) -> None:
     assert fill_named(SEGMENT, item, lookup) == item
+
+
+def test_fill_named_fills_a_nested_record_under_its_identitys_name() -> None:
+    root = schema_of(FirewallSegment)
+    segment = root.field("segment").wire
+    filled = fill_named(root, {segment: {"name": "guest"}}, LOOKUP)
+    assert filled[segment] == {
+        "name": "Guest",
+        "segmentId": GUEST.segment_id,
+        "type": "CDE",
+        "segmentLogicalId": str(GUEST.logical_id),
+    }
+    assert fill_named(SEGMENT, {"name": "guest"}, LOOKUP)["name"] == "guest"

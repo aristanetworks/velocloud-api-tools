@@ -4,6 +4,10 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceAddressing,
     RoutedInterfaceBase,
 )
+from pyvelo.client.models.configuration.device_settings.segment import (
+    DeviceSegment,
+    SegmentBgp,
+)
 from pyvelo.engine.diff import apply
 from pyvelo.engine.document import (
     Context,
@@ -215,3 +219,14 @@ def test_null_inherits_an_edge_object_that_runs_by_its_presence() -> None:
     document: Json = {"segments": {'""': {"cos_mapping": None}}}
     value = read_document(root, document, stored, ctx=Context(EDGE_QOS)).value
     assert value == {"segments": [{"segment": {"name": ""}}]}
+
+
+def test_an_object_a_field_builds_holds_the_defaults_its_layer_leaves_out() -> None:
+    root = schema_of(DeviceSegment)
+    bgp = root.field("bgp")
+    is_edge = schema_of(SegmentBgp).field("is_edge")
+    value = read_document(root, {"bgp": {"enabled": True}}, {}, ctx=Context(PROFILE_DS))
+    assert is_dict(value.value)
+    built = value.value[bgp.wire]
+    assert is_dict(built)
+    assert built[is_edge.wire] is True

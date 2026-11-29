@@ -1,9 +1,10 @@
 from typing import Annotated, Any, ClassVar, Literal
 
 import pytest
-from pydantic import MISSING
+from pydantic import MISSING, Discriminator, Tag
 from pydantic import Field as ModelField
 from pyvelo.core import (
+    Alias,
     ByPresence,
     Default,
     Edge,
@@ -11,6 +12,7 @@ from pyvelo.core import (
     Layered,
     MemberOf,
     OwnedGroup,
+    Secret,
     VcoModel,
 )
 from pyvelo.core.fields import KeyField
@@ -318,6 +320,65 @@ def test_a_partial_object_merges_into_the_stored_variant() -> None:
     }
 
 
+class _Wired(VcoModel):
+    kind_: Annotated[Literal["w"], Alias("kind")] = "w"
+    shared: int = 0
+    port: int = 0
+
+
+class _Radio(VcoModel):
+    kind_: Annotated[Literal["r"], Alias("kind")] = "r"
+    shared: int = 0
+    pass_word: Annotated[str, Secret()] = ""
+
+
+class _Port(VcoModel):
+    port: Annotated[_Wired | _Radio | MISSING, ModelField(discriminator="kind_")] = (
+        MISSING
+    )
+
+
+def _by_keys(value: Any) -> str:
+    if isinstance(value, dict) and "port" in value:
+        return "w"
+    return "r" if isinstance(value, dict) else value.kind_
+
+
+_PluggedPort = Annotated[
+    Annotated[_Wired, Tag("w")] | Annotated[_Radio, Tag("r")],
+    Discriminator(_by_keys),
+]
+
+
+class _Plugged(VcoModel):
+    port: _PluggedPort | MISSING = MISSING
+
+
+def test_a_tag_given_by_attribute_name_changes_the_kind() -> None:
+    stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
+    document: Json = {"port": {"kind_": "w", "port": 2}}
+    assert target(schema_of(_Port), document, stored) == {
+        "port": {"kind": "w", "port": 2, "shared": 5}
+    }
+
+
+def test_a_key_only_another_kind_has_changes_the_kind() -> None:
+    stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
+    assert target(schema_of(_Plugged), {"port": {"port": 2}}, stored) == {
+        "port": {"port": 2, "shared": 5}
+    }
+
+
+def test_a_field_only_the_old_kind_has_given_as_held_goes_with_it() -> None:
+    stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
+    root = schema_of(_Port)
+    for given in ("x", MASK):
+        document: Json = {"port": {"kind_": "w", "pass_word": given}}
+        assert target(root, document, stored) == {"port": {"kind": "w", "shared": 5}}
+    error = refused(root, {"port": {"kind_": "w", "pass_word": "y"}}, stored)
+    assert error.rule == "unknown_key"
+
+
 def _stateful() -> tuple[str, str, str]:
     return (
         wire(FIREWALL, "stateful_firewall_enabled"),
@@ -413,9 +474,9 @@ class _LooseHolder(VcoModel):
     sub: _Loose | MISSING = MISSING
 
 
-def test_null_unsets_a_stored_value_a_field_with_no_default_holds() -> None:
+def test_null_sets_null_in_every_stored_state_of_a_field_with_no_default() -> None:
     root = schema_of(_Loose)
-    assert target(root, {"both": None}, {"both": 5}) == {}
+    assert target(root, {"both": None}, {"both": 5}) == {"both": None}
     held: Json = {"both": None}
     assert target(root, {"both": None}, held) is held
     assert target(root, {"both": None}, {}) == {"both": None}
