@@ -1,9 +1,9 @@
 from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.engine.json import Json
 from pyvelo.engine.pairing import item_step
-from pyvelo.engine.paths import FieldStep, Path
-from pyvelo.engine.places import Scope, field_place, root_place
-from pyvelo.engine.schema import schema_of
+from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
+from pyvelo.engine.schema import Object, schema_of
 
 QOS = schema_of(QosData)
 FIREWALL = schema_of(FirewallData)
@@ -31,3 +31,10 @@ def _rules_path() -> Path:
 
 
 RULES = _rules_path()
+
+
+def rules_place() -> Place:
+    segments = field_place(root_place(QOS), QOS.field("segments"))
+    segment = item_place(segments, AtStep(0))
+    assert isinstance(segment.node, Object)
+    return field_place(segment, segment.node.field("rules"))

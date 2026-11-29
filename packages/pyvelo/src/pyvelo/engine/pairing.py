@@ -1,6 +1,6 @@
 import re
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import final
 
@@ -34,6 +34,8 @@ from pyvelo.engine.text import KeyScalar, KeyValue, key_text, parse_key_text
 
 _POSITION = re.compile(r"#([0-9]+)")
 _UNSCOPED = Scope()
+_CLOSE_LENGTH = 4
+_CLOSE_DISTANCE = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +336,105 @@ def pair_items(
     return run.matching(whole=whole)
 
 
+def pair_document(
+    place: Place, stored: Sequence[Json], given: Sequence[Json], scope: Scope
+) -> Matching:
+    identity = _identity(place)
+    if not isinstance(identity, Keyed | Positional | ByValue):
+        return Matching(
+            (), tuple(range(len(stored))), tuple(range(len(given))), whole=True
+        )
+    ids_a = [_id(place, item, scope) for item in stored]
+    ids_b = [_id(place, item, scope) for item in given]
+    run = _Pairing(
+        ids_a,
+        ids_b,
+        isinstance(identity, Keyed),
+        list(range(len(stored))),
+        list(range(len(given))),
+        [],
+    )
+    by_alt: dict[Hashable, list[int]] = {}
+    for i in run.rest_a:
+        if (alt := ids_a[i].alt) is not None:
+            by_alt.setdefault(alt, []).append(i)
+    unknown: set[int] = set()
+    for j in list(run.rest_b):
+        alt = ids_b[j].alt
+        if alt is None:
+            continue
+        if queue := by_alt.get(alt):
+            run.pair(queue.pop(0), j)
+        else:
+            unknown.add(j)
+    open_b = [j for j in run.rest_b if j not in unknown]
+    if isinstance(identity, Keyed):
+        _pair_by(run, open_b, lambda i: ids_a[i].key, lambda j: ids_b[j].key)
+    elif isinstance(identity, Positional):
+        for i, j in zip(list(run.rest_a), open_b, strict=False):
+            run.pair(i, j)
+    else:
+        _pair_by(
+            run,
+            open_b,
+            lambda i: _normal(place, stored[i], scope),
+            lambda j: _normal(place, given[j], scope),
+        )
+    return run.matching(whole=False)
+
+
+def _pair_by(
+    run: _Pairing,
+    open_b: Sequence[int],
+    token_a: Callable[[int], Hashable | None],
+    token_b: Callable[[int], Hashable | None],
+) -> None:
+    waiting: dict[Hashable, list[int]] = {}
+    for i in run.rest_a:
+        if (token := token_a(i)) is not None:
+            waiting.setdefault(token, []).append(i)
+    for j in open_b:
+        token = token_b(j)
+        if token is not None and (queue := waiting.get(token)):
+            run.pair(queue.pop(0), j)
+
+
+def _distance(a: str, b: str) -> int:
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        previous, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            previous, row[j] = (
+                row[j],
+                min(row[j] + 1, row[j - 1] + 1, previous + (x != y)),
+            )
+    return row[-1]
+
+
+def _fold(name: str) -> str:
+    return "".join(char for char in name.casefold() if char.isalnum())
+
+
+def close_names(name: str, names: Iterable[str]) -> tuple[str, ...]:
+    wanted = _fold(name)
+    return tuple(
+        sorted(
+            {
+                other
+                for other in names
+                if other != name
+                and (
+                    (folded := _fold(other)) == wanted
+                    or (
+                        len(wanted) >= _CLOSE_LENGTH
+                        and _distance(wanted, folded) <= _CLOSE_DISTANCE
+                    )
+                )
+            }
+        )
+    )
+
+
 def _label(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
     identity = _identity(place)
     if not isinstance(identity, Keyed) or identity.label is None:
@@ -385,15 +486,20 @@ def _readings(
     yield _by_scalar(place, items, wanted, _label, scope)
 
 
+def select_all(
+    place: Place, items: Sequence[Json], selector: str, scope: Scope
+) -> tuple[int, ...]:
+    for found in _readings(place, items, selector, scope):
+        if found:
+            return tuple(found)
+    return ()
+
+
 def select(
     place: Place, items: Sequence[Json], selector: str, scope: Scope
 ) -> int | None:
-    for found in _readings(place, items, selector, scope):
-        if len(found) == 1:
-            return found[0]
-        if found:
-            return None
-    return None
+    found = select_all(place, items, selector, scope)
+    return found[0] if len(found) == 1 else None
 
 
 def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -> str:
