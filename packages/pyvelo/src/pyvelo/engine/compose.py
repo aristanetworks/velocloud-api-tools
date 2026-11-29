@@ -301,6 +301,7 @@ class _Composer:
     root: Object
     inheritable: int = 0
     disagreed: bool = False
+    built: int = 0
 
     def replaced(self, p: Json, q: Json) -> Json:
         if self.inheritable and not same_json(p, q):
@@ -319,6 +320,38 @@ class _Composer:
             return self.replaced(p_value, None)
         inner = self.inner(here, p_value, pp, q_value, qp)
         return {PIN: inner} if p_pin or q_pin else inner
+
+    def into_built(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
+        self.built += 1
+        try:
+            return self.value(here, p, pp, q, qp)
+        finally:
+            self.built -= 1
+
+    def field(  # noqa: PLR0913 (the field's place, both sides and its flag)
+        self, here: Place, p: Json, pp: Path, q: Json, qp: Path, *, governed: bool
+    ) -> Json:
+        inherits = layers.kind(here.field) == "inheritable"
+        merged = (self.inherited if inherits else self.value)(here, p, pp, q, qp)
+        if governed and self.flag_lost(here, (p, pp), (q, qp), merged):
+            raise self.refuse(qp, pp)
+        return merged
+
+    def flag_lost(
+        self,
+        here: Place,
+        first: tuple[Json, Path],
+        then: tuple[Json, Path],
+        merged: Json,
+    ) -> bool:
+        (p, pp), (q, qp) = first, then
+        if self.built:
+            return not same_json(merged, p)
+        try:
+            back = _Composer(self.root, self.inheritable).value(here, q, qp, p, pp)
+        except DocumentError:
+            return True
+        return not same_json(back, merged)
 
     def inner(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
         if is_list(q):
@@ -348,6 +381,7 @@ class _Composer:
         obj = cast("Object", chosen.node)
         if _flag_off_beside_change(obj, p, q) or _flag_off_beside_change(obj, q, p):
             raise self.refuse(qp, pp)
+        governed = layers.governed(obj) if legacy.flag_fields(obj) else ()
         out: dict[str, Json] = {}
         held: dict[str, str] = {}
         for key, value in p.items():
@@ -365,20 +399,27 @@ class _Composer:
                 out[key] = self.replaced(p[key], value)
                 continue
             if named is None or mine is None:
+                if named is not None and self.built:
+                    self.check_new(field_place(chosen, named), governed, value, qp, pp)
                 out[key] = copy_json(value)
                 continue
             step = FieldStep(named.wire)
-            inherits = layers.kind(named) == "inheritable"
-            merge = self.inherited if inherits else self.value
-            out[mine] = merge(
+            out[mine] = self.field(
                 field_place(chosen, named),
                 p[mine],
                 pp.child(step),
                 value,
                 qp.child(step),
+                governed=named in governed,
             )
         self.groups(obj, (p, pp), (q, qp), out)
         return out
+
+    def check_new(
+        self, child: Place, governed: tuple[Field, ...], q: Json, qp: Path, pp: Path
+    ) -> None:
+        if child.field in governed or layers.holds_flags(child, q):
+            raise self.refuse(qp.child(child.path.steps[-1]), pp)
 
     def groups(
         self,
@@ -443,7 +484,7 @@ class _Composer:
                 out.append(copy_json(item))
             else:
                 out.append(
-                    self.value(
+                    self.into_built(
                         item_place(at, AtStep(j)),
                         p[i],
                         pp.child(AtStep(i)),
@@ -476,7 +517,11 @@ class _Composer:
                 continue
             if found and self.pairs(at, op.body, q[found[0]], qp, where):
                 j = found[0]
-                out[j] = self.value(
+                if op.kind != "add" and layers.holds_flags(
+                    item_place(at, AtStep(j)), op.body
+                ):
+                    raise self.refuse(qp.child(AtStep(j)), where)
+                out[j] = self.into_built(
                     item_place(at, AtStep(j)), op.body, where, q[j], qp.child(AtStep(j))
                 )
         return out
@@ -545,7 +590,7 @@ class _Composer:
             return
         if found:
             slot = found[0]
-            work.values[slot] = self.value(
+            work.values[slot] = self.into_built(
                 item_place(at, AtStep(slot)),
                 work.p[slot],
                 work.pp.child(AtStep(slot)),
@@ -643,7 +688,12 @@ class _Composer:
                 return None
             return mine, {OP: "delete"}
         here = item_place(at, selector_step(mine))
-        body = self.value(here, p_op.body, pp, q_op.body, qp)
+        merge = (
+            self.into_built
+            if p_op.kind == "add" or mine.startswith(NEW)
+            else self.value
+        )
+        body = merge(here, p_op.body, pp, q_op.body, qp)
         out: dict[str, Json] = {OP: "add"} if p_op.kind == "add" else {}
         if is_dict(body):
             out.update(body)
@@ -690,7 +740,8 @@ class _Composer:
             if q_op.kind == "delete":
                 out[key] = {OP: "delete"}
                 continue
-            body = self.value(entry_place(at, key), p_op.body, first, q_op.body, where)
+            merge = self.into_built if p_op.kind == "add" else self.value
+            body = merge(entry_place(at, key), p_op.body, first, q_op.body, where)
             out[key] = (
                 {OP: "add", **body} if p_op.kind == "add" and is_dict(body) else body
             )

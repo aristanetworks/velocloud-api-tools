@@ -189,6 +189,24 @@ def test_a_null_map_entry_is_not_expressible() -> None:
     )
 
 
+PROFILE_DS = Scope("profile", "deviceSettings")
+SEGMENT_AT = Path((FieldStep("segments"), ItemStep("")))
+
+
+def test_an_added_item_holding_a_flag_is_written_as_a_list_value() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    s: Json = {"lan": {}, "segments": []}
+    t: Json = {"lan": {}, "segments": [{"segment": {"name": ""}, "css": {"sites": []}}]}
+    assert written(root, s, t, PROFILE_DS) == {"segments": t["segments"]}
+
+
+def test_a_built_object_lacking_a_default_the_reading_fills() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    s: Json = {"lan": {}, "segments": [{"segment": {"name": ""}}]}
+    t: Json = {"lan": {}, "segments": [{"segment": {"name": ""}, "css": {}}]}
+    assert refusal(root, s, t, PROFILE_DS).path == SEGMENT_AT.child(FieldStep("css"))
+
+
 @PROPERTY_SETTINGS
 @given(cases_of_two())
 def test_the_document_of_edits_reads_back_to_the_same_value(

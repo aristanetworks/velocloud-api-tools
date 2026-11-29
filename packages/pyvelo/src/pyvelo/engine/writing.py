@@ -136,6 +136,12 @@ class _Writer:
     def whole(self, place: Place, value: Json) -> Json:
         return strip_owned(place, value, self.scope)
 
+    def built(self, place: Place, value: Json) -> Json:
+        out = self.whole(place, value)
+        if layers.fills(place, out, self.scope.layer):
+            raise DocumentError(place.path, "not_expressible")
+        return out
+
     def at(self, place: Place, items: list[Json], index: int) -> Place:
         return item_place(place, item_step(place, items, index, self.scope))
 
@@ -228,7 +234,7 @@ class _Writer:
         if isinstance(before, Absent):
             if not self.changed(place, {}, {key: after}, exact=exact):
                 return ABSENT
-            return self.whole(child, after)
+            return self.built(child, after)
         return self.value(child, before, after, exact=exact)
 
     def removed(
@@ -312,7 +318,7 @@ class _Writer:
         texts: dict[int, str] = {}
         for j in matching.only_b:
             text = self.added(place, a, b, j)
-            if text is None:
+            if text is None or layers.holds_flags(item_place(place, AtStep(j)), b[j]):
                 return None
             texts[j] = text
         for j, i in paired.items():
@@ -330,7 +336,7 @@ class _Writer:
         for j, item in enumerate(b):
             i = paired.get(j)
             if i is None:
-                body = self.whole(item_place(place, AtStep(j)), item)
+                body = self.built(item_place(place, AtStep(j)), item)
             else:
                 inner = self.value(self.at(place, a, i), a[i], item)
                 body = {} if isinstance(inner, Absent) else inner
@@ -353,6 +359,9 @@ class _Writer:
             return bodies
         pairs = pair_document(place, a, b, self.scope).pairs
         paired = {j for _, j in pairs}
+        for j in range(len(b)):
+            if j not in paired:
+                self.built(item_place(place, AtStep(j)), b[j])
         for _, j in pair_document(place, a, bodies, self.scope).pairs:
             if j not in paired:
                 raise DocumentError(self.at(place, b, j).path, "not_expressible")
@@ -388,7 +397,7 @@ class _Writer:
             elif b[key] is None:
                 raise DocumentError(child.path, "not_expressible")
             elif key not in a:
-                out[key] = self.whole(child, b[key])
+                out[key] = self.built(child, b[key])
             else:
                 found = self.value(child, a[key], b[key], exact=exact)
                 if not isinstance(found, Absent):

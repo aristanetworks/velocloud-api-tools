@@ -77,7 +77,6 @@ from pyvelo.engine.paths import (
     Step,
 )
 from pyvelo.engine.places import (
-    Layer,
     Place,
     Scope,
     entry_place,
@@ -144,13 +143,9 @@ def changed(
 ) -> bool:
     here = root_place(obj) if place is None else place
     held = before if is_dict(before) else {}
-    flags = legacy.flag_fields(obj)
     return any(
         _field_changed(here, field, held, after, scope)
-        for field in obj.fields
-        if field not in flags
-        and not legacy.is_edge_local(field)
-        and layers.kind(field) != "inheritable"
+        for field in layers.governed(obj)
     )
 
 
@@ -249,24 +244,6 @@ def _assembled(
         else:
             result[key] = out
     return result
-
-
-def _context_free(
-    obj: Object, result: dict[str, Json], layer: Layer | None
-) -> dict[str, Json] | None:
-    filled = dict(result)
-    flags = legacy.flag_fields(obj)
-    for named in obj.fields:
-        if named in flags:
-            continue
-        default = default_of(named, Scope())
-        if (
-            named.wire not in filled
-            and isinstance(legacy.context_default(named, layer), Absent)
-            and not isinstance(default, Absent)
-        ):
-            filled[named.wire] = copy_json(default)
-    return filled if len(filled) > len(result) else None
 
 
 def _choose(
@@ -585,7 +562,7 @@ class Reader:
         result = _assembled(obj, stored if is_dict(stored) else {}, outcomes)
         if is_dict(stored) or place.field is None:
             return result
-        return _context_free(obj, result or {}, self.scope.layer) or result
+        return layers.context_free(obj, result or {}, self.scope.layer) or result
 
     def slot(self, within: _Within, named: Field) -> _Slot:
         profile = layers.profile_counterpart(

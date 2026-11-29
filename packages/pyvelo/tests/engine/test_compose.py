@@ -19,7 +19,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
@@ -140,6 +140,42 @@ def test_an_item_the_first_deletes_is_refused() -> None:
     assert raised.value.rule == "compose"
     assert raised.value.path == _rule_at("Web")
     assert raised.value.data == {"first": render(_rule_at("Web"), QOS, "wire")}
+
+
+DS = schema_of(DeviceSettingsData)
+SEGMENTS = Path((FieldStep("segments"),))
+
+
+def _refused_at(p: Json, q: Json) -> Path:
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(DS, p, q)
+    assert raised.value.rule == "compose"
+    return raised.value.path
+
+
+def test_a_list_value_over_an_item_the_first_may_create_below_a_flag() -> None:
+    p: Json = {"segments": {'""': {"segment": {"name": ""}, "css": {}}}}
+    q: Json = {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]}
+    assert _refused_at(p, q) == SEGMENTS.child(AtStep(0))
+
+
+def test_a_value_set_back_below_a_flag_is_refused() -> None:
+    networks = Path((FieldStep("lan"), FieldStep("networks")))
+    p: Json = {"lan": {"networks": [{"advertise": True, "name": "", "vlan_id": 0}]}}
+    q: Json = {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}}
+    at = networks.child(AtStep(0)).child(FieldStep("advertise"))
+    assert _refused_at(p, q) == at
+
+
+def test_a_change_below_a_flag_inside_an_item_the_first_adds_is_refused() -> None:
+    p: Json = {"segments": {'""': {"_op": "add", "segment": {"name": ""}}}}
+    q: Json = {"segments": {'""': {"css": {"enabled": True}}}}
+    assert _refused_at(p, q) == SEGMENTS.child(ItemStep("")).child(FieldStep("css"))
+
+
+def test_the_same_value_below_a_flag_composes() -> None:
+    p: Json = {"ntp": {"enabled": True}}
+    assert compose(DS, p, p) == p
 
 
 def test_a_key_the_first_renames_away_is_refused() -> None:

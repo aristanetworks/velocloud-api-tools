@@ -1,5 +1,6 @@
 from typing import Literal
 
+from pyvelo.engine import legacy
 from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
 from pyvelo.engine.json import (
     ABSENT,
@@ -14,8 +15,16 @@ from pyvelo.engine.json import (
 from pyvelo.engine.normalize import default_of, strip_owned
 from pyvelo.engine.pairing import index_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
-from pyvelo.engine.places import Layer, Place, Scope, item_place, variant
-from pyvelo.engine.schema import Field, Group, Keyed, List, Object
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    variant,
+)
+from pyvelo.engine.schema import Field, Group, Keyed, List, Map, Object
 
 _PRESENCE = Presence()
 
@@ -23,6 +32,15 @@ _PRESENCE = Presence()
 def kind(field: Field | None) -> LayerKind:
     found = None if field is None else field.annotation(Layering)
     return "structural" if found is None else found.kind
+
+
+def governed(obj: Object) -> tuple[Field, ...]:
+    flags = legacy.flag_fields(obj)
+    return tuple(
+        f
+        for f in obj.fields
+        if f not in flags and not legacy.is_edge_local(f) and kind(f) != "inheritable"
+    )
 
 
 def _encoding(field: Field) -> Presence | Flag:
@@ -217,3 +235,62 @@ def profile_counterpart(
             return copy_json(_item(chosen, profile, step, edge_item, scope))
         case _:
             return ABSENT
+
+
+def holds_flags(here: Place, value: Json) -> bool:
+    chosen = variant(here, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None or not isinstance(value, dict | list):
+        return False
+    if isinstance(node, List):
+        items = value if is_list(value) else list(value.values())
+        return any(
+            holds_flags(item_place(chosen, AtStep(i)), item)
+            for i, item in enumerate(items)
+        )
+    if isinstance(node, Map) and is_dict(value):
+        return any(holds_flags(entry_place(chosen, k), v) for k, v in value.items())
+    if not isinstance(node, Object) or not is_dict(value):
+        return False
+    return bool(legacy.flag_fields(node)) or any(
+        holds_flags(child, value[key]) for key, child in object_children(chosen, value)
+    )
+
+
+def context_free(
+    obj: Object, result: dict[str, Json], layer: Layer | None
+) -> dict[str, Json] | None:
+    filled = dict(result)
+    flags = legacy.flag_fields(obj)
+    for named in obj.fields:
+        if named in flags:
+            continue
+        default = default_of(named, Scope())
+        if (
+            named.wire not in filled
+            and isinstance(legacy.context_default(named, layer), Absent)
+            and not isinstance(default, Absent)
+        ):
+            filled[named.wire] = copy_json(default)
+    return filled if len(filled) > len(result) else None
+
+
+def fills(here: Place, value: Json, layer: Layer | None) -> bool:
+    chosen = variant(here, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None:
+        return False
+    if isinstance(node, List) and is_list(value):
+        return any(
+            fills(item_place(chosen, AtStep(i)), item, layer)
+            for i, item in enumerate(value)
+        )
+    if isinstance(node, Map) and is_dict(value):
+        return any(fills(entry_place(chosen, k), v, layer) for k, v in value.items())
+    if not isinstance(node, Object) or not is_dict(value):
+        return False
+    if here.field is not None and context_free(node, value, layer) is not None:
+        return True
+    return any(
+        fills(child, value[key], layer) for key, child in object_children(chosen, value)
+    )
