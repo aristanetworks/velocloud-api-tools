@@ -1,4 +1,5 @@
-from collections.abc import Callable, Iterator
+import dataclasses
+from collections.abc import Callable, Iterator, Sequence
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -19,6 +20,7 @@ from pyvelo.core.fields import (
     is_server_owned,
 )
 from pyvelo.engine.annotations import (
+    Annotation,
     FixedList,
     HubRole,
     LegacyEdgeLocal,
@@ -33,12 +35,19 @@ from pyvelo.engine.annotations import (
     ServerOwned,
 )
 from pyvelo.engine.schema import (
+    ByValue,
+    Field,
+    Keyed,
     List,
     Map,
     Node,
     Object,
+    Opaque,
+    Positional,
+    Scalar,
     Tuple,
     Union,
+    Whole,
     schema_of,
 )
 
@@ -90,3 +99,84 @@ MARKER_READERS: tuple[tuple[Callable[[FieldInfo], object], type], ...] = (
     (is_edge_local, LegacyEdgeLocal),
     (get_normalizer, LegacyNormalizer),
 )
+
+
+def _name(value: object) -> str:
+    return value.__qualname__ if isinstance(value, type) else repr(value)
+
+
+def _identity(identity: object) -> str:
+    match identity:
+        case Keyed(key=key, alt=alt, label=label, fold_case=fold_case):
+            return f"keyed{list(key)} alt={alt!r} label={label!r} fold_case={fold_case}"
+        case Positional(declared=declared):
+            return f"positional declared={declared}"
+        case ByValue():
+            return "by_value"
+        case Whole():
+            return "whole"
+        case _:
+            return repr(identity)
+
+
+def _node(node: Node) -> str:
+    match node:
+        case Scalar(types=types):
+            text = f"Scalar({', '.join(_name(t) for t in types)})"
+        case Opaque():
+            text = "Opaque"
+        case List(item=item, identity=identity, item_nullable=item_nullable):
+            text = (
+                f"List[{_node(item)}; {_identity(identity)}; "
+                f"item_nullable={item_nullable}]"
+            )
+        case Tuple(items=items):
+            text = f"Tuple[{', '.join(_node(i) for i in items)}]"
+        case Map(key=key, value=value, value_nullable=value_nullable):
+            text = (
+                f"Map[{_node(key)} -> {_node(value)}; value_nullable={value_nullable}]"
+            )
+        case Union(variants=variants, tag=tag):
+            names = ", ".join(_node(v) for v in variants)
+            text = f"Union[{names}; tag={tag.field if tag else None!r}]"
+        case Object(cls=cls):
+            text = f"Object({cls.__module__}.{cls.__qualname__})"
+    return text
+
+
+def _value(value: object) -> str:
+    if isinstance(value, type):
+        return f"{value.__module__}.{value.__qualname__}"
+    if callable(value):
+        return value.__qualname__ if hasattr(value, "__qualname__") else repr(value)
+    return repr(value)
+
+
+def _annotation(annotation: Annotation) -> str:
+    parts = ", ".join(
+        f"{f.name}={_value(getattr(annotation, f.name))}"
+        for f in dataclasses.fields(annotation)
+    )
+    return f"{type(annotation).__name__}({parts})"
+
+
+def _line(cls: type[BaseModel], field: Field) -> str:
+    return " | ".join(
+        (
+            f"{cls.__module__}.{cls.__qualname__}.{field.attr}",
+            f"wire={field.wire}",
+            f"keys={list(field.keys)}",
+            "required" if field.required else "optional",
+            "nullable" if field.nullable else "non-null",
+            _node(field.node),
+            "[" + "; ".join(_annotation(a) for a in field.annotations) + "]",
+        )
+    )
+
+
+def declaration_lines(roots: Sequence[type[BaseModel]]) -> list[str]:
+    return sorted(
+        _line(cls, field)
+        for cls in reachable_classes(tuple(roots))
+        for field in schema_of(cls).fields
+    )

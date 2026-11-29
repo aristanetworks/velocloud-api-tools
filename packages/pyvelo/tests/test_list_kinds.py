@@ -29,36 +29,6 @@ ROOTS = (
     ControlPlaneData,
 )
 
-# Lists of models with neither a KeyField nor Positional(): a patch names their
-# items by position, at(n), and adds under "+". Declaring one (or adding a new
-# list) means changing this set.
-UNDECLARED: frozenset[str] = frozenset(
-    {
-        "LanNetwork.secondary_ips",
-        "LanPrefixDelegation.pd_list",
-        "NtpServer.keys",
-        "PrefixDelegation.pd_list",
-        "RadiusAuthentication.mac_bypass",
-        "RoutedInterfaceCell.subinterfaces",
-        "RoutedInterfaceGe.subinterfaces",
-        "RoutedInterfaceLag.subinterfaces",
-        "RoutedInterfaceSfpDsl.subinterfaces",
-        "RoutedInterfaceSfpGpon.subinterfaces",
-        "RoutedInterfaceSfpStandard.subinterfaces",
-        "RoutedInterfaceUsb.subinterfaces",
-        "SegmentCss.sites",
-        "SegmentDns.backup_provider",
-        "SegmentDns.primary_provider",
-        "SegmentDns.private_providers",
-        "SegmentEdgeDirect.providers",
-        "SegmentOspf.aggregation",
-        "SegmentOspfBase.aggregation",
-        "SegmentRoutes.nsd",
-        "SegmentRoutes.nsd_v6",
-        "WanLinkCos.classes_of_service",
-    }
-)
-
 
 def _models_in(annotation: object) -> Iterator[type[VcoModel]]:
     """Every model class named anywhere inside an annotation."""
@@ -89,10 +59,6 @@ def walk(roots: tuple[type[VcoModel], ...]) -> dict[str, ListKind]:
                 kinds[f"{cls.__name__}.{name}"] = kind
             todo.extend(_models_in(fi.annotation))
     return kinds
-
-
-def undeclared(roots: tuple[type[VcoModel], ...]) -> frozenset[str]:
-    return frozenset(name for name, kind in walk(roots).items() if kind == "undeclared")
 
 
 def keyed_fields(
@@ -140,10 +106,6 @@ def test_kind_of_each_synthetic_field() -> None:
     assert kinds["by_name"] == "map"
     assert kinds["labels"] is None
     assert kinds["count"] is None
-
-
-def test_undeclared_lists_are_the_recorded_set() -> None:
-    assert undeclared(ROOTS) == UNDECLARED
 
 
 def test_every_key_path_names_a_field() -> None:
