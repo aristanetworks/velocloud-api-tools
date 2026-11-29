@@ -344,6 +344,7 @@ class _Reachable:
     scope: Scope
     rule: _Unreachable | None = None
     ids: Iterator[int] = dataclasses.field(default_factory=count)
+    taken: frozenset[str] = frozenset()
 
     def value(self, place: Place, a: Value, b: Json) -> Json:
         chosen = place_variant(place, b)
@@ -436,13 +437,31 @@ class _Reachable:
         id_field = new_item_id_field(chosen.node)
         if id_field is None or any(k in item for k in (id_field.wire, *id_field.keys)):
             return item
-        return {**item, id_field.wire: f"00000000-0000-4000-8000-{next(self.ids):012d}"}
+        return {**item, id_field.wire: self.fresh_id()}
+
+    def fresh_id(self) -> str:
+        while (made := f"00000000-0000-4000-8000-{next(self.ids):012d}") in self.taken:
+            pass
+        return made
+
+
+def _strings(value: Json) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif is_list(value):
+        for item in value:
+            yield from _strings(item)
+    elif is_dict(value):
+        for item in value.values():
+            yield from _strings(item)
 
 
 def reachable(
     root: Object, s: Json, t: Json, scope: Scope, rule: _Unreachable | None = None
 ) -> Json:
-    return _Reachable(scope, rule).value(root_place(root), s, t)
+    return _Reachable(scope, rule, taken=frozenset(_strings(s))).value(
+        root_place(root), s, t
+    )
 
 
 def fields_at(root: Object, path: Path) -> list[Field]:

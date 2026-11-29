@@ -327,9 +327,7 @@ def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
         return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
-        if error.rule != "duplicate" and not expected_refusal(
-            root, error, s, t, ctx.scope
-        ):
+        if not expected_refusal(root, error, s, t, ctx.scope):
             raise
         event(f"document refused: {error.rule}")
         return reject()

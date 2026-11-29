@@ -16,6 +16,8 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.normalize import new_item_id_field
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Keyed,
@@ -37,6 +39,7 @@ from .strategies import (
     documents_and_edits,
     edited,
     opaque_json,
+    reachable,
     values,
 )
 
@@ -336,3 +339,37 @@ def test_every_kind_of_edit_applies_to_some_document() -> None:
             if mutation(DEVICE, doc, rng) is not ABSENT
         )
     assert applied == {mutation.__name__ for mutation in MUTATIONS}
+
+
+def repeated_item_ids(node: Node, value: Json) -> int:
+    found = 0
+    if isinstance(node, List) and is_list(value):
+        ids: list[str] = []
+        for item in value:
+            variant = (
+                pick_variant(node.item, item)
+                if isinstance(node.item, Union)
+                else node.item
+            )
+            id_field = (
+                new_item_id_field(variant) if isinstance(variant, Object) else None
+            )
+            if id_field is not None and is_dict(item) and id_field.wire in item:
+                ids.append(json.dumps(item[id_field.wire]))
+        found += len(ids) - len(set(ids))
+    return found + sum(
+        repeated_item_ids(child, item) for child, item in children(node, value)
+    )
+
+
+def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:
+    repeated = 0
+    for seed in range(200):
+        rng = random.Random(seed)
+        for module, cls in MODULE_ROOTS.items():
+            root, scope = schema_of(cls), Scope("profile", module)
+            here = generate(root, rng, extras=True)
+            for _ in range(3):
+                here = reachable(root, here, edit(root, here, rng), scope)
+                repeated += repeated_item_ids(root, here)
+    assert repeated == 0
