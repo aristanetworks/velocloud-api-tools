@@ -1,10 +1,12 @@
+from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceAddressing,
     RoutedInterfaceBase,
 )
-from pyvelo.engine.document import changed, turn_on_flags
+from pyvelo.engine.document import Context, changed, read_document, turn_on_flags
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.legacy import flag_fields, is_edge_local
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Field, Object, schema_of
 
@@ -80,3 +82,42 @@ def test_an_object_without_flags_is_returned_itself() -> None:
     obj = schema_of(RoutedInterfaceAddressing)
     after: dict[str, Json] = {"username": "b"}
     assert turn_on_flags(obj, {"username": "a"}, after, EDGE_DS) is after
+
+
+def test_a_stated_flag_the_change_turns_on_is_noted_as_not_idempotent() -> None:
+    root = schema_of(DeviceSettingsData)
+    document: Json = {
+        "segments": {
+            "": {"ecmp": {"override": False, "load_sharing": {"hash_params": {}}}}
+        }
+    }
+    stored: Json = {"segments": []}
+    reading = read_document(root, document, stored, ctx=Context(EDGE_DS))
+    at = Path(
+        (FieldStep("segments"), ItemStep(""), FieldStep("ecmp"), FieldStep("override"))
+    )
+    assert [(n.path, n.rule) for n in reading.notes] == [(at, "not_idempotent")]
+
+
+def test_a_stated_false_flag_an_edge_value_turns_on_is_not_idempotent() -> None:
+    root = schema_of(QosData)
+    scope = Scope("edge", "QOS")
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"name": ""},
+                "cosMapping": {"lsInputType": "weight", "override": False},
+            }
+        ]
+    }
+    document: Json = {
+        "segments": [
+            {
+                "segment": {"name": ""},
+                "cos_mapping": {"ls_input_type": "bandwidth", "override": False},
+            }
+        ]
+    }
+    reading = read_document(root, document, stored, ctx=Context(scope))
+    at = Path((FieldStep("segments"), ItemStep(""), FieldStep("cosMapping")))
+    assert [(n.path, n.rule) for n in reading.notes] == [(at, "not_idempotent")]

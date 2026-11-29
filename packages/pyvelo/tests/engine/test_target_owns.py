@@ -2,7 +2,7 @@ import uuid
 from typing import Any
 
 import pytest
-from pyvelo.client.models.configuration import WanData
+from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -191,6 +191,19 @@ def test_reached_covers_every_edit() -> None:
     _covered(reading, FIREWALL, local, EDGE_FW)
 
 
+def test_named_leaves_out_a_null_its_field_cannot_take() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("profile", "deviceSettings")
+    gateway: Json = {"logicalId": "g1", "ipsecDetail": None}
+    hand_off: Json = {"gatewayList": [gateway], "override": True}
+    segment: Json = {"segment": {"name": "b"}, "handOffGateways": hand_off}
+    stored: Json = {"segments": [segment]}
+    out = named(root, stored, scope)
+    assert "ipsec_detail" not in keys_in(out)
+    reading = read_document(root, out, stored, ctx=Context(scope))
+    assert plan_edits(root, stored, reading, scope) == ()
+
+
 def test_named_uses_attributes() -> None:
     out = named(QOS, qos({"name": "Web", "ruleLogicalId": "a"}), PROFILE_QOS)
     keys = keys_in(out)
@@ -343,4 +356,11 @@ def _rules_doc(rules: Json) -> Json:
 def test_every_edit_lies_under_a_reached_path(rules: Json) -> None:
     stored = qos(rule("Web"), rule("Mail"), rule("Old"))
     reading = read(QOS, _rules_doc(rules), stored, ctx=Context(PROFILE_QOS))
+    _covered(reading, QOS, stored, PROFILE_QOS)
+
+
+def test_a_position_in_a_list_of_two_reaches_the_list() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    document = _rules_doc({"Web": {"_position": "last"}})
+    reading = read(QOS, document, stored, ctx=Context(PROFILE_QOS))
     _covered(reading, QOS, stored, PROFILE_QOS)

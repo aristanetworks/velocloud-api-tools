@@ -2,12 +2,20 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.client.models.configuration import DeviceSettingsData, WanData
+from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.engine import legacy
-from pyvelo.engine.document import Context, DocumentError, Reading, nest, read_document
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    Reading,
+    nest,
+    plan_edits,
+    read_document,
+)
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -227,9 +235,39 @@ def test_a_place_the_item_has_is_no_change() -> None:
     )
 
 
+def test_a_rename_by_the_old_key_is_not_idempotent() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    document: Json = {
+        "segments": {"Global Segment": {"rules": {"Web": {"name": "Web2"}}}}
+    }
+    reading = read(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert [(n.path, n.rule) for n in reading.notes] == [
+        (RULES.child(ItemStep("Web")), "not_idempotent")
+    ]
+
+
 def test_a_position_selector_is_not_idempotent() -> None:
     reading = read_document(QOS, nest(RULES, {"#0": {}}), qos(rule("Web")))
     assert [n.rule for n in reading.notes] == ["not_idempotent"]
+
+
+def test_a_list_item_with_no_key_to_pair_by_is_not_idempotent() -> None:
+    root = schema_of(WanData)
+    link: Json = {"addressingVersion": "IPv4", "type": "WIRED", "name": "uplink"}
+    reading = read_document(
+        root, {"links": [link]}, {}, ctx=Context(Scope("edge", "WAN"))
+    )
+    at = Path((FieldStep("links"), AtStep(0)))
+    assert [(n.path, n.rule) for n in reading.notes] == [(at, "not_idempotent")]
+
+
+def test_an_item_selector_under_a_list_or_object_union_reads_the_stored_list() -> None:
+    root = schema_of(SegmentDns)
+    scope = Scope("profile", "deviceSettings")
+    stored: Json = {"backupProvider": [{"ref": "x"}, {"ref": "y"}]}
+    document: Json = {"backup_provider": {"#0": {"ref": "x"}}}
+    reading = read_document(root, document, stored, ctx=Context(scope))
+    assert plan_edits(root, stored, reading, scope) == ()
 
 
 def test_a_mask_in_a_new_item_is_refused() -> None:

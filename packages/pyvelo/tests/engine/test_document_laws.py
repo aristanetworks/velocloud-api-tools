@@ -1,0 +1,318 @@
+import random
+from collections.abc import Iterator
+
+import pytest
+from hypothesis import assume, event, given, reject
+from hypothesis import strategies as st
+from pyvelo.engine import layers
+from pyvelo.engine.diff import apply
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    named,
+    nest,
+    plan_edits,
+    read_document,
+    target,
+)
+from pyvelo.engine.json import Absent, Json, is_dict, is_list
+from pyvelo.engine.normalize import default_of, is_owned
+from pyvelo.engine.pairing import index_of, item_step
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    field_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+    variant,
+)
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    List,
+    Map,
+    Object,
+    Scalar,
+    Tuple,
+    Whole,
+    schema_of,
+)
+from pyvelo.engine.secrets import MASK, is_secret
+
+from .generate import Gen
+from .strategies import PROPERTY_SETTINGS, documents, patches, strip_secrets
+
+_ATTEMPTS = 6
+
+type Case = tuple[Object, Scope, Json, Json]
+type PlaceCase = tuple[Object, Scope, Json, Path, Json]
+
+_LAYERS: tuple[Layer, ...] = ("edge", "profile")
+
+
+@st.composite
+def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
+    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    layer = draw(st.sampled_from(_LAYERS))
+    return schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+
+
+@st.composite
+def cases_of_one(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
+    root, scope = draw(_root_and_scope())
+    return root, scope, strip_secrets(root, draw(documents(root)))
+
+
+@st.composite
+def cases_with_patch(draw: st.DrawFn) -> Case:
+    root, scope, s = draw(cases_of_one())
+    for _ in range(_ATTEMPTS):
+        d = draw(patches(root, s, scope))
+        try:
+            _ = target(root, d, s, ctx=Context(scope))
+        except DocumentError as error:
+            event(f"document refused: {error.rule}")
+            continue
+        event("document read")
+        return root, scope, s, d
+    return reject()
+
+
+def is_prefix(a: Path, b: Path) -> bool:
+    return b.steps[: len(a.steps)] == a.steps
+
+
+def _entry_key(place: Place, key: str) -> str | int:
+    node = place.node
+    assert isinstance(node, Map)
+    if node.key.types and all(t is int for t in node.key.types):
+        try:
+            number = int(key)
+        except ValueError:
+            return key
+        return number if str(number) == key else key
+    return key
+
+
+def _list_items(
+    chosen: Place, node: List, value: list[Json], scope: Scope
+) -> Iterator[tuple[Place, Json]]:
+    if isinstance(node.identity, Whole):
+        return
+    for index, item in enumerate(value):
+        yield item_place(chosen, item_step(chosen, value, index, scope)), item
+
+
+def _below(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
+    chosen = variant(place, value)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        for key, child in object_children(chosen, value):
+            if child.field is not None:
+                yield child, value[key]
+    elif isinstance(node, List) and is_list(value):
+        yield from _list_items(chosen, node, value, scope)
+    elif isinstance(node, Map) and is_dict(value):
+        for key, item in value.items():
+            yield entry_place(chosen, _entry_key(chosen, key)), item
+    elif isinstance(node, Tuple) and is_list(value):
+        for index, item in enumerate(value[: len(node.items)]):
+            yield tuple_place(chosen, index), item
+
+
+def _walk(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
+    for child, item in _below(place, value, scope):
+        if is_secret(child.field):
+            continue
+        yield child, item
+        yield from _walk(child, item, scope)
+
+
+def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
+    found: list[tuple[Path, Json]] = []
+    for place, value in _walk(root_place(root), s, scope):
+        chosen = variant(place, value)
+        if (
+            place.field is not None
+            and chosen is not None
+            and isinstance(chosen.node, Scalar)
+            and value is not None
+        ):
+            found.append((place.path, value))
+    return found
+
+
+@st.composite
+def cases_with_place(draw: st.DrawFn) -> PlaceCase:
+    root, scope, s = draw(cases_of_one())
+    found = _scalar_places(root, s, scope)
+    if not found:
+        event("no scalar place")
+        reject()
+    path, held = draw(st.sampled_from(found))
+    return root, scope, s, path, held
+
+
+def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
+    found: list[tuple[Path, Json]] = []
+    places = [(root_place(root), s), *_walk(root_place(root), s, scope)]
+    for place, value in places:
+        chosen = variant(place, value)
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+            continue
+        for child in chosen.node.fields:
+            here = field_place(chosen, child)
+            fallback = default_of(child, scope)
+            if isinstance(fallback, Absent) or fallback is None:
+                continue
+            if (
+                not any(k in value for k in (child.wire, *child.keys))
+                and layers.writable(child, scope.layer)
+                and not is_owned(here, scope)
+                and not is_secret(child)
+            ):
+                found.append((here.path, fallback))
+    return found
+
+
+@st.composite
+def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
+    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
+    s = strip_secrets(root, draw(documents(root)))
+    found = _absent_defaults(root, s, scope)
+    if not found:
+        event("no absent default")
+        reject()
+    path, held = draw(st.sampled_from(found))
+    return root, scope, s, path, held
+
+
+def _first_secret_value() -> tuple[Object, Scope, Json, Path]:
+    for module in sorted(MODULE_ROOTS):
+        root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
+        for seed in range(200):
+            rng = random.Random(seed)
+            value = Gen(rng, 6, extras=False).value(root, 0)
+            for place, held in _secret_places(root_place(root), value, scope):
+                if held is not None:
+                    return root, scope, value, place.path
+    raise AssertionError("no root holds a stored secret")
+
+
+def _secret_places(
+    place: Place, value: Json, scope: Scope
+) -> Iterator[tuple[Place, Json]]:
+    for child, item in _below(place, value, scope):
+        if is_secret(child.field):
+            yield child, item
+        else:
+            yield from _secret_places(child, item, scope)
+
+
+def stored_secret_case() -> tuple[Object, Scope, Json, Path]:
+    return _first_secret_value()
+
+
+def remove_at(root: Object, value: Json, path: Path, scope: Scope) -> Json:
+    def go(place: Place, here: Json, steps: tuple[object, ...]) -> Json:
+        chosen = variant(place, here)
+        assert chosen is not None
+        step, rest = steps[0], steps[1:]
+        if isinstance(step, FieldStep):
+            assert is_dict(here)
+            assert isinstance(chosen.node, Object)
+            key = next(
+                k for k, c in object_children(chosen, here) if c.path.steps[-1] == step
+            )
+            if not rest:
+                return {k: v for k, v in here.items() if k != key}
+            found = chosen.node.by_key(step.wire)
+            assert found is not None
+            return {**here, key: go(field_place(chosen, found), here[key], rest)}
+        if isinstance(step, EntryStep):
+            assert is_dict(here)
+            key = str(step.key)
+            if not rest:
+                return {k: v for k, v in here.items() if k != key}
+            return {**here, key: go(entry_place(chosen, step.key), here[key], rest)}
+        assert is_list(here)
+        if isinstance(step, ItemStep):
+            index = index_of(chosen, here, step.key, scope)
+            assert index is not None
+        else:
+            assert isinstance(step, AtStep)
+            index = step.index
+        below = (
+            item_place(chosen, step)
+            if isinstance(chosen.node, List)
+            else tuple_place(chosen, index)
+        )
+        return [*here[:index], go(below, here[index], rest), *here[index + 1 :]]
+
+    return go(root_place(root), value, path.steps)
+
+
+@PROPERTY_SETTINGS
+@given(cases_with_patch())
+def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
+    root, scope, s, d = case
+    ctx = Context(scope)
+    first = read_document(root, d, s, ctx=ctx)
+    assume(not any(n.rule == "not_idempotent" for n in first.notes))
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(cases_with_patch())
+def test_c2_every_edit_is_under_a_place_the_document_reaches(case: Case) -> None:
+    root, scope, s, d = case
+    reading = read_document(root, d, s, ctx=Context(scope))
+    for edit in plan_edits(root, s, reading, scope):
+        assert any(is_prefix(p, edit.path) for p in reading.reached), edit
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one())
+def test_c3_the_export_plans_nothing(case: tuple[Object, Scope, Json]) -> None:
+    root, scope, s = case
+    reading = read_document(root, named(root, s, scope), s, ctx=Context(scope))
+    assert plan_edits(root, s, reading, scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(cases_with_place())
+def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
+    root, scope, s, path, held = case
+    reading = read_document(root, nest(path, held), s, ctx=Context(scope))
+    assert plan_edits(root, s, reading, scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(cases_with_absent_default())
+def test_c4_pin_writes_the_held_value(case: PlaceCase) -> None:
+    root, scope, s, path, held = case
+    reading = read_document(root, nest(path, {"_pin": held}), s, ctx=Context(scope))
+    assert any(is_prefix(path, e.path) for e in plan_edits(root, s, reading, scope))
+
+
+def test_n4_a_mask_on_a_stored_secret_is_no_edit() -> None:
+    root, scope, s, path = stored_secret_case()
+    reading = read_document(root, nest(path, MASK), s, ctx=Context(scope))
+    assert plan_edits(root, s, reading, scope) == ()
+
+
+def test_n4_a_mask_with_nothing_stored_is_refused() -> None:
+    root, scope, s, path = stored_secret_case()
+    with pytest.raises(DocumentError) as raised:
+        _ = target(
+            root, nest(path, MASK), remove_at(root, s, path, scope), ctx=Context(scope)
+        )
+    assert raised.value.rule == "masked_secret"

@@ -549,6 +549,15 @@ def _assembled(
     return result
 
 
+def _selects_items(node: Union, picked: Place | None, value: dict[str, Json]) -> bool:
+    return (
+        picked is not None
+        and isinstance(picked.node, Object)
+        and any(isinstance(v, List) for v in node.variants)
+        and any(picked.node.by_key(key) is None for key in value)
+    )
+
+
 def _choose(
     here: Place, value: dict[str, Json], old: Value
 ) -> tuple[Place | None, bool]:
@@ -557,7 +566,10 @@ def _choose(
         return here, False
     stored = place_variant(here, old) if is_dict(old) else None
     if stored is None or not isinstance(stored.node, Object) or not is_dict(old):
-        return place_variant(here, value), False
+        picked = place_variant(here, value)
+        if is_list(old) and _selects_items(node, picked, value):
+            return None, False
+        return picked, False
     if node.tag is None:
         return stored, False
     picked = place_variant(here, {**old, **value})
@@ -915,10 +927,11 @@ class _Reader:
             return stored if is_dict(stored) else {}
         turned = turn_on_flags(obj, stored, result, self.scope, place=place)
         if turned is not result:
-            self.reached.extend(
-                place.path.child(FieldStep(flag.wire))
-                for flag in legacy.flag_fields(obj)
-            )
+            for flag in legacy.flag_fields(obj):
+                at = place.path.child(FieldStep(flag.wire))
+                self.reached.append(at)
+                if flag.wire in stated and result.get(flag.wire) is not True:
+                    self.note(at, "not_idempotent")
         return turned
 
     def slot(self, within: _Within, named: Field) -> _Slot:
@@ -1036,7 +1049,10 @@ class _Reader:
         if not pinned and self.runs_as(slot, new):
             return _KEEP
         self.reached.append(slot.here.path)
-        return layers.make_local(slot.named, new)
+        local = layers.make_local(slot.named, new)
+        if is_dict(new) and is_dict(local) and _flag_overridden(new, local):
+            self.note(slot.here.path, "not_idempotent")
+        return local
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
         runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
@@ -1190,6 +1206,8 @@ class _Reader:
             if was is None:
                 result.append(self.built(at, item, prof, _step_text(step)))
                 self.close(here, at.path, result[-1], stored)
+                if _unkeyed(node, here, result[-1], self.scope):
+                    self.note(at.path, "not_idempotent")
             else:
                 result.append(self.item(at, item, stored[was], prof))
         return _list_result(old, stored, result)
@@ -1416,8 +1434,10 @@ class _Items:
         if found.positions:
             unstable = found.by in {"position", "alt"}
             self.existing(found.positions[0], op, unstable=unstable)
-            if op.kind == "delete" or not isinstance(op.position, Absent):
+            if op.kind == "delete":
                 self.reader.reached.append(self.named[found.positions[0]])
+            elif not isinstance(op.position, Absent):
+                self.reader.reached.append(self.here.path)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
@@ -1572,6 +1592,8 @@ class _Items:
         value = self.reader.item(at, entry.op.body, item, prof)
         if key_of(self.here, value, self.scope) != key_of(self.here, item, self.scope):
             self.reader.reached.append(self.here.path)
+            if Note(entry.where, "not_idempotent") not in self.reader.notes:
+                self.reader.note(entry.where, "not_idempotent")
         return value
 
     def result(self, old: Value) -> Json:
@@ -1668,6 +1690,20 @@ def _named_item(
     return _named(at, item, scope, kept | _key_paths(place, at.path))
 
 
+def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
+    return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
+
+
+def _flag_overridden(stated: dict[str, Json], local: dict[str, Json]) -> bool:
+    return any(k in stated and not same_json(stated[k], v) for k, v in local.items())
+
+
+def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
+    return (
+        value is None and not named.nullable and not layers.inherits_here(named, scope)
+    )
+
+
 def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Json:
     chosen = place_variant(place, value)
     if chosen is None:
@@ -1676,8 +1712,10 @@ def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Js
     if isinstance(node, Object) and is_dict(value):
         out: dict[str, Json] = {}
         for key, child in object_children(chosen, value):
-            if child.field is not None and (
-                child.path in kept or not is_owned(child, scope)
+            if (
+                child.field is not None
+                and (child.path in kept or not is_owned(child, scope))
+                and not _unstatable_null(child.field, value[key], scope)
             ):
                 out[child.field.attr] = _named(child, value[key], scope, kept)
         return out

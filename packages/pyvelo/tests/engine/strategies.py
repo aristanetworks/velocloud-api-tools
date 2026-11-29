@@ -12,6 +12,7 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     document,
+    named,
     target,
     turn_on_flags,
 )
@@ -30,7 +31,12 @@ from pyvelo.engine.normalize import (
     is_readded,
     new_item_id_field,
 )
-from pyvelo.engine.pairing import pair_items
+from pyvelo.engine.pairing import (
+    item_step,
+    key_fields,
+    pair_items,
+    selector_of,
+)
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
@@ -81,6 +87,7 @@ __all__ = [
     "generate",
     "key_scalars",
     "opaque_json",
+    "patches",
     "paths",
     "raw_and_edits",
     "reachable",
@@ -539,3 +546,149 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
         reject()
     event("document read")
     return module, layer, s, t
+
+
+_ATTEMPTS = 6
+
+type _Site = tuple[tuple[str, ...], Place, list[Json]]
+
+
+def _sites(
+    place: Place, stored: Json, scope: Scope, at: tuple[str, ...], out: list[_Site]
+) -> None:
+    chosen = place_variant(place, stored)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(stored):
+        for key, child in object_children(chosen, stored):
+            if child.field is not None:
+                _sites(child, stored[key], scope, (*at, child.field.attr), out)
+    elif isinstance(node, Map) and is_dict(stored):
+        for key, item in stored.items():
+            _sites(entry_place(chosen, key), item, scope, (*at, key), out)
+    elif isinstance(node, List) and isinstance(node.identity, Keyed):
+        items = stored if is_list(stored) else []
+        out.append((at, chosen, items))
+        for index, item in enumerate(items):
+            selector = selector_of(chosen, items, index, scope)
+            step = item_step(chosen, items, index, scope)
+            _sites(item_place(chosen, step), item, scope, (*at, selector), out)
+
+
+def _usable(doc: Json, at: tuple[str, ...]) -> bool:
+    for key in at:
+        if not is_dict(doc):
+            return False
+        if key not in doc:
+            return True
+        doc = doc[key]
+    return is_dict(doc)
+
+
+def _lookup(doc: Json, at: tuple[str, ...]) -> dict[str, Json]:
+    for key in at:
+        assert is_dict(doc)
+        doc = doc.get(key, {})
+    assert is_dict(doc)
+    return doc
+
+
+def _put(doc: Json, at: tuple[str, ...], selector: str, body: Json) -> Json:
+    assert is_dict(doc)
+    if not at:
+        return {**doc, selector: body}
+    return {**doc, at[0]: _put(doc.get(at[0], {}), at[1:], selector, body)}
+
+
+def _required_body(chosen: Place, rng: Chooser) -> dict[str, Json] | None:
+    node = chosen.node
+    assert isinstance(node, List)
+    item = node.item
+    if not isinstance(item, Object):
+        return None
+    taken = {f.wire for chain in key_fields(chosen) or () for f in chain[:1]}
+    return {
+        f.attr: generate(f.node, rng, max_depth=2)
+        for f in item.fields
+        if f.required and f.wire not in taken
+    }
+
+
+def _item_operation(
+    doc: Json, site: _Site, scope: Scope, rng: Chooser, serial: int
+) -> Json:
+    at, chosen, items = site
+    here = _lookup(doc, at)
+    options = ["delete", "add", *(["position"] if items else [])]
+    match rng.choice(options):
+        case "delete":
+            event("item operation: delete")
+            return _put(doc, at, f"__fresh_{serial}", {"_op": "delete"})
+        case "add":
+            body = _required_body(chosen, rng)
+            if body is None:
+                return doc
+            event("item operation: add")
+            return _put(doc, at, f"__fresh_{serial}", body)
+        case _:
+            event("item operation: position")
+            selector = selector_of(chosen, items, rng.randrange(len(items)), scope)
+            held = here.get(selector, {})
+            assert is_dict(held)
+            body = {**held, "_position": rng.choice(["first", "last"])}
+            return _put(doc, at, selector, body)
+
+
+def _subset(value: Json, rng: Chooser) -> Json:
+    if not is_dict(value) or not value:
+        return value
+    keys = [key for key in value if rng.random() < 0.6]
+    keep = keys or [rng.choice(list(value))]
+    return {key: _subset(value[key], rng) for key in keep}
+
+
+def _with_operations(
+    root: Object, doc: Json, s: Json, scope: Scope, rng: Chooser
+) -> Json:
+    sites: list[_Site] = []
+    _sites(root_place(root), s, scope, (), sites)
+    sites = [site for site in sites if _usable(doc, site[0])]
+    for serial in range(rng.randrange(0, 3)):
+        if sites:
+            doc = _item_operation(doc, rng.choice(sites), scope, rng, serial)
+    return doc
+
+
+def _expressible(
+    root: Object, s: Json, scope: Scope, rng: Chooser
+) -> tuple[Json, Json] | None:
+    for _ in range(_ATTEMPTS):
+        t = strip_secrets(root, edit(root, s, rng))
+        try:
+            return t, document(root, diff(root, s, t, scope), s, scope)
+        except DocumentError as error:
+            if error.rule != "not_expressible":
+                raise
+            event("not expressible")
+    return None
+
+
+@st.composite
+def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
+    rng = draw(st.randoms(use_true_random=False))
+    stripped = strip_secrets(root, s)
+    form = rng.randrange(1, 5)
+    event(f"patch form {form}")
+    if form == 1:
+        t = strip_secrets(root, edit(root, stripped, rng))
+        return strip_extras(named(root, t, scope))
+    found = _expressible(root, stripped, scope, rng)
+    if found is None:
+        return named(root, stripped, scope)
+    doc = found[1]
+    if form == 2:
+        return doc
+    if form == 3:
+        return _subset(doc, rng)
+    return _with_operations(root, doc, stripped, scope, rng)
