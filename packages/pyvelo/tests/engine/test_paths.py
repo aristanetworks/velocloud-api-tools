@@ -3,9 +3,10 @@ from pathlib import Path as FilePath
 
 import pytest
 import pyvelo.engine.paths
-from hypothesis import given, settings
+from hypothesis import find, given, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
+from pyvelo.client.models.configuration.device_settings.common import DhcpServerOption
 from pyvelo.core import VcoModel
 from pyvelo.engine.paths import (
     AtStep,
@@ -51,6 +52,7 @@ class IntMapped(VcoModel):
 
 
 INT_MAPPED = schema_of(IntMapped)
+DHCP_OPTION = schema_of(DhcpServerOption)
 
 
 def test_paths_import_only_text_and_schema() -> None:
@@ -233,3 +235,28 @@ def test_parse_reads_back_what_render_writes(case: tuple[Object, Path]) -> None:
     root, path = case
     for form in ("wire", "shown"):
         assert parse(render(path, root, form), root, form) == path
+
+
+def test_a_bracket_at_a_union_reaches_its_list_variant() -> None:
+    path = Path((FieldStep("value"), ItemStep("10.0.0.1")))
+    for form in ("wire", "shown"):
+        assert render(path, DHCP_OPTION, form) == 'value["10.0.0.1"]'
+        assert parse(render(path, DHCP_OPTION, form), DHCP_OPTION, form) == path
+    with pytest.raises(PathError):
+        parse("value[a,b]", DHCP_OPTION)
+    with pytest.raises(PathError):
+        render(Path((FieldStep("value"), ItemStep(("a", "b")))), DHCP_OPTION)
+
+
+def test_paths_reach_a_bracket_at_a_union() -> None:
+    found = find(
+        paths(DHCP_OPTION),
+        lambda p: any(isinstance(step, ItemStep) for step in p.steps),
+    )
+    assert found.steps[0] == FieldStep("value")
+
+
+@given(paths(DHCP_OPTION))
+def test_a_union_with_a_list_variant_round_trips(path: Path) -> None:
+    for form in ("wire", "shown"):
+        assert parse(render(path, DHCP_OPTION, form), DHCP_OPTION, form) == path

@@ -130,21 +130,29 @@ def _in_object(obj: Object, token: Token, lookup: Form, emit: Form) -> _Hit | No
     return None
 
 
-def _in_union(node: Union, token: Token, lookup: Form, emit: Form) -> _Hit | None:
-    match token:
-        case Name(value):
-            for variant in node.variants:
-                if isinstance(variant, Object):
-                    field = _fields_by(variant, lookup).get(value)
-                    if field is not None:
-                        return _field_hit(field, emit)
-        case Position():
-            for variant in node.variants:
-                if isinstance(variant, List | Tuple):
-                    return _advance(variant, token, lookup, emit)
-        case _:
-            pass
+def _list_variant(node: Union, token: Token) -> Node | None:
+    for variant in node.variants:
+        if isinstance(token, Position) and isinstance(variant, List | Tuple):
+            return variant
+        if (
+            isinstance(token, Bracket)
+            and isinstance(variant, List)
+            and isinstance(variant.identity, Keyed | ByValue)
+        ):
+            return variant
     return None
+
+
+def _in_union(node: Union, token: Token, lookup: Form, emit: Form) -> _Hit | None:
+    if isinstance(token, Name):
+        for variant in node.variants:
+            if isinstance(variant, Object):
+                field = _fields_by(variant, lookup).get(token.value)
+                if field is not None:
+                    return _field_hit(field, emit)
+        return None
+    variant = _list_variant(node, token)
+    return None if variant is None else _advance(variant, token, lookup, emit)
 
 
 def _in_list(node: List, token: Token) -> _Hit | None:
@@ -202,7 +210,7 @@ def _takes_union(node: Union) -> str:
     names = [v.cls.__name__ for v in node.variants if isinstance(v, Object)]
     takes = [f"a field of {' or '.join(names)}"] if names else []
     if any(isinstance(v, List | Tuple) for v in node.variants):
-        takes.append("a list position")
+        takes.append("a list key or position")
     return " or ".join(takes) or "no step"
 
 

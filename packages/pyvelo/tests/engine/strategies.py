@@ -72,16 +72,19 @@ def _positions(node: List | Tuple) -> list[Option]:
     return [st.builds(lambda i: (AtStep(i), node.item), _POSITIONS)]
 
 
-def _list_options(node: List) -> list[Option]:
+def _keyed(node: List) -> list[Option]:
     match node.identity:
         case Keyed(key=parts):
             keys = _keys(len(parts))
         case ByValue():
             keys = _keys(1)
         case _:
-            return _positions(node)
-    keyed: Option = st.builds(lambda k: (ItemStep(k), node.item), keys)
-    return [keyed, *_positions(node)]
+            return []
+    return [st.builds(lambda k: (ItemStep(k), node.item), keys)]
+
+
+def _list_options(node: List) -> list[Option]:
+    return [*_keyed(node), *_positions(node)]
 
 
 def _union_options(node: Union) -> list[Option]:
@@ -94,7 +97,19 @@ def _union_options(node: Union) -> list[Option]:
                     seen.add(field.wire)
                     fields.append(field)
     first = next((v for v in node.variants if isinstance(v, List | Tuple)), None)
-    return [*_fields(fields), *([] if first is None else _positions(first))]
+    keyed = next(
+        (
+            v
+            for v in node.variants
+            if isinstance(v, List) and isinstance(v.identity, Keyed | ByValue)
+        ),
+        None,
+    )
+    return [
+        *_fields(fields),
+        *([] if first is None else _positions(first)),
+        *([] if keyed is None else _keyed(keyed)),
+    ]
 
 
 def _options(node: Node) -> list[Option]:
