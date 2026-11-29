@@ -1,0 +1,512 @@
+import json
+import os
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass
+from enum import IntEnum, StrEnum
+from pathlib import Path as FilePath
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
+
+from pyvelo.core import PatchError, VcoModel
+from pyvelo.core.base import IdentityResolver
+from pyvelo.core.fields import ConfigContext
+from pyvelo.engine.annotations import NewItemId
+from pyvelo.engine.diff import Add, Edit, Move, Remove, diff
+from pyvelo.engine.document import Context, DocumentError, Reading, read_document
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
+from pyvelo.engine.names import NameTable
+from pyvelo.engine.normalize import MODULE_RULES
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+    variant,
+)
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    List,
+    Map,
+    Object,
+    SchemaError,
+    Tuple,
+    Union,
+    schema_of,
+)
+from pyvelo.engine.text import KeyScalar, key_text
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+    from pyvelo.core.owned import Binding
+
+type Category = Literal[
+    "missing_name_creates",
+    "delete_of_nothing_is_a_note",
+    "empty_object_stays_inherited",
+    "server_owned_refused",
+    "unknown_name_creates",
+]
+type Kind = Literal["same", "both_refused", "listed", "differs", "skipped"]
+
+CATEGORIES: tuple[Category, ...] = (
+    "missing_name_creates",
+    "delete_of_nothing_is_a_note",
+    "empty_object_stays_inherited",
+    "server_owned_refused",
+    "unknown_name_creates",
+)
+
+GOLDEN = FilePath(__file__).parent / "engine" / "golden" / "target_parity.txt"
+NEW_ID = "<new>"
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    kind: Kind
+    category: Category | None
+    where: str
+
+
+type Refusal = DocumentError | LookupError
+
+
+def _children(place: Place, value: Json) -> Iterator[tuple[str | int, Place]]:
+    chosen = variant(place, value)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        yield from object_children(chosen, value)
+    elif isinstance(node, List) and is_list(value):
+        for index in range(len(value)):
+            yield index, item_place(chosen, AtStep(index))
+    elif isinstance(node, Tuple) and is_list(value):
+        for index in range(min(len(value), len(node.items))):
+            yield index, tuple_place(chosen, index)
+    elif isinstance(node, Map) and is_dict(value):
+        for key in value:
+            yield key, entry_place(chosen, key)
+
+
+def _is_new_id(place: Place) -> bool:
+    return place.field is not None and place.field.annotation(NewItemId) is not None
+
+
+def _child(value: Json, key: str | int) -> Json:
+    if is_dict(value):
+        return value[cast("str", key)]
+    return cast("list[Json]", value)[cast("int", key)]
+
+
+def _ids(place: Place, value: Json) -> Iterator[Json]:
+    for key, child in _children(place, value):
+        below = _child(value, key)
+        if _is_new_id(child) and isinstance(below, str | int):
+            yield below
+        yield from _ids(child, below)
+
+
+def _blank(place: Place, value: Json, known: frozenset[Json]) -> Json:
+    if not is_dict(value) and not is_list(value):
+        return value
+    out: dict[str, Json] | list[Json] = dict(value) if is_dict(value) else list(value)
+    for key, child in _children(place, value):
+        below = _child(value, key)
+        if _is_new_id(child) and isinstance(below, str | int) and below not in known:
+            blanked: Json = NEW_ID
+        else:
+            blanked = _blank(child, below, known)
+        if isinstance(out, dict):
+            out[cast("str", key)] = blanked
+        else:
+            out[cast("int", key)] = blanked
+    return out
+
+
+def blank_new_ids(root: Object, before: Json, value: Json) -> Json:
+    known = frozenset(_ids(root_place(root), before))
+    return _blank(root_place(root), value, known)
+
+
+def wire_path(path: Path) -> str:
+    parts: list[str] = []
+    for step in path.steps:
+        if isinstance(step, FieldStep):
+            parts.append(f".{step.wire}")
+        elif isinstance(step, ItemStep | AtStep):
+            parts.append("[]")
+        else:
+            parts.append("{}")
+    return "".join(parts) or "."
+
+
+def _empty_object_keys(patch: object) -> set[str]:
+    found: set[str] = set()
+    if isinstance(patch, Mapping):
+        for key, value in cast("Mapping[object, object]", patch).items():
+            if isinstance(value, Mapping) and not value and isinstance(key, str):
+                found.add(key)
+            found |= _empty_object_keys(value)
+    elif isinstance(patch, list | tuple):
+        for value in cast("list[object] | tuple[object, ...]", patch):
+            found |= _empty_object_keys(value)
+    return found
+
+
+def _fields(path: Path) -> set[str]:
+    return {step.wire for step in path.steps if isinstance(step, FieldStep)}
+
+
+def _old_kind(old: Json | BaseException) -> str | None:
+    if isinstance(old, PatchError):
+        return old.kind
+    return None
+
+
+def _old_refused(old: BaseException, new: Reading) -> Category | None:
+    if _old_kind(old) == "no_item":
+        if any(note.rule == "nothing_to_delete" for note in new.notes):
+            return "delete_of_nothing_is_a_note"
+        return "missing_name_creates"
+    if isinstance(old, LookupError):
+        return "unknown_name_creates"
+    return None
+
+
+def _left_inherited(patch: object, edits: tuple[Edit, ...]) -> bool:
+    empty = _empty_object_keys(patch)
+    return bool(edits) and all(
+        not isinstance(edit, Add | Remove | Move) and _fields(edit.path) & empty
+        for edit in edits
+    )
+
+
+def classify(
+    old: Json | BaseException,
+    new: Reading | Refusal,
+    patch: object,
+    edits: tuple[Edit, ...],
+    layer: Layer | None,
+) -> Category | None:
+    if isinstance(new, Reading) and isinstance(old, BaseException):
+        return _old_refused(old, new)
+    if isinstance(new, DocumentError) and not isinstance(old, BaseException):
+        return "server_owned_refused" if new.rule == "server_owned" else None
+    if isinstance(new, Reading) and layer == "edge" and _left_inherited(patch, edits):
+        return "empty_object_stays_inherited"
+    return None
+
+
+def _refusal_text(error: BaseException) -> str:
+    if isinstance(error, DocumentError):
+        return f"{error.rule} at {wire_path(error.path)}"
+    kind = _old_kind(error)
+    return kind if kind is not None else type(error).__name__
+
+
+def compare(
+    model_cls: type,
+    before: Json,
+    patch: object,
+    after: Json | BaseException,
+    ctx: Context,
+) -> Outcome:
+    root = schema_of(cast("type[BaseModel]", model_cls))
+    new: Reading | Refusal
+    try:
+        new = read_document(root, cast("Json", as_json(patch)), before, ctx=ctx)
+    except SchemaError:
+        return Outcome("skipped", None, model_cls.__name__)
+    except (DocumentError, LookupError) as error:
+        new = error
+    except Exception as error:  # noqa: BLE001 (an engine crash is a difference, not a test failure here)
+        return Outcome("differs", None, f"engine raised {type(error).__name__}")
+    edits: tuple[Edit, ...] = ()
+    if isinstance(after, BaseException):
+        if not isinstance(new, Reading):
+            return Outcome("both_refused", None, _refusal_text(new))
+    elif isinstance(new, Reading):
+        edits = diff(
+            root,
+            blank_new_ids(root, before, after),
+            blank_new_ids(root, before, new.value),
+            ctx.scope,
+        )
+        if not edits:
+            return Outcome("same", None, "")
+    category = classify(after, new, patch, edits, ctx.scope.layer)
+    where = (
+        wire_path(edits[0].path)
+        if edits
+        else (
+            f"new {_refusal_text(new)}"
+            if not isinstance(new, Reading)
+            else f"old {_refusal_text(cast('BaseException', after))}"
+        )
+    )
+    if category is not None:
+        return Outcome("listed", category, where)
+    return Outcome("differs", None, where)
+
+
+def _classes(obj: Object, seen: set[type]) -> None:
+    if obj.cls in seen:
+        return
+    seen.add(obj.cls)
+    stack = [field.node for field in obj.fields]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Object):
+            _classes(node, seen)
+        elif isinstance(node, List):
+            stack.append(node.item)
+        elif isinstance(node, Map):
+            stack.append(node.value)
+        elif isinstance(node, Tuple):
+            stack.extend(node.items)
+        elif isinstance(node, Union):
+            stack.extend(node.variants)
+
+
+def _below_modules() -> dict[type, set[str]]:
+    found: dict[type, set[str]] = {}
+    for module, cls in MODULE_ROOTS.items():
+        seen: set[type] = set()
+        _classes(schema_of(cls), seen)
+        for klass in seen - {cls}:
+            found.setdefault(klass, set()).add(module)
+    return found
+
+
+_BELOW: dict[type, set[str]] = {}
+
+
+def _origin(cls: type) -> type:
+    metadata = cast(
+        "dict[str, object] | None", getattr(cls, "__pydantic_generic_metadata__", None)
+    )
+    origin = None if metadata is None else metadata.get("origin")
+    return cls if origin is None else _origin(cast("type", origin))
+
+
+def module_of(cls: type) -> tuple[str | None, bool]:
+    origin = _origin(cls)
+    module = next((name for name, root in MODULE_ROOTS.items() if root is origin), None)
+    if module is not None:
+        return module, True
+    if not _BELOW:
+        _BELOW.update(_below_modules())
+    holders = _BELOW.get(origin, set())
+    ruled = holders & MODULE_RULES.keys()
+    if len(holders) == 1 or len(ruled) == 1:
+        return next(iter(ruled or holders)), True
+    return None, not ruled
+
+
+def _layer(model: VcoModel) -> Layer | None:
+    level = model.config_context
+    if level is ConfigContext.EDGE:
+        return "edge"
+    if level is ConfigContext.PROFILE:
+        return "profile"
+    return None
+
+
+class _Ready:
+    requires_load: ClassVar[bool] = False
+    loaded: bool = True
+
+
+class _Names:
+    def __init__(self, inner: IdentityResolver) -> None:
+        self.inner: IdentityResolver = inner
+
+    def resolver_for[T](self, identity_type: type[T], /) -> NameTable | None:
+        found = self.inner.resolver_for(identity_type)
+        if found is None:
+            return None
+        if hasattr(type(found), "requires_load"):
+            return cast("NameTable", found)
+        return _Ready()
+
+    def lookup[T](self, key: type[T], name: str, /) -> T:
+        return self.inner.lookup(key, name)
+
+    def lookup_by[T](
+        self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
+    ) -> T:
+        return self.inner.lookup_by(identity_type, accessor, value)
+
+    def identities[T](self, identity_type: type[T], /) -> Collection[T]:
+        return self.inner.identities(identity_type)
+
+
+def _part(part: object) -> KeyScalar:
+    if isinstance(part, str | int | float | bool):
+        return part
+    return str(part)
+
+
+def _key(key: object) -> str:
+    if isinstance(key, tuple):
+        return key_text(tuple(_part(p) for p in cast("tuple[object, ...]", key)))
+    return key if isinstance(key, str) else key_text(_part(key))
+
+
+def as_json(patch: object) -> object:
+    if type(patch) is dict:
+        items = cast("dict[object, object]", patch).items()
+        return {_key(key): as_json(value) for key, value in items}
+    if type(patch) is list:
+        return [as_json(value) for value in cast("list[object]", patch)]
+    if isinstance(patch, IntEnum | StrEnum):
+        return patch.value
+    return patch
+
+
+def _profile(model: VcoModel) -> Value:
+    binding = cast("Binding | None", getattr(model, "_binding", None))
+    if binding is None or binding.parent is None:
+        return ABSENT
+    return cast("Json", binding.parent.model_dump(mode="json", by_alias=True))
+
+
+def context_of(model: VcoModel, resolvers: object) -> Context | None:
+    module, comparable = module_of(type(model))
+    if not comparable:
+        return None
+    layer = _layer(model)
+    return Context(
+        scope=Scope(layer, module),
+        profile=_profile(model) if layer == "edge" else ABSENT,
+        names=None
+        if resolvers is None
+        else _Names(cast("IdentityResolver", resolvers)),
+    )
+
+
+_ACTIVE: ContextVar[bool] = ContextVar("target_parity_active", default=False)
+
+type MergePatch = Callable[..., object]
+
+
+def watched(original: MergePatch, outcomes: list[tuple[str, Outcome]]) -> MergePatch:
+    def watched_merge_patch(
+        self: VcoModel, patch: object, *, resolvers: object = None
+    ) -> object:
+        if _ACTIVE.get():
+            return original(self, patch, resolvers=resolvers)
+        token = _ACTIVE.set(True)
+        try:
+            ctx = context_of(self, resolvers)
+            if ctx is None:
+                outcomes.append(
+                    (type(self).__name__, Outcome("skipped", None, "below a module"))
+                )
+                return original(self, patch, resolvers=resolvers)
+            before = cast("Json", self.model_dump(mode="json", by_alias=True))
+            try:
+                result = original(self, patch, resolvers=resolvers)
+            except Exception as error:
+                outcomes.append(
+                    (
+                        type(self).__name__,
+                        compare(type(self), before, patch, error, ctx),
+                    )
+                )
+                raise
+            after = cast("Json", self.model_dump(mode="json", by_alias=True))
+            outcomes.append(
+                (type(self).__name__, compare(type(self), before, patch, after, ctx))
+            )
+            return result
+        finally:
+            _ACTIVE.reset(token)
+
+    return watched_merge_patch
+
+
+def lines_of(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> list[str]:
+    counts = Counter(o.category for _, o in outcomes if o.kind == "listed")
+    return sorted(f"{nodeid}\t{category}\t{n}" for category, n in counts.items())
+
+
+_GOLDEN_LINES: dict[str, list[str]] = {}
+
+
+def _golden() -> dict[str, list[str]]:
+    if not _GOLDEN_LINES and GOLDEN.exists():
+        for line in GOLDEN.read_text().splitlines():
+            _GOLDEN_LINES.setdefault(line.split("\t", 1)[0], []).append(line)
+    return _GOLDEN_LINES
+
+
+def failure(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> str | None:
+    differs = [f"{cls} {o.where}" for cls, o in outcomes if o.kind == "differs"]
+    if differs:
+        return "a merge and its reading as a document differ: " + "; ".join(differs)
+    produced = lines_of(nodeid, outcomes)
+    expected = _golden().get(nodeid, [])
+    if produced != expected:
+        return (
+            f"listed changes of reading differ from {GOLDEN.name}: "
+            f"expected {expected}, produced {produced}"
+        )
+    return None
+
+
+def updating() -> bool:
+    return os.environ.get("PYVELO_UPDATE_GOLDEN") == "1"
+
+
+def strict() -> bool:
+    return os.environ.get("PYVELO_PARITY_STRICT") == "1"
+
+
+def reporting() -> bool:
+    return os.environ.get("PYVELO_PARITY_REPORT") == "1"
+
+
+SEEN: list[list[str]] = []
+RAN: dict[str, list[str]] = {}
+
+
+def record(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> None:
+    SEEN.extend([nodeid, cls, o.kind, o.category or "", o.where] for cls, o in outcomes)
+    RAN[nodeid] = lines_of(nodeid, outcomes)
+
+
+def write_golden(ran: Mapping[str, list[str]]) -> None:
+    kept = {k: v for k, v in _golden().items() if k not in ran}
+    lines = sorted(line for group in (*kept.values(), *ran.values()) for line in group)
+    _ = GOLDEN.write_text("".join(f"{line}\n" for line in lines))
+
+
+def summary(seen: list[list[str]]) -> list[str]:
+    out = [f"target parity: {len(seen)} merges"]
+    out += [f"  {kind}: {n}" for kind, n in sorted(Counter(r[2] for r in seen).items())]
+    listed = Counter((r[3], r[1]) for r in seen if r[2] == "listed")
+    out += [f"  listed {c} {cls}: {n}" for (c, cls), n in sorted(listed.items())]
+    differs = Counter((r[1], r[4]) for r in seen if r[2] == "differs")
+    out += [f"  differs {cls} {w}: {n}" for (cls, w), n in sorted(differs.items())]
+    skipped = Counter((r[1], r[4]) for r in seen if r[2] == "skipped")
+    out += [f"  skipped {cls} {w}: {n}" for (cls, w), n in sorted(skipped.items())]
+    return out
+
+
+def dumps(seen: list[list[str]], ran: Mapping[str, list[str]]) -> str:
+    return json.dumps({"seen": seen, "ran": ran})
+
+
+def loads(text: str) -> tuple[list[list[str]], dict[str, list[str]]]:
+    data = cast("dict[str, object]", json.loads(text))
+    return (
+        cast("list[list[str]]", data["seen"]),
+        cast("dict[str, list[str]]", data["ran"]),
+    )

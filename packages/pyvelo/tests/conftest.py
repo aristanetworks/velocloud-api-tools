@@ -3,10 +3,12 @@
 JSON-RPC response builders, mock VCO client, segment resolver factory.
 """
 
+from collections.abc import Generator, Iterator
 from typing import cast
 
 import pytest
 from _pytest.mark.expression import Expression
+from pyvelo.core import VcoModel
 from pyvelo.testing import (
     FakeEdge,
     FakeSegment,
@@ -17,6 +19,7 @@ from pyvelo.testing import (
 )
 from pyvelo.testing import make_segment_resolver as _make_segment_resolver
 
+from . import target_parity
 from ._type_support import (
     JsonRpcResponseFactory,
     MockVcoClientFactory,
@@ -30,6 +33,8 @@ __all__ = [
     "make_jsonrpc_response",
     "make_transport",
 ]
+
+_CALL_PASSED = pytest.StashKey[bool]()
 
 # The marks of a live test that only reads, and of one that writes.
 _LIVE_MARKS = ({"integration"}, {"integration", "live_write"})
@@ -72,3 +77,63 @@ def make_segment_resolver() -> SegmentResolverFactory:
 async def mock_vco_client() -> MockVcoClientFactory:
     """Factory that creates a VcoClient backed by a MockTransport."""
     return cast("MockVcoClientFactory", mock_vco_client_factory())
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    if call.when == "call":
+        item.stash[_CALL_PASSED] = report.passed
+    return report
+
+
+@pytest.fixture(autouse=True)
+def _target_parity(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    if request.node.get_closest_marker("integration"):
+        yield
+        return
+    outcomes: list[tuple[str, target_parity.Outcome]] = []
+    watched = target_parity.watched(VcoModel.merge_patch, outcomes)
+    monkeypatch.setattr(VcoModel, "merge_patch", watched)
+    yield
+    if not request.node.stash.get(_CALL_PASSED, False):
+        return
+    nodeid: str = request.node.nodeid
+    target_parity.record(nodeid, outcomes)
+    if not target_parity.strict() or target_parity.updating():
+        return
+    failure = target_parity.failure(nodeid, outcomes)
+    if failure is not None:
+        pytest.fail(failure, pytrace=False)
+
+
+def pytest_testnodedown(node: object, error: object) -> None:
+    del error
+    output = cast("dict[str, str]", getattr(node, "workeroutput", {}))
+    text = output.get("target_parity")
+    if text is not None:
+        seen, ran = target_parity.loads(text)
+        target_parity.SEEN.extend(seen)
+        target_parity.RAN.update(ran)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    output = cast(
+        "dict[str, str] | None", getattr(session.config, "workeroutput", None)
+    )
+    if output is not None:
+        output["target_parity"] = target_parity.dumps(
+            target_parity.SEEN, target_parity.RAN
+        )
+    elif target_parity.updating() and target_parity.RAN:
+        target_parity.write_golden(target_parity.RAN)
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    if target_parity.reporting():
+        for line in target_parity.summary(target_parity.SEEN):
+            terminalreporter.write_line(line)
