@@ -3088,7 +3088,7 @@ def _check_list_value(
         form = _compared_key(spec, key_form(key))
         if key is not None and form is not None:
             if form in seen:
-                raise _repeated_key(spec, seen[form], index, key, path, paired=False)
+                raise _repeated_key(seen[form], index, key, path)
             seen[form] = index
         alt = _alt_key(spec, item)
         if alt is not None:
@@ -3099,26 +3099,35 @@ def _check_list_value(
             seen_alt[alt] = index
 
 
-def _repeated_key(  # noqa: PLR0913 (the two items, the key and where, as callers have them)
-    spec: _ListSpec,
-    other: int,
-    extra: int,
-    key: KeyValue,
-    path: Path,
-    *,
-    paired: bool,
+def _repeated_key(first: int, second: int, key: KeyValue, path: Path) -> PatchError:
+    """The refusal of items *first* and *second* of a list value, which repeat *key*.
+
+    No item of the list as it stands is either of them.
+    """
+    return PatchError(
+        f"items #{first} and #{second} have one key, {_show_key(key)}: the items "
+        f"of a keyed list have distinct keys; give item #{second} another key, "
+        "or leave it out",
+        path,
+        "duplicate",
+    )
+
+
+def _added_held_key(
+    spec: _ListSpec, other: int, extra: int, key: KeyValue, path: Path
 ) -> PatchError:
     """The refusal of items *other* and *extra* of a list value, which give one *key*.
 
-    Item *extra* would be an add of a key the list already has. *paired* is
-    for a list value paired with the list (``_reconcile_list``): an item of
-    it that gives the alt key of a stored item changes that item.
+    The list holds *key*, and fewer items of it than the value gives, so item
+    *extra* pairs with none: it would be an add of a key the list already
+    has. In a list with an alt key, an item that gives a stored item's alt
+    key changes that item.
     """
     first, second = sorted((other, extra))
     hint = (
         "give the alt key of the stored item it is for, to change that item, "
         "or give one fewer item"
-        if paired and spec.alt_path is not None
+        if spec.alt_path is not None
         else "give one fewer item"
     )
     return PatchError(
@@ -3987,7 +3996,9 @@ def _refuse_repeated_value_keys(
 
     An item is an add when it pairs with no item (*partners*). Items that
     each pair with an item of one key, which the list as read repeats, are
-    kept. ``PatchError`` (``duplicate``) at *path*.
+    kept. ``PatchError`` (``duplicate``) at *path*: an add of a key the list
+    holds (``_added_held_key``) where another item of the key pairs, else two
+    items that repeat a key (``_repeated_key``).
     """
     by_key: dict[KeyForm, list[int]] = {}
     for index, item in enumerate(given):
@@ -3998,12 +4009,15 @@ def _refuse_repeated_value_keys(
         added = [i for i in indexes if partners[i] is None]
         if len(indexes) < 2 or not added:  # noqa: PLR2004 (two items repeat a key)
             continue
-        extra = added[0]
-        other = next(i for i in indexes if i != extra)
+        held = len(added) < len(indexes)
+        extra = added[0] if held else indexes[1]
         key = given[extra].key
         if key is None:
             raise AssertionError("a repeated key is a key")
-        raise _repeated_key(spec, other, extra, key, path, paired=True)
+        if not held:
+            raise _repeated_key(indexes[0], extra, key, path)
+        other = next(i for i in indexes if i != extra)
+        raise _added_held_key(spec, other, extra, key, path)
 
 
 def _new_value_item(

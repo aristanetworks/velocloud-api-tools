@@ -224,6 +224,20 @@ def test_a_key_given_twice_where_one_item_has_it_is_refused() -> None:
     )
 
 
+def test_a_new_key_given_twice_is_refused_as_a_repeated_key() -> None:
+    # The list holds no Z: both items would be adds, and no stored item is
+    # one of them.
+    module = qos_module()
+    value = [*dumped(guest_rules(module)), template_rule("Z"), template_rule("Z")]
+    with pytest.raises(PatchError) as raised:
+        _ = module.data.merge_patch(rules_patch(value))
+    assert raised.value.kind == "duplicate"
+    assert raised.value.message == (
+        "items #3 and #4 have one key, 'Z': the items of a keyed list have "
+        "distinct keys; give item #4 another key, or leave it out"
+    )
+
+
 def test_a_key_the_list_repeats_given_once_more_is_refused_as_an_add() -> None:
     # The list holds two items named N: a value with three of them pairs two
     # and would add the third, a key the list already has.

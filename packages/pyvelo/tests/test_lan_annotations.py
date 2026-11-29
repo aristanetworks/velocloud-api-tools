@@ -250,6 +250,26 @@ def test_a_list_value_with_one_mac_in_two_cases_is_refused() -> None:
     assert [f.mac_address for f in now.fixed_ips] == [MAC_1, MAC_2]
 
 
+def test_a_new_list_with_one_mac_in_two_cases_is_refused() -> None:
+    # The reservations of a network the patch adds are a list of its own:
+    # no stored reservation is either item.
+    settings = LanSettings.model_validate(
+        {"networks": [], "interfaces": []},
+        context={"config_level": ConfigContext.EDGE},
+    )
+    with pytest.raises(PatchError) as exc:
+        _ = settings.merge_patch(
+            {"networks": [{"name": "n", "vlan_id": 7, "fixed_ips": TWO_CASES}]}
+        )
+    assert exc.value.kind == "duplicate"
+    assert str(exc.value) == (
+        f'networks["7"].fixed_ips: items #0 and #1 have one key, {UPPER_1!r}: '
+        "the items of a keyed list have distinct keys; give item #1 another "
+        "key, or leave it out"
+    )
+    assert settings.networks == []
+
+
 def test_a_list_value_with_one_mac_in_two_cases_is_left_out_of_a_patch() -> None:
     change = RawChange(
         "fixedIp",
