@@ -43,6 +43,7 @@ from pyvelo.engine.normalize import (
     strip_owned,
 )
 from pyvelo.engine.pairing import (
+    ListKeys,
     Selection,
     alt_of,
     close_names,
@@ -454,7 +455,12 @@ def turn_on_flags(  # noqa: PLR0913 (the place is optional, as in changed)
     rebuilt: bool = False,
     place: Place | None = None,
 ) -> dict[str, Json]:
-    flags = legacy.flag_fields(obj)
+    flags = tuple(
+        flag
+        for flag in legacy.flag_fields(obj)
+        if not is_dict(before)
+        or not isinstance(legacy.context_default(flag, scope.layer), Absent)
+    )
     if not flags or not (rebuilt or changed(obj, before, after, scope, place=place)):
         return after
     turned = copy_json(after)
@@ -844,6 +850,7 @@ class _Reader:
     pins: list[Path] = field(default_factory=list[Path])
     reached: list[Path] = field(default_factory=list[Path])
     notes: list[Note] = field(default_factory=list[Note])
+    building: int = 0
 
     @property
     def scope(self) -> Scope:
@@ -931,7 +938,11 @@ class _Reader:
         result = _assembled(obj, within.held, outcomes)
         if result is None:
             return stored if is_dict(stored) else {}
-        turned = turn_on_flags(obj, stored, result, self.scope, place=place)
+        turned = (
+            result
+            if self.building
+            else turn_on_flags(obj, stored, result, self.scope, place=place)
+        )
         if turned is not result:
             for flag in legacy.flag_fields(obj):
                 at = place.path.child(FieldStep(flag.wire))
@@ -1126,10 +1137,16 @@ class _Reader:
             return old
         return self.plain(here, body, old, profile)
 
-    def built(self, here: Place, given: Json, profile: Value, text: str) -> Json:
+    def built(
+        self, here: Place, given: Json, profile: Value, text: str, *, whole: bool = True
+    ) -> Json:
         if not is_dict(given):
             return self.scalar(here, given, None)
-        value = self.plain(here, given, ABSENT, profile)
+        self.building += whole
+        try:
+            value = self.plain(here, given, ABSENT, profile)
+        finally:
+            self.building -= whole
         chosen = place_variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return value
@@ -1178,8 +1195,9 @@ class _Reader:
     ) -> None:
         keys: set[str] = set()
         alts: set[str] = set()
+        steps = ListKeys(here, given, self.scope)
         for index, item in enumerate(given):
-            where = here.path.child(item_step(here, given, index, self.scope))
+            where = here.path.child(steps.step(given, index))
             alt = alt_of(here, item, self.scope)
             key = None if index in paired else key_of(here, item, self.scope)
             for found, seen in ((alt, alts), (key, keys)):
@@ -1203,8 +1221,9 @@ class _Reader:
         paired = {j: i for i, j in matching.pairs}
         self.refuse_repeats(here, given, paired)
         result: list[Json] = []
+        keys = ListKeys(here, given, self.scope)
         for index, item in enumerate(given):
-            step = item_step(here, given, index, self.scope)
+            step = keys.step(given, index)
             at = item_place(here, step)
             was = paired.get(index)
             edge_item = item if was is None else stored[was]
@@ -1507,7 +1526,7 @@ class _Items:
             self.here, self.profile, AtStep(slot), given, self.scope
         )
         if _objects(at.node):
-            value = self.reader.built(at, given, prof, text)
+            value = self.reader.built(at, given, prof, text, whole=op.kind == "add")
         elif is_dict(given):
             raise DocumentError(where, "directive")
         else:

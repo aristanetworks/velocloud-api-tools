@@ -173,3 +173,37 @@ def test_an_edited_export_converges_after_one_apply() -> None:
     assert saved == qos_edge({"lsInputType": "bandwidth", "override": True})
     again = read_document(root, edited, saved, ctx=ctx)
     assert plan_edits(root, saved, again, EDGE_QOS) == ()
+
+
+PROFILE_DS = Scope(layer="profile", module="deviceSettings")
+
+
+def test_a_profile_change_turns_on_no_flag_the_profile_does_not_hold() -> None:
+    obj, flag, sibling = routed_interface_fields()
+    after: dict[str, Json] = {sibling.wire: True}
+    assert turn_on_flags(obj, {sibling.wire: False}, after, PROFILE_DS) is after
+    assert flag not in after
+
+
+def test_a_profile_object_built_from_the_document_turns_its_flags_on() -> None:
+    obj, flag, sibling = routed_interface_fields()
+    after: dict[str, Json] = {sibling.wire: True}
+    assert turn_on_flags(obj, ABSENT, after, PROFILE_DS)[flag] is True
+
+
+def test_an_added_item_turns_on_no_flag() -> None:
+    root = schema_of(DeviceSettingsData)
+    document: Json = {
+        "lan": {"networks": {"3": {"_op": "add", "name": "3", "segment_id": 0}}}
+    }
+    stored: Json = {"lan": {"networks": []}}
+    scope = Scope(module="deviceSettings")
+    value = read_document(root, document, stored, ctx=Context(scope)).value
+    assert is_dict(value)
+    lan = value["lan"]
+    assert is_dict(lan)
+    networks = lan["networks"]
+    assert isinstance(networks, list)
+    (network,) = networks
+    assert is_dict(network)
+    assert network.get("override") is not True
