@@ -418,6 +418,6 @@ def test_null_unsets_a_stored_value_a_field_with_no_default_holds() -> None:
     assert target(root, {"both": None}, {"both": 5}) == {}
     held: Json = {"both": None}
     assert target(root, {"both": None}, held) is held
-    assert target(root, {"both": None}, {}) == {}
+    assert target(root, {"both": None}, {}) == {"both": None}
     built = target(schema_of(_LooseHolder), {"sub": {"both": None}}, {})
     assert built == {"sub": {"both": None}}

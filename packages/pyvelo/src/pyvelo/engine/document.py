@@ -625,7 +625,7 @@ def _refuse_selector_entry(
 def _unset_by_null(slot: "_Slot", scope: Scope) -> bool:
     named = slot.named
     return (
-        slot.old is not None
+        not _absent_or_null(slot.old)
         and named.nullable
         and not named.required
         and not layers.inherits_here(named, scope)
