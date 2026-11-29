@@ -26,6 +26,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     CATEGORIES,
     GOLDEN,
     NEW_ID,
+    SKIPPED,
     Outcome,
     blank_new_ids,
     classify,
@@ -63,14 +64,19 @@ class _Login(VcoModel):
     pass_word: Annotated[str | None, Secret()] = None
 
 
+class _Mapped(VcoModel):
+    cos_mapping: _Flag = ModelField(default_factory=_Flag)
+    settings: _Flag = ModelField(default_factory=_Flag)
+
+
 CTX = Context()
 UNSCOPED = Scope()
 EDGE = Scope("edge")
 ROWS = schema_of(_Rows)
 
 
-def refusal(kind: str) -> PatchError:
-    return PatchError("refused", PatchPath(()), kind)  # pyright: ignore[reportArgumentType]
+def refusal(kind: str, *parts: str) -> PatchError:
+    return PatchError("refused", PatchPath(parts), kind)  # pyright: ignore[reportArgumentType]
 
 
 def test_a_merge_and_its_reading_that_agree_are_the_same() -> None:
@@ -128,8 +134,12 @@ def test_items_added_with_different_new_ids_are_the_same() -> None:
 
 def test_a_missing_name_the_reading_creates_is_listed() -> None:
     patch: Json = {"rows": {"b": {"level": 1}}}
-    outcome = compare(_Rows, {"rows": []}, patch, refusal("no_item"), CTX)
+    old = refusal("no_item", "rows", "b")
+    outcome = compare(_Rows, {"rows": []}, patch, old, CTX)
     assert (outcome.kind, outcome.category) == ("listed", "missing_name_creates")
+    assert outcome.where == "old no_item"
+    elsewhere = refusal("no_item", "count")
+    assert compare(_Rows, {"rows": []}, patch, elsewhere, CTX).kind == "differs"
 
 
 def test_a_delete_of_nothing_is_listed_as_a_note() -> None:
@@ -153,11 +163,20 @@ def test_an_empty_object_left_inherited_on_an_edge_is_listed() -> None:
 
 
 def test_an_empty_object_under_its_attribute_name_is_listed() -> None:
+    root = schema_of(_Mapped)
     path = Path((FieldStep("cosMapping"), FieldStep("override")))
     edit = Set(path, before=True, after=False)
     reading = Reading({"cosMapping": {}})
-    category = classify({}, reading, {"cos_mapping": {}}, (edit,), EDGE, root=ROWS)
+    category = classify({}, reading, {"cos_mapping": {}}, (edit,), EDGE, root=root)
     assert category == "empty_object_stays_inherited"
+
+
+def test_an_empty_object_elsewhere_does_not_list_an_edit() -> None:
+    root = schema_of(_Mapped)
+    path = Path((FieldStep("cosMapping"), FieldStep("override")))
+    edit = Set(path, before=True, after=False)
+    patch = {"settings": {}, "cos_mapping": {"override": False}}
+    assert classify({}, Reading({}), patch, (edit,), EDGE, root=root) is None
 
 
 def test_an_unknown_name_the_reading_creates_is_listed() -> None:
@@ -188,10 +207,29 @@ def test_a_fixed_list_the_reading_does_not_check_is_listed() -> None:
 
 
 def test_a_stated_flag_the_old_engine_refuses_is_listed() -> None:
+    root = schema_of(_Mapped)
     old = PatchError("refused", PatchPath(("settings", "override")), "invalid_value")
-    patch = {"settings": {"override": True}}
-    assert classify(old, Reading({}), patch, (), UNSCOPED, root=ROWS) == "flag_stated"
-    assert classify(old, Reading({}), {}, (), UNSCOPED, root=ROWS) is None
+    before: Json = {"settings": {"override": False}}
+    turned = Reading({"settings": {"override": True}})
+    for patch, expected in (
+        ({"settings": {"override": True}}, "flag_stated"),
+        ({"settings": {"override": False}}, None),
+        ({"cos_mapping": {"override": True}}, None),
+        ({}, None),
+    ):
+        category = classify(old, turned, patch, (), UNSCOPED, root=root, before=before)
+        assert category == expected
+    unchanged = Reading(before)
+    said = {"settings": {"override": False}}
+    category = classify(old, unchanged, said, (), UNSCOPED, root=root, before=before)
+    assert category == "flag_stated"
+    more = Reading({"settings": {"override": True}, "cosMapping": {"override": True}})
+    said = {"settings": {"override": True}}
+    assert classify(old, more, said, (), UNSCOPED, root=root, before=before) is None
+    said = {"settings": {"override": True}, "cos_mapping": {"override": True}}
+    assert classify(old, more, said, (), UNSCOPED, root=root, before=before) == (
+        "flag_stated"
+    )
 
 
 def test_a_flag_that_contradicts_a_change_is_listed() -> None:
@@ -222,18 +260,23 @@ def test_a_scope_reaches_the_reading() -> None:
 def test_every_row_of_the_golden_file_is_a_listed_category() -> None:
     lines = GOLDEN.read_text().splitlines()
     rows = [line.split("\t") for line in lines]
-    assert all(len(row) == 3 for row in rows)
-    assert all(row[1] in CATEGORIES and int(row[2]) > 0 for row in rows)
+    assert all(len(row) == 5 for row in rows)
+    assert all(row[1] in (*CATEGORIES, SKIPPED) and int(row[4]) > 0 for row in rows)
+    assert all(row[2] and row[3] for row in rows)
+    assert len({tuple(row[:4]) for row in rows}) == len(rows)
     assert lines == sorted(lines, key=golden_order)
 
 
 def test_a_text_two_readings_took_to_two_items_is_listed() -> None:
-    old = refusal("several_items")
-    category = classify(old, Reading({}), {}, (), UNSCOPED, root=ROWS, before={})
+    old = refusal("several_items", "rows", "a")
+    before: Json = {"rows": [{"name": "a"}]}
+    changed = Reading({"rows": [{"name": "a", "level": 1}]})
+    category = classify(old, changed, {}, (), UNSCOPED, root=ROWS, before=before)
     assert category == "key_typed_by_field"
-    added = Reading({"rows": [{"name": "a"}]})
-    before: Json = {"rows": []}
+    added = Reading({"rows": [{"name": "a"}, {"name": "b"}]})
     assert classify(old, added, {}, (), UNSCOPED, root=ROWS, before=before) is None
+    outside = Reading({"rows": [{"name": "a"}], "count": 1})
+    assert classify(old, outside, {}, (), UNSCOPED, root=ROWS, before=before) is None
 
 
 def test_null_set_where_nothing_or_null_is_stored_is_listed() -> None:
@@ -241,13 +284,20 @@ def test_null_set_where_nothing_or_null_is_stored_is_listed() -> None:
     reading = Reading({"both": None})
     category = classify({}, reading, {"both": None}, (edit,), UNSCOPED, root=ROWS)
     assert category == "null_sets_null"
+    unsaid = {"both": {"x": None}}
+    assert classify({}, reading, unsaid, (edit,), UNSCOPED, root=ROWS) is None
 
 
 def test_a_flag_kept_on_a_profile_is_listed() -> None:
     path = Path((FieldStep("lan"), FieldStep("override")))
     edit = Set(path, before=ABSENT, after=True)
-    category = classify({}, Reading({}), {}, (edit,), Scope("profile"), root=ROWS)
-    assert category == "profile_flag_kept"
+    profile = Scope("profile")
+    for patch, expected in (
+        ({"lan": {"override": True}}, "profile_flag_kept"),
+        ({"lan": {"override": False}}, None),
+        ({}, None),
+    ):
+        assert classify({}, Reading({}), patch, (edit,), profile, root=ROWS) == expected
 
 
 def test_a_selector_form_that_is_an_items_key_is_listed() -> None:
@@ -296,7 +346,15 @@ def test_a_known_defect_is_listed_apart_from_reading_changes(
 ) -> None:
     monkeypatch.setitem(target_parity.KNOWN_DEFECTS, ("_Rows", ".count"), "a reason")
     outcome = compare(_Rows, {"count": 1}, {"count": 2}, {"count": 3}, CTX)
-    assert outcome == Outcome("listed", "known_defect", ".count")
+    assert (outcome.kind, outcome.category, outcome.where) == (
+        "listed",
+        "known_defect",
+        ".count",
+    )
+    again = compare(_Rows, {"count": 1}, {"count": 2}, {"count": 3}, CTX)
+    assert again.digest == outcome.digest != ""
+    moved = compare(_Rows, {"count": 1}, {"count": 4}, {"count": 3}, CTX)
+    assert moved.digest != outcome.digest
     other = compare(_Rows, {"level": 1}, {}, {"rows": [{"name": "x"}]}, CTX)
     assert other.kind == "differs"
 
@@ -380,11 +438,38 @@ def test_a_golden_line_of_a_test_not_collected_is_stale_and_dropped(
     assert stale({"kept::t"}) == ["gone::t\tnull_sets_null\t1"]
     ran = {
         "new::t": lines_of(
-            "new::t", [("_Rows", Outcome("listed", "known_defect", "."))]
+            "new::t", [("_Rows", Outcome("listed", "known_defect", ".", "d"))]
         )
     }
     write_golden(ran, {"kept::t", "new::t"})
     assert golden.read_text().splitlines() == [
         "kept::t\tnull_sets_null\t1",
-        "new::t\tknown_defect\t1",
+        "new::t\tknown_defect\t.\td\t1",
     ]
+
+
+def test_a_line_names_where_and_how_a_listed_merge_differs_and_counts_skips() -> None:
+    outcomes = [
+        ("_Rows", Outcome("listed", "null_sets_null", ".count", "a1")),
+        ("_Rows", Outcome("listed", "null_sets_null", ".count", "a1")),
+        ("_Rows", Outcome("listed", "null_sets_null", ".count", "b2")),
+        ("_Rows", Outcome("skipped", None, "_Flagged")),
+        ("_Rows", Outcome("same", None, "")),
+    ]
+    assert lines_of("t", outcomes) == [
+        "t\tnull_sets_null\t.count\ta1\t2",
+        "t\tnull_sets_null\t.count\tb2\t1",
+        "t\tskipped\t_Flagged\t-\t1",
+    ]
+
+
+def test_an_engine_lookup_error_is_a_difference_not_a_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def lookup(*args: object, **kwargs: object) -> Reading:
+        del args, kwargs
+        raise KeyError
+
+    monkeypatch.setattr(target_parity, "read_document", lookup)
+    outcome = compare(_Rows, {}, {"count": 1}, refusal("no_item"), CTX)
+    assert outcome == Outcome("differs", None, "engine raised KeyError")

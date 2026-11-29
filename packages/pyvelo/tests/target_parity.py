@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -104,9 +105,10 @@ class Outcome:
     kind: Kind
     category: Category | None
     where: str
+    digest: str = ""
 
 
-type Refusal = DocumentError | LookupError
+type Refusal = DocumentError
 
 
 def _children(place: Place, value: Json) -> Iterator[tuple[str | int, Place]]:
@@ -179,25 +181,71 @@ def wire_path(path: Path) -> str:
     return "".join(parts) or "."
 
 
-def _empty_object_keys(patch: object) -> set[str]:
-    found: set[str] = set()
-    if isinstance(patch, Mapping):
-        for key, value in cast("Mapping[object, object]", patch).items():
-            if isinstance(value, Mapping) and not value and isinstance(key, str):
-                found.add(_folded(key))
-            found |= _empty_object_keys(value)
-    elif isinstance(patch, list | tuple):
-        for value in cast("list[object] | tuple[object, ...]", patch):
-            found |= _empty_object_keys(value)
+def _steps_of(nodes: list[Node], part: object) -> tuple[str, list[Node]] | None:
+    for node in flat(nodes):
+        if isinstance(node, Object) and isinstance(part, str):
+            field = node.by_key(part)
+            if field is not None:
+                return f".{field.wire}", [field.node]
+        elif isinstance(node, List):
+            return "[]", [node.item]
+        elif isinstance(node, Map):
+            return "{}", [node.value]
+        elif (
+            isinstance(node, Tuple) and isinstance(part, int) and part < len(node.items)
+        ):
+            return "[]", [node.items[part]]
+    if isinstance(part, str) and (
+        not nodes or any(isinstance(n, Object) for n in flat(nodes))
+    ):
+        return f".{part}", []
+    return None
+
+
+def _stated(root: Object, patch: object) -> dict[str, list[object]]:
+    found: dict[str, list[object]] = {}
+
+    def walk(nodes: list[Node], value: object, at: str) -> None:
+        found.setdefault(at or ".", []).append(value)
+        if isinstance(value, Mapping):
+            parts = cast("Mapping[object, object]", value).items()
+        elif isinstance(value, list | tuple):
+            parts = enumerate(cast("list[object] | tuple[object, ...]", value))
+        else:
+            return
+        for part, below in parts:
+            step = _steps_of(nodes, part)
+            if step is not None:
+                walk(step[1], below, at + step[0])
+
+    walk([root], patch, "")
     return found
 
 
-def _folded(name: str) -> str:
-    return name.replace("_", "").casefold()
+def _stated_at(stated: dict[str, list[object]], path: Path, value: object) -> bool:
+    return any(
+        type(v) is type(value) and v == value for v in stated.get(wire_path(path), [])
+    )
 
 
-def _fields(path: Path) -> set[str]:
-    return {_folded(step.wire) for step in path.steps if isinstance(step, FieldStep)}
+def _is_empty_object(value: object) -> bool:
+    return isinstance(value, Mapping) and not value
+
+
+def _old_item(root: Object, old: BaseException) -> tuple[str, str] | None:
+    if not isinstance(old, PatchError):
+        return None
+    nodes: list[Node] = [root]
+    at = ""
+    item: tuple[str, str] | None = None
+    for part in old.path.parts:
+        step = _steps_of(nodes, part)
+        if step is None:
+            break
+        if step[0] in {"[]", "{}"}:
+            item = (at or ".", at + step[0])
+        at, nodes = at + step[0], step[1]
+    return item
 
 
 _FLAG = "override"
@@ -224,13 +272,6 @@ class _Case:
     def edits_to(self, value: Json) -> tuple[Edit, ...]:
         blanked = blank_new_ids(self.root, self.before, value)
         return diff(self.root, self.before, blanked, self.scope)
-
-
-def _creates(edits: tuple[Edit, ...]) -> bool:
-    return any(
-        isinstance(e, Add) or (isinstance(e, Set) and isinstance(e.before, Absent))
-        for e in edits
-    )
 
 
 def _below(nodes: list[Node]) -> Iterator[Field]:
@@ -272,47 +313,69 @@ def _prefix_fields(root: Object, edit: Edit) -> Iterator[Field]:
         yield from fields_at(root, Path(steps[:depth]))
 
 
-def _stated_flags(patch: object) -> list[object]:
-    found: list[object] = []
-    if isinstance(patch, Mapping):
-        for key, value in cast("Mapping[object, object]", patch).items():
-            if key == _FLAG:
-                found.append(value)
-            found.extend(_stated_flags(value))
-    elif isinstance(patch, list | tuple):
-        for value in cast("list[object] | tuple[object, ...]", patch):
-            found.extend(_stated_flags(value))
-    return found
+def _flag_sets(edits: tuple[Edit, ...]) -> list[Set]:
+    return [e for e in _sets(edits) if e.path.steps[-1:] == (FieldStep(_FLAG),)]
 
 
-def _flags_as_stated(edits: tuple[Edit, ...], stated: list[object]) -> bool:
-    return all(
-        e.after in stated
-        for e in _sets(edits)
-        if e.path.steps[-1:] == (FieldStep(_FLAG),)
+def _flags_as_stated(case: _Case, edits: tuple[Edit, ...]) -> bool:
+    stated = _stated(case.root, case.patch)
+    flags = _flag_sets(edits)
+    return all(_stated_at(stated, e.path, e.after) for e in flags) and all(
+        wire_path(e.path) in stated for e in edits if e not in flags
     )
 
 
-def _fixed_list(case: _Case, new: Reading, edits: tuple[Edit, ...]) -> Category | None:
+def _within(edit: Edit, item: str) -> bool:
+    where = wire_path(edit.path)
+    return where == item or where.startswith((f"{item}.", f"{item}[", f"{item}{{"))
+
+
+def _one_item(
+    case: _Case, old: BaseException, new: Reading, edits: tuple[Edit, ...]
+) -> Category | None:
     del new
-    return "fixed_list_unchecked" if any(_fixed(case.root, e) for e in edits) else None
+    selected = _old_item(case.root, old)
+    if selected is None or any(isinstance(e, Add | Remove) for e in edits):
+        return None
+    inside = all(_within(e, selected[1]) for e in edits)
+    return "key_typed_by_field" if inside else None
 
 
-def _one_item(case: _Case, new: Reading, edits: tuple[Edit, ...]) -> Category | None:
-    del case, new
-    added = any(isinstance(e, Add | Remove) for e in edits)
-    return None if added else "key_typed_by_field"
+def _created_at(edits: tuple[Edit, ...], selected: tuple[str, str]) -> bool:
+    holder, item = selected
+    return any(
+        (isinstance(e, Add) and wire_path(e.path) == holder)
+        or (
+            isinstance(e, Set)
+            and isinstance(e.before, Absent)
+            and (wire_path(e.path) == holder or _within(e, item))
+        )
+        for e in edits
+    )
 
 
-def _no_item(case: _Case, new: Reading, edits: tuple[Edit, ...]) -> Category | None:
-    del case
+def _no_item(
+    case: _Case, old: BaseException, new: Reading, edits: tuple[Edit, ...]
+) -> Category | None:
     if any(note.rule == "nothing_to_delete" for note in new.notes):
         removed = any(isinstance(e, Remove) for e in edits)
         return None if removed else "delete_of_nothing_is_a_note"
-    return "missing_name_creates" if _creates(edits) else None
+    selected = _old_item(case.root, old)
+    if selected is None or not _created_at(edits, selected):
+        return None
+    return "missing_name_creates"
 
 
-type _Check = Callable[[_Case, Reading, tuple[Edit, ...]], Category | None]
+def _fixed_list(
+    case: _Case, old: BaseException, new: Reading, edits: tuple[Edit, ...]
+) -> Category | None:
+    del old, new
+    return "fixed_list_unchecked" if any(_fixed(case.root, e) for e in edits) else None
+
+
+type _Check = Callable[
+    [_Case, BaseException, Reading, tuple[Edit, ...]], Category | None
+]
 
 _OLD_CHECKS: dict[str, _Check] = {
     "fixed_list": _fixed_list,
@@ -325,10 +388,9 @@ def _old_refused(old: BaseException, new: Reading, case: _Case) -> Category | No
     kind = _old_kind(old)
     edits = case.edits_to(new.value)
     if kind in _OLD_CHECKS:
-        return _OLD_CHECKS[kind](case, new, edits)
+        return _OLD_CHECKS[kind](case, old, new, edits)
     if kind == "invalid_value" and _ends_at_flag(old):
-        stated = _stated_flags(case.patch)
-        return "flag_stated" if stated and _flags_as_stated(edits, stated) else None
+        return "flag_stated" if _flags_as_stated(case, edits) else None
     if isinstance(old, LookupError):
         named = any(_names_an_identity(case.root, e) for e in edits)
         return "unknown_name_creates" if named else None
@@ -385,41 +447,49 @@ def _sets(edits: tuple[Edit, ...]) -> list[Set]:
     return [edit for edit in edits if isinstance(edit, Set)]
 
 
-def _null_kept(edits: tuple[Edit, ...]) -> bool:
+def _null_kept(case: _Case, edits: tuple[Edit, ...]) -> bool:
     sets = _sets(edits)
+    stated = _stated(case.root, case.patch)
     return len(sets) == len(edits) > 0 and all(
-        isinstance(e.before, Absent) and e.after is None for e in sets
+        isinstance(e.before, Absent)
+        and e.after is None
+        and _stated_at(stated, e.path, None)
+        for e in sets
     )
 
 
-def _profile_flag_kept(edits: tuple[Edit, ...], layer: Layer | None) -> bool:
-    sets = _sets(edits)
+def _profile_flag_kept(case: _Case, edits: tuple[Edit, ...]) -> bool:
+    flags = _flag_sets(edits)
+    stated = _stated(case.root, case.patch)
     return (
-        layer == "profile"
-        and len(sets) == len(edits) > 0
+        case.scope.layer == "profile"
+        and len(flags) == len(edits) > 0
         and all(
-            isinstance(e.before, Absent)
-            and e.path.steps
-            and e.path.steps[-1] == FieldStep(_FLAG)
-            for e in sets
+            isinstance(e.before, Absent) and _stated_at(stated, e.path, e.after)
+            for e in flags
         )
     )
 
 
 def _value_change(case: _Case, edits: tuple[Edit, ...]) -> Category | None:
-    if _null_kept(edits):
+    if _null_kept(case, edits):
         return "null_sets_null"
-    if _profile_flag_kept(edits, case.scope.layer):
+    if _profile_flag_kept(case, edits):
         return "profile_flag_kept"
     if _syntax_names_an_item(case):
         return "selector_syntax_over_key"
     return None
 
 
-def _left_inherited(patch: object, edits: tuple[Edit, ...]) -> bool:
-    empty = _empty_object_keys(patch)
+def _left_inherited(case: _Case, edits: tuple[Edit, ...]) -> bool:
+    stated = _stated(case.root, case.patch)
+    empty = {at for at, values in stated.items() if any(map(_is_empty_object, values))}
     return bool(edits) and all(
-        not isinstance(edit, Add | Remove | Move) and _fields(edit.path) & empty
+        not isinstance(edit, Add | Remove | Move)
+        and any(
+            wire_path(Path(edit.path.steps[:depth])) in empty
+            for depth in range(1, len(edit.path.steps) + 1)
+        )
         for edit in edits
     )
 
@@ -467,7 +537,7 @@ def classify(  # noqa: PLR0913 (both outcomes, the patch, its edits and where it
         return _new_refused(old, new, case)
     if not isinstance(new, Reading) or isinstance(old, BaseException):
         return None
-    if scope.layer == "edge" and _left_inherited(patch, edits):
+    if scope.layer == "edge" and _left_inherited(case, edits):
         return "empty_object_stays_inherited"
     if _all_ref_rows(root, edits):
         return "ref_row_unowned"
@@ -551,7 +621,7 @@ def _reading(
         return read_document(root, document, before, ctx=ctx)
     except SchemaError:
         return Outcome("skipped", None, root.cls.__name__)
-    except (DocumentError, LookupError) as error:
+    except DocumentError as error:
         return error
     except Exception as error:  # noqa: BLE001 (an engine crash is a difference, not a test failure here)
         return Outcome("differs", None, f"engine raised {type(error).__name__}")
@@ -673,8 +743,18 @@ def compare(
     if category is None and (model_cls.__name__, where) in KNOWN_DEFECTS:
         category = "known_defect"
     if category is not None:
-        return Outcome("listed", category, where)
+        return Outcome("listed", category, where, digest_of(edits, new, where))
     return Outcome("differs", None, where)
+
+
+def digest_of(edits: tuple[Edit, ...], new: Reading | Refusal, where: str) -> str:
+    if edits:
+        text = repr(edits)
+    elif isinstance(new, DocumentError):
+        text = repr((new.rule, new.path, new.data))
+    else:
+        text = where
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
 def _classes(obj: Object, seen: set[type]) -> None:
@@ -892,14 +972,27 @@ def watched(original: MergePatch, outcomes: list[tuple[str, Outcome]]) -> MergeP
     return watched_merge_patch
 
 
+SKIPPED = "skipped"
+NO_DIGEST = "-"
+
+
 def golden_order(line: str) -> tuple[bool, str]:
     return line.split("\t")[1:2] == ["known_defect"], line
 
 
 def lines_of(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> list[str]:
-    counts = Counter(o.category for _, o in outcomes if o.kind == "listed")
+    counts = Counter(
+        (o.category, o.where, o.digest)
+        if o.kind == "listed"
+        else (SKIPPED, o.where, NO_DIGEST)
+        for _, o in outcomes
+        if o.kind in {"listed", "skipped"}
+    )
     return sorted(
-        (f"{nodeid}\t{category}\t{n}" for category, n in counts.items()),
+        (
+            f"{nodeid}\t{category}\t{where}\t{digest}\t{n}"
+            for (category, where, digest), n in counts.items()
+        ),
         key=golden_order,
     )
 

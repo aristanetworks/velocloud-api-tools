@@ -133,7 +133,9 @@ def _unfiltered(config: pytest.Config) -> bool:
         and not option.keyword
         and option.markexpr == "not integration"
         and not option.deselect
-        and not option.lf
+        and not getattr(option, "lf", False)
+        and not getattr(option, "stepwise", False)
+        and not getattr(option, "stepwise_skip", False)
     )
 
 
