@@ -506,11 +506,7 @@ def same_state(a: object, b: object) -> bool:
     )
 
 
-type FieldFilter = Callable[[VcoModel, VcoModel, str], bool]
-"""Whether to compare field ``name`` of two models of one class."""
-
-
-def same_held(a: object, b: object, *, compare: FieldFilter | None = None) -> bool:
+def same_held(a: object, b: object) -> bool:
     """Whether *a* and *b*, values models hold, are the same as a save compares them.
 
     That is ``same_json`` of what they hold, whatever a dump leaves out. Two
@@ -518,7 +514,6 @@ def same_held(a: object, b: object, *, compare: FieldFilter | None = None) -> bo
     same, a field the config level or the layer leaves out of a dump
     included; their private state and ``model_fields_set`` are not compared.
     An ``Owned`` is what it stores, and a tuple is a list, as JSON has them.
-    With *compare*, a field of two models is compared only where it is true.
     """
     a, b = unwrap(a), unwrap(b)
     if a is b:
@@ -526,24 +521,20 @@ def same_held(a: object, b: object, *, compare: FieldFilter | None = None) -> bo
     if isinstance(a, VcoModel) and isinstance(b, VcoModel):
         return (
             type(a) is type(b)
-            and same_held(a.model_extra or {}, b.model_extra or {}, compare=compare)
+            and same_held(a.model_extra or {}, b.model_extra or {})
             and all(
-                same_held(_field_value(a, name), _field_value(b, name), compare=compare)
+                same_held(_field_value(a, name), _field_value(b, name))
                 for name in type(a).model_fields
-                if compare is None or compare(a, b, name)
             )
         )
     if isinstance(a, list | tuple) and isinstance(b, list | tuple):
         a_items = cast("Sequence[object]", a)
         b_items = cast("Sequence[object]", b)
         return len(a_items) == len(b_items) and all(
-            same_held(x, y, compare=compare)
-            for x, y in zip(a_items, b_items, strict=True)
+            same_held(x, y) for x, y in zip(a_items, b_items, strict=True)
         )
     if is_dict(a) and is_dict(b):
-        return a.keys() == b.keys() and all(
-            same_held(a[k], b[k], compare=compare) for k in a
-        )
+        return a.keys() == b.keys() and all(same_held(a[k], b[k]) for k in a)
     return same_json(a, b)
 
 

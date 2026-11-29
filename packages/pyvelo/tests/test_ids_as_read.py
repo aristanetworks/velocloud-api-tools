@@ -1,6 +1,10 @@
+"""IDs are sent as they were read: none is made up for an item read without one."""
+
 import copy
+import json
+import re
 import uuid
-from typing import Any, cast
+from typing import Any
 
 from pydantic import MISSING
 from pyvelo.client.models.configuration.qos import QosRule
@@ -12,9 +16,9 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import ConfigContext, add
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import AddedItem, UnreadDefault, without_unread_defaults
 from pyvelo.testing import make_module_json
 
+UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LINK_ID = "11111111-1111-4111-8111-111111111111"
 READ_ID = "22222222-2222-4222-8222-222222222222"
 SEGMENT = {
@@ -80,21 +84,6 @@ def test_a_class_read_with_its_id_keeps_it() -> None:
     entries(mod)[1].policing = True
     plan = plan_module(mod)
     assert [entry.get("id") for entry in sent(plan)] == [READ_ID, None]
-
-
-def test_without_unread_defaults_removes_them_at_any_depth() -> None:
-    made = UnreadDefault("made-up")
-    document = {"a": [{"id": made, "n": 1}, {"id": "read"}], "b": {"id": made}}
-    assert without_unread_defaults(document) == {
-        "a": [{"n": 1}, {"id": "read"}],
-        "b": {},
-    }
-    assert document["b"] == {"id": "made-up"}
-    (kept,) = cast(
-        "list[object]", without_unread_defaults([AddedItem({"id": made, "n": 2})])
-    )
-    assert type(kept) is AddedItem
-    assert kept == {"n": 2}
 
 
 # --- a QoS list whose rules cannot be told apart ------------------------------
@@ -184,6 +173,21 @@ def test_a_deletion_that_shifts_a_rule_onto_one_read_with_an_id_plans_it_alone()
     assert rule_ids(mod) == [("x", None), ("y", None)]
     # Written item by item: the rules left keep what only the VCO knows.
     assert [rule["vcoOnly"] for rule in plan.data["segments"][0]["rules"]] == [0, 2]
+
+
+def test_a_deletion_before_rules_without_ids_sends_none() -> None:
+    """The rules after the deleted one send the ID each was read with, or none."""
+    mod = qos_read(("a", None), ("b", READ_ID), ("c", None))
+    del mod.data.segments[0].rules[0]
+    plan = plan_module(mod, level=ConfigContext.EDGE)
+    assert rule_ids(mod) == [("b", READ_ID), ("c", None)]
+    assert READ_ID in json.dumps(plan.data)
+    assert _uuids(plan.data) <= {READ_ID, SEGMENT["segmentLogicalId"]}
+
+
+def _uuids(document: object) -> set[str]:
+    """Every UUID text anywhere in *document*."""
+    return set(UUID_TEXT.findall(json.dumps(document)))
 
 
 def test_a_rule_inserted_as_a_model_and_the_rules_read_without_one_send_no_id() -> None:

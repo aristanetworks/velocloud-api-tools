@@ -153,14 +153,12 @@ from pyvelo.core.rebase import (
     Path,
     PathPart,
     RawChange,
-    carry_unset_defaults,
     find_lossy_assignments,
     is_override_flag,
     item_text,
     mark_added_items,
     raw_changes,
     rebase,
-    without_unread_defaults,
 )
 from pyvelo.core.response_check import (
     PlannedChange,
@@ -1455,17 +1453,14 @@ def _planned_payload(
                 fill_ref_only(ref_baseline, module.raw_refs)
         before = wire_dump(baseline, level)
         after = wire_dump(current, level)
-        carry_unset_defaults(baseline, current, before, after)
         payload = cast(
             "dict[str, Any]",
             copy.deepcopy(
-                without_unread_defaults(
-                    rebase(
-                        planned_from,
-                        before,
-                        _with_reconciled_segments(after, before, extra),
-                        model_type,
-                    )
+                rebase(
+                    planned_from,
+                    before,
+                    _with_reconciled_segments(after, before, extra),
+                    model_type,
                 )
             ),
         )

@@ -8,23 +8,13 @@ common base does not, is listed here with the reason it stays where it is.
 """
 
 from pydantic.fields import FieldInfo
-from pyvelo.client.schemas.configuration import (
-    ConfigurationModuleBase,
-    ControlPlaneConfigurationModule,
-    DeviceSettingsConfigurationModule,
-    FirewallConfigurationModule,
-    GenericConfigurationModule,
-    QosConfigurationModule,
-    WanConfigurationModule,
-)
 from pyvelo.core import VcoModel
 from pyvelo.core.base import (
     _field_model_types,  # pyright: ignore[reportPrivateUsage]
     list_item_type,
 )
 from pyvelo.core.kinds import common_base
-from pyvelo.core.layers import Composed, Edge, Effective, Profile
-from pyvelo.core.walk import models_below
+from schema_models import module_models
 
 TYPES_DIFFER = "the two declarations take other values"
 DISCRIMINATOR = "it tells the kinds apart: each kind takes its own value"
@@ -68,28 +58,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         TYPES_DIFFER + " (ADSL2 and VDSL2 properties have no field in common)"
     ),
 }
-
-
-def module_models() -> dict[type[VcoModel], None]:
-    """Every model class a configuration module of any layer can hold."""
-    modules: list[type[ConfigurationModuleBase]] = [
-        ControlPlaneConfigurationModule,
-        DeviceSettingsConfigurationModule,
-        WanConfigurationModule,
-        GenericConfigurationModule,
-        QosConfigurationModule[Edge],
-        QosConfigurationModule[Profile],
-        QosConfigurationModule[Effective],
-        QosConfigurationModule[Composed],
-        FirewallConfigurationModule[Edge],
-        FirewallConfigurationModule[Profile],
-        FirewallConfigurationModule[Effective],
-        FirewallConfigurationModule[Composed],
-    ]
-    found: dict[type[VcoModel], None] = {}
-    for module in modules:
-        found.update(dict.fromkeys(models_below(module)))
-    return found
 
 
 def union_members(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:

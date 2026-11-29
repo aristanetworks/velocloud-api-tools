@@ -6,9 +6,9 @@ from pyvelo.core import ConfigContext, EdgeOnly, VcoModel
 from pyvelo.core.fields import KeyField, OverrideFlag
 from pyvelo.core.rebase import (
     Path,
-    carry_unset_defaults,
     find_lossy_assignments,
     is_override_flag,
+    rebase,
 )
 
 from .test_rebase import Root, Rs
@@ -235,7 +235,7 @@ def test_a_default_assigned_beside_a_removed_same_named_item_is_lossy() -> None:
 
 class Gen(VcoModel):
     name: str
-    gid: uuid.UUID = Field(default_factory=uuid.uuid4)  # made anew by each parse
+    gid: uuid.UUID | MISSING = MISSING
     note: str = ""
     port: int = 0
 
@@ -246,17 +246,18 @@ class Gens(VcoModel):
     )
 
 
-def test_a_generated_alt_key_carried_by_position_does_not_pair_items() -> None:
-    # Two items of one name and no ID: rebase writes the changed list whole, so
-    # the assignment inside it is kept. The IDs that carrying copies over by
-    # position must not pair the items as if the document had them.
+def test_items_of_one_name_without_an_alt_key_are_paired_by_their_data() -> None:
+    # Two items of one name and no ID, moved: each is paired with the item read
+    # with the same data, and rebase writes each as read, so assigning the
+    # default of a key the document lacks is lost.
     raw = {"rules": [{"name": "dup", "note": "a"}, {"name": "dup", "note": "b"}]}
     base, cur = Gens.model_validate(raw), Gens.model_validate(raw)
     cur.rules.reverse()
     cur.rules[0].port = 0  # the default, and the document has no key for it
     before, after = dump(base), dump(cur)
-    carry_unset_defaults(base, cur, before, after)
-    assert find_lossy_assignments(base, cur, before, after) == []
+    assert find_lossy_assignments(base, cur, before, after) == ["rules[#1].port"]
+    out = rebase(raw, before, after, Gens)
+    assert out == {"rules": [raw["rules"][1], raw["rules"][0]]}
 
 
 def test_dumps_that_do_not_line_up_with_the_model_are_not_walked() -> None:
@@ -352,18 +353,16 @@ def test_is_override_flag_follows_keyed_lists_only() -> None:
 
 
 class Tagged(VcoModel):
-    tag: uuid.UUID = Field(default_factory=uuid.uuid4)  # made anew by each parse
+    tag: uuid.UUID = uuid.UUID(int=7)
 
 
 class Tagging(VcoModel):
     mine: Annotated[Tagged, EdgeOnly] = Field(default_factory=Tagged)
 
 
-def test_a_default_generated_per_parse_in_a_field_the_level_omits_is_not_a_change() -> (
-    None
-):
+def test_an_untouched_default_in_a_field_the_level_omits_is_not_a_change() -> None:
     base, cur = Tagging.model_validate({}), Tagging.model_validate({})
-    assert base.mine.tag != cur.mine.tag
+    assert base.mine is not cur.mine
     assert lossy_at(PROFILE, base, cur) == []
 
 

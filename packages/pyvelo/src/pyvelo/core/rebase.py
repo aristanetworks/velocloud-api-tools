@@ -691,33 +691,6 @@ yaml.SafeDumper.add_representer(AddedItem, yaml.SafeDumper.represent_dict)
 yaml.Dumper.add_representer(AddedItem, yaml.Dumper.represent_dict)
 
 
-class UnreadDefault(str):
-    """A default the parse made for a key the document lacks (a generated ID)."""
-
-    __slots__: ClassVar[tuple[str, ...]] = ()
-
-
-def without_unread_defaults(document: object) -> object:
-    """*document* without each key whose value is an ``UnreadDefault``, at any depth.
-
-    A new document: objects and lists are rebuilt, other values shared. An
-    ``AddedItem`` is rebuilt as an ``AddedItem``, so the change list still
-    reads it as new.
-    """
-    if is_dict(document):
-        kept = {
-            key: without_unread_defaults(value)
-            for key, value in document.items()
-            if not isinstance(value, UnreadDefault)
-        }
-        if isinstance(document, AddedItem):
-            return AddedItem({str(key): value for key, value in kept.items()})
-        return kept
-    if is_list(document):
-        return [without_unread_defaults(item) for item in document]
-    return document
-
-
 def _holds_added(value: object) -> bool:
     """Whether *value* is or holds an ``AddedItem``, at any depth."""
     if isinstance(value, AddedItem):
@@ -894,8 +867,6 @@ def pair_items(
     old: list[object],
     new: list[object],
     node: KeyedList,
-    *,
-    old_alt_read: Sequence[bool] | None = None,
 ) -> Pairing | None:
     """Pair the items of keyed list *old* with those of *new*.
 
@@ -913,14 +884,8 @@ def pair_items(
     its key and its JSON: it is in no pass and is added, so the item of *old*
     with that key, if any, is removed.
     An item of *old* left over is removed when it can be identified: by a key
-    no other item of *old* has, or by an alt key that was read and that no
-    other item of *old* has. When one cannot, what became of it cannot be
-    told, and the result is None.
-
-    *old_alt_read*, one flag per item of *old*, says whose alt key was read
-    from the document; the others are taken to have none. An alt key the parse
-    made up (a generated default) names nothing, though it may have been copied
-    to *new* (``carry_unset_defaults``). Default: every alt key was read.
+    no other item of *old* has, or by an alt key no other item of *old* has.
+    When one cannot, what became of it cannot be told, and the result is None.
     """
     old_keys, new_keys = key_forms(old, node), key_forms(new, node)
     pairs: dict[int, int] = {}  # index in new -> index in old
@@ -929,12 +894,7 @@ def pair_items(
     alt = node.spec.alt
     old_alts: list[KeyForm | None] = [None] * len(old)
     if alt is not None:
-        old_alts = [
-            key_form(read_path(item, node.item, alt))
-            if old_alt_read is None or old_alt_read[i]
-            else None
-            for i, item in enumerate(old)
-        ]
+        old_alts = [key_form(read_path(item, node.item, alt)) for item in old]
         pair_unique(
             old_alts,
             [key_form(read_path(item, node.item, alt)) for item in new],
@@ -1062,17 +1022,6 @@ def _rebase_object(
     return out
 
 
-def _alt_agrees(raw_alt: KeyScalar | None, before_alt: KeyScalar | None) -> bool:
-    """Whether an alt key of *before* is the one the raw item has, so it was read.
-
-    A raw item without one had it made up by the parse. Compared as
-    ``same_key`` compares, so letter case does not count.
-    """
-    return (
-        raw_alt is not None and before_alt is not None and same_key(raw_alt, before_alt)
-    )
-
-
 def _rebase_keyed_list(
     raw: list[object], before: list[object], after: list[object], node: KeyedList
 ) -> list[object] | None:
@@ -1081,8 +1030,7 @@ def _rebase_keyed_list(
     *raw* and *before* are paired by position, which is only sound while they
     have the same length and the parse kept the order. A raw item whose own key
     is readable must therefore agree with the key of the *before* item at its
-    position. *before* and *after* are paired by ``pair_items``, by the alt
-    keys of *before* that the raw item at the same position has as well.
+    position. *before* and *after* are paired by ``pair_items``.
     """
     if len(raw) != len(before):
         return None
@@ -1092,19 +1040,7 @@ def _rebase_keyed_list(
             before_key is None or not same_key(raw_key, before_key)
         ):
             return None
-    alt = node.spec.alt
-    alt_read = (
-        None
-        if alt is None
-        else [
-            _alt_agrees(
-                read_path(raw_item, node.item, alt),
-                read_path(before_item, node.item, alt),
-            )
-            for raw_item, before_item in zip(raw, before, strict=True)
-        ]
-    )
-    pairing = pair_items(before, after, node, old_alt_read=alt_read)
+    pairing = pair_items(before, after, node)
     if pairing is None:
         return None
     old_of = {new: old for old, new in pairing.pairs}
@@ -1534,36 +1470,6 @@ def _lossy_in_value(walk: _LossyWalk, path: Path, held: _Held, node: Node) -> No
             )
 
 
-def _is_container(value: object) -> bool:
-    return isinstance(value, VcoModel) or is_list(value) or is_dict(value)
-
-
-def _is_unset_scalar(a: VcoModel, b: VcoModel, name: str) -> bool:
-    """Whether neither model has field *name* set and it holds a scalar.
-
-    Such a value is a default, and a default may be generated per parse
-    (``default_factory=uuid.uuid4``), so two parses of the same document differ.
-    """
-    return (
-        name not in a.model_fields_set
-        and name not in b.model_fields_set
-        and not _is_container(_field_value(b, name))
-    )
-
-
-def _is_compared(a: VcoModel, b: VcoModel, name: str) -> bool:
-    return not _is_unset_scalar(a, b, name)
-
-
-def _same_value(a: object, b: object) -> bool:
-    """Whether two model values hold the same data, whatever config level they carry.
-
-    It is ``same_held``, except that a scalar neither model has set is not
-    compared (see ``_is_unset_scalar``).
-    """
-    return same_held(a, b, compare=_is_compared)
-
-
 def _lossy_in_model(walk: _LossyWalk, path: Path, held: _Held) -> None:
     baseline, current = held.baseline, held.current
     if not (isinstance(baseline, VcoModel) and isinstance(current, VcoModel)):
@@ -1580,7 +1486,7 @@ def _lossy_in_model(walk: _LossyWalk, path: Path, held: _Held) -> None:
         held_value = unwrap(_field_value(baseline, name))
         field_path = path.child(name)
         if _context_default_entry(field_info, field_level) is MISSING:
-            if not has_override_flag(field_info) and not _same_value(held_value, value):
+            if not has_override_flag(field_info) and not same_held(held_value, value):
                 walk.out.append(field_path)  # the dump omits it, so the change is lost
             continue
         if field_kind(field_info).kind is Kind.INHERITABLE:
@@ -1612,18 +1518,8 @@ def _lossy_in_model(walk: _LossyWalk, path: Path, held: _Held) -> None:
         )
 
 
-def _was_read(item: object, path: str) -> bool:
-    """Whether the value at dotted *path* of model *item* was read, not defaulted."""
-    current = item
-    for name in path.split("."):
-        if not isinstance(current, VcoModel) or name not in current.model_fields_set:
-            return False
-        current = unwrap(_field_value(current, name))
-    return True
-
-
 def _keyed_pairs(
-    baseline: list[object], before: list[object], after: list[object], node: Node
+    before: list[object], after: list[object], node: Node
 ) -> list[tuple[PathPart, int, int]] | None:
     """The items a keyed list has on both sides.
 
@@ -1631,14 +1527,11 @@ def _keyed_pairs(
 
     The part is the item's key in *before*, or its position there where that
     key is not unique. None unless *node* is a keyed list that ``pair_items``
-    pairs, by the alt keys of *baseline*'s items that were read and not
-    defaulted. Items in only one of the dumps are not paired.
+    pairs. Items in only one of the dumps are not paired.
     """
     if not isinstance(node, KeyedList):
         return None
-    alt = node.spec.alt
-    alt_read = None if alt is None else [_was_read(item, alt) for item in baseline]
-    pairing = pair_items(before, after, node, old_alt_read=alt_read)
+    pairing = pair_items(before, after, node)
     if pairing is None:
         return None
     parts = item_parts(before, node)
@@ -1655,7 +1548,7 @@ def _lossy_in_list(walk: _LossyWalk, path: Path, held: _Held, node: Node) -> Non
         return  # the dump's positions are not the model's
     # (item path, baseline index, current index)
     pairs: list[tuple[Path, int, int]]
-    keyed = _keyed_pairs(baseline, before, after, node)
+    keyed = _keyed_pairs(before, after, node)
     if keyed is not None:
         pairs = [(path.child(part), base, cur) for part, base, cur in keyed]
     else:
@@ -1675,140 +1568,3 @@ def _lossy_in_list(walk: _LossyWalk, path: Path, held: _Held, node: Node) -> Non
             ),
             None,
         )
-
-
-# ---------------------------------------------------------------------------
-# carry_unset_defaults
-# ---------------------------------------------------------------------------
-
-
-def carry_unset_defaults(
-    baseline: VcoModel,
-    current: VcoModel,
-    before: dict[str, object],
-    after: dict[str, object],
-) -> None:
-    """Make *after* agree with *before* on every scalar that neither model has set.
-
-    Some defaults are made anew on each parse (``default_factory=uuid.uuid4``),
-    so *baseline* and *current* differ in them although nobody assigned them.
-    In the dumps that reads as a change by the caller, and ``rebase`` would write
-    it. Here both dumps are edited, in place, so it does not: such a field takes
-    the value it has in *before*. When the two dumps differ in such a text, the
-    parse made it up for a key the document does not have: both dumps get it as
-    an ``UnreadDefault``, so they agree and items pair by it as before, and
-    ``plan_module`` leaves every key that holds one out of what is sent
-    (``without_unread_defaults``). The models are left as they are.
-
-    The walk pairs *baseline* and *current* as ``find_lossy_assignments`` does,
-    except that a list that cannot be paired by key is paired by position,
-    whether or not its dump changed: the n-th item of *baseline* with the n-th
-    item of *current* that an ``add`` did not build, over the shorter of the
-    two. Only a pair has a *before* value to carry; an item with no partner (an
-    item an ``add`` built among them) keeps the value its model made. When
-    that carry makes the list pair by key (the dumps of an item of a repeated
-    key now agree), the walk carries again over those pairs, which are the
-    ones ``rebase`` uses: an item moved onto the position of an item read with
-    its ID still takes the value its own partner has.
-    An alt key made anew on each parse (``QosRule.rule_logical_id`` read from a
-    rule without one) differs between the dumps, so such items pair by key;
-    once carried, the dumps agree on it and ``rebase`` pairs them by it. The
-    values of any dict held on both sides are paired by key, whether it is a map
-    of models or another dict (walked untyped, so it carries nothing), and an
-    entry only one side has is not walked.
-    """
-    _carry_in_value(baseline, current, before, after, None)
-
-
-def _carry_in_value(
-    baseline: object,
-    current: object,
-    before: object,
-    after: object,
-    node: Node,
-) -> None:
-    if isinstance(baseline, VcoModel):
-        if isinstance(current, VcoModel) and type(current) is type(baseline):
-            _carry_in_model(baseline, current, before, after)
-    elif is_list(baseline) and is_list(current):
-        _carry_in_list(baseline, current, before, after, node)
-    elif is_dict(baseline) and is_dict(current):
-        if not (is_dict(before) and is_dict(after)):
-            return
-        for key, value in current.items():
-            # A JSON-mode dump writes every map key as a string.
-            name = str(key)
-            if key in baseline and name in before and name in after:
-                _carry_in_value(baseline[key], value, before[name], after[name], None)
-
-
-def _carry_in_model(
-    baseline: VcoModel, current: VcoModel, before: object, after: object
-) -> None:
-    if not (is_dict(before) and is_dict(after)):
-        return
-    for name, field_info in type(current).model_fields.items():
-        dump_key = _field_alias(field_info, name)
-        if dump_key not in before or dump_key not in after:
-            continue
-        if _is_unset_scalar(baseline, current, name):
-            carried = before[dump_key]
-            if isinstance(carried, str) and not same_json(carried, after[dump_key]):
-                carried = UnreadDefault(carried)
-                before[dump_key] = carried
-            after[dump_key] = carried
-            continue
-        _carry_in_value(
-            unwrap(_field_value(baseline, name)),
-            unwrap(_field_value(current, name)),
-            before[dump_key],
-            after[dump_key],
-            node_child(type(current), dump_key),
-        )
-
-
-def _carry_in_list(
-    baseline: list[object],
-    current: list[object],
-    before: object,
-    after: object,
-    node: Node,
-) -> None:
-    if not (is_list(before) and is_list(after)):
-        return
-    if len(before) != len(baseline) or len(after) != len(current):
-        return  # the dump's positions are not the model's
-    keyed = _keyed_pairs(baseline, before, after, node)
-    if keyed is None:
-        # By position, passing over the items an add built: they are new.
-        kept = [j for j, item in enumerate(current) if not _is_added_model(item)]
-        _carry_pairs(baseline, current, before, after, enumerate(kept[: len(baseline)]))
-        # That can make the two dumps of an item of a repeated key agree, so the
-        # list now pairs by key, as ``rebase`` will pair it, and not always by
-        # position: carry again over those pairs.
-        keyed = _keyed_pairs(baseline, before, after, node)
-    pairs = [(base, cur) for _, base, cur in keyed or ()]
-    _carry_pairs(baseline, current, before, after, pairs)
-
-
-def _carry_pairs(
-    baseline: list[object],
-    current: list[object],
-    before: list[object],
-    after: list[object],
-    pairs: Iterable[tuple[int, int]],
-) -> None:
-    """Carry each pair (index in *baseline*, index in *current*) of a list."""
-    for base_index, cur_index in pairs:
-        _carry_in_value(
-            baseline[base_index],
-            current[cur_index],
-            before[base_index],
-            after[cur_index],
-            None,
-        )
-
-
-def _is_added_model(item: object) -> bool:
-    """Whether *item* is a model an ``add`` built (``VcoModel.is_added``)."""
-    return isinstance(item, VcoModel) and item.is_added

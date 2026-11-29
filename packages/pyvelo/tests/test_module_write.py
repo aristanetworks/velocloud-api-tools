@@ -1094,7 +1094,7 @@ def test_a_list_inside_a_lag_interface_is_written_item_by_item() -> None:
     ]
 
 
-# --- defaults generated per parse are not the caller's change --------------
+# --- an item read without an ID is sent without one ------------------------
 
 QOS_RULE: dict[str, Any] = {
     "name": "r1",
@@ -1126,14 +1126,14 @@ def bgp_ds() -> DeviceSettingsConfigurationModule:
     return ds({**DS_RAW, "segments": [segment]})
 
 
-def test_no_edit_does_not_stamp_a_generated_rule_id() -> None:
+def test_no_edit_sends_a_rule_read_without_an_id_as_read() -> None:
     plan = plan_module(qos(QOS_RULE), level=EDGE)
     assert (plan.operation, plan.changes) == ("none", ())
     assert plan.data["segments"][0]["rules"] == [QOS_RULE]
 
 
 @pytest.mark.parametrize("level", [EDGE, PROFILE])
-def test_no_edit_does_not_stamp_generated_bgp_ids(level: ConfigContext) -> None:
+def test_no_edit_sends_bgp_items_read_without_ids_as_read(level: ConfigContext) -> None:
     mod = bgp_ds()
     plan = plan_module(mod, level=level)
     assert (plan.operation, plan.changes) == ("none", ())
@@ -1167,9 +1167,8 @@ def test_an_edit_elsewhere_does_not_stamp_bgp_ids() -> None:
     assert [str(c.path) for c in plan.changes] == ["lan.management"]
 
 
-def test_generated_alt_keys_pair_by_key_and_cause_no_write() -> None:
-    # Each parse gives a rule without a ruleLogicalId a new one, so the baseline
-    # and the model disagree on every ID: the rules pair by name instead.
+def test_rules_read_without_ids_pair_by_name_and_cause_no_write() -> None:
+    # A rule read without a ruleLogicalId has none, so the rules pair by name.
     second: dict[str, Any] = {**QOS_RULE, "name": "r2"}
     mod = qos(QOS_RULE, second)
     assert plan_module(mod, level=EDGE).operation == "none"
