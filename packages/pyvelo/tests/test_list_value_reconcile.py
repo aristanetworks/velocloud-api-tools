@@ -43,8 +43,10 @@ from pyvelo.core import (
     Profile,
     VcoModel,
     bind_layers,
+    merge,
 )
 from pyvelo.core.layers import L
+from pyvelo.core.rebase import KeyValue, item_key
 from pyvelo.testing import make_module_json
 from segment_helpers import (
     GLOBAL,
@@ -225,6 +227,36 @@ def test_an_alt_key_given_twice_is_refused() -> None:
     with pytest.raises(PatchError, match="have one alt key") as raised:
         _ = module.data.merge_patch(rules_patch(value))
     assert raised.value.kind == "duplicate"
+
+
+MANY = 1000
+
+
+def count_item_keys(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls = [0]
+    read = item_key
+
+    def counted(item: object, paths: tuple[str, ...]) -> KeyValue | None:
+        calls[0] += 1
+        return read(item, paths)
+
+    monkeypatch.setattr(merge, "item_key", counted)
+    return calls
+
+
+def test_a_long_list_value_of_adds_reads_each_key_a_bounded_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Pairing and the check of each add find keys by form: no scan of the
+    # list for each item of the value.
+    module = qos_module()
+    value = [template_rule(f"N{i}") for i in range(MANY)]
+    calls = count_item_keys(monkeypatch)
+
+    _ = module.data.merge_patch(rules_patch(value))
+
+    assert [r.name for r in guest_rules(module)] == [f"N{i}" for i in range(MANY)]
+    assert calls[0] < 20 * MANY
 
 
 def test_a_failed_item_leaves_the_list_unchanged() -> None:

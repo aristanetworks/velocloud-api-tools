@@ -11,6 +11,7 @@ import difflib
 import enum
 import functools
 import json
+from collections import deque
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -3365,9 +3366,11 @@ def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
     deleted = {id(e.slot) for e in entries if e.kind == "delete"}
     slots = [s for s in slots if id(s) not in deleted]
 
+    listed = _SlotIndex(spec, slots)
     for entry in entries:
         if entry.kind == "add":
-            slot = _Slot(_new_list_item(spec, entry, slots))
+            slot = _Slot(_new_list_item(spec, entry, listed))
+            listed.add(slot)
         elif entry.place is not None and entry.slot is not None:
             slot = entry.slot
             slots.remove(slot)
@@ -3553,9 +3556,10 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
             alt_changed.append((item.path, slot))
     _refuse_key_clashes(spec, slots, renamed, alt_changed)
 
-    for index, entry in built.items():
-        others = [s for i, s in enumerate(slots) if i != index]
-        slots[index].value = _new_list_item(spec, entry, others)
+    listed = _SlotIndex(spec, slots)
+    for position, entry in built.items():
+        own = slots[position]
+        own.value = _new_list_item(spec, entry, listed, own)
     items[:] = [s.value for s in slots]
 
 
@@ -3651,31 +3655,31 @@ def _pair_value_items(
     if spec.kind != "keyed" or spec.fixed is not None:
         return [i if i < len(items) else None for i in range(len(given))]
     partners: list[int | None] = [None] * len(given)
-    paired: set[int] = set()
-    alts = [_alt_key(spec, item) for item in items]
+    by_alt = _positions_by(_alt_key(spec, item) for item in items)
     for index, item in enumerate(given):
-        if item.alt is None:
-            continue
-        match = next(
-            (j for j, alt in enumerate(alts) if alt == item.alt and j not in paired),
-            None,
-        )
-        if match is not None:
-            partners[index] = match
-            paired.add(match)
-    keys = [_compared_key(spec, _item_key(item, spec.key_paths)) for item in items]
+        if item.alt is not None and (waiting := by_alt.get(item.alt)):
+            partners[index] = waiting.popleft()
+    paired = {p for p in partners if p is not None}
+    by_key = _positions_by(
+        None if j in paired else _compared_key(spec, _item_key(item, spec.key_paths))
+        for j, item in enumerate(items)
+    )
     for index, item in enumerate(given):
         if item.alt is not None or item.key is None:
             continue
         form = _compared_key(spec, key_form(item.key))
-        match = next(
-            (j for j, key in enumerate(keys) if key == form and j not in paired),
-            None,
-        )
-        if match is not None:
-            partners[index] = match
-            paired.add(match)
+        if form is not None and (waiting := by_key.get(form)):
+            partners[index] = waiting.popleft()
     return partners
+
+
+def _positions_by(forms: Iterable[KeyForm | None]) -> dict[KeyForm, deque[int]]:
+    """The positions of *forms*, in order, by form; a None form is left out."""
+    positions: dict[KeyForm, deque[int]] = {}
+    for position, form in enumerate(forms):
+        if form is not None:
+            positions.setdefault(form, deque()).append(position)
+    return positions
 
 
 @dataclass(frozen=True, slots=True)
@@ -4436,42 +4440,75 @@ def _anchor_position(  # noqa: PLR0913, PLR0917 (existing: split it when it next
     return index
 
 
-def _new_list_item(
-    spec: _ListSpec, entry: _ItemEntry, slots: Sequence[_Slot]
-) -> object:
-    """What an ``add`` entry adds, checked against the list now in *slots*.
+class _SlotIndex:
+    """The items of a list in *slots* by what an add is checked against.
 
-    What it adds was built in step 1.
+    Each is found by its key or value in string form (``_added_form``) and by
+    its alt key, so an add is checked without a scan of the list
+    (``_new_list_item``). *slots* is the list itself; each item that comes
+    into it after the index is made is added to the index (``add``). An item
+    is found by the key and alt key it had when it was added.
+    """
+
+    def __init__(self, spec: _ListSpec, slots: list[_Slot]) -> None:
+        self.spec: _ListSpec = spec
+        self.slots: list[_Slot] = slots
+        self._by_form: dict[KeyForm, list[_Slot]] = {}
+        self._by_alt: dict[KeyForm, list[_Slot]] = {}
+        for slot in slots:
+            self.add(slot)
+
+    def add(self, slot: _Slot) -> None:
+        """Add *slot*, an item that is in the list or is about to be."""
+        form = _added_form(self.spec, slot.value)
+        if form is not None:
+            self._by_form.setdefault(form, []).append(slot)
+        alt = _alt_key(self.spec, slot.value)
+        if alt is not None:
+            self._by_alt.setdefault(alt, []).append(slot)
+
+    def has_form(self, form: KeyForm, own: _Slot | None) -> bool:
+        """Whether an item other than *own* has the key or value *form*."""
+        return any(s is not own for s in self._by_form.get(form, ()))
+
+    def with_alt(self, alt: KeyForm, own: _Slot | None) -> int | None:
+        """The position of the first item other than *own* whose alt key is *alt*."""
+        found = {id(s) for s in self._by_alt.get(alt, ()) if s is not own}
+        if not found:
+            return None
+        return next(i for i, s in enumerate(self.slots) if id(s) in found)
+
+
+def _new_list_item(
+    spec: _ListSpec, entry: _ItemEntry, index: _SlotIndex, own: _Slot | None = None
+) -> object:
+    """What an ``add`` entry adds, checked against the list in *index*.
+
+    What it adds was built in step 1. *own* is the item of the list that
+    already holds it, if one does.
 
     Its key, value or alt key may have come into the list since step 1, by a
     rename or an earlier add: that raises ``PatchError``.
     """
     new = entry.new
     form = _added_form(spec, new)
-    if form is not None:
-        if spec.kind == "value":
-            taken = any(str(s.value) == form for s in slots)
-        else:
-            taken = bool(_with_key([s.value for s in slots], spec, form))
-        if taken:
-            shown = item_key(new, spec.key_paths) if spec.kind == "keyed" else None
-            raise PatchError(
-                f"{_show_key(form if shown is None else shown)} is already in the "
-                f"list{_CHANGE_IT_IN_LIST}",
-                entry.path,
-                "exists",
-            )
+    if form is not None and index.has_form(form, own):
+        shown = item_key(new, spec.key_paths) if spec.kind == "keyed" else None
+        raise PatchError(
+            f"{_show_key(form if shown is None else shown)} is already in the "
+            f"list{_CHANGE_IT_IN_LIST}",
+            entry.path,
+            "exists",
+        )
     alt = _alt_key(spec, new)
-    if alt is not None:
-        for index, slot in enumerate(slots):
-            if _alt_key(spec, slot.value) == alt:
-                raise PatchError(
-                    f"{alt!r} is already in the list as an alt key, that of "
-                    f"{_show_item(spec, slot.value, index)}: give the new "
-                    "item another alt key, or change that item instead",
-                    entry.path,
-                    "exists",
-                )
+    if alt is not None and (at := index.with_alt(alt, own)) is not None:
+        raise PatchError(
+            f"{alt!r} is already in the list as an alt key, that of "
+            f"{_show_item(spec, index.slots[at].value, at)}: give the new "
+            "item another alt key, or change that item instead",
+            entry.path,
+            "exists",
+        )
     if spec.kind == "keyed" and isinstance(new, VcoModel):
         new.mark_added()
     return new
