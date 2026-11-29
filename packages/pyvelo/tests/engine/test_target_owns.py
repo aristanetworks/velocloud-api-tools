@@ -1,0 +1,230 @@
+import uuid
+from typing import Any
+
+from pyvelo.client.models.configuration import WanData
+from pyvelo.engine.document import (
+    Context,
+    Reading,
+    named,
+    parse_owned,
+    plan_edits,
+    read_document,
+)
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, schema_of
+from pyvelo.engine.secrets import MASK, is_secret
+
+from .document_support import (
+    EDGE_FW,
+    FIREWALL,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    qos,
+    rules_of,
+)
+from .schema_support import reachable_classes
+from .test_target_lists import body, names_of, rule
+
+WAN = schema_of(WanData)
+EDGE_WAN = Scope(layer="edge", module="WAN")
+SYSLOG = FIREWALL.field("syslog_forwarding").wire
+SERVICES = FIREWALL.field("services").wire
+OWNED_RULES = (parse_owned("segments[*].rules", QOS),)
+
+
+def read(root: Object, document: Any, stored: Json, **kwargs: Any) -> Reading:
+    document_before = copy_json(document)
+    stored_before = copy_json(stored)
+    try:
+        return read_document(root, document, stored, **kwargs)
+    finally:
+        assert same_json(document, document_before)
+        assert same_json(stored, stored_before)
+
+
+def edge(profile: Json) -> Context:
+    return Context(scope=EDGE_FW, profile=profile)
+
+
+def at(*wires: str) -> Path:
+    return Path(tuple(FieldStep(w) for w in wires))
+
+
+def keys_in(value: Json) -> set[str]:
+    if is_dict(value):
+        return set(value) | {k for v in value.values() for k in keys_in(v)}
+    if is_list(value):
+        return {k for v in value for k in keys_in(v)}
+    return set()
+
+
+def _secret_holder() -> tuple[Object, Field]:
+    return next(
+        (schema_of(cls), field)
+        for cls in reachable_classes(tuple(MODULE_ROOTS.values()))
+        for field in schema_of(cls).fields
+        if is_secret(field)
+    )
+
+
+def test_an_owned_list_unstated_is_emptied() -> None:
+    stored = qos(rule("Web"))
+    reading = read(QOS, {}, stored, owns=OWNED_RULES, ctx=Context(PROFILE_QOS))
+    assert rules_of(reading.value) == []
+    assert RULES in reading.reached
+
+
+def test_an_owned_list_keeps_only_what_is_named() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    document: Json = {"segments": {"Global Segment": {"rules": {"Mail": {}}}}}
+    reading = read(QOS, document, stored, owns=OWNED_RULES, ctx=Context(PROFILE_QOS))
+    assert names_of(reading.value) == ["Mail"]
+
+
+def test_an_owned_list_value_is_that_list() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    document: Json = {"segments": [{"segment": {"name": "Global Segment"}}]}
+    reading = read(QOS, document, stored, owns=OWNED_RULES, ctx=Context(PROFILE_QOS))
+    assert rules_of(reading.value) == []
+
+
+def test_an_owned_inheritable_unstated_inherits() -> None:
+    owns = (parse_owned(SYSLOG, FIREWALL),)
+    reading = read(FIREWALL, {}, {SYSLOG: True}, owns=owns, ctx=edge({}))
+    assert reading.value == {}
+    assert reading.reached == (at(SYSLOG),)
+
+
+def test_an_owned_inheritable_stated_with_the_profile_values_stays_inherited() -> None:
+    owns = (parse_owned(SERVICES, FIREWALL),)
+    profile: Json = {SERVICES: {"loggingEnabled": True}}
+    stored: Json = {}
+    document: Json = {SERVICES: {"loggingEnabled": True}}
+    reading = read(FIREWALL, document, stored, owns=owns, ctx=edge(profile))
+    assert reading.value is stored
+
+
+def test_an_owned_inheritable_stated_merges_into_the_profile_values() -> None:
+    owns = (parse_owned(SERVICES, FIREWALL),)
+    profile: Json = {SERVICES: {"loggingEnabled": True}}
+    stored: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    document: Json = {SERVICES: {"ssh": {"enabled": True}}}
+    unowned = read(FIREWALL, document, stored, ctx=edge(profile)).value
+    owned = read(FIREWALL, document, stored, owns=owns, ctx=edge(profile)).value
+    assert unowned is stored
+    assert is_dict(owned)
+    services = owned[SERVICES]
+    assert is_dict(services)
+    assert services["loggingEnabled"] is True
+
+
+def _covered(reading: Reading, root: Object, stored: Json, scope: Scope) -> None:
+    edits = plan_edits(root, stored, reading, scope)
+    assert edits
+    for edit in edits:
+        assert any(
+            edit.path.steps[: len(p.steps)] == p.steps for p in reading.reached
+        ), edit
+
+
+def test_reached_covers_every_edit() -> None:
+    stored = qos(rule("Web"), rule("Mail"), rule("Old"))
+    ctx = Context(PROFILE_QOS)
+    items: Json = {
+        "segments": {
+            "Global Segment": {
+                "rules": {
+                    "Web": {"name": "Web2"},
+                    "Old": {"_op": "delete"},
+                    "New": body(_position="first"),
+                }
+            }
+        }
+    }
+    _covered(read(QOS, items, stored, ctx=ctx), QOS, stored, PROFILE_QOS)
+    listed: Json = {
+        "segments": [
+            {"segment": {"name": "Global Segment"}, "rules": [rule("Mail"), rule("X")]}
+        ]
+    }
+    _covered(read(QOS, listed, stored, ctx=ctx), QOS, stored, PROFILE_QOS)
+    enabled = FIREWALL.field("stateful_firewall_enabled").wire
+    settings = FIREWALL.field("stateful_firewall_settings").wire
+    settings_v6 = FIREWALL.field("stateful_firewall_settings_v6").wire
+    profile: Json = {enabled: False, settings: {}, settings_v6: {}}
+    local: Json = {SYSLOG: True}
+    owns = (parse_owned(SYSLOG, FIREWALL),)
+    reading = read(FIREWALL, {enabled: True}, local, owns=owns, ctx=edge(profile))
+    _covered(reading, FIREWALL, local, EDGE_FW)
+
+
+def test_named_uses_attributes() -> None:
+    out = named(QOS, qos({"name": "Web", "ruleLogicalId": "a"}), PROFILE_QOS)
+    keys = keys_in(out)
+    assert "ruleLogicalId" not in keys
+    assert "segment" in keys
+    fields = [f for cls in reachable_classes((QOS.cls,)) for f in schema_of(cls).fields]
+    wires = {f.wire for f in fields} - {f.attr for f in fields}
+    assert not keys & wires
+
+
+def test_named_masks_a_secret() -> None:
+    root, secret = _secret_holder()
+    out = named(root, {secret.wire: "hunter2"}, Scope())
+    assert out == {secret.attr: MASK}
+
+
+def test_named_keeps_unknown_keys() -> None:
+    assert named(QOS, {"__other": {"a": [1]}}, PROFILE_QOS) == {"__other": {"a": [1]}}
+
+
+def test_named_keeps_a_server_owned_key() -> None:
+    link_id = str(uuid.UUID(int=7))
+    stored: Json = {
+        "links": [
+            {
+                "internalId": link_id,
+                "addressingVersion": "IPv4",
+                "type": "WIRED",
+                "name": "Link 1",
+            }
+        ]
+    }
+    out = named(WAN, stored, EDGE_WAN)
+    assert out == {
+        "links": [
+            {
+                "internal_id": link_id,
+                "addressing_version": "IPv4",
+                "type_": "WIRED",
+                "name": "Link 1",
+            }
+        ]
+    }
+    reading = read(WAN, out, stored, ctx=Context(EDGE_WAN))
+    assert plan_edits(WAN, stored, reading, EDGE_WAN) == ()
+
+
+def test_the_export_plans_nothing() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"), rule("Web", ruleLogicalId="b"))
+    document = named(QOS, s, PROFILE_QOS)
+    reading = read_document(QOS, document, s, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
+
+
+def test_an_owned_group_member_covers_its_group() -> None:
+    enabled = FIREWALL.field("stateful_firewall_enabled").wire
+    settings = FIREWALL.field("stateful_firewall_settings").wire
+    settings_v6 = FIREWALL.field("stateful_firewall_settings_v6").wire
+    owns = (parse_owned(settings_v6, FIREWALL),)
+    stored: Json = {enabled: True, settings: {"udpFlowTimeout": 1}, settings_v6: {}}
+    profile: Json = {enabled: False, settings: {"udpFlowTimeout": 9}, settings_v6: {}}
+    reading = read(FIREWALL, {}, stored, owns=owns, ctx=edge(profile))
+    assert reading.value == {}
+    reading = read(FIREWALL, {enabled: True}, stored, owns=owns, ctx=edge(profile))
+    assert is_dict(reading.value)
+    assert reading.value[settings] == {"udpFlowTimeout": 9}
+    assert reading.value[enabled] is True

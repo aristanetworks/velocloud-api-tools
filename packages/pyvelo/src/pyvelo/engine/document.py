@@ -64,7 +64,9 @@ from pyvelo.engine.places import (
     entry_place,
     field_place,
     item_place,
+    object_children,
     root_place,
+    tuple_place,
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.schema import (
@@ -83,7 +85,7 @@ from pyvelo.engine.schema import (
     Whole,
     check_value,
 )
-from pyvelo.engine.secrets import MASK, is_mask, is_secret
+from pyvelo.engine.secrets import MASK, is_mask, is_secret, masked
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 type DocumentRule = Literal[
@@ -780,6 +782,7 @@ class _Slot:
 class _Reader:
     ctx: Context
     strict_names: bool = False
+    owns: Owns = ()
     pins: list[Path] = field(default_factory=list[Path])
     reached: list[Path] = field(default_factory=list[Path])
     notes: list[Note] = field(default_factory=list[Note])
@@ -788,6 +791,67 @@ class _Reader:
     def scope(self) -> Scope:
         return self.ctx.scope
 
+    def owns_place(self, path: Path) -> bool:
+        return any(matches(pattern, path) for pattern in self.owns)
+
+    def leads_to_owned(self, path: Path) -> bool:
+        return any(under(path, pattern) for pattern in self.owns)
+
+    def whole(self, within: _Within, named: Field) -> bool:
+        if self.owns_place(within.place.path.child(FieldStep(named.wire))):
+            return True
+        group = (
+            layers.group_of(within.obj, named) if self.scope.layer == "edge" else None
+        )
+        return group is not None and self.owned_group(within, group)
+
+    def owned_group(self, within: _Within, group: Group) -> bool:
+        return any(
+            self.owns_place(
+                within.place.path.child(FieldStep(within.obj.field(attr).wire))
+            )
+            for attr in group.members
+        )
+
+    def with_owned(
+        self, within: _Within, stated: dict[str, tuple[Field, Json]]
+    ) -> dict[str, tuple[Field, Json]]:
+        if not self.owns:
+            return stated
+        result = dict(stated)
+        for named in within.obj.fields:
+            path = within.place.path.child(FieldStep(named.wire))
+            if named.wire in stated or not self.leads_to_owned(path):
+                continue
+            value = self.unstated(within, named, path, stated)
+            if not isinstance(value, Absent):
+                result[named.wire] = (named, value)
+        return result
+
+    def unstated(
+        self,
+        within: _Within,
+        named: Field,
+        path: Path,
+        stated: dict[str, tuple[Field, Json]],
+    ) -> Value:
+        old = _held_value(named, within.held)
+        if not self.owns_place(path):
+            return {} if is_dict(old) or is_list(old) else ABSENT
+        self.reached.append(path)
+        if self.scope.layer == "edge":
+            group = layers.group_of(within.obj, named)
+            if group is not None:
+                wires = {within.obj.field(attr).wire for attr in group.members}
+                return ABSENT if wires & stated.keys() else None
+            if layers.kind(named) == "inheritable":
+                return None
+        if isinstance(old, Absent) or not any(
+            isinstance(v, List) for v in _variants(named.node)
+        ):
+            return ABSENT
+        return []
+
     def object(
         self, place: Place, doc: dict[str, Json], stored: Value, profile: Value
     ) -> Json:
@@ -795,7 +859,9 @@ class _Reader:
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
         stated = _stated(place, obj, doc)
+        self.reached.extend(place.path.child(FieldStep(wire)) for wire in stated)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
+        stated = self.with_owned(within, stated)
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
             for group in obj.groups:
@@ -808,7 +874,13 @@ class _Reader:
         result = _assembled(obj, within.held, outcomes)
         if result is None:
             return stored if is_dict(stored) else {}
-        return turn_on_flags(obj, stored, result, self.scope, place=place)
+        turned = turn_on_flags(obj, stored, result, self.scope, place=place)
+        if turned is not result:
+            self.reached.extend(
+                place.path.child(FieldStep(flag.wire))
+                for flag in legacy.flag_fields(obj)
+            )
+        return turned
 
     def slot(self, within: _Within, named: Field) -> _Slot:
         profile = layers.profile_counterpart(
@@ -826,7 +898,9 @@ class _Reader:
     ) -> _Outcome:
         slot = self.slot(within, named)
         pinned, value = _unpinned(slot.here, value)
-        outcome = self.value(slot, value, pinned=pinned)
+        outcome = self.value(
+            slot, value, pinned=pinned, whole=self.whole(within, named)
+        )
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
         if not layers.writable(named, self.scope.layer):
@@ -845,7 +919,9 @@ class _Reader:
         now = {} if isinstance(new, Absent) else {wire: new}
         return not diff_at(place, was, now, self.scope)
 
-    def value(self, slot: _Slot, value: Json, *, pinned: bool) -> _Outcome:
+    def value(
+        self, slot: _Slot, value: Json, *, pinned: bool, whole: bool = False
+    ) -> _Outcome:
         named = slot.named
         if is_secret(named) and is_mask(value):
             return self.mask(slot, pinned=pinned)
@@ -858,8 +934,8 @@ class _Reader:
         if value is None:
             return self.null(slot, pinned=pinned)
         inherits = layers.inherits_here(named, self.scope)
-        if inherits and not layers.is_local(named, slot.old):
-            return self.inherited(slot, value, pinned=pinned)
+        if inherits and (whole or not layers.is_local(named, slot.old)):
+            return self.inherited(slot, value, pinned=pinned, whole=whole)
         new = self.plain(slot.here, value, slot.old, slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
 
@@ -901,14 +977,19 @@ class _Reader:
             return ABSENT
         raise DocumentError(slot.here.path, "null_refused")
 
-    def base(self, slot: _Slot) -> Value:
-        return layers.localize_base(slot.here, slot.old, slot.profile, self.scope)
+    def base(self, slot: _Slot, *, whole: bool) -> Value:
+        edge = ABSENT if whole else slot.old
+        return layers.localize_base(slot.here, edge, slot.profile, self.scope)
 
-    def inherited(self, slot: _Slot, value: Json, *, pinned: bool) -> _Outcome:
-        if is_dict(value) and not value and not pinned:
+    def inherited(
+        self, slot: _Slot, value: Json, *, pinned: bool, whole: bool = False
+    ) -> _Outcome:
+        local = layers.is_local(slot.named, slot.old)
+        if is_dict(value) and not value and not pinned and not local:
             return _KEEP
         if is_dict(value):
-            new = self.plain(slot.here, value, self.base(slot), slot.profile)
+            base = self.base(slot, whole=whole)
+            new = self.plain(slot.here, value, base, slot.profile)
         else:
             new = self.plain(slot.here, value, ABSENT, slot.profile)
         if not pinned and self.runs_as(slot, new):
@@ -1046,6 +1127,7 @@ class _Reader:
             raise TypeError(f"{type(node).__name__} has no items")
         if isinstance(node.identity, Whole) or not _objects(node.item):
             return self.scalars(here, given)
+        self.reached.append(here.path)
         stored = old if is_list(old) else []
         matching = pair_document(here, stored, given, self.scope)
         paired = {j: i for i, j in matching.pairs}
@@ -1074,8 +1156,15 @@ class _Reader:
             return copy_json(doc)
         stored = old if is_dict(old) else {}
         result = dict(stored)
-        for key, value in doc.items():
+        unstated = {
+            key: {}
+            for key in stored
+            if key not in doc and self.leads_to_owned(here.path.child(EntryStep(key)))
+        }
+        for key, value in (doc | unstated).items():
             at = entry_place(here, key)
+            if key in doc:
+                self.reached.append(at.path)
             op = _op_of(at.path, value)
             if not isinstance(op.position, Absent):
                 raise DocumentError(at.path, "directive")
@@ -1134,10 +1223,11 @@ class _Reader:
             return {}
         if any(value is None for value in given.values()):
             return self.inherit_group(within, group, members, given)
+        whole = self.owned_group(within, group)
         anchor = within.obj.field(group.anchor)
-        if layers.is_local(anchor, _held_value(anchor, within.held)):
+        if not whole and layers.is_local(anchor, _held_value(anchor, within.held)):
             return {}
-        return self.localize_group(within, group, members, given)
+        return self.localize_group(within, group, members, given, whole=whole)
 
     def inherit_group(
         self,
@@ -1158,11 +1248,13 @@ class _Reader:
             self.reached.append(slot.here.path)
         return outcomes
 
-    def stated_member(self, slot: _Slot, value: Json) -> tuple[_Outcome, bool]:
+    def stated_member(
+        self, slot: _Slot, value: Json, *, whole: bool
+    ) -> tuple[_Outcome, bool]:
         pinned, value = _unpinned(slot.here, value)
         if pinned:
             self.pins.append(slot.here.path)
-        out = self.value(slot, value, pinned=True)
+        out = self.value(slot, value, pinned=True, whole=whole)
         equal = not pinned and (
             isinstance(out, _Keep)
             or (not isinstance(out, Absent) and self.runs_as(slot, out))
@@ -1175,20 +1267,30 @@ class _Reader:
         group: Group,
         members: list[Field],
         given: dict[str, Json],
+        *,
+        whole: bool = False,
     ) -> dict[str, _Outcome]:
         slots = [self.slot(within, member) for member in members]
         read = {
-            slot.named.wire: self.stated_member(slot, given[slot.named.wire])
+            slot.named.wire: self.stated_member(
+                slot, given[slot.named.wire], whole=whole
+            )
             for slot in slots
             if slot.named.wire in given
         }
-        if all(equal for _, equal in read.values()):
+        anchor = within.obj.field(group.anchor)
+        local = layers.is_local(anchor, _held_value(anchor, within.held))
+        if not local and all(equal for _, equal in read.values()):
             return dict.fromkeys(given, _KEEP)
         outcomes: dict[str, _Outcome] = {}
         for slot in slots:
             out = read.get(slot.named.wire, (_KEEP, True))[0]
-            if isinstance(out, _Keep) and not layers.is_local(slot.named, slot.old):
+            if slot.named.wire not in given and whole:
+                out = self.copied(replace(slot, old=ABSENT), group)
+            elif isinstance(out, _Keep) and not layers.is_local(slot.named, slot.old):
                 out = self.copied(slot, group)
+            if self.same(within.place, slot, out):
+                out = _KEEP
             outcomes[slot.named.wire] = out
             self.reached.append(slot.here.path)
         return outcomes
@@ -1222,8 +1324,29 @@ class _Items:
     def read(self, ops: dict[str, Json], old: Value) -> Json:
         for selector, value in ops.items():
             self.entry(selector, value)
+        self.reach_owned()
         self.check()
         return self.result(old)
+
+    @property
+    def whole(self) -> bool:
+        return self.reader.owns_place(self.here.path)
+
+    def reach_owned(self) -> None:
+        if not self.reader.owns or self.whole:
+            return
+        for index in range(len(self.stored)):
+            step = item_step(self.here, self.stored, index, self.scope)
+            if index not in self.named and self.reader.leads_to_owned(
+                self.here.path.child(step)
+            ):
+                self.existing(index, _Op("plain", {}, ABSENT), unstable=False)
+
+    def deleted(self) -> set[int]:
+        deleted = {e.slot for e in self.entries if e.op.kind == "delete"}
+        if self.whole:
+            deleted.update(i for i in range(len(self.stored)) if i not in self.named)
+        return deleted
 
     def entry(self, selector: str, value: Json) -> None:
         where = self.here.path.child(_selector_step(selector))
@@ -1241,6 +1364,7 @@ class _Items:
         if found.positions:
             unstable = found.by in {"position", "alt"}
             self.existing(found.positions[0], op, unstable=unstable)
+            self.reader.reached.append(self.named[found.positions[0]])
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
@@ -1314,6 +1438,7 @@ class _Items:
             self.keys[key_text(key)] = where
             self.reader.close(self.here, where, value, self.stored)
         to = self.to(where, op, slot)
+        self.reader.reached.append(self.here.path)
         self.values[slot] = value
         self.added.append(slot)
         self.entries.append(_Entry(where, op, slot, new=True, key=key, to=to))
@@ -1371,7 +1496,7 @@ class _Items:
         return found[0]
 
     def check(self) -> None:
-        deleted = {e.slot for e in self.entries if e.op.kind == "delete"}
+        deleted = self.deleted()
         for entry in self.entries:
             held = (
                 ()
@@ -1398,7 +1523,7 @@ class _Items:
         for entry in self.entries:
             if not entry.new and entry.op.kind != "delete":
                 values[entry.slot] = self.change(entry)
-        deleted = {e.slot for e in self.entries if e.op.kind == "delete"}
+        deleted = self.deleted()
         order = [i for i in range(len(self.stored)) if i not in deleted]
         for entry in self.entries:
             if entry.new:
@@ -1418,13 +1543,12 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     at: str | Path | None = None,
     strict_names: bool = False,
 ) -> Reading:
-    del owns
     where = address(root, at)
     _check_json(document, where)
     doc = nest(where, document)
     if not is_dict(doc):
         raise DocumentError(Path(), "not_json")
-    reader = _Reader(ctx, strict_names=strict_names)
+    reader = _Reader(ctx, strict_names=strict_names, owns=owns)
     value = reader.object(root_place(root), doc, stored, ctx.profile)
     if value is not stored:
         _check_valid(root, value, stored, ctx.scope.layer)
@@ -1432,7 +1556,7 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
         value,
         notes=tuple(reader.notes),
         pins=tuple(reader.pins),
-        reached=tuple(reader.reached),
+        reached=tuple(dict.fromkeys(reader.reached)),
     )
 
 
@@ -1469,3 +1593,56 @@ def plan_edits(
         and isinstance(value_at(root, stored, pin, scope=scope), Absent)
     ]
     return (*edits, *pinned)
+
+
+def _key_paths(place: Place, item: Path) -> frozenset[Path]:
+    chains = key_fields(place) or ()
+    return frozenset(
+        Path((*item.steps, *(FieldStep(f.wire) for f in chain[: depth + 1])))
+        for chain in chains
+        for depth in range(len(chain))
+    )
+
+
+def _named_item(
+    place: Place, index: int, item: Json, scope: Scope, kept: frozenset[Path]
+) -> Json:
+    at = item_place(place, AtStep(index))
+    return _named(at, item, scope, kept | _key_paths(place, at.path))
+
+
+def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None:
+        return copy_json(value)
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        out: dict[str, Json] = {}
+        for key, child in object_children(chosen, value):
+            if child.field is None:
+                out[key] = copy_json(value[key])
+            elif child.path in kept or not is_owned(child, scope):
+                out[child.field.attr] = _named(child, value[key], scope, kept)
+        return out
+    if isinstance(node, List) and is_list(value):
+        return [
+            _named_item(chosen, index, item, scope, kept)
+            for index, item in enumerate(value)
+        ]
+    if isinstance(node, Tuple) and is_list(value):
+        return [
+            _named(tuple_place(chosen, index), item, scope, kept)
+            if index < len(node.items)
+            else copy_json(item)
+            for index, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        return {
+            key: _named(entry_place(chosen, key), item, scope, kept)
+            for key, item in value.items()
+        }
+    return copy_json(value)
+
+
+def named(root: Object, value: Json, scope: Scope) -> Json:
+    return _named(root_place(root), masked(root, value, scope), scope, frozenset())
