@@ -13,18 +13,20 @@ from pyvelo.client.exceptions import DetachedObjectError, UnboundError
 from pyvelo.core import PatchError, VcoModel
 from pyvelo.core.base import IdentityResolver
 from pyvelo.core.fields import ConfigContext
-from pyvelo.engine.annotations import NewItemId, RefRow
+from pyvelo.engine.annotations import FixedList, NewItemId, RefRow
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, diff
 from pyvelo.engine.document import Context, DocumentError, Reading, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
-from pyvelo.engine.names import NameTable
-from pyvelo.engine.normalize import MODULE_RULES
+from pyvelo.engine.names import NameTable, names_of
+from pyvelo.engine.normalize import MODULE_RULES, is_owned
+from pyvelo.engine.pairing import item_step, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
     Place,
     Scope,
     entry_place,
+    field_place,
     item_place,
     object_children,
     root_place,
@@ -69,7 +71,8 @@ type Category = Literal[
     "key_typed_by_field",
     "null_sets_null",
     "profile_flag_kept",
-    "unresolved",
+    "mask_over_null_refused",
+    "known_defect",
 ]
 type Kind = Literal["same", "both_refused", "listed", "differs", "skipped"]
 
@@ -88,7 +91,8 @@ CATEGORIES: tuple[Category, ...] = (
     "key_typed_by_field",
     "null_sets_null",
     "profile_flag_kept",
-    "unresolved",
+    "mask_over_null_refused",
+    "known_defect",
 )
 
 GOLDEN = FilePath(__file__).parent / "engine" / "golden" / "target_parity.txt"
@@ -198,10 +202,6 @@ def _fields(path: Path) -> set[str]:
 
 _FLAG = "override"
 _REF = "ref"
-_NEW_REFUSALS: dict[str, Category] = {
-    "server_owned": "server_owned_refused",
-    "flag_contradicts": "flag_contradicts",
-}
 
 
 def _old_kind(old: Json | BaseException) -> str | None:
@@ -214,56 +214,171 @@ def _ends_at_flag(old: BaseException) -> bool:
     return str(cast("PatchError", old).path).rsplit(".", 1)[-1] == _FLAG
 
 
-_OLD_REFUSALS: dict[str, Category] = {
-    "fixed_list": "fixed_list_unchecked",
-    "several_items": "key_typed_by_field",
+@dataclass(frozen=True, slots=True)
+class _Case:
+    root: Object
+    scope: Scope
+    patch: object
+    before: Json
+
+    def edits_to(self, value: Json) -> tuple[Edit, ...]:
+        blanked = blank_new_ids(self.root, self.before, value)
+        return diff(self.root, self.before, blanked, self.scope)
+
+
+def _creates(edits: tuple[Edit, ...]) -> bool:
+    return any(
+        isinstance(e, Add) or (isinstance(e, Set) and isinstance(e.before, Absent))
+        for e in edits
+    )
+
+
+def _below(nodes: list[Node]) -> Iterator[Field]:
+    stack = list(nodes)
+    seen: set[type] = set()
+    while stack:
+        node = stack.pop()
+        for found in flat([node]):
+            if isinstance(found, List):
+                stack.append(found.item)
+            elif isinstance(found, Map):
+                stack.append(found.value)
+            elif isinstance(found, Object) and found.cls not in seen:
+                seen.add(found.cls)
+                yield from found.fields
+                stack.extend(f.node for f in found.fields)
+
+
+def _at_or_below(root: Object, edit: Edit) -> Iterator[Field]:
+    fields = fields_at(root, edit.path) if edit.path.steps else []
+    yield from fields
+    yield from _below([f.node for f in fields] if edit.path.steps else [root])
+
+
+def _names_an_identity(root: Object, edit: Edit) -> bool:
+    return any(names_of(f) is not None for f in _at_or_below(root, edit))
+
+
+def _fixed(root: Object, edit: Edit) -> bool:
+    return any(
+        f.annotation(FixedList) is not None
+        for f in (*_prefix_fields(root, edit), *_at_or_below(root, edit))
+    )
+
+
+def _prefix_fields(root: Object, edit: Edit) -> Iterator[Field]:
+    steps = edit.path.steps
+    for depth in range(1, len(steps) + 1):
+        yield from fields_at(root, Path(steps[:depth]))
+
+
+def _stated_flags(patch: object) -> list[object]:
+    found: list[object] = []
+    if isinstance(patch, Mapping):
+        for key, value in cast("Mapping[object, object]", patch).items():
+            if key == _FLAG:
+                found.append(value)
+            found.extend(_stated_flags(value))
+    elif isinstance(patch, list | tuple):
+        for value in cast("list[object] | tuple[object, ...]", patch):
+            found.extend(_stated_flags(value))
+    return found
+
+
+def _flags_as_stated(edits: tuple[Edit, ...], stated: list[object]) -> bool:
+    return all(
+        e.after in stated
+        for e in _sets(edits)
+        if e.path.steps[-1:] == (FieldStep(_FLAG),)
+    )
+
+
+def _fixed_list(case: _Case, new: Reading, edits: tuple[Edit, ...]) -> Category | None:
+    del new
+    return "fixed_list_unchecked" if any(_fixed(case.root, e) for e in edits) else None
+
+
+def _one_item(case: _Case, new: Reading, edits: tuple[Edit, ...]) -> Category | None:
+    del case, new
+    added = any(isinstance(e, Add | Remove) for e in edits)
+    return None if added else "key_typed_by_field"
+
+
+def _no_item(case: _Case, new: Reading, edits: tuple[Edit, ...]) -> Category | None:
+    del case
+    if any(note.rule == "nothing_to_delete" for note in new.notes):
+        removed = any(isinstance(e, Remove) for e in edits)
+        return None if removed else "delete_of_nothing_is_a_note"
+    return "missing_name_creates" if _creates(edits) else None
+
+
+type _Check = Callable[[_Case, Reading, tuple[Edit, ...]], Category | None]
+
+_OLD_CHECKS: dict[str, _Check] = {
+    "fixed_list": _fixed_list,
+    "several_items": _one_item,
+    "no_item": _no_item,
 }
 
 
-def _old_refused(old: BaseException, new: Reading) -> Category | None:
+def _old_refused(old: BaseException, new: Reading, case: _Case) -> Category | None:
     kind = _old_kind(old)
-    if kind in _OLD_REFUSALS:
-        return _OLD_REFUSALS[kind]
-    if _old_kind(old) == "invalid_value" and _ends_at_flag(old):
-        return "flag_stated"
-    if _old_kind(old) == "no_item":
-        if any(note.rule == "nothing_to_delete" for note in new.notes):
-            return "delete_of_nothing_is_a_note"
-        return "missing_name_creates"
+    edits = case.edits_to(new.value)
+    if kind in _OLD_CHECKS:
+        return _OLD_CHECKS[kind](case, new, edits)
+    if kind == "invalid_value" and _ends_at_flag(old):
+        stated = _stated_flags(case.patch)
+        return "flag_stated" if stated and _flags_as_stated(edits, stated) else None
     if isinstance(old, LookupError):
-        return "unknown_name_creates"
+        named = any(_names_an_identity(case.root, e) for e in edits)
+        return "unknown_name_creates" if named else None
     return None
 
 
 _SYNTAX = re.compile(r"#[0-9]+|\+.*")
 
 
-def _patch_keys(patch: object) -> set[str]:
-    found: set[str] = set()
-    if isinstance(patch, Mapping):
-        for key, value in cast("Mapping[object, object]", patch).items():
-            if isinstance(key, str):
-                found.add(key)
-            found |= _patch_keys(value)
-    elif isinstance(patch, list | tuple):
-        for value in cast("list[object] | tuple[object, ...]", patch):
-            found |= _patch_keys(value)
-    return found
+def _syntax_lists(
+    place: Place, patch: object, held: Value, scope: Scope
+) -> Iterator[Path]:
+    chosen = variant(
+        place, held if is_dict(held) or is_list(held) else cast("Json", patch)
+    )
+    if chosen is None or not isinstance(patch, Mapping):
+        return
+    node = chosen.node
+    entries = cast("Mapping[object, object]", patch)
+    if isinstance(node, Object):
+        stored = held if is_dict(held) else {}
+        for key, value in entries.items():
+            field = node.by_key(key) if isinstance(key, str) else None
+            if field is not None:
+                below = stored.get(field.wire, ABSENT)
+                yield from _syntax_lists(
+                    field_place(chosen, field), value, below, scope
+                )
+    elif isinstance(node, List) and is_list(held):
+        texts = {
+            text: index
+            for index, item in enumerate(held)
+            if (k := key_of(chosen, item, scope)) is not None
+            for text in {key_text(k), k if isinstance(k, str) else key_text(k)}
+        }
+        for key, value in entries.items():
+            if not isinstance(key, str) or key not in texts:
+                continue
+            if _SYNTAX.fullmatch(key):
+                yield chosen.path
+            index = texts[key]
+            at = item_place(chosen, AtStep(index))
+            yield from _syntax_lists(at, value, held[index], scope)
 
 
-def _texts(value: Json) -> set[str]:
-    if isinstance(value, str):
-        return {value}
-    if is_dict(value):
-        return {t for v in value.values() for t in _texts(v)}
-    if is_list(value):
-        return {t for v in value for t in _texts(v)}
-    return set()
-
-
-def _syntax_names_an_item(patch: object, before: Json) -> bool:
-    syntax = {k for k in _patch_keys(patch) if _SYNTAX.fullmatch(k)}
-    return bool(syntax & _texts(before))
+def _syntax_names_an_item(case: _Case, under: Path | None = None) -> bool:
+    found = _syntax_lists(root_place(case.root), case.patch, case.before, case.scope)
+    return any(
+        under is None or under.steps[: len(path.steps)] == path.steps for path in found
+    )
 
 
 def _sets(edits: tuple[Edit, ...]) -> list[Set]:
@@ -291,14 +406,12 @@ def _profile_flag_kept(edits: tuple[Edit, ...], layer: Layer | None) -> bool:
     )
 
 
-def _value_change(
-    patch: object, before: Json, edits: tuple[Edit, ...], layer: Layer | None
-) -> Category | None:
+def _value_change(case: _Case, edits: tuple[Edit, ...]) -> Category | None:
     if _null_kept(edits):
         return "null_sets_null"
-    if _profile_flag_kept(edits, layer):
+    if _profile_flag_kept(edits, case.scope.layer):
         return "profile_flag_kept"
-    if _syntax_names_an_item(patch, before):
+    if _syntax_names_an_item(case):
         return "selector_syntax_over_key"
     return None
 
@@ -311,28 +424,88 @@ def _left_inherited(patch: object, edits: tuple[Edit, ...]) -> bool:
     )
 
 
+def _owned(field: Field, path: Path, scope: Scope) -> bool:
+    return is_owned(Place(path, field.node, field), scope)
+
+
+def _under(edits: tuple[Edit, ...], path: Path) -> tuple[Edit, ...]:
+    return tuple(e for e in edits if e.path.steps[: len(path.steps)] == path.steps)
+
+
+def _new_refused(old: Json, new: DocumentError, case: _Case) -> Category | None:
+    changed = _under(case.edits_to(old), new.path)
+    if new.rule == "server_owned":
+        owned = any(
+            _owned(f, new.path, case.scope) for f in fields_at(case.root, new.path)
+        )
+        return "server_owned_refused" if owned else None
+    if new.rule == "flag_contradicts":
+        turned = [e for e in _sets(changed) if e.path == new.path and e.after is True]
+        return "flag_contradicts" if turned else None
+    if new.rule == "masked_secret":
+        held = _value_at(case.root, case.before, new.path, case.scope)
+        return "mask_over_null_refused" if held is None and not changed else None
+    if _syntax_names_an_item(case, new.path):
+        return "selector_syntax_over_key"
+    return None
+
+
 def classify(  # noqa: PLR0913 (both outcomes, the patch, its edits and where it ran)
     old: Json | BaseException,
     new: Reading | Refusal,
     patch: object,
     edits: tuple[Edit, ...],
-    layer: Layer | None,
+    scope: Scope,
     *,
-    root: Object | None = None,
+    root: Object,
     before: Json = None,
 ) -> Category | None:
+    case = _Case(root, scope, patch, before)
     if isinstance(new, Reading) and isinstance(old, BaseException):
-        return _old_refused(old, new)
+        return _old_refused(old, new, case)
     if isinstance(new, DocumentError) and not isinstance(old, BaseException):
-        syntax = _syntax_names_an_item(patch, before)
-        return "selector_syntax_over_key" if syntax else _NEW_REFUSALS.get(new.rule)
+        return _new_refused(old, new, case)
     if not isinstance(new, Reading) or isinstance(old, BaseException):
         return None
-    if layer == "edge" and _left_inherited(patch, edits):
+    if scope.layer == "edge" and _left_inherited(patch, edits):
         return "empty_object_stays_inherited"
-    if root is not None and _all_ref_rows(root, edits):
+    if _all_ref_rows(root, edits):
         return "ref_row_unowned"
-    return _value_change(patch, before, edits, layer)
+    return _value_change(case, edits)
+
+
+def _value_at(root: Object, value: Json, path: Path, scope: Scope) -> Value:
+    place = root_place(root)
+    held: Value = value
+    for step in path.steps:
+        chosen = None if isinstance(held, Absent) else variant(place, held)
+        if chosen is None:
+            return ABSENT
+        node = chosen.node
+        if isinstance(step, FieldStep) and isinstance(node, Object) and is_dict(held):
+            field = node.by_key(step.wire)
+            if field is None:
+                return ABSENT
+            place, held = field_place(chosen, field), held.get(step.wire, ABSENT)
+        elif (
+            isinstance(step, ItemStep | AtStep)
+            and isinstance(node, List)
+            and is_list(held)
+        ):
+            index = next(
+                (
+                    i
+                    for i in range(len(held))
+                    if item_step(chosen, held, i, scope) == step
+                ),
+                None,
+            )
+            if index is None:
+                return ABSENT
+            place, held = item_place(chosen, step), held[index]
+        else:
+            return ABSENT
+    return held
 
 
 def _row_only(field: Field) -> bool:
@@ -373,7 +546,7 @@ def _reading(
     try:
         document = cast("Json", as_json(patch))
     except NoJsonFormError:
-        return Outcome("skipped", None, "no JSON form")
+        return Outcome("differs", None, "no JSON form")
     try:
         return read_document(root, document, before, ctx=ctx)
     except SchemaError:
@@ -384,34 +557,47 @@ def _reading(
         return Outcome("differs", None, f"engine raised {type(error).__name__}")
 
 
-_UNRESOLVED: frozenset[tuple[str, str]] = frozenset(
-    (
-        ("DeviceSegment", ".css.sites"),
-        ("DeviceSettingsData", ".models{}.routedInterfaces[].description"),
-        ("DeviceSettingsData", ".ntp"),
-        ("DeviceSettingsData", ".routedInterfaces[].gponSettings"),
-        ("DeviceSettingsData", ".segments[].bgp.filters[]"),
-        ("DeviceSettingsData", ".segments[].bgp.isEdge"),
-        ("DeviceSettingsData", ".segments[].css.provider.logicalId"),
-        ("DeviceSettingsData", ".segments[].css.sites"),
-        ("DeviceSettingsData", "new unknown_key at .lan.interfaces[].mac_allowlist"),
-        ("DeviceSettingsData", "new unknown_key at .routedInterfaces[].gponSettings"),
-        ("DeviceSettingsData", "new unknown_key at .segments[].routes.nsd[].metric"),
-        ("DeviceSettingsData", "old unknown_field"),
-        ("Dicty", "old invalid_value"),
-        ("FirewallData[Edge]", ".segments[]"),
-        ("FirewallData[Edge]", ".segments[].segment.segmentId"),
-        ("FirewallData[Edge]", "new layer at .statefulFirewallSettings"),
-        ("Holder", ".uplink.logicalId"),
-        ("Mod[Edge]", ".affinity"),
-        ("Nets", "new null_refused at .nets[].opt"),
-        ("QosData[Profile]", "old exists"),
-        ("SegmentCss", "new unknown_key at .config.ipsec_proposal"),
-        ("SubOrHop", "old operation"),
-        ("Vault", "new masked_secret at .logins[].passWord"),
-        ("_Listed[Edge]", ".items[].note"),
-    )
-)
+KNOWN_DEFECTS: dict[tuple[str, str], str] = {
+    ("DeviceSettingsData", ".models{}.routedInterfaces[].description"): (
+        "an edge-only field below the models map is accepted on a profile"
+    ),
+    ("DeviceSettingsData", ".ntp"): (
+        "an edge edit to a section the edge dump leaves out builds it"
+    ),
+    ("DeviceSettingsData", ".segments[].bgp.filters[]"): (
+        "an alt key in another case does not pair with the item that holds it"
+    ),
+    ("DeviceSettingsData", ".segments[].css.provider.logicalId"): (
+        "a UUID given in upper case is kept as written, not as the UUID it parses to"
+    ),
+    ("Dicty", "old invalid_value"): (
+        "a model validator's refusal is not run by the reading"
+    ),
+    ("FirewallData[Edge]", "new layer at .statefulFirewallSettings"): (
+        "a whole module given back on an edge is refused at an edge group it holds"
+    ),
+    ("Holder", ".uplink.logicalId"): (
+        "a name given to a field of an ID is not resolved to the ID"
+    ),
+    ("Mod[Edge]", ".affinity"): (
+        "null on an inheritable object stores null, not the reset it inherits as"
+    ),
+    ("Mod[Edge]", "new flag_contradicts at .affinity.override"): (
+        "a flag-off object given back as stored is refused, not read as no change"
+    ),
+    ("Nets", "new null_refused at .nets[].opt"): (
+        "null on a field of an added item that takes no null is refused"
+    ),
+    ("QosData[Profile]", "old exists"): (
+        "a list value renaming an item onto another item's key is accepted"
+    ),
+    ("SubOrHop", "old operation"): (
+        "an add to a map whose values have no single model type is accepted"
+    ),
+    ("_Listed[Edge]", ".items[].note"): (
+        "an inherited list value drops a profile item's field the value leaves out"
+    ),
+}
 
 
 def _model_rewrites(  # noqa: PLR0913 (the class, its schema, both values and the context)
@@ -427,7 +613,7 @@ def _model_rewrites(  # noqa: PLR0913 (the class, its schema, both values and th
         return False
     try:
         model = cast("type[BaseModel]", model_cls).model_validate(new.value)
-    except ValueError:
+    except Exception:  # noqa: BLE001 (any refusal of the model means no rewrite)
         return False
     parsed = cast("Json", model.model_dump(mode="json", by_alias=True))
     return not diff(
@@ -448,6 +634,10 @@ def compare(
     root = schema_of(cast("type[BaseModel]", model_cls))
     new = _reading(root, patch, before, ctx)
     if isinstance(new, Outcome):
+        if new.where == "no JSON form" and isinstance(after, BaseException):
+            return Outcome(
+                "both_refused", None, f"no JSON form; {_refusal_text(after)}"
+            )
         return new
     edits: tuple[Edit, ...] = ()
     if isinstance(after, BaseException):
@@ -462,9 +652,7 @@ def compare(
         )
         if not edits:
             return Outcome("same", None, "")
-    category = classify(
-        after, new, patch, edits, ctx.scope.layer, root=root, before=before
-    )
+    category = classify(after, new, patch, edits, ctx.scope, root=root, before=before)
     if (
         category is None
         and edits
@@ -482,8 +670,8 @@ def compare(
             else f"old {_refusal_text(cast('BaseException', after))}"
         )
     )
-    if category is None and (model_cls.__name__, where) in _UNRESOLVED:
-        category = "unresolved"
+    if category is None and (model_cls.__name__, where) in KNOWN_DEFECTS:
+        category = "known_defect"
     if category is not None:
         return Outcome("listed", category, where)
     return Outcome("differs", None, where)
@@ -639,6 +827,21 @@ _ACTIVE: ContextVar[bool] = ContextVar("target_parity_active", default=False)
 type MergePatch = Callable[..., object]
 
 
+def _harness_raised(error: Exception) -> Outcome:
+    return Outcome("differs", None, f"harness raised {type(error).__name__}")
+
+
+def _guarded(work: Callable[[], Outcome]) -> Outcome:
+    try:
+        return work()
+    except Exception as error:  # noqa: BLE001 (a harness crash is a difference, never the merge's outcome)
+        return _harness_raised(error)
+
+
+def _dump(model: VcoModel) -> Json:
+    return cast("Json", model.model_dump(mode="json", by_alias=True))
+
+
 def watched(original: MergePatch, outcomes: list[tuple[str, Outcome]]) -> MergePatch:
     def watched_merge_patch(
         self: VcoModel, patch: object, *, resolvers: object = None
@@ -647,41 +850,58 @@ def watched(original: MergePatch, outcomes: list[tuple[str, Outcome]]) -> MergeP
             return original(self, patch, resolvers=resolvers)
         token = _ACTIVE.set(True)
         try:
-            ctx = context_of(self, resolvers)
-            if ctx is None:
-                outcomes.append(
-                    (type(self).__name__, Outcome("skipped", None, "below a module"))
-                )
-                return original(self, patch, resolvers=resolvers)
-            before = cast("Json", self.model_dump(mode="json", by_alias=True))
-            try:
-                result = original(self, patch, resolvers=resolvers)
-            except (DetachedObjectError, UnboundError) as error:
-                guard = Outcome("skipped", None, f"guard {type(error).__name__}")
-                outcomes.append((type(self).__name__, guard))
-                raise
-            except Exception as error:
-                outcomes.append(
-                    (
-                        type(self).__name__,
-                        compare(type(self), before, patch, error, ctx),
-                    )
-                )
-                raise
-            after = cast("Json", self.model_dump(mode="json", by_alias=True))
-            outcomes.append(
-                (type(self).__name__, compare(type(self), before, patch, after, ctx))
-            )
-            return result
+            return _compared(self, patch, resolvers)
         finally:
             _ACTIVE.reset(token)
+
+    def _compared(self: VcoModel, patch: object, resolvers: object) -> object:
+        name = type(self).__name__
+        try:
+            ctx = context_of(self, resolvers)
+            before = None if ctx is None else _dump(self)
+        except Exception as error:  # noqa: BLE001 (a harness crash is a difference, never the merge's outcome)
+            outcomes.append((name, _harness_raised(error)))
+            return original(self, patch, resolvers=resolvers)
+        if ctx is None:
+            outcomes.append((name, Outcome("skipped", None, "below a module")))
+            return original(self, patch, resolvers=resolvers)
+        try:
+            result = original(self, patch, resolvers=resolvers)
+        except (DetachedObjectError, UnboundError) as error:
+            outcomes.append(
+                (name, Outcome("skipped", None, f"guard {type(error).__name__}"))
+            )
+            raise
+        except Exception as error:
+            refusal = error
+            outcomes.append(
+                (
+                    name,
+                    _guarded(lambda: compare(type(self), before, patch, refusal, ctx)),
+                )
+            )
+            raise
+        outcomes.append(
+            (
+                name,
+                _guarded(lambda: compare(type(self), before, patch, _dump(self), ctx)),
+            )
+        )
+        return result
 
     return watched_merge_patch
 
 
+def golden_order(line: str) -> tuple[bool, str]:
+    return line.split("\t")[1:2] == ["known_defect"], line
+
+
 def lines_of(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> list[str]:
     counts = Counter(o.category for _, o in outcomes if o.kind == "listed")
-    return sorted(f"{nodeid}\t{category}\t{n}" for category, n in counts.items())
+    return sorted(
+        (f"{nodeid}\t{category}\t{n}" for category, n in counts.items()),
+        key=golden_order,
+    )
 
 
 _GOLDEN_LINES: dict[str, list[str]] = {}
@@ -725,9 +945,28 @@ def record(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> None:
     RAN[nodeid] = lines_of(nodeid, outcomes)
 
 
-def write_golden(ran: Mapping[str, list[str]]) -> None:
-    kept = {k: v for k, v in _golden().items() if k not in ran}
-    lines = sorted(line for group in (*kept.values(), *ran.values()) for line in group)
+COLLECTED: set[str] = set()
+
+
+def stale(collected: Collection[str]) -> list[str]:
+    return sorted(
+        (line for k, v in _golden().items() if k not in collected for line in v),
+        key=golden_order,
+    )
+
+
+def write_golden(
+    ran: Mapping[str, list[str]], collected: Collection[str] | None = None
+) -> None:
+    kept = {
+        k: v
+        for k, v in _golden().items()
+        if k not in ran and (collected is None or k in collected)
+    }
+    lines = sorted(
+        (line for group in (*kept.values(), *ran.values()) for line in group),
+        key=golden_order,
+    )
     _ = GOLDEN.write_text("".join(f"{line}\n" for line in lines))
 
 
@@ -743,13 +982,16 @@ def summary(seen: list[list[str]]) -> list[str]:
     return out
 
 
-def dumps(seen: list[list[str]], ran: Mapping[str, list[str]]) -> str:
-    return json.dumps({"seen": seen, "ran": ran})
+def dumps(
+    seen: list[list[str]], ran: Mapping[str, list[str]], collected: Collection[str]
+) -> str:
+    return json.dumps({"seen": seen, "ran": ran, "collected": sorted(collected)})
 
 
-def loads(text: str) -> tuple[list[list[str]], dict[str, list[str]]]:
+def loads(text: str) -> tuple[list[list[str]], dict[str, list[str]], list[str]]:
     data = cast("dict[str, object]", json.loads(text))
     return (
         cast("list[list[str]]", data["seen"]),
         cast("dict[str, list[str]]", data["ran"]),
+        cast("list[str]", data["collected"]),
     )

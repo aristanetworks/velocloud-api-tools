@@ -111,14 +111,33 @@ def _target_parity(
         pytest.fail(failure, pytrace=False)
 
 
+def pytest_collection_finish(session: pytest.Session) -> None:
+    target_parity.COLLECTED.update(item.nodeid for item in session.items)
+
+
 def pytest_testnodedown(node: object, error: object) -> None:
     del error
     output = cast("dict[str, str]", getattr(node, "workeroutput", {}))
     text = output.get("target_parity")
     if text is not None:
-        seen, ran = target_parity.loads(text)
+        seen, ran, collected = target_parity.loads(text)
         target_parity.SEEN.extend(seen)
         target_parity.RAN.update(ran)
+        target_parity.COLLECTED.update(collected)
+
+
+def _unfiltered(config: pytest.Config) -> bool:
+    option = config.option
+    return (
+        config.args_source is pytest.Config.ArgsSource.TESTPATHS
+        and not option.keyword
+        and option.markexpr == "not integration"
+        and not option.deselect
+        and not option.lf
+    )
+
+
+_STALE: list[str] = []
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
@@ -127,13 +146,24 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     )
     if output is not None:
         output["target_parity"] = target_parity.dumps(
-            target_parity.SEEN, target_parity.RAN
+            target_parity.SEEN, target_parity.RAN, target_parity.COLLECTED
         )
-    elif target_parity.updating() and target_parity.RAN:
-        target_parity.write_golden(target_parity.RAN)
+        return
+    unfiltered = _unfiltered(session.config)
+    if target_parity.updating() and target_parity.RAN:
+        collected = target_parity.COLLECTED if unfiltered else None
+        target_parity.write_golden(target_parity.RAN, collected)
+    elif unfiltered:
+        _STALE.extend(target_parity.stale(target_parity.COLLECTED))
+        if _STALE:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    for line in _STALE:
+        terminalreporter.write_line(
+            f"{target_parity.GOLDEN.name} names a test that was not collected: {line}"
+        )
     if target_parity.reporting():
         for line in target_parity.summary(target_parity.SEEN):
             terminalreporter.write_line(line)
