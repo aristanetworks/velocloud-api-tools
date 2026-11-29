@@ -55,6 +55,7 @@ from pyvelo.engine.pairing import (
     parsed_key,
     position_of,
     select,
+    select_all,
     selection,
     selector_of,
     value_at,
@@ -69,6 +70,7 @@ from pyvelo.engine.paths import (
     PathError,
     Step,
     parse,
+    render,
 )
 from pyvelo.engine.places import (
     Layer,
@@ -93,7 +95,9 @@ from pyvelo.engine.schema import (
     Node,
     Object,
     Opaque,
+    Positional,
     Scalar,
+    Tag,
     Tuple,
     Union,
     Whole,
@@ -759,13 +763,14 @@ def _same_part(given: Json, part: KeyScalar, *, fold: bool) -> bool:
     return a.casefold() == b.casefold() if fold else a == b
 
 
-def _keyed_body(
+def _keyed_body(  # noqa: PLR0913 (the body, its key and how parts compare)
     where: Path,
     body: dict[str, Json],
     chains: tuple[tuple[Field, ...], ...],
     parts: tuple[KeyScalar, ...],
     *,
     fold: bool,
+    keep: bool = False,
 ) -> dict[str, Json]:
     result = copy_json(body)
     for chain, part in zip(chains, parts, strict=True):
@@ -779,7 +784,7 @@ def _keyed_body(
         key = _held_key(leaf, holder)
         if key is None:
             holder[leaf.wire] = part
-        elif not _same_part(holder[key], part, fold=fold):
+        elif not keep and not _same_part(holder[key], part, fold=fold):
             raise DocumentError(where.child(FieldStep(leaf.wire)), "duplicate")
     return result
 
@@ -2095,3 +2100,736 @@ def document(root: Object, edits: Sequence[Edit], stored: Json, scope: Scope) ->
     after = apply(root, edits, stored, scope)
     written = _Writer(scope).value(root_place(root), stored, after)
     return {} if isinstance(written, Absent) else written
+
+
+type _Form = Literal["object", "items", "entries", "literal"]
+
+
+def _pinned(value: Json) -> tuple[bool, Json]:
+    if is_dict(value) and len(value) == 1 and _PIN in value:
+        return True, value[_PIN]
+    return False, value
+
+
+def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
+    if not isinstance(here.node, Union):
+        return here
+    merged = {**p, **q}
+    picked = place_variant(here, merged)
+    if (
+        picked is not None
+        and isinstance(picked.node, Object)
+        and all(key in picked.node.by_wire_or_key for key in merged)
+    ):
+        return picked
+    best = max(
+        _objects(here.node),
+        key=lambda obj: sum(key in obj.by_wire_or_key for key in merged),
+    )
+    return Place(here.path, best, here.field)
+
+
+def _kind_change(tag: Tag | None, p: dict[str, Json], q: dict[str, Json]) -> bool:
+    if tag is None:
+        return False
+    was, now = tag.read(p), tag.read({**p, **q})
+    return was is not None and now is not None and was != now
+
+
+def _retagged(tag: Tag | None, p: dict[str, Json], q: dict[str, Json]) -> bool:
+    return (
+        tag is not None
+        and tag.field is not None
+        and tag.field in q
+        and tag.read(p) is None
+    )
+
+
+def _dict_form(here: Place, value: dict[str, Json], under: Json) -> tuple[_Form, Place]:
+    node = here.node
+    if _objects(node):
+        picked = place_variant(here, value)
+        if not (
+            isinstance(node, Union)
+            and is_list(under)
+            and _selects_items(node, picked, value)
+        ):
+            return "object", here
+    for choice in _variants(node):
+        at = Place(here.path, choice, here.field)
+        if isinstance(choice, List):
+            return "items", at
+        if isinstance(choice, Map) and _objects(choice.value):
+            return "entries", at
+    return "literal", here
+
+
+def _list_of(here: Place) -> Place | None:
+    for choice in _variants(here.node):
+        if isinstance(choice, List):
+            return Place(here.path, choice, here.field)
+    return None
+
+
+def _token(at: Place, selector: str) -> str:
+    if selector.startswith(_NEW) or position_of(selector) is not None:
+        return selector
+    written = written_key(at, selector)
+    return selector if written is None else key_text(written)
+
+
+def _same_item(at: Place, a: str, b: str) -> bool:
+    if a.startswith(_NEW) or b.startswith(_NEW):
+        return False
+    return _token(at, a) == _token(at, b)
+
+
+def _renamed(at: Place, selector: str, body: dict[str, Json]) -> str | None:
+    chains = key_fields(at)
+    written = written_key(at, selector)
+    if chains is None or written is None or position_of(selector) is not None:
+        return None
+    filled = _keyed_body(at.path, body, chains, _parts(written), fold=False, keep=True)
+    new = key_of(at, filled, _UNSCOPED)
+    if new is None or key_text(new) == key_text(written):
+        return None
+    return key_text(new)
+
+
+def _reorders(ops: dict[str, Json]) -> bool:
+    return any(
+        selector.startswith(_NEW)
+        or (is_dict(value) and (_POSITION in value or _OP in value))
+        for selector, value in ops.items()
+    )
+
+
+def _places(ops: dict[str, Json]) -> bool:
+    return any(
+        selector.startswith(_NEW)
+        or (is_dict(value) and (_POSITION in value or value.get(_OP) == "add"))
+        for selector, value in ops.items()
+    )
+
+
+def _anchor_of(value: Json) -> str | None:
+    if not is_dict(value):
+        return None
+    position = value.get(_POSITION)
+    if not is_dict(position) or len(position) != 1:
+        return None
+    anchor = next(iter(position.values()))
+    return anchor if isinstance(anchor, str) else None
+
+
+def _fresh(selector: str, taken: Mapping[str, Json]) -> str:
+    found, count = selector, 0
+    while found in taken:
+        count += 1
+        found = f"{selector}~{count}"
+    return found
+
+
+def _entry_step(node: Map, key: str) -> EntryStep:
+    if node.key.types and all(t is int for t in node.key.types) and key.isdigit():
+        return EntryStep(int(key))
+    return EntryStep(key)
+
+
+def _wire_text(path: Path, root: Object) -> str:
+    for end in range(len(path.steps), -1, -1):
+        try:
+            return render(Path(path.steps[:end]), root, "wire")
+        except PathError:
+            continue
+    return ""
+
+
+def _flag_off_beside_change(
+    obj: Object, flagged: dict[str, Json], other: dict[str, Json]
+) -> bool:
+    flags = {f.wire for f in legacy.flag_fields(obj)}
+    if not flags:
+        return False
+
+    def wire(key: str) -> str:
+        named = obj.by_key(key)
+        return key if named is None else named.wire
+
+    return any(
+        wire(key) in flags and value is not True for key, value in flagged.items()
+    ) and any(wire(key) not in flags for key in other)
+
+
+def _positional(at: Place) -> bool:
+    return isinstance(at.node, List) and isinstance(at.node.identity, Positional)
+
+
+def _may_pair(at: Place, item: Json) -> bool:
+    node = at.node
+    if not isinstance(node, List) or isinstance(node.identity, Positional):
+        return True
+    if isinstance(node.identity, Keyed):
+        return (
+            key_of(at, item, _UNSCOPED) is not None
+            or alt_of(at, item, _UNSCOPED) is not None
+        )
+    return False
+
+
+def _anchor_slot(
+    at: Place, values: dict[int, Json], order: list[int], text: str
+) -> int | None:
+    slots = [slot for slot in sorted(values) if slot in order]
+    found = select_all(at, [values[slot] for slot in slots], text, _UNSCOPED)
+    return slots[found[0]] if len(found) == 1 else None
+
+
+def _renamed_anchor(at: Place, value: Json, renamed: Mapping[str, str]) -> Json:
+    anchor = _anchor_of(value)
+    if anchor is None or _token(at, anchor) not in renamed or not is_dict(value):
+        return value
+    position = cast("dict[str, Json]", value[_POSITION])
+    side = next(iter(position))
+    return {**value, _POSITION: {side: renamed[_token(at, anchor)]}}
+
+
+@dataclass(slots=True)
+class _Worked:
+    p: list[Json]
+    pp: Path
+    values: dict[int, Json]
+    added: list[int] = field(default_factory=list[int])
+    deleted: set[int] = field(default_factory=set[int])
+    moves: list[tuple[int, Json, Path]] = field(
+        default_factory=list[tuple[int, Json, Path]]
+    )
+
+
+@dataclass(slots=True)
+class _Merged:
+    p: dict[str, Json]
+    pp: Path
+    entries: dict[str, Json]
+    later: dict[str, Json] = field(default_factory=dict[str, Json])
+    renamed: dict[str, str] = field(default_factory=dict[str, str])
+    away: dict[str, str] = field(default_factory=dict[str, str])
+
+    def renames(self, at: Place) -> None:
+        for selector, value in self.p.items():
+            op = _op_of(self.pp.child(_selector_step(selector)), value)
+            new = None if op.kind == "delete" else _renamed(at, selector, op.body)
+            if new is not None:
+                self.renamed[new] = selector
+                self.away[_token(at, selector)] = selector
+
+
+@dataclass(slots=True)
+class _Composer:
+    root: Object
+    inheritable: int = 0
+
+    def replaced(self, p: Json, pp: Path, q: Json, qp: Path) -> Json:
+        if self.inheritable and not same_json(p, q):
+            raise self.refuse(qp, pp)
+        return copy_json(q)
+
+    def refuse(self, at: Path, first: Path) -> DocumentError:
+        return DocumentError(at, "compose", {"first": _wire_text(first, self.root)})
+
+    def value(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
+        if is_mask(q) and is_secret(here.field):
+            return copy_json(p)
+        p_pin, p_value = _pinned(p)
+        q_pin, q_value = _pinned(q)
+        if q_value is None and not q_pin:
+            return None
+        inner = self.inner(here, p_value, pp, q_value, qp)
+        return {_PIN: inner} if p_pin or q_pin else inner
+
+    def inner(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
+        if is_list(q):
+            return self.list_value(here, p, pp, q, qp)
+        form, at = _dict_form(here, q, p) if is_dict(q) else ("literal", here)
+        if form == "literal" or not is_dict(q):
+            return self.replaced(p, pp, q, qp)
+        if form == "items" and is_list(p):
+            return self.onto_list(at, p, pp, q, qp)
+        if not is_dict(p):
+            raise self.refuse(qp, pp)
+        merge = {
+            "object": self.object,
+            "items": self.operations,
+            "entries": self.entries,
+        }[form]
+        return merge(here if form == "object" else at, p, pp, q, qp)
+
+    def object(
+        self, here: Place, p: dict[str, Json], pp: Path, q: dict[str, Json], qp: Path
+    ) -> Json:
+        node = here.node
+        tag = node.tag if isinstance(node, Union) else None
+        if _kind_change(tag, p, q):
+            raise self.refuse(qp, pp)
+        chosen = _object_at(here, p, q)
+        obj = cast("Object", chosen.node)
+        if _flag_off_beside_change(obj, p, q) or _flag_off_beside_change(obj, q, p):
+            raise self.refuse(qp, pp)
+        out: dict[str, Json] = {}
+        held: dict[str, str] = {}
+        for key, value in p.items():
+            named = obj.by_key(key)
+            if named is None:
+                if not _retagged(tag, p, q):
+                    out[key] = copy_json(value)
+                continue
+            held[named.wire] = key
+            out[key] = copy_json(value)
+        for key, value in q.items():
+            named = obj.by_key(key)
+            mine = None if named is None else held.get(named.wire)
+            if named is None and key in p:
+                out[key] = self.replaced(p[key], pp, value, qp.child(FieldStep(key)))
+                continue
+            if named is None or mine is None:
+                out[key] = copy_json(value)
+                continue
+            step = FieldStep(named.wire)
+            inherits = layers.kind(named) == "inheritable"
+            self.inheritable += inherits
+            try:
+                out[mine] = self.value(
+                    field_place(chosen, named),
+                    p[mine],
+                    pp.child(step),
+                    value,
+                    qp.child(step),
+                )
+            finally:
+                self.inheritable -= inherits
+        return out
+
+    def list_value(
+        self, here: Place, p: Json, pp: Path, q: list[Json], qp: Path
+    ) -> Json:
+        at = _list_of(here)
+        node = None if at is None else at.node
+        if (
+            at is None
+            or not isinstance(node, List)
+            or not isinstance(node.identity, Keyed | Positional | ByValue)
+            or not _objects(node.item)
+        ):
+            return self.replaced(p, pp, q, qp)
+        if is_list(p):
+            return self.lists(at, p, pp, q, qp)
+        if is_dict(p) and _dict_form(here, p, None)[0] == "items":
+            return self.operations_then_list(at, p, pp, q, qp)
+        raise self.refuse(qp, pp)
+
+    def lists(
+        self, at: Place, p: list[Json], pp: Path, q: list[Json], qp: Path
+    ) -> Json:
+        paired = {j: i for i, j in pair_document(at, p, q, _UNSCOPED).pairs}
+        out: list[Json] = []
+        for j, item in enumerate(q):
+            i = paired.get(j)
+            where = qp.child(AtStep(j))
+            if i is None:
+                if _may_pair(at, item):
+                    raise self.refuse(where, pp)
+                out.append(copy_json(item))
+            else:
+                out.append(
+                    self.value(
+                        item_place(at, AtStep(j)),
+                        p[i],
+                        pp.child(AtStep(i)),
+                        item,
+                        where,
+                    )
+                )
+        return out
+
+    def operations_then_list(
+        self, at: Place, p: dict[str, Json], pp: Path, q: list[Json], qp: Path
+    ) -> Json:
+        if _positional(at) and _reorders(p):
+            raise self.refuse(qp, pp)
+        out = [copy_json(item) for item in q]
+        for selector, value in p.items():
+            where = pp.child(_selector_step(selector))
+            op = _op_of(where, value)
+            if selector.startswith(_NEW):
+                continue
+            if position_of(selector) is not None:
+                raise self.refuse(qp, where)
+            found = select_all(at, q, selector, _UNSCOPED)
+            new = None if op.kind == "delete" else _renamed(at, selector, op.body)
+            if new is not None:
+                found = select_all(at, q, new, _UNSCOPED)
+            if op.kind == "delete" or new is not None or len(found) > 1:
+                if found:
+                    raise self.refuse(qp.child(AtStep(found[0])), where)
+                continue
+            if found:
+                j = found[0]
+                out[j] = self.value(
+                    item_place(at, AtStep(j)), op.body, where, q[j], qp.child(AtStep(j))
+                )
+        return out
+
+    def created(
+        self, at: Place, where: Path, pp: Path, selector: str, body: dict[str, Json]
+    ) -> Json:
+        node = cast("List", at.node)
+        written = written_key(at, selector)
+        if written is None or position_of(selector) is not None:
+            raise self.refuse(where, pp)
+        chains = key_fields(at)
+        if chains is not None:
+            fold = isinstance(node.identity, Keyed) and node.identity.fold_case
+            return _keyed_body(where, body, chains, _parts(written), fold=fold)
+        if _objects(node.item):
+            raise self.refuse(where, pp)
+        if body:
+            raise DocumentError(where, "directive")
+        return cast("KeyScalar", written)
+
+    def onto_list(
+        self, at: Place, p: list[Json], pp: Path, q: dict[str, Json], qp: Path
+    ) -> Json:
+        if _objects(cast("List", at.node).item) and _positional(at) and _reorders(q):
+            raise self.refuse(qp, pp)
+        work = _Worked(p, pp, {i: copy_json(item) for i, item in enumerate(p)})
+        for selector, value in q.items():
+            self.onto_item(
+                at, work, selector, value, qp.child(_selector_step(selector))
+            )
+        moved = {slot for slot, _, _ in work.moves}
+        order = [i for i in range(len(p)) if i not in work.deleted]
+        order.extend(slot for slot in work.added if slot not in moved)
+        for slot, position, where in work.moves:
+            edge, text = _wanted(where, position)
+            anchor = (
+                None if text is None else _anchor_slot(at, work.values, order, text)
+            )
+            if text is not None and (anchor is None or anchor == slot):
+                raise self.refuse(where, pp)
+            _placed(order, slot, _To(edge, anchor))
+        return [work.values[slot] for slot in order]
+
+    def onto_item(
+        self, at: Place, work: _Worked, selector: str, value: Json, where: Path
+    ) -> None:
+        op = _op_of(where, value)
+        new = selector.startswith(_NEW)
+        found = () if new else select_all(at, work.p, selector, _UNSCOPED)
+        if len(found) > 1 or (found and op.kind == "add"):
+            raise self.refuse(where, work.pp)
+        if op.kind == "delete":
+            work.deleted.update(found)
+            return
+        if found:
+            slot = found[0]
+            work.values[slot] = self.value(
+                item_place(at, AtStep(slot)),
+                work.p[slot],
+                work.pp.child(AtStep(slot)),
+                op.body,
+                where,
+            )
+        else:
+            given = (
+                copy_json(op.body)
+                if new
+                else self.created(at, where, work.pp, selector, op.body)
+            )
+            if _objects(cast("List", at.node).item) and _may_pair(at, given):
+                raise self.refuse(where, work.pp)
+            slot = len(work.p) + len(work.added)
+            work.values[slot] = given
+            work.added.append(slot)
+        if not isinstance(op.position, Absent) and not own_order(at):
+            work.moves.append((slot, op.position, where))
+
+    def operations(
+        self, at: Place, p: dict[str, Json], pp: Path, q: dict[str, Json], qp: Path
+    ) -> Json:
+        merged = _Merged(p, pp, {s: copy_json(v) for s, v in p.items()})
+        merged.renames(at)
+        for selector, value in q.items():
+            where = qp.child(_selector_step(selector))
+            if position_of(selector) is not None and _reorders(p):
+                raise self.refuse(where, pp)
+            self.merge_item(at, merged, selector, value, where)
+        result = merged.entries | merged.later
+        self.check_anchors(at, result, qp, pp)
+        return result
+
+    def merge_item(
+        self, at: Place, merged: _Merged, selector: str, value: Json, where: Path
+    ) -> None:
+        entries, later = merged.entries, merged.later
+        stated = _renamed_anchor(at, value, merged.renamed)
+        q_op = _op_of(where, stated)
+        mine = self.mine(at, merged, selector, where)
+        if mine is None:
+            if q_op.kind == "add" and isinstance(q_op.position, Absent):
+                stated = self.last(merged.p, stated)
+            later[_fresh(selector, entries | later)] = copy_json(stated)
+            return
+        first = merged.pp.child(_selector_step(mine))
+        found = self.entry(at, mine, p=entries[mine], pp=first, q=stated, qp=where)
+        if (
+            found is not None
+            and found[0] == mine
+            and (isinstance(q_op.position, Absent) or q_op.kind == "delete")
+        ):
+            entries[mine] = found[1]
+            return
+        del entries[mine]
+        if found is None:
+            return
+        if any(
+            (anchor := _anchor_of(other)) is not None and _same_item(at, mine, anchor)
+            for other in entries.values()
+        ):
+            raise self.refuse(where, first)
+        later[found[0]] = found[1]
+
+    def mine(
+        self, at: Place, merged: _Merged, selector: str, where: Path
+    ) -> str | None:
+        token = _token(at, selector)
+        found = merged.renamed.get(token)
+        if found is None and token in merged.away:
+            raise self.refuse(
+                where, merged.pp.child(_selector_step(merged.away[token]))
+            )
+        if found is None:
+            found = next(
+                (s for s in merged.entries if _same_item(at, s, selector)), None
+            )
+        return found
+
+    @staticmethod
+    def last(p: dict[str, Json], value: Json) -> Json:
+        if not _reorders(p) or not is_dict(value):
+            return value
+        return {**value, _POSITION: "last"}
+
+    def entry(  # noqa: PLR0913 (the item's place, selector and both sides)
+        self, at: Place, mine: str, *, p: Json, pp: Path, q: Json, qp: Path
+    ) -> tuple[str, Json] | None:
+        p_op, q_op = _op_of(pp, p), _op_of(qp, q)
+        if p_op.kind == "delete":
+            if q_op.kind != "delete":
+                raise self.refuse(qp, pp)
+            return mine, copy_json(p)
+        if q_op.kind == "delete":
+            if p_op.kind == "add" or mine.startswith(_NEW):
+                return None
+            return mine, {_OP: "delete"}
+        here = item_place(at, _selector_step(mine))
+        body = self.value(here, p_op.body, pp, q_op.body, qp)
+        out: dict[str, Json] = {_OP: "add"} if p_op.kind == "add" else {}
+        if is_dict(body):
+            out.update(body)
+            new = _renamed(at, mine, body)
+            if new is not None and _renamed(at, mine, p_op.body) is None:
+                if p_op.kind != "add":
+                    raise self.refuse(qp, pp)
+                mine = new
+        position = (
+            q_op.position if not isinstance(q_op.position, Absent) else p_op.position
+        )
+        if not isinstance(position, Absent):
+            out[_POSITION] = copy_json(position)
+        return mine, out
+
+    def check_anchors(
+        self, at: Place, entries: dict[str, Json], qp: Path, pp: Path
+    ) -> None:
+        deleted = [
+            s for s, v in entries.items() if is_dict(v) and v.get(_OP) == "delete"
+        ]
+        for selector, value in entries.items():
+            anchor = _anchor_of(value)
+            if anchor is not None and any(_same_item(at, d, anchor) for d in deleted):
+                raise self.refuse(qp.child(_selector_step(selector)), pp)
+
+    def entries(
+        self, at: Place, p: dict[str, Json], pp: Path, q: dict[str, Json], qp: Path
+    ) -> Json:
+        node = cast("Map", at.node)
+        out = {key: copy_json(value) for key, value in p.items()}
+        for key, value in q.items():
+            step = _entry_step(node, key)
+            where = qp.child(step)
+            if key not in out:
+                out[key] = copy_json(value)
+                continue
+            first = pp.child(step)
+            p_op, q_op = _op_of(first, out[key]), _op_of(where, value)
+            if p_op.kind == "delete":
+                if q_op.kind != "delete":
+                    raise self.refuse(where, first)
+                continue
+            if q_op.kind == "delete":
+                out[key] = {_OP: "delete"}
+                continue
+            body = self.value(entry_place(at, key), p_op.body, first, q_op.body, where)
+            out[key] = (
+                {_OP: "add", **body} if p_op.kind == "add" and is_dict(body) else body
+            )
+        return out
+
+
+def _root_document(document: Json) -> dict[str, Json]:
+    _check_json(document, Path())
+    if not is_dict(document):
+        raise DocumentError(Path(), "not_json")
+    return document
+
+
+def compose(root: Object, p: Json, q: Json) -> Json:
+    first, then = _root_document(p), _root_document(q)
+    return _Composer(root).object(root_place(root), first, Path(), then, Path())
+
+
+@dataclass(frozen=True, slots=True)
+class _Conflicts:
+    found: list[Path] = field(default_factory=list[Path])
+
+    def value(self, here: Place, p: Json, q: Json, path: Path) -> None:
+        _, p_value = _pinned(p)
+        _, q_value = _pinned(q)
+        if is_secret(here.field) and (is_mask(p_value) or is_mask(q_value)):
+            return
+        if is_dict(p_value) and is_dict(q_value):
+            form, at = _dict_form(here, q_value, p_value)
+            if form == _dict_form(here, p_value, q_value)[0] != "literal":
+                self.within(form, at, p_value, q_value, path)
+                return
+        if not same_json(p_value, q_value):
+            self.found.append(path)
+
+    def within(
+        self, form: _Form, at: Place, p: dict[str, Json], q: dict[str, Json], path: Path
+    ) -> None:
+        if form == "object":
+            self.object(at, p, q, path)
+        elif form == "items":
+            self.operations(at, p, q, path)
+        else:
+            self.entries(at, p, q, path)
+
+    def object(
+        self, here: Place, p: dict[str, Json], q: dict[str, Json], path: Path
+    ) -> None:
+        node = here.node
+        tag = node.tag if isinstance(node, Union) else None
+        if _kind_change(tag, p, q) or _kind_change(tag, q, p):
+            self.found.append(path)
+            return
+        chosen = _object_at(here, p, q)
+        obj = cast("Object", chosen.node)
+        held = {f.wire: key for key in p if (f := obj.by_key(key)) is not None}
+        for key, value in q.items():
+            named = obj.by_key(key)
+            if named is None:
+                if key in p and not same_json(p[key], value):
+                    self.found.append(path.child(FieldStep(key)))
+                continue
+            if named.wire in held:
+                self.value(
+                    field_place(chosen, named),
+                    p[held[named.wire]],
+                    value,
+                    path.child(FieldStep(named.wire)),
+                )
+
+    def operations(
+        self, at: Place, p: dict[str, Json], q: dict[str, Json], path: Path
+    ) -> None:
+        if not own_order(at) and _places(p) and _places(q):
+            self.found.append(path)
+        names_p = {s: self.names(at, s, v) for s, v in p.items()}
+        names_q = {s: self.names(at, s, v) for s, v in q.items()}
+        for mine, p_value in p.items():
+            for theirs, q_value in q.items():
+                if _same_item(at, mine, theirs):
+                    self.item(at, mine, p_value, q_value, path)
+                elif (
+                    position_of(mine) is not None
+                    or position_of(theirs) is not None
+                    or names_p[mine] & names_q[theirs]
+                ):
+                    self.found.append(path.child(_selector_step(theirs)))
+        self.anchors(at, p, q, path)
+        self.anchors(at, q, p, path)
+
+    @staticmethod
+    def names(at: Place, selector: str, value: Json) -> set[str]:
+        if selector.startswith(_NEW):
+            return set()
+        found = {_token(at, selector)}
+        body = value if is_dict(value) else {}
+        for read in (key_of, alt_of):
+            named = read(at, body, _UNSCOPED)
+            if named is not None:
+                found.add(key_text(named))
+        new = _renamed(at, selector, body) if _OP not in body else None
+        if new is not None:
+            found.add(new)
+        return found
+
+    def item(self, at: Place, selector: str, p: Json, q: Json, path: Path) -> None:
+        where = path.child(_selector_step(selector))
+        p_op, q_op = _op_of(where, p), _op_of(where, q)
+        if (p_op.kind == "delete") != (q_op.kind == "delete"):
+            self.found.append(where)
+            return
+        if not isinstance(p_op.position, Absent) and not isinstance(
+            q_op.position, Absent
+        ):
+            self.found.append(where)
+        self.value(
+            item_place(at, _selector_step(selector)), p_op.body, q_op.body, where
+        )
+
+    def anchors(
+        self, at: Place, p: dict[str, Json], q: dict[str, Json], path: Path
+    ) -> None:
+        for selector, value in p.items():
+            if not is_dict(value) or value.get(_OP) != "delete":
+                continue
+            if any(
+                (anchor := _anchor_of(other)) is not None
+                and _same_item(at, selector, anchor)
+                for other in q.values()
+            ):
+                self.found.append(path.child(_selector_step(selector)))
+
+    def entries(
+        self, at: Place, p: dict[str, Json], q: dict[str, Json], path: Path
+    ) -> None:
+        node = cast("Map", at.node)
+        for key, value in q.items():
+            if key not in p:
+                continue
+            where = path.child(_entry_step(node, key))
+            p_op, q_op = _op_of(where, p[key]), _op_of(where, value)
+            if (p_op.kind == "delete") != (q_op.kind == "delete"):
+                self.found.append(where)
+                continue
+            self.value(entry_place(at, key), p_op.body, q_op.body, where)
+
+
+def conflicts(root: Object, p: Json, q: Json) -> tuple[Path, ...]:
+    first, other = _root_document(p), _root_document(q)
+    found = _Conflicts()
+    found.object(root_place(root), first, other, Path())
+    unique = dict.fromkeys(found.found)
+    return tuple(sorted(unique, key=lambda path: _wire_text(path, root)))
