@@ -87,7 +87,6 @@ def _malformed(text: str, index: int, why: str, what: str = "path") -> ValueErro
 
 
 def _decode_string(text: str, index: int, what: str = "path") -> tuple[str, int]:
-    """The JSON string literal that starts at *index*, and where it ends."""
     try:
         decoded: tuple[object, int] = json.JSONDecoder().raw_decode(text, index)
     except ValueError:
@@ -99,7 +98,6 @@ def _decode_string(text: str, index: int, what: str = "path") -> tuple[str, int]
 
 
 def _scalar(content: str) -> bool | int | float:
-    """The value of text that ``_JSON_SCALAR`` matched."""
     if content in ("true", "false"):
         return content == "true"
     if _INTEGER.fullmatch(content):
@@ -118,7 +116,6 @@ def _parse_name(text: str, index: int) -> tuple[Name, int]:
 
 
 def _parse_key_part(text: str, index: int, what: str) -> tuple[KeyScalar, int]:
-    """The one key part that starts at *index*, and where it ends."""
     if text.startswith('"', index):
         return _decode_string(text, index, what)
     found = _UNQUOTED_PART.match(text, index)
@@ -136,7 +133,6 @@ def _parse_key_part(text: str, index: int, what: str) -> tuple[KeyScalar, int]:
 def _parse_key_parts(
     text: str, index: int, what: str
 ) -> tuple[tuple[KeyScalar, ...], int]:
-    """The comma-separated key parts that start at *index*, and where they end."""
     parts: list[KeyScalar] = []
     while True:
         part, index = _parse_key_part(text, index, what)
@@ -160,7 +156,6 @@ def parse_key_text(text: str) -> tuple[KeyScalar, ...]:
 
 
 def _parse_bracket(text: str, index: int) -> tuple[Bracket | Position, int]:
-    """The token in the brackets that open at *index*, and where it ends."""
     start = index + 1
     token: Bracket | Position
     if text.startswith("#", start):

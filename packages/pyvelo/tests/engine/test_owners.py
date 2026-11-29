@@ -28,6 +28,15 @@ def _within(name: str, root: str) -> bool:
     return name == root or name.startswith(f"{root}.")
 
 
+def _forbidden(name: str) -> bool:
+    return (
+        _within(name, "pyvelo.config")
+        or _within(name, "pyvelo.client.derived_refs")
+        or _within(name, "pyvelo.client.hub_services")
+        or name.startswith("pyvelo.client.module_")
+    )
+
+
 def _base(node: ast.ImportFrom, module: str, *, is_package: bool) -> str:
     if node.level == 0:
         return node.module or ""
@@ -68,6 +77,13 @@ def _module_violations(module: str, source: str, *, is_package: bool) -> list[st
             continue
         where = f"{module}:{node.lineno}"
         imported = _imported(node, module, is_package=is_package)
+        if any(_forbidden(name) for name in imported):
+            found.append(
+                (
+                    node.lineno,
+                    f"{where}: rule 0: {module} imports the old engine",
+                )
+            )
         if module != SCHEMA and any(
             _within(name, root)
             for name in imported
@@ -114,7 +130,9 @@ def owner_violations(sources: Mapping[str, str]) -> list[str]:
 
 
 def test_the_engine_reads_markers_only_where_it_should() -> None:
-    assert owner_violations(engine_sources()) == []
+    sources = engine_sources()
+    assert {ANNOTATIONS, SCHEMA, TEXT, f"{ENGINE}.paths"} <= set(sources)
+    assert owner_violations(sources) == []
 
 
 def test_a_violation_is_found() -> None:
@@ -143,6 +161,31 @@ def test_a_violation_is_found() -> None:
 )
 def test_only_schema_imports_pydantic_or_core(source: str) -> None:
     assert len(owner_violations({"pyvelo.engine.paths": source})) == 1
+    assert owner_violations({SCHEMA: source}) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pyvelo.config\n",
+        "from pyvelo.config import plan\n",
+        "from pyvelo import config\n",
+        "from pyvelo.client import module_store\n",
+        "from pyvelo.client.module_store import ModuleStore\n",
+        "from pyvelo.client.derived_refs import refs\n",
+        "from pyvelo.client import hub_services\n",
+        "from ..config import plan\n",
+    ],
+)
+def test_the_engine_does_not_import_the_old_configuration_engine(source: str) -> None:
+    for module in (SCHEMA, "pyvelo.engine.paths"):
+        found = owner_violations({module: source})
+        assert len(found) == 1
+        assert "rule 0" in found[0]
+
+
+def test_the_engine_may_import_the_client_models() -> None:
+    source = "from pyvelo.client.models import enterprise\n"
     assert owner_violations({SCHEMA: source}) == []
 
 

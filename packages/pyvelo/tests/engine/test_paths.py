@@ -260,3 +260,16 @@ def test_paths_reach_a_bracket_at_a_union() -> None:
 def test_a_union_with_a_list_variant_round_trips(path: Path) -> None:
     for form in ("wire", "shown"):
         assert parse(render(path, DHCP_OPTION, form), DHCP_OPTION, form) == path
+
+
+@pytest.mark.parametrize("root", [QOS, DEVICE])
+def test_paths_reach_depth_four_and_stay_within_the_depth_limit(root: Object) -> None:
+    deep = find(paths(root), lambda p: len(p.steps) >= 4)
+    assert len(deep.steps) >= 4
+
+    @settings(max_examples=200)
+    @given(paths(root, max_depth=3))
+    def within(path: Path) -> None:
+        assert len(path.steps) <= 3
+
+    within()

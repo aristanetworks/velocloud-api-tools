@@ -1,10 +1,3 @@
-"""Every list field of the configuration models has a kind.
-
-``list_kind`` classifies a field; the walk below visits every class reachable
-from the five module data classes and the test records which lists are still
-undeclared, so a new list of models cannot slip in without a decision.
-"""
-
 from collections import Counter
 from collections.abc import Iterator
 from typing import get_args

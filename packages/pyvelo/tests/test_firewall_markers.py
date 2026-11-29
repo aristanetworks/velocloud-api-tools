@@ -1,5 +1,3 @@
-"""Tests for firewall module markers (KeyField) and the absence of an override flag."""
-
 import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.common import SegmentMetadata

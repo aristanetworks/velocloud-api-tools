@@ -1,5 +1,3 @@
-"""Tests for QoS module markers: KeyField, the cosMapping flag, Resolvable."""
-
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos.root import QosData
