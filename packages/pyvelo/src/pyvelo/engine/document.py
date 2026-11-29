@@ -611,6 +611,54 @@ def _typed(node: Node, text: str) -> Json:
     return typed if type(typed) in held else text
 
 
+def _refuse_selector_entry(
+    where: Path, key: str, op: "_Op", stored: dict[str, Json]
+) -> None:
+    if key in stored or op.kind == "delete":
+        return
+    if key.startswith(_NEW):
+        raise DocumentError(where, "directive")
+    if position_of(key) is not None:
+        raise DocumentError(where, "no_item")
+
+
+def _unset_by_null(slot: "_Slot", scope: Scope) -> bool:
+    named = slot.named
+    return (
+        slot.old is not None
+        and named.nullable
+        and not named.required
+        and not layers.inherits_here(named, scope)
+        and layers.writable(named, scope.layer)
+        and not is_owned(slot.here, scope)
+        and isinstance(default_of(named, scope), Absent)
+    )
+
+
+def _names_nothing(place: Place, selector: str, written: KeyValue | None) -> bool:
+    if written is not None or position_of(selector) is not None:
+        return False
+    node = place.node
+    identity = node.identity if isinstance(node, List) else None
+    if isinstance(identity, Positional):
+        return identity.declared
+    return key_fields(place) is not None
+
+
+def _added_key(place: Place, item: Json, scope: Scope) -> KeyValue | None:
+    key = key_of(place, item, scope)
+    chains = key_fields(place)
+    if key is not None or chains is None or not is_dict(item):
+        return key
+    filled = dict(item)
+    for chain in chains:
+        if len(chain) == 1 and chain[0].wire not in filled:
+            default = default_of(chain[0], scope)
+            if not isinstance(default, Absent):
+                filled[chain[0].wire] = default
+    return key_of(place, filled, scope)
+
+
 def _absent_or_null(value: Value) -> bool:
     return value is None or isinstance(value, Absent)
 
@@ -978,6 +1026,9 @@ class _Reader:
         pinned, value = _unpinned(slot.here, value)
         if pinned or not is_dict(value):
             self.reached.append(slot.here.path)
+        if value is None and not built and _unset_by_null(slot, self.scope):
+            self.reached.append(slot.here.path)
+            return ABSENT
         outcome = self.value(
             slot, value, pinned=pinned, whole=self.whole(within, named)
         )
@@ -1285,6 +1336,7 @@ class _Reader:
             op = _op_of(at.path, value)
             if not isinstance(op.position, Absent):
                 raise DocumentError(at.path, "directive")
+            _refuse_selector_entry(at.path, key, op, stored)
             prof = layers.profile_counterpart(
                 here, profile, EntryStep(key), None, self.scope
             )
@@ -1479,6 +1531,8 @@ class _Items:
     def entry(self, selector: str, value: Json) -> None:
         where = self.here.path.child(_selector_step(selector))
         op = _op_of(where, value)
+        if self.reader.building and op.kind != "add":
+            raise DocumentError(where, "directive")
         if selector.startswith(_NEW):
             if op.kind != "add":
                 raise DocumentError(where, "directive")
@@ -1508,6 +1562,8 @@ class _Items:
             raise DocumentError(where, "exists")
         if index in self.named:
             raise DocumentError(where, "duplicate")
+        if op.kind == "plain" and isinstance(op.position, Absent) and not self.objects:
+            raise DocumentError(where, "directive")
         self.named[index] = where
         if unstable:
             self.reader.note(where, "not_idempotent")
@@ -1515,11 +1571,13 @@ class _Items:
         self.entries.append(_Entry(where, op, index, new=False, to=to))
 
     def missing(self, where: Path, selector: str, op: _Op) -> None:
+        written = written_key(self.here, selector)
+        if _names_nothing(self.here, selector, written):
+            raise DocumentError(where, "no_item")
         if op.kind == "delete":
             names = close_names(selector, self.stored_names())
             self.reader.note(where, "nothing_to_delete", names)
             return
-        written = written_key(self.here, selector)
         if written is None or position_of(selector) is not None:
             raise DocumentError(where, "no_item")
         where = self.here.path.child(ItemStep(written))
@@ -1562,7 +1620,7 @@ class _Items:
             raise DocumentError(where, "directive")
         else:
             value = self.reader.scalar(at, given, self.here.field)
-        key = key_of(self.here, value, self.scope)
+        key = _added_key(self.here, value, self.scope)
         if key is not None:
             if key_text(key) in self.keys:
                 raise DocumentError(where, "duplicate")

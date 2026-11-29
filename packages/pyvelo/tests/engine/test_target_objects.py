@@ -403,3 +403,21 @@ def test_a_number_written_as_text_reads_as_the_number_its_field_holds() -> None:
     assert target(PROBE, {note: "7"}, {}) == {note: "7"}
     stored: Json = {count: 7}
     assert target(PROBE, {count: "7"}, stored) is stored
+
+
+class _Loose(VcoModel):
+    both: int | None | MISSING = MISSING
+
+
+class _LooseHolder(VcoModel):
+    sub: _Loose | MISSING = MISSING
+
+
+def test_null_unsets_a_stored_value_a_field_with_no_default_holds() -> None:
+    root = schema_of(_Loose)
+    assert target(root, {"both": None}, {"both": 5}) == {}
+    held: Json = {"both": None}
+    assert target(root, {"both": None}, held) is held
+    assert target(root, {"both": None}, {}) == {}
+    built = target(schema_of(_LooseHolder), {"sub": {"both": None}}, {})
+    assert built == {"sub": {"both": None}}

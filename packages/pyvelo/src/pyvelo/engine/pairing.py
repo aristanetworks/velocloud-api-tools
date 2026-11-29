@@ -514,6 +514,13 @@ def typed_text(text: str, node: Node) -> KeyScalar:
     return text if parsed is None or isinstance(parsed, tuple) else parsed
 
 
+def _held_part(part: KeyScalar, node: Node) -> KeyScalar:
+    if isinstance(part, str):
+        return typed_text(part, node)
+    held = any(type(part) in v.types for v in _variants(node) if isinstance(v, Scalar))
+    return key_text(part) if not held and _takes_text(node) else part
+
+
 def written_key(place: Place, selector: str) -> KeyValue | None:
     places = _key_places(place)
     if places is None:
@@ -524,10 +531,7 @@ def written_key(place: Place, selector: str) -> KeyValue | None:
     if parsed is not None and len(parts) == len(nodes):
         if not isinstance(parsed, tuple):
             return parsed if isinstance(parsed, str) else typed_text(selector, nodes[0])
-        return tuple(
-            typed_text(p, n) if isinstance(p, str) else p
-            for p, n in zip(parsed, nodes, strict=True)
-        )
+        return tuple(_held_part(p, n) for p, n in zip(parsed, nodes, strict=True))
     texts = selector.split(",") if len(nodes) > 1 else [selector]
     if len(texts) != len(nodes):
         return None
@@ -556,8 +560,9 @@ def _readings(
     if written is not None and _key_token(written) != _key_token(wanted):
         yield "key", _matches(place, items, written, scope)
     yield "position", _by_position(items, selector)
-    yield "alt", _by_scalar(place, items, wanted, alt_of, scope)
-    yield "label", _by_scalar(place, items, wanted, _label, scope)
+    scalar = selector if wanted is None else wanted
+    yield "alt", _by_scalar(place, items, scalar, alt_of, scope)
+    yield "label", _by_scalar(place, items, scalar, _label, scope)
 
 
 def selection(

@@ -7,7 +7,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
-from pyvelo.core import KeyField, VcoModel
+from pyvelo.core import KeyField, Positional, VcoModel
 from pyvelo.engine import legacy
 from pyvelo.engine.document import (
     Context,
@@ -18,7 +18,7 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -316,7 +316,7 @@ def test_a_composite_key_part_in_text_reads_as_its_key_fields_type() -> None:
     parts: tuple[KeyScalar, ...] = tuple(
         "10.0.0.0" if _scalar_type(k) is str else 24 for k in keys
     )
-    stored = {k.wire: part for k, part in zip(keys, parts, strict=True)}
+    stored: Json = {k.wire: part for k, part in zip(keys, parts, strict=True)}
     texts = tuple(str(part) for part in parts)
     for selector in (key_text(texts), ",".join(texts)):
         result = target(root, {field.wire: {selector: {}}}, {field.wire: [stored]})
@@ -588,3 +588,131 @@ def test_an_added_key_equal_to_another_items_alt_key_is_not_taken() -> None:
     doc: Json = {"tags": {"+new": {"_op": "add", "name": "i2"}}}
     reading = read_document(TAGS, doc, TWO_TAGS, ctx=Context(Scope()))
     assert cast("dict[str, list[Json]]", reading.value)["tags"][-1] == {"name": "i2"}
+
+
+class _Entries(VcoModel):
+    by_name: dict[str, _Hop] = ModelField(default_factory=dict)
+
+
+@pytest.mark.parametrize(
+    ("key", "rule"), [("+", "directive"), ("+lo", "directive"), ("#0", "no_item")]
+)
+def test_a_new_map_entry_takes_no_selector_form(key: str, rule: str) -> None:
+    root = schema_of(_Entries)
+    by_name = root.field("by_name").wire
+    stored: Json = {by_name: {"x": {"dest": "d", "prefix": 1, "cost": 0}}}
+    body = {"dest": "d", "prefix": 1}
+    for op in ({}, {"_op": "add"}):
+        error = refused(root, {by_name: {key: {**body, **op}}}, stored)
+        assert (error.rule, error.path) == (
+            rule,
+            Path((FieldStep(by_name), EntryStep(key))),
+        )
+    held: Json = {by_name: {key: {"dest": "d", "prefix": 1, "cost": 0}}}
+    assert target(root, {by_name: {key: {"cost": 2}}}, held) == {
+        by_name: {key: {"dest": "d", "prefix": 1, "cost": 2}}
+    }
+
+
+class _Positional(VcoModel):
+    seq: Annotated[list[str], Positional()] = ModelField(default_factory=list)
+
+
+def test_a_delete_whose_selector_cannot_name_an_item_is_refused() -> None:
+    hops = schema_of(_Hops)
+    error = refused(hops, {"hops": {"x": {"_op": "delete"}}}, {"hops": []})
+    assert (error.rule, error.path) == (
+        "no_item",
+        Path((FieldStep("hops"),)).child(ItemStep("x")),
+    )
+    seq = schema_of(_Positional)
+    error = refused(seq, {"seq": {"a": {"_op": "delete"}}}, {"seq": ["a"]})
+    assert error.rule == "no_item"
+    assert target(hops, {"hops": {"d,1": {"_op": "delete"}}}, {"hops": []}) == {
+        "hops": []
+    }
+
+
+class _Link(VcoModel):
+    internal_id: str = ""
+    family: str = "IPv4"
+    name: str = ""
+
+
+class _Links(VcoModel):
+    links: Annotated[list[_Link], KeyField("internal_id", "family")] = ModelField(
+        default_factory=list
+    )
+
+
+def test_an_added_item_is_keyed_with_the_defaults_of_its_key_fields() -> None:
+    root = schema_of(_Links)
+    links = root.field("links").wire
+    held: Json = {"internalId": "u1", "family": "IPv4", "name": "a"}
+    add: dict[str, Json] = {"_op": "add", "internalId": "u1"}
+    error = refused(root, {links: {"+": add}}, {links: [held]})
+    assert error.rule == "exists"
+    twice = {"+a": {**add, "name": "x"}, "+b": {**add, "name": "y"}}
+    error = refused(root, {links: twice}, {links: []})
+    assert error.rule == "duplicate"
+
+
+class _Names(VcoModel):
+    names: list[str] = ModelField(default_factory=list)
+
+
+def test_an_entry_on_a_value_item_takes_a_directive() -> None:
+    root = schema_of(_Names)
+    error = refused(root, {"names": {"a": {}}}, {"names": ["a", "b"]})
+    assert (error.rule, error.path) == (
+        "directive",
+        Path((FieldStep("names"), ItemStep("a"))),
+    )
+    moved = {"names": {"b": {"_position": "first"}}}
+    assert target(root, moved, {"names": ["a", "b"]}) == {"names": ["b", "a"]}
+
+
+class _TagHolder(VcoModel):
+    name: str = ""
+    tags: list[str] = ModelField(default_factory=list)
+
+
+class _TaggedRules(VcoModel):
+    rules: Annotated[list[_TagHolder], KeyField("name")] = ModelField(
+        default_factory=list
+    )
+
+
+@pytest.mark.parametrize("entry", [{}, {"_op": "delete"}])
+def test_a_list_inside_an_added_item_takes_only_adds(entry: Json) -> None:
+    root = schema_of(_TaggedRules)
+    added = {"z": {"_op": "add", "tags": {"t": entry}}}
+    error = refused(root, {"rules": added}, {"rules": []})
+    assert error.rule == "directive"
+    adds = {"z": {"_op": "add", "tags": {"t": {"_op": "add"}}}}
+    expected = {"rules": [{"tags": ["t"], "name": "z"}]}
+    assert target(root, {"rules": adds}, {"rules": []}) == expected
+
+
+class _Vlan(VcoModel):
+    vlan_id: int = 1
+    name: str = ""
+
+
+class _Vlans(VcoModel):
+    vlans: Annotated[list[_Vlan], KeyField("vlan_id", label="name")] = ModelField(
+        default_factory=list
+    )
+
+
+def test_a_label_that_is_no_key_text_selects_its_item() -> None:
+    root = schema_of(_Vlans)
+    stored: Json = {"vlans": [{"vlanId": 1, "name": "a"}, {"vlanId": 2, "name": "x.y"}]}
+    result = target(root, {"vlans": {"x.y": {"name": "z"}}}, stored)
+    assert result == {"vlans": [{"vlanId": 1, "name": "a"}, {"vlanId": 2, "name": "z"}]}
+
+
+def test_a_key_part_its_field_holds_only_as_text_stays_text() -> None:
+    root = schema_of(_Hops)
+    result = target(root, {"hops": {"d,true": {"cost": 1}}}, {"hops": []})
+    assert result == {"hops": [{"dest": "d", "prefix": "true", "cost": 1}]}
