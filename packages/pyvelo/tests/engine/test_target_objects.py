@@ -4,8 +4,9 @@ import pytest
 from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.core import VcoModel
+from pyvelo.core.fields import KeyField
 from pyvelo.engine.annotations import ServerOwned
-from pyvelo.engine.diff import Set
+from pyvelo.engine.diff import Move, Set
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -17,7 +18,7 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.layers import is_local
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, Scalar, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
@@ -51,7 +52,17 @@ class _Choosing(VcoModel):
     choice: _Alpha | _Beta | MISSING = ModelField(default=MISSING, discriminator="kind")
 
 
+class _Row(VcoModel):
+    name: str = ""
+    level: int = 0
+
+
+class _Rows(VcoModel):
+    rows: Annotated[list[_Row], KeyField("name")] = ModelField(default_factory=list)
+
+
 PROBE = schema_of(_Probe)
+ROWS = schema_of(_Rows)
 CHOOSING = schema_of(_Choosing)
 
 
@@ -248,6 +259,22 @@ def test_a_wrong_type_is_refused() -> None:
     error = refused(PROBE, {count: "many"}, {})
     assert (error.rule, error.path) == ("invalid", at(count))
     assert error.data == {"type": "int_parsing"}
+
+
+def test_a_boolean_for_a_number_is_refused() -> None:
+    count = wire(PROBE, "count")
+    error = refused(PROBE, {count: True}, {})
+    assert (error.rule, error.path) == ("invalid", at(count))
+    assert error.data == {"type": "bool_as_number"}
+
+
+def test_a_pin_inside_a_moved_item_is_still_written() -> None:
+    stored: Json = {"rows": [{"name": "a"}, {"name": "b"}, {"name": "c"}]}
+    value: Json = {"rows": [{"name": "b"}, {"name": "c"}, {"name": "a", "level": 0}]}
+    pin = Path((FieldStep("rows"), ItemStep("a"), FieldStep("level")))
+    edits = plan_edits(ROWS, stored, Reading(value, pins=(pin,)), UNSCOPED)
+    assert [type(edit) for edit in edits] == [Move, Set]
+    assert edits[-1] == Set(pin, ABSENT, after=0)
 
 
 def test_a_stored_error_is_not_a_refusal() -> None:

@@ -2,10 +2,10 @@ import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, cast
+from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import layers, legacy
-from pyvelo.engine.diff import Edit, Set, diff, diff_at
+from pyvelo.engine.diff import Add, Edit, Replace, Set, diff, diff_at
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -44,6 +44,8 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Opaque,
+    Scalar,
     Tuple,
     Union,
     check_value,
@@ -489,6 +491,19 @@ def _choose(
     return picked, True
 
 
+def _holds_bool(tp: object) -> bool:
+    if get_origin(tp) is Literal:
+        return any(isinstance(arg, bool) for arg in get_args(tp))
+    return tp is bool
+
+
+def _takes_bool(node: Node) -> bool:
+    scalars = [v for v in _variants(node) if isinstance(v, Scalar)]
+    if not scalars or any(isinstance(v, Opaque) for v in _variants(node)):
+        return True
+    return any(_holds_bool(tp) for v in scalars for tp in v.types)
+
+
 def _absent_or_null(value: Value) -> bool:
     return value is None or isinstance(value, Absent)
 
@@ -624,6 +639,8 @@ class _Reader:
         named = slot.named
         if is_secret(named) and is_mask(value):
             return self.mask(slot, pinned=pinned)
+        if isinstance(value, bool) and not _takes_bool(slot.here.node):
+            raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
         if isinstance(value, str) and is_name(named, value):
             value = self.resolved(slot, value)
         if is_owned(slot.here, self.scope):
@@ -852,9 +869,14 @@ def target(  # noqa: PLR0913 (the reading's inputs)
     return read_document(root, document, stored, owns=owns, ctx=ctx, at=at).value
 
 
-def _related(a: Path, b: Path) -> bool:
-    shorter = min(len(a.steps), len(b.steps))
-    return a.steps[:shorter] == b.steps[:shorter]
+def _within(path: Path, outer: Path) -> bool:
+    return path.steps[: len(outer.steps)] == outer.steps
+
+
+def _carries(edit: Edit, pin: Path) -> bool:
+    if _within(edit.path, pin):
+        return True
+    return isinstance(edit, Set | Add | Replace) and _within(pin, edit.path)
 
 
 def plan_edits(
@@ -864,7 +886,7 @@ def plan_edits(
     pinned = [
         Set(pin, ABSENT, value_at(root, reading.value, pin, scope=scope))
         for pin in reading.pins
-        if not any(_related(edit.path, pin) for edit in edits)
+        if not any(_carries(edit, pin) for edit in edits)
         and isinstance(value_at(root, stored, pin, scope=scope), Absent)
     ]
     return (*edits, *pinned)
