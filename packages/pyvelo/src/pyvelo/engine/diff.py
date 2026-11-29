@@ -279,7 +279,7 @@ def apply(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -> Json:
     return work
 
 
-def _longest_run(seq: Sequence[int]) -> set[int]:
+def longest_run(seq: Sequence[int]) -> set[int]:
     tails: list[int] = []
     ends: list[int] = []
     back = [-1] * len(seq)
@@ -506,7 +506,7 @@ class _Differ:
         staying = (
             set()
             if ordered
-            else _longest_run([paired[j] for j in range(len(b)) if j in paired])
+            else longest_run([paired[j] for j in range(len(b)) if j in paired])
         )
         edits: list[Edit] = []
         previous: int | None = None

@@ -1,11 +1,44 @@
+import dataclasses
 import os
-from typing import get_args
+from collections.abc import Iterator
+from itertools import count
+from typing import Literal, cast, get_args
 
-from hypothesis import HealthCheck, event, settings
+from hypothesis import HealthCheck, assume, event, settings
 from hypothesis import strategies as st
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine import layers
+from pyvelo.engine.diff import diff, diff_at
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    document,
+    target,
+    turn_on_flags,
+)
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.normalize import (
+    default_of,
+    is_owned,
+    is_readded,
+    new_item_id_field,
+)
+from pyvelo.engine.pairing import pair_items
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+)
+from pyvelo.engine.places import (
+    variant as place_variant,
+)
 from pyvelo.engine.schema import (
+    MODULE_ROOTS,
     ByValue,
     Field,
     Keyed,
@@ -18,7 +51,9 @@ from pyvelo.engine.schema import (
     Tuple,
     Union,
     Whole,
+    schema_of,
 )
+from pyvelo.engine.secrets import is_secret
 from pyvelo.engine.text import KeyScalar
 
 from .conform import conforms
@@ -28,6 +63,7 @@ from .mutate import MUTATIONS, edit
 __all__ = [
     "MUTATIONS",
     "PROPERTY_SETTINGS",
+    "cases_of_two",
     "conforms",
     "documents",
     "documents_and_edits",
@@ -38,7 +74,9 @@ __all__ = [
     "opaque_json",
     "paths",
     "raw_and_edits",
+    "reachable",
     "strip_extras",
+    "strip_secrets",
     "values",
 ]
 
@@ -231,3 +269,177 @@ def raw_and_edits(
     return st.randoms(use_true_random=False).map(
         lambda rng: _raw_and_edit(root, rng, max_depth)
     )
+
+
+def _without_secrets(place: Place, value: Json) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None:
+        return value
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        return {
+            key: _without_secrets(child, value[key])
+            for key, child in object_children(chosen, value)
+            if not is_secret(child.field)
+        }
+    if isinstance(node, List) and is_list(value):
+        return [
+            _without_secrets(item_place(chosen, AtStep(index)), item)
+            for index, item in enumerate(value)
+        ]
+    if isinstance(node, Tuple) and is_list(value):
+        return [
+            _without_secrets(tuple_place(chosen, index), item)
+            if index < len(node.items)
+            else item
+            for index, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        return {
+            key: _without_secrets(entry_place(chosen, key), item)
+            for key, item in value.items()
+        }
+    return value
+
+
+def strip_secrets(root: Object, value: Json) -> Json:
+    return _without_secrets(root_place(root), value)
+
+
+type _NullReading = Literal["inherit", "null", "remove", "refused"]
+
+
+def _null_reading(named: Field | None, scope: Scope) -> _NullReading:
+    if named is None:
+        return "refused"
+    if layers.inherits_here(named, scope):
+        return "inherit"
+    if named.nullable:
+        return "null"
+    if isinstance(default_of(named, scope), Absent) and not named.required:
+        return "remove"
+    return "refused"
+
+
+@dataclasses.dataclass(slots=True)
+class _Reachable:
+    scope: Scope
+    ids: Iterator[int] = dataclasses.field(default_factory=count)
+
+    def value(self, place: Place, a: Value, b: Json) -> Json:
+        chosen = place_variant(place, b)
+        if chosen is None:
+            return b
+        node = chosen.node
+        if isinstance(node, Object) and is_dict(b):
+            was = place_variant(place, a) if is_dict(a) else None
+            rebuilt = was is not None and was.node != node
+            return self.object(chosen, ABSENT if rebuilt else a, b, rebuilt=rebuilt)
+        if isinstance(node, List) and is_list(b):
+            return self.items(chosen, a, b)
+        if isinstance(node, Map) and is_dict(b):
+            held = a if is_dict(a) else {}
+            return {
+                key: self.value(entry_place(chosen, key), held.get(key, ABSENT), item)
+                for key, item in b.items()
+            }
+        return b
+
+    def object(
+        self, chosen: Place, a: Value, b: dict[str, Json], *, rebuilt: bool
+    ) -> Json:
+        held = a if is_dict(a) else {}
+        out: dict[str, Json] = {}
+        for key, child in object_children(chosen, b):
+            if not held and is_owned(child, self.scope):
+                continue
+            if (
+                b[key] is None
+                and held.get(key, ABSENT) is not None
+                and _null_reading(child.field, self.scope) == "remove"
+            ):
+                continue
+            found = self.field(child, held.get(key, ABSENT), b[key])
+            if not isinstance(found, Absent):
+                out[key] = found
+        for key, child in object_children(chosen, held):
+            if key in b:
+                continue
+            if is_readded(child, self.scope):
+                out[key] = held[key]
+            elif _null_reading(child.field, self.scope) == "null" and isinstance(
+                default_of(cast("Field", child.field), self.scope), Absent
+            ):
+                out[key] = None
+        node = chosen.node
+        assert isinstance(node, Object)
+        before = held if is_dict(a) else ABSENT
+        return turn_on_flags(
+            node, before, out, self.scope, rebuilt=rebuilt, place=chosen
+        )
+
+    def field(self, child: Place, a: Value, b: Json) -> Value:
+        named = child.field
+        if named is None or not layers.inherits_here(named, self.scope):
+            return self.value(child, a, b)
+        if layers.is_local(named, b):
+            if not layers.is_local(named, a) and self.runs_as(child, named, a, b):
+                return a
+            return self.value(child, a, b)
+        if layers.is_local(named, a):
+            return layers.inherit(named, a)
+        return a
+
+    def runs_as(self, child: Place, named: Field, a: Value, b: Json) -> bool:
+        runs = layers.runs_with(named, a, ABSENT, self.scope)
+        if isinstance(runs, Absent):
+            return False
+        was = layers.make_local(named, runs)
+        return not diff_at(child, was, layers.make_local(named, b), self.scope)
+
+    def items(self, chosen: Place, a: Value, b: list[Json]) -> Json:
+        stored = a if is_list(a) else []
+        paired = {j: i for i, j in pair_items(chosen, stored, b, self.scope).pairs}
+        out: list[Json] = []
+        for j, item in enumerate(b):
+            at = item_place(chosen, AtStep(j))
+            if j in paired:
+                out.append(self.value(at, stored[paired[j]], item))
+            else:
+                out.append(self.value(at, ABSENT, self.with_id(at, item)))
+        return out
+
+    def with_id(self, at: Place, item: Json) -> Json:
+        chosen = place_variant(at, item)
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(item):
+            return item
+        id_field = new_item_id_field(chosen.node)
+        if id_field is None or any(k in item for k in (id_field.wire, *id_field.keys)):
+            return item
+        return {**item, id_field.wire: f"00000000-0000-4000-8000-{next(self.ids):012d}"}
+
+
+def reachable(root: Object, s: Json, t: Json, scope: Scope) -> Json:
+    return _Reachable(scope).value(root_place(root), s, t)
+
+
+_LAYERS: tuple[Layer, ...] = ("edge", "profile")
+
+
+@st.composite
+def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
+    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    s = draw(documents(root))
+    t = reachable(root, s, draw(edited(root, s)), scope)
+    stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
+    doc = document(root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope)
+    refused: str | None = None
+    try:
+        _ = target(root, doc, stripped_s, ctx=Context(scope))
+    except DocumentError as error:
+        refused = error.rule
+    event("document read" if refused is None else f"document refused: {refused}")
+    assume(refused is None)
+    return module, layer, s, t
