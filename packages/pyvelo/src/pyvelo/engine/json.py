@@ -43,9 +43,9 @@ def same_json(a: object, b: object) -> bool:
     return a == b
 
 
-def copy_json(value: Value) -> Value:
+def copy_json[V: Value](value: V) -> V:
     if is_list(value):
-        return cast("Json", [copy_json(item) for item in value])
+        return cast("V", [copy_json(item) for item in value])
     if is_dict(value):
-        return cast("Json", {key: copy_json(item) for key, item in value.items()})
+        return cast("V", {key: copy_json(item) for key, item in value.items()})
     return value

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import Field, List, Map, Node, Object, Opaque, Tuple, Union
 
 type Layer = Literal["edge", "profile"]
@@ -25,6 +25,10 @@ def root_place(root: Object) -> Place:
     return Place(Path(), root, None)
 
 
+def opaque_place(place: Place, step: Step) -> Place:
+    return Place(place.path.child(step), Opaque(), None)
+
+
 def _object_of(place: Place) -> Object:
     if not isinstance(place.node, Object):
         raise TypeError(f"{type(place.node).__name__} has no fields")
@@ -41,9 +45,7 @@ def object_children(place: Place, value: dict[str, Json]) -> list[tuple[str, Pla
     for key in value:
         field = by_key.get(key)
         if field is None:
-            children.append(
-                (key, Place(place.path.child(FieldStep(key)), Opaque(), None))
-            )
+            children.append((key, opaque_place(place, FieldStep(key))))
         else:
             children.append((key, field_place(place, field)))
     return children
@@ -65,9 +67,7 @@ def _known_keys(obj: Object, value: dict[str, Json]) -> int:
     return sum(1 for key in value if key in obj.by_wire_or_key)
 
 
-def _best_object(candidates: list[Object], value: Json) -> Object:
-    if not is_dict(value):
-        return candidates[0]
+def _best_object(candidates: list[Object], value: dict[str, Json]) -> Object:
     best = candidates[0]
     best_score = _known_keys(best, value)
     for candidate in candidates[1:]:
@@ -87,9 +87,9 @@ def _pick(node: Union, value: Json) -> Node | None:
     if not fitting:
         return None
     first = fitting[0]
-    if not isinstance(first, Object):
-        return first
-    return _best_object([v for v in fitting if isinstance(v, Object)], value)
+    if isinstance(first, Object) and is_dict(value):
+        return _best_object([v for v in fitting if isinstance(v, Object)], value)
+    return first
 
 
 def variant(place: Place, value: Json) -> Place | None:

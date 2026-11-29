@@ -32,6 +32,7 @@ from pyvelo.engine.places import (
     entry_place,
     item_place,
     object_children,
+    opaque_place,
     root_place,
     tuple_place,
     variant,
@@ -170,10 +171,6 @@ def own_order(place: Place) -> bool:
     return place.field is not None and place.field.annotation(OwnOrder) is not None
 
 
-def _copy(value: Json) -> Json:
-    return cast("Json", copy_json(value))
-
-
 def _key_part(node: Node, item: Json, dotted: str) -> str | int | float | bool | None:
     current = item
     for attr in dotted.split("."):
@@ -202,15 +199,13 @@ def _leaves(place: Place, root: Place, value: Json, scope: Scope) -> Json:
     if is_dict(value):
         out: dict[str, Json] = {}
         for key, item in value.items():
-            below = Place(place.path.child(FieldStep(key)), Opaque(), None)
+            below = opaque_place(place, FieldStep(key))
             if not is_owned(below, scope):
                 out[key] = _leaves(below, root, item, scope)
         return out
     if is_list(value):
         return [
-            _leaves(
-                Place(place.path.child(AtStep(i)), Opaque(), None), root, item, scope
-            )
+            _leaves(opaque_place(place, AtStep(i)), root, item, scope)
             for i, item in enumerate(value)
         ]
     return canon(root, value, scope)
@@ -265,7 +260,7 @@ def _tuple(place: Place, node: Tuple, value: list[Json], scope: Scope) -> Json:
     return [
         _walk(tuple_place(place, index), item, scope)
         if index < len(node.items)
-        else _copy(item)
+        else copy_json(item)
         for index, item in enumerate(value)
     ]
 
@@ -273,7 +268,7 @@ def _tuple(place: Place, node: Tuple, value: list[Json], scope: Scope) -> Json:
 def _walk(place: Place, value: Json, scope: Scope) -> Json:
     chosen = variant(place, value)
     if chosen is None:
-        return _copy(value)
+        return copy_json(value)
     node = chosen.node
     if isinstance(node, Opaque):
         return _leaves(chosen, chosen, value, scope)
@@ -287,7 +282,7 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
     elif isinstance(node, Map) and is_dict(value):
         out = {k: _walk(entry_place(chosen, k), v, scope) for k, v in value.items()}
     else:
-        out = _copy(value)
+        out = copy_json(value)
     return canon(chosen, out, scope)
 
 

@@ -28,6 +28,7 @@ from pyvelo.engine.places import (
     entry_place,
     item_place,
     object_children,
+    opaque_place,
     root_place,
     tuple_place,
     variant,
@@ -83,14 +84,6 @@ class EditError(ValueError):
         self.reason = reason
 
 
-def _copy(value: Json) -> Json:
-    return cast("Json", copy_json(value))
-
-
-def _opaque(place: Place, step: Step) -> Place:
-    return Place(place.path.child(step), Opaque(), None)
-
-
 def _chosen(place: Place, value: Json) -> Place:
     found = variant(place, value)
     return Place(place.path, Opaque(), place.field) if found is None else found
@@ -98,7 +91,7 @@ def _chosen(place: Place, value: Json) -> Place:
 
 def _children(place: Place, keys: Sequence[str]) -> list[tuple[str, Place]]:
     if not isinstance(place.node, Object):
-        return [(key, _opaque(place, FieldStep(key))) for key in keys]
+        return [(key, opaque_place(place, FieldStep(key))) for key in keys]
     named: dict[str, Json] = dict.fromkeys(keys)
     return [
         (key, Place(place.path.child(FieldStep(key)), child.node, child.field))
@@ -123,7 +116,7 @@ def _item_child(place: Place, step: ItemStep | AtStep, index: int) -> Place:
         case Tuple(items) if index < len(items):
             return tuple_place(place, index)
         case _:
-            return _opaque(place, step)
+            return opaque_place(place, step)
 
 
 type _Trail = list[tuple[list[Json], int]]
@@ -178,7 +171,7 @@ class _Applier:
                 child = (
                     entry_place(place, key)
                     if isinstance(place.node, Map)
-                    else _opaque(place, step)
+                    else opaque_place(place, step)
                 )
                 return child, value[str(key)]
             case AtStep() | ItemStep():
@@ -210,7 +203,7 @@ class _Applier:
                         raise EditError(edit, f"no key {name!r}")
                     del holder[name]
                 else:
-                    holder[name] = _copy(after)
+                    holder[name] = copy_json(after)
                 return None
             case AtStep() | ItemStep():
                 if not is_list(holder):
@@ -218,7 +211,7 @@ class _Applier:
                 if isinstance(after, Absent):
                     raise EditError(edit, "an item is removed, not set to nothing")
                 index = self.index(place, holder, step, edit)
-                holder[index] = _copy(after)
+                holder[index] = copy_json(after)
                 return (holder, index) if isinstance(place.node, List) else None
 
     def remove(self, place: Place, holder: Json, step: Step, edit: Edit) -> None:
@@ -247,7 +240,7 @@ class _Applier:
         if not is_list(holder):
             raise EditError(edit, "not a list")
         at = -1 if edit.after is None else self.index(place, holder, edit.after, edit)
-        holder.insert(at + 1, _copy(edit.item))
+        holder.insert(at + 1, copy_json(edit.item))
         keys = self.known(holder)
         if keys is not None:
             keys.insert(holder, at + 1)
@@ -258,7 +251,7 @@ class _Applier:
             self.add(holder_place, holder, edit)
         elif not steps:
             if isinstance(edit, Set | Replace) and not isinstance(edit.after, Absent):
-                return _copy(edit.after)
+                return copy_json(edit.after)
             raise EditError(edit, "the whole value cannot be removed or moved")
         else:
             holder_place, holder, trail = self.walk(place, value, steps[:-1], edit)
@@ -280,7 +273,7 @@ class _Applier:
 
 def apply(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -> Json:
     applier = _Applier(scope)
-    work = _copy(doc)
+    work = copy_json(doc)
     for edit in edits:
         work = applier.run(root_place(root), work, edit.path.steps, edit)
     return work
@@ -439,7 +432,7 @@ class _Differ:
             child = (
                 tuple_place(place, index)
                 if index < len(node.items)
-                else _opaque(place, AtStep(index))
+                else opaque_place(place, AtStep(index))
             )
             edits.extend(self.value(child, x, y))
         return edits
@@ -482,7 +475,7 @@ class _Differ:
                 continue
             local = applier.run(
                 item_place(run.place, step),
-                _copy(a) if isinstance(local, Absent) else local,
+                copy_json(a) if isinstance(local, Absent) else local,
                 rest,
                 edit,
             )

@@ -13,6 +13,7 @@ from pyvelo.engine.places import (
     entry_place,
     field_place,
     item_place,
+    opaque_place,
     root_place,
     tuple_place,
     variant,
@@ -549,7 +550,7 @@ def _below_object(
 def _below_opaque(
     place: Place, value: Json, step: FieldStep | AtStep | EntryStep
 ) -> _Below:
-    below = Place(place.path.child(step), Opaque(), None)
+    below = opaque_place(place, step)
     match step, value:
         case FieldStep(key) | EntryStep(str() as key), dict() if key in value:
             return below, value[key]
