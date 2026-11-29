@@ -1,9 +1,11 @@
 import uuid
 from typing import Any
 
+import pytest
 from pyvelo.client.models.configuration import WanData
 from pyvelo.engine.document import (
     Context,
+    DocumentError,
     Reading,
     named,
     parse_owned,
@@ -11,7 +13,7 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
@@ -43,6 +45,12 @@ def read(root: Object, document: Any, stored: Json, **kwargs: Any) -> Reading:
     finally:
         assert same_json(document, document_before)
         assert same_json(stored, stored_before)
+
+
+def refused_owns(text: str) -> DocumentError:
+    with pytest.raises(DocumentError) as caught:
+        _ = parse_owned(text, FIREWALL, "edge")
+    return caught.value
 
 
 def edge(profile: Json) -> Context:
@@ -139,6 +147,7 @@ def test_reached_covers_every_edit() -> None:
                 "rules": {
                     "Web": {"name": "Web2"},
                     "Old": {"_op": "delete"},
+                    "Mail": {"_position": "last"},
                     "New": body(_position="first"),
                 }
             }
@@ -177,8 +186,38 @@ def test_named_masks_a_secret() -> None:
     assert out == {secret.attr: MASK}
 
 
-def test_named_keeps_unknown_keys() -> None:
-    assert named(QOS, {"__other": {"a": [1]}}, PROFILE_QOS) == {"__other": {"a": [1]}}
+def test_named_drops_unknown_keys() -> None:
+    assert named(QOS, {"__other": {"a": [1]}, "x": 1}, PROFILE_QOS) == {}
+
+
+def test_the_export_of_unknown_keys_plans_nothing() -> None:
+    s = qos(rule("Web", extra=1))
+    assert is_dict(s)
+    s["__other"] = {"a": [1]}
+    document = named(QOS, s, PROFILE_QOS)
+    reading = read_document(QOS, document, s, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
+
+
+def test_reached_leaves_out_an_untouched_sibling() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    document: Json = {
+        "segments": {
+            "Global Segment": {"rules": {"Web": {"match": {"dip": "1.1.1.1"}}}}
+        }
+    }
+    reading = read(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    mail = RULES.child(ItemStep("Mail"))
+    assert plan_edits(QOS, stored, reading, PROFILE_QOS)
+    assert not any(mail.steps[: len(p.steps)] == p.steps for p in reading.reached)
+
+
+def test_an_owned_place_below_an_inheritable_is_refused_on_an_edge() -> None:
+    text = f"{SERVICES}.ssh.allowSelectedIp"
+    error = refused_owns(text)
+    assert error.rule == "owns_place"
+    assert parse_owned(text, FIREWALL, "profile")
+    assert parse_owned(SERVICES, FIREWALL, "edge")
 
 
 def test_named_keeps_a_server_owned_key() -> None:

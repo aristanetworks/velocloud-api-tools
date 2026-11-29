@@ -59,6 +59,7 @@ from pyvelo.engine.paths import (
     parse,
 )
 from pyvelo.engine.places import (
+    Layer,
     Place,
     Scope,
     entry_place,
@@ -313,7 +314,15 @@ def _ownable_end(root: Object, path: Path) -> bool:
     )
 
 
-def parse_owned(text: str, root: Object) -> OwnedPattern:
+def _below_inheritable(root: Object, path: Path) -> bool:
+    return any(
+        layers.kind(field) == "inheritable"
+        for end in range(1, len(path.steps))
+        for _, field in _end_fields(root, Path(path.steps[:end]))
+    )
+
+
+def parse_owned(text: str, root: Object, layer: Layer | None = None) -> OwnedPattern:
     stars, replaced = _star_positions(text)
     path = address(root, replaced)
     steps: list[PatternStep] = []
@@ -324,7 +333,9 @@ def parse_owned(text: str, root: Object) -> OwnedPattern:
             number += 1
         else:
             steps.append(step)
-    if not _ownable_end(root, path):
+    if not _ownable_end(root, path) or (
+        layer == "edge" and _below_inheritable(root, path)
+    ):
         raise DocumentError(path, "owns_place", {"at": text})
     return OwnedPattern(tuple(steps))
 
@@ -859,7 +870,6 @@ class _Reader:
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
         stated = _stated(place, obj, doc)
-        self.reached.extend(place.path.child(FieldStep(wire)) for wire in stated)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
         stated = self.with_owned(within, stated)
         outcomes: dict[str, _Outcome] = {}
@@ -898,6 +908,8 @@ class _Reader:
     ) -> _Outcome:
         slot = self.slot(within, named)
         pinned, value = _unpinned(slot.here, value)
+        if pinned or not is_dict(value):
+            self.reached.append(slot.here.path)
         outcome = self.value(
             slot, value, pinned=pinned, whole=self.whole(within, named)
         )
@@ -994,6 +1006,7 @@ class _Reader:
             new = self.plain(slot.here, value, ABSENT, slot.profile)
         if not pinned and self.runs_as(slot, new):
             return _KEEP
+        self.reached.append(slot.here.path)
         return layers.make_local(slot.named, new)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
@@ -1008,11 +1021,14 @@ class _Reader:
         if is_dict(value):
             chosen, rebuilt = _choose(here, value, old)
             if chosen is not None and isinstance(chosen.node, Object):
+                if rebuilt or not is_dict(old):
+                    self.reached.append(here.path)
                 if rebuilt and is_dict(old):
                     return self.rebuilt(here, chosen, value, old, profile)
                 return self.object(chosen, value, old, profile)
         if any(isinstance(v, List | Map) for v in _variants(here.node)):
             return self.collection(here, value, old, profile)
+        self.reached.append(here.path)
         return copy_json(value)
 
     def collection(self, here: Place, value: Json, old: Value, profile: Value) -> Json:
@@ -1026,6 +1042,7 @@ class _Reader:
                 )
             if isinstance(node, Map) and is_dict(value):
                 return self.map_value(at, value, old, profile)
+        self.reached.append(here.path)
         return copy_json(value)
 
     def note(self, where: Path, rule: NoteRule, names: tuple[str, ...] = ()) -> None:
@@ -1163,8 +1180,6 @@ class _Reader:
         }
         for key, value in (doc | unstated).items():
             at = entry_place(here, key)
-            if key in doc:
-                self.reached.append(at.path)
             op = _op_of(at.path, value)
             if not isinstance(op.position, Absent):
                 raise DocumentError(at.path, "directive")
@@ -1174,11 +1189,14 @@ class _Reader:
             if op.kind == "delete":
                 if result.pop(key, ABSENT) is ABSENT:
                     self.note(at.path, "nothing_to_delete", close_names(key, stored))
+                else:
+                    self.reached.append(at.path)
             elif key in stored:
                 if op.kind == "add":
                     raise DocumentError(at.path, "exists")
                 result[key] = self.item(at, op.body, stored[key], prof)
             else:
+                self.reached.append(at.path)
                 result[key] = self.built(at, op.body, prof, key)
         if result.keys() == stored.keys() and all(
             result[k] is v for k, v in stored.items()
@@ -1364,7 +1382,8 @@ class _Items:
         if found.positions:
             unstable = found.by in {"position", "alt"}
             self.existing(found.positions[0], op, unstable=unstable)
-            self.reader.reached.append(self.named[found.positions[0]])
+            if op.kind == "delete" or not isinstance(op.position, Absent):
+                self.reader.reached.append(self.named[found.positions[0]])
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
@@ -1516,7 +1535,10 @@ class _Items:
             self.here, self.profile, step, item, self.scope
         )
         at = item_place(self.here, cast("ItemStep | AtStep", step))
-        return self.reader.item(at, entry.op.body, item, prof)
+        value = self.reader.item(at, entry.op.body, item, prof)
+        if key_of(self.here, value, self.scope) != key_of(self.here, item, self.scope):
+            self.reader.reached.append(self.here.path)
+        return value
 
     def result(self, old: Value) -> Json:
         values = dict(enumerate(self.stored)) | self.values
@@ -1619,9 +1641,9 @@ def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Js
     if isinstance(node, Object) and is_dict(value):
         out: dict[str, Json] = {}
         for key, child in object_children(chosen, value):
-            if child.field is None:
-                out[key] = copy_json(value[key])
-            elif child.path in kept or not is_owned(child, scope):
+            if child.field is not None and (
+                child.path in kept or not is_owned(child, scope)
+            ):
                 out[child.field.attr] = _named(child, value[key], scope, kept)
         return out
     if isinstance(node, List) and is_list(value):
