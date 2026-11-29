@@ -7,8 +7,10 @@ from pydantic import BaseModel
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData, WanData
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import (
+    ListKeys,
     Matching,
     alt_of,
+    index_of,
     item_step,
     key_of,
     pair_items,
@@ -420,3 +422,52 @@ def test_a_selector_names_its_item(data: st.DataObject) -> None:
         if by_key and key is not None:
             assert selector == key_text(key)
             assert item_step(site.place, items, i, scope) == ItemStep(key)
+
+
+def _agrees(keys: ListKeys, place: Place, items: list[Json], scope: Scope) -> None:
+    for i, item in enumerate(items):
+        assert keys.step(items, i) == item_step(place, items, i, scope)
+        key = key_of(place, item, scope)
+        if key is not None:
+            assert keys.find(items, key) == index_of(place, items, key, scope)
+
+
+@given(st.data())
+@PROPERTY_SETTINGS
+def test_list_keys_agree_with_item_step_as_the_list_changes(
+    data: st.DataObject,
+) -> None:
+    site = data.draw(st.sampled_from(SITES))
+    scope = Scope(layer=data.draw(st.sampled_from(LAYERS)), module=site.module)
+    xs = _as_list(data.draw(values(site.place.node)))
+    repeats = data.draw(st.lists(st.sampled_from(xs), max_size=3)) if xs else []
+    items = [*xs, *repeats]
+    keys = ListKeys(site.place, items, scope)
+    _agrees(keys, site.place, items, scope)
+    if not items:
+        return
+    items = [*items[1:], items[0]]
+    keys.move(0, len(items) - 1)
+    _agrees(keys, site.place, items, scope)
+    first = items.pop(0)
+    keys.pop(0)
+    _agrees(keys, site.place, items, scope)
+    items.insert(0, first)
+    keys.insert(items, 0)
+    _agrees(keys, site.place, items, scope)
+
+
+def test_equal_items_that_share_an_id_pair_in_order() -> None:
+    xs: list[Json] = [
+        {"id": "A", "name": "z"},
+        {"name": "x"},
+        {"id": "A", "name": "z"},
+    ]
+    assert pair_items(COS, xs, xs, WAN) == Matching(
+        ((0, 0), (1, 1), (2, 2)), (), (), whole=False
+    )
+    rules: list[Json] = [
+        {"name": "Web", "ruleLogicalId": "a"},
+        {"name": "Web", "ruleLogicalId": "a"},
+    ]
+    assert pair_items(RULES, rules, rules, SCOPE).pairs == ((0, 0), (1, 1))

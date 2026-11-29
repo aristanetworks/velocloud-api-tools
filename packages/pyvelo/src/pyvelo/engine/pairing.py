@@ -2,6 +2,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import final
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.normalize import canon, new_item_id_field, normalize
@@ -246,6 +247,31 @@ class _Pairing:
             if not _apart(self.ids_a[i], self.ids_b[j], keyed=self.keyed):
                 self.pair(i, j)
 
+    def alike(
+        self,
+        token_a: Callable[[int], Hashable | None],
+        token_b: Callable[[int], Hashable | None],
+    ) -> None:
+        waiting: dict[Hashable, list[int]] = {}
+        for j in self.rest_b:
+            token = token_b(j)
+            if token is not None:
+                waiting.setdefault(token, []).append(j)
+        for i in list(self.rest_a):
+            token = token_a(i)
+            queue = [] if token is None else waiting.get(token, [])
+            j = next(
+                (
+                    j
+                    for j in queue
+                    if not _apart(self.ids_a[i], self.ids_b[j], keyed=self.keyed)
+                ),
+                None,
+            )
+            if j is not None:
+                queue.remove(j)
+                self.pair(i, j)
+
     def in_order(self) -> None:
         bare_a = [i for i in self.rest_a if self.ids_a[i].alt is None]
         bare_b = [j for j in self.rest_b if self.ids_b[j].alt is None]
@@ -303,9 +329,10 @@ def pair_items(
     run = _Pairing(ids_a, ids_b, keyed, list(range(len(xs))), list(range(len(ys))), [])
     run.unique(lambda i: ids_a[i].alt, lambda j: ids_b[j].alt)
     run.unique(lambda i: ids_a[i].key, lambda j: ids_b[j].key)
-    run.unique(
-        lambda i: _normal(place, xs[i], scope), lambda j: _normal(place, ys[j], scope)
-    )
+    normal_a = {i: _normal(place, xs[i], scope) for i in run.rest_a}
+    normal_b = {j: _normal(place, ys[j], scope) for j in run.rest_b}
+    run.unique(normal_a.__getitem__, normal_b.__getitem__)
+    run.alike(normal_a.__getitem__, normal_b.__getitem__)
     if isinstance(identity, Positional):
         run.in_order()
     elif isinstance(identity, ByValue):
@@ -398,6 +425,114 @@ def item_step(
     if key is not None and index_of(place, items, key, scope) == index:
         return ItemStep(key)
     return AtStep(index)
+
+
+def _key_places(place: Place) -> tuple[Place, ...] | None:
+    identity = _identity(place)
+    if isinstance(identity, ByValue):
+        return (_item(place),)
+    if not isinstance(identity, Keyed):
+        return None
+    found: list[Place] = []
+    for dotted in identity.key:
+        here = _item(place)
+        for attr in dotted.split("."):
+            if not isinstance(here.node, Object):
+                return None
+            field = next((f for f in here.node.fields if f.attr == attr), None)
+            if field is None:
+                return None
+            here = field_place(here, field)
+        found.append(here)
+    return tuple(found)
+
+
+@final
+class ListKeys:
+    __slots__ = (
+        "_counts",
+        "_fold",
+        "_keys",
+        "_place",
+        "_places",
+        "_scope",
+        "_tokens",
+    )
+
+    def __init__(self, place: Place, items: Sequence[Json], scope: Scope) -> None:
+        self._place: Place = place
+        self._scope: Scope = scope
+        self._places: tuple[Place, ...] | None = _key_places(place)
+        identity = _identity(place)
+        self._fold: bool = isinstance(identity, Keyed) and identity.fold_case
+        self._keys: list[KeyValue | None] = [key_of(place, i, scope) for i in items]
+        self._tokens: list[Hashable | None] = [_key_token(k) for k in self._keys]
+        self._counts: Counter[Hashable] = Counter(
+            t for t in self._tokens if t is not None
+        )
+
+    def _probe(self, places: tuple[Place, ...], key: KeyValue) -> Hashable | None:
+        parts = key if isinstance(key, tuple) else (key,)
+        if len(parts) != len(places):
+            return None
+        return _key_token(
+            _key(
+                [
+                    _scalar(at, part, self._scope, fold=self._fold)
+                    for at, part in zip(places, parts, strict=True)
+                ]
+            )
+        )
+
+    def find(self, items: Sequence[Json], key: KeyValue) -> int | None:
+        if self._places is None:
+            return index_of(self._place, items, key, self._scope)
+        token = self._probe(self._places, key)
+        if token is None or self._counts[token] != 1:
+            return None
+        return self._tokens.index(token)
+
+    def step(self, items: Sequence[Json], index: int) -> ItemStep | AtStep:
+        key = self._keys[index]
+        if key is None:
+            return AtStep(index)
+        if self._places is None:
+            found = index_of(self._place, items, key, self._scope)
+            return ItemStep(key) if found == index else AtStep(index)
+        token = self._probe(self._places, key)
+        if (
+            token is not None
+            and token == self._tokens[index]
+            and self._counts[token] == 1
+        ):
+            return ItemStep(key)
+        return AtStep(index)
+
+    def _forget(self, index: int) -> None:
+        token = self._tokens[index]
+        if token is not None:
+            self._counts[token] -= 1
+
+    def refresh(self, items: Sequence[Json], index: int) -> None:
+        self._forget(index)
+        self._keys[index] = key_of(self._place, items[index], self._scope)
+        token = self._tokens[index] = _key_token(self._keys[index])
+        if token is not None:
+            self._counts[token] += 1
+
+    def insert(self, items: Sequence[Json], index: int) -> None:
+        self._keys.insert(index, None)
+        self._tokens.insert(index, None)
+        self.refresh(items, index)
+
+    def pop(self, index: int) -> None:
+        self._forget(index)
+        del self._keys[index]
+        del self._tokens[index]
+
+    def move(self, source: int, target: int) -> None:
+        self._keys.insert(target, self._keys.pop(source))
+        self._tokens.insert(target, self._tokens.pop(source))
 
 
 def _field_value(field: Field, value: dict[str, Json]) -> Value:
