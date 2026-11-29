@@ -246,7 +246,7 @@ def test_a_field_key_is_listed_once() -> None:
 
 
 def test_a_field_with_no_annotations_has_none_of_any_kind() -> None:
-    field = schema_of(_Shapes).field("renamed")
+    field = schema_of(_Shapes).field("values")
     assert field.annotations == ()
     assert field.annotation(Positional) is None
 

@@ -11,13 +11,15 @@ from typing import (
     NewType,
     TypeAliasType,
     TypeIs,
+    cast,
     get_args,
     get_origin,
 )
 
-from pydantic import MISSING, BaseModel, Discriminator, RootModel
+from pydantic import MISSING, BaseModel, Discriminator, RootModel, ValidationError
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined
 
 from pyvelo.client.models import enterprise
 from pyvelo.client.models.configuration import (
@@ -30,6 +32,7 @@ from pyvelo.client.models.configuration import (
     WanData,
 )
 from pyvelo.core import (
+    Layered,
     VcoModel,
     discriminator_of,
     field_kind,
@@ -40,7 +43,34 @@ from pyvelo.core import (
     unwrap_annotated,
     wire_name,
 )
-from pyvelo.engine.annotations import Annotation, Json
+from pyvelo.core import fields as markers
+from pyvelo.core import layers as core_layers
+from pyvelo.core import owned as core_owned
+from pyvelo.core.layers import inner_adapter
+from pyvelo.engine.annotations import (
+    Annotation,
+    Default,
+    Encoding,
+    FixedList,
+    Flag,
+    HubRole,
+    Json,
+    Layering,
+    LegacyContextDefault,
+    LegacyEdgeLocal,
+    LegacyNormalizer,
+    LegacyOverrideFlag,
+    Member,
+    Names,
+    NewItemId,
+    Presence,
+    Provides,
+    RefersTo,
+    RefRow,
+    Resolve,
+    Secret,
+    ServerOwned,
+)
 
 
 class SchemaError(TypeError):
@@ -149,7 +179,13 @@ class Object:
 
     @functools.cached_property
     def groups(self) -> tuple[Group, ...]:
-        return ()
+        layered = cast("type[Layered[Any]]", self.cls)
+        return tuple(
+            Group(group.name, group.anchor, group.members(layered))
+            for group in sorted(
+                core_owned.groups_of(self.cls).values(), key=lambda g: g.name
+            )
+        )
 
     @functools.cached_property
     def _by_attr(self) -> dict[str, Field]:
@@ -212,8 +248,228 @@ def _read_field(cls: type[BaseModel], attr: str, fi: FieldInfo) -> Field:
         node=read.node,
         required=fi.is_required() and not read.missing,
         nullable=read.nullable,
-        annotations=(),
+        annotations=_annotations(cls, attr, fi, where),
     )
+
+
+_LAYERED_ONLY: tuple[type, ...] = (
+    core_owned.ByPresence,
+    core_owned.ByFlag,
+    core_owned.MemberOf,
+    core_layers.Default,
+    core_layers.Authority,
+)
+_LEGACY_ONLY: tuple[type, ...] = (
+    markers.EdgeOnly,
+    markers.ProfileOnly,
+    markers.OverrideFlag,
+    markers.EdgeLocal,
+    markers.Normalizer,
+    markers.ContextDefault,
+)
+_SHARED: tuple[type, ...] = (
+    markers.Alias,
+    markers.KeyField,
+    markers.KeySpec,
+    markers.Positional,
+    markers.ServerOwned,
+    markers.NewItemId,
+    markers.Secret,
+    markers.FixedList,
+    markers.RefersTo,
+    markers.Provides,
+    markers.OwnsRef,
+    markers.RefOnly,
+    markers.HubRole,
+    markers.Resolvable,
+    markers.NameOf,
+)
+
+
+def _check_markers(where: str, found: tuple[object, ...], *, layered: bool) -> None:
+    for marker in found:
+        kind = marker if isinstance(marker, type) else type(marker)
+        if not kind.__module__.startswith("pyvelo.core") or kind.__name__[0] == "_":
+            continue
+        if layered and issubclass(kind, _LEGACY_ONLY):
+            raise SchemaError(f"{where}: {kind.__qualname__} on a layered class")
+        if not layered and issubclass(kind, _LAYERED_ONLY):
+            raise SchemaError(
+                f"{where}: {kind.__qualname__} on a class that is not layered"
+            )
+        if not issubclass(kind, (*_LAYERED_ONLY, *_LEGACY_ONLY, *_SHARED)):
+            raise SchemaError(f"{where}: {kind.__qualname__} has no annotation")
+
+
+def _dump(cls: type[VcoModel], attr: str, value: object) -> Json:
+    adapter = inner_adapter(cls, attr)
+    return cast(
+        "Json", adapter.dump_python(value, mode="json", by_alias=True, warnings=False)
+    )
+
+
+def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
+    found = field_kind(fi)
+    value: object
+    if found.kind is core_layers.Kind.INHERITABLE:
+        display = next(
+            (m for m in found.metadata if isinstance(m, core_layers.Default)), None
+        )
+        if display is None:
+            return None
+        value = display.make()
+    elif fi.default is not PydanticUndefined:
+        value = fi.default
+    elif fi.default_factory is not None and not fi.default_factory_takes_validated_data:
+        value = cast("Callable[[], object]", fi.default_factory)()
+    else:
+        return None
+    return None if value is MISSING else Default(_dump(cls, attr, value))
+
+
+def _encoding(cls: type[VcoModel], attr: str, found: object) -> Encoding | None:
+    match found:
+        case core_owned.ByPresence():
+            return Presence()
+        case core_owned.ByFlag(flag=flag, inherit_as=factory, presence_wins=wins):
+            inherit = None if factory is None else _dump(cls, attr, factory())
+            return Flag(flag, wins, inherit_as=inherit)
+        case _:
+            return None
+
+
+def _layered_annotations(
+    cls: type[VcoModel], attr: str, fi: FieldInfo
+) -> list[Annotation]:
+    found = field_kind(fi)
+    out: list[Annotation] = [
+        Layering(found.kind.value, _encoding(cls, attr, found.encoding))
+    ]
+    out.extend(
+        Member(m.group) for m in found.metadata if isinstance(m, core_owned.MemberOf)
+    )
+    out.extend(
+        Resolve(m.rule.__qualname__, m.rule)
+        for m in found.metadata
+        if isinstance(m, core_layers.Authority)
+    )
+    return out
+
+
+def _legacy_annotations(
+    cls: type[VcoModel], attr: str, fi: FieldInfo, own: Default | None
+) -> list[Annotation]:
+    out: list[Annotation] = []
+    if markers.has_override_flag(fi):
+        out.append(LegacyOverrideFlag())
+    if markers.is_edge_local(fi):
+        out.append(LegacyEdgeLocal())
+    levels = markers.get_context_defaults(fi)
+    if levels is not None:
+        edge, edge_absent = _level_default(cls, attr, levels.edge, own)
+        profile, profile_absent = _level_default(cls, attr, levels.profile, own)
+        out.append(LegacyContextDefault(edge, profile, edge_absent, profile_absent))
+    normalizer = markers.get_normalizer(fi)
+    if normalizer is not None:
+        fn = next(
+            (
+                m.fn
+                for m in field_kind(fi).metadata
+                if isinstance(m, markers.Normalizer)
+            ),
+            normalizer,
+        )
+        out.append(LegacyNormalizer(fn.__qualname__))
+    return out
+
+
+def _level_default(
+    cls: type[VcoModel], attr: str, entry: object, own: Default | None
+) -> tuple[Json, bool]:
+    if entry is markers.CONTEXT_NOT_SET:
+        return (None, True) if own is None else (own.json, False)
+    try:
+        value = markers.resolve_ctx_default(entry)
+    except ValidationError:
+        return None, True
+    if value is MISSING:
+        return None, True
+    return _dump(cls, attr, value), False
+
+
+def _ref_annotations(fi: FieldInfo) -> list[Annotation]:
+    out: list[Annotation] = []
+    refers = markers.get_refers_to(fi)
+    if refers is not None:
+        out.append(
+            RefersTo(
+                refers.name,
+                cast("tuple[Json, ...]", refers.none),
+                "segment" if refers.per_segment else None,
+            )
+        )
+    provides = markers.get_provides(fi)
+    if provides is not None:
+        out.append(
+            Provides(
+                provides.name, provides.key, "segment" if provides.per_segment else None
+            )
+        )
+    owns = markers.get_owns_ref(fi)
+    if owns is not None:
+        out.append(
+            RefRow(
+                owns.name,
+                row_only=False,
+                identity=owns.identity,
+                attribute=owns.attribute,
+                row=owns.row,
+                value=owns.value,
+                scope="segment" if owns.per_segment else None,
+                level=None if owns.level is None else owns.level.value,
+            )
+        )
+    ref_only = markers.get_ref_only(fi)
+    if ref_only is not None:
+        out.append(RefRow(ref_only.default, row_only=True))
+    hub = markers.get_hub_role(fi)
+    if hub is not None:
+        out.append(HubRole(hub.role))
+    return out
+
+
+def _annotations(
+    cls: type[BaseModel], attr: str, fi: FieldInfo, where: str
+) -> tuple[Annotation, ...]:
+    if not _is_model(cls):
+        raise SchemaError(f"{where}: not a VcoModel")
+    layered = issubclass(cls, Layered)
+    _check_markers(where, field_kind(fi).metadata, layered=layered)
+    own = _own_default(cls, attr, fi)
+    out: list[Annotation] = []
+    if layered:
+        out.extend(_layered_annotations(cls, attr, fi))
+    else:
+        out.extend(_legacy_annotations(cls, attr, fi, own))
+    if own is not None:
+        out.append(own)
+    if markers.is_server_owned(fi):
+        out.append(ServerOwned())
+    if markers.is_new_item_id(fi):
+        out.append(NewItemId())
+    if markers.is_secret(fi):
+        out.append(Secret())
+    fixed = markers.get_fixed_list(fi)
+    if fixed is not None:
+        out.append(FixedList(fixed.editable))
+    out.extend(_ref_annotations(fi))
+    resolvable = markers.get_resolvable(fi)
+    if resolvable is not None:
+        out.append(Names(resolvable.identity_type, resolvable.attribute))
+    name_of = markers.get_name_of(fi)
+    if name_of is not None:
+        out.append(Names(name_of, None))
+    return tuple(out)
 
 
 def _with_field_discriminator(fi: FieldInfo) -> object:
