@@ -1474,7 +1474,7 @@ class VcoModel(BaseModel):
 _UNION_ORIGINS = (Union, types.UnionType)  # pyright: ignore[reportDeprecated]
 
 
-def _union_members(annotation: object) -> tuple[object, ...]:
+def union_members(annotation: object) -> tuple[object, ...]:
     """Get the members of a Union annotation, or ``(annotation,)`` if it isn't one."""
     # On Python < 3.14, ``typing.Union[...]`` and PEP 604 ``X | Y`` have
     # distinct origins. ``T | MISSING`` produces a ``typing.Union`` because
@@ -1484,11 +1484,15 @@ def _union_members(annotation: object) -> tuple[object, ...]:
     return (annotation,)
 
 
-def _unwrap_annotated(tp: object) -> object:
+def unwrap_annotated(tp: object) -> object:
     """Strip ``Annotated[...]`` wrappers, returning the underlying type."""
     while get_origin(tp) is Annotated:
         tp = get_args(tp)[0]
     return tp
+
+
+_union_members = union_members
+_unwrap_annotated = unwrap_annotated
 
 
 def _held_type(fi: FieldInfo) -> object:
@@ -1522,18 +1526,18 @@ def _field_names_by_key(fields: Mapping[str, FieldInfo]) -> dict[str, str]:
 
 def _field_accepts_missing(fi: FieldInfo) -> bool:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
     """Check if a field's type annotation includes MISSING."""
-    return MISSING in _union_members(_held_type(fi))
+    return MISSING in union_members(_held_type(fi))
 
 
 def _field_accepts_none(fi: FieldInfo) -> bool:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
     """Check if a field's type annotation includes None."""
-    return type(None) in _union_members(_held_type(fi))
+    return type(None) in union_members(_held_type(fi))
 
 
 def _held_members(fi: FieldInfo) -> list[object]:
     """The union members of the type field *fi* holds, without ``Annotated``."""
     return [
-        _unwrap_annotated(m) for m in _union_members(_unwrap_annotated(_held_type(fi)))
+        unwrap_annotated(m) for m in union_members(unwrap_annotated(_held_type(fi)))
     ]
 
 
@@ -1573,7 +1577,7 @@ def _field_model_type(fi: FieldInfo) -> type[VcoModel] | None:  # pyright: ignor
     The annotation is like ``T`` or ``T | MISSING | None``.
     """
     return next(
-        (m for m in _union_members(_held_type(fi)) if _is_vco_model_type(m)), None
+        (m for m in union_members(_held_type(fi)) if _is_vco_model_type(m)), None
     )
 
 
@@ -1584,9 +1588,9 @@ def _field_model_types(fi: FieldInfo) -> tuple[type[VcoModel], ...]:  # pyright:
     inside ``Annotated``: ``Annotated[A | B, Discriminator(...)] | None``.
     """
     found: list[type[VcoModel]] = []
-    for member in _union_members(_held_type(fi)):
-        for inner in _union_members(_unwrap_annotated(member)):
-            model = _unwrap_annotated(inner)
+    for member in union_members(_held_type(fi)):
+        for inner in union_members(unwrap_annotated(member)):
+            model = unwrap_annotated(inner)
             if _is_vco_model_type(model) and model not in found:
                 found.append(model)
     return tuple(found)
@@ -1606,7 +1610,7 @@ def _variant_names(variants: Iterable[type[VcoModel]]) -> str:
     return " | ".join(variant.__name__ for variant in variants)
 
 
-def _discriminator_of(annotation: object) -> object | None:
+def discriminator_of(annotation: object) -> object | None:
     """The discriminator of the union *annotation* is, or None if it has none.
 
     It is read from the ``Annotated`` layers around the union: a
@@ -1633,8 +1637,8 @@ def _literal_values(annotation: object) -> tuple[object, ...]:
     """The values of the ``Literal`` members of *annotation*."""
     return tuple(
         value
-        for member in _union_members(_unwrap_annotated(annotation))
-        if get_origin(inner := _unwrap_annotated(member)) is Literal
+        for member in union_members(unwrap_annotated(annotation))
+        if get_origin(inner := unwrap_annotated(member)) is Literal
         for value in get_args(inner)
     )
 
@@ -1642,7 +1646,7 @@ def _literal_values(annotation: object) -> tuple[object, ...]:
 type _KindReader = Callable[[object], type[VcoModel] | None]
 
 
-def _kind_reader(
+def kind_reader(
     annotation: object, variants: Sequence[type[VcoModel]]
 ) -> _KindReader | None:
     """What gives the variant of a value of the union *annotation*, or None.
@@ -1653,14 +1657,14 @@ def _kind_reader(
     field (``_field_kind_reader``). The reader gives None for a value whose
     tag no variant has.
     """
-    discriminator = _discriminator_of(annotation)
+    discriminator = discriminator_of(annotation)
     if isinstance(discriminator, str):
         return _field_kind_reader(discriminator, variants)
     if not callable(discriminator):
         return None
     by_tag: dict[Hashable, type[VcoModel]] = {}
-    for member in _union_members(_unwrap_annotated(annotation)):
-        variant = _unwrap_annotated(member)
+    for member in union_members(unwrap_annotated(annotation)):
+        variant = unwrap_annotated(member)
         if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
             continue
         for meta in get_args(member)[1:]:
@@ -1730,7 +1734,7 @@ class ListItemType:
         return (
             None
             if len(self.variants) == 1
-            else _kind_reader(self.annotation, self.variants)
+            else kind_reader(self.annotation, self.variants)
         )
 
     @property
@@ -1802,16 +1806,16 @@ def field_model_union(fi: FieldInfo) -> ListItemType | None:
         return None
     members = [
         member
-        for member in _union_members(_held_type(fi))
-        if _unwrap_annotated(member) is not MISSING
-        and _unwrap_annotated(member) is not type(None)
+        for member in union_members(_held_type(fi))
+        if unwrap_annotated(member) is not MISSING
+        and unwrap_annotated(member) is not type(None)
     ]
     annotation: object = (
         members[0] if len(members) == 1 else Union[tuple(members)]  # pyright: ignore[reportDeprecated]  # noqa: UP007
     )
     markers = [m for m in (fi.discriminator, *fi.metadata) if m is not None]
     found = next((m for m in markers if isinstance(m, (str, Discriminator))), None)
-    if found is not None and _discriminator_of(annotation) is None:
+    if found is not None and discriminator_of(annotation) is None:
         annotation = Annotated[
             annotation,
             found if isinstance(found, Discriminator) else Discriminator(found),
@@ -1825,17 +1829,17 @@ def list_item_type(fi: FieldInfo) -> ListItemType | None:
     Handles plain ``list[Model]`` and
     ``list[Annotated[A | B, Discriminator(...)]]``.
     """
-    for member in _union_members(_held_type(fi)):
+    for member in union_members(_held_type(fi)):
         if get_origin(member) is not list or not (args := get_args(member)):
             continue
         element: object = args[0]
-        inner = _unwrap_annotated(element)
+        inner = unwrap_annotated(element)
         if _is_vco_model_type(inner):
             return ListItemType(inner, (inner,))
 
         variants = tuple(
             v
-            for v in map(_unwrap_annotated, _union_members(inner))
+            for v in map(unwrap_annotated, union_members(inner))
             if _is_vco_model_type(v)
         )
         if len(variants) > 1:
@@ -1868,8 +1872,8 @@ def _members_without_missing_and_none(annotation: object) -> list[object]:
     """
     return [
         inner
-        for member in _union_members(_unwrap_annotated(annotation))
-        for inner in [_unwrap_annotated(member)]
+        for member in union_members(unwrap_annotated(annotation))
+        for inner in [unwrap_annotated(member)]
         if inner is not MISSING and inner is not type(None)
     ]
 
@@ -1909,7 +1913,7 @@ def field_models(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
 
 def _collect_models(annotation: object, found: dict[type[VcoModel], None]) -> None:
     """Add to *found* the ``VcoModel`` classes *annotation* is made of, in order."""
-    annotation = _unwrap_annotated(annotation)
+    annotation = unwrap_annotated(annotation)
     if _is_vco_model_type(annotation):
         _ = found.setdefault(annotation)
     elif get_origin(annotation) in (*_UNION_ORIGINS, list, dict, tuple):
