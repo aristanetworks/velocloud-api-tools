@@ -591,17 +591,10 @@ def test_removed_item_with_a_repeated_key_and_a_repeated_alt_key_replaces_the_li
     assert rebase(raw, before, after, Rs) == after
 
 
-def test_removed_item_whose_alt_key_the_parse_made_up_replaces_the_list() -> None:
-    # The raw items have no "rid"; the dumps carry one the parse generated.
+def test_removed_item_with_a_repeated_key_and_no_alt_key_replaces_the_list() -> None:
     raw = {"rules": [item("a", x=1), item("a", x=2), item("b", x=3)]}
-    before = {
-        "rules": [
-            item("a", "g1", port=0),
-            item("a", "g2", port=0),
-            item("b", "g3", port=0),
-        ]
-    }
-    after = {"rules": [item("a", "g1", port=0), item("b", "g3", port=0)]}
+    before = {"rules": [item("a", port=0), item("a", port=0), item("b", port=0)]}
+    after = {"rules": [item("a", port=0), item("b", port=0)]}
     assert rebase(raw, before, after, Rs) == after
 
 

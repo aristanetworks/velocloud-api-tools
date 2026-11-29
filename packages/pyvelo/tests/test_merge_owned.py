@@ -195,8 +195,11 @@ def test_a_whole_group_in_one_patch() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", [True, False])
-@pytest.mark.parametrize("local", [True, False])
+@pytest.mark.parametrize(
+    ("local", "flag"),
+    # The local value's own flag, true, is what it holds: no change (below).
+    [(True, False), (False, True), (False, False)],
+)
 def test_the_flag_of_a_by_flag_field_is_not_patchable(
     *, flag: bool, local: bool
 ) -> None:
@@ -212,6 +215,46 @@ def test_the_flag_of_a_by_flag_field_is_not_patchable(
     assert exc.value.path.parts[-2:] == ("mapping", "override")
     assert "set_local()" in str(exc.value)
     assert 'send {"segments": {"S": {"mapping": null}}}' in str(exc.value)
+    assert _dump(e) == before
+
+
+def test_the_flag_a_local_value_holds_is_no_change() -> None:
+    e, _ = _bound(
+        segments=[{"segment": _SEGMENT, "mapping": {"override": True, "value": 7}}],
+        affinity={"override": True, "affinity": ["x"]},
+    )
+    before = _dump(e)
+    _ = e.merge_patch(
+        {
+            "segments": {"S": {"mapping": {"override": True}}},
+            "affinity": {"override": True, "affinity": ["x"]},
+        }
+    )
+    assert _dump(e) == before
+
+
+def test_null_on_a_stored_null_is_no_change_unless_inheriting_stores_a_reset() -> None:
+    e, _ = _bound(level=None, affinity=None)
+    _ = e.merge_patch({"level": None, "affinity": None})
+    assert e.level.stored is None
+    # ``affinity`` inherits as a reset object, which is not the stored null.
+    assert _dump(e)["affinity"] == {"override": False, "affinity": []}
+    # Given back, the reset object is what null stores: no change.
+    _ = e.merge_patch({"affinity": None})
+    assert _dump(e)["affinity"] == {"override": False, "affinity": []}
+
+
+def test_a_flag_off_object_given_back_as_stored_is_no_change() -> None:
+    # The field is not presence_wins: the edge runs with the profile's value,
+    # not the stored object, so the object given back is compared whole.
+    e, _ = _bound(affinity={"override": False, "affinity": ["stale"]})
+    before = _dump(e)
+    _ = e.merge_patch(e.model_dump(mode="json"))
+    assert _dump(e) == before
+    assert e.affinity.is_local is False
+    # One that differs names the flag: refused, as before.
+    with pytest.raises(PatchError, match="is the flag that says"):
+        _ = e.merge_patch({"affinity": {"override": False, "affinity": ["new"]}})
     assert _dump(e) == before
 
 

@@ -27,6 +27,7 @@ from pyvelo.core import (
     EdgeOnly,
     GatewayLogicalId,
     NameOf,
+    NewItemId,
     NoneIsFalse,
     OwnsRef,
     Positional,
@@ -313,7 +314,7 @@ class BgpFilterRule(VcoModel):
 
 
 class BgpFilter(VcoModel):
-    id_: Annotated[uuid.UUID, Alias("id")] = Field(default_factory=uuid.uuid4)
+    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
     name: str
     is_locked_by_profile: Annotated[bool, ProfileOnly] = False
     rules: Annotated[list[BgpFilterRule], Positional()] = Field(default_factory=list)
@@ -347,7 +348,7 @@ class BgpNeighbor(VcoModel):
     connect: str = "120"
     enable_md5: bool = False
     md5_password: Annotated[str, Secret()] = ""
-    id_: Annotated[uuid.UUID, Alias("id")] = Field(default_factory=uuid.uuid4)
+    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
 
 
 class BgpDefaultRoute(VcoModel):
@@ -827,10 +828,15 @@ class CssConfigIpsecIkePropZscaler(VcoModel):
     protocol_version: Literal[2] = 2
 
 
-class CssConfigZscalerIpsec(CssConfigBase):
-    authentication_algorithm: Literal["SHA_1", "SHA_256"] = "SHA_1"
+class CssConfigIpsecBase(CssConfigBase):
+    """An IPsec tunnel to the CSS, of Zscaler or of another provider."""
+
     encryption_algorithm: Literal["none", "AES_128_CBC", "AES_256_CBC"] = "none"
     tunneling_protocol: Literal["IPSEC"] = "IPSEC"
+
+
+class CssConfigZscalerIpsec(CssConfigIpsecBase):
+    authentication_algorithm: Literal["SHA_1", "SHA_256"] = "SHA_1"
     ike_proposal: Annotated[CssConfigIpsecIkePropZscaler, Alias("IKEPROP")] = Field(
         default_factory=CssConfigIpsecIkePropZscaler
     )
@@ -851,10 +857,8 @@ class CssConfigIpsecIpsecProp(VcoModel):
     life_time_seconds: int = 28800
 
 
-class CssConfigGenericIpsec(CssConfigBase):
+class CssConfigGenericIpsec(CssConfigIpsecBase):
     authentication_algorithm: Literal["SHA_1", "SHA_256", "MD5"] = "SHA_1"
-    encryption_algorithm: Literal["none", "AES_128_CBC", "AES_256_CBC"] = "none"
-    tunneling_protocol: Literal["IPSEC"] = "IPSEC"
     ike_proposal: Annotated[CssConfigIpsecIkeProp, Alias("IKEPROP")] = Field(
         default_factory=CssConfigIpsecIkeProp
     )

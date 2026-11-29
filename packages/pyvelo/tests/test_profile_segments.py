@@ -29,7 +29,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.core.identity import SegmentIdentity
 from segment_helpers import GLOBAL, GUEST, VOICE
 
-TEMPLATE_SHA256 = "06b5a1a8199fee223ce217c45fcbfb65eb0868bbb62a93fb95116bb60a053b19"
+TEMPLATE_SHA256 = "7ece9eadb304ee1db61d3fcd595c403ff9d6f709f87c3933bc640ba13bbcbab0"
 MODULES = ("deviceSettings", "QOS", "firewall")
 
 
@@ -51,10 +51,6 @@ def keys_of(value: Any) -> set[str]:
     if isinstance(value, list):
         return {k for v in value for k in keys_of(v)}
     return set()
-
-
-def rule_ids(entry: dict[str, Any]) -> list[str]:
-    return [r["ruleLogicalId"] for r in [*entry["rules"], *entry["defaults"]]]
 
 
 def test_the_packaged_template_is_the_companion_file() -> None:
@@ -97,14 +93,11 @@ def test_the_firewall_entry_has_one_allow_any_rule_and_no_rule_id() -> None:
     assert "ruleLogicalId" not in keys_of(entry)
 
 
-def test_every_qos_rule_gets_a_new_id() -> None:
-    first = rule_ids(new_segment_entry("QOS", segment_helpers.identity(GUEST)))
-    second = rule_ids(new_segment_entry("QOS", segment_helpers.identity(GUEST)))
-    assert len(first) == 26
-    assert len(set(first)) == 26
-    assert all(str(uuid.UUID(i)) == i for i in first)
-    assert len(second) == 26
-    assert not set(first) & set(second)
+def test_no_qos_rule_of_a_new_entry_has_an_id() -> None:
+    entry = new_segment_entry("QOS", segment_helpers.identity(GUEST))
+    rules = [*entry["rules"], *entry["defaults"]]
+    assert len(rules) == 26
+    assert "ruleLogicalId" not in keys_of(rules)
 
 
 def test_qos_rules_replace_the_template_rules() -> None:
@@ -114,7 +107,7 @@ def test_qos_rules_replace_the_template_rules() -> None:
     assert entry["rules"] == [rule]
     assert entry["rules"][0] is not given
     assert tuple(d["name"] for d in entry["defaults"]) == DEFAULT_NAMES
-    assert all(d["ruleLogicalId"] for d in entry["defaults"])
+    assert "ruleLogicalId" not in keys_of(entry["defaults"])
     emptied = new_segment_entry("QOS", segment_helpers.identity(GUEST), qos_rules=[])
     assert emptied["rules"] == []
 

@@ -48,6 +48,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, IntEnum, auto
 from typing import (
@@ -87,6 +88,7 @@ from pydantic import (
     model_serializer,
 )
 from pydantic.alias_generators import to_camel
+from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
 from .fields import (
@@ -98,6 +100,7 @@ from .fields import (
     get_context_defaults,
     get_key_spec,
     get_normalizer,
+    is_new_item_id,
     is_positional,
     ref_only_defaults,
     resolve_ctx_default,
@@ -105,8 +108,6 @@ from .fields import (
 from .owned import Owned, unwrap
 
 if TYPE_CHECKING:
-    from pydantic.fields import FieldInfo
-
     from .rebase import Path
 
 type JsonObject = dict[str, object]
@@ -505,6 +506,38 @@ def same_state(a: object, b: object) -> bool:
     )
 
 
+def same_held(a: object, b: object) -> bool:
+    """Whether *a* and *b*, values models hold, are the same as a save compares them.
+
+    That is ``same_json`` of what they hold, whatever a dump leaves out. Two
+    models are the same when they are of one class and each field holds the
+    same, a field the config level or the layer leaves out of a dump
+    included; their private state and ``model_fields_set`` are not compared.
+    An ``Owned`` is what it stores, and a tuple is a list, as JSON has them.
+    """
+    a, b = unwrap(a), unwrap(b)
+    if a is b:
+        return True
+    if isinstance(a, VcoModel) and isinstance(b, VcoModel):
+        return (
+            type(a) is type(b)
+            and same_held(a.model_extra or {}, b.model_extra or {})
+            and all(
+                same_held(_field_value(a, name), _field_value(b, name))
+                for name in type(a).model_fields
+            )
+        )
+    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
+        a_items = cast("Sequence[object]", a)
+        b_items = cast("Sequence[object]", b)
+        return len(a_items) == len(b_items) and all(
+            same_held(x, y) for x, y in zip(a_items, b_items, strict=True)
+        )
+    if is_dict(a) and is_dict(b):
+        return a.keys() == b.keys() and all(same_held(a[k], b[k]) for k in a)
+    return same_json(a, b)
+
+
 def _propagate_context(value: object, level: ConfigContext) -> None:
     """Set the config level on every VcoModel inside *value*, at any depth."""
     if isinstance(value, VcoModel):
@@ -702,6 +735,44 @@ def _register_parametrization(cls: type[BaseModel]) -> None:
         _ = module.__dict__.setdefault(cls.__qualname__, cls)
 
 
+@functools.cache
+def _holds_new_item_id(model_cls: type[VcoModel]) -> bool:
+    """Whether a model of *model_cls*, or one below it, has a ``NewItemId`` field."""
+    from .walk import can_hold_field  # noqa: PLC0415 (walk imports this module)
+
+    return can_hold_field(model_cls, is_new_item_id)
+
+
+def _models_in(values: Iterable[object]) -> Iterator[VcoModel]:
+    """Each model in *values*, through lists and dict values."""
+    for value in values:
+        if isinstance(value, VcoModel):
+            yield value
+        elif isinstance(value, list):
+            yield from _models_in(cast("Iterable[object]", value))
+        elif isinstance(value, dict):
+            yield from _models_in(cast("Iterable[object]", value.values()))
+
+
+_READ_COPIES: ContextVar[list[VcoModel] | None] = ContextVar(
+    "_READ_COPIES", default=None
+)
+"""The copies a constructor's validation made of models its data holds."""
+
+
+def note_read_copy(value: object) -> None:
+    """Say that *value* is the copy of a model, or of a list of them, the caller read.
+
+    An ``Owned`` given to a constructor is stored as a copy, so the model it
+    holds is not the one in the data. The constructor leaves the models in a
+    noted copy as they are, as it does the models it was given. It does nothing
+    outside a constructor of a model that holds a ``NewItemId`` field.
+    """
+    noted = _READ_COPIES.get()
+    if noted is not None:
+        noted.extend(_models_in((value,)))
+
+
 class VcoModel(BaseModel):
     """The base of every VCO model: python field names, camelCase on the wire.
 
@@ -730,6 +801,34 @@ class VcoModel(BaseModel):
 
     A field is named by its python name and by its alias.
     """
+
+    def __init__(self, /, **data: Any) -> None:
+        """Build the model from *data*.
+
+        It makes the ID of each ``NewItemId`` field. A model passed in *data*
+        (in a list or a dict, or in an ``Owned``) is kept as it is. Validation
+        of a document does not come through here.
+        """
+        if not _holds_new_item_id(type(self)):
+            super().__init__(**data)
+            return
+        from .walk import (  # noqa: PLC0415 (walk imports this module)
+            fill_new_item_ids,
+            new_item_id_models,
+        )
+
+        copies: list[VcoModel] = []
+        token = _READ_COPIES.set(copies)
+        try:
+            super().__init__(**data)
+        finally:
+            _READ_COPIES.reset(token)
+        read = [*_models_in(data.values()), *copies]
+        fill_new_item_ids(self, keep=new_item_id_models(read))
+
+    # A parse (model_validate, and the validation of a nested dict) must not run the
+    # constructor's fill; pydantic skips an __init__ it knows as the base one.
+    __init__.__pydantic_base_init__ = True  # pyright: ignore[reportFunctionMemberAccess]
 
     @override
     def model_post_init(self, validation_context: object, /) -> None:
@@ -1139,11 +1238,22 @@ class VcoModel(BaseModel):
           the stored value, as it does in a named document. The field is left
           as it is and nothing is planned for it. Where nothing is stored to
           keep (the field is unset, or the patch builds the model: an
-          ``add``, an item of a list value, a sub-model that was unset) it
+          ``add``, an item of a list value that pairs with no stored item, a
+          sub-model that was unset) it
           raises ``PatchError`` of kind ``masked_secret``, since the mask
           would be written to the VCO as the secret: give the secret in
           full, or leave the key out;
         - anything else: replaces the value.
+
+        **Equal values.** A value equal to what the field holds is no change,
+        in a model the patch does not build: the field is left as it was, not
+        marked set, and turns on no override flag. Equal is as a save
+        compares values (``same_held``), once the value is merged, so a part
+        of an object given equal to what it holds is no change either. So a
+        document this model gave (``model_dump(mode="json")``,
+        ``named_dump()``) given back plans nothing, though it holds the
+        model's default for each key the data as read lacks. A value that
+        differs is merged as below and above.
 
         **Inheritable fields.** On an edge layer (``Data[Edge]``) an
         ``Inheritable`` field holds an ``Owned``, and a patch changes who owns
@@ -1151,14 +1261,20 @@ class VcoModel(BaseModel):
 
         - ``null``: inherits (``Owned.inherit``), whatever the inner type
           takes; the edge stores nothing, or the reset object of a ``ByFlag``
-          field that declares one;
+          field that declares one. It is no change where the edge stores
+          ``null`` (as a dump gives it back) or what inheriting stores;
         - a value that is not an object: sets the value local
           (``Owned.set_local``), validated as above;
         - an object, on a field that is local: merged into the local value;
+        - a value equal to the one a field that is not local runs with: no
+          change, and the field stays inherited (see *Equal values*; the
+          ``ServerOwned`` fields, which the edge's copy does not hold, are
+          not compared). An empty object gives no value and is not one;
         - an object, on a field that is not local: ``Owned.localize`` makes
           the value the edge's own first, and the object is merged into it.
           That is a copy of the profile's value, or of the field's display
-          default where the profile stores none; or, on a ``presence_wins``
+          default where the profile stores none, with no ``ServerOwned``
+          field once merged, whatever the object gives; or, on a ``presence_wins``
           field where the edge stores an object with its flag off, that
           object, kept (nothing is copied). ``UnboundError`` on a model
           that was not read from a loaded state, which does not know its
@@ -1172,12 +1288,13 @@ class VcoModel(BaseModel):
           the same;
         - the flag of a ``ByFlag`` field (``override``) is not patchable: it
           follows the value, set when an object is given, and ``null``
-          inherits.
+          inherits. A flag key equal to the stored object's flag is no change.
 
         The profile layer (``Data[Profile]``) holds a plain value: the rows
         above this one apply, with ``null`` as its inner type takes it. A
-        patch that changes it, in place or not, marks it stored, so a value
-        equal to the display default is written all the same.
+        patch that gives it a value, in place or not, marks it stored, so a
+        value equal to the display default is written all the same where the
+        profile stores none.
 
         Every value assigned is first validated as pydantic validates the
         field when it parses a response: the same coercions and constraints,
@@ -1224,13 +1341,21 @@ class VcoModel(BaseModel):
           (``"2"`` adds the key ``2`` of a ``dict[int, ...]``). A ``dict`` of
           anything else is a plain value.
 
-        A list value replaces the list, its items validated; a keyed list's
-        items must have distinct keys, and distinct alt keys where the list
-        has one. In a list keyed by a ``NameOf`` field,
-        an item given as an object is treated as an ``add`` under its name:
-        it takes the resolver's name and IDs, and one that gets its IDs from
-        neither a resolver nor its own fields raises ``LookupError``.
-        An object is item operations, keyed by selector.
+        A list value for a keyed or positional list of models, its items
+        objects, is paired with the list item by item. In a keyed list an
+        item that gives an alt key pairs with the item that has it, and any
+        other item with an item of its key (the n-th of a key with the n-th);
+        in a positional list item *i* pairs with item *i*. A paired item is a
+        change of that item, so a field it leaves out keeps its value. An
+        item that pairs with none is built as an ``add`` builds one, and an
+        item that none pairs with is deleted; the list is then in the order
+        of the value. An item the value adds must not repeat the key of
+        another of its items, and no two items may give one alt key. In a
+        list keyed by a ``NameOf`` field an item takes the resolver's name,
+        and an added one takes its IDs: one that gets them from neither a
+        resolver nor its own fields raises ``LookupError``. Any other list
+        value replaces the list, its items validated. An object is item
+        operations, keyed by selector.
 
         **Selectors.** In a keyed list, tried in this order:
 
@@ -1481,6 +1606,100 @@ def _variant_names(variants: Iterable[type[VcoModel]]) -> str:
     return " | ".join(variant.__name__ for variant in variants)
 
 
+def _discriminator_of(annotation: object) -> object | None:
+    """The discriminator of the union *annotation* is, or None if it has none.
+
+    It is read from the ``Annotated`` layers around the union: a
+    ``Discriminator``'s, or a ``Field(discriminator=...)``'s. It is a callable
+    or the name of a field.
+    """
+    while get_origin(annotation) is Annotated:
+        args = get_args(annotation)
+        for meta in args[1:]:
+            found = (
+                meta.discriminator
+                if isinstance(meta, (Discriminator, FieldInfo))
+                else None
+            )
+            if isinstance(found, Discriminator):
+                found = found.discriminator
+            if found is not None:
+                return found
+        annotation = args[0]
+    return None
+
+
+def _literal_values(annotation: object) -> tuple[object, ...]:
+    """The values of the ``Literal`` members of *annotation*."""
+    return tuple(
+        value
+        for member in _union_members(_unwrap_annotated(annotation))
+        if get_origin(inner := _unwrap_annotated(member)) is Literal
+        for value in get_args(inner)
+    )
+
+
+type _KindReader = Callable[[object], type[VcoModel] | None]
+
+
+def _kind_reader(
+    annotation: object, variants: Sequence[type[VcoModel]]
+) -> _KindReader | None:
+    """What gives the variant of a value of the union *annotation*, or None.
+
+    None when the union has no discriminator. A callable discriminator gives
+    a tag, and the variant is the one with that ``Tag``. A discriminator that
+    names a field gives the variant whose ``Literal`` holds the value of that
+    field (``_field_kind_reader``). The reader gives None for a value whose
+    tag no variant has.
+    """
+    discriminator = _discriminator_of(annotation)
+    if isinstance(discriminator, str):
+        return _field_kind_reader(discriminator, variants)
+    if not callable(discriminator):
+        return None
+    by_tag: dict[Hashable, type[VcoModel]] = {}
+    for member in _union_members(_unwrap_annotated(annotation)):
+        variant = _unwrap_annotated(member)
+        if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
+            continue
+        for meta in get_args(member)[1:]:
+            if isinstance(meta, Tag):
+                _ = by_tag.setdefault(meta.tag, variant)
+    tagged = cast("Callable[[object], Hashable]", discriminator)
+    return lambda value: by_tag.get(tagged(value))
+
+
+def _field_kind_reader(name: str, variants: Sequence[type[VcoModel]]) -> _KindReader:
+    """The variant whose ``Literal`` field *name* holds a value's, else None.
+
+    The value of the field is read from an object under the field's key or
+    its python name, and from a model as its attribute.
+    """
+    by_value: dict[object, type[VcoModel]] = {}
+    keys: list[str] = []
+    for variant in variants:
+        field_info = variant.model_fields.get(name)
+        if field_info is None:
+            continue
+        keys.append(_field_alias(field_info, name))
+        for value in _literal_values(_held_type(field_info)):
+            _ = by_value.setdefault(value, variant)
+    keys.append(name)
+
+    def read(value: object) -> type[VcoModel] | None:
+        if is_dict(value):
+            tag = next((value[k] for k in keys if k in value), None)
+        else:
+            tag = cast("object", getattr(value, name, None))
+        try:
+            return by_value.get(tag)
+        except TypeError:  # a value no Literal holds, and not hashable
+            return None
+
+    return read
+
+
 @dataclass(frozen=True)
 class ListItemType:
     """The VcoModel element type of a ``list[...]`` field.
@@ -1490,6 +1709,9 @@ class ListItemType:
     variant. ``fields`` are the fields of every variant; where two variants
     have a field of one name, the first variant's wins. Variants are expected
     to share the Resolvable / KeyField fields that ``_build_input`` looks at.
+
+    A field that holds one of several models, not in a list, has one too
+    (``field_model_union``).
     """
 
     annotation: object
@@ -1504,43 +1726,52 @@ class ListItemType:
         )
 
     @functools.cached_property
-    def _tagged_variants(
-        self,
-    ) -> tuple[Callable[[Any], Hashable], dict[Hashable, type[VcoModel]]] | None:
-        """The union's callable discriminator and the variant of each tag, or None.
+    def _reader(self) -> _KindReader | None:
+        return (
+            None
+            if len(self.variants) == 1
+            else _kind_reader(self.annotation, self.variants)
+        )
 
-        None when the element annotation carries no ``Discriminator`` whose
-        ``discriminator`` is a callable.
+    @property
+    def discriminated(self) -> bool:
+        """Whether a union whose discriminator picks the variant (``kind_of``)."""
+        return self._reader is not None
+
+    def kind_of(self, value: object) -> type[VcoModel] | None:
+        """The variant the union's discriminator gives for *value*, JSON or a model.
+
+        It reads only what the discriminator reads, so the rest of *value*
+        need not be valid. None for a union without a discriminator, and for
+        a value whose tag no variant has. The one variant of a single type.
         """
-        discriminators = [
-            meta.discriminator
-            for meta in get_args(self.annotation)[1:]
-            if isinstance(meta, Discriminator) and callable(meta.discriminator)
-        ]
-        if not discriminators:
+        if len(self.variants) == 1:
+            return self.variants[0]
+        reader = self._reader
+        return None if reader is None else reader(value)
+
+    def read_kind(self, value: object) -> type[VcoModel] | None:
+        """The variant *value*, a JSON item, is read as; None if none reads it.
+
+        The discriminator's (``kind_of``), or for a union without one the
+        variant validation reads it as.
+        """
+        if self.discriminated or len(self.variants) == 1:
+            return self.kind_of(value)
+        try:
+            read = self._union_adapter.validate_python(value)
+        except ValidationError:
             return None
-        by_tag: dict[Hashable, type[VcoModel]] = {}
-        for member in _union_members(_unwrap_annotated(self.annotation)):
-            variant = _unwrap_annotated(member)
-            if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
-                continue
-            for meta in get_args(member)[1:]:
-                if isinstance(meta, Tag):
-                    _ = by_tag.setdefault(meta.tag, variant)
-        return discriminators[0], by_tag
+        return type(read)
 
     def variant_of(self, value: object) -> type[VcoModel]:
         """The variant *value*, a JSON item or a model, is.
 
-        For a union, the variant whose ``Tag`` the union's callable
-        discriminator gives for *value*. The first variant with one variant,
-        with no callable discriminator, or for a tag that no variant carries.
+        The variant the discriminator gives (``kind_of``); the first variant
+        with one variant, with no discriminator, or for a tag that no variant
+        carries.
         """
-        tagged = self._tagged_variants
-        if len(self.variants) == 1 or tagged is None:
-            return self.variants[0]
-        discriminator, by_tag = tagged
-        return by_tag.get(discriminator(value), self.variants[0])
+        return self.kind_of(value) or self.variants[0]
 
     def validate(self, value: object, *, context: JsonObject | None = None) -> VcoModel:
         """*value* as the element type; for a union, the discriminator picks one."""
@@ -1557,6 +1788,35 @@ class ListItemType:
     def fields(self) -> dict[str, FieldInfo]:
         """The fields of every variant; for a name two variants have, the first's."""
         return _merged_fields(self.variants)
+
+
+def field_model_union(fi: FieldInfo) -> ListItemType | None:
+    """The union of models a field holds, not in a list; None for any other field.
+
+    ``MISSING`` and ``None`` are set aside. The union is taken as written, with
+    the discriminator of the field (``Field(discriminator=...)`` or a
+    ``Discriminator`` in its markers) or of an ``Annotated`` around it.
+    """
+    variants = _field_model_types(fi)
+    if len(variants) < 2:  # noqa: PLR2004  # a union has two members or more
+        return None
+    members = [
+        member
+        for member in _union_members(_held_type(fi))
+        if _unwrap_annotated(member) is not MISSING
+        and _unwrap_annotated(member) is not type(None)
+    ]
+    annotation: object = (
+        members[0] if len(members) == 1 else Union[tuple(members)]  # pyright: ignore[reportDeprecated]  # noqa: UP007
+    )
+    markers = [m for m in (fi.discriminator, *fi.metadata) if m is not None]
+    found = next((m for m in markers if isinstance(m, (str, Discriminator))), None)
+    if found is not None and _discriminator_of(annotation) is None:
+        annotation = Annotated[
+            annotation,
+            found if isinstance(found, Discriminator) else Discriminator(found),
+        ]
+    return ListItemType(annotation, variants)
 
 
 def list_item_type(fi: FieldInfo) -> ListItemType | None:

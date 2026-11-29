@@ -92,7 +92,6 @@ from pyvelo.core.fields import (
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import L, unwrap
 from pyvelo.core.rebase import (
-    carry_unset_defaults,
     find_lossy_assignments,
     raw_changes,
     rebase,
@@ -245,7 +244,7 @@ def test_the_identity_holds_for_generated_layers(
     model_type: type[Mod[Edge]] | type[Mod[Profile]], level: ConfigContext
 ) -> None:
     # apply(diff(B, B), R) == R for every R, and the whole no-edit path of a save
-    # (the carried defaults, the lossy guard) leaves a document as read.
+    # (a second parse, the lossy guard) leaves a document as read.
     for seed in range(300):
         rng = random.Random(seed)
         raw = _document(rng, edge=level is EDGE_LEVEL)
@@ -253,18 +252,16 @@ def test_the_identity_holds_for_generated_layers(
         before = wire_dump(parsed, level)
         assert rebase(copy.deepcopy(raw), before, before, model_type) == raw, seed
 
-        current = copy.deepcopy(parsed)
+        current = model_type.model_validate(copy.deepcopy(raw))
         after = wire_dump(current, level)
-        carry_unset_defaults(parsed, current, before, after)
         assert after == before, seed
         assert find_lossy_assignments(parsed, current, before, after, level) == [], seed
         assert rebase(copy.deepcopy(raw), before, after, model_type) == raw, seed
 
 
 def test_an_edge_edit_reaches_the_payload_and_nothing_else() -> None:
-    # carry_unset_defaults treats a field neither model has *set* as a default
-    # made anew on each parse; an Owned changed by set_local is not in
-    # model_fields_set, and the edit must not be carried back to what was read.
+    # An Owned changed by set_local is not in model_fields_set, and the edit
+    # still reaches the payload.
     raw = mod_json(settings={"a": 1, "x": 7}, level=2, futureKey=[1])
     baseline = Mod[Edge].model_validate(raw)
     current = copy.deepcopy(baseline)
@@ -272,7 +269,6 @@ def test_an_edge_edit_reaches_the_payload_and_nothing_else() -> None:
     current.settings.localize().a = 5
     before = wire_dump(baseline, EDGE_LEVEL)
     after = wire_dump(current, EDGE_LEVEL)
-    carry_unset_defaults(baseline, current, before, after)
     assert find_lossy_assignments(baseline, current, before, after, EDGE_LEVEL) == []
     payload = rebase(copy.deepcopy(raw), before, after, Mod[Edge])
     assert payload == {

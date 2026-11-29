@@ -37,7 +37,7 @@ from pyvelo.core.base import (
 )
 from pyvelo.core.fields import service_type_of
 from pyvelo.core.identity import SERVICE_TYPES
-from pyvelo.core.rebase import carry_unset_defaults, find_lossy_assignments
+from pyvelo.core.rebase import find_lossy_assignments
 
 DNS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 DNS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -511,7 +511,6 @@ def test_a_ref_only_assignment_is_not_lossy() -> None:
     current = Stub.model_validate({"ref": "other", "note": "n"})
     current.service = UUID(DNS_A)
     before, after = dump(baseline), dump(current)
-    carry_unset_defaults(baseline, current, before, after)
     assert find_lossy_assignments(baseline, current, before, after) == []
 
 
@@ -520,7 +519,6 @@ def test_a_ref_only_assignment_is_not_lossy_inside_a_list() -> None:
     current = Holder.model_validate({"stubs": [{"note": "n"}]})
     current.stubs[0].service = UUID(DNS_B)
     before, after = dump(baseline), dump(current)
-    carry_unset_defaults(baseline, current, before, after)
     assert find_lossy_assignments(baseline, current, before, after) == []
 
 
@@ -530,7 +528,6 @@ def test_another_lost_assignment_is_still_reported_beside_a_ref_only_one() -> No
     current.service = UUID(DNS_A)
     current.note = ""  # the default of an absent key
     before, after = dump(baseline), dump(current)
-    carry_unset_defaults(baseline, current, before, after)
     assert find_lossy_assignments(baseline, current, before, after) == ["note"]
 
 

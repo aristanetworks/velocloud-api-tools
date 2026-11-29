@@ -1,9 +1,8 @@
 """A map of models (``dict[K, Model]``).
 
-Rebase, raw_changes, the lossy check and carrying walk into its values.
+Rebase, raw_changes and the lossy check walk into its values.
 """
 
-import uuid
 from typing import Annotated
 
 from pydantic import MISSING, Field
@@ -12,7 +11,6 @@ from pyvelo.core.fields import KeyField, OverrideFlag
 from pyvelo.core.rebase import (
     Path,
     RawChange,
-    carry_unset_defaults,
     find_lossy_assignments,
     is_override_flag,
     raw_changes,
@@ -25,7 +23,6 @@ class Port(VcoModel):
     speed: int = 0
     ping_response: bool = True  # dumps "pingResponse", also reads "ping_response"
     note: Annotated[str, EdgeOnly] = ""
-    tag: uuid.UUID = Field(default_factory=uuid.uuid4)  # made anew by each parse
     override: Annotated[bool, OverrideFlag] = False
 
 
@@ -43,7 +40,7 @@ def port(name: str, **rest: object) -> dict[str, object]:
 
 
 def dumped(name: str, **rest: object) -> dict[str, object]:
-    """A port as the model dumps it (without its generated tag)."""
+    """A port as the model dumps it."""
     return {"name": name, "speed": 0, "pingResponse": True, "override": False, **rest}
 
 
@@ -104,7 +101,6 @@ def test_the_default_of_an_absent_key_below_a_map_is_lossy() -> None:
     cur.boxes["b1"].ports[0].speed = 0
     cur.boxes["b2"] = Box(label="")  # an entry only the caller has is written whole
     before, after = dump(base), dump(cur)
-    carry_unset_defaults(base, cur, before, after)
     assert find_lossy_assignments(base, cur, before, after) == [
         "boxes.b1.label",
         "boxes.b1.ports[p1].speed",
@@ -120,18 +116,9 @@ def test_a_field_the_level_omits_below_a_map_is_lossy() -> None:
     base, cur = Boxes.model_validate(RAW), Boxes.model_validate(RAW)
     cur.boxes["b1"].ports[0].note = "uplink"
     before, after = at_level(base), at_level(cur)
-    carry_unset_defaults(base, cur, before, after)
     assert find_lossy_assignments(base, cur, before, after, level) == [
         "boxes.b1.ports[p1].note"
     ]
-
-
-def test_a_generated_default_below_a_map_is_carried() -> None:
-    base, cur = Boxes.model_validate(RAW), Boxes.model_validate(RAW)
-    before, after = dump(base), dump(cur)
-    assert after != before  # each parse made its own tag
-    carry_unset_defaults(base, cur, before, after)
-    assert after == before
 
 
 def test_is_override_flag_follows_a_map() -> None:

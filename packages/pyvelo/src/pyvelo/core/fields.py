@@ -201,6 +201,11 @@ def is_server_owned(field_info: FieldInfo) -> bool:
     return any(isinstance(m, ServerOwned) for m in _markers(field_info))
 
 
+def is_new_item_id(field_info: FieldInfo) -> bool:
+    """Check if a field is marked with ``NewItemId``."""
+    return any(isinstance(m, NewItemId) for m in _markers(field_info))
+
+
 def is_secret(field_info: FieldInfo) -> bool:
     """Check if a field is marked with ``Secret``."""
     return any(isinstance(m, Secret) for m in _markers(field_info))
@@ -869,6 +874,17 @@ class ServerOwned:
     and is never a write that was not applied.
 
     Usage: ``rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING``
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class NewItemId:
+    """Annotated marker: a UUID the library makes when it builds the item.
+
+    That is a patch ``add``, or the model's constructor. A parse leaves the
+    field as read: unset when the document lacks it.
+
+    Usage: ``id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING``
     """
 
 

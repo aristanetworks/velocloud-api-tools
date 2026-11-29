@@ -3,9 +3,9 @@
 ``new_segment_templates.json`` ships beside this module. It holds, for device
 settings, QoS and firewall, the entry a profile gets when a segment is
 assigned to it, and the parts of each module that belong to no segment. It has
-no segment descriptor and no ``ruleLogicalId``: both are added when an entry is
-made. A QoS rule takes the ID here. A firewall rule takes none, the VCO issues
-it.
+no segment descriptor and no ``ruleLogicalId``. The descriptor is added when an
+entry is made. A rule takes no ID: the VCO makes one for each QoS and firewall
+rule written without one.
 
 Every function returns a copy, so a caller can change what it gets.
 
@@ -16,7 +16,6 @@ those additions: the baseline a plan compares the module with.
 
 import copy
 import json
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
@@ -139,27 +138,18 @@ def new_segment_entry(
 
     It is its descriptor, then the template's entry.
 
-    For QoS, every rule of ``rules`` and of ``defaults`` gets a new
-    ``ruleLogicalId``. With *qos_rules*, ``rules`` is a deep copy of them
-    instead of the template's, and each keeps its own ``ruleLogicalId``. A
-    firewall rule gets none.
+    No rule of the template has a ``ruleLogicalId``: the VCO makes one for
+    each. With *qos_rules*, the QoS ``rules`` are a deep copy of them instead
+    of the template's, and each keeps the ``ruleLogicalId`` it was given, if
+    any.
     """
     entry: dict[str, Any] = {
         "segment": descriptor_of(identity),
         **segment_template(module_name),
     }
-    if module_name == "QOS":
-        if qos_rules is not None:
-            entry["rules"] = copy.deepcopy([dict(rule) for rule in qos_rules])
-        else:
-            _give_ids(entry["rules"])
-        _give_ids(entry["defaults"])
+    if module_name == "QOS" and qos_rules is not None:
+        entry["rules"] = copy.deepcopy([dict(rule) for rule in qos_rules])
     return entry
-
-
-def _give_ids(rules: list[dict[str, Any]]) -> None:
-    for rule in rules:
-        rule["ruleLogicalId"] = str(uuid.uuid4())
 
 
 @dataclass(frozen=True)
@@ -320,17 +310,15 @@ def insert_defaults(
     ]
 
 
-def repaired_entry(
-    name: str, rule_id: str, *, conditional_backhaul: bool | None
-) -> dict[str, Any]:
-    """The template ``defaults`` entry *name*, with ``ruleLogicalId`` *rule_id*.
+def repaired_entry(name: str, *, conditional_backhaul: bool | None) -> dict[str, Any]:
+    """The template ``defaults`` entry *name*.
 
-    Unless *conditional_backhaul* is None, ``action.allowConditionalBh`` is
-    set to it (the segment's ``vpn.conditionalBackhaul``): the template's
-    own action has no such key, as the UI writes them.
+    It has no ``ruleLogicalId``: the VCO makes one. Unless
+    *conditional_backhaul* is None, ``action.allowConditionalBh`` is set to it
+    (the segment's ``vpn.conditionalBackhaul``): the template's own action has
+    no such key, as the UI writes them.
     """
     entry = next(rule for rule in default_rules() if rule["name"] == name)
-    entry["ruleLogicalId"] = rule_id
     if conditional_backhaul is not None:
         entry["action"]["allowConditionalBh"] = conditional_backhaul
     return entry

@@ -7,7 +7,6 @@ Each state is built by ``profile_state`` (a profile target, a segment resolver
 loaded with Global, Guest and Voice); the writes go to a ``ModuleStore``.
 """
 
-import copy
 import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
@@ -79,15 +78,6 @@ def entry_of(planned: ModulePlan, name: str) -> dict[str, Any]:
     return entry
 
 
-def without_rule_ids(entry: dict[str, Any]) -> dict[str, Any]:
-    """*entry* with the ``ruleLogicalId`` of each rule and default taken out."""
-    entry = copy.deepcopy(entry)
-    for key in ("rules", "defaults"):
-        for rule in entry.get(key) or []:
-            del rule["ruleLogicalId"]
-    return entry
-
-
 def rule(name: str, rule_id: str | None = None) -> dict[str, Any]:
     """A QoS rule as the wire has it, from the first template rule renamed."""
     made = default_rules()[0]
@@ -116,12 +106,9 @@ async def test_assign_then_plan_writes_three_updates_device_settings_first() -> 
     assert all(m.added_segments == ("Guest",) for m in plan.modules)
     assert entry_of(plan.modules[0], "Guest") == new_segment_entry(DS, identity(GUEST))
     qos = entry_of(plan.modules[1], "Guest")
-    assert without_rule_ids(qos) == without_rule_ids(
-        new_segment_entry("QOS", identity(GUEST))
-    )
-    ids = [r["ruleLogicalId"] for r in (*qos["rules"], *qos["defaults"])]
-    assert len(set(ids)) == len(ids)
-    assert [uuid.UUID(i).version for i in ids] == [4] * len(ids)
+    assert qos == new_segment_entry("QOS", identity(GUEST))
+    # The VCO makes each rule's ID.
+    assert all("ruleLogicalId" not in r for r in (*qos["rules"], *qos["defaults"]))
     assert entry_of(plan.modules[2], "Guest") == new_segment_entry(
         FIREWALL, identity(GUEST)
     )
@@ -209,10 +196,8 @@ async def test_qos_rules_take_the_place_of_the_template_rules() -> None:
     rules = entry_of(plan_of(state, QOS), "Guest")["rules"]
     assert [r["name"] for r in rules] == ["Box", "Video", "Chat"]
     assert rules[0]["ruleLogicalId"] == kept_id
-    made = [r["ruleLogicalId"] for r in rules[1:]]
-    assert len(set(made)) == 2
-    assert kept_id not in made
-    assert [uuid.UUID(i).version for i in made] == [4, 4]
+    # The others are sent without one, and the VCO makes it.
+    assert all("ruleLogicalId" not in r for r in rules[1:])
 
 
 async def test_qos_rules_empty_gives_no_rules() -> None:
@@ -248,7 +233,8 @@ async def test_qos_rules_with_a_repeated_name_or_id_raise(
         _ = await pipeline.assign_segment(state, "Guest", qos_rules=rules)
 
     assert state.plan().render() == before
-    assert "has a name and a rule_logical_id of its own" in str(raised.value)
+    shown = "name" if rules[0]["name"] == rules[1]["name"] else "rule_logical_id"
+    assert f"two rules of a QoS entry cannot share a {shown}." in str(raised.value)
     assert "ruleLogicalId" not in str(raised.value)
 
 
@@ -411,10 +397,7 @@ async def test_an_existing_qos_entry_missing_defaults_gets_them_in_the_baseline(
     added = ("Default-Any-UDP", "Default-Any-Other")
     assert [defaults[n]["action"]["allowConditionalBh"] for n in added] == [True, True]
     assert "allowConditionalBh" not in defaults["Default-Internet-UDP"]["action"]
-    assert all(
-        d["ruleLogicalId"] not in {t["ruleLogicalId"] for t in two}
-        for d in (defaults[n] for n in added)
-    )
+    assert all("ruleLogicalId" not in defaults[n] for n in added)
     assert [w.code for w in plan.warnings if w.code == "defaults_repaired"] == []
 
 

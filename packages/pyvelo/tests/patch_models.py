@@ -78,7 +78,7 @@ class Root(VcoModel):
 
 class FixedRule(VcoModel):
     name: str
-    rule_id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    rule_id: uuid.UUID | MISSING = MISSING
     match: dict[str, int] = Field(default_factory=dict)
     action: dict[str, str] = Field(default_factory=dict)
 

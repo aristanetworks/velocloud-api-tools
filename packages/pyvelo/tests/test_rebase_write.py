@@ -89,13 +89,18 @@ def qos_module(
     return QosConfigurationModule[Profile].model_validate(row)
 
 
-def rate_set(module: QosConfigurationModule[Profile], value: int) -> ModulePlan:
+def rate_set(
+    module: QosConfigurationModule[Profile],
+    value: int,
+    *,
+    conditional_backhaul: dict[int, bool] | None = None,
+) -> ModulePlan:
     """The plan of *module* with its rate limit's value set to *value*."""
     data = module.data.model_copy(deep=True)
     rate = data.service_rate_limit
     assert isinstance(rate, ServiceRateLimit)
     rate.value = value
-    return plan_module(module, data)
+    return plan_module(module, data, conditional_backhaul=conditional_backhaul)
 
 
 def providers_set(module: QosConfigurationModule[Profile]) -> ModulePlan:
@@ -362,13 +367,18 @@ def repaired_defaults(plan: ModulePlan) -> list[dict[str, Any]]:
 
 def test_a_rebase_carries_the_repaired_defaults_as_planned() -> None:
     qos = qos_module(with_defaults=False)
-    plan = rate_set(qos, 5)
+    # The rebase plans again without the segment's conditional backhaul, so
+    # only the entries carried as planned keep its allowConditionalBh.
+    plan = rate_set(qos, 5, conditional_backhaul={GLOBAL_SEGMENT["segmentId"]: True})
     assert len(repaired_defaults(plan)) == 4
     fresh = qos_module(version="q2", enabled=True, with_defaults=False)
 
     _, rebased_plan, _ = rebase_onto(qos, plan, fresh)
 
-    assert repaired_defaults(rebased_plan) == repaired_defaults(plan)  # same IDs
+    assert repaired_defaults(rebased_plan) == repaired_defaults(plan)
+    assert [
+        d["action"]["allowConditionalBh"] for d in repaired_defaults(rebased_plan)
+    ] == [True] * 4
     assert rebased_plan.changes == plan.changes
     assert rebased_plan.missing_defaults == plan.missing_defaults
     assert [str(c.path) for c in rebased_plan.changes] == ["serviceRateLimit.value"]

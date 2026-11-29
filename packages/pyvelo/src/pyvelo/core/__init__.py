@@ -16,8 +16,12 @@ This package is split into these submodules:
   kinds, Default and field_kind
 - effective: Origin and Resolved, a value of the effective view, and effective_view and
   effective_dump, which compute and write the view
+- kinds: common_base and shared_fields, what two kinds of an item (members of a union
+  of models) share through their class hierarchy, and changed_kind, an item made
+  another kind with what the two share
 - walk: walk_fields, the walk over the fields of a model and the models below it;
-  models_below, can_hold and can_hold_field, what a model class can hold
+  models_below, can_hold and can_hold_field, what a model class can hold; and
+  fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
 - references: the values that name a member of a set the configuration provides, the
   check of them, and the patch that takes one out of its list
 - secrets: hide_secrets, which shows a value without its secrets, and restore_secrets,
@@ -76,6 +80,7 @@ from .fields import (
     KeyField,
     KeySpec,
     NameOf,
+    NewItemId,
     NoneIsFalse,
     NoneIsMissing,
     NoneIsTrue,
@@ -103,6 +108,7 @@ from .fields import (
     get_resolvable,
     has_override_flag,
     is_edge_local,
+    is_new_item_id,
     is_positional,
     is_secret,
     is_server_owned,
@@ -156,6 +162,7 @@ from .identity import (
     ServiceGroupLogicalId,
     ServiceGroupName,
 )
+from .kinds import changed_kind, common_base, shared_fields
 from .layers import (
     Additive,
     Authority,
@@ -214,7 +221,14 @@ from .references import (
     union,
 )
 from .secrets import HIDDEN, hide_secrets, restore_secrets
-from .walk import FieldSite, can_hold, can_hold_field, models_below, walk_fields
+from .walk import (
+    FieldSite,
+    can_hold,
+    can_hold_field,
+    fill_new_item_ids,
+    models_below,
+    walk_fields,
+)
 
 __all__ = [
     "HIDDEN",
@@ -304,6 +318,7 @@ __all__ = [
     "NetworkServiceLogicalId",
     "NetworkServiceName",
     "NetworkServiceObjectId",
+    "NewItemId",
     "NoneIsFalse",
     "NoneIsMissing",
     "NoneIsTrue",
@@ -358,13 +373,16 @@ __all__ = [
     "bind_layers",
     "can_hold",
     "can_hold_field",
+    "changed_kind",
     "check_references",
     "check_time_is_never",
+    "common_base",
     "delete",
     "effective_dump",
     "effective_view",
     "field_kind",
     "field_models",
+    "fill_new_item_ids",
     "get_fixed_list",
     "get_hub_role",
     "get_key_spec",
@@ -378,6 +396,7 @@ __all__ = [
     "has_override_flag",
     "hide_secrets",
     "is_edge_local",
+    "is_new_item_id",
     "is_positional",
     "is_secret",
     "is_server_owned",
@@ -405,6 +424,7 @@ __all__ = [
     "restore_secrets",
     "select_items",
     "selector_of",
+    "shared_fields",
     "shown_value",
     "union",
     "unwrap",

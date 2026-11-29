@@ -73,11 +73,11 @@ def guest_entry(data: dict[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def without_default_ids(entry: dict[str, Any]) -> dict[str, Any]:
-    """*entry* with the ``ruleLogicalId`` of each of its ``defaults`` taken out."""
+def without_rule_ids(entry: dict[str, Any]) -> dict[str, Any]:
+    """*entry* with the ``ruleLogicalId`` of each rule and default taken out."""
     entry = copy.deepcopy(entry)
-    for default in entry["defaults"]:
-        del default["ruleLogicalId"]
+    for rule in (*entry["rules"], *entry["defaults"]):
+        _ = rule.pop("ruleLogicalId", None)
     return entry
 
 
@@ -279,7 +279,51 @@ async def test_the_redo_of_a_lost_added_segment_assigns_it_again(
     assert [store.rows[p["id"]]["name"] for p in updates(store)] == [QOS, FIREWALL]
     stored = guest_entry(store.rows[QOS_ID]["data"])
     assert [r["name"] for r in stored["rules"]] == ["Box", "Video"]
-    # The assignment is made again, so its defaults have new IDs; the rules the
-    # redo carried keep theirs.
-    assert without_default_ids(stored) == without_default_ids(planned)
+    # The assignment is made again. Its rules and defaults are sent without IDs,
+    # and the VCO makes them.
+    assert all(
+        "ruleLogicalId" not in r for r in (*planned["rules"], *planned["defaults"])
+    )
+    assert without_rule_ids(stored) == planned
+    assert state.plan().changed == ()
+
+
+# --- the rule IDs the VCO makes ---------------------------------------------------
+
+
+def sent_guest_rules(store: ModuleStore) -> list[dict[str, Any]]:
+    """The rules and defaults of Guest in the last QoS update sent."""
+    (*_, last) = [p for p in updates(store) if p["id"] == QOS_ID]
+    entry = guest_entry(last["_update"]["data"])
+    return [*entry["rules"], *entry["defaults"]]
+
+
+async def test_the_rule_ids_the_vco_makes_leave_nothing_to_write() -> None:
+    state = await global_only()
+    pipeline, store = module_store_pipeline(state)
+    store.issue_rule_ids = True
+
+    _ = await pipeline.assign_segment(state, "Guest")
+    result = await pipeline.save(state)
+
+    assert list(result.warnings) == []
+    assert all("ruleLogicalId" not in r for r in sent_guest_rules(store))
+    stored = guest_entry(store.rows[QOS_ID]["data"])
+    assert all(r.get("ruleLogicalId") for r in (*stored["rules"], *stored["defaults"]))
+    assert state.plan().changed == ()
+
+    body = {k: v for k, v in rule("New").items() if k != "name"}
+    _ = await pipeline.apply(
+        state,
+        module="business_policy",
+        patch={"segments": {"Guest": {"rules": {"New": add(body)}}}},
+    )
+    result = await pipeline.save(state)
+
+    assert list(result.warnings) == []
+    (sent,) = [r for r in sent_guest_rules(store) if r["name"] == "New"]
+    assert "ruleLogicalId" not in sent
+    stored = guest_entry(store.rows[QOS_ID]["data"])
+    (new,) = [r for r in stored["rules"] if r["name"] == "New"]
+    assert new["ruleLogicalId"]
     assert state.plan().changed == ()

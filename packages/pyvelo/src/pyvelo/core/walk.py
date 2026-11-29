@@ -17,14 +17,16 @@ model of a given class, or a field a predicate accepts).
 """
 
 import functools
-from collections.abc import Callable, Iterator
+import uuid
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import cast
 
+from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
 from .base import VcoModel, field_models, is_dict, is_list
-from .fields import get_key_spec
+from .fields import get_key_spec, is_new_item_id
 from .owned import unwrap
 from .rebase import Key, Path, item_key
 
@@ -156,3 +158,50 @@ def walk_fields(  # noqa: C901 (existing: split it when it next changes)
                         yield from walk(item, here.child(str(key)), segment, root=False)
 
     yield from walk(data, Path(()), None, root=True)
+
+
+def new_item_id_models(models: Iterable[VcoModel]) -> frozenset[int]:
+    """The ``id()`` of each of *models* and of each model below them with an ID field.
+
+    It is what ``fill_new_item_ids`` takes as *keep* for models that are to be
+    left as they are with everything below them.
+    """
+    found: set[int] = set()
+    for model in models:
+        if id(model) in found:
+            continue
+        found.add(id(model))
+        found.update(
+            id(site.model)
+            for site in walk_fields(
+                model,
+                holds=lambda cls: can_hold_field(cls, is_new_item_id),
+                fields=is_new_item_id,
+            )
+        )
+    return frozenset(found)
+
+
+def fill_new_item_ids(
+    model: VcoModel,
+    *,
+    keep: frozenset[int] = frozenset(),  # pyright: ignore[reportCallInDefaultInitializer]
+) -> None:
+    """Give *model* and every model below it the ID of each ``NewItemId`` field.
+
+    A marked field that is ``MISSING`` is set to a new ``uuid.uuid4()``, with
+    ``setattr``, so it joins ``model_fields_set``; a field that holds a value is
+    left alone, so a second call changes nothing. A model whose ``id()`` is in
+    *keep* is left as it is: it was read, and a read model has no ID the library
+    made. *keep* names each such model, the ones below a read model too
+    (``new_item_id_models`` gives them). Models are found through fields, lists and
+    dict values, not tuples.
+    """
+    sites = walk_fields(
+        model,
+        holds=lambda cls: can_hold_field(cls, is_new_item_id),
+        fields=is_new_item_id,
+    )
+    for site in sites:
+        if id(site.model) not in keep and getattr(site.model, site.name) is MISSING:
+            setattr(site.model, site.name, uuid.uuid4())

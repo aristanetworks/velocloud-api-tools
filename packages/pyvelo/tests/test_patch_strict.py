@@ -120,7 +120,7 @@ def test_wrong_type_raises(patch: dict[str, object], path: str) -> None:
     ("patch", "path"),
     [
         ({"safe": "abc"}, "safe"),
-        ({"hops_safe": [{"ip": "1.1.1.1"}, {"cost": 1}]}, "hops_safe"),
+        ({"hops_safe": [{"ip": "1.1.1.1"}, {"cost": 1}]}, "hops_safe[#1]"),
     ],
 )
 def test_defaulting_markers_do_not_default_in_a_patch(
@@ -600,7 +600,7 @@ def test_tolerant_fields_still_tolerate_on_parse() -> None:
         ({"one": {"name": "new", "advertise": None}}, "one.advertise"),
         ({"nets": {"corp": {"passive": ""}}}, "nets[corp].passive"),
         ({"nets": {"new": add({"passive": ""})}}, "nets[new]"),
-        ({"nets": [{"name": "new", "passive": ""}]}, "nets"),
+        ({"nets": [{"name": "new", "passive": ""}]}, "nets[new]"),
     ],
 )
 def test_null_and_empty_text_are_not_coerced_in_a_patch(
@@ -739,10 +739,10 @@ def test_validation_messages_name_fields_as_a_patch_writes_them() -> None:
     error = raises_at(Tunnels(), {"main": {"name": "m", **BAD_TUNNEL}}, "main")
     assert f"dh_group: {INT}; peer_address: Field required" in error.message
     error = raises_at(
-        Tunnels(), {"tunnels": [{"name": "t", "peerAddress": 5}]}, "tunnels"
+        Tunnels(), {"tunnels": [{"name": "t", "peerAddress": 5}]}, "tunnels[t]"
     )
-    assert error.message == (
-        "invalid value: [#0].peer_address: Input should be a valid string"
+    assert (
+        error.message == "invalid value: peer_address: Input should be a valid string"
     )
     error = raises_at(
         Tunnels(), {"spares": {"s": add({"name": "s", "peerAddress": 5})}}, "spares[s]"

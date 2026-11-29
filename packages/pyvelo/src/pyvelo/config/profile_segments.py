@@ -184,7 +184,6 @@ def _missing_defaults(
     return tuple(
         repaired_entry(
             name,
-            str(uuid.uuid4()),
             conditional_backhaul=None
             if backhaul is None
             else backhaul.get(identity.segment_id),
@@ -563,11 +562,11 @@ class _SegmentReader:
 
         The rule IDs are those of its QoS ``defaults``.
 
-        The assignment made the entry, so each ``defaults`` item keeps the
-        ``ruleLogicalId`` the assignment gave it, whatever the body says: an
-        entry copied from another profile carries that profile's IDs, which
-        would repeat in this enterprise. Every other field of a ``defaults``
-        item is still the template's, or the merge refuses it.
+        The assignment made the entry, so each ``defaults`` item goes without
+        a ``ruleLogicalId``, whatever the body says, and the VCO makes one for
+        each: an entry copied from another profile carries that profile's
+        IDs, which must not be sent. Every other field of a ``defaults`` item
+        is still the template's, or the merge refuses it.
         """
         defaults = body.get("defaults")
         if self.module_name != "QOS" or not (is_list(defaults) or is_dict(defaults)):

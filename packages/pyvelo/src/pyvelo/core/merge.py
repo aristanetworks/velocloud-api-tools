@@ -11,6 +11,7 @@ import difflib
 import enum
 import functools
 import json
+from collections import deque
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -53,12 +54,15 @@ from .base import (
     _union_members,  # pyright: ignore[reportPrivateUsage]
     _unwrap_annotated,  # pyright: ignore[reportPrivateUsage]
     _variant_names,  # pyright: ignore[reportPrivateUsage]
+    field_model_union,
     field_models,
     is_dict,
     is_list,
     list_item_type,
     list_kind,
     python_name,
+    same_held,
+    same_json,
 )
 from .fields import (
     ConfigContext,
@@ -74,8 +78,9 @@ from .fields import (
     is_secret,
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
+from .kinds import carried_fields, changed_kind, shared_fields
 from .layers import Edge, Kind, Layered, field_kind, inner_adapter
-from .owned import ByFlag, Owned, group_of, groups_of, unwrap
+from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
 from .patch import (
     ItemOp,
     PatchError,
@@ -104,9 +109,11 @@ from .rebase import (
     parse_key_text,
 )
 from .secrets import HIDDEN
+from .walk import fill_new_item_ids
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Set as AbstractSet
 
     from pydantic.fields import FieldInfo
 
@@ -597,29 +604,309 @@ def _merge_model(
 
     The mask of a secret keeps what *model* holds (``_keeps_secret``): the
     field is left out of the merge, as if the patch had no key for it.
-    """
-    model_cls = type(model)
-    fields = model_cls.model_fields
-    names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
 
-    # (python_name, value) for each patch key, but a mask that keeps a secret.
-    updates = [
-        (name, value)
-        for _, name, value in _patch_fields(names, model_cls.__name__, patch, path)
-        if not _keeps_secret(model, name, value, path.child(name), built=built)
-    ]
+    A value equal to what the field holds is no change, in a model the patch
+    did not build. A field the merge leaves equal to what it held
+    (``_held_unchanged``) is not added to ``model_fields_set`` and turns on no
+    override flag, so a document pyvelo gave, given back, plans nothing:
+    the default it holds for a key absent when read stays a default the
+    model reads. A value equal to the one an inherited field of an edge
+    layer runs with leaves it inherited (``_equal_when_local``): it is left
+    out before any group is made local. So is ``null`` where inheriting
+    leaves the edge storing what it stores (``_null_unchanged``), and the
+    flag key of a ``ByFlag`` object equal to the stored object's flag
+    (``_without_held_flag``). A value the patch makes the edge's own from a
+    copy of the profile's holds no ``ServerOwned`` field once merged
+    (``clear_server_owned``): an ID the patch gives for one is the
+    profile's, as a document made from the profile's dump has it.
+    """
+    fields = type(model).model_fields
+    updates = _patch_updates(model, patch, resolvers, path, built=built)
+    if not built:
+        unchanged = _inherited_unchanged(model, updates, resolvers, path)
+        unchanged |= _null_unchanged(model, updates)
+        updates = [(name, value) for name, value in updates if name not in unchanged]
     # Copy the touched fields first so OverrideFlag logic can see what changed.
     before: JsonObject = {
         name: copy.deepcopy(_field_value(model, name)) for name, _ in updates
     }
+    was_set = set(model.model_fields_set)
+    copied = _copied_from_profile(model, updates)
     _localize_groups(model, updates)
 
     for name, value in updates:
         _merge_field(
             model, name, fields[name], value, resolvers, path.child(name), built=built
         )
+    for owned in copied:
+        if owned.is_local:
+            _ = clear_server_owned(owned.stored)
+
+    if not built:
+        for name in [n for n in before if _held_unchanged(model, n, before, was_set)]:
+            del before[name]
+            if name not in was_set:
+                model.model_fields_set.discard(name)
 
     _auto_set_override_flags(model, before)
+
+
+def _patch_updates(
+    model: VcoModel,
+    patch: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    *,
+    built: bool,
+) -> list[tuple[str, object]]:
+    """(python name, value) for each key of *patch*, as ``_merge_model`` merges them.
+
+    A mask that keeps a secret is left out (``_keeps_secret``), and so is a
+    flag key equal to the stored flag (``_without_held_flag``).
+    """
+    model_cls = type(model)
+    names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
+    updates: list[tuple[str, object]] = []
+    for _, name, value in _patch_fields(names, model_cls.__name__, patch, path):
+        if _keeps_secret(model, name, value, path.child(name), built=built):
+            continue
+        given = _without_held_flag(model, name, value, resolvers, path.child(name))
+        if given is not _NO_CHANGE:
+            updates.append((name, given))
+    return updates
+
+
+def _held_unchanged(
+    model: VcoModel, name: str, before: Mapping[str, object], was_set: AbstractSet[str]
+) -> bool:
+    """Whether field *name* of *model* holds what it held before the merge.
+
+    *before* holds a copy of each field as it was, and *was_set* the
+    ``model_fields_set`` of then. The values are compared as a save compares
+    them (``same_held``): models by their fields, whatever a dump at their
+    level leaves out, and an ``Owned`` by what it stores. An ``Inheritable``
+    field of a profile changed when the profile now stores it and did not
+    (``profile_stores``): a patch that gives its display default stores it,
+    so a save writes it.
+    """
+    held = _field_value(model, name)
+    if (
+        field_kind(type(model).model_fields[name]).kind is Kind.INHERITABLE
+        and not isinstance(held, Owned)
+        and (name in was_set) != (name in model.model_fields_set)
+    ):
+        return False
+    return same_held(before[name], held)
+
+
+def _inherited_unchanged(
+    model: VcoModel,
+    updates: Sequence[tuple[str, object]],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> set[str]:
+    """The fields of *updates* that are inherited and whose value it leaves as it runs.
+
+    *model* is an edge layer. A value given for an inherited field (an
+    ``Owned`` that is not local) would make it local; it is left out when
+    merging it into the value it would be made local with gives that value
+    again (``_equal_when_local``). A member of a coupled group is judged with
+    the group's other members the patch gives, and all are left out or none
+    is: a group is made local whole. ``null`` is not judged here: it inherits
+    (``_null_unchanged``).
+    Nor is an empty object, which gives no value: it makes the value local as
+    it runs, as ``localize()`` does, so a value the edge stores with its flag
+    off gets its flag on (the ``flag_off_in_use`` warning's patch to keep it).
+    """
+    if not isinstance(model, Layered):
+        return set()
+    given = dict(updates)
+    unchanged: set[str] = set()
+    judged: set[str] = set()
+    for name in given:
+        held = _field_value(model, name)
+        if name in judged or not isinstance(held, Owned):
+            continue
+        group = group_of(cast("Layered[Edge]", model), name)
+        members = (
+            (name,)
+            if group is None
+            else tuple(m for m in group.members(type(model)) if m in given)
+        )
+        judged.update(members)
+        if any(given[m] is None or given[m] == {} for m in members):
+            continue
+        local = held.is_local if group is None else group.handle(model).is_local  # pyright: ignore[reportArgumentType]
+        if not local and _equal_when_local(model, members, given, resolvers, path):
+            unchanged.update(members)
+    return unchanged
+
+
+def _equal_when_local(
+    model: VcoModel,
+    members: Sequence[str],
+    given: Mapping[str, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> bool:
+    """Whether merging *given* into *members* made local leaves each what it was made.
+
+    *members* are inherited fields of *model*, an edge layer: one field, or
+    the members of a coupled group the patch gives. They are made local in a
+    shallow copy of *model* whose ``Owned`` values store deep copies of their
+    own (``localize``, of the group with *members* given), and *given* is
+    merged into that copy, so *model*, its profile and what they hold are
+    left as they were. The ``ServerOwned`` fields of both values are cleared
+    before they are compared: a copy the edge makes of the profile's value
+    carries none (``clear_server_owned``), so an ID the patch gives for one
+    is the profile's, which the edge does not hold. ``False`` when making
+    them local needs a profile the object does not know (``UnboundError``):
+    the merge then decides what the value means.
+    """
+    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+
+    trial = cast("Layered[Edge]", model.model_copy())
+    group = group_of(trial, members[0])
+    copied = group.members(type(trial)) if group is not None else members
+    for name in copied:
+        owned = cast("Owned[object]", _field_value(trial, name))
+        owned.stored = copy.deepcopy(owned.stored)
+    try:
+        if group is None:
+            _ = cast("Owned[object]", _field_value(trial, members[0])).localize()
+        else:
+            group.handle(trial).localize(given=members)
+    except UnboundError:
+        return False
+    local = {
+        name: clear_server_owned(copy.deepcopy(unwrap(_field_value(trial, name))))
+        for name in members
+    }
+    fields = type(trial).model_fields
+    for name in members:
+        _merge_field(
+            trial, name, fields[name], given[name], resolvers, path.child(name)
+        )
+    return all(
+        same_held(local[name], clear_server_owned(unwrap(_field_value(trial, name))))
+        for name in members
+    )
+
+
+_NO_CHANGE: Final = object()
+"""What ``_without_held_flag`` gives for an object that is no change to the field."""
+
+
+def _without_held_flag(
+    model: VcoModel,
+    name: str,
+    value: object,
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> object:
+    """*value*, an object for a ``ByFlag`` field, less a flag key equal to the stored.
+
+    Field *name* of *model* is an ``Owned`` that stores an object, and
+    *value* names the flag once with the value the stored object holds: a
+    dump of the field given back. Where the edge runs with the stored object
+    (it is local, or a ``presence_wins`` object kept with its flag off), the
+    key is no change and is left out before ``_refuse_flag_key`` refuses a
+    flag key. Elsewhere the edge runs with the profile's value, not the one
+    stored, so the flag is no change only beside an object that, merged into
+    a copy of the stored one, leaves it as it is: the whole object is then
+    no change. ``_NO_CHANGE`` when nothing is left to merge: the field is
+    left out, and an empty object, which makes a value local, is not made
+    of it. A flag key that differs, or beside a change to an object the edge
+    does not run with, is left in, to be refused.
+    """
+    held = _field_value(model, name)
+    if not (isinstance(held, Owned) and is_dict(value)):
+        return value
+    encoding = field_kind(type(model).model_fields[name]).encoding
+    stored: object = held.stored  # pyright: ignore[reportUnknownMemberType]
+    if not (isinstance(encoding, ByFlag) and isinstance(stored, VcoModel)):
+        return value
+    names = type(stored)._alias_map()  # pyright: ignore[reportPrivateUsage]
+    keys = [k for k in value if isinstance(k, str) and names.get(k) == encoding.flag]
+    if len(keys) != 1 or not same_json(value[keys[0]], getattr(stored, encoding.flag)):
+        return value
+    rest = {k: v for k, v in value.items() if k != keys[0]}
+    if not held.localize_copies:
+        return rest or _NO_CHANGE
+    return _NO_CHANGE if _leaves_as_stored(stored, rest, resolvers, path) else value
+
+
+def _leaves_as_stored(
+    stored: VcoModel,
+    patch: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> bool:
+    """Whether *patch*, merged into a copy of *stored*, leaves it as it is.
+
+    A patch the merge refuses is not: the merge of the real value decides.
+    """
+    trial = copy.deepcopy(stored)
+    try:
+        _merge_model(trial, patch, resolvers, path)
+    except PatchError:
+        return False
+    return same_held(trial, stored)
+
+
+def _null_unchanged(model: VcoModel, updates: Sequence[tuple[str, object]]) -> set[str]:
+    """The fields *updates* gives ``null`` where it leaves the edge as it is stored.
+
+    *model* is an edge layer. ``null`` on an ``Owned`` inherits it, and a
+    member of a coupled group inherits the whole group (``_merge_owned``).
+    A ``null`` given to an ``Owned`` that stores ``null`` is that value given
+    back (a stored ``null`` dumps as ``null``, and cannot be local), so it is
+    no change, whether its group is local or not; but where inheriting
+    stores a reset object, it stores that in place of the ``null``. Any
+    other ``null`` is no change when each ``Owned`` it inherits stores what
+    it would store inherited (``Owned.stored_when_inherited``: nothing, or a
+    reset object).
+    """
+    if not isinstance(model, Layered):
+        return set()
+    unchanged: set[str] = set()
+    for name, value in updates:
+        held = _field_value(model, name)
+        if value is not None or not isinstance(held, Owned):
+            continue
+        owned = cast("Owned[object]", held)
+        if owned.stored is None and owned.stored_when_inherited is MISSING:
+            unchanged.add(name)
+            continue
+        group = group_of(cast("Layered[Edge]", model), name)
+        members = (name,) if group is None else group.members(type(model))
+        if all(
+            _inherits_as_stored(cast("Owned[object]", _field_value(model, member)))
+            for member in members
+        ):
+            unchanged.add(name)
+    return unchanged
+
+
+def _inherits_as_stored(owned: Owned[object]) -> bool:
+    """Whether *owned*, inherited, stores what it stores now."""
+    return same_held(owned.stored_when_inherited, owned.stored)
+
+
+def _copied_from_profile(
+    model: VcoModel, updates: Sequence[tuple[str, object]]
+) -> list[Owned[object]]:
+    """The ``Owned`` of *model* that *updates* gives a value and that copy the profile.
+
+    Each one is not local, so the merge makes it local from a copy of the
+    profile's value (``Owned.localize_copies``).
+    """
+    copied: list[Owned[object]] = []
+    for name, value in updates:
+        held = _field_value(model, name)
+        if value is not None and isinstance(held, Owned) and held.localize_copies:
+            copied.append(cast("Owned[object]", held))
+    return copied
 
 
 _MASK: Final = (
@@ -631,19 +918,21 @@ _MASK: Final = (
 _MASK_UNSET: Final = ("this {owner} holds no {name}", "leave {name} out of the patch")
 _MASK_BUILT: Final = (
     (
-        "this {owner} is one the patch builds (an add, an item of a list value, or "
-        "an object where none was stored), so nothing is stored for it"
+        "this {owner} is one the patch builds (an add, an item of a list value "
+        "that pairs with no stored item, or an object where none was stored), so "
+        "nothing is stored for it"
     ),
     (
         "leave {name} out to build it without one; to keep the secret of an item "
-        "that is stored, change that item under its selector in place of a list value"
+        "that is stored, change that item, under its selector or as an item of a "
+        "list value that gives its key"
     ),
 )
 _MASK_BUILT_REQUIRED: Final = (
     _MASK_BUILT[0] + ", and a {owner} cannot be built without its {name}",
     (
-        "to keep the secret of an item that is stored, change that item under its "
-        "selector in place of a list value"
+        "to keep the secret of an item that is stored, change that item, under its "
+        "selector or as an item of a list value that gives its key"
     ),
 )
 """Why a mask has nothing to keep, and what to write instead of it."""
@@ -800,7 +1089,9 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
     *path* is where the value is in the patch. Every value assigned is first
     validated (``_validate_field``). *built* is true when *model* is one the
-    patch builds (``_merge_model``).
+    patch builds (``_merge_model``). An object on a field typed as a union of
+    models that makes the value another member changes its kind, keeping the
+    fields the two share (``_change_kind``).
     """
     model_cls = type(model)
     _refuse_profile_only(model, name, field_info, path)
@@ -834,14 +1125,7 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
         # Sub-model that already exists: merge into it.
         if isinstance(current, VcoModel):
-            _merge_model(current, value, resolvers, path, built=built)
-            _check_merged(
-                current,
-                inner_adapter(model_cls, name).validate_python
-                if len(_field_model_types(field_info)) > 1
-                else type(current).model_validate,
-                path,
-            )
+            _merge_sub_model(model, name, current, value, resolvers, path, built=built)
             if field_kind(field_info).kind is Kind.INHERITABLE:
                 # The profile stores what a patch gave, a value equal to the
                 # display default too, as an assignment would.
@@ -863,6 +1147,38 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         value = _resolve_name(field_info, value, resolvers, path)
 
     setattr(model, name, _validate_field(model_cls, name, value, path))
+
+
+def _merge_sub_model(  # noqa: PLR0913, PLR0917 (the place of a sub-model, as _merge_field has it)
+    model: VcoModel,
+    name: str,
+    current: VcoModel,
+    value: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    *,
+    built: bool,
+) -> None:
+    """Merge the object *value* into *current*, the sub-model ``model.<name>`` holds.
+
+    In a field typed as a union of models, a value that makes *current*
+    another of them changes its kind (``_kind_of_change``): the field then
+    holds a new model that keeps the fields the two share (``_change_kind``).
+    The result is checked as the field reads it (``_check_merged``).
+    """
+    place = field_model_union(type(model).model_fields[name])
+    validate = (
+        type(current).model_validate
+        if place is None
+        else inner_adapter(type(model), name).validate_python
+    )
+    change = None if place is None else _kind_of_change(place, validate, current, value)
+    if change is None:
+        _merge_model(current, value, resolvers, path, built=built)
+    else:
+        current = _change_kind(current, change, value, resolvers, path, built=built)
+        setattr(model, name, current)
+    _check_merged(current, validate, path)
 
 
 def _refuse_profile_only(
@@ -915,7 +1231,8 @@ def _merge_owned(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
     whole group, and any other value localizes the group first, when it is
     not local, and then applies as above.
 
-    The flag of a ``ByFlag`` field is not patchable (``_refuse_flag_key``).
+    The flag of a ``ByFlag`` field is not patchable (``_refuse_flag_key``), but
+    for a flag key equal to the stored flag, which ``_merge_model`` leaves out.
     """
     group = group_of(model, name)  # pyright: ignore[reportArgumentType]
     if value is None:
@@ -1601,6 +1918,7 @@ def _new_item(
     )
     item = _validated(item_type.validate, item_input, item_type.variants, path)
     _refuse_unread_keys(item, item_input, path)
+    fill_new_item_ids(item)
     if context is not None:
         _ = item.for_context(context)
         _fill_context_defaults(item)
@@ -2503,11 +2821,13 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
 ) -> None:
     """Merge one patch value into ``model.<name>``, a list or a map of models.
 
-    A list value replaces a list (``_list_value_input``, then validated and
-    ``_check_list_value``). An object is item operations, by selector
-    (``_merge_items``) or, for a map, by map key (``_merge_map``). A map takes
-    an object only and an untyped list a list only. Any other value is
-    validated as the field's value, which refuses it.
+    A list value for a list of models whose items are objects is paired with
+    the list item by item (``_reconcile_list``). Any other list value replaces
+    the list (``_list_value_input``, then validated and ``_check_list_value``).
+    An object is item operations, by selector (``_merge_items``) or, for a
+    map, by map key (``_merge_map``). A map takes an object only and an
+    untyped list a list only. Any other value is validated as the field's
+    value, which refuses it.
     """
     model_cls = type(model)
     held = _field_value(model, name)
@@ -2526,22 +2846,38 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
                 path,
                 "operation",
             )
-        data = _list_value_input(spec, value, resolvers, path)
-        built = _validate_field(model_cls, name, data, path)
-        if is_list(data) and is_list(built):
-            _check_list_value(spec, data, built, path)
-            if spec.fixed is not None and is_list(value):
-                _check_fixed_value(spec, value, built, unwrap(held), path)
-        store(built)
-        return
-    if spec.kind == "untyped":
+        if not _pairs_items(spec, value):
+            data = _list_value_input(spec, value, resolvers, path)
+            built = _validate_field(model_cls, name, data, path)
+            if is_list(data) and is_list(built):
+                _check_list_value(spec, data, built, path)
+            store(built)
+            return
+    elif spec.kind == "untyped":
         raise PatchError(
             f"{name} is a list of untyped items: give a list value", path, "operation"
         )
 
     # An inherited list starts from the profile's.
-    current = held if owned is None else owned.localize()
+    current = held if owned is None else _localized(owned, value)
     unset = current is MISSING or current is None
+    if not is_dict(value):
+        # A list value of objects (``_pairs_items``).
+        items = _paired_list(spec, current, path)
+        _reconcile_list(
+            items,
+            spec,
+            cast("list[object]", value),
+            resolvers,
+            path,
+            model.config_context,
+        )
+        if items is not current:
+            store(_validate_field(model_cls, name, items, path))
+        elif owned is None:
+            # The patch gives the field, so it is stored, as an assignment is.
+            model.model_fields_set.add(name)
+        return
     entries: list[object] | dict[object, object]
     if spec.kind == "map":
         if unset:
@@ -2573,6 +2909,48 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
         model.model_fields_set.add(name)
 
 
+def _localized(owned: Owned[object], value: object) -> object:
+    """``owned.localize()``, for a patch *value* on the field that holds *owned*.
+
+    A list value on a field that is not local and whose object does not know
+    its profile (not read from a loaded state) gets ``MISSING``: it has
+    nothing to pair with, so each of its items is new, and the list is set
+    local, as the ``UnboundError`` of ``localize`` says a patch value does.
+    Item operations need the profile's list, so they raise it.
+    """
+    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+
+    try:
+        return owned.localize()
+    except UnboundError:
+        if is_dict(value):
+            raise
+        return MISSING
+
+
+def _paired_list(spec: _ListSpec, current: object, path: Path) -> list[object]:
+    """The list that a list value for a field that holds *current* pairs with.
+
+    *current* itself when it is a list. A new empty list where the field is
+    unset (``MISSING`` or None) or holds what is no list (a field that takes a
+    sub-model or a list of them): a list value makes it a list.
+    ``PatchError`` (``fixed_list``) for a ``FixedList`` that holds no list:
+    only an assignment or a repair makes its entries.
+    """
+    if is_list(current):
+        return current
+    if spec.fixed is not None:
+        raise PatchError(
+            f"{_fixed_rule(spec, path)}: a list value cannot build the list "
+            "where there was none. Leave the field out of the patch: its "
+            "entries come from the template when the segment is assigned, or "
+            "are repaired when the module is written",
+            path,
+            "fixed_list",
+        )
+    return []
+
+
 def _new_list_input(
     spec: _ListSpec,
     value: list[object] | dict[object, object],
@@ -2581,9 +2959,9 @@ def _new_list_input(
 ) -> object:
     """The input for a list or map field of an item the patch builds (``_build_input``).
 
-    A list value is built as ``_merge_list`` builds one. An object is item
-    operations on an empty list or map, so every one must be an ``add``:
-    nothing exists yet to name.
+    A list value is built item by item (``_list_value_input``): nothing is
+    stored to pair it with. An object is item operations on an empty list or
+    map, so every one must be an ``add``: nothing exists yet to name.
     """
     if spec.kind == "map":
         if not is_dict(value):
@@ -2629,23 +3007,44 @@ def _list_value_input(
         if not is_dict(item):
             built.append(item)
             continue
-        named = item
-        key = _patch_key(item_type.fields, named, spec.key_paths)
-        if key is not None and spec.name_identity is not None and resolvers is not None:
-            name = _canonical_name(spec.name_identity, str(key), resolvers)
-            if name != key:
-                named, key = _inject_key_path(named, spec.key_paths[0], name), name
-        part: PathPart = index if key is None else _key_path_part(key)
+        named, key = _named_item_input(spec, item, resolvers)
         built.append(
             _build_input(
                 item_type.fields,
                 named,
                 resolvers,
-                path.child(part),
+                _value_item_path(path, index, key),
                 owner=item_type.name,
             )
         )
     return built
+
+
+def _named_item_input(
+    spec: _ListSpec,
+    item: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+) -> tuple[dict[object, object], KeyValue | None]:
+    """*item*, an object of a list value, and the key it gives (``_patch_key``).
+
+    In a list whose key is a name (``NameOf``), the item takes the resolver's
+    name for the key it gives, written in, as an add under that name does (an
+    unknown name raises ``ResolutionError``). The key is None in a list that
+    is not keyed, or for an item that gives none.
+    """
+    item_type = _item_type_of(spec)
+    named = dict(item)
+    key = _patch_key(item_type.fields, named, spec.key_paths)
+    if key is not None and spec.name_identity is not None and resolvers is not None:
+        name = _canonical_name(spec.name_identity, str(key), resolvers)
+        if name != key:
+            named, key = _inject_key_path(named, spec.key_paths[0], name), name
+    return named, key
+
+
+def _value_item_path(path: Path, index: int, key: KeyValue | None) -> Path:
+    """Where item *index* of the list value at *path* is: by its key, else ``#n``."""
+    return path.child(index if key is None else _key_path_part(key))
 
 
 def _check_list_value(
@@ -2689,27 +3088,70 @@ def _check_list_value(
         form = _compared_key(spec, key_form(key))
         if key is not None and form is not None:
             if form in seen:
-                raise PatchError(
-                    f"items #{seen[form]} and #{index} have one key, "
-                    f"{_show_key(key)}: the items of a keyed list have "
-                    "distinct keys",
-                    path,
-                    "duplicate",
-                )
+                raise _repeated_key(seen[form], index, key, path)
             seen[form] = index
         alt = _alt_key(spec, item)
         if alt is not None:
             if alt in seen_alt:
                 first = seen_alt[alt]
-                raise PatchError(
-                    f"items #{first} and #{index} have one alt key, {alt!r}: "
-                    "the items of a keyed list have distinct alt keys; "
-                    f"{_show_item(spec, built[first], first)} holds it "
-                    f"already, so give item #{index} another alt key",
-                    path,
-                    "duplicate",
-                )
+                shown = _show_item(spec, built[first], first)
+                raise _repeated_alt(first, index, alt, shown, path)
             seen_alt[alt] = index
+
+
+def _repeated_key(first: int, second: int, key: KeyValue, path: Path) -> PatchError:
+    """The refusal of items *first* and *second* of a list value, which repeat *key*.
+
+    No item of the list as it stands is either of them.
+    """
+    return PatchError(
+        f"items #{first} and #{second} have one key, {_show_key(key)}: the items "
+        f"of a keyed list have distinct keys; give item #{second} another key, "
+        "or leave it out",
+        path,
+        "duplicate",
+    )
+
+
+def _added_held_key(
+    spec: _ListSpec, other: int, extra: int, key: KeyValue, path: Path
+) -> PatchError:
+    """The refusal of items *other* and *extra* of a list value, which give one *key*.
+
+    The list holds *key*, and fewer items of it than the value gives, so item
+    *extra* pairs with none: it would be an add of a key the list already
+    has. In a list with an alt key, an item that gives a stored item's alt
+    key changes that item.
+    """
+    first, second = sorted((other, extra))
+    hint = (
+        "give the alt key of the stored item it is for, to change that item, "
+        "or give one fewer item"
+        if spec.alt_path is not None
+        else "give one fewer item"
+    )
+    return PatchError(
+        f"items #{first} and #{second} have one key, {_show_key(key)}: item "
+        f"#{extra} would be an add of a key the list already has; {hint}",
+        path,
+        "duplicate",
+    )
+
+
+def _repeated_alt(
+    first: int, index: int, alt: KeyForm, shown: str, path: Path
+) -> PatchError:
+    """The refusal of items *first* and *index* of a list value, which repeat *alt*.
+
+    *shown* names item *first* (``_show_item``).
+    """
+    return PatchError(
+        f"items #{first} and #{index} have one alt key, {alt!r}: the items of a "
+        f"keyed list have distinct alt keys; {shown} holds it already, so give "
+        f"item #{index} another alt key",
+        path,
+        "duplicate",
+    )
 
 
 def _fixed_dump(spec: _ListSpec, item: object) -> JsonObject | None:
@@ -2870,87 +3312,6 @@ def _check_fixed_change(
     )
 
 
-def _check_fixed_value(
-    spec: _ListSpec,
-    value: Sequence[object],
-    built: Sequence[object],
-    current: object,
-    path: Path,
-) -> None:
-    """Check *built*, for a ``FixedList``, against the *current* list.
-
-    *built* is validated from the list value *value*.
-
-    Accepted when it has the current keys in the current order and each item
-    equals the current one but for the editable fields. An item object that
-    gives no alt key (under any of its names) takes the current item's: that
-    is decided from *value*, the patch, because a built item may hold an ID
-    its model made up. Anything else raises ``PatchError`` at *path* or at
-    the item.
-    """
-    item_type = _item_type_of(spec)
-    rule = _fixed_rule(spec, path)
-    if not is_list(current):
-        raise PatchError(
-            f"{rule}: a list value cannot build the list where there was "
-            "none. Leave the field out of the patch: its entries come from "
-            "the template when the segment is assigned, or are repaired "
-            "when the module is written",
-            path,
-            "fixed_list",
-        )
-    keys = [item_key(i, spec.key_paths) for i in current]
-    if [_item_key(i, spec.key_paths) for i in built] != [key_form(k) for k in keys]:
-        shown = ", ".join(repr(str(k)) for k in keys)
-        raise PatchError(
-            f"{rule}: a list value must give the current entries ({shown}) "
-            "in that order, and no other. To edit an entry, send "
-            + _fixed_form(spec, "<key>" if not keys else keys[0], path),
-            path,
-            "fixed_list",
-        )
-    for index, (data, new, old) in enumerate(zip(value, built, current, strict=True)):
-        where = path.child(_item_part(spec, old, index))
-        if (
-            spec.alt_path is not None
-            and is_dict(data)
-            and _patch_value(item_type.fields, data, spec.alt_path) is None
-        ):
-            _copy_path(old, new, spec.alt_path)
-        before, after = _fixed_model_dump(spec, old), _fixed_model_dump(spec, new)
-        if before != after:
-            key = item_key(old, spec.key_paths)
-            raise PatchError(
-                f"{rule}: the list value changes "
-                f"{_fixed_differences(before, after, _model_class(old))} of "
-                f"{_show_item(spec, old, index)}. "
-                + _alt_key_advice(spec, old, new)
-                + "Give each entry as it is, "
-                + "with its editable fields changed, or send "
-                + _fixed_form(spec, "<key>" if key is None else key, path),
-                where,
-                "fixed_list",
-            )
-
-
-def _alt_key_advice(spec: _ListSpec, old: object, new: object) -> str:
-    """The sentence that says how to keep the alt key, or empty.
-
-    It is not empty when *new* gives another alt key than *old*'s.
-    """
-    if spec.alt_path is None or _alt_key(spec, old) == _alt_key(spec, new):
-        return ""
-    return f"Leave `{spec.alt_path}` out of the item and it keeps the current one. "
-
-
-def _copy_path(source: object, target: object, dotted: str) -> None:
-    """Set *target*'s attribute at *dotted* (python names) to *source*'s."""
-    *parents, last = dotted.split(".")
-    for name in parents:
-        source, target = getattr(source, name), getattr(target, name)
-    setattr(target, last, getattr(source, last))
-
-
 def _item_part(spec: _ListSpec, item: object, index: int) -> PathPart:
     """The path part of a list item: its key in a keyed list, else its position."""
     key = item_key(item, spec.key_paths)
@@ -2983,7 +3344,7 @@ class _ItemEntry:
     """The item a ``before`` or ``after`` place names."""
 
 
-def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)
+def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
     items: list[object],
     spec: _ListSpec,
     ops: Mapping[object, object],
@@ -3013,9 +3374,8 @@ def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it w
         slots, spec, ops, resolvers, path, context, new_only=new_only
     )
 
-    paths = spec.key_paths
-    renamed: list[tuple[_ItemEntry, _Slot]] = []
-    alt_changed: list[tuple[_ItemEntry, _Slot]] = []
+    renamed: list[tuple[Path, _Slot]] = []
+    alt_changed: list[tuple[Path, _Slot]] = []
     for entry in entries:
         slot = entry.slot
         if entry.kind != "change" or slot is None:
@@ -3023,32 +3383,101 @@ def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it w
         item = slot.value
         if not isinstance(item, VcoModel):
             raise TypeError("_resolve_items let a change of a non-model through")
-        before = _item_key(item, paths)
-        alt_before = _alt_key(spec, item)
-        fixed_before = _fixed_dump(spec, item)
-        _merge_model(item, entry.body, resolvers, entry.path)
-        _check_fixed_change(spec, item, fixed_before, entry.path, path)
-        _check_merged(
-            item,
-            spec.item_type.validate
-            if spec.item_type is not None and len(spec.item_type.variants) > 1
-            else type(item).model_validate,
-            entry.path,
+        slot.value, new_key, new_alt = _change_item(
+            spec, item, entry.body, resolvers, entry.path, path
         )
-        if _item_key(item, paths) != before:
-            renamed.append((entry, slot))
-        if _alt_key(spec, item) != alt_before:
-            alt_changed.append((entry, slot))
-    for entry, slot in renamed:
+        if new_key:
+            renamed.append((entry.path, slot))
+        if new_alt:
+            alt_changed.append((entry.path, slot))
+    _refuse_key_clashes(spec, slots, renamed, alt_changed)
+
+    deleted = {id(e.slot) for e in entries if e.kind == "delete"}
+    slots = [s for s in slots if id(s) not in deleted]
+
+    listed = _SlotIndex(spec, slots)
+    for entry in entries:
+        if entry.kind == "add":
+            slot = _Slot(_new_list_item(spec, entry, listed))
+            listed.add(slot)
+        elif entry.place is not None and entry.slot is not None:
+            slot = entry.slot
+            slots.remove(slot)
+        else:
+            continue
+        slots.insert(_place_index(slots, entry.place, entry.anchor), slot)
+
+    items[:] = [s.value for s in slots]
+
+
+def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its callers have it)
+    spec: _ListSpec,
+    item: VcoModel,
+    body: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    where: Path,
+    path: Path,
+) -> tuple[VcoModel, bool, bool]:
+    """Merge *body* into *item*, an item of the list at *path*, as a change at *where*.
+
+    In a list of several model types, a body that makes the item another of
+    them changes its kind (``_kind_of_change``, ``_change_kind``): the item
+    is then a new model that keeps the fields the two types share, and the
+    caller puts it in the item's place. The item is then checked: a
+    ``FixedList`` entry keeps its fixed parts (``_check_fixed_change``) and
+    the item is valid as the place that holds it reads it (``_check_merged``).
+    Returns the item, whether its key changed and whether its alt key changed,
+    for ``_refuse_key_clashes``.
+    """
+    paths = spec.key_paths
+    before = _item_key(item, paths)
+    alt_before = _alt_key(spec, item)
+    fixed_before = _fixed_dump(spec, item)
+    item_type = spec.item_type
+    several = item_type is not None and len(item_type.variants) > 1
+    change = (
+        _kind_of_change(item_type, item_type.validate, item, body)
+        if item_type is not None and several
+        else None
+    )
+    if change is None:
+        _merge_model(item, body, resolvers, where)
+    else:
+        item = _change_kind(item, change, body, resolvers, where)
+    _check_fixed_change(spec, item, fixed_before, where, path)
+    _check_merged(
+        item,
+        item_type.validate
+        if item_type is not None and several
+        else type(item).model_validate,
+        where,
+    )
+    return item, _item_key(item, paths) != before, _alt_key(spec, item) != alt_before
+
+
+def _refuse_key_clashes(
+    spec: _ListSpec,
+    slots: Sequence[_Slot],
+    renamed: Sequence[tuple[Path, _Slot]],
+    alt_changed: Sequence[tuple[Path, _Slot]],
+) -> None:
+    """Refuse a changed key or alt key that another item of *slots* has.
+
+    *renamed* holds each item whose key a change changed, and *alt_changed*
+    each whose alt key it changed, with where the change is in the patch.
+    ``PatchError`` (``exists``) at that place.
+    """
+    paths = spec.key_paths
+    for where, slot in renamed:
         key = item_key(slot.value, paths)
         form = key_form(key)
         if key is not None and any(
             s is not slot and _item_key(s.value, paths) == form for s in slots
         ):
             raise PatchError(
-                f"another item has the key {_show_key(key)}", entry.path, "exists"
+                f"another item has the key {_show_key(key)}", where, "exists"
             )
-    for entry, slot in alt_changed:
+    for where, slot in alt_changed:
         alt = _alt_key(spec, slot.value)
         if alt is None:
             continue
@@ -3058,24 +3487,556 @@ def _merge_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it w
                     f"{_show_item(spec, other.value, index)} already has the "
                     f"alt key {alt!r}: give this item another alt key, or "
                     "change that item instead",
-                    entry.path,
+                    where,
                     "exists",
                 )
 
-    deleted = {id(e.slot) for e in entries if e.kind == "delete"}
-    slots = [s for s in slots if id(s) not in deleted]
 
-    for entry in entries:
-        if entry.kind == "add":
-            slot = _Slot(_new_list_item(spec, entry, slots))
-        elif entry.place is not None and entry.slot is not None:
-            slot = entry.slot
-            slots.remove(slot)
-        else:
+def _pairs_items(spec: _ListSpec, value: object) -> bool:
+    """Whether the list value *value* is paired with the list (``_reconcile_list``).
+
+    It is when the list is a keyed, positional or undeclared list of models
+    and every item of *value* is an object. Any other list value replaces the
+    list, and validation refuses an item that is not an object.
+    """
+    return (
+        spec.item_type is not None
+        and spec.kind in ("keyed", "positional", "undeclared")
+        and is_list(value)
+        and all(is_dict(item) for item in value)
+    )
+
+
+@dataclass(frozen=True)
+class _ValueItem:
+    """One item of a list value, as the patch writes it, before anything is built."""
+
+    body: dict[object, object]
+    """The item object, with the resolver's name for its key in a ``NameOf`` list."""
+    key: KeyValue | None
+    """The key it gives (``_patch_key``), in a keyed list; else None."""
+    alt: KeyForm | None
+    """The alt key it gives, in string form, in a keyed list that has one; else None."""
+    path: Path
+    """Where it is in the patch.
+
+    ``path[key]`` when it gives its key, else ``path[#n]``.
+    """
+
+
+def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_items has it)
+    items: list[object],
+    spec: _ListSpec,
+    value: list[object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    context: ConfigContext | None,
+) -> None:
+    """Pair the list value *value* with *items*, the list it is for, in place.
+
+    *value* holds objects only (``_pairs_items``). Each item of *value* is
+    paired with an item of *items* (``_pair_value_items``), on the patch as
+    written, so a paired item may leave out a field its model requires:
+
+    - a paired item is a change of the item it pairs with, as an object
+      under its selector is (``_change_item``): a field it leaves out keeps
+      its value, and a secret given as the mask keeps the stored one. One of
+      another model type of the list changes the item's kind, and keeps the
+      fields the two types share;
+    - an item that pairs with none is an add, built as an ``add`` builds one
+      (``_new_keyed_item`` or ``_new_item``, then ``_new_list_item``): it is
+      marked added and gets the IDs the library makes;
+    - an item of *items* that no item of *value* pairs with is deleted.
+
+    The list is then in the order of *value*. A changed key or alt key that
+    another item of the result has raises (``_refuse_key_clashes``), as in
+    ``_merge_items``. A paired item is changed in place (``_change_item``)
+    before the later checks run, so a refusal leaves the model untouched only
+    because ``apply_patch`` merges into a copy of it first. The items it
+    keeps are the same objects, but for one whose kind changed. *context* is
+    the config level of the model that holds the list.
+    """
+    given = _read_value_items(spec, value, resolvers, path)
+    partners = _pair_value_items(items, spec, given, path)
+    _refuse_repeated_value_keys(spec, given, partners, path)
+
+    built: dict[int, _ItemEntry] = {}
+    for index, (item, partner) in enumerate(zip(given, partners, strict=True)):
+        if partner is None:
+            new = _new_value_item(spec, item, resolvers, context)
+            built[index] = _ItemEntry(
+                "add", item.body, None, item.path, None, new, None
+            )
+    slots = [
+        _Slot(items[p] if p is not None else built[i].new)
+        for i, p in enumerate(partners)
+    ]
+
+    renamed: list[tuple[Path, _Slot]] = []
+    alt_changed: list[tuple[Path, _Slot]] = []
+    for item, partner, slot in zip(given, partners, slots, strict=True):
+        if partner is None:
             continue
-        slots.insert(_place_index(slots, entry.place, entry.anchor), slot)
+        current = items[partner]
+        if not isinstance(current, VcoModel):
+            raise TypeError("_pairs_items let a list value pair with a non-model")
+        slot.value, new_key, new_alt = _change_item(
+            spec, current, item.body, resolvers, item.path, path
+        )
+        if new_key:
+            renamed.append((item.path, slot))
+        if new_alt:
+            alt_changed.append((item.path, slot))
+    _refuse_key_clashes(spec, slots, renamed, alt_changed)
 
+    listed = _SlotIndex(spec, slots)
+    for position, entry in built.items():
+        own = slots[position]
+        own.value = _new_list_item(spec, entry, listed, own)
     items[:] = [s.value for s in slots]
+
+
+def _read_value_items(
+    spec: _ListSpec,
+    value: Sequence[object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+) -> list[_ValueItem]:
+    """The items of the list value *value*, each with the key and alt key it gives.
+
+    In a list whose key is a name (``NameOf``), an item that gives one takes
+    the resolver's name for it, as an add under that name does (an unknown
+    name raises ``ResolutionError``). Two items that give one alt key raise
+    ``PatchError`` (``duplicate``) at *path*.
+    """
+    item_type = _item_type_of(spec)
+    read: list[_ValueItem] = []
+    seen_alt: dict[KeyForm, int] = {}
+    for index, item in enumerate(value):
+        body, key = _named_item_input(
+            spec, cast("Mapping[object, object]", item), resolvers
+        )
+        alt_value = (
+            None
+            if spec.alt_path is None
+            else _patch_value(item_type.fields, body, spec.alt_path)
+        )
+        alt = None if alt_value is None else _alt_form(spec, alt_value)
+        if alt is not None:
+            if alt in seen_alt:
+                first = seen_alt[alt]
+                raise _repeated_alt(
+                    first, index, alt, _shown_value_item(read[first], first), path
+                )
+            seen_alt[alt] = index
+        read.append(_ValueItem(body, key, alt, _value_item_path(path, index, key)))
+    return read
+
+
+def _alt_form(spec: _ListSpec, given: object) -> KeyForm | None:
+    """The alt key *given* in a patch, in string form as the list compares it.
+
+    *given* is read as the alt key's field reads it, so a UUID in capitals or
+    without dashes is the UUID an item holds; a value the field refuses is
+    compared as its text.
+    """
+    text = key_form(key_part(given))
+    *parents, last = (spec.alt_path or "").split(".")
+    classes: tuple[type[VcoModel], ...] = _item_type_of(spec).variants
+    for name in parents:
+        owner = next((c for c in classes if name in c.model_fields), None)
+        sub = None if owner is None else _field_model_type(owner.model_fields[name])
+        if sub is None:
+            return text
+        classes = (sub,)
+    owner = next((c for c in classes if last in c.model_fields), None)
+    if owner is None:
+        return text
+    try:
+        read = inner_adapter(owner, last).validate_python(
+            given, context={"patch": True}
+        )
+    except ValidationError:
+        return text
+    return text if read is None or read is MISSING else key_form(key_part(read))
+
+
+def _shown_value_item(item: _ValueItem, index: int) -> str:
+    """The item at position *index* of a list value, for a message (``_show_item``)."""
+    return f"item #{index}" if item.key is None else f"item {_show_key(item.key)}"
+
+
+def _pair_value_items(
+    items: Sequence[object],
+    spec: _ListSpec,
+    given: Sequence[_ValueItem],
+    path: Path,
+) -> list[int | None]:
+    """The position in *items* of the item each of *given* pairs with; None for none.
+
+    In a keyed list, an item that gives an alt key pairs with the item of
+    *items* that has it, and with none if no item has it. An item that gives
+    no alt key pairs by its key: the n-th such item of a key with the n-th
+    item of that key not paired yet, in list order, keys compared as the
+    list compares them (``_compared_key``). In a positional or undeclared
+    list, item *i* pairs with item *i*. A ``FixedList`` is paired by position
+    once its value gives the current keys in the current order
+    (``_check_fixed_keys``).
+    """
+    if spec.fixed is not None:
+        _check_fixed_keys(spec, items, given, path)
+    if spec.kind != "keyed" or spec.fixed is not None:
+        return [i if i < len(items) else None for i in range(len(given))]
+    partners: list[int | None] = [None] * len(given)
+    by_alt = _positions_by(_alt_key(spec, item) for item in items)
+    for index, item in enumerate(given):
+        if item.alt is not None and (waiting := by_alt.get(item.alt)):
+            partners[index] = waiting.popleft()
+    paired = {p for p in partners if p is not None}
+    by_key = _positions_by(
+        None if j in paired else _compared_key(spec, _item_key(item, spec.key_paths))
+        for j, item in enumerate(items)
+    )
+    for index, item in enumerate(given):
+        if item.alt is not None or item.key is None:
+            continue
+        form = _compared_key(spec, key_form(item.key))
+        if form is not None and (waiting := by_key.get(form)):
+            partners[index] = waiting.popleft()
+    return partners
+
+
+def _positions_by(forms: Iterable[KeyForm | None]) -> dict[KeyForm, deque[int]]:
+    """The positions of *forms*, in order, by form; a None form is left out."""
+    positions: dict[KeyForm, deque[int]] = {}
+    for position, form in enumerate(forms):
+        if form is not None:
+            positions.setdefault(form, deque()).append(position)
+    return positions
+
+
+@dataclass(frozen=True, slots=True)
+class _KindChange:
+    """The kind a change makes an item, and the keys of the change that decide it."""
+
+    new: type[VcoModel]
+    old: type[VcoModel]
+    by: tuple[tuple[str, str | None], ...]
+    """Each key that decides the kind, as a python name, with the value given.
+
+    The value is shown for a scalar that is not a secret, else None.
+    """
+
+    def made(self, path: Path) -> str:
+        """What the change does to the item at *path*, said in a refusal."""
+        shown = ", ".join(
+            name if value is None else f"{name} {value}" for name, value in self.by
+        )
+        return f"this change makes {path} a {self.new.__name__}" + (
+            f" ({shown})" if shown else ""
+        )
+
+    def refusal(self, error: PatchError, path: Path) -> PatchError:
+        """*error*, met in building or merging the new kind, said as the new kind's."""
+        names = " and ".join(name for name, _ in self.by) or "the change of kind"
+        moved = PatchError(
+            f"{error.message}; {self.made(path)}, so what it holds must be what a "
+            f"{self.new.__name__} takes. Give that, or leave out {names} to keep "
+            f"it a {self.old.__name__}",
+            error.path,
+            error.kind,
+        )
+        moved.__cause__ = error.__cause__
+        return moved
+
+
+def _kind_of_change(
+    place: ListItemType,
+    validate: Callable[..., object],
+    current: VcoModel,
+    body: Mapping[object, object],
+) -> _KindChange | None:
+    """The other kind of *place* that *body*, a change of *current*, makes it, or None.
+
+    *place* is the union of models of the place that holds *current*, a
+    list's items or a field, and *validate* its validator (``_kind_read``).
+    The kind is read from *current* with *body*'s top-level keys over it: a
+    type other than *current*'s is the new kind. When *body* gives a key
+    another variant reads and *current*'s type does not, the new kind is the
+    one variant that reads every key of *body* a variant reads and that the
+    fields it shares with *current* (``shared_fields``), with *body* over
+    them, are read as. A body that makes no other variant is a change of
+    *current*, whose merge reports what is wrong.
+
+    The keys that decide it are those without which the body would not make
+    the item the new kind.
+    """
+    new = _new_kind(place, validate, current, body)
+    if new is None:
+        return None
+    names = type(current)._alias_map() | new._alias_map()  # pyright: ignore[reportPrivateUsage]
+    fields = type(current).model_fields | new.model_fields
+    by = tuple(
+        (name, _shown_tag(fields.get(name), value))
+        for key, value in body.items()
+        if isinstance(key, str)
+        and _new_kind(
+            place, validate, current, {k: v for k, v in body.items() if k != key}
+        )
+        is not new
+        for name in [names.get(key, key)]
+    )
+    return _KindChange(new, type(current), by)
+
+
+def _shown_tag(field_info: FieldInfo | None, value: object) -> str | None:
+    """*value*, given to a field that decides a kind, as a refusal shows it, or None.
+
+    A scalar is shown, but not that of a secret field.
+    """
+    if field_info is not None and is_secret(field_info):
+        return None
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return repr(value)
+    return None
+
+
+def _new_kind(
+    place: ListItemType,
+    validate: Callable[..., object],
+    current: VcoModel,
+    body: Mapping[object, object],
+) -> type[VcoModel] | None:
+    """The other variant *body* makes *current*, or None (``_kind_of_change``)."""
+    held = type(current)
+    dump = current.model_dump(by_alias=False)
+    read = _kind_read(place, validate, {**dump, **_named_by(held, body)})
+    if read is not None and read is not held:
+        return read
+    variants = place.variants
+    known = [
+        key
+        for key in body
+        if isinstance(key, str) and any(key in v._alias_map() for v in variants)  # pyright: ignore[reportPrivateUsage]
+    ]
+    if all(key in held._alias_map() for key in known):  # pyright: ignore[reportPrivateUsage]
+        return None
+    found = [
+        variant
+        for variant in variants
+        if variant is not held
+        and all(key in variant._alias_map() for key in known)  # pyright: ignore[reportPrivateUsage]
+        and _kind_read(
+            place,
+            validate,
+            {
+                **{n: dump[n] for n in shared_fields(held, variant) if n in dump},
+                **_named_by(variant, body),
+            },
+        )
+        is variant
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _named_by(
+    model_cls: type[VcoModel], body: Mapping[object, object]
+) -> dict[str, object]:
+    """The text keys of *body*, each a field of *model_cls* reads as its python name."""
+    names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
+    return {names.get(k, k): v for k, v in body.items() if isinstance(k, str)}
+
+
+def _kind_read(
+    place: ListItemType, validate: Callable[..., object], data: Mapping[str, object]
+) -> type[VcoModel] | None:
+    """The variant of *place* that *data* is, or None.
+
+    Where the union has a discriminator, the one it gives (``kind_of``): it
+    reads only what decides the kind, so the rest of *data* need not be
+    valid, and what is wrong there is reported against the kind it decides.
+    Otherwise the type *validate* reads *data* as, or None if it refuses it.
+    """
+    if place.discriminated:
+        return place.kind_of(data)
+    try:
+        read = validate(data, context={"patch": True})
+    except (ValidationError, TypeError, ValueError, KeyError, AttributeError):
+        return None
+    return type(read) if isinstance(read, VcoModel) else None
+
+
+def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have it)
+    current: VcoModel,
+    change: _KindChange,
+    body: Mapping[object, object],
+    resolvers: IdentityResolver | None,
+    path: Path,
+    *,
+    built: bool = False,
+) -> VcoModel:
+    """*current* made the new kind of *change*, with *body* merged into it, at *path*.
+
+    The new model keeps what *current* holds that the new kind keeps
+    (``changed_kind``): a field only *current*'s type has is dropped, and so
+    is a stored key no model declares. A field the new kind requires and
+    *current* cannot give is built from *body*, as an add builds it
+    (``_build_input``). A field only *current*'s type has, given in *body* as
+    it holds it or, for a secret, as the mask, goes with the old kind, as a
+    document of the item given back has it; given another value it raises
+    ``PatchError``: that value would be lost with the old kind. The rest of
+    *body* is then merged as a change (``_merge_model``): a field it leaves
+    out keeps its value. What the new kind refuses, a required field *body*
+    leaves out among it, raises ``PatchError`` that says the change makes the
+    item the new kind.
+
+    A change of kind is a change: an override flag of the new model is
+    turned on, as by a change of any field it guards.
+    """
+    new_cls = change.new
+    held = type(current)
+    old_names = held._alias_map()  # pyright: ignore[reportPrivateUsage]
+    new_names = new_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
+    kept = carried_fields(current, new_cls)
+    required = {
+        name: field_info
+        for name, field_info in new_cls.model_fields.items()
+        if field_info.is_required() and name not in kept
+    }
+    to_build: dict[object, object] = {}
+    rest: dict[object, object] = {}
+    for key, value in body.items():
+        new_name = new_names.get(key) if isinstance(key, str) else None
+        old_name = old_names.get(key) if isinstance(key, str) else None
+        if new_name is not None and new_name in required:
+            to_build[key] = value
+        elif new_name is None and old_name is not None:
+            if not _given_as_held(current, old_name, value):
+                raise _old_kind_field(change, old_name, path)
+        else:
+            rest[key] = value
+
+    def build(data: object, *, context: object) -> VcoModel:
+        del context
+        return changed_kind(current, new_cls, cast("Mapping[str, object]", data))
+
+    try:
+        given = _build_input(
+            required, to_build, resolvers, path, owner=new_cls.__name__
+        )
+        new = _validated(build, given, (new_cls,), path)
+        _refuse_unread_keys(new, given, path)
+        _merge_model(new, rest, resolvers, path, built=built)
+    except PatchError as error:
+        refusal = change.refusal(error, path)
+    else:
+        _turn_on_override_flags(new)
+        return new
+    raise refusal
+
+
+def _old_kind_field(change: _KindChange, name: str, path: Path) -> PatchError:
+    """The refusal of field *name*, which only the old kind has, given another value."""
+    return PatchError(
+        f"{change.made(path)}, and {name} is a field of {change.old.__name__}, "
+        "the kind it leaves: the field goes with that kind, and the value given "
+        f"with it. Leave {name} out, or give it as the item holds it",
+        path.child(name),
+        "unknown_field",
+    )
+
+
+def _given_as_held(model: VcoModel, name: str, value: object) -> bool:
+    """Whether *value*, read as field *name* of *model* reads it, is what it holds.
+
+    The mask of a secret (``_is_mask``) counts as what it holds: a dump shows
+    a secret as the mask.
+    """
+    if _is_mask(type(model).model_fields[name], value):
+        return True
+    try:
+        read = inner_adapter(type(model), name).validate_python(
+            value, context={"patch": True}
+        )
+    except ValidationError:
+        return False
+    return same_held(_field_value(model, name), read)
+
+
+def _check_fixed_keys(
+    spec: _ListSpec,
+    items: Sequence[object],
+    given: Sequence[_ValueItem],
+    path: Path,
+) -> None:
+    """Refuse a list value for a ``FixedList`` that adds, drops or reorders an entry.
+
+    The keys *given* gives must be those of *items*, in their order.
+    ``PatchError`` (``fixed_list``) at *path*.
+    """
+    keys = [item_key(i, spec.key_paths) for i in items]
+    if [key_form(i.key) for i in given] != [key_form(k) for k in keys]:
+        shown = ", ".join(repr(str(k)) for k in keys)
+        raise PatchError(
+            f"{_fixed_rule(spec, path)}: a list value must give the current "
+            f"entries ({shown}) in that order, and no other. To edit an entry, send "
+            + _fixed_form(spec, "<key>" if not keys else keys[0], path),
+            path,
+            "fixed_list",
+        )
+
+
+def _refuse_repeated_value_keys(
+    spec: _ListSpec,
+    given: Sequence[_ValueItem],
+    partners: Sequence[int | None],
+    path: Path,
+) -> None:
+    """Refuse a key that items of a list value repeat where one of them is an add.
+
+    An item is an add when it pairs with no item (*partners*). Items that
+    each pair with an item of one key, which the list as read repeats, are
+    kept. ``PatchError`` (``duplicate``) at *path*: an add of a key the list
+    holds (``_added_held_key``) where another item of the key pairs, else two
+    items that repeat a key (``_repeated_key``).
+    """
+    by_key: dict[KeyForm, list[int]] = {}
+    for index, item in enumerate(given):
+        form = _compared_key(spec, key_form(item.key))
+        if form is not None:
+            by_key.setdefault(form, []).append(index)
+    for indexes in by_key.values():
+        added = [i for i in indexes if partners[i] is None]
+        if len(indexes) < 2 or not added:  # noqa: PLR2004 (two items repeat a key)
+            continue
+        held = len(added) < len(indexes)
+        extra = added[0] if held else indexes[1]
+        key = given[extra].key
+        if key is None:
+            raise AssertionError("a repeated key is a key")
+        if not held:
+            raise _repeated_key(indexes[0], extra, key, path)
+        other = next(i for i in indexes if i != extra)
+        raise _added_held_key(spec, other, extra, key, path)
+
+
+def _new_value_item(
+    spec: _ListSpec,
+    item: _ValueItem,
+    resolvers: IdentityResolver | None,
+    context: ConfigContext | None,
+) -> VcoModel:
+    """The item an item of a list value that pairs with none adds, built.
+
+    It is built as an ``add`` under its key builds one (``_new_keyed_item``),
+    or, where it gives no key, under ``"+"`` (``_new_item``).
+    """
+    item_type = _item_type_of(spec)
+    if spec.kind == "keyed" and item.key is not None:
+        return _new_keyed_item(
+            spec, item_type, item.body, item.key, resolvers, item.path, context
+        )
+    return _new_item(item_type, item.body, resolvers, item.path, context)
 
 
 def _resolve_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)
@@ -3524,42 +4485,75 @@ def _anchor_position(  # noqa: PLR0913, PLR0917 (existing: split it when it next
     return index
 
 
-def _new_list_item(
-    spec: _ListSpec, entry: _ItemEntry, slots: Sequence[_Slot]
-) -> object:
-    """What an ``add`` entry adds, checked against the list now in *slots*.
+class _SlotIndex:
+    """The items of a list in *slots* by what an add is checked against.
 
-    What it adds was built in step 1.
+    Each is found by its key or value in string form (``_added_form``) and by
+    its alt key, so an add is checked without a scan of the list
+    (``_new_list_item``). *slots* is the list itself; each item that comes
+    into it after the index is made is added to the index (``add``). An item
+    is found by the key and alt key it had when it was added.
+    """
+
+    def __init__(self, spec: _ListSpec, slots: list[_Slot]) -> None:
+        self.spec: _ListSpec = spec
+        self.slots: list[_Slot] = slots
+        self._by_form: dict[KeyForm, list[_Slot]] = {}
+        self._by_alt: dict[KeyForm, list[_Slot]] = {}
+        for slot in slots:
+            self.add(slot)
+
+    def add(self, slot: _Slot) -> None:
+        """Add *slot*, an item that is in the list or is about to be."""
+        form = _added_form(self.spec, slot.value)
+        if form is not None:
+            self._by_form.setdefault(form, []).append(slot)
+        alt = _alt_key(self.spec, slot.value)
+        if alt is not None:
+            self._by_alt.setdefault(alt, []).append(slot)
+
+    def has_form(self, form: KeyForm, own: _Slot | None) -> bool:
+        """Whether an item other than *own* has the key or value *form*."""
+        return any(s is not own for s in self._by_form.get(form, ()))
+
+    def with_alt(self, alt: KeyForm, own: _Slot | None) -> int | None:
+        """The position of the first item other than *own* whose alt key is *alt*."""
+        found = {id(s) for s in self._by_alt.get(alt, ()) if s is not own}
+        if not found:
+            return None
+        return next(i for i, s in enumerate(self.slots) if id(s) in found)
+
+
+def _new_list_item(
+    spec: _ListSpec, entry: _ItemEntry, index: _SlotIndex, own: _Slot | None = None
+) -> object:
+    """What an ``add`` entry adds, checked against the list in *index*.
+
+    What it adds was built in step 1. *own* is the item of the list that
+    already holds it, if one does.
 
     Its key, value or alt key may have come into the list since step 1, by a
     rename or an earlier add: that raises ``PatchError``.
     """
     new = entry.new
     form = _added_form(spec, new)
-    if form is not None:
-        if spec.kind == "value":
-            taken = any(str(s.value) == form for s in slots)
-        else:
-            taken = bool(_with_key([s.value for s in slots], spec, form))
-        if taken:
-            shown = item_key(new, spec.key_paths) if spec.kind == "keyed" else None
-            raise PatchError(
-                f"{_show_key(form if shown is None else shown)} is already in the "
-                f"list{_CHANGE_IT_IN_LIST}",
-                entry.path,
-                "exists",
-            )
+    if form is not None and index.has_form(form, own):
+        shown = item_key(new, spec.key_paths) if spec.kind == "keyed" else None
+        raise PatchError(
+            f"{_show_key(form if shown is None else shown)} is already in the "
+            f"list{_CHANGE_IT_IN_LIST}",
+            entry.path,
+            "exists",
+        )
     alt = _alt_key(spec, new)
-    if alt is not None:
-        for index, slot in enumerate(slots):
-            if _alt_key(spec, slot.value) == alt:
-                raise PatchError(
-                    f"{alt!r} is already in the list as an alt key, that of "
-                    f"{_show_item(spec, slot.value, index)}: give the new "
-                    "item another alt key, or change that item instead",
-                    entry.path,
-                    "exists",
-                )
+    if alt is not None and (at := index.with_alt(alt, own)) is not None:
+        raise PatchError(
+            f"{alt!r} is already in the list as an alt key, that of "
+            f"{_show_item(spec, index.slots[at].value, at)}: give the new "
+            "item another alt key, or change that item instead",
+            entry.path,
+            "exists",
+        )
     if spec.kind == "keyed" and isinstance(new, VcoModel):
         new.mark_added()
     return new
@@ -3722,9 +4716,16 @@ def _auto_set_override_flags(model: VcoModel, before: Mapping[str, object]) -> N
     turned on (``ModulePlan.overrides_turned_on``).
     """
     fields = type(model).model_fields
-    flag_names = [name for name, fi in fields.items() if has_override_flag(fi)]
-    if flag_names and _has_non_edge_local_changes(model, before):
-        for name in flag_names:
+    if any(has_override_flag(fi) for fi in fields.values()) and (
+        _has_non_edge_local_changes(model, before)
+    ):
+        _turn_on_override_flags(model)
+
+
+def _turn_on_override_flags(model: VcoModel) -> None:
+    """Set each ``OverrideFlag`` field of *model* to True."""
+    for name, field_info in type(model).model_fields.items():
+        if has_override_flag(field_info):
             setattr(model, name, True)
 
 

@@ -1420,8 +1420,8 @@ async def _add_firewall_rule(
 async def _add_qos_rule(_: ConfigPipeline, state: ConfigState) -> list[Path]:
     """Append a copy of a profile segment's IPv4v6 rule to the segment's rules.
 
-    After the rule it copies, which matches first. The copy has a
-    ``ruleLogicalId`` of its own, as the model gives a new rule.
+    After the rule it copies, which matches first. The copy has no
+    ``ruleLogicalId``: the VCO makes one, as for any new rule.
     """
     segment, source = next(
         (segment, rule)
@@ -1431,7 +1431,7 @@ async def _add_qos_rule(_: ConfigPipeline, state: ConfigState) -> list[Path]:
     )
     added = source.model_copy(deep=True)
     added.name = synthetic_name()
-    added.rule_logical_id = uuid.uuid4()
+    added.rule_logical_id = MISSING
     segment.rules.append(added)
     return []
 

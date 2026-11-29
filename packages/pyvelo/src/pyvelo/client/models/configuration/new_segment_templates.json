@@ -1,5 +1,5 @@
 {
- "_comment": "Factory content of a new profile segment, as the Orchestrator UI writes it. No segment descriptor and no ruleLogicalId: both are added when a segment is made.",
+ "_comment": "Factory content of a new profile segment, as the Orchestrator UI writes it. No segment descriptor and no ruleLogicalId: the descriptor is added when a segment is made, and the VCO issues each rule's ruleLogicalId.",
  "qos": {
   "segment": {
    "rules": [

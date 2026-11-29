@@ -359,6 +359,13 @@ def as_stored_in(state: ConfigState, error: ModuleWriteError) -> Lost:
     return Lost(error, state)
 
 
+def with_rule_ids(entry: dict[str, Any]) -> dict[str, Any]:
+    """*entry* with an ID for each rule, as the VCO stores it."""
+    for rule in entry["rules"]:
+        rule["ruleLogicalId"] = str(uuid.uuid4())
+    return entry
+
+
 def qos_text(planned: list[tuple[object, ...]]) -> object:
     """The text of the QoS module's plan in what ``redone`` gives."""
     (text,) = [text for name, *_, text in planned if name == "QOS"]
@@ -379,7 +386,7 @@ async def test_a_twin_segment_keeps_its_position_beside_a_segment_added_under_it
     module.data.segments[2].rules[0].name = "Video2"
     entry = new_segment_entry("QOS", identity(SIX))
     new: Any = module.add_segment_entry(entry)
-    new.rules[0].name = "New"
+    new.rules[0].match.destination_port_low = 8080
     plan = plan_module(module, via_pipeline=True)
     error = failed(module, plan, raw_copy(module))
 
@@ -389,7 +396,7 @@ async def test_a_twin_segment_keeps_its_position_beside_a_segment_added_under_it
     assert sorted(segments["#2"]["rules"]) == ["Video", "Video2"]
     assert segments["6"] == {
         "_op": "add",
-        "rules": {entry["rules"][0]["name"]: {"name": "New"}},
+        "rules": {entry["rules"][0]["name"]: {"match": {"destination_port_low": 8080}}},
     }
     assert error.not_redone() == ()
     stored = await qos_state([qos_entry(GLOBAL), *twins], (VOICE, VOICE_TWIN, SIX))
@@ -466,18 +473,21 @@ async def test_the_rules_of_a_lost_added_segment_are_redone_in_it() -> None:
 async def test_an_edit_of_the_segment_of_that_id_stays_beside_the_added_segments() -> (
     None
 ):
-    """``Voice`` and the lost segment ``4`` each had a rule renamed.
+    """``Voice`` and the lost segment ``4`` each had a rule edited.
 
-    Under one entry the second rename would overwrite the first.
+    Under one entry the second edit would overwrite the first.
     """
-    entries = [qos_entry(GLOBAL), new_segment_entry("QOS", identity(VOICE))]
+    entries = [
+        qos_entry(GLOBAL),
+        with_rule_ids(new_segment_entry("QOS", identity(VOICE))),
+    ]
     state = await qos_state(entries, (VOICE, FOUR))
     module = state.module("QOS")
     data: Any = module.data
     data.segments[1].rules[0].name = "StoredEdited"
     entry = new_segment_entry("QOS", identity(FOUR))
     new: Any = module.add_segment_entry(entry)
-    new.rules[0].name = "NewEdited"
+    new.rules[0].match.destination_port_low = 8080
     plan = plan_module(module, via_pipeline=True)
     error = failed(module, plan, raw_copy(module))
     first = entry["rules"][0]["name"]
@@ -485,7 +495,10 @@ async def test_an_edit_of_the_segment_of_that_id_stays_beside_the_added_segments
     assert error.redo_patch() == {
         "segments": {
             "Voice": {"rules": {first: {"name": "StoredEdited"}}},
-            "4": {"_op": "add", "rules": {first: {"name": "NewEdited"}}},
+            "4": {
+                "_op": "add",
+                "rules": {first: {"match": {"destination_port_low": 8080}}},
+            },
         }
     }
     assert error.not_redone() == ()
