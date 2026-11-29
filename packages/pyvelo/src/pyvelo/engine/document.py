@@ -1096,9 +1096,10 @@ class _Reader:
         return copy_json(value)
 
     def collection(self, here: Place, value: Json, old: Value, profile: Value) -> Json:
-        chosen = place_variant(here, value) if is_list(value) else None
-        if chosen is not None and isinstance(chosen.node, List):
-            return self.list_value(chosen, value, old, profile)
+        if is_list(value):
+            chosen = place_variant(here, value)
+            if chosen is not None and isinstance(chosen.node, List):
+                return self.list_value(chosen, value, old, profile)
         for node in _variants(here.node):
             at = Place(here.path, node, here.field)
             if isinstance(node, List) and is_list(value):

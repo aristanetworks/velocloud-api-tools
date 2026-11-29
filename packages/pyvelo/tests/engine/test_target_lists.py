@@ -443,7 +443,7 @@ def test_a_new_profile_segment_gets_its_context_defaults() -> None:
 def test_a_list_value_reads_under_the_list_variant_its_items_fit() -> None:
     root = schema_of(DeviceSettingsData)
     scope = Scope("edge", "deviceSettings")
-    addressing = {
+    addressing: dict[str, Json] = {
         "internalRouterIp": "",
         "internalRouterMask": "",
         "internalZenIp": "",
