@@ -3088,7 +3088,7 @@ def _check_list_value(
         form = _compared_key(spec, key_form(key))
         if key is not None and form is not None:
             if form in seen:
-                raise _repeated_key(seen[form], index, key, path)
+                raise _repeated_key(spec, seen[form], index, key, path, paired=False)
             seen[form] = index
         alt = _alt_key(spec, item)
         if alt is not None:
@@ -3099,11 +3099,31 @@ def _check_list_value(
             seen_alt[alt] = index
 
 
-def _repeated_key(first: int, index: int, key: KeyValue, path: Path) -> PatchError:
-    """The refusal of items *first* and *index* of a list value, which repeat *key*."""
+def _repeated_key(  # noqa: PLR0913 (the two items, the key and where, as callers have them)
+    spec: _ListSpec,
+    other: int,
+    extra: int,
+    key: KeyValue,
+    path: Path,
+    *,
+    paired: bool,
+) -> PatchError:
+    """The refusal of items *other* and *extra* of a list value, which give one *key*.
+
+    Item *extra* would be an add of a key the list already has. *paired* is
+    for a list value paired with the list (``_reconcile_list``): an item of
+    it that gives the alt key of a stored item changes that item.
+    """
+    first, second = sorted((other, extra))
+    hint = (
+        "give the alt key of the stored item it is for, to change that item, "
+        "or give one fewer item"
+        if paired and spec.alt_path is not None
+        else "give one fewer item"
+    )
     return PatchError(
-        f"items #{first} and #{index} have one key, {_show_key(key)}: the items "
-        "of a keyed list have distinct keys",
+        f"items #{first} and #{second} have one key, {_show_key(key)}: item "
+        f"#{extra} would be an add of a key the list already has; {hint}",
         path,
         "duplicate",
     )
@@ -3521,9 +3541,11 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
 
     The list is then in the order of *value*. A changed key or alt key that
     another item of the result has raises (``_refuse_key_clashes``), as in
-    ``_merge_items``. Every check runs before *items* changes, and the items
-    it keeps are the same objects, but for one whose kind changed. *context*
-    is the config level of the model that holds the list.
+    ``_merge_items``. A paired item is changed in place (``_change_item``)
+    before the later checks run, so a refusal leaves the model untouched only
+    because ``apply_patch`` merges into a copy of it first. The items it
+    keeps are the same objects, but for one whose kind changed. *context* is
+    the config level of the model that holds the list.
     """
     given = _read_value_items(spec, value, resolvers, path)
     partners = _pair_value_items(items, spec, given, path)
@@ -3544,9 +3566,11 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
     renamed: list[tuple[Path, _Slot]] = []
     alt_changed: list[tuple[Path, _Slot]] = []
     for item, partner, slot in zip(given, partners, slots, strict=True):
-        current = items[partner] if partner is not None else None
-        if not isinstance(current, VcoModel):
+        if partner is None:
             continue
+        current = items[partner]
+        if not isinstance(current, VcoModel):
+            raise TypeError("_pairs_items let a list value pair with a non-model")
         slot.value, new_key, new_alt = _change_item(
             spec, current, item.body, resolvers, item.path, path
         )
@@ -3849,12 +3873,13 @@ def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have i
     is a stored key no model declares. A field the new kind requires and
     *current* cannot give is built from *body*, as an add builds it
     (``_build_input``). A field only *current*'s type has, given in *body* as
-    it holds it, goes with the old kind, as a document of the item given back
-    has it; given another value it raises ``PatchError``: that value would be
-    lost with the old kind. The rest of *body* is then merged as a change
-    (``_merge_model``): a field it leaves out keeps its value. What the new
-    kind refuses, a required field *body* leaves out among it, raises
-    ``PatchError`` that says the change makes the item the new kind.
+    it holds it or, for a secret, as the mask, goes with the old kind, as a
+    document of the item given back has it; given another value it raises
+    ``PatchError``: that value would be lost with the old kind. The rest of
+    *body* is then merged as a change (``_merge_model``): a field it leaves
+    out keeps its value. What the new kind refuses, a required field *body*
+    leaves out among it, raises ``PatchError`` that says the change makes the
+    item the new kind.
 
     A change of kind is a change: an override flag of the new model is
     turned on, as by a change of any field it guards.
@@ -3913,7 +3938,13 @@ def _old_kind_field(change: _KindChange, name: str, path: Path) -> PatchError:
 
 
 def _given_as_held(model: VcoModel, name: str, value: object) -> bool:
-    """Whether *value*, read as field *name* of *model* reads it, is what it holds."""
+    """Whether *value*, read as field *name* of *model* reads it, is what it holds.
+
+    The mask of a secret (``_is_mask``) counts as what it holds: a dump shows
+    a secret as the mask.
+    """
+    if _is_mask(type(model).model_fields[name], value):
+        return True
     try:
         read = inner_adapter(type(model), name).validate_python(
             value, context={"patch": True}
@@ -3967,12 +3998,12 @@ def _refuse_repeated_value_keys(
         added = [i for i in indexes if partners[i] is None]
         if len(indexes) < 2 or not added:  # noqa: PLR2004 (two items repeat a key)
             continue
-        first = indexes[0]
-        second = indexes[1] if first in added else added[0]
-        key = given[second].key
+        extra = added[0]
+        other = next(i for i in indexes if i != extra)
+        key = given[extra].key
         if key is None:
             raise AssertionError("a repeated key is a key")
-        raise _repeated_key(first, second, key, path)
+        raise _repeated_key(spec, other, extra, key, path, paired=True)
 
 
 def _new_value_item(

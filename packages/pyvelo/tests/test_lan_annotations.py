@@ -244,8 +244,8 @@ def test_a_list_value_with_one_mac_in_two_cases_is_refused() -> None:
         _ = now.merge_patch({"fixed_ips": TWO_CASES})
     assert exc.value.kind == "duplicate"
     assert str(exc.value) == (
-        f"fixed_ips: items #0 and #1 have one key, {UPPER_1!r}: the items of a "
-        "keyed list have distinct keys"
+        f"fixed_ips: items #0 and #1 have one key, {UPPER_1!r}: item #1 would "
+        "be an add of a key the list already has; give one fewer item"
     )
     assert [f.mac_address for f in now.fixed_ips] == [MAC_1, MAC_2]
 

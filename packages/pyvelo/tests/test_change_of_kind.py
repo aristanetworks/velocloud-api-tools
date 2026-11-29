@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import MISSING, Field
+from pyvelo.client.models.configuration.device_settings.lan import LanWiredInterface
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     AdslSettings,
     RoutedInterfaceSfpDsl,
@@ -32,7 +33,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.core import Alias, ConfigContext, NewItemId, PatchError, VcoModel
+from pyvelo.core import HIDDEN, Alias, ConfigContext, NewItemId, PatchError, VcoModel
 from pyvelo.core.kinds import changed_kind, common_base, shared_fields
 from pyvelo.testing import make_module_json
 
@@ -160,6 +161,41 @@ def test_a_field_only_the_old_kind_has_given_another_value_is_refused() -> None:
         "RoutedInterfaceSfpGpon, the kind it leaves: the field goes with that "
         "kind, and the value given with it. Leave gpon_settings out, or give it "
         "as the item holds it"
+    )
+
+
+def test_a_secret_only_the_old_kind_has_given_as_the_mask_goes_with_it() -> None:
+    # A named dump shows a secret as the mask: given back with the kind
+    # changed, it is the secret as held, and goes with the old kind.
+    raw = {
+        "lan": {
+            "networks": [],
+            "interfaces": [
+                {"name": "WLAN1", "type": "wireless", "ssid": "s", "passphrase": "pw"}
+            ],
+        },
+        "segments": [{"segment": desc(0, "Global Segment")}],
+        "routedInterfaces": [],
+    }
+    module = DeviceSettingsConfigurationModule.model_validate(
+        make_module_json("deviceSettings", raw)
+    )
+    _ = module.data.for_edge()
+    lan = module.data.lan
+    assert lan is not None
+    body = lan.interfaces[0].model_dump(mode="json", by_alias=False)
+    assert body["passphrase"] == "pw"
+    body.update(name="LAN2", type_="wired", passphrase=HIDDEN)
+
+    _ = module.data.merge_patch({"lan": {"interfaces": {"WLAN1": body}}})
+
+    wired = lan.interfaces[0]
+    assert type(wired) is LanWiredInterface
+    assert wired.name == "LAN2"
+    assert "passphrase" not in type(wired).model_fields
+    assert wired.model_extra in (None, {})
+    assert (
+        "passphrase" not in plan_module(module, level=EDGE).data["lan"]["interfaces"][0]
     )
 
 

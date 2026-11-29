@@ -214,9 +214,28 @@ def test_a_key_given_twice_where_one_item_has_it_is_refused() -> None:
     a, b, c = guest_rules(module)
     value = dumped([a, b, c])
     value.append({**value[1]})
-    with pytest.raises(PatchError, match="have one key, 'B'") as raised:
+    with pytest.raises(PatchError) as raised:
         _ = module.data.merge_patch(rules_patch(value))
     assert raised.value.kind == "duplicate"
+    assert raised.value.message == (
+        "items #1 and #3 have one key, 'B': item #3 would be an add of a key the "
+        "list already has; give the alt key of the stored item it is for, to "
+        "change that item, or give one fewer item"
+    )
+
+
+def test_a_key_the_list_repeats_given_once_more_is_refused_as_an_add() -> None:
+    # The list holds two items named N: a value with three of them pairs two
+    # and would add the third, a key the list already has.
+    module = qos_module([template_rule("N"), template_rule("N")])
+    value = [*dumped(guest_rules(module)), template_rule("N")]
+    with pytest.raises(PatchError) as raised:
+        _ = module.data.merge_patch(rules_patch(value))
+    assert raised.value.kind == "duplicate"
+    assert raised.value.message.startswith(
+        "items #0 and #2 have one key, 'N': item #2 would be an add of a key the "
+        "list already has"
+    )
 
 
 def test_an_alt_key_given_twice_is_refused() -> None:
