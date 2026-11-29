@@ -6,7 +6,10 @@ from pyvelo.engine.annotations import (
     OWNERS,
     Annotation,
     Default,
+    Equivalent,
     LegacyNormalizer,
+    OwnOrder,
+    Readded,
     Resolve,
 )
 
@@ -36,3 +39,14 @@ def test_a_normalizer_compares_by_name_not_by_function() -> None:
 def test_annotations_are_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
         Default(1).json = 2  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def test_an_equivalence_compares_by_name_not_by_function() -> None:
+    assert Equivalent("ipv6", lambda v: v) == Equivalent("ipv6", lambda v: [v])
+    assert Equivalent("ipv6", lambda v: v) != Equivalent("mac", lambda v: v)
+
+
+def test_the_vco_behaviour_annotations_are_owned_by_normalize() -> None:
+    assert OWNERS[Equivalent] == "pyvelo.engine.normalize"
+    assert OWNERS[Readded] == "pyvelo.engine.normalize"
+    assert OWNERS[OwnOrder] == "pyvelo.engine.normalize"

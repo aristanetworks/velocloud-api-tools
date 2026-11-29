@@ -151,7 +151,7 @@ def test_a_field_typed_only_none_is_a_nullable_scalar_with_no_types() -> None:
 
 def test_a_root_model_field_reads_as_its_root_type() -> None:
     field = schema_of(DeviceSegment).field("vrrp")
-    assert field.node == Opaque()
+    assert field.node == Map(Scalar((str,)), Opaque())
     assert field.nullable
     assert not field.required
 
@@ -179,13 +179,15 @@ def test_a_discriminated_union_inside_a_nullable_is_a_tagged_union() -> None:
 
 def test_a_dict_whose_value_is_opaque_stays_a_map() -> None:
     shapes = schema_of(_Shapes)
-    assert shapes.field("dict_of_dicts").node == Map(Scalar((str,)), Opaque())
+    assert shapes.field("dict_of_dicts").node == Map(
+        Scalar((str,)), Map(Scalar((str,)), Opaque())
+    )
     assert shapes.field("dict_of_lists").node == Map(Scalar((str,)), Opaque())
 
 
-def test_a_dict_of_any_or_a_bare_dict_is_opaque() -> None:
+def test_a_dict_of_any_is_a_map_and_a_bare_dict_is_opaque() -> None:
     shapes = schema_of(_Shapes)
-    assert shapes.field("dict_of_any").node == Opaque()
+    assert shapes.field("dict_of_any").node == Map(Scalar((str,)), Opaque())
     assert shapes.field("bare_dict").node == Opaque()
 
 

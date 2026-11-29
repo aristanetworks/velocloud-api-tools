@@ -1,6 +1,6 @@
 import dataclasses
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import NoneType
 from typing import (
@@ -48,6 +48,7 @@ from pyvelo.core import layers as core_layers
 from pyvelo.core import owned as core_owned
 from pyvelo.core.layers import inner_adapter
 from pyvelo.engine.annotations import (
+    OWNERS,
     Annotation,
     Default,
     Encoding,
@@ -63,6 +64,7 @@ from pyvelo.engine.annotations import (
     Member,
     Names,
     NewItemId,
+    OwnOrder,
     Presence,
     Provides,
     RefersTo,
@@ -248,7 +250,7 @@ def _read_field(cls: type[BaseModel], attr: str, fi: FieldInfo) -> Field:
         node=read.node,
         required=fi.is_required() and not read.missing,
         nullable=read.nullable,
-        annotations=_annotations(cls, attr, fi, where),
+        annotations=_annotations(cls, attr, fi, where, read.node),
     )
 
 
@@ -324,7 +326,12 @@ def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | Non
         value = cast("Callable[[], object]", fi.default_factory)()
     else:
         return None
-    return None if value is MISSING else Default(_dump(cls, attr, value))
+    if value is MISSING:
+        return None
+    return Default(
+        _dump(cls, attr, value),
+        ("profile", "composed") if found.kind is core_layers.Kind.INHERITABLE else None,
+    )
 
 
 def _encoding(cls: type[VcoModel], attr: str, found: object) -> Encoding | None:
@@ -462,8 +469,19 @@ def _level_default(
     return _dump(cls, attr, value), False
 
 
+def _written_annotations(fi: FieldInfo, where: str, node: Node) -> list[Annotation]:
+    out = [
+        cast("Annotation", m)
+        for m in field_kind(fi).metadata
+        if isinstance(m, tuple(OWNERS))
+    ]
+    if any(isinstance(m, OwnOrder) for m in out) and not isinstance(node, List):
+        raise SchemaError(f"{where}: OwnOrder on a field that is not a list")
+    return out
+
+
 def _annotations(
-    cls: type[BaseModel], attr: str, fi: FieldInfo, where: str
+    cls: type[BaseModel], attr: str, fi: FieldInfo, where: str, node: Node
 ) -> tuple[Annotation, ...]:
     if not _is_model(cls):
         raise SchemaError(f"{where}: not a VcoModel")
@@ -478,6 +496,7 @@ def _annotations(
     if own is not None:
         out.append(own)
     out.extend(_read_markers(_MARKER_READERS, fi))
+    out.extend(_written_annotations(fi, where, node))
     return tuple(out)
 
 
@@ -634,9 +653,6 @@ def _read_map(args: tuple[object, ...], where: str) -> Node:
     key = _read(key_type, where).node
     if not isinstance(key, Scalar):
         raise SchemaError(f"{where}: a map key that is not a scalar {key_type!r}")
-    value_stripped = _strip(value_type, where)
-    if value_stripped is Any or value_stripped is object:
-        return Opaque()
     value = _read(value_type, where)
     return Map(key, value.node, value.nullable)
 
@@ -683,3 +699,13 @@ ROOTS: tuple[type[BaseModel], ...] = (
     ManagementPlaneData,
     *_enterprise_models(),
 )
+
+MODULE_ROOTS: Mapping[str, type[BaseModel]] = {
+    "deviceSettings": DeviceSettingsData,
+    "QOS": QosData,
+    "firewall": FirewallData,
+    "WAN": WanData,
+    "controlPlane": ControlPlaneData,
+    "imageUpdate": ImageUpdateData,
+    "managementPlane": ManagementPlaneData,
+}

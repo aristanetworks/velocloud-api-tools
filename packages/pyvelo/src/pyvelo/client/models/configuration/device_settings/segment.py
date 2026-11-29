@@ -48,6 +48,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.engine.annotations import Readded
 
 from .common import (
     AdvertiseDefaultRoutes,
@@ -267,7 +268,9 @@ class SegmentOspfBase(VcoModel):
 
 
 class SegmentOspf(SegmentOspfBase):
-    v6_detail: SegmentOspfBase = Field(default_factory=SegmentOspfBase)
+    v6_detail: Annotated[SegmentOspfBase, Readded()] = Field(
+        default_factory=SegmentOspfBase
+    )
 
 
 class BgpNetwork(VcoModel):
@@ -958,7 +961,7 @@ class DeviceSegment(VcoModel):
     multicast: SegmentMulticast | MISSING = MISSING
     ospf: SegmentOspf | MISSING = MISSING
     bgp: SegmentBgp | MISSING = MISSING
-    ecmp: SegmentEcmp | MISSING = MISSING
+    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",))] = MISSING
     routes: SegmentRoutes | MISSING = Field(default_factory=SegmentRoutes)
     authentication: SegmentAuthentication | MISSING = MISSING
     nat: SegmentNat | MISSING = MISSING

@@ -4,10 +4,29 @@ from typing import Literal
 
 from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
 
+type LayerName = Literal["edge", "profile", "composed"]
+
 
 @dataclass(frozen=True, slots=True)
 class Default:
     json: Json
+    layers: tuple[LayerName, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Equivalent:
+    name: str
+    canon: Callable[[Json], Json] = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Readded:
+    layers: tuple[LayerName, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnOrder:
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +149,9 @@ class LegacyNormalizer:
 
 type Annotation = (
     Default
+    | Equivalent
+    | Readded
+    | OwnOrder
     | ServerOwned
     | NewItemId
     | Secret
@@ -152,6 +174,9 @@ OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
     ServerOwned: "pyvelo.engine.normalize",
     NewItemId: "pyvelo.engine.normalize",
+    Equivalent: "pyvelo.engine.normalize",
+    Readded: "pyvelo.engine.normalize",
+    OwnOrder: "pyvelo.engine.normalize",
     Layering: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",
     Resolve: "pyvelo.engine.layers",

@@ -1,29 +1,39 @@
 from typing import Annotated, Any, cast
 
 import pytest
+from pydantic import Field
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
     QosData,
+)
+from pyvelo.client.models.configuration.device_settings.segment import (
+    DeviceSegment,
+    SegmentOspf,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import ByPresence, EdgeLocal, Layered, VcoModel, get_key_spec
 from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
     Default,
+    Equivalent,
     Layering,
     LegacyContextDefault,
     LegacyEdgeLocal,
     LegacyNormalizer,
     LegacyOverrideFlag,
+    OwnOrder,
     Presence,
+    Readded,
     Resolve,
     ServerOwned,
 )
 from pyvelo.engine.schema import (
+    MODULE_ROOTS,
     ROOTS,
     Keyed,
     List,
+    Map,
     Opaque,
     Scalar,
     SchemaError,
@@ -150,3 +160,67 @@ def test_any_in_a_union_is_not_a_scalar() -> None:
     node = schema_of(_AnyInAUnion).field("value").node
     assert isinstance(node, Union)
     assert [type(v) for v in node.variants] == [Scalar, Opaque]
+
+
+class _Passthrough(VcoModel):
+    ids: Annotated[list[int], OwnOrder(), Readded(("edge",))] = Field(
+        default_factory=list
+    )
+    name: Annotated[str, Equivalent("fold", lambda v: v)] = ""
+
+
+class _OwnOrderOnAScalar(VcoModel):
+    value: Annotated[int, OwnOrder()] = 0
+
+
+def test_a_display_default_is_for_the_profile_and_composed_layers() -> None:
+    default = schema_of(FirewallData).field("syslog_forwarding").annotation(Default)
+    assert default is not None
+    assert default.layers == ("profile", "composed")
+
+
+def test_a_pydantic_default_is_for_every_layer() -> None:
+    default = schema_of(QosRule).field("name").annotation(Default)
+    assert default is None or default.layers is None
+
+
+def test_ecmp_and_ospf_v6_are_readded() -> None:
+    assert schema_of(DeviceSegment).field("ecmp").annotation(Readded) == Readded(
+        ("profile",)
+    )
+    assert schema_of(SegmentOspf).field("v6_detail").annotation(Readded) == Readded()
+
+
+def test_an_engine_annotation_on_a_field_follows_the_translated_ones() -> None:
+    fields = schema_of(_Passthrough)
+    assert fields.field("ids").annotations[-2:] == (OwnOrder(), Readded(("edge",)))
+    assert fields.field("name").annotation(Equivalent) == Equivalent(
+        "fold", lambda v: [v]
+    )
+    assert fields.field("ids").annotation(Default) == Default([])
+    assert fields.field("ids").annotations.index(Default([])) < fields.field(
+        "ids"
+    ).annotations.index(OwnOrder())
+
+
+def test_own_order_on_a_field_that_is_not_a_list_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_OwnOrderOnAScalar\.value: OwnOrder"):
+        _ = schema_of(_OwnOrderOnAScalar).fields
+
+
+def test_a_map_of_anything_is_a_map() -> None:
+    nodes = [f.node for cls in reachable_classes(ROOTS) for f in schema_of(cls).fields]
+    assert any(isinstance(n, Map) and isinstance(n.value, Opaque) for n in nodes)
+
+
+def test_every_module_has_its_root() -> None:
+    assert set(MODULE_ROOTS) == {
+        "deviceSettings",
+        "QOS",
+        "firewall",
+        "WAN",
+        "controlPlane",
+        "imageUpdate",
+        "managementPlane",
+    }
+    assert all(cls in ROOTS for cls in MODULE_ROOTS.values())
