@@ -115,7 +115,7 @@ def _object_variant(
     return chosen, chosen.node
 
 
-def _field_changed(
+def field_changed(
     place: Place,
     field: Field,
     before: dict[str, Json],
@@ -144,8 +144,7 @@ def changed(
     here = root_place(obj) if place is None else place
     held = before if is_dict(before) else {}
     return any(
-        _field_changed(here, field, held, after, scope)
-        for field in layers.governed(obj)
+        field_changed(here, field, held, after, scope) for field in layers.governed(obj)
     )
 
 

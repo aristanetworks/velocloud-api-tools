@@ -173,6 +173,39 @@ def test_a_change_below_a_flag_inside_an_item_the_first_adds_is_refused() -> Non
     assert _refused_at(p, q) == SEGMENTS.child(ItemStep("")).child(FieldStep("css"))
 
 
+def test_a_governed_scalar_set_back_is_refused() -> None:
+    at = Path((FieldStep("ntp"), FieldStep("enabled")))
+    assert _refused_at({"ntp": {"enabled": True}}, {"ntp": {"enabled": False}}) == at
+
+
+def _addressing(cidr: str) -> Json:
+    return {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": cidr}}}}
+
+
+EDGE_DS = Scope("edge", "deviceSettings")
+
+
+@pytest.mark.parametrize("stored_ip", ["10.0.0.1", "10.0.0.2", "10.0.0.3"])
+def test_an_edge_local_change_below_a_flag_composes(stored_ip: str) -> None:
+    p, q = _addressing("10.0.0.1"), _addressing("10.0.0.2")
+    composed = compose(DS, p, q)
+    assert composed == q
+    s: Json = {
+        "routedInterfaces": [
+            {"name": "GE1", "override": False, "addressing": {"cidrIp": stored_ip}}
+        ]
+    }
+    want = _sequential(DS, EDGE_DS, s, p, q)
+    assert diff(DS, want, _sequential(DS, EDGE_DS, s, composed), EDGE_DS) == ()
+
+
+def test_an_edge_local_change_inside_an_item_the_first_adds_composes() -> None:
+    p: Json = {"routedInterfaces": {"GE9": {"_op": "add", "addressing": {}}}}
+    q: Json = {"routedInterfaces": {"GE9": {"addressing": {"cidrIp": "10.0.0.2"}}}}
+    want: Json = {"_op": "add", "addressing": {"cidrIp": "10.0.0.2"}}
+    assert compose(DS, p, q) == {"routedInterfaces": {"GE9": want}}
+
+
 def test_the_same_value_below_a_flag_composes() -> None:
     p: Json = {"ntp": {"enabled": True}}
     assert compose(DS, p, p) == p

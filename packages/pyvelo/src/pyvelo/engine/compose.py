@@ -56,7 +56,7 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import check_json
+from pyvelo.engine.reading import check_json, field_changed
 from pyvelo.engine.records import UNSCOPED, DocumentError
 from pyvelo.engine.schema import (
     ByValue,
@@ -228,6 +228,10 @@ def _flag_off_beside_change(
     ) and any(wire(key) not in flags for key in other)
 
 
+def _governed_change(within: Place, named: Field, a: Json, b: Json) -> bool:
+    return field_changed(within, named, {named.wire: a}, {named.wire: b}, UNSCOPED)
+
+
 def _positional(at: Place) -> bool:
     return isinstance(at.node, List) and isinstance(at.node.identity, Positional)
 
@@ -328,30 +332,38 @@ class _Composer:
         finally:
             self.built -= 1
 
-    def field(  # noqa: PLR0913 (the field's place, both sides and its flag)
-        self, here: Place, p: Json, pp: Path, q: Json, qp: Path, *, governed: bool
+    def field(
+        self,
+        at: tuple[Place, Field],
+        first: tuple[Json, Path],
+        then: tuple[Json, Path],
+        *,
+        governed: bool,
     ) -> Json:
-        inherits = layers.kind(here.field) == "inheritable"
+        (within, named), (p, pp), (q, qp) = at, first, then
+        here = field_place(within, named)
+        inherits = layers.kind(named) == "inheritable"
         merged = (self.inherited if inherits else self.value)(here, p, pp, q, qp)
-        if governed and self.flag_lost(here, (p, pp), (q, qp), merged):
+        if governed and self.flag_lost(at, first, then, merged):
             raise self.refuse(qp, pp)
         return merged
 
     def flag_lost(
         self,
-        here: Place,
+        at: tuple[Place, Field],
         first: tuple[Json, Path],
         then: tuple[Json, Path],
         merged: Json,
     ) -> bool:
-        (p, pp), (q, qp) = first, then
+        (within, named), (p, pp), (q, qp) = at, first, then
         if self.built:
-            return not same_json(merged, p)
+            return _governed_change(within, named, p, merged)
+        here = field_place(within, named)
         try:
             back = _Composer(self.root, self.inheritable).value(here, q, qp, p, pp)
         except DocumentError:
             return True
-        return not same_json(back, merged)
+        return _governed_change(within, named, back, merged)
 
     def inner(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
         if is_list(q):
@@ -400,26 +412,33 @@ class _Composer:
                 continue
             if named is None or mine is None:
                 if named is not None and self.built:
-                    self.check_new(field_place(chosen, named), governed, value, qp, pp)
+                    self.check_new((chosen, named), governed, value, qp, pp)
                 out[key] = copy_json(value)
                 continue
             step = FieldStep(named.wire)
             out[mine] = self.field(
-                field_place(chosen, named),
-                p[mine],
-                pp.child(step),
-                value,
-                qp.child(step),
+                (chosen, named),
+                (p[mine], pp.child(step)),
+                (value, qp.child(step)),
                 governed=named in governed,
             )
         self.groups(obj, (p, pp), (q, qp), out)
         return out
 
     def check_new(
-        self, child: Place, governed: tuple[Field, ...], q: Json, qp: Path, pp: Path
+        self,
+        at: tuple[Place, Field],
+        governed: tuple[Field, ...],
+        q: Json,
+        qp: Path,
+        pp: Path,
     ) -> None:
-        if child.field in governed or layers.holds_flags(child, q):
-            raise self.refuse(qp.child(child.path.steps[-1]), pp)
+        within, named = at
+        new = named in governed and field_changed(
+            within, named, {}, {named.wire: q}, UNSCOPED
+        )
+        if new or layers.holds_flags(field_place(within, named), q):
+            raise self.refuse(qp.child(FieldStep(named.wire)), pp)
 
     def groups(
         self,
