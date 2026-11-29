@@ -1,20 +1,41 @@
 import json
 import random
+from collections.abc import Iterator
 from typing import cast
 
-from hypothesis import HealthCheck, find, given, settings
+from hypothesis import find, given
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list, same_json
-from pyvelo.engine.schema import MODULE_ROOTS, List, Object, Union, schema_of
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Keyed,
+    List,
+    Map,
+    Node,
+    Object,
+    Tuple,
+    Union,
+    schema_of,
+)
 
+from .generate import generate
+from .mutate import MUTATIONS, edit
 from .strategies import (
-    MUTATIONS,
+    PROPERTY_SETTINGS,
     conforms,
     documents,
-    edit,
+    documents_and_edits,
     edited,
-    generate,
     opaque_json,
     values,
 )
@@ -22,6 +43,7 @@ from .strategies import (
 ROOT_SCHEMAS = [schema_of(cls) for cls in MODULE_ROOTS.values()]
 DEVICE = schema_of(DeviceSettingsData)
 QOS = schema_of(QosData)
+QOS_DOC = generate(QOS, random.Random(3), extras=True)
 
 
 def depth_of(value: Json) -> int:
@@ -32,6 +54,7 @@ def depth_of(value: Json) -> int:
     return 0
 
 
+@PROPERTY_SETTINGS
 @given(
     st.sampled_from(ROOT_SCHEMAS).flatmap(lambda r: st.tuples(st.just(r), documents(r)))
 )
@@ -40,17 +63,16 @@ def test_documents_have_their_root_shape(case: tuple[Object, Json]) -> None:
     assert conforms(root, doc)
 
 
+@PROPERTY_SETTINGS
 @given(
     st.sampled_from(ROOT_SCHEMAS).flatmap(
-        lambda r: documents(r).flatmap(
-            lambda d: st.tuples(st.just(r), st.just(d), edited(r, d))
-        )
+        lambda r: st.tuples(st.just(r), documents_and_edits(r))
     )
 )
 def test_an_edited_document_keeps_its_shape_and_differs(
-    case: tuple[Object, Json, Json],
+    case: tuple[Object, tuple[Json, Json]],
 ) -> None:
-    root, doc, changed = case
+    root, (doc, changed) = case
     assert conforms(root, changed)
     assert not same_json(doc, changed)
 
@@ -63,6 +85,7 @@ def test_keyed_items_have_distinct_keys() -> None:
         .node,
     )
 
+    @PROPERTY_SETTINGS
     @given(values(rules))
     def check(items: Json) -> None:
         names = [
@@ -72,6 +95,106 @@ def test_keyed_items_have_distinct_keys() -> None:
         assert len(present) == len(set(map(json.dumps, present)))
 
     check()
+
+
+def pick_variant(union: Union, value: Json) -> Node | None:
+    if union.tag is not None:
+        index = union.tag.read(value) if is_dict(value) else None
+        return None if index is None else union.variants[index]
+    shaped = Object | Map if is_dict(value) else List | Tuple if is_list(value) else ()
+    return next((v for v in union.variants if isinstance(v, shaped)), None)
+
+
+def children(node: Node, value: Json) -> Iterator[tuple[Node, Json]]:
+    if isinstance(node, Union):
+        variant = pick_variant(node, value)
+        if variant is not None:
+            yield variant, value
+    elif isinstance(node, Object) and is_dict(value):
+        yield from ((f.node, value[f.wire]) for f in node.fields if f.wire in value)
+    elif isinstance(node, List) and is_list(value):
+        yield from ((node.item, item) for item in value)
+    elif isinstance(node, Map) and is_dict(value):
+        yield from ((node.value, item) for item in value.values())
+    elif isinstance(node, Tuple) and is_list(value):
+        yield from zip(node.items, value, strict=False)
+
+
+def keyed_lists(node: Node, value: Json) -> Iterator[tuple[List, list[Json]]]:
+    if isinstance(node, List) and isinstance(node.identity, Keyed) and is_list(value):
+        yield node, value
+    for child, item in children(node, value):
+        yield from keyed_lists(child, item)
+
+
+def read_attrs(node: Node, item: Json, dotted: str) -> Value:
+    current: Value = item
+    for attr in dotted.split("."):
+        target = pick_variant(node, current) if isinstance(node, Union) else node
+        if not (isinstance(target, Object) and is_dict(current)):
+            return ABSENT
+        f = next((f for f in target.fields if f.attr == attr), None)
+        if f is None or f.wire not in current:
+            return ABSENT
+        node, current = f.node, current[f.wire]
+    return current
+
+
+def canon(value: Value, *, fold: bool) -> str:
+    if isinstance(value, Absent):
+        return "absent"
+    if isinstance(value, str) and fold:
+        value = value.lower()
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        value = float(value)
+    return json.dumps(value)
+
+
+def assert_distinct_keys(root: Object, doc: Json) -> int:
+    several = 0
+    for node, items in keyed_lists(root, doc):
+        identity = cast("Keyed", node.identity)
+        fold = identity.fold_case
+        keys: list[tuple[str, ...]] = []
+        alts: list[str] = []
+        for item in items:
+            parts = [read_attrs(node.item, item, path) for path in identity.key]
+            assert not any(isinstance(p, Absent) for p in parts)
+            keys.append(tuple(canon(p, fold=fold) for p in parts))
+            alt = read_attrs(node.item, item, identity.alt) if identity.alt else ABSENT
+            if not isinstance(alt, Absent):
+                alts.append(canon(alt, fold=False))
+        assert len(keys) == len(set(keys))
+        assert len(alts) == len(set(alts))
+        several += len(items) > 1
+    return several
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.sampled_from(ROOT_SCHEMAS).flatmap(
+        lambda r: st.tuples(st.just(r), documents_and_edits(r))
+    )
+)
+def test_every_keyed_list_has_distinct_keys_and_alt_keys(
+    case: tuple[Object, tuple[Json, Json]],
+) -> None:
+    root, (doc, changed) = case
+    _ = assert_distinct_keys(root, doc)
+    _ = assert_distinct_keys(root, changed)
+
+
+def test_chained_edits_keep_keys_distinct_and_lists_hold_several_items() -> None:
+    several = 0
+    for seed in range(150):
+        rng = random.Random(seed)
+        for root in ROOT_SCHEMAS:
+            doc = generate(root, rng, extras=True)
+            several += assert_distinct_keys(root, doc)
+            for _ in range(3):
+                doc = edit(root, doc, rng)
+                several += assert_distinct_keys(root, doc)
+    assert several > 1000
 
 
 def list_at(root: Object, *path: str) -> List:
@@ -89,6 +212,7 @@ TAGGED_LISTS = [
 ]
 
 
+@PROPERTY_SETTINGS
 @given(
     st.sampled_from(TAGGED_LISTS).flatmap(
         lambda node: st.tuples(st.just(node), values(node))
@@ -121,10 +245,11 @@ def test_documents_carry_extra_keys() -> None:
     _ = find(
         documents(QOS),
         lambda doc: "__extra_1" in cast("dict[str, Json]", doc),
-        settings=settings(max_examples=100),
+        settings=PROPERTY_SETTINGS,
     )
 
 
+@PROPERTY_SETTINGS
 @given(opaque_json())
 def test_opaque_json_is_json_of_depth_at_most_three(value: Json) -> None:
     assert depth_of(value) <= 3
@@ -152,20 +277,6 @@ def test_an_edit_leaves_the_edited_document_alone() -> None:
     assert same_json(doc, before)
 
 
-def test_an_edit_keeps_sibling_keys_distinct() -> None:
-    for seed in range(60):
-        rng = random.Random(seed)
-        doc = generate(QOS, rng)
-        changed = cast("dict[str, Json]", edit(QOS, doc, rng))
-        for segment in cast("list[dict[str, Json]]", changed.get("segments", [])):
-            names = [
-                cast("dict[str, Json]", r).get("name")
-                for r in cast("list[Json]", segment.get("rules", []))
-            ]
-            present = [json.dumps(n) for n in names if n is not None]
-            assert len(present) == len(set(present))
-
-
 def test_an_edit_of_a_document_the_generator_never_makes() -> None:
     odd: Json = {
         "segments": [
@@ -182,15 +293,20 @@ def test_an_edit_of_a_document_the_generator_never_makes() -> None:
         assert not same_json(odd, changed)
 
 
-@settings(
-    max_examples=100,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
-)
-@given(st.randoms())
-def test_an_edit_always_differs_even_for_a_small_document(rng: random.Random) -> None:
-    doc = generate(QOS, rng, max_depth=1)
-    assert not same_json(doc, edit(QOS, doc, rng))
+@PROPERTY_SETTINGS
+@given(documents_and_edits(QOS, max_depth=1))
+def test_an_edit_always_differs_even_for_a_small_document(
+    case: tuple[Json, Json],
+) -> None:
+    doc, changed = case
+    assert not same_json(doc, changed)
+
+
+@PROPERTY_SETTINGS
+@given(st.just(QOS_DOC).flatmap(lambda doc: edited(QOS, doc)))
+def test_edited_edits_a_given_document(changed: Json) -> None:
+    assert conforms(QOS, changed)
+    assert not same_json(QOS_DOC, changed)
 
 
 def test_generated_device_settings_have_keyed_lists_of_several_items() -> None:
@@ -198,7 +314,15 @@ def test_generated_device_settings_have_keyed_lists_of_several_items() -> None:
         segments = cast("dict[str, Json]", doc).get("segments", [])
         return len(cast("list[Json]", segments)) >= 2
 
-    _ = find(documents(DEVICE), several, settings=settings(max_examples=100))
+    _ = find(documents(DEVICE), several, settings=PROPERTY_SETTINGS)
+
+
+def test_a_failing_document_shrinks_to_a_small_one() -> None:
+    def has_segment(doc: Json) -> bool:
+        return bool(cast("dict[str, Json]", doc).get("segments"))
+
+    found = find(documents(DEVICE), has_segment, settings=PROPERTY_SETTINGS)
+    assert len(json.dumps(found)) < 1000
 
 
 def test_every_kind_of_edit_applies_to_some_document() -> None:
