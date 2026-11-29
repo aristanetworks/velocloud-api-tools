@@ -563,6 +563,8 @@ def _readings(
     scalar = selector if wanted is None else wanted
     yield "alt", _by_scalar(place, items, scalar, alt_of, scope)
     yield "label", _by_scalar(place, items, scalar, _label, scope)
+    if scalar != selector:
+        yield "label", _by_scalar(place, items, selector, _label, scope)
 
 
 def selection(

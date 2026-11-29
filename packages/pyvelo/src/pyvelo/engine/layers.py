@@ -76,6 +76,10 @@ def _kept(field: Field, edge: Value) -> bool:
     return isinstance(encoding, Flag) and encoding.presence_wins and is_dict(edge)
 
 
+def runs_local(field: Field, edge: Value) -> bool:
+    return is_local(field, edge) or _kept(field, edge)
+
+
 def _without_flag(field: Field, value: Value) -> Value:
     encoding = _encoding(field)
     if not isinstance(encoding, Flag) or not is_dict(value):
@@ -89,7 +93,7 @@ def _display_default(field: Field, scope: Scope) -> Value:
 
 
 def runs_with(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
-    if is_local(field, edge) or _kept(field, edge):
+    if runs_local(field, edge):
         return _without_flag(field, edge)
     if not isinstance(profile, Absent):
         return _without_flag(field, profile)

@@ -207,3 +207,11 @@ def test_an_added_item_turns_on_no_flag() -> None:
     (network,) = networks
     assert is_dict(network)
     assert network.get("override") is not True
+
+
+def test_null_inherits_an_edge_object_that_runs_by_its_presence() -> None:
+    root = schema_of(QosData)
+    stored = qos_edge({"lsInputType": "weight", "override": False})
+    document: Json = {"segments": {'""': {"cos_mapping": None}}}
+    value = read_document(root, document, stored, ctx=Context(EDGE_QOS)).value
+    assert value == {"segments": [{"segment": {"name": ""}}]}

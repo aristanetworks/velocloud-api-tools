@@ -716,3 +716,19 @@ def test_a_key_part_its_field_holds_only_as_text_stays_text() -> None:
     root = schema_of(_Hops)
     result = target(root, {"hops": {"d,true": {"cost": 1}}}, {"hops": []})
     assert result == {"hops": [{"dest": "d", "prefix": "true", "cost": 1}]}
+
+
+def test_a_label_written_like_a_number_selects_its_item() -> None:
+    root = schema_of(_Vlans)
+    stored: Json = {"vlans": [{"vlanId": 1, "name": "5"}]}
+    result = target(root, {"vlans": {"5": {"name": "z"}}}, stored)
+    assert result == {"vlans": [{"vlanId": 1, "name": "z"}]}
+
+
+def test_an_add_is_not_read_as_another_items_label() -> None:
+    root = schema_of(_Vlans)
+    stored: Json = {"vlans": [{"vlanId": 1, "name": "40"}]}
+    result = target(root, {"vlans": {"40": {"_op": "add", "name": "n"}}}, stored)
+    assert result == {
+        "vlans": [{"vlanId": 1, "name": "40"}, {"vlanId": 40, "name": "n"}]
+    }

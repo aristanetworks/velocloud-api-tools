@@ -1103,7 +1103,7 @@ class _Reader:
         if layers.inherits_here(named, self.scope):
             if pinned:
                 raise DocumentError(slot.here.path, "null_refused")
-            if layers.is_local(named, slot.old):
+            if layers.runs_local(named, slot.old):
                 return layers.inherit(named, slot.old)
             return _KEEP
         if named.nullable:
@@ -1540,6 +1540,8 @@ class _Items:
             self.add(where, op, op.body, selector)
             return
         found = self.find(self.stored, selector)
+        if op.kind == "add" and found.by == "label":
+            found = Selection(())
         if len(found.positions) > 1:
             data: dict[str, Json] = {"positions": list(found.positions)}
             raise DocumentError(where, "several_items", data)
