@@ -9,6 +9,7 @@ once.
 """
 
 import copy
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -44,6 +45,7 @@ QOS = "QOS"
 FIREWALL = "firewall"
 UPDATE = "configuration/updateConfigurationModule"
 GUEST_ID = GUEST[0]
+GLOBAL_ALLOW_ANY = str(uuid.uuid5(uuid.NAMESPACE_URL, "global-allow-any"))
 
 
 async def global_only(*, with_defaults: bool = True) -> ConfigState:
@@ -52,7 +54,8 @@ async def global_only(*, with_defaults: bool = True) -> ConfigState:
     Its QoS ``defaults`` are the template's unless *with_defaults* is false.
     """
     entry = qos_entry(GLOBAL) if with_defaults else qos_entry(GLOBAL, defaults=MISSING)
-    return await profile_state([ds_entry(GLOBAL)], [entry], [firewall_entry(GLOBAL)])
+    firewall = firewall_entry(GLOBAL, rule_logical_id=GLOBAL_ALLOW_ANY)
+    return await profile_state([ds_entry(GLOBAL)], [entry], [firewall])
 
 
 def rule(name: str) -> dict[str, Any]:
