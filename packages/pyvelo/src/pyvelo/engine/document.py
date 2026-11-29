@@ -1389,6 +1389,8 @@ class _Reader:
         local = layers.is_local(anchor, _held_value(anchor, within.held))
         if not local and all(equal for _, equal in read.values()):
             return dict.fromkeys(given, _KEEP)
+        if not local:
+            _ = self.source(next(s for s in slots if s.named is anchor), group)
         outcomes: dict[str, _Outcome] = {}
         for slot in slots:
             out = read.get(slot.named.wire, (_KEEP, True))[0]
@@ -1402,14 +1404,18 @@ class _Reader:
             self.reached.append(slot.here.path)
         return outcomes
 
-    def copied(self, slot: _Slot, group: Group) -> Json:
+    def source(self, slot: _Slot, group: Group) -> Json:
         member = slot.named
         source = layers.runs_with(member, slot.old, slot.profile, self.scope)
         if _absent_or_null(source):
             source = default_of(member, Scope("profile", self.scope.module))
         if isinstance(source, Absent) or source is None:
             raise DocumentError(slot.here.path, "layer", {"group": group.name})
-        return layers.make_local(member, strip_owned(slot.here, source, self.scope))
+        return source
+
+    def copied(self, slot: _Slot, group: Group) -> Json:
+        source = self.source(slot, group)
+        return layers.make_local(slot.named, strip_owned(slot.here, source, self.scope))
 
 
 @dataclass(slots=True)

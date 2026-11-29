@@ -1,10 +1,20 @@
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 import pytest
 from pydantic import MISSING
 from pydantic import Field as ModelField
-from pyvelo.core import VcoModel
+from pyvelo.core import (
+    ByPresence,
+    Default,
+    Edge,
+    Inheritable,
+    Layered,
+    MemberOf,
+    OwnedGroup,
+    VcoModel,
+)
 from pyvelo.core.fields import KeyField
+from pyvelo.core.layers import L
 from pyvelo.engine.annotations import ServerOwned
 from pyvelo.engine.diff import Move, Set
 from pyvelo.engine.document import (
@@ -357,3 +367,30 @@ def test_at_nests_the_document() -> None:
     result = target(QOS, {"name": "Web2"}, s, at=where, ctx=ctx)
     assert result == target(QOS, nested, s, ctx=ctx)
     assert result == qos({"name": "Web2"})
+
+
+class _Half(VcoModel):
+    a: int = 0
+
+
+class _HalfBundle(VcoModel):
+    first: _Half
+    second: _Half | None
+
+
+class _NullAnchor(Layered[L]):
+    first: Annotated[
+        Inheritable[_Half], ByPresence(), MemberOf("pair"), Default(factory=_Half)
+    ] = ModelField(default=...)
+    second: Annotated[
+        Inheritable[_Half | None], ByPresence(), MemberOf("pair"), Default(None)
+    ] = ModelField(default=...)
+    pair: ClassVar[OwnedGroup] = OwnedGroup("pair", anchor="second", bundle=_HalfBundle)
+
+
+def test_a_group_whose_anchor_runs_null_cannot_be_made_local() -> None:
+    root = schema_of(_NullAnchor[Edge])
+    ctx = Context(Scope("edge"), profile={"first": {"a": 2}, "second": None})
+    doc: Json = {"first": {"a": 9}, "second": {"a": 3}}
+    error = refused(root, doc, {}, ctx=ctx)
+    assert (error.rule, error.path) == ("layer", at("second"))
