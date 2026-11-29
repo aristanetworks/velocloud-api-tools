@@ -1,24 +1,23 @@
+from collections.abc import Iterator
+from itertools import count
 from typing import get_args
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.engine.diff import Rules, apply, diff
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.diff import Remove, Replace, Rules, Set, apply, diff
+from pyvelo.engine.json import Json, Value, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import normalize
+from pyvelo.engine.pairing import value_at
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
-from .generate import Chooser, generate
-from .mutate import edit
-from .strategies import PROPERTY_SETTINGS, documents, documents_and_edits
-
-LAWS = settings(
+from .strategies import (
     PROPERTY_SETTINGS,
-    suppress_health_check=[
-        *PROPERTY_SETTINGS.suppress_health_check,
-        HealthCheck.large_base_example,
-    ],
+    documents,
+    documents_and_edits,
+    raw_and_edits,
+    strip_extras,
 )
 
 SCOPES = [
@@ -27,26 +26,28 @@ SCOPES = [
     for layer in get_args(Layer.__value__)
 ]
 
+_TAG = "__tag_"
 
-def strip_extras(value: Json) -> Json:
+
+def _tag_extras(value: Json, tags: Iterator[int]) -> Json:
     if is_dict(value):
         return {
-            key: strip_extras(item)
+            key: f"{_TAG}{next(tags)}"
+            if key.startswith("__extra_")
+            else _tag_extras(item, tags)
             for key, item in value.items()
-            if not key.startswith("__extra_")
         }
     if is_list(value):
-        return [strip_extras(item) for item in value]
+        return [_tag_extras(item, tags) for item in value]
     return value
 
 
-def _raw_and_edit(root: Object, rng: Chooser) -> tuple[Json, Json]:
-    raw = generate(root, rng, extras=True)
-    return raw, edit(root, strip_extras(raw), rng)
-
-
-def raw_and_edits(root: Object) -> st.SearchStrategy[tuple[Json, Json]]:
-    return st.randoms(use_true_random=False).map(lambda rng: _raw_and_edit(root, rng))
+def _tags(value: Value) -> set[str]:
+    if is_dict(value):
+        return {tag for item in value.values() for tag in _tags(item)}
+    if is_list(value):
+        return {tag for item in value for tag in _tags(item)}
+    return {value} if isinstance(value, str) and value.startswith(_TAG) else set()
 
 
 def _setup(module: str, layer: Layer) -> tuple[Object, Scope]:
@@ -54,7 +55,7 @@ def _setup(module: str, layer: Layer) -> tuple[Object, Scope]:
 
 
 @pytest.mark.parametrize(("module", "layer"), SCOPES)
-@LAWS
+@PROPERTY_SETTINGS
 @given(data=st.data())
 def test_w1_no_edit_changes_nothing(
     module: str, layer: Layer, data: st.DataObject
@@ -68,7 +69,7 @@ def test_w1_no_edit_changes_nothing(
 
 @pytest.mark.parametrize(("module", "layer"), SCOPES)
 @pytest.mark.parametrize("rules", get_args(Rules.__value__))
-@LAWS
+@PROPERTY_SETTINGS
 @given(data=st.data())
 def test_d1_a_value_has_no_difference_with_itself(
     module: str, layer: Layer, rules: Rules, data: st.DataObject
@@ -79,7 +80,7 @@ def test_d1_a_value_has_no_difference_with_itself(
 
 
 @pytest.mark.parametrize(("module", "layer"), SCOPES)
-@LAWS
+@PROPERTY_SETTINGS
 @given(data=st.data())
 def test_d2_exact_applying_the_difference_gives_the_other_value(
     module: str, layer: Layer, data: st.DataObject
@@ -90,7 +91,7 @@ def test_d2_exact_applying_the_difference_gives_the_other_value(
 
 
 @pytest.mark.parametrize(("module", "layer"), SCOPES)
-@LAWS
+@PROPERTY_SETTINGS
 @given(data=st.data())
 def test_d2_vco_applying_the_difference_leaves_no_difference(
     module: str, layer: Layer, data: st.DataObject
@@ -102,23 +103,35 @@ def test_d2_vco_applying_the_difference_leaves_no_difference(
 
 
 @pytest.mark.parametrize(("module", "layer"), SCOPES)
-@LAWS
+@PROPERTY_SETTINGS
 @given(data=st.data())
 def test_d3_applying_to_the_raw_value_touches_only_the_edits(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    r, b = data.draw(raw_and_edits(root))
+    raw, b = data.draw(raw_and_edits(root))
+    r = _tag_extras(raw, count())
     a = strip_extras(r)
     edits = diff(root, a, b, scope, "exact")
     result = apply(root, edits, r, scope)
-    assert same_json(strip_extras(result), strip_extras(b))
+    assert same_json(strip_extras(result), b)
     if not edits:
         assert same_json(result, r)
+    current = r
+    for edit in edits:
+        target = (
+            value_at(root, current, edit.path, scope=scope)
+            if isinstance(edit, Set | Replace | Remove)
+            else None
+        )
+        after = apply(root, (edit,), current, scope)
+        assert _tags(current) - _tags(after) <= _tags(target)
+        current = after
+    assert same_json(current, result)
 
 
 @pytest.mark.parametrize(("module", "layer"), SCOPES)
-@LAWS
+@PROPERTY_SETTINGS
 @given(data=st.data())
 def test_d4_a_value_and_its_normal_form_do_not_differ(
     module: str, layer: Layer, data: st.DataObject

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import cast
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel
@@ -471,3 +472,24 @@ def test_equal_items_that_share_an_id_pair_in_order() -> None:
         {"name": "Web", "ruleLogicalId": "a"},
     ]
     assert pair_items(RULES, rules, rules, SCOPE).pairs == ((0, 0), (1, 1))
+
+
+@pytest.mark.parametrize("ids", [("A", "B"), ("B", "A")])
+def test_repeated_keys_told_apart_only_by_an_id_make_the_list_whole(
+    ids: tuple[str, str],
+) -> None:
+    xs: list[Json] = [{"name": "Web", "ruleLogicalId": i} for i in ids]
+    ys: list[Json] = [{"name": "Web"}]
+    assert pair_items(RULES, xs, ys, SCOPE) == Matching((), (0, 1), (0,), whole=True)
+
+
+@pytest.mark.parametrize("bare", [0, 1])
+def test_an_item_without_an_id_pairs_with_its_equal_whatever_the_order(
+    bare: int,
+) -> None:
+    xs: list[Json] = [{"name": "Web", "ruleLogicalId": "A"}]
+    xs.insert(bare, {"name": "Web"})
+    ys: list[Json] = [{"name": "Web"}]
+    assert pair_items(RULES, xs, ys, SCOPE) == Matching(
+        ((bare, 0),), (1 - bare,), (), whole=False
+    )

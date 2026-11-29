@@ -3,7 +3,7 @@ from typing import get_args
 
 from hypothesis import HealthCheck, event, settings
 from hypothesis import strategies as st
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import (
     ByValue,
@@ -37,13 +37,19 @@ __all__ = [
     "key_scalars",
     "opaque_json",
     "paths",
+    "raw_and_edits",
+    "strip_extras",
     "values",
 ]
 
 PROPERTY_SETTINGS = settings(
     deadline=None,
     max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "100")),
-    suppress_health_check=[HealthCheck.data_too_large, HealthCheck.too_slow],
+    suppress_health_check=[
+        HealthCheck.data_too_large,
+        HealthCheck.too_slow,
+        HealthCheck.large_base_example,
+    ],
 )
 
 type Option = st.SearchStrategy[tuple[Step, Node]]
@@ -199,4 +205,29 @@ def documents_and_edits(
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
         lambda rng: _document_and_edit(root, rng, max_depth)
+    )
+
+
+def strip_extras(value: Json) -> Json:
+    if is_dict(value):
+        return {
+            key: strip_extras(item)
+            for key, item in value.items()
+            if not key.startswith("__extra_")
+        }
+    if is_list(value):
+        return [strip_extras(item) for item in value]
+    return value
+
+
+def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
+    raw = generate(root, rng, max_depth=max_depth, extras=True)
+    return raw, edit(root, strip_extras(raw), rng)
+
+
+def raw_and_edits(
+    root: Object, *, max_depth: int = 6
+) -> st.SearchStrategy[tuple[Json, Json]]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: _raw_and_edit(root, rng, max_depth)
     )

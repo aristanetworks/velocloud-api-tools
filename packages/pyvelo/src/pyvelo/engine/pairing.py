@@ -249,28 +249,16 @@ class _Pairing:
 
     def alike(
         self,
-        token_a: Callable[[int], Hashable | None],
-        token_b: Callable[[int], Hashable | None],
+        token_a: Callable[[int], Hashable],
+        token_b: Callable[[int], Hashable],
     ) -> None:
-        waiting: dict[Hashable, list[int]] = {}
+        waiting: dict[tuple[_Id, Hashable], list[int]] = {}
         for j in self.rest_b:
-            token = token_b(j)
-            if token is not None:
-                waiting.setdefault(token, []).append(j)
+            waiting.setdefault((self.ids_b[j], token_b(j)), []).append(j)
         for i in list(self.rest_a):
-            token = token_a(i)
-            queue = [] if token is None else waiting.get(token, [])
-            j = next(
-                (
-                    j
-                    for j in queue
-                    if not _apart(self.ids_a[i], self.ids_b[j], keyed=self.keyed)
-                ),
-                None,
-            )
-            if j is not None:
-                queue.remove(j)
-                self.pair(i, j)
+            queue = waiting.get((self.ids_a[i], token_a(i)))
+            if queue:
+                self.pair(i, queue.pop(0))
 
     def in_order(self) -> None:
         bare_a = [i for i in self.rest_a if self.ids_a[i].alt is None]
@@ -290,7 +278,9 @@ class _Pairing:
             if queue:
                 self.pair(i, queue.pop(0))
 
-    def told_apart(self) -> bool:
+    def told_apart(
+        self, normal_a: dict[int, Hashable], normal_b: dict[int, Hashable]
+    ) -> bool:
         for i in self.rest_a:
             x = self.ids_a[i]
             if x.key is None and x.alt is None:
@@ -299,6 +289,8 @@ class _Pairing:
                 y = self.ids_b[j]
                 shared = x.key is not None and x.key == y.key
                 if shared and (x.alt is None or y.alt is None):
+                    return False
+                if normal_a[i] == normal_b[j] and not _apart(x, y, keyed=True):
                     return False
         return True
 
@@ -337,7 +329,7 @@ def pair_items(
         run.in_order()
     elif isinstance(identity, ByValue):
         run.by_value()
-    whole = keyed and not run.told_apart()
+    whole = keyed and not run.told_apart(normal_a, normal_b)
     return run.matching(whole=whole)
 
 

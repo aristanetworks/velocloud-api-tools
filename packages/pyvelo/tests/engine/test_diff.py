@@ -24,6 +24,7 @@ from pyvelo.engine.diff import (
     diff,
 )
 from pyvelo.engine.json import ABSENT, Json, same_json
+from pyvelo.engine.normalize import normalize
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
@@ -273,3 +274,28 @@ def test_equal_items_that_share_an_id_are_no_edit() -> None:
         "links": [{"logicalId": "L1", "classesOfService": {"classesOfService": cos}}]
     }
     assert diff(wan, a, a, Scope("edge", "WAN")) == ()
+
+
+def test_items_told_apart_only_by_an_owned_id_equal_their_normal_form() -> None:
+    a = doc({"ruleLogicalId": "1"}, {"ruleLogicalId": "2"})
+    normal = normalize(QOS, a, PROFILE)
+    assert normal == {
+        "segments": [{"segment": {"name": "Global Segment"}, "rules": [{}, {}]}]
+    }
+    assert diff(QOS, a, normal, PROFILE) == ()
+
+
+@pytest.mark.parametrize("ids", [("A", "B"), ("B", "A")])
+def test_a_removed_item_that_cannot_be_identified_replaces_the_list(
+    ids: tuple[str, str],
+) -> None:
+    items: list[dict[str, Json]] = [{"name": "Web", "ruleLogicalId": i} for i in ids]
+    stored: list[Json] = [*items]
+    a = doc(*items)
+    b = doc({"name": "Web"})
+    rules = Path(
+        (FieldStep("segments"), ItemStep("Global Segment"), FieldStep("rules"))
+    )
+    edits = diff(QOS, a, b, PROFILE)
+    assert edits == (Replace(rules, stored, [{"name": "Web"}]),)
+    assert same_json(apply(QOS, edits, a, PROFILE), b)
