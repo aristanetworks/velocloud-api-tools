@@ -104,7 +104,7 @@ def _target_parity(
         return
     nodeid: str = request.node.nodeid
     target_parity.record(nodeid, outcomes)
-    if not target_parity.strict() or target_parity.updating():
+    if target_parity.updating():
         return
     failure = target_parity.failure(nodeid, outcomes)
     if failure is not None:

@@ -1,6 +1,7 @@
 from typing import Annotated
 
-from pydantic import MISSING
+import pytest
+from pydantic import MISSING, BeforeValidator
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration.device_settings.segment import (
     DnsPrimaryProvider,
@@ -72,6 +73,14 @@ def test_a_class_the_schema_refuses_is_skipped() -> None:
     assert outcome == Outcome("skipped", None, "_Flagged")
 
 
+@pytest.mark.parametrize(
+    "patch", [{"rows": {True: {}}}, {"rows": {("a",): {}, "a": {}}}]
+)
+def test_a_patch_with_no_json_form_is_skipped(patch: object) -> None:
+    outcome = compare(_Rows, {}, patch, refusal("not_json"), CTX)
+    assert outcome == Outcome("skipped", None, "no JSON form")
+
+
 def test_new_item_ids_the_stored_value_lacks_are_blanked() -> None:
     root = schema_of(_Rows)
     before: Json = {"rows": [{"name": "a", "rowId": "kept"}]}
@@ -114,6 +123,14 @@ def test_an_empty_object_left_inherited_on_an_edge_is_listed() -> None:
     )
     reading = Reading({"settings": {}})
     category = classify({}, reading, {"settings": {}}, (edit,), "edge")
+    assert category == "empty_object_stays_inherited"
+
+
+def test_an_empty_object_under_its_attribute_name_is_listed() -> None:
+    path = Path((FieldStep("cosMapping"), FieldStep("override")))
+    edit = Set(path, before=True, after=False)
+    reading = Reading({"cosMapping": {}})
+    category = classify({}, reading, {"cos_mapping": {}}, (edit,), "edge")
     assert category == "empty_object_stays_inherited"
 
 
@@ -163,3 +180,38 @@ def test_every_row_of_the_golden_file_is_a_listed_category() -> None:
     assert all(len(row) == 3 for row in rows)
     assert all(row[1] in CATEGORIES and int(row[2]) > 0 for row in rows)
     assert lines == sorted(lines)
+
+
+def test_a_text_two_readings_took_to_two_items_is_listed() -> None:
+    category = classify(refusal("several_items"), Reading({}), {}, (), None)
+    assert category == "key_typed_by_field"
+
+
+def test_null_set_where_nothing_or_null_is_stored_is_listed() -> None:
+    edit = Set(Path((FieldStep("both"),)), before=ABSENT, after=None)
+    category = classify({}, Reading({"both": None}), {"both": None}, (edit,), None)
+    assert category == "null_sets_null"
+
+
+def test_a_flag_kept_on_a_profile_is_listed() -> None:
+    path = Path((FieldStep("lan"), FieldStep("override")))
+    edit = Set(path, before=ABSENT, after=True)
+    category = classify({}, Reading({}), {}, (edit,), "profile")
+    assert category == "profile_flag_kept"
+
+
+def test_a_selector_form_that_is_an_items_key_is_listed() -> None:
+    edit = Set(Path((FieldStep("count"),)), before=1, after=2)
+    before: Json = {"rows": [{"name": "#0"}]}
+    patch = {"rows": {"#0": {"level": 1}}}
+    category = classify({}, Reading({}), patch, (edit,), None, before=before)
+    assert category == "selector_syntax_over_key"
+
+
+class _Lowered(VcoModel):
+    label: Annotated[str, BeforeValidator(str.lower)] = ""
+
+
+def test_a_value_the_model_rewrites_into_the_old_result_is_listed() -> None:
+    outcome = compare(_Lowered, {"label": ""}, {"label": "X"}, {"label": "x"}, CTX)
+    assert (outcome.kind, outcome.category) == ("listed", "model_rewrites")
