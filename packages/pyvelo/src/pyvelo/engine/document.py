@@ -1201,7 +1201,11 @@ class _Reader:
     def refuse_repeats(
         self, here: Place, given: list[Json], paired: Mapping[int, int]
     ) -> None:
-        keys: set[str] = set()
+        keys = {
+            key_text(key)
+            for index in paired
+            if (key := key_of(here, given[index], self.scope)) is not None
+        }
         alts: set[str] = set()
         steps = ListKeys(here, given, self.scope)
         for index, item in enumerate(given):
@@ -1631,11 +1635,38 @@ class _Items:
                 self.reader.note(entry.where, "not_idempotent")
         return value
 
+    def ids(self, item: Json) -> tuple[str | None, str | None]:
+        key = key_of(self.here, item, self.scope)
+        alt = alt_of(self.here, item, self.scope)
+        return (
+            None if key is None else key_text(key),
+            None if alt is None else key_text(alt),
+        )
+
+    def refuse_taken(self, values: Mapping[int, Json]) -> None:
+        ids = {slot: self.ids(value) for slot, value in values.items()}
+        for entry in self.entries:
+            if entry.op.kind == "delete":
+                continue
+            mine = ids[entry.slot]
+            was = (None, None) if entry.new else self.ids(self.stored[entry.slot])
+            for part in (0, 1):
+                found = mine[part]
+                if found is None or found == was[part]:
+                    continue
+                if any(
+                    other[part] == found
+                    for slot, other in ids.items()
+                    if slot != entry.slot
+                ):
+                    raise DocumentError(entry.where, "exists")
+
     def result(self, old: Value) -> Json:
         values = dict(enumerate(self.stored)) | self.values
         for entry in self.entries:
             if not entry.new and entry.op.kind != "delete":
                 values[entry.slot] = self.change(entry)
+        self.refuse_taken(values)
         deleted = self.deleted()
         order = [i for i in range(len(self.stored)) if i not in deleted]
         order.extend(e.slot for e in self.entries if e.new and e.to is None)

@@ -482,3 +482,45 @@ def test_an_item_change_reads_under_the_list_variant_the_stored_items_fit() -> N
     doc: Json = {"segments": {"g": {"css": {"sites": {"#0": {"data": data}}}}}}
     reading = read_document(root, doc, stored, ctx=Context(scope))
     assert same_json(reading.value, stored)
+
+
+def _two_segments() -> Json:
+    return {
+        "segments": [
+            {"segment": {"segmentId": 0, "name": "Global Segment"}, "rules": []},
+            {"segment": {"segmentId": 1, "name": "Guest"}, "rules": []},
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "segments",
+    [
+        {"Guest": {"segment": {"segmentId": 0}}},
+        {"Global Segment": {"_op": "delete"}, "Guest": {"segment": {"segmentId": 0}}},
+        {"Other": {"_op": "add", "segment": {"segmentId": 0, "name": "Other"}}},
+        {
+            "A": {"_op": "add", "segment": {"segmentId": 7, "name": "A"}},
+            "B": {"_op": "add", "segment": {"segmentId": 7, "name": "B"}},
+        },
+        {"Guest": {"segment": {"name": "Global Segment"}}},
+        {"Guest": {"segment": {"name": "C"}}, "C": {"_op": "add", "segment": {}}},
+    ],
+)
+def test_an_item_cannot_take_a_key_or_alt_key_another_item_holds(
+    segments: dict[str, Json],
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            QOS, {"segments": segments}, _two_segments(), ctx=Context(PROFILE_QOS)
+        )
+    assert raised.value.rule == "exists"
+
+
+def test_a_list_value_cannot_give_a_paired_key_again() -> None:
+    given: list[Json] = [rule("Web"), rule("Web", priority=2)]
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            QOS, nest(RULES, given), qos(rule("Web")), ctx=Context(PROFILE_QOS)
+        )
+    assert raised.value.rule == "duplicate"
