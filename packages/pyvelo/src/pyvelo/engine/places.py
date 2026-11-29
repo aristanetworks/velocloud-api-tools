@@ -145,8 +145,23 @@ def _below_object(
 ) -> _Below:
     field = _fields_by_key(obj).get(wire)
     if field is None:
-        return None
+        return _below_opaque(place, value, FieldStep(wire))
     return field_place(place, field), _field_value(field, value)
+
+
+def _below_opaque(
+    place: Place, value: Json, step: FieldStep | AtStep | EntryStep
+) -> _Below:
+    below = Place(place.path.child(step), Opaque(), None)
+    match step, value:
+        case FieldStep(key) | EntryStep(str() as key), dict() if key in value:
+            return below, value[key]
+        case EntryStep(int() as number), dict() if str(number) in value:
+            return below, value[str(number)]
+        case AtStep(index), list() if index < len(value):
+            return below, value[index]
+        case _:
+            return None
 
 
 def _below_map(place: Place, value: dict[str, Json], key: str | int) -> _Below:
@@ -169,6 +184,8 @@ def _below_position(place: Place, value: list[Json], index: int) -> _Below:
 
 def _below(place: Place, value: Json, step: FieldStep | AtStep | EntryStep) -> _Below:
     match step, place.node, value:
+        case _, Opaque(), _:
+            return _below_opaque(place, value, step)
         case FieldStep(wire), Object() as obj, dict():
             return _below_object(place, obj, value, wire)
         case EntryStep(key), Map(), dict():

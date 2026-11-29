@@ -221,6 +221,20 @@ def test_value_at_below_a_value_of_the_wrong_shape_is_absent() -> None:
     assert value_at(HOLDER, [], Path((FieldStep("pair"),))) is ABSENT
 
 
+def test_value_at_reads_below_a_key_no_field_holds() -> None:
+    future: dict[str, Json] = {"a": [10, {"b": 5}], "7": 1}
+    doc: dict[str, Json] = {"futureKey": future}
+    children = dict(object_children(root_place(QOS), doc))
+    path = children["futureKey"].path
+    assert value_at(QOS, doc, path) == future
+    below = path.child(FieldStep("a")).child(AtStep(1)).child(FieldStep("b"))
+    assert value_at(QOS, doc, below) == 5
+    assert value_at(QOS, doc, path.child(EntryStep(7))) == 1
+    assert value_at(QOS, doc, path.child(AtStep(0))) is ABSENT
+    assert value_at(QOS, doc, path.child(FieldStep("zzz"))) is ABSENT
+    assert value_at(QOS, {}, path) is ABSENT
+
+
 def test_value_at_an_item_step_is_not_read_yet() -> None:
     path = Path((FieldStep("segments"), ItemStep("Guest")))
     with pytest.raises(NotImplementedError):
