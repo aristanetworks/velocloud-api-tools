@@ -3,8 +3,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pyvelo.engine import layers
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine import layers, legacy
+from pyvelo.engine.diff import diff
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.paths import (
     AtStep,
@@ -16,7 +17,8 @@ from pyvelo.engine.paths import (
     Step,
     parse,
 )
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Scope, field_place, root_place
+from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.schema import (
     MODULE_NAMES,
     Field,
@@ -292,3 +294,57 @@ def covers(pattern: OwnedPattern, path: Path) -> bool:
 
 def under(path: Path, pattern: OwnedPattern) -> bool:
     return len(path.steps) <= len(pattern.steps) and _agree(pattern, path)
+
+
+def _object_variant(obj: Object, field: Field, value: Json) -> Object | None:
+    chosen = place_variant(field_place(root_place(obj), field), value)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return None
+    return chosen.node
+
+
+def _field_changed(
+    obj: Object,
+    field: Field,
+    before: dict[str, Json],
+    after: dict[str, Json],
+    scope: Scope,
+) -> bool:
+    old = before.get(field.wire, ABSENT)
+    new = after.get(field.wire, ABSENT)
+    if is_dict(old) and is_dict(new):
+        inner = _object_variant(obj, field, old)
+        if inner is not None and inner == _object_variant(obj, field, new):
+            return changed(inner, old, new, scope)
+    was = {} if isinstance(old, Absent) else {field.wire: old}
+    now = {} if isinstance(new, Absent) else {field.wire: new}
+    return bool(diff(obj, was, now, scope))
+
+
+def changed(obj: Object, before: Value, after: dict[str, Json], scope: Scope) -> bool:
+    held = before if is_dict(before) else {}
+    flags = legacy.flag_fields(obj)
+    return any(
+        _field_changed(obj, field, held, after, scope)
+        for field in obj.fields
+        if field not in flags
+        and not legacy.is_edge_local(field)
+        and layers.kind(field) != "inheritable"
+    )
+
+
+def turn_on_flags(
+    obj: Object,
+    before: Value,
+    after: dict[str, Json],
+    scope: Scope,
+    *,
+    rebuilt: bool = False,
+) -> dict[str, Json]:
+    flags = legacy.flag_fields(obj)
+    if not flags or not (rebuilt or changed(obj, before, after, scope)):
+        return after
+    turned = copy_json(after)
+    for flag in flags:
+        turned[flag.wire] = True
+    return turned
