@@ -210,7 +210,7 @@ def test_item_whose_key_changed_is_not_paired() -> None:
     assert lossy(base, cur) == []
 
 
-def test_lossy_and_carry_pair_by_alt_key() -> None:
+def test_lossy_pairs_by_alt_key() -> None:
     raw = {"rules": [{"name": "a", "rid": "1"}]}
     base, cur = Rs.model_validate(raw), Rs.model_validate(raw)
     cur.rules[0].name = "b"

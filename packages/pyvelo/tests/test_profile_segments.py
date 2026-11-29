@@ -29,7 +29,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.core.identity import SegmentIdentity
 from segment_helpers import GLOBAL, GUEST, VOICE
 
-TEMPLATE_SHA256 = "06b5a1a8199fee223ce217c45fcbfb65eb0868bbb62a93fb95116bb60a053b19"
+TEMPLATE_SHA256 = "7ece9eadb304ee1db61d3fcd595c403ff9d6f709f87c3933bc640ba13bbcbab0"
 MODULES = ("deviceSettings", "QOS", "firewall")
 
 

@@ -218,7 +218,7 @@ A patch is strict and all or nothing:
 | Value | Field | Effect |
 |---|---|---|
 | object | holds a sub-model | merged into it; built from the patch when unset |
-| object or list | a list | item operations, or a list value that is paired with the list item by item (below) |
+| object or list | a list | item operations, or a list value paired with the list item by item (below) |
 | object | takes one sub-model or a list of them, and holds no list | merged into the sub-model; built from the patch when unset. A list value makes the field a list |
 | object | a map of models (`dict[K, Model]`) | item operations by map key |
 | `null` | type includes `MISSING` | unset |
@@ -257,9 +257,10 @@ A patch is strict and all or nothing:
   keep, the patch raises `PatchError` of kind `masked_secret`, because the
   mask would be written to the VCO as the secret: on a field that is unset,
   and in anything the patch builds (an `add`, an item of a list value that
-  pairs with no stored item, a sub-model that was unset). There, give the secret in full, or leave the
-  field out where it may be left out (the object is then built without it; a
-  secret the model requires, such as a WLAN `passphrase`, must be given). To
+  pairs with no stored item, a sub-model that was unset). There, give the
+  secret in full, or leave the field out where it may be left out (the object
+  is then built without it; a secret the model requires, such as a WLAN
+  `passphrase`, must be given). To
   keep the secret of a stored item, change the item, under its selector or
   as an item of a list value that pairs with it. See "The mask".
 - A value equal to what the field holds changes nothing, in every patch form:
@@ -284,7 +285,9 @@ A patch is strict and all or nothing:
   where the edge stores `null` already (a stored `null` dumps as `null`) or
   stores what inheriting stores. The flag of an object the edge stores
   (a segment's `cos_mapping.override`), given with the value it holds, is no
-  change; one that differs is refused.
+  change; one that differs is refused. On a `presence_wins` object stored with
+  its flag off, a flag given together with a changed value is ignored: the
+  flag turns on because the value changed.
 - A hub is added to a `vpn` list (`hub_edges.vpn_hubs`,
   `edge_to_edge_detail.vpn_hubs`, `backhaul_edges`) or to a QoS rule's
   `backhaul_edges` by its name, `{"+": add({"name": "Hub-A"})}`, or by its
@@ -391,15 +394,15 @@ item by item, so it plans only what it changes. In a keyed list, an item that
 gives an alt key pairs with the item that has that alt key, and an item that
 gives none pairs with an item of its key; where the list repeats a key, the
 first such item of the value pairs with the first item of that key, the second
-with the second. In a positional list, each item pairs with the item at its
-position. A paired item is a change of that item, as a plain object under its
-selector is: a field it leaves out keeps its value, the mask keeps a stored
-secret, and an item given back as read is no change, its logical ID and the
-keys pyvelo does not model kept. An item that gives the alt key of an item and
-another key renames it, refused as a change is when another item has that key.
-An item that pairs with none is a new item, built as an `add` builds one, and
-an item that none pairs with is deleted. The list then holds the items in the
-order of the value. Two items that give one alt key are refused, and so are
+with the second. In a positional list or an undeclared one, each item pairs
+with the item at its position. A paired item is a change of that item, as a
+plain object under its selector is: a field it leaves out keeps its value, the
+mask keeps a stored secret, and an item given back as read is no change, its
+logical ID and the keys pyvelo does not model kept. An item that gives the alt
+key of an item and another key renames it, refused as a change is when another
+item has that key. An item that pairs with none is a new item, built as an
+`add` builds one, and an item that none pairs with is deleted. The list then
+holds the items in the order of the value. Two items that give one alt key are refused, and so are
 two that give one key where the list has fewer items of that key. On an edge,
 a list value for a list the edge inherits pairs with the profile's items, and
 the edge then holds the list as its own. A list of values, an untyped list and
@@ -593,11 +596,12 @@ The `segments` lists have rules of their own:
   a profile that lacks one of the three modules. A list value for `segments`
   assigns the same way: an item for a segment the module had no entry for is
   merged into the template entry, and the other items are paired with the
-  module's entries as in any list value. An `add` of a segment the module already had as read raises `exists`:
-  change it with a plain object. The segment is judged per module, as read, so
-  the second and third adds of a segment, after the first assigned it, are
-  accepted, and an add to a module that lacks a segment the others have
-  completes the profile. "As read" means as loaded, or as last saved: a second
+  module's entries as in any list value. An `add` of a segment the module
+  already had as read raises `exists`: change it with a plain object. The
+  segment is judged per module, as read, so the second and third adds of a
+  segment, after the first assigned it, are accepted, and an add to a module
+  that lacks a segment the others have completes the profile. "As read" means
+  as loaded, or as last saved: a second
   `add` of the same segment to the same module before a save is merged into
   the entry again, not refused.
   A patch does not remove a segment: a `delete`, or a list value that leaves a
@@ -615,7 +619,8 @@ The `segments` lists have rules of their own:
   and every field outside `action`, and an item that gives no `ruleLogicalId`
   keeps the current one, so an entry read, changed in its actions and sent
   back is a valid list value; one that gives another `ruleLogicalId` is
-  refused (`fixed_list`), and the message says to send the editable fields only. The entry an
+  refused (`fixed_list`), and the message says to send the editable fields
+  only. The entry an
   assignment creates is the exception: in the body of an assigning `add` and
   in a new item of a list value, a `defaults` item takes the `ruleLogicalId`
   the assignment gave it, whatever the body says, so an entry copied from
@@ -681,9 +686,9 @@ segment, with the profile's `cosMapping`, `override` true and that one value
 changed; the plan lists the `cosMapping` as your change. The flag is never
 patched: a patch naming `override` with another value than the stored
 object's is refused, and `{"cosMapping": null}` inherits. The stored flag
-given back, as a dump of the module has it, is no change. A segment's `defaults` belong to the profile: a patch of `defaults`
-on an edge is refused (the VCO would add an edge's to the profile's); patch
-the profile's state.
+given back, as a dump of the module has it, is no change. A segment's
+`defaults` belong to the profile: a patch of `defaults` on an edge is refused
+(the VCO would add an edge's to the profile's); patch the profile's state.
 
 ### Paths
 
@@ -1123,10 +1128,9 @@ firewall: update
   continues from it, so no reload is needed. Rule IDs the VCO assigns are in
   the state after the save, and `state.plan()` right after a save is empty.
   The state takes more edits and saves.
-- A new firewall rule has no `rule_logical_id` until the save, when the VCO
-  issues one; the field is the VCO's, and it may issue another on a later
-  write. A new QoS rule gets its `rule_logical_id` from this library when the
-  patch builds it, a random UUID, and it is sent as it is.
+- A new firewall or QoS rule has no `rule_logical_id` until the save, when the
+  VCO issues one; the field is the VCO's, and it may issue another on a later
+  write.
 - `state.plan().render()` shows each module's changes against the raw data as
   read, as in the example above. A `+` line is a key or an item that is added,
   a `-` line one that is removed, and a `~` line a value that changes. An item
@@ -1372,8 +1376,8 @@ firewall: update
   field its default where the module as read has no key for it (on an edge,
   a field the edge inherits), and an edit to a section this library does not
   write at that level. A patch that gives such a field the value it holds
-  changes nothing (see "The patch format"). `apply` raises it and leaves the state as it was. An
-  edit made by assigning to the models is found later: `plan()`,
+  changes nothing (see "The patch format"). `apply` raises it and leaves the
+  state as it was. An edit made by assigning to the models is found later: `plan()`,
   `get_changed_modules()` and `save()` raise it, before anything is sent, until
   the assignment is changed to a value that can be written or the state is
   loaded again. The message names the module by its python name and the
@@ -1393,9 +1397,9 @@ firewall: update
   models do not know on that item are kept. A change of the key in a list
   without an alt key is the old item removed and a new one added, and those
   keys are not kept. A WAN link's name is a label, not its key, so renaming a
-  link read with its `internalId` is a plain change. An item read without its ID (for example a QoS rule
-  the VCO returned with no `ruleLogicalId`) that is then renamed is also saved
-  as a removal plus an addition.
+  link read with its `internalId` is a plain change. An item read without its
+  ID (for example a QoS rule the VCO returned with no `ruleLogicalId`) that is
+  then renamed is also saved as a removal plus an addition.
 - Two values are the same when their JSON is: `false` is not `0` and `true`
   is not `1`, so a change between them is written, and a write is checked for
   the type it sent. A whole number is the same with or without a fraction part
@@ -1417,23 +1421,18 @@ firewall: update
   are lost from every item. While they are as read and no other item is equal
   to one of them, an edit to another item of the list writes that item alone.
   Keys the models do not know are dropped from every item of a list written
-  whole, and the models' defaults are written into them, except an ID the
-  library made up for an item read without one (a WAN class of service's `id`,
-  a QoS rule's `ruleLogicalId`): that is not sent.
-  In a list whose items cannot all be told apart (a positional list, or a
-  keyed list as above), an item is the one read at its position, counting only
-  the items not added with `add`. So in such a list written whole, an item
-  read without an ID that now sits where an item read with one was, or past
-  the items read (the list was shortened before it, or reordered), is sent
-  with an ID the library made up. In a list written item by item, an item read
-  without an ID is sent without one, wherever it now sits. An item added with
-  `add` is always sent with the UUID its model made, the same in every plan.
-  An item put in such a list as a model (`model_validate`) is the item that
-  was read at the position it now has, if there was one (it was put before the
-  end, an item before it was deleted, or the list was reordered): when that
-  item was read without an ID, it is sent without one. At a position past the
-  items read, or in a list whose items can all be told apart, it keeps its
-  model's UUID.
+  whole, and the models' defaults are written into them.
+  IDs follow one rule, in a list written item by item and in one written
+  whole, wherever an item sits: an ID that was read is kept, and one that was
+  not read stays unset and is not sent. The VCO makes a QoS rule's and a
+  firewall rule's `ruleLogicalId`, so a rule the library sends without one is
+  given one on the VCO's side. The library makes the ID of a WAN class of
+  service, a BGP filter and a BGP neighbor only for an item built by an `add`,
+  by an unpaired item of a list value (which is an add), or by the model's
+  constructor (`WanLinkCosEntry(...)`), never by `model_validate`. That ID is
+  on the model, so a second `plan()`, a `dry_run` and the save send the same
+  one. An item put in a list as a model read by `model_validate` has the ID it
+  was given, or none.
   A keyed list inside an interface that is not a plain port (a LAG's
   `slaveInterfaces`) is written item by item as well: each item of a list that
   holds several kinds of interface is read as the kind it is.
@@ -1681,16 +1680,16 @@ result = await pipeline.save(state)
   segment resolver raises `LookupError`; `await pipeline.load_resolvers(state)`
   gives it one (`load` and `load_profile` load it).
 - The entry of each module is the template of the UI, with the segment's
-  descriptor. Every QoS rule of a new entry, in `rules` and in `defaults`, has a
-  `ruleLogicalId` made when the segment is assigned, so `dry_run`, `save` and
-  a second `plan()` send the same IDs. A firewall rule has none until the VCO
-  issues it. An entry nobody edits is no change from the template: the plan has
-  an `added segments: Guest` line, and an edit made before the save (`apply`
-  of `{"segments": {"Guest": {"rules": {"Box": {...}}}}}`, or assignment to the
-  models) is a change from it.
+  descriptor. A rule of a new entry, QoS or firewall, in `rules` and in
+  `defaults`, has no `ruleLogicalId` until the VCO issues it, so `dry_run`,
+  `save` and a second `plan()` send the same body. An entry nobody edits is no
+  change from the template: the plan has an `added segments: Guest` line, and
+  an edit made before the save (`apply` of `{"segments": {"Guest": {"rules":
+  {"Box": {...}}}}}`, or assignment to the models) is a change from it.
 - `qos_rules` are the rules of the new QoS entry in place of the template's:
-  each a `QosRule` or its JSON, in order, with a missing `ruleLogicalId` made.
-  `qos_rules=[]` gives an entry with no rules. Two rules of one name or one
+  each a `QosRule` or its JSON, in order, each keeping the `ruleLogicalId` it
+  was given (one given none is sent without one). `qos_rules=[]` gives an
+  entry with no rules. Two rules of one name or one
   `ruleLogicalId` raise `ValueError`, and so do `qos_rules` for a profile whose
   QoS module has the segment already: they would be dropped, so change those
   rules with a patch.
@@ -1713,7 +1712,7 @@ result = await pipeline.save(state)
   change the other two, so each is read for its version and rebased when it
   changed (see "After a save"): your edits go onto the module as it is then,
   together with the entry of the assignment and the template `defaults` the
-  write repairs, with the IDs they were planned with. A module that holds a
+  write repairs, as they were planned. A module that holds a
   segment this save adds by then (another writer assigned it) raises
   `ConfigConflictError`, with `error.sent` False, which names every such
   segment, and sends nothing for that module. In a save that also removes a hub
@@ -1966,7 +1965,7 @@ storing your changes. Neither list is an error.
 
 - `server_changes` is what the VCO stored otherwise than sent, at paths that
   are not lost edits. It lists keys the VCO added, IDs it issued or revised (a
-  firewall rule's `ruleLogicalId`, a WAN link's `internalId`), values it keeps
+  rule's `ruleLogicalId`, a WAN link's `internalId`), values it keeps
   in its own form (an IPv6 address in canonical form), the default it added
   back where you removed one, and what another writer changed beside your
   edits. A value stored as it was read is not listed here. An entry with
@@ -1974,7 +1973,7 @@ storing your changes. Neither list is an error.
   profile's device settings, and your edits were put on it (below).
 - `left_out` is the planned changes the VCO stores its own way, which are
   neither applied nor lost. They are a change to a field the VCO owns (a
-  firewall rule's `ruleLogicalId`) and the removal of a default it adds back.
+  rule's `ruleLogicalId`) and the removal of a default it adds back.
   Each has the value read (`as_read`), the value sent (`intended`) and the value
   stored. Saving again would not store them either, so they are not to be
   redone. After a refusal such a change is a lost edit instead, when it is

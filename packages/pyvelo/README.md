@@ -144,9 +144,9 @@ rules of each segment with them, one to one. For a segment that lacks some, the
 plan warns (`defaults_repaired`) and lists them in `ModulePlan.missing_defaults`
 (`repaired defaults:` or `missing defaults:` in `render()`). When the module is
 written for another reason the plan adds the missing rules from the template, in
-template order, each with a new `ruleLogicalId` that the module keeps, so a
-re-plan sends the same one; a module with nothing else to write is not written
-just to repair, and the next write does. `update_module(...,
+template order, each without a `ruleLogicalId`, which the VCO issues; a module
+with nothing else to write is not written just to repair, and the next write
+does. `update_module(...,
 repair_defaults=False)` and `plan_module(..., repair_defaults=False)` keep the
 warning and leave the rules out. A list the template does not describe (an item
 it has no entry for, or a missing name that the list already holds under another

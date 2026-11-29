@@ -266,7 +266,7 @@ def test_item_without_a_key_is_named_by_position_only() -> None:
     assert [i.v for i in holder.items] == [1, 0]
 
 
-def test_list_value_replaces_a_keyed_list() -> None:
+def test_list_value_pairs_a_keyed_list_item_by_item() -> None:
     root = abc()
     _ = root.merge_patch({"rules": [{"name": "x"}, {"name": "y"}]})
     assert names(root) == ["x", "y"]
@@ -616,7 +616,7 @@ def test_declared_positional_primitives() -> None:
     assert "list value" in str(error)
 
 
-def test_list_value_replaces_a_positional_list() -> None:
+def test_list_value_pairs_a_positional_list_item_by_item() -> None:
     root = hops()
     _ = root.merge_patch({"hops": [{"ip": "1.1.1.1"}]})
     assert root.hops == [Hop(ip="1.1.1.1")]
