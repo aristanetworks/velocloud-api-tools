@@ -530,7 +530,13 @@ class _Differ:
         return edits
 
 
+def diff_at(
+    place: Place, a: Json, b: Json, scope: Scope, rules: Rules = "vco"
+) -> tuple[Edit, ...]:
+    return tuple(_Differ(scope, vco=rules == "vco").value(place, a, b))
+
+
 def diff(
     root: Object, a: Json, b: Json, scope: Scope, rules: Rules = "vco"
 ) -> tuple[Edit, ...]:
-    return tuple(_Differ(scope, vco=rules == "vco").value(root_place(root), a, b))
+    return diff_at(root_place(root), a, b, scope, rules)

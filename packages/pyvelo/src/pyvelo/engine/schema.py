@@ -47,7 +47,7 @@ from pyvelo.core import (
 from pyvelo.core import fields as markers
 from pyvelo.core import layers as core_layers
 from pyvelo.core import owned as core_owned
-from pyvelo.core.layers import inner_adapter
+from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.engine.annotations import (
     OWNERS,
     Annotation,
@@ -725,3 +725,26 @@ MODULE_NAMES: Mapping[str, str] = MappingProxyType(
         if vco.value in MODULE_ROOTS
     }
 )
+
+
+_LAYER_CLASSES: Mapping[str | None, type] = MappingProxyType(
+    {"edge": Edge, "profile": Profile, None: Composed}
+)
+
+
+def _parser(
+    cls: type[BaseModel], layer: Literal["edge", "profile"] | None
+) -> type[BaseModel]:
+    if issubclass(cls, Layered):
+        return cast("type[BaseModel]", cast("Any", cls)[_LAYER_CLASSES[layer]])
+    return cls
+
+
+def check_value(
+    root: Object, value: Json, layer: Literal["edge", "profile"] | None
+) -> tuple[tuple[tuple[str | int, ...], str], ...]:
+    try:
+        _ = _parser(root.cls, layer).model_validate(value, context={"patch": True})
+    except ValidationError as error:
+        return tuple((tuple(e["loc"]), e["type"]) for e in error.errors())
+    return ()

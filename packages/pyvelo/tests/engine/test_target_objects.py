@@ -1,0 +1,333 @@
+from typing import Annotated, Any, Literal
+
+import pytest
+from pydantic import MISSING
+from pydantic import Field as ModelField
+from pyvelo.core import VcoModel
+from pyvelo.engine.annotations import ServerOwned
+from pyvelo.engine.diff import Set
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    Reading,
+    address,
+    nest,
+    plan_edits,
+    read_document,
+)
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
+from pyvelo.engine.layers import is_local
+from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, Scalar, schema_of
+from pyvelo.engine.secrets import MASK, is_secret
+
+from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, qos
+from .schema_support import reachable_classes
+
+UNSCOPED = Scope()
+
+
+class _Probe(VcoModel):
+    count: int = 0
+    some_value: int = 0
+    note: str | MISSING = MISSING
+    stamp: Annotated[str | MISSING, ServerOwned()] = MISSING
+
+
+class _Alpha(VcoModel):
+    kind: Literal["a"] = "a"
+    shared: int = 0
+    alpha: int = 0
+
+
+class _Beta(VcoModel):
+    kind: Literal["b"] = "b"
+    shared: int = 0
+    beta: int = 0
+
+
+class _Choosing(VcoModel):
+    choice: _Alpha | _Beta | MISSING = ModelField(default=MISSING, discriminator="kind")
+
+
+PROBE = schema_of(_Probe)
+CHOOSING = schema_of(_Choosing)
+
+
+def read(root: Object, document: Any, stored: Json, **kwargs: Any) -> Reading:
+    document_before = copy_json(document)
+    stored_before = copy_json(stored)
+    try:
+        return read_document(root, document, stored, **kwargs)
+    finally:
+        assert same_json(document, document_before)
+        assert same_json(stored, stored_before)
+
+
+def target(root: Object, document: Any, stored: Json, **kwargs: Any) -> Json:
+    return read(root, document, stored, **kwargs).value
+
+
+def refused(root: Object, document: Any, stored: Json, **kwargs: Any) -> DocumentError:
+    with pytest.raises(DocumentError) as caught:
+        _ = read(root, document, stored, **kwargs)
+    return caught.value
+
+
+def wire(root: Object, attr: str) -> str:
+    return root.field(attr).wire
+
+
+def at(*wires: str) -> Path:
+    return Path(tuple(FieldStep(w) for w in wires))
+
+
+def edge(profile: Json) -> Context:
+    return Context(scope=EDGE_FW, profile=profile)
+
+
+def _secret_holder() -> tuple[Object, Field]:
+    return next(
+        (schema_of(cls), field)
+        for cls in reachable_classes(tuple(MODULE_ROOTS.values()))
+        for field in schema_of(cls).fields
+        if is_secret(field)
+        and isinstance(field.node, Scalar)
+        and str in field.node.types
+    )
+
+
+SYSLOG = wire(FIREWALL, "syslog_forwarding")
+SERVICES = wire(FIREWALL, "services")
+
+
+def test_an_empty_document_changes_nothing() -> None:
+    s = qos({"name": "Web"})
+    assert target(QOS, {}, s) is s
+
+
+def test_an_unknown_key_is_refused() -> None:
+    error = refused(QOS, {"nope": 1}, qos())
+    assert (error.rule, error.path) == ("unknown_key", at("nope"))
+
+
+def test_a_directive_outside_a_list_is_refused() -> None:
+    error = refused(QOS, {"_op": "add"}, qos())
+    assert (error.rule, error.path) == ("directive", at("_op"))
+
+
+def test_a_pin_beside_another_key_is_refused() -> None:
+    error = refused(FIREWALL, {SYSLOG: {"_pin": True, "x": 1}}, {}, ctx=edge({}))
+    assert (error.rule, error.path) == ("directive", at(SYSLOG))
+
+
+def test_two_keys_for_one_field_are_refused() -> None:
+    field = PROBE.field("some_value")
+    other = next(key for key in field.keys if key != field.wire)
+    error = refused(PROBE, {field.wire: 1, other: 2}, {})
+    assert error.rule == "duplicate"
+
+
+def test_an_equal_value_is_no_edit() -> None:
+    stored: Json = {SYSLOG: True}
+    reading = read(FIREWALL, {SYSLOG: True}, stored, ctx=Context(scope=PROFILE_FW))
+    assert plan_edits(FIREWALL, stored, reading, PROFILE_FW) == ()
+    empty: Json = {}
+    reading = read(FIREWALL, {SYSLOG: False}, empty, ctx=Context(scope=PROFILE_FW))
+    assert reading.value is empty
+    assert plan_edits(FIREWALL, empty, reading, PROFILE_FW) == ()
+
+
+def test_pin_on_a_profile_writes_the_display_default() -> None:
+    stored: Json = {}
+    reading = read(
+        FIREWALL, {SYSLOG: {"_pin": False}}, stored, ctx=Context(scope=PROFILE_FW)
+    )
+    assert reading.pins == (at(SYSLOG),)
+    assert plan_edits(FIREWALL, stored, reading, PROFILE_FW) == (
+        Set(at(SYSLOG), ABSENT, after=False),
+    )
+
+
+def test_null_on_an_inherited_field_is_no_change() -> None:
+    stored: Json = {}
+    assert target(FIREWALL, {SYSLOG: None}, stored, ctx=edge({SYSLOG: True})) is stored
+
+
+def test_null_on_a_local_field_inherits() -> None:
+    result = target(FIREWALL, {SYSLOG: None}, {SYSLOG: True}, ctx=edge({}))
+    assert result == {}
+
+
+def test_the_profile_value_stays_inherited() -> None:
+    stored: Json = {}
+    reading = read(FIREWALL, {SYSLOG: True}, stored, ctx=edge({SYSLOG: True}))
+    assert plan_edits(FIREWALL, stored, reading, EDGE_FW) == ()
+    assert reading.value is stored
+
+
+def test_a_different_value_makes_it_local() -> None:
+    result = target(FIREWALL, {SYSLOG: True}, {}, ctx=edge({SYSLOG: False}))
+    assert is_dict(result)
+    assert is_local(FIREWALL.field("syslog_forwarding"), result.get(SYSLOG, ABSENT))
+    assert result[SYSLOG] is True
+
+
+def test_pin_on_an_edge_makes_it_local() -> None:
+    reading = read(FIREWALL, {SYSLOG: {"_pin": True}}, {}, ctx=edge({SYSLOG: True}))
+    result = reading.value
+    assert is_dict(result)
+    assert result[SYSLOG] is True
+    assert is_local(FIREWALL.field("syslog_forwarding"), result[SYSLOG])
+    assert reading.pins == (at(SYSLOG),)
+
+
+def test_an_empty_object_stays_inherited() -> None:
+    stored: Json = {}
+    assert target(FIREWALL, {SERVICES: {}}, stored, ctx=edge({})) is stored
+
+
+def test_an_object_on_an_inherited_field_merges_into_the_profile_s() -> None:
+    profile: Json = {SERVICES: {"ssh": {"enabled": True, "allowSelectedIp": []}}}
+    result = target(
+        FIREWALL, {SERVICES: {"loggingEnabled": True}}, {}, ctx=edge(profile)
+    )
+    assert is_dict(result)
+    services = result[SERVICES]
+    assert is_dict(services)
+    assert services["loggingEnabled"] is True
+    assert services["ssh"] == {"enabled": True, "allowSelectedIp": []}
+
+
+def test_null_where_the_field_has_a_default_is_refused() -> None:
+    count = wire(PROBE, "count")
+    error = refused(PROBE, {count: None}, {count: 3})
+    assert (error.rule, error.path) == ("null_refused", at(count))
+
+
+def test_null_on_an_optional_field_removes_it() -> None:
+    note = wire(PROBE, "note")
+    assert target(PROBE, {note: None}, {note: "x"}) == {}
+
+
+def test_the_mask_keeps_the_stored_secret() -> None:
+    root, secret = _secret_holder()
+    stored: Json = {secret.wire: "{ENCRYPTED}abc"}
+    assert target(root, {secret.wire: MASK}, stored) is stored
+
+
+def test_the_mask_with_nothing_stored_is_refused() -> None:
+    root, secret = _secret_holder()
+    cases: tuple[Json, ...] = ({}, {secret.wire: None})
+    for stored in cases:
+        error = refused(root, {secret.wire: MASK}, stored)
+        assert (error.rule, error.path) == ("masked_secret", at(secret.wire))
+
+
+def test_a_server_owned_value_equal_to_the_stored_one_is_no_change() -> None:
+    stamp = wire(PROBE, "stamp")
+    stored: Json = {stamp: "1"}
+    assert target(PROBE, {stamp: "1"}, stored) is stored
+
+
+def test_a_different_server_owned_value_is_refused() -> None:
+    stamp = wire(PROBE, "stamp")
+    error = refused(PROBE, {stamp: "2"}, {stamp: "1"})
+    assert (error.rule, error.path, error.data) == (
+        "server_owned",
+        at(stamp),
+        {"stored": "1"},
+    )
+    error = refused(PROBE, {stamp: "2"}, {})
+    assert error.data == {"stored": None}
+
+
+def test_a_wrong_type_is_refused() -> None:
+    count = wire(PROBE, "count")
+    error = refused(PROBE, {count: "many"}, {})
+    assert (error.rule, error.path) == ("invalid", at(count))
+    assert error.data == {"type": "int_parsing"}
+
+
+def test_a_stored_error_is_not_a_refusal() -> None:
+    count = wire(PROBE, "count")
+    note = wire(PROBE, "note")
+    assert target(PROBE, {note: "x"}, {count: "many"}) == {count: "many", note: "x"}
+
+
+def test_a_document_that_is_not_json_is_refused() -> None:
+    count = wire(PROBE, "count")
+    for value in (float("nan"), (1, 2), {1: 2}):
+        error = refused(PROBE, {count: value}, {})
+        assert (error.rule, error.path) == ("not_json", at(count))
+    deep: Json = {}
+    for _ in range(70):
+        deep = {count: deep}
+    assert refused(PROBE, deep, {}).rule == "not_json"
+
+
+def test_a_change_of_kind_keeps_the_shared_fields() -> None:
+    stored: Json = {"choice": {"kind": "a", "shared": 5, "alpha": 1}}
+    assert target(CHOOSING, {"choice": {"kind": "b", "beta": 2}}, stored) == {
+        "choice": {"kind": "b", "beta": 2, "shared": 5}
+    }
+
+
+def test_a_partial_object_merges_into_the_stored_variant() -> None:
+    stored: Json = {"choice": {"kind": "a", "shared": 5, "alpha": 1}}
+    assert target(CHOOSING, {"choice": {"alpha": 2}}, stored) == {
+        "choice": {"kind": "a", "shared": 5, "alpha": 2}
+    }
+
+
+def _stateful() -> tuple[str, str, str]:
+    return (
+        wire(FIREWALL, "stateful_firewall_enabled"),
+        wire(FIREWALL, "stateful_firewall_settings"),
+        wire(FIREWALL, "stateful_firewall_settings_v6"),
+    )
+
+
+def test_a_value_on_a_group_member_localizes_the_group() -> None:
+    enabled, settings, settings_v6 = _stateful()
+    timeouts: Json = {"udpFlowTimeout": 300}
+    profile: Json = {enabled: False, settings: timeouts, settings_v6: timeouts}
+    reading = read(FIREWALL, {enabled: True}, {}, ctx=edge(profile))
+    assert reading.value == {enabled: True, settings: timeouts, settings_v6: timeouts}
+    assert set(reading.reached) == {at(enabled), at(settings), at(settings_v6)}
+
+
+def test_the_profile_s_values_keep_a_group_inherited() -> None:
+    enabled, settings, settings_v6 = _stateful()
+    profile: Json = {enabled: True, settings: {}, settings_v6: {}}
+    stored: Json = {}
+    assert target(FIREWALL, {enabled: True}, stored, ctx=edge(profile)) is stored
+
+
+def test_null_on_a_group_member_inherits_the_group() -> None:
+    enabled, settings, settings_v6 = _stateful()
+    stored: Json = {enabled: True, settings: {}, settings_v6: {}}
+    reading = read(FIREWALL, {settings_v6: None}, stored, ctx=edge({}))
+    assert reading.value == {}
+    assert set(reading.reached) == {at(enabled), at(settings), at(settings_v6)}
+
+
+def test_an_unconverted_field_is_refused_only_when_it_changes() -> None:
+    inbound = wire(FIREWALL, "inbound")
+    stored: Json = {inbound: []}
+    ctx = Context(scope=PROFILE_FW)
+    assert target(FIREWALL, {inbound: []}, stored, ctx=ctx) is stored
+    error = refused(FIREWALL, {inbound: [{"name": "x"}]}, stored, ctx=ctx)
+    assert (error.rule, error.path) == ("layer", at(inbound))
+
+
+@pytest.mark.xfail(strict=True, reason="items are read with the lists")
+def test_at_nests_the_document() -> None:
+    s = qos({"name": "Web"})
+    where = 'segments["Global Segment"].rules[Web]'
+    ctx = Context(scope=PROFILE_QOS)
+    nested = nest(address(QOS, where), {"name": "Web2"})
+    result = target(QOS, {"name": "Web2"}, s, at=where, ctx=ctx)
+    assert result == target(QOS, nested, s, ctx=ctx)
+    assert result == qos({"name": "Web2"})
