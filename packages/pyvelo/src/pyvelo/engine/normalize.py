@@ -307,6 +307,59 @@ def normal_default(place: Place, scope: Scope) -> Value:
     return found[1]
 
 
+def _strip_children(place: Place, value: Json, scope: Scope) -> Json:
+    node = place.node
+    if is_dict(value):
+        children = (
+            object_children(place, value)
+            if isinstance(node, Object)
+            else [
+                (
+                    key,
+                    entry_place(place, key)
+                    if isinstance(node, Map)
+                    else opaque_place(place, FieldStep(key)),
+                )
+                for key in value
+            ]
+        )
+        return {
+            key: strip_owned(child, value[key], scope)
+            for key, child in children
+            if not is_owned(child, scope)
+        }
+    if is_list(value):
+        return [
+            _strip_position(place, index, item, scope)
+            for index, item in enumerate(value)
+        ]
+    return value
+
+
+def _strip_position(place: Place, index: int, item: Json, scope: Scope) -> Json:
+    node = place.node
+    if isinstance(node, List):
+        return strip_owned(item_place(place, AtStep(index)), item, scope)
+    if isinstance(node, Tuple):
+        if index < len(node.items):
+            return strip_owned(tuple_place(place, index), item, scope)
+        return copy_json(item)
+    return strip_owned(opaque_place(place, AtStep(index)), item, scope)
+
+
+def strip_owned(place: Place, value: Json, scope: Scope) -> Json:
+    chosen = variant(place, value)
+    if chosen is None:
+        return copy_json(value)
+    node = chosen.node
+    fits = (
+        isinstance(node, Opaque)
+        or (isinstance(node, Object | Map) and is_dict(value))
+        or (isinstance(node, List | Tuple) and is_list(value))
+    )
+    return _strip_children(chosen, value, scope) if fits else copy_json(value)
+
+
 def normalize_at(place: Place, value: Json, scope: Scope) -> Json:
     return _walk(place, value, scope)
 

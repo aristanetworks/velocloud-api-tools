@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
+from pyvelo.engine import layers
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.paths import (
@@ -16,7 +17,16 @@ from pyvelo.engine.paths import (
     parse,
 )
 from pyvelo.engine.places import Scope
-from pyvelo.engine.schema import MODULE_NAMES, List, Map, Node, Object, Tuple, Union
+from pyvelo.engine.schema import (
+    MODULE_NAMES,
+    Field,
+    List,
+    Map,
+    Node,
+    Object,
+    Tuple,
+    Union,
+)
 from pyvelo.engine.text import key_text
 
 type DocumentRule = Literal[
@@ -227,6 +237,23 @@ def _ends(root: Object, path: Path) -> list[Node]:
     return [variant for node in nodes for variant in _variants(node)]
 
 
+def _end_fields(root: Object, path: Path) -> list[tuple[Object, Field]]:
+    if not path.steps or not isinstance(path.steps[-1], FieldStep):
+        return []
+    wire = path.steps[-1].wire
+    parents = [p for p in _ends(root, Path(path.steps[:-1])) if isinstance(p, Object)]
+    return [(p, f) for p in parents if (f := p.by_key(wire)) is not None]
+
+
+def _ownable_end(root: Object, path: Path) -> bool:
+    if any(isinstance(end, List) for end in _ends(root, path)):
+        return True
+    return any(
+        layers.kind(field) == "inheritable" or layers.group_of(obj, field) is not None
+        for obj, field in _end_fields(root, path)
+    )
+
+
 def parse_owned(text: str, root: Object) -> OwnedPattern:
     stars, replaced = _star_positions(text)
     path = address(root, replaced)
@@ -238,7 +265,7 @@ def parse_owned(text: str, root: Object) -> OwnedPattern:
             number += 1
         else:
             steps.append(step)
-    if not any(isinstance(end, List) for end in _ends(root, path)):
+    if not _ownable_end(root, path):
         raise DocumentError(path, "owns_place", {"at": text})
     return OwnedPattern(tuple(steps))
 
