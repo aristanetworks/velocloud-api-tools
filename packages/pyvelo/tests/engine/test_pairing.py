@@ -103,6 +103,28 @@ def test_a_new_item_id_pairs_a_positional_list() -> None:
     assert pair_items(COS, xs, ys, WAN).pairs == ((1, 0),)
 
 
+def test_an_item_that_gives_no_id_is_new_where_the_list_has_no_key() -> None:
+    stored: list[Json] = [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]
+    written: list[Json] = [{"name": "x"}, {"name": "y"}]
+    matching = pair_items(COS, stored, written, WAN)
+    assert matching == Matching((), (0, 1), (0, 1), whole=False)
+    same: list[Json] = [{"name": "a"}]
+    assert pair_items(COS, [{"id": "A", "name": "a"}], same, WAN).pairs == ()
+
+
+def test_an_item_that_gives_its_id_pairs_with_the_stored_item() -> None:
+    stored: list[Json] = [{"id": "A", "name": "a"}]
+    written: list[Json] = [{"id": "A", "name": "renamed"}]
+    assert pair_items(COS, stored, written, WAN).pairs == ((0, 0),)
+
+
+def test_items_without_ids_pair_in_order() -> None:
+    xs: list[Json] = [{"name": "a"}, {"name": "b"}]
+    ys: list[Json] = [{"name": "c"}, {"name": "d"}, {"name": "e"}]
+    matching = pair_items(COS, xs, ys, WAN)
+    assert (matching.pairs, matching.only_b) == (((0, 0), (1, 1)), (2,))
+
+
 def test_a_positional_list_pairs_the_rest_in_order() -> None:
     xs: list[Json] = [{"name": "a"}, {"id": "X", "name": "b"}, {"name": "c"}]
     ys: list[Json] = [{"name": "z"}, {"id": "Y", "name": "b"}, {"name": "y"}]

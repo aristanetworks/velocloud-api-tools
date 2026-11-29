@@ -1,8 +1,7 @@
-# pyright: reportImportCycles=false
 from dataclasses import dataclass
 from typing import Literal
 
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.schema import Field, List, Map, Node, Object, Opaque, Tuple, Union
 
@@ -121,104 +120,3 @@ def tuple_place(place: Place, index: int) -> Place:
     if not isinstance(place.node, Tuple):
         raise TypeError(f"{type(place.node).__name__} has no positions")
     return Place(place.path.child(AtStep(index)), place.node.items[index], None)
-
-
-def _field_value(field: Field, value: dict[str, Json]) -> Value:
-    for key in (field.wire, *field.keys):
-        if key in value:
-            return value[key]
-    return ABSENT
-
-
-type _Below = tuple[Place, Value] | None
-
-
-def _below_object(
-    place: Place, obj: Object, value: dict[str, Json], wire: str
-) -> _Below:
-    field = _fields_by_key(obj).get(wire)
-    if field is None:
-        return _below_opaque(place, value, FieldStep(wire))
-    return field_place(place, field), _field_value(field, value)
-
-
-def _below_opaque(
-    place: Place, value: Json, step: FieldStep | AtStep | EntryStep
-) -> _Below:
-    below = Place(place.path.child(step), Opaque(), None)
-    match step, value:
-        case FieldStep(key) | EntryStep(str() as key), dict() if key in value:
-            return below, value[key]
-        case EntryStep(int() as number), dict() if str(number) in value:
-            return below, value[str(number)]
-        case AtStep(index), list() if index < len(value):
-            return below, value[index]
-        case _:
-            return None
-
-
-def _below_map(place: Place, value: dict[str, Json], key: str | int) -> _Below:
-    if str(key) not in value:
-        return None
-    return entry_place(place, key), value[str(key)]
-
-
-def _below_position(place: Place, value: list[Json], index: int) -> _Below:
-    if index >= len(value):
-        return None
-    match place.node:
-        case List():
-            return item_place(place, AtStep(index)), value[index]
-        case Tuple(items) if index < len(items):
-            return tuple_place(place, index), value[index]
-        case _:
-            return None
-
-
-def _below(place: Place, value: Json, step: FieldStep | AtStep | EntryStep) -> _Below:
-    match step, place.node, value:
-        case _, Opaque(), _:
-            return _below_opaque(place, value, step)
-        case FieldStep(wire), Object() as obj, dict():
-            return _below_object(place, obj, value, wire)
-        case EntryStep(key), Map(), dict():
-            return _below_map(place, value, key)
-        case AtStep(index), List() | Tuple(), list():
-            return _below_position(place, value, index)
-        case _:
-            return None
-
-
-def _below_item(place: Place, value: Json, step: ItemStep, scope: Scope) -> _Below:
-    from pyvelo.engine.pairing import index_of  # noqa: PLC0415 (pairing imports places)
-
-    if not isinstance(place.node, List) or not is_list(value):
-        return None
-    index = index_of(place, value, step.key, scope)
-    return None if index is None else (item_place(place, step), value[index])
-
-
-def value_at(
-    root: Object,
-    doc: Json,
-    path: Path,
-    *,
-    scope: Scope = Scope(),  # pyright: ignore[reportCallInDefaultInitializer] (frozen)
-) -> Value:
-    place = root_place(root)
-    value: Value = doc
-    for step in path.steps:
-        if isinstance(value, Absent):
-            return ABSENT
-        chosen = variant(place, value)
-        if chosen is None:
-            return ABSENT
-        found = (
-            _below_item(chosen, value, step, scope)
-            if isinstance(step, ItemStep)
-            else _below(chosen, value, step)
-        )
-        if found is None:
-            return ABSENT
-        place, value = found
-    return value

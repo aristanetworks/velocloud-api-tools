@@ -8,6 +8,7 @@ from pyvelo.client.models.configuration.device_settings.root import (
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import VcoModel
 from pyvelo.engine.json import ABSENT, Json
+from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Place,
@@ -18,7 +19,6 @@ from pyvelo.engine.places import (
     object_children,
     root_place,
     tuple_place,
-    value_at,
     variant,
 )
 from pyvelo.engine.schema import (
@@ -255,6 +255,19 @@ def test_value_at_compares_an_item_key_under_the_scope() -> None:
     scope = Scope(module="deviceSettings")
     assert value_at(DEVICE, doc, Path(steps), scope=scope) == server
     assert value_at(DEVICE, doc, Path(steps)) is ABSENT
+
+
+def test_value_at_finds_an_item_whose_key_folds_case() -> None:
+    fixed: Json = {"macAddress": "aa:bb:cc:00:00:01", "lanIp": "10.0.0.2"}
+    doc: Json = {"lan": {"networks": [{"vlanId": 1, "fixedIp": [fixed]}]}}
+    steps = (
+        FieldStep("lan"),
+        FieldStep("networks"),
+        ItemStep(1),
+        FieldStep("fixedIp"),
+        ItemStep("AA:BB:CC:00:00:01"),
+    )
+    assert value_at(DEVICE, doc, Path(steps)) == fixed
 
 
 def test_a_discriminator_that_fails_on_a_value_fits_no_variant() -> None:

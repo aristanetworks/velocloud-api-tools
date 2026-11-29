@@ -1,4 +1,3 @@
-# pyright: reportImportCycles=false
 import functools
 import json
 from collections.abc import Mapping
