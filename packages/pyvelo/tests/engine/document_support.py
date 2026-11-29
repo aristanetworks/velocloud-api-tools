@@ -38,3 +38,14 @@ def rules_place() -> Place:
     segment = item_place(segments, AtStep(0))
     assert isinstance(segment.node, Object)
     return field_place(segment, segment.node.field("rules"))
+
+
+def rules_of(value: Json) -> list[Json]:
+    assert isinstance(value, dict)
+    segments = value["segments"]
+    assert isinstance(segments, list)
+    segment = segments[0]
+    assert isinstance(segment, dict)
+    rules = segment["rules"]
+    assert isinstance(rules, list)
+    return rules

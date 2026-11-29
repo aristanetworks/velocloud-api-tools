@@ -1,0 +1,368 @@
+import uuid
+from typing import Any
+
+import pytest
+from pyvelo.client.models.configuration.wan.link import WanLinkCos
+from pyvelo.engine.document import Context, DocumentError, Reading, nest, read_document
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Field,
+    Keyed,
+    List,
+    Map,
+    Object,
+    Scalar,
+    schema_of,
+)
+from pyvelo.engine.secrets import MASK, is_secret
+from pyvelo.engine.text import KeyScalar, key_text
+
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    qos,
+    rules_of,
+    rules_place,
+)
+from .schema_support import reachable_classes
+from .test_names import GLOBAL, StubLookup
+
+ACTION: Json = {
+    "edge2EdgeRouteAction": {},
+    "edge2DataCenterRouteAction": {},
+    "edge2CloudRouteAction": {},
+    "QoS": {},
+}
+
+KEY_TYPES: frozenset[object] = frozenset((str, int))
+
+
+def rule(name: str, **extra: Json) -> dict[str, Json]:
+    return {"name": name, "match": {}, "action": copy_json(ACTION), **extra}
+
+
+def body(**extra: Json) -> dict[str, Json]:
+    return {"match": {}, "action": copy_json(ACTION), **extra}
+
+
+def read(root: Object, document: Any, stored: Json, **kwargs: Any) -> Reading:
+    document_before = copy_json(document)
+    stored_before = copy_json(stored)
+    try:
+        return read_document(root, document, stored, **kwargs)
+    finally:
+        assert same_json(document, document_before)
+        assert same_json(stored, stored_before)
+
+
+def target(root: Object, document: Any, stored: Json, **kwargs: Any) -> Json:
+    return read(root, document, stored, **kwargs).value
+
+
+def refused(root: Object, document: Any, stored: Json, **kwargs: Any) -> DocumentError:
+    with pytest.raises(DocumentError) as caught:
+        _ = read(root, document, stored, **kwargs)
+    return caught.value
+
+
+def names_of(value: Json) -> list[Json]:
+    return [r["name"] for r in rules_of(value) if is_dict(r)]
+
+
+def _list_holders() -> list[tuple[Object, Field, List, Object]]:
+    found: list[tuple[Object, Field, List, Object]] = []
+    for cls in reachable_classes(tuple(MODULE_ROOTS.values())):
+        holder = schema_of(cls)
+        for field in holder.fields:
+            node = field.node
+            if isinstance(node, List) and isinstance(node.item, Object):
+                found.append((holder, field, node, node.item))
+    return found
+
+
+def _secret_in_an_item() -> tuple[Object, Field, Field]:
+    return next(
+        (holder, field, secret)
+        for holder, field, _, item in _list_holders()
+        for secret in item.fields
+        if is_secret(secret)
+        and isinstance(secret.node, Scalar)
+        and str in secret.node.types
+    )
+
+
+def _scalar_type(field: Field) -> object:
+    assert isinstance(field.node, Scalar)
+    return field.node.types[0]
+
+
+def _composite_list() -> tuple[Object, Field, Object, tuple[Field, ...]]:
+    for holder, field, node, item in _list_holders():
+        identity = node.identity
+        if not isinstance(identity, Keyed) or len(identity.key) < 2:
+            continue
+        if any("." in attr for attr in identity.key):
+            continue
+        keys = tuple(item.field(attr) for attr in identity.key)
+        required = {f.attr for f in item.fields if f.required}
+        if required <= set(identity.key) and all(
+            _scalar_type(k) in KEY_TYPES for k in keys
+        ):
+            return holder, field, item, keys
+    raise AssertionError
+
+
+def _object_map() -> tuple[Object, Field, Object]:
+    return next(
+        (schema_of(cls), field, field.node.value)
+        for cls in reachable_classes(tuple(MODULE_ROOTS.values()))
+        for field in schema_of(cls).fields
+        if isinstance(field.node, Map)
+        and isinstance(field.node.value, Object)
+        and {f.wire for f in field.node.value.fields if f.required} == {"cidrIp"}
+    )
+
+
+def test_a_plain_object_under_a_new_name_creates_it() -> None:
+    reading = read_document(QOS, nest(RULES, {"Mail": body()}), qos(rule("Web")))
+    names = [r["name"] for r in rules_of(reading.value) if is_dict(r)]
+    assert names == ["Web", "Mail"]
+
+
+def test_a_delete_of_nothing_is_a_note() -> None:
+    stored = qos(rule("Web"))
+    reading = read_document(QOS, nest(RULES, {"Webb": {"_op": "delete"}}), stored)
+    assert reading.value is stored
+    assert [(n.rule, n.names) for n in reading.notes] == [
+        ("nothing_to_delete", ("Web",))
+    ]
+
+
+def test_strict_names_raise_on_a_delete_of_nothing() -> None:
+    with pytest.raises(DocumentError) as raised:
+        read_document(
+            QOS,
+            nest(RULES, {"Webb": {"_op": "delete"}}),
+            qos(rule("Web")),
+            strict_names=True,
+        )
+    assert raised.value.rule == "nothing_to_delete"
+
+
+def test_add_of_an_existing_name_is_refused() -> None:
+    with pytest.raises(DocumentError) as raised:
+        target(QOS, nest(RULES, {"Web": {"_op": "add"}}), qos(rule("Web")))
+    assert raised.value.rule == "exists"
+
+
+def test_repeated_names_pair_in_order() -> None:
+    stored = qos(
+        rule("Web", ruleLogicalId="a", __x=1),
+        rule("Web", ruleLogicalId="b", __x=2),
+    )
+    result = target(QOS, nest(RULES, [{"name": "Web"}, {"name": "Web"}]), stored)
+    assert result is stored or same_json(result, stored)
+
+
+def test_a_selector_naming_two_items_is_refused() -> None:
+    stored = qos(rule("Web"), rule("Web"))
+    with pytest.raises(DocumentError) as raised:
+        target(QOS, nest(RULES, {"Web": {}}), stored)
+    assert raised.value.rule == "several_items"
+    assert raised.value.data["positions"] == [0, 1]
+
+
+def test_a_stale_server_owned_id_is_refused() -> None:
+    with pytest.raises(DocumentError) as raised:
+        target(
+            QOS,
+            nest(RULES, [rule("Web", ruleLogicalId="copied")]),
+            qos(rule("Web", ruleLogicalId="a")),
+        )
+    assert raised.value.rule == "server_owned"
+
+
+def test_a_list_value_keeps_an_untouched_item_as_read() -> None:
+    stored = qos(rule("Web", ruleLogicalId="a", __x=1), rule("Mail"))
+    result = target(QOS, nest(RULES, [{"name": "Web"}]), stored)
+    assert rules_of(result) == [rule("Web", ruleLogicalId="a", __x=1)]
+
+
+def test_anchor_on_an_item_added_earlier() -> None:
+    doc = nest(
+        RULES,
+        {
+            "A": {"_op": "add", **body()},
+            "B": {"_op": "add", "_position": {"after": "A"}, **body()},
+        },
+    )
+    assert names_of(target(QOS, doc, qos(rule("Web")))) == ["Web", "A", "B"]
+
+
+def test_anchor_on_a_deleted_item_is_refused() -> None:
+    doc = nest(
+        RULES,
+        {
+            "Web": {"_op": "delete"},
+            "A": {"_op": "add", "_position": {"after": "Web"}, **body()},
+        },
+    )
+    with pytest.raises(DocumentError) as raised:
+        target(QOS, doc, qos(rule("Web")))
+    assert raised.value.rule == "anchor"
+
+
+def test_a_place_the_item_has_is_no_change() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    assert (
+        target(QOS, nest(RULES, {"Mail": {"_position": {"after": "Web"}}}), stored)
+        is stored
+    )
+
+
+def test_a_position_selector_is_not_idempotent() -> None:
+    reading = read_document(QOS, nest(RULES, {"#0": {}}), qos(rule("Web")))
+    assert [n.rule for n in reading.notes] == ["not_idempotent"]
+
+
+def test_a_mask_in_a_new_item_is_refused() -> None:
+    root, field, secret = _secret_in_an_item()
+    error = refused(root, {field.wire: {"+": {"_op": "add", secret.wire: MASK}}}, {})
+    assert error.rule == "masked_secret"
+    assert error.path.steps[0] == FieldStep(field.wire)
+    assert error.path.steps[-1] == FieldStep(secret.wire)
+
+
+def test_anchor_naming_itself_is_refused() -> None:
+    doc = nest(RULES, {"Web": {"_position": {"after": "Web"}}})
+    error = refused(QOS, doc, qos(rule("Web"), rule("Mail")))
+    assert error.rule == "anchor"
+
+
+def test_anchor_profile_on_an_edge() -> None:
+    ctx = Context(scope=EDGE_QOS, profile=qos(rule("Shared")))
+    doc = nest(
+        RULES, {"A": {"_op": "add", "_position": {"before": "Shared"}, **body()}}
+    )
+    error = refused(QOS, doc, qos(rule("Web")), ctx=ctx)
+    assert error.rule == "anchor_profile"
+    error = refused(QOS, doc, qos(rule("Web")), ctx=Context(scope=PROFILE_QOS))
+    assert error.rule == "anchor"
+
+
+def test_a_composite_key_is_written_into_a_created_item() -> None:
+    root, field, _, keys = _composite_list()
+    parts: tuple[KeyScalar, ...] = tuple(
+        "10.0.0.0" if _scalar_type(k) is str else 24 for k in keys
+    )
+    expected = {k.wire: part for k, part in zip(keys, parts, strict=True)}
+    split = ",".join(str(part) for part in parts)
+    for selector in (key_text(parts), split):
+        result = target(root, {field.wire: {selector: {}}}, {field.wire: []})
+        assert is_dict(result)
+        assert result[field.wire] == [expected]
+
+
+def test_a_segment_by_name_in_any_case() -> None:
+    stored = qos(rule("Web"))
+    doc = {"segments": {"global segment": {"rules": {"Mail": body()}}}}
+    result = target(QOS, doc, stored, ctx=Context(names=StubLookup(GLOBAL)))
+    assert names_of(result) == ["Web", "Mail"]
+    assert is_dict(result)
+    segments = result["segments"]
+    assert is_list(segments)
+    assert len(segments) == 1
+
+
+def test_a_new_item_gets_a_new_id() -> None:
+    root = schema_of(WanLinkCos)
+    new_id = str(uuid.UUID(int=1))
+    cos = root.field("classes_of_service").wire
+    ctx = Context(new_id=lambda: new_id)
+    added = target(root, {cos: {"+": {"_op": "add", "dscpTags": []}}}, {}, ctx=ctx)
+    assert added == {cos: [{"dscpTags": [], "id": new_id}]}
+    given = target(root, {cos: [{"dscpTags": []}]}, {cos: []}, ctx=ctx)
+    assert given == {cos: [{"dscpTags": [], "id": new_id}]}
+    error = refused(root, {cos: {"Gold": {}}}, {cos: []}, ctx=ctx)
+    assert error.rule == "no_item"
+
+
+def test_a_map_entry_is_added_and_deleted() -> None:
+    root, field, _ = _object_map()
+    entry: Json = {"cidrIp": "10.0.0.1"}
+    stored: Json = {field.wire: {"a": entry}}
+    doc = {field.wire: {"b": {"_op": "add", **entry}, "a": {"_op": "delete"}}}
+    assert target(root, doc, stored) == {field.wire: {"b": entry}}
+    error = refused(root, {field.wire: {"a": {"_op": "add", **entry}}}, stored)
+    assert error.rule == "exists"
+    reading = read(root, {field.wire: {"z": {"_op": "delete"}}}, stored)
+    assert reading.value is stored
+    assert [n.rule for n in reading.notes] == ["nothing_to_delete"]
+
+
+def test_two_new_items_with_one_key_are_refused() -> None:
+    doc = nest(
+        RULES, {"+a": {"_op": "add", **rule("A")}, "+b": {"_op": "add", **rule("A")}}
+    )
+    assert refused(QOS, doc, qos(rule("Web"))).rule == "duplicate"
+
+
+def test_two_selectors_naming_one_item_are_refused() -> None:
+    doc = nest(RULES, {"Web": {}, "#0": {}})
+    assert refused(QOS, doc, qos(rule("Web"))).rule == "duplicate"
+
+
+def test_a_delete_and_an_add_of_one_key_are_refused() -> None:
+    doc = nest(RULES, {"Web": {"_op": "delete"}, "+": {"_op": "add", **rule("Web")}})
+    assert refused(QOS, doc, qos(rule("Web"))).rule == "duplicate"
+
+
+def test_a_value_that_is_not_an_object_under_a_selector_is_refused() -> None:
+    values: tuple[Json, ...] = (None, 1, [], {"_op": "delete", "x": 1}, {"_op": "move"})
+    for value in values:
+        error = refused(QOS, nest(RULES, {"Web": value}), qos(rule("Web")))
+        assert error.rule == "directive"
+
+
+def test_a_new_item_close_to_a_stored_name_is_a_note() -> None:
+    reading = read(QOS, nest(RULES, {"Webb": body()}), qos(rule("Web")))
+    assert [(n.rule, n.names) for n in reading.notes] == [("close_name", ("Web",))]
+    error = refused(
+        QOS, nest(RULES, {"Webb": body()}), qos(rule("Web")), strict_names=True
+    )
+    assert error.rule == "close_name"
+
+
+def test_moves_and_adds_follow_the_order_written() -> None:
+    stored = qos(rule("A"), rule("B"), rule("C"))
+    doc = nest(
+        RULES,
+        {
+            "C": {"_position": "first"},
+            "D": {"_op": "add", "_position": {"before": "B"}, **body()},
+        },
+    )
+    reading = read(QOS, doc, stored)
+    assert names_of(reading.value) == ["C", "A", "D", "B"]
+    assert reading.notes == ()
+
+
+def test_two_keys_for_one_field_in_an_item_are_refused() -> None:
+    item = rules_place().node
+    assert isinstance(item, List)
+    assert isinstance(item.item, Object)
+    field = item.item.field("rule_logical_id")
+    other = next(key for key in field.keys if key != field.wire)
+    doc = nest(RULES, {"Web": {field.wire: "a", other: "a"}})
+    error = refused(QOS, doc, qos(rule("Web", ruleLogicalId="a")))
+    assert error.rule == "duplicate"
+
+
+def test_a_new_item_selector_takes_only_an_add() -> None:
+    root, field, _, _ = _composite_list()
+    error = refused(root, {field.wire: {"+": {"_op": "delete"}}}, {field.wire: []})
+    assert error.rule == "directive"

@@ -349,7 +349,6 @@ def test_an_unconverted_field_is_refused_only_when_it_changes() -> None:
     assert (error.rule, error.path) == ("layer", at(inbound))
 
 
-@pytest.mark.xfail(strict=True, reason="items are read with the lists")
 def test_at_nests_the_document() -> None:
     s = qos({"name": "Web"})
     where = 'segments["Global Segment"].rules[Web]'
