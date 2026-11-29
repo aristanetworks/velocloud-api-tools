@@ -2526,12 +2526,21 @@ class _Composer:
                 if found:
                     raise self.refuse(qp.child(AtStep(found[0])), where)
                 continue
-            if found:
+            if found and self.pairs(at, op.body, q[found[0]], qp, where):
                 j = found[0]
                 out[j] = self.value(
                     item_place(at, AtStep(j)), op.body, where, q[j], qp.child(AtStep(j))
                 )
         return out
+
+    def pairs(self, at: Place, body: Json, item: Json, qp: Path, where: Path) -> bool:
+        alt = alt_of(at, item, _UNSCOPED)
+        if alt is None:
+            return True
+        mine = alt_of(at, body, _UNSCOPED)
+        if mine is None:
+            raise self.refuse(qp, where)
+        return mine == alt
 
     def created(
         self, at: Place, where: Path, pp: Path, selector: str, body: dict[str, Json]

@@ -381,3 +381,30 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
         return
     one = _sequential(root, scope, s, pq)
     assert diff(root, one, _sequential(root, scope, s, qp), scope) == ()
+
+
+def _segment(segment_id: int, **more: Json) -> dict[str, Json]:
+    return {"segment": {"segmentId": segment_id, "name": ""}, **more}
+
+
+def test_a_list_value_item_with_another_segment_id_is_a_new_item() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    s: Json = {"segments": []}
+    p: Json = {"segments": {'""': _segment(0, nat={})}}
+    q: Json = {"segments": [_segment(1)]}
+    composed = compose(root, p, q)
+    assert composed == {"segments": [_segment(1)]}
+    want = _sequential(root, scope, s, p, q)
+    assert diff(root, want, _sequential(root, scope, s, composed), scope) == ()
+
+
+def test_an_item_changed_by_name_before_a_list_value_with_a_segment_id_is_refused() -> (
+    None
+):
+    root = schema_of(DeviceSettingsData)
+    p: Json = {"segments": {'""': {"nat": {}}}}
+    q: Json = {"segments": [_segment(1)]}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(root, p, q)
+    assert raised.value.rule == "compose"
