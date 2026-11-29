@@ -11,11 +11,12 @@ from pyvelo.engine.document import (
     parse_owned,
     plan_edits,
     read_document,
+    target,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, Field, Map, Object, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
 
 from .document_support import (
@@ -67,6 +68,17 @@ def keys_in(value: Json) -> set[str]:
     if is_list(value):
         return {k for v in value for k in keys_in(v)}
     return set()
+
+
+def _object_map() -> tuple[Object, Field]:
+    return next(
+        (schema_of(cls), field)
+        for cls in reachable_classes(tuple(MODULE_ROOTS.values()))
+        for field in schema_of(cls).fields
+        if isinstance(field.node, Map)
+        and isinstance(field.node.value, Object)
+        and {f.wire for f in field.node.value.fields if f.required} == {"cidrIp"}
+    )
 
 
 def _secret_holder() -> tuple[Object, Field]:
@@ -154,6 +166,15 @@ def test_reached_covers_every_edit() -> None:
         }
     }
     _covered(read(QOS, items, stored, ctx=ctx), QOS, stored, PROFILE_QOS)
+    owned = read(
+        QOS,
+        {"segments": {"Global Segment": {"rules": {"Mail": {}}}}},
+        stored,
+        owns=OWNED_RULES,
+        ctx=ctx,
+    )
+    assert RULES in owned.reached
+    _covered(owned, QOS, stored, PROFILE_QOS)
     listed: Json = {
         "segments": [
             {"segment": {"name": "Global Segment"}, "rules": [rule("Mail"), rule("X")]}
@@ -267,3 +288,59 @@ def test_an_owned_group_member_covers_its_group() -> None:
     assert is_dict(reading.value)
     assert reading.value[settings] == {"udpFlowTimeout": 9}
     assert reading.value[enabled] is True
+
+
+def test_a_map_created_whole_is_reached() -> None:
+    root, field = _object_map()
+    stored: Json = {}
+    reading = read(root, {field.wire: {"d": {"cidrIp": "10.0.0.1"}}}, stored)
+    assert at(field.wire) in reading.reached
+    _covered(reading, root, stored, Scope())
+
+
+def test_a_map_of_plain_values_is_reached() -> None:
+    link_id = str(uuid.UUID(int=7))
+    link: Json = {
+        "internalId": link_id,
+        "addressingVersion": "IPv4",
+        "type": "WIRED",
+        "name": "Link 1",
+        "privateNetwork": {"a": 1},
+    }
+    stored: Json = {"links": [link]}
+    document: Json = {"links": {f"{link_id},IPv4": {"privateNetwork": {"b": 2}}}}
+    reading = read(WAN, document, stored, ctx=Context(EDGE_WAN))
+    links = WAN.field("links").wire
+    assert at(links) not in reading.reached
+    _covered(reading, WAN, stored, EDGE_WAN)
+
+
+def test_an_owned_place_below_an_inheritable_is_refused_in_an_edge_reading() -> None:
+    owns = (parse_owned(f"{SERVICES}.ssh.allowSelectedIp", FIREWALL),)
+    with pytest.raises(DocumentError) as caught:
+        _ = target(FIREWALL, {}, {}, owns=owns, ctx=edge({}))
+    assert caught.value.rule == "owns_place"
+    profile = Context(Scope(layer="profile", module="firewall"))
+    stored: Json = {}
+    assert target(FIREWALL, {}, stored, owns=owns, ctx=profile) is stored
+
+
+def _rules_doc(rules: Json) -> Json:
+    return {"segments": {"Global Segment": {"rules": rules}}}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"Web": {"match": {"dip": "1.1.1.1"}}},
+        {"New": body(_position="first")},
+        {"Old": {"_op": "delete"}},
+        {"Mail": {"_position": "first", "match": {"dip": "2.2.2.2"}}},
+        {"Web": {"name": "Web2", "_position": "last"}},
+        {"#1": {"match": {"dip": "3.3.3.3"}}},
+    ],
+)
+def test_every_edit_lies_under_a_reached_path(rules: Json) -> None:
+    stored = qos(rule("Web"), rule("Mail"), rule("Old"))
+    reading = read(QOS, _rules_doc(rules), stored, ctx=Context(PROFILE_QOS))
+    _covered(reading, QOS, stored, PROFILE_QOS)

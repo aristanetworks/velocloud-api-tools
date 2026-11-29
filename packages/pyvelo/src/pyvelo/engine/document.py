@@ -340,6 +340,21 @@ def parse_owned(text: str, root: Object, layer: Layer | None = None) -> OwnedPat
     return OwnedPattern(tuple(steps))
 
 
+def _pattern_path(pattern: OwnedPattern) -> Path:
+    return Path(
+        tuple(AtStep(0) if isinstance(s, AnyItem) else s for s in pattern.steps)
+    )
+
+
+def _check_owns(root: Object, owns: Owns, layer: Layer | None) -> None:
+    if layer != "edge":
+        return
+    for pattern in owns:
+        path = _pattern_path(pattern)
+        if _below_inheritable(root, path):
+            raise DocumentError(path, "owns_place")
+
+
 def _step_matches(pattern_step: PatternStep, step: Step) -> bool:
     if isinstance(pattern_step, AnyItem):
         return isinstance(step, ItemStep | AtStep)
@@ -1170,7 +1185,10 @@ class _Reader:
     ) -> Json:
         node = here.node
         if not isinstance(node, Map) or not _objects(node.value):
+            self.reached.append(here.path)
             return copy_json(doc)
+        if not is_dict(old):
+            self.reached.append(here.path)
         stored = old if is_dict(old) else {}
         result = dict(stored)
         unstated = {
@@ -1340,6 +1358,8 @@ class _Items:
         return self.reader.scope
 
     def read(self, ops: dict[str, Json], old: Value) -> Json:
+        if self.whole:
+            self.reader.reached.append(self.here.path)
         for selector, value in ops.items():
             self.entry(selector, value)
         self.reach_owned()
@@ -1565,6 +1585,7 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     at: str | Path | None = None,
     strict_names: bool = False,
 ) -> Reading:
+    _check_owns(root, owns, ctx.scope.layer)
     where = address(root, at)
     _check_json(document, where)
     doc = nest(where, document)
