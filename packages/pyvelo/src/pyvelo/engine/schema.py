@@ -201,6 +201,16 @@ class Object:
                 _ = found.setdefault(key, f)
         return found
 
+    @functools.cached_property
+    def by_wire_or_key(self) -> dict[str, Field]:
+        found: dict[str, Field] = {}
+        for field in self.fields:
+            _ = found.setdefault(field.wire, field)
+        for field in self.fields:
+            for key in field.keys:
+                _ = found.setdefault(key, field)
+        return found
+
     def field(self, attr: str) -> Field:
         return self._by_attr[attr]
 

@@ -1,0 +1,309 @@
+import functools
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from ipaddress import IPv6Interface
+from types import MappingProxyType
+from typing import cast
+
+from pyvelo.engine import legacy
+from pyvelo.engine.annotations import (
+    Default,
+    Equivalent,
+    OwnOrder,
+    Readded,
+    ServerOwned,
+)
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+    variant,
+)
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Field,
+    Keyed,
+    List,
+    Map,
+    Node,
+    Object,
+    Opaque,
+    Tuple,
+    Union,
+    schema_of,
+)
+from pyvelo.engine.text import key_text
+
+type Pattern = tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleRules:
+    server_owned: tuple[Pattern, ...] = ()
+    readded: tuple[Pattern, ...] = ()
+    ipv6: bool = False
+
+
+MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
+    {
+        "deviceSettings": ModuleRules(
+            # VCO: the edge client connector's name is derived; no model field holds it
+            server_owned=(("**", "clientConnector", "name"),),
+            readded=(
+                # VCO: BgpBase.ospf is shared by bgp.ospf, which is not re-added
+                ("segments", "*", "bgp", "v6Detail", "ospf"),
+                # VCO: no path is known for fips
+                ("**", "fips"),
+            ),
+            # VCO: module-wide until device settings is converted
+            ipv6=True,
+        ),
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RewriteFacts:
+    server_owned: tuple[Pattern, ...]
+    readded: tuple[Pattern, ...]
+    ipv6: bool
+    own_order: tuple[Pattern, ...]
+
+
+_NO_RULES = ModuleRules()
+
+NO_REWRITE_FACTS = RewriteFacts(server_owned=(), readded=(), ipv6=False, own_order=())
+
+
+def _rules(scope: Scope) -> ModuleRules:
+    return (
+        _NO_RULES if scope.module is None else MODULE_RULES.get(scope.module, _NO_RULES)
+    )
+
+
+def _names(path: Path) -> tuple[str | None, ...]:
+    return tuple(s.wire if isinstance(s, FieldStep) else None for s in path.steps)
+
+
+def _matches(parts: tuple[str | None, ...], pattern: Pattern) -> bool:
+    if not pattern:
+        return not parts
+    head, rest = pattern[0], pattern[1:]
+    if head == "**":
+        return any(_matches(parts[n:], rest) for n in range(len(parts) + 1))
+    if not parts:
+        return False
+    if head != "*" and parts[0] != head:
+        return False
+    return _matches(parts[1:], rest)
+
+
+def _matches_any(path: Path, patterns: tuple[Pattern, ...]) -> bool:
+    names = _names(path)
+    return any(_matches(names, pattern) for pattern in patterns)
+
+
+def default_of(field: Field, scope: Scope) -> Value:
+    found = legacy.context_default(field, scope.layer)
+    if found is not None:
+        return found
+    default = field.annotation(Default)
+    if default is None:
+        return ABSENT
+    if default.layers is None or scope.layer is None or scope.layer in default.layers:
+        return default.json
+    return ABSENT
+
+
+def is_owned(place: Place, scope: Scope) -> bool:
+    if place.field is not None and place.field.annotation(ServerOwned) is not None:
+        return True
+    return _matches_any(place.path, _rules(scope).server_owned)
+
+
+def is_readded(place: Place, scope: Scope) -> bool:
+    readded = None if place.field is None else place.field.annotation(Readded)
+    if readded is not None and (
+        readded.layers is None or scope.layer is None or scope.layer in readded.layers
+    ):
+        return True
+    return _matches_any(place.path, _rules(scope).readded)
+
+
+def _ipv6(text: str) -> str:
+    try:
+        return str(IPv6Interface(text))
+    except ValueError:
+        return text
+
+
+def canon(place: Place, value: Json, scope: Scope) -> Json:
+    equivalent = None if place.field is None else place.field.annotation(Equivalent)
+    out = value if equivalent is None else equivalent.canon(value)
+    if isinstance(out, str) and _rules(scope).ipv6:
+        return _ipv6(out)
+    return out
+
+
+def own_order(place: Place) -> bool:
+    return place.field is not None and place.field.annotation(OwnOrder) is not None
+
+
+def _copy(value: Json) -> Json:
+    return cast("Json", copy_json(value))
+
+
+def _key_part(node: Node, item: Json, dotted: str) -> str | int | float | bool | None:
+    current = item
+    for attr in dotted.split("."):
+        if not isinstance(node, Object) or not is_dict(current):
+            return None
+        try:
+            field = node.field(attr)
+        except KeyError:
+            return None
+        key = next((k for k in (field.wire, *field.keys) if k in current), None)
+        if key is None:
+            return None
+        current, node = current[key], field.node
+    return current if isinstance(current, str | int | float | bool) else None
+
+
+def _order_text(node: List, item: Json) -> str:
+    if isinstance(node.identity, Keyed):
+        parts = [_key_part(node.item, item, path) for path in node.identity.key]
+        if all(part is not None for part in parts):
+            return key_text(cast("tuple[str | int | float | bool, ...]", tuple(parts)))
+    return json.dumps(item, sort_keys=True)
+
+
+def _leaves(place: Place, value: Json, scope: Scope) -> Json:
+    if is_dict(value):
+        return {k: _leaves(place, v, scope) for k, v in value.items()}
+    if is_list(value):
+        return [_leaves(place, v, scope) for v in value]
+    return canon(place, value, scope)
+
+
+def _object(place: Place, value: dict[str, Json], scope: Scope) -> Json:
+    out: dict[str, Json] = {}
+    for key, child in object_children(place, value):
+        if is_owned(child, scope):
+            continue
+        walked = _walk(child, value[key], scope)
+        if child.field is not None:
+            default = default_of(child.field, scope)
+            if not isinstance(default, Absent) and same_json(
+                walked, canon(child, default, scope)
+            ):
+                continue
+        out[key] = walked
+    return out
+
+
+def _list(place: Place, node: List, value: list[Json], scope: Scope) -> Json:
+    items = [
+        _walk(item_place(place, AtStep(index)), item, scope)
+        for index, item in enumerate(value)
+    ]
+    if own_order(place):
+        items.sort(key=lambda item: _order_text(node, item))
+    return items
+
+
+def _tuple(place: Place, node: Tuple, value: list[Json], scope: Scope) -> Json:
+    return [
+        _walk(tuple_place(place, index), item, scope)
+        if index < len(node.items)
+        else _copy(item)
+        for index, item in enumerate(value)
+    ]
+
+
+def _walk(place: Place, value: Json, scope: Scope) -> Json:
+    chosen = variant(place, value)
+    if chosen is None:
+        return _copy(value)
+    node = chosen.node
+    if isinstance(node, Opaque):
+        return _leaves(chosen, value, scope)
+    out: Json
+    if isinstance(node, Object) and is_dict(value):
+        out = _object(chosen, value, scope)
+    elif isinstance(node, List) and is_list(value):
+        out = _list(chosen, node, value, scope)
+    elif isinstance(node, Tuple) and is_list(value):
+        out = _tuple(chosen, node, value, scope)
+    elif isinstance(node, Map) and is_dict(value):
+        out = {k: _walk(entry_place(chosen, k), v, scope) for k, v in value.items()}
+    else:
+        out = _copy(value)
+    return canon(chosen, out, scope)
+
+
+def normalize(root: Object, value: Json, scope: Scope) -> Json:
+    return _walk(root_place(root), value, scope)
+
+
+def _patterns(
+    node: Node, here: Pattern, seen: frozenset[type]
+) -> list[tuple[bool, Pattern]]:
+    match node:
+        case Object(cls) as obj if cls not in seen:
+            found: list[tuple[bool, Pattern]] = []
+            for field in obj.fields:
+                below = (*here, field.wire)
+                if field.annotation(Readded) is not None:
+                    found.append((True, below))
+                if field.annotation(OwnOrder) is not None:
+                    found.append((False, below))
+                found.extend(_patterns(field.node, below, seen | {cls}))
+            return found
+        case List(item) | Map(_, item):
+            return _patterns(item, (*here, "*"), seen)
+        case Tuple(items):
+            return [
+                pattern
+                for item in items
+                for pattern in _patterns(item, (*here, "*"), seen)
+            ]
+        case Union(variants):
+            return [
+                pattern
+                for choice in variants
+                for pattern in _patterns(choice, here, seen)
+            ]
+        case _:
+            return []
+
+
+def _unique(patterns: list[Pattern]) -> tuple[Pattern, ...]:
+    return tuple(dict.fromkeys(patterns))
+
+
+@functools.cache
+def vco_rewrites(module: str) -> RewriteFacts:
+    rules = MODULE_RULES.get(module, _NO_RULES)
+    walked = _patterns(schema_of(MODULE_ROOTS[module]), (), frozenset())
+    return RewriteFacts(
+        server_owned=rules.server_owned,
+        readded=_unique([*(p for readded, p in walked if readded), *rules.readded]),
+        ipv6=rules.ipv6,
+        own_order=_unique([p for readded, p in walked if not readded]),
+    )

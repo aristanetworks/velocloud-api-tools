@@ -69,6 +69,8 @@ from pyvelo.core.response_check import (
     is_owned_path,
     matches,
 )
+from pyvelo.engine.normalize import NO_REWRITE_FACTS, vco_rewrites
+from pyvelo.engine.schema import MODULE_ROOTS
 
 
 @dataclass(frozen=True)
@@ -96,25 +98,16 @@ class ModuleWrite[M: ConfigurationModuleBase]:
 
 
 MODULE_REWRITES: Final[dict[str, Rewrites]] = {
-    "deviceSettings": Rewrites(
-        # The edge client connector's name is derived; the models do not have it.
-        server_owned=(("**", "clientConnector", "name"),),
-        readded=(
-            ("segments", "*", "ecmp"),
-            ("segments", "*", "ospf", "v6Detail"),
-            ("segments", "*", "bgp", "v6Detail", "ospf"),
-            # No path is known for fips, so it is matched anywhere.
-            ("**", "fips"),
-        ),
-        ipv6=True,
-    ),
+    name: Rewrites(
+        server_owned=facts.server_owned,
+        readded=facts.readded,
+        ipv6=facts.ipv6,
+        own_order=facts.own_order,
+    )
+    for name in MODULE_ROOTS
+    if (facts := vco_rewrites(name)) != NO_REWRITE_FACTS
 }
-"""Per module name, the rewrites of the VCO that no model field is marked for.
-
-Seeded from what is known of the VCO's rewrites; a rewrite a live test finds
-is added here. A firewall or QoS rule's ``ruleLogicalId`` and a WAN link's
-``internalId`` are ``ServerOwned`` fields instead.
-"""
+"""Per module name, the rewrites of the VCO, read from the engine's declarations."""
 
 type RowId = tuple[str, object, object]
 """A ref row's identity: its name, ``logicalId`` and ``segmentLogicalId``; a field a row

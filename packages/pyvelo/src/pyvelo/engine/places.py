@@ -1,4 +1,3 @@
-import functools
 from dataclasses import dataclass
 from typing import Literal
 
@@ -26,15 +25,8 @@ def root_place(root: Object) -> Place:
     return Place(Path(), root, None)
 
 
-@functools.cache
 def _fields_by_key(obj: Object) -> dict[str, Field]:
-    found: dict[str, Field] = {}
-    for field in obj.fields:
-        _ = found.setdefault(field.wire, field)
-    for field in obj.fields:
-        for key in field.keys:
-            _ = found.setdefault(key, field)
-    return found
+    return obj.by_wire_or_key
 
 
 def _object_of(place: Place) -> Object:
