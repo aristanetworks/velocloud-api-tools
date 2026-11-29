@@ -1,10 +1,13 @@
 import uuid
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import pytest
+from pydantic import MISSING
+from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
+from pyvelo.core import KeyField, VcoModel
 from pyvelo.engine import legacy
 from pyvelo.engine.document import (
     Context,
@@ -524,3 +527,32 @@ def test_a_list_value_cannot_give_a_paired_key_again() -> None:
             QOS, nest(RULES, given), qos(rule("Web")), ctx=Context(PROFILE_QOS)
         )
     assert raised.value.rule == "duplicate"
+
+
+class _Tagged(VcoModel):
+    name: str
+    tag_id: str | MISSING = MISSING
+
+
+class _Tags(VcoModel):
+    tags: Annotated[list[_Tagged], KeyField("name", alt="tag_id")] = ModelField(
+        default_factory=list
+    )
+
+
+TAGS = schema_of(_Tags)
+TWO_TAGS: Json = {"tags": [{"name": "a", "tagId": "i1"}, {"name": "b", "tagId": "i2"}]}
+
+
+def test_an_add_may_take_an_alt_key_the_same_document_frees() -> None:
+    doc: Json = {"tags": {"a": {"_op": "delete"}, "c": {"_op": "add", "tagId": "i1"}}}
+    reading = read_document(TAGS, doc, TWO_TAGS, ctx=Context(Scope()))
+    assert reading.value == {
+        "tags": [{"name": "b", "tagId": "i2"}, {"tagId": "i1", "name": "c"}]
+    }
+
+
+def test_an_added_key_equal_to_another_items_alt_key_is_not_taken() -> None:
+    doc: Json = {"tags": {"+new": {"_op": "add", "name": "i2"}}}
+    reading = read_document(TAGS, doc, TWO_TAGS, ctx=Context(Scope()))
+    assert cast("dict[str, list[Json]]", reading.value)["tags"][-1] == {"name": "i2"}

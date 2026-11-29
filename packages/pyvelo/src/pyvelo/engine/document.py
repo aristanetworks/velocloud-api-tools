@@ -1619,7 +1619,9 @@ class _Items:
             held = (
                 ()
                 if entry.key is None
-                else holding(self.here, self.stored, entry.key, self.scope)
+                else holding(
+                    self.here, self.stored, entry.key, self.scope, by_alt=False
+                )
             )
             if entry.new and held:
                 rule: DocumentRule = "duplicate" if deleted & set(held) else "exists"
@@ -1651,6 +1653,7 @@ class _Items:
 
     def refuse_taken(self, values: Mapping[int, Json]) -> None:
         ids = {slot: self.ids(value) for slot, value in values.items()}
+        deleted = self.deleted()
         for entry in self.entries:
             if entry.op.kind == "delete":
                 continue
@@ -1663,7 +1666,7 @@ class _Items:
                 if any(
                     other[part] == found
                     for slot, other in ids.items()
-                    if slot != entry.slot
+                    if slot != entry.slot and not (entry.new and slot in deleted)
                 ):
                     raise DocumentError(entry.where, "exists")
 

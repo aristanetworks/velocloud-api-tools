@@ -567,10 +567,17 @@ def select(
 
 
 def holding(
-    place: Place, items: Sequence[Json], key: KeyValue, scope: Scope
+    place: Place,
+    items: Sequence[Json],
+    key: KeyValue,
+    scope: Scope,
+    *,
+    by_alt: bool = True,
 ) -> tuple[int, ...]:
     found = _matches(place, items, key, scope)
-    return tuple(found or _by_scalar(place, items, key, alt_of, scope))
+    if found or not by_alt:
+        return tuple(found)
+    return tuple(_by_scalar(place, items, key, alt_of, scope))
 
 
 def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -> str:
