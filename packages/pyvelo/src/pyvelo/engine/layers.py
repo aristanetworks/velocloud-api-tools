@@ -57,6 +57,11 @@ def _flag_key(field: Field, flag: Flag) -> str:
     return flag.flag
 
 
+def flag_key(field: Field) -> str | None:
+    encoding = _encoding(field)
+    return _flag_key(field, encoding) if isinstance(encoding, Flag) else None
+
+
 def is_local(field: Field, edge: Value) -> bool:
     encoding = _encoding(field)
     if isinstance(encoding, Flag):

@@ -124,6 +124,7 @@ type DocumentRule = Literal[
     "address",
     "compose",
     "not_expressible",
+    "flag_contradicts",
 ]
 
 type NoteRule = Literal["nothing_to_delete", "close_name", "not_idempotent"]
@@ -929,9 +930,9 @@ class _Reader:
         if turned is not result:
             for flag in legacy.flag_fields(obj):
                 at = place.path.child(FieldStep(flag.wire))
-                self.reached.append(at)
                 if flag.wire in stated and result.get(flag.wire) is not True:
-                    self.note(at, "not_idempotent")
+                    raise DocumentError(at, "flag_contradicts")
+                self.reached.append(at)
         return turned
 
     def slot(self, within: _Within, named: Field) -> _Slot:
@@ -1049,10 +1050,12 @@ class _Reader:
         if not pinned and self.runs_as(slot, new):
             return _KEEP
         self.reached.append(slot.here.path)
-        local = layers.make_local(slot.named, new)
-        if is_dict(new) and is_dict(local) and _flag_overridden(new, local):
-            self.note(slot.here.path, "not_idempotent")
-        return local
+        key = layers.flag_key(slot.named)
+        if key is not None and _states_false(slot.named, value, key):
+            raise DocumentError(
+                slot.here.path.child(FieldStep(key)), "flag_contradicts"
+            )
+        return layers.make_local(slot.named, new)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
         runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
@@ -1603,10 +1606,9 @@ class _Items:
                 values[entry.slot] = self.change(entry)
         deleted = self.deleted()
         order = [i for i in range(len(self.stored)) if i not in deleted]
+        order.extend(e.slot for e in self.entries if e.new and e.to is None)
         for entry in self.entries:
-            if entry.new:
-                _placed(order, entry.slot, entry.to or _To("last"))
-            elif entry.to is not None:
+            if entry.to is not None:
                 _placed(order, entry.slot, entry.to)
         return _list_result(old, self.stored, [values[slot] for slot in order])
 
@@ -1694,8 +1696,23 @@ def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
     return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
 
 
-def _flag_overridden(stated: dict[str, Json], local: dict[str, Json]) -> bool:
-    return any(k in stated and not same_json(stated[k], v) for k, v in local.items())
+def _states_false(named: Field, value: Json, key: str) -> bool:
+    node = named.node
+    if not isinstance(node, Object) or not is_dict(value):
+        return False
+    return any(
+        (f := node.by_key(k)) is not None and f.wire == key and v is not True
+        for k, v in value.items()
+    )
+
+
+def _derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
+    flags = {f.wire for f in legacy.flag_fields(obj)}
+    here = place.field
+    key = None if here is None else layers.flag_key(here)
+    if here is not None and key is not None and layers.inherits_here(here, scope):
+        flags.add(key)
+    return frozenset(flags)
 
 
 def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
@@ -1711,9 +1728,11 @@ def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Js
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
         out: dict[str, Json] = {}
+        derived = _derived_flags(chosen, node, scope)
         for key, child in object_children(chosen, value):
             if (
                 child.field is not None
+                and child.field.wire not in derived
                 and (child.path in kept or not is_owned(child, scope))
                 and not _unstatable_null(child.field, value[key], scope)
             ):

@@ -1,10 +1,20 @@
+import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceAddressing,
     RoutedInterfaceBase,
 )
-from pyvelo.engine.document import Context, changed, read_document, turn_on_flags
-from pyvelo.engine.json import ABSENT, Json
+from pyvelo.engine.diff import apply
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    changed,
+    named,
+    plan_edits,
+    read_document,
+    turn_on_flags,
+)
+from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.legacy import flag_fields, is_edge_local
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -84,7 +94,7 @@ def test_an_object_without_flags_is_returned_itself() -> None:
     assert turn_on_flags(obj, {"username": "a"}, after, EDGE_DS) is after
 
 
-def test_a_stated_flag_the_change_turns_on_is_noted_as_not_idempotent() -> None:
+def test_a_stated_false_flag_the_change_turns_on_is_refused() -> None:
     root = schema_of(DeviceSettingsData)
     document: Json = {
         "segments": {
@@ -92,24 +102,25 @@ def test_a_stated_flag_the_change_turns_on_is_noted_as_not_idempotent() -> None:
         }
     }
     stored: Json = {"segments": []}
-    reading = read_document(root, document, stored, ctx=Context(EDGE_DS))
+    with pytest.raises(DocumentError) as raised:
+        read_document(root, document, stored, ctx=Context(EDGE_DS))
     at = Path(
         (FieldStep("segments"), ItemStep(""), FieldStep("ecmp"), FieldStep("override"))
     )
-    assert [(n.path, n.rule) for n in reading.notes] == [(at, "not_idempotent")]
+    assert (raised.value.rule, raised.value.path) == ("flag_contradicts", at)
 
 
-def test_a_stated_false_flag_an_edge_value_turns_on_is_not_idempotent() -> None:
+def qos_edge(cos_mapping: Json) -> Json:
+    return {"segments": [{"segment": {"name": ""}, "cosMapping": cos_mapping}]}
+
+
+EDGE_QOS = Scope("edge", "QOS")
+COS_AT = Path((FieldStep("segments"), ItemStep(""), FieldStep("cosMapping")))
+
+
+def test_a_stated_false_flag_an_edge_value_turns_on_is_refused() -> None:
     root = schema_of(QosData)
-    scope = Scope("edge", "QOS")
-    stored: Json = {
-        "segments": [
-            {
-                "segment": {"name": ""},
-                "cosMapping": {"lsInputType": "weight", "override": False},
-            }
-        ]
-    }
+    stored = qos_edge({"lsInputType": "weight", "override": False})
     document: Json = {
         "segments": [
             {
@@ -118,6 +129,47 @@ def test_a_stated_false_flag_an_edge_value_turns_on_is_not_idempotent() -> None:
             }
         ]
     }
-    reading = read_document(root, document, stored, ctx=Context(scope))
-    at = Path((FieldStep("segments"), ItemStep(""), FieldStep("cosMapping")))
-    assert [(n.path, n.rule) for n in reading.notes] == [(at, "not_idempotent")]
+    with pytest.raises(DocumentError) as raised:
+        read_document(root, document, stored, ctx=Context(EDGE_QOS))
+    at = COS_AT.child(FieldStep("override"))
+    assert (raised.value.rule, raised.value.path) == ("flag_contradicts", at)
+
+
+def test_a_stated_false_flag_the_reading_leaves_false_is_no_change() -> None:
+    root = schema_of(QosData)
+    stored = qos_edge({"lsInputType": "weight", "override": False})
+    document: Json = {"segments": {"": {"cos_mapping": {"override": False}}}}
+    reading = read_document(root, document, stored, ctx=Context(EDGE_QOS))
+    assert plan_edits(root, stored, reading, EDGE_QOS) == ()
+
+
+def test_the_export_states_no_flag() -> None:
+    root = schema_of(DeviceSettingsData)
+    stored: Json = {
+        "segments": [{"segment": {"name": ""}, "ecmp": {"override": False}}]
+    }
+    exported = named(root, stored, EDGE_DS)
+    assert exported == {"segments": [{"segment": {"name": ""}, "ecmp": {}}]}
+
+
+def test_an_edited_export_converges_after_one_apply() -> None:
+    root = schema_of(QosData)
+    stored = qos_edge({"lsInputType": "weight", "override": False})
+    document = named(root, stored, EDGE_QOS)
+    assert document == {
+        "segments": [
+            {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "weight"}}
+        ]
+    }
+    assert is_dict(document)
+    edited: Json = {
+        "segments": [
+            {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "bandwidth"}}
+        ]
+    }
+    ctx = Context(EDGE_QOS)
+    first = read_document(root, edited, stored, ctx=ctx)
+    saved = apply(root, plan_edits(root, stored, first, EDGE_QOS), stored, EDGE_QOS)
+    assert saved == qos_edge({"lsInputType": "bandwidth", "override": True})
+    again = read_document(root, edited, saved, ctx=ctx)
+    assert plan_edits(root, saved, again, EDGE_QOS) == ()

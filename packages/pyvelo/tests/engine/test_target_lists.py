@@ -392,6 +392,12 @@ def test_moves_and_adds_follow_the_order_written() -> None:
     assert reading.notes == ()
 
 
+def test_an_item_stated_last_stays_after_an_item_added_without_a_place() -> None:
+    stored = qos(rule("A"), rule("B"))
+    doc = nest(RULES, {"A": {"_position": "last"}, "C": {"_op": "add", **body()}})
+    assert names_of(target(QOS, doc, stored)) == ["B", "C", "A"]
+
+
 def test_two_keys_for_one_field_in_an_item_are_refused() -> None:
     item = rules_place().node
     assert isinstance(item, List)
