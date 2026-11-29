@@ -482,3 +482,11 @@ def test_null_sets_null_in_every_stored_state_of_a_field_with_no_default() -> No
     assert target(root, {"both": None}, {}) == {"both": None}
     built = target(schema_of(_LooseHolder), {"sub": {"both": None}}, {})
     assert built == {"sub": {"both": None}}
+
+
+def test_a_field_that_goes_with_the_old_kind_leaves_nothing_reached() -> None:
+    stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
+    document: Json = {"port": {"kind_": "w", "pass_word": "x"}}
+    reading = read(schema_of(_Port), document, stored)
+    gone = Path((FieldStep("port"), FieldStep("passWord")))
+    assert gone not in reading.reached

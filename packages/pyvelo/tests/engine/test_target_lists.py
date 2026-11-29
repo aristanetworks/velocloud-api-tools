@@ -1,5 +1,6 @@
 import uuid
-from typing import Annotated, Any, cast
+from collections.abc import Collection
+from typing import Annotated, Any, cast, override
 
 import pytest
 from pydantic import MISSING
@@ -352,6 +353,18 @@ def test_a_segment_by_name_in_any_case() -> None:
     segments = result["segments"]
     assert is_list(segments)
     assert len(segments) == 1
+
+
+class _Failing(StubLookup):
+    @override
+    def identities[T](self, identity_type: type[T], /) -> Collection[T]:
+        raise KeyError(identity_type)
+
+
+def test_a_lookup_that_fails_to_list_names_is_a_names_refusal() -> None:
+    doc = {"segments": {"global segment": {"rules": {"Mail": body()}}}}
+    error = refused(QOS, doc, qos(rule("Web")), ctx=Context(names=_Failing(GLOBAL)))
+    assert (error.rule, error.path) == ("names", Path((FieldStep("segments"),)))
 
 
 def test_a_new_item_gets_a_new_id() -> None:

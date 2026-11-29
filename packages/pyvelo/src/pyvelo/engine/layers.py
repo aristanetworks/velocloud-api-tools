@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
 from pyvelo.engine.json import (
     ABSENT,
@@ -46,6 +48,19 @@ def writable(field: Field, layer: Layer | None) -> bool:
 
 def inherits_here(field: Field, scope: Scope) -> bool:
     return kind(field) == "inheritable" and scope.layer == "edge"
+
+
+type NullReading = Literal["inherit", "null", "remove", "refused"]
+
+
+def null_reads_as(field: Field, scope: Scope) -> NullReading:
+    if inherits_here(field, scope):
+        return "inherit"
+    if field.nullable:
+        return "null"
+    if isinstance(default_of(field, scope), Absent) and not field.required:
+        return "remove"
+    return "refused"
 
 
 def _flag_key(field: Field, flag: Flag) -> str:
@@ -182,8 +197,7 @@ def _item(
 
 def _field_value(place: Place, profile: dict[str, Json], wire: str) -> Value:
     field = place.node.by_key(wire) if isinstance(place.node, Object) else None
-    keys = (wire,) if field is None else (field.wire, *field.keys)
-    return next((profile[k] for k in keys if k in profile), ABSENT)
+    return profile.get(wire, ABSENT) if field is None else field.held_value(profile)
 
 
 def profile_counterpart(

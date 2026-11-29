@@ -158,6 +158,17 @@ def _reads_in_order(
             assert diff(FIREWALL, want, got, scope) == ()
 
 
+def test_a_pin_beside_other_keys_is_refused_as_the_reader_refuses_it() -> None:
+    bad: Json = {"left": {"_pin": 1, "alpha": 2}}
+    for p, q in ((bad, {"left": 2}), ({"left": 2}, bad)):
+        with pytest.raises(DocumentError) as caught:
+            _ = compose(PAIR, p, q)
+        assert (caught.value.rule, caught.value.path) == (
+            "directive",
+            Path((FieldStep("left"),)),
+        )
+
+
 def test_a_changed_value_under_an_inheritable_field_is_pinned() -> None:
     p: Json = {SYSLOG: True}
     q: Json = {SYSLOG: False}

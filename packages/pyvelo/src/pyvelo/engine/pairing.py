@@ -750,13 +750,6 @@ class ListKeys:
         self._tokens.insert(target, self._tokens.pop(source))
 
 
-def _field_value(field: Field, value: dict[str, Json]) -> Value:
-    for key in (field.wire, *field.keys):
-        if key in value:
-            return value[key]
-    return ABSENT
-
-
 type _Below = tuple[Place, Value] | None
 
 
@@ -766,7 +759,7 @@ def _below_object(
     field = obj.by_wire_or_key.get(wire)
     if field is None:
         return _below_opaque(place, value, FieldStep(wire))
-    return field_place(place, field), _field_value(field, value)
+    return field_place(place, field), field.held_value(value)
 
 
 def _below_opaque(

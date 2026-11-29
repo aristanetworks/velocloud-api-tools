@@ -26,7 +26,6 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import (
-    default_of,
     is_owned,
     is_readded,
     new_item_id_field,
@@ -332,13 +331,7 @@ def strip_secrets(root: Object, value: Json) -> Json:
 
 
 def _null_removes(named: Field | None, scope: Scope) -> bool:
-    return (
-        named is not None
-        and not layers.inherits_here(named, scope)
-        and not named.nullable
-        and not named.required
-        and isinstance(default_of(named, scope), Absent)
-    )
+    return named is not None and layers.null_reads_as(named, scope) == "remove"
 
 
 type _Unreachable = Literal["flag turned on", "readded removed", "inherited changed"]

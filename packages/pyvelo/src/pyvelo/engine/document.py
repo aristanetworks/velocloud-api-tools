@@ -520,20 +520,11 @@ def _stated(
     return found
 
 
-def _held_key(named: Field, held: dict[str, Json]) -> str | None:
-    return next((k for k in (named.wire, *named.keys) if k in held), None)
-
-
-def _held_value(named: Field, held: dict[str, Json]) -> Value:
-    key = _held_key(named, held)
-    return ABSENT if key is None else held[key]
-
-
-def _unpinned(here: Place, value: Json) -> tuple[bool, Json]:
+def _unpinned(at: Path, value: Json) -> tuple[bool, Json]:
     if not is_dict(value) or _PIN not in value:
         return False, value
     if len(value) != 1:
-        raise DocumentError(here.path, "directive")
+        raise DocumentError(at, "directive")
     return True, value[_PIN]
 
 
@@ -544,7 +535,7 @@ def _assembled(
     for wire, out in outcomes.items():
         if isinstance(out, _Keep):
             continue
-        key = _held_key(obj.by_wire_or_key[wire], held)
+        key = obj.by_wire_or_key[wire].held_key(held)
         if isinstance(out, Absent):
             if key is not None:
                 changes.append((key, out))
@@ -900,12 +891,12 @@ def _keyed_body(  # noqa: PLR0913 (the body, its key and how parts compare)
     for chain, part in zip(chains, parts, strict=True):
         holder = result
         for parent in chain[:-1]:
-            key = _held_key(parent, holder) or parent.wire
+            key = parent.held_key(holder) or parent.wire
             child = holder.get(key)
             holder[key] = child = dict(child) if is_dict(child) else {}
             holder = child
         leaf = chain[-1]
-        key = _held_key(leaf, holder)
+        key = leaf.held_key(holder)
         if key is None:
             holder[leaf.wire] = part
         elif not keep and not _same_part(holder[key], part, fold=fold):
@@ -1018,7 +1009,7 @@ class _Reader:
         path: Path,
         stated: dict[str, tuple[Field, Json]],
     ) -> Value:
-        old = _held_value(named, within.held)
+        old = named.held_value(within.held)
         if not self.owns_place(path):
             return {} if is_dict(old) or is_list(old) else ABSENT
         self.reached.append(path)
@@ -1088,7 +1079,7 @@ class _Reader:
         return _Slot(
             field_place(within.place, named),
             named,
-            _held_value(named, within.held),
+            named.held_value(within.held),
             profile,
         )
 
@@ -1096,7 +1087,7 @@ class _Reader:
         self, within: _Within, named: Field, value: Json, *, built: bool
     ) -> _Outcome:
         slot = self.slot(within, named)
-        pinned, value = _unpinned(slot.here, value)
+        pinned, value = _unpinned(slot.here.path, value)
         if pinned or not is_dict(value):
             self.reached.append(slot.here.path)
         outcome = self.value(
@@ -1170,17 +1161,17 @@ class _Reader:
 
     def null(self, slot: _Slot, *, pinned: bool) -> _Outcome:
         named = slot.named
-        if layers.inherits_here(named, self.scope):
-            if pinned:
+        match layers.null_reads_as(named, self.scope):
+            case "inherit" if not pinned:
+                if layers.runs_local(named, slot.old):
+                    return layers.inherit(named, slot.old)
+                return _KEEP
+            case "null":
+                return None
+            case "remove":
+                return ABSENT
+            case _:
                 raise DocumentError(slot.here.path, "null_refused")
-            if layers.runs_local(named, slot.old):
-                return layers.inherit(named, slot.old)
-            return _KEEP
-        if named.nullable:
-            return None
-        if isinstance(default_of(named, self.scope), Absent) and not named.required:
-            return ABSENT
-        raise DocumentError(slot.here.path, "null_refused")
 
     def base(self, slot: _Slot, *, whole: bool) -> Value:
         edge = ABSENT if whole else slot.old
@@ -1295,7 +1286,7 @@ class _Reader:
         defaulted = self.defaulted(chosen.node, value)
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)
-        if id_field is not None and _held_key(id_field, filled) is None:
+        if id_field is not None and id_field.held_key(filled) is None:
             filled[id_field.wire] = self.ctx.new_id()
         return filled
 
@@ -1306,7 +1297,7 @@ class _Reader:
             if (
                 found is not None
                 and not isinstance(found, Absent)
-                and _held_key(named, result) is None
+                and named.held_key(result) is None
             ):
                 result[named.wire] = copy_json(found)
         return result
@@ -1438,8 +1429,9 @@ class _Reader:
         if is_secret(then) and is_mask(item):
             return True
         held = old[then.wire]
+        trial = _Reader(self.ctx, owns=self.owns, building=self.building)
         try:
-            read = self.plain(field_place(was, then), item, held, ABSENT)
+            read = trial.plain(field_place(was, then), item, held, ABSENT)
         except DocumentError:
             return False
         return same_json(read, held)
@@ -1492,7 +1484,7 @@ class _Reader:
             return self.inherit_group(within, group, members, given)
         whole = self.owned_group(within, group)
         anchor = within.obj.field(group.anchor)
-        if not whole and layers.is_local(anchor, _held_value(anchor, within.held)):
+        if not whole and layers.is_local(anchor, anchor.held_value(within.held)):
             return {}
         return self.localize_group(within, group, members, given, whole=whole)
 
@@ -1518,7 +1510,7 @@ class _Reader:
     def stated_member(
         self, slot: _Slot, value: Json, *, whole: bool
     ) -> tuple[_Outcome, bool]:
-        pinned, value = _unpinned(slot.here, value)
+        pinned, value = _unpinned(slot.here.path, value)
         if pinned:
             self.pins.append(slot.here.path)
         out = self.value(slot, value, pinned=True, whole=whole)
@@ -1546,7 +1538,7 @@ class _Reader:
             if slot.named.wire in given
         }
         anchor = within.obj.field(group.anchor)
-        local = layers.is_local(anchor, _held_value(anchor, within.held))
+        local = layers.is_local(anchor, anchor.held_value(within.held))
         if not local and all(equal for _, equal in read.values()):
             return dict.fromkeys(given, _KEEP)
         if not local:
@@ -1744,7 +1736,14 @@ class _Items:
         written = written_key(self.here, selector)
         if chains is None or len(chains) != 1 or written is None:
             return None
-        return canonical_key(chains[0][-1], str(written), self.reader.ctx.names)
+        try:
+            return canonical_key(chains[0][-1], str(written), self.reader.ctx.names)
+        except NamesNotLoaded as error:
+            data: dict[str, Json] = {
+                "identity": error.identity.__name__,
+                "text": selector,
+            }
+        raise DocumentError(self.here.path, "names", data)
 
     def find(self, items: list[Json], selector: str) -> Selection:
         found = selection(self.here, items, selector, self.scope)
@@ -1956,9 +1955,10 @@ def _derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
 
 
 def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
-    return (
-        value is None and not named.nullable and not layers.inherits_here(named, scope)
-    )
+    return value is None and layers.null_reads_as(named, scope) not in {
+        "inherit",
+        "null",
+    }
 
 
 def _named(place: Place, value: Json, scope: Scope, kept: frozenset[Path]) -> Json:
@@ -2006,12 +2006,13 @@ def _removal(child: Place, scope: Scope) -> Json:
     named = child.field
     if named is None:
         raise DocumentError(child.path, "not_expressible")
-    if layers.inherits_here(named, scope):
+    reading = layers.null_reads_as(named, scope)
+    if reading == "inherit":
         return None
     default = default_of(named, scope)
     if not isinstance(default, Absent):
         return copy_json(default)
-    if named.nullable or named.required:
+    if reading != "remove":
         raise DocumentError(child.path, "not_expressible")
     return None
 
@@ -2039,7 +2040,7 @@ def _put_attr(place: Place, item: Json, dotted: str, out: dict[str, Json]) -> No
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return
         named = next((f for f in chosen.node.fields if f.attr == attr), None)
-        key = None if named is None else _held_key(named, value)
+        key = None if named is None else named.held_key(value)
         if named is None or key is None:
             return
         if depth == len(attrs) - 1:
@@ -2340,12 +2341,6 @@ def document(root: Object, edits: Sequence[Edit], stored: Json, scope: Scope) ->
 type _Form = Literal["object", "items", "entries", "literal"]
 
 
-def _pinned(value: Json) -> tuple[bool, Json]:
-    if is_dict(value) and len(value) == 1 and _PIN in value:
-        return True, value[_PIN]
-    return False, value
-
-
 def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
     if not isinstance(here.node, Union):
         return here
@@ -2581,8 +2576,8 @@ class _Composer:
     def value(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
         if is_mask(q) and is_secret(here.field):
             return copy_json(p)
-        p_pin, p_value = _pinned(p)
-        q_pin, q_value = _pinned(q)
+        p_pin, p_value = _unpinned(pp, p)
+        q_pin, q_value = _unpinned(qp, q)
         if q_value is None and not q_pin:
             return self.replaced(p_value, None)
         inner = self.inner(here, p_value, pp, q_value, qp)
@@ -2665,7 +2660,7 @@ class _Composer:
                 raise self.refuse(qp.child(FieldStep(wire)), pp)
 
     def inherited(self, here: Place, p: Json, pp: Path, q: Json, qp: Path) -> Json:
-        q_pin, q_value = _pinned(q)
+        q_pin, q_value = _unpinned(qp, q)
         if p is None and q_value is not None and not q_pin:
             raise self.refuse(qp, pp)
         outer, self.disagreed = self.disagreed, False
@@ -2675,7 +2670,7 @@ class _Composer:
         finally:
             self.inheritable -= 1
         disagreed, self.disagreed = self.disagreed, outer or self.disagreed
-        if not disagreed or found is None or _pinned(found)[0]:
+        if not disagreed or found is None or _unpinned(qp, found)[0]:
             return found
         return {_PIN: found}
 
@@ -2982,8 +2977,8 @@ class _Conflicts:
     found: list[Path] = field(default_factory=list[Path])
 
     def value(self, here: Place, p: Json, q: Json, path: Path) -> None:
-        _, p_value = _pinned(p)
-        _, q_value = _pinned(q)
+        _, p_value = _unpinned(path, p)
+        _, q_value = _unpinned(path, q)
         if is_secret(here.field) and (is_mask(p_value) or is_mask(q_value)):
             return
         if is_dict(p_value) and is_dict(q_value):

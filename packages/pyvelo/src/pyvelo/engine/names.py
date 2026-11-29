@@ -149,18 +149,18 @@ def canonical_key(field: Field, text: str, names: NameLookup | None) -> str | No
     if found is None or found.attribute is not None or names is None:
         return None
     fold = text.casefold()
+    try:
+        identities = list(names.identities(found.identity))
+    except LookupError as error:
+        raise NamesNotLoaded(found.identity) from error
     matching: list[str] = []
-    for identity in names.identities(found.identity):
+    for identity in identities:
         name: object = getattr(identity, "name", None)
         if isinstance(name, str) and name.casefold() == fold:
             matching.append(name)
     if text in matching:
         return text
     return matching[0] if matching else None
-
-
-def _given(field: Field, item: dict[str, Json]) -> str | None:
-    return next((key for key in (field.wire, *field.keys) if key in item), None)
 
 
 def _int_id(given: Json) -> int | None:
@@ -192,7 +192,7 @@ def _by_id(
     names: NameLookup,
 ) -> object | None:
     for field, attribute in siblings:
-        key = _given(field, item)
+        key = field.held_key(item)
         if key is None or item[key] is None:
             continue
         value = _id_value(field, item[key])
@@ -229,8 +229,8 @@ def _fill(
         and found.identity is identity_type
         and found.attribute is not None
     ]
-    missing = [(f, a) for f, a in siblings if _given(f, item) is None]
-    name_key = _given(name_field, item)
+    missing = [(f, a) for f, a in siblings if f.held_key(item) is None]
+    name_key = name_field.held_key(item)
     identity: object
     if name_key is not None:
         name = item[name_key]
@@ -271,10 +271,10 @@ def fill_named(
         if found is not None and found.attribute is None:
             identity = _fill(obj, field, found.identity, filled, names)
             canonical: object = getattr(identity, "name", None)
-            given = _given(field, filled)
+            given = field.held_key(filled)
             if record and given is not None and isinstance(canonical, str):
                 filled[given] = canonical
-        key = _given(field, filled)
+        key = field.held_key(filled)
         if key is not None and isinstance(field.node, Object):
             inner = filled[key]
             if is_dict(inner):

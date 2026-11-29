@@ -74,6 +74,7 @@ from pyvelo.engine.annotations import (
     Secret,
     ServerOwned,
 )
+from pyvelo.engine.json import ABSENT, Value
 
 
 class SchemaError(TypeError):
@@ -160,6 +161,13 @@ class Field:
 
     def annotation[A](self, kind: type[A]) -> A | None:
         return next((a for a in self.annotations if isinstance(a, kind)), None)
+
+    def held_key(self, value: Mapping[str, object]) -> str | None:
+        return next((k for k in (self.wire, *self.keys) if k in value), None)
+
+    def held_value(self, value: Mapping[str, Json]) -> Value:
+        key = self.held_key(value)
+        return ABSENT if key is None else value[key]
 
 
 @dataclass(frozen=True, slots=True)
