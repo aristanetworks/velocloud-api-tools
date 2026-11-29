@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
-from pyvelo.engine.json import ABSENT, Json, same_json
+from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.legacy import context_default
 from pyvelo.engine.normalize import (
     MODULE_RULES,
@@ -179,27 +179,59 @@ def test_the_other_modules_have_no_rewrite_facts() -> None:
     }
 
 
-def test_normalize_is_idempotent_when_dropping_a_default_changes_the_variant() -> None:
-    route: Json = {
-        "nsdLogicalId": "3f2a0000-0000-4000-8000-000000000001",
-        "cidrIp": "10.0.0.0",
-        "cidrPrefix": "24",
-        "netMask": "255.255.255.0",
-        "destination": "10.0.0.0",
+def _routes_after_normalizing(route: Json) -> Json:
+    doc: Json = {
+        "segments": [{"segment": {"segmentId": 0}, "routes": {"nsd": [route]}}]
+    }
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope("edge", "deviceSettings")
+    once = normalize(root, doc, scope)
+    assert same_json(normalize(root, once, scope), once)
+    assert is_dict(once)
+    segments = once["segments"]
+    assert is_list(segments)
+    segment = segments[0]
+    assert is_dict(segment)
+    routes = segment["routes"]
+    assert is_dict(routes)
+    return routes["nsd"]
+
+
+_ROUTE: dict[str, Json] = {
+    "nsdLogicalId": "3f2a0000-0000-4000-8000-000000000001",
+    "cidrIp": "10.0.0.0",
+    "cidrPrefix": "24",
+    "netMask": "255.255.255.0",
+    "destination": "10.0.0.0",
+}
+
+
+def test_a_default_that_tells_the_variant_apart_is_kept() -> None:
+    route = {
+        **_ROUTE,
         "nsdType": "dataCenter",
         "nextHop": [],
         "metric": 5,
         "gateway": None,
     }
-    doc: Json = {
-        "segments": [{"segment": {"segmentId": 0}, "routes": {"nsd": [route]}}]
-    }
-    root, scope = (
-        schema_of(MODULE_ROOTS["deviceSettings"]),
-        Scope("edge", "deviceSettings"),
-    )
-    once = normalize(root, doc, scope)
-    assert same_json(normalize(root, once, scope), once)
+    kept = _routes_after_normalizing(route)
+    assert is_list(kept)
+    item = kept[0]
+    assert is_dict(item)
+    assert item["nextHop"] == []
+    assert item["metric"] == 5
+    assert "nsdType" not in item
+
+
+def test_an_edge_route_still_drops_its_default_metric_and_gateway() -> None:
+    route = {**_ROUTE, "nsdType": "nvsViaEdgeService", "metric": 5, "gateway": None}
+    kept = _routes_after_normalizing(route)
+    assert is_list(kept)
+    item = kept[0]
+    assert is_dict(item)
+    assert "metric" not in item
+    assert "gateway" not in item
+    assert "nsdType" not in item
 
 
 @given(

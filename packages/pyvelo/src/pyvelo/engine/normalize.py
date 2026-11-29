@@ -216,13 +216,15 @@ def _leaves(place: Place, root: Place, value: Json, scope: Scope) -> Json:
     return canon(root, value, scope)
 
 
-def _object(place: Place, value: dict[str, Json], scope: Scope) -> Json:
+def _object(
+    place: Place, value: dict[str, Json], scope: Scope, keep: frozenset[str]
+) -> Json:
     out: dict[str, Json] = {}
     for key, child in object_children(place, value):
         if is_owned(child, scope):
             continue
         walked = _walk(child, value[key], scope)
-        if child.field is not None:
+        if child.field is not None and key not in keep:
             default = default_of(child.field, scope)
             if not isinstance(default, Absent) and same_json(
                 walked, canon(child, default, scope)
@@ -230,6 +232,25 @@ def _object(place: Place, value: dict[str, Json], scope: Scope) -> Json:
                 continue
         out[key] = walked
     return out
+
+
+def _object_as(
+    place: Place, chosen: Place, value: dict[str, Json], scope: Scope
+) -> Json:
+    def read(keep: frozenset[str]) -> Json:
+        return canon(chosen, _object(chosen, value, scope, keep), scope)
+
+    def holds(out: Json) -> bool:
+        again = variant(place, out)
+        return again is not None and again.node is chosen.node
+
+    out = read(frozenset())
+    if not isinstance(place.node, Union) or holds(out):
+        return out
+    dropped = [key for key in value if not is_dict(out) or key not in out]
+    needed = frozenset(key for key in dropped if holds(read(frozenset({key}))))
+    out = read(needed)
+    return out if holds(out) else read(frozenset(dropped))
 
 
 def _list(place: Place, node: List, value: list[Json], scope: Scope) -> Json:
@@ -260,8 +281,8 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
         return _leaves(chosen, chosen, value, scope)
     out: Json
     if isinstance(node, Object) and is_dict(value):
-        out = _object(chosen, value, scope)
-    elif isinstance(node, List) and is_list(value):
+        return _object_as(place, chosen, value, scope)
+    if isinstance(node, List) and is_list(value):
         out = _list(chosen, node, value, scope)
     elif isinstance(node, Tuple) and is_list(value):
         out = _tuple(chosen, node, value, scope)
@@ -269,11 +290,7 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
         out = {k: _walk(entry_place(chosen, k), v, scope) for k, v in value.items()}
     else:
         out = _copy(value)
-    out = canon(chosen, out, scope)
-    settled = variant(place, out)
-    if settled is not None and settled.node is not node:
-        return _walk(place, out, scope)
-    return out
+    return canon(chosen, out, scope)
 
 
 def normalize_at(place: Place, value: Json, scope: Scope) -> Json:
