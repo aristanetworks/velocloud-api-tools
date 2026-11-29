@@ -1,3 +1,12 @@
+from typing import Annotated
+
+import pytest
+from pydantic import Field as ModelField
+from pyvelo.client.models.configuration import WanData
+from pyvelo.core import VcoModel
+from pyvelo.core.fields import Secret
+from pyvelo.core.rebase import Path
+from pyvelo.core.secrets import hide_secrets
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
@@ -6,6 +15,19 @@ from pyvelo.engine.secrets import MASK, is_mask, is_secret, masked
 from .schema_support import reachable_classes
 
 UNSCOPED = Scope()
+
+
+class Holder(VcoModel):
+    password: Annotated[str, Secret()] = ""
+    note: str = ""
+
+
+class Outer(VcoModel):
+    items: list[Holder] = ModelField(default_factory=list)
+    by_name: dict[str, Holder] = ModelField(default_factory=dict)
+
+
+OUTER = schema_of(Outer)
 
 
 def _secret_holder() -> tuple[Object, Field]:
@@ -60,3 +82,41 @@ def test_is_mask_is_exactly_the_mask() -> None:
     assert not is_mask("**")
     assert not is_mask(None)
     assert not is_secret(None)
+
+
+def test_an_object_where_a_list_is_declared_is_read_both_ways() -> None:
+    value: Json = {"networks": {"ispKey": "hunter2", "name": "a"}}
+    assert masked(schema_of(WanData), value, UNSCOPED) == {
+        "networks": {"ispKey": MASK, "name": "a"}
+    }
+    items: Json = {"items": {"x": {"password": "a", "note": "n"}, "password": "b"}}
+    assert masked(OUTER, items, UNSCOPED) == {
+        "items": {"x": {"password": MASK, "note": "n"}, "password": MASK}
+    }
+
+
+def test_a_list_where_a_map_is_declared_is_read_both_ways() -> None:
+    value: Json = {"byName": [{"password": "a"}, {"k": {"password": "b"}}, 1]}
+    assert masked(OUTER, value, UNSCOPED) == {
+        "byName": [{"password": MASK}, {"k": {"password": MASK}}, 1]
+    }
+
+
+def test_an_entry_that_is_no_object_is_read_as_a_field() -> None:
+    value: Json = {"byName": {"password": "a", "note": "n", "k": {"password": "b"}}}
+    assert masked(OUTER, value, UNSCOPED) == {
+        "byName": {"password": MASK, "note": "n", "k": {"password": MASK}}
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"items": {"x": {"password": "a"}, "password": "b", "note": "n"}},
+        {"byName": [{"password": "a"}, {"k": {"password": "b"}}]},
+        {"byName": {"password": "a", "k": {"password": "b"}, "note": 3}},
+        {"items": [{"password": "a"}], "byName": {"k": {"password": "c"}}},
+    ],
+)
+def test_the_mask_falls_where_the_old_one_does(value: dict[str, Json]) -> None:
+    assert masked(OUTER, value, UNSCOPED) == hide_secrets(Outer, Path(()), value)

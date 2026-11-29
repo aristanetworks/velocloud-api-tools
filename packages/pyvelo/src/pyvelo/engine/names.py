@@ -2,7 +2,7 @@ import enum
 import re
 import uuid
 from collections.abc import Callable, Collection
-from typing import Literal, Protocol, get_args, get_origin
+from typing import ClassVar, Literal, Protocol, get_args, get_origin
 
 from pyvelo.engine.annotations import Names
 from pyvelo.engine.json import Json, copy_json
@@ -11,7 +11,16 @@ from pyvelo.engine.schema import Field, Object, Scalar
 _INTEGER = re.compile(r"\s*[+-]?[0-9]+(?:_[0-9]+)*(?:\.0*)?\s*")
 
 
+class NameTable(Protocol):
+    requires_load: ClassVar[bool]
+
+    @property
+    def loaded(self) -> bool: ...
+
+
 class NameLookup(Protocol):
+    def resolver_for[T](self, identity_type: type[T], /) -> NameTable | None: ...
+
     def lookup[T](self, key: type[T], name: str, /) -> T: ...
 
     def lookup_by[T](
@@ -37,6 +46,16 @@ class NamesNotLoaded(LookupError):  # noqa: N818 (named by its callers)
     def __init__(self, identity: type) -> None:
         super().__init__(f"no {identity.__name__} names are loaded")
         self.identity = identity
+
+
+type _State = Literal["absent", "unloaded", "ready"]
+
+
+def _state(names: NameLookup, identity_type: type) -> _State:
+    table = names.resolver_for(identity_type)
+    if table is None:
+        return "absent"
+    return "unloaded" if table.requires_load and not table.loaded else "ready"
 
 
 def names_of(field: Field | None) -> Names | None:
@@ -120,7 +139,7 @@ def resolve_text(field: Field, text: str, names: NameLookup | None) -> Json:
     found = names_of(field)
     if found is None or found.attribute is None or not is_name(field, text):
         raise ValueError(f"{text!r} is not a name at {field.wire}")
-    if names is None:
+    if names is None or _state(names, found.identity) != "ready":
         raise NamesNotLoaded(found.identity)
     return _attribute(_lookup(found.identity, text, names), found.attribute)
 
@@ -179,6 +198,11 @@ def _by_id(
         value = _id_value(field, item[key])
         if value is None:
             continue
+        state = _state(names, identity_type)
+        if state == "absent":
+            return None
+        if state == "unloaded":
+            raise NamesNotLoaded(identity_type)
 
         def read(identity: object, attribute: str = attribute) -> object:
             found: object = getattr(identity, attribute)
@@ -210,8 +234,11 @@ def _fill(
     identity: object
     if name_key is not None:
         name = item[name_key]
-        if not isinstance(name, str) or not missing:
+        state = _state(names, identity_type)
+        if not isinstance(name, str) or not missing or state == "absent":
             return
+        if state == "unloaded":
+            raise NamesNotLoaded(identity_type)
         try:
             identity = names.lookup(identity_type, name)
         except LookupError:

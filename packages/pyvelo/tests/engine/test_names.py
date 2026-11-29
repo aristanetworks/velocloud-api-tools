@@ -1,6 +1,6 @@
 import uuid
-from collections.abc import Callable, Collection
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Collection, Mapping
+from typing import ClassVar
 
 import pytest
 from pyvelo.client.models.configuration.common import SegmentMetadata
@@ -8,6 +8,7 @@ from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import HubIdentity, SegmentIdentity
+from pyvelo.engine.json import Json
 from pyvelo.engine.names import (
     NameLookup,
     NameNotFound,
@@ -19,9 +20,6 @@ from pyvelo.engine.names import (
     resolve_text,
 )
 from pyvelo.engine.schema import schema_of
-
-if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
 
 SEGMENT = schema_of(SegmentMetadata)
 HUB = schema_of(VpnHub)
@@ -50,9 +48,30 @@ HUB_ONE = HubIdentity(
 )
 
 
+class StubTable:
+    requires_load: ClassVar[bool] = False
+
+    def __init__(self, *, loaded: bool = True) -> None:
+        self.loaded: bool = loaded
+
+
+class StubTableNeedingLoad(StubTable):
+    requires_load: ClassVar[bool] = True
+
+
 class StubLookup:
-    def __init__(self, *known: object) -> None:
+    def __init__(
+        self, *known: object, tables: Mapping[type, StubTable] | None = None
+    ) -> None:
         self.known: tuple[object, ...] = known
+        self.tables: Mapping[type, StubTable] = (
+            {SegmentIdentity: StubTable(), HubIdentity: StubTable()}
+            if tables is None
+            else tables
+        )
+
+    def resolver_for[T](self, identity_type: type[T], /) -> StubTable | None:
+        return self.tables.get(identity_type)
 
     def identities[T](self, identity_type: type[T], /) -> Collection[T]:
         return [i for i in self.known if isinstance(i, identity_type)]
@@ -80,6 +99,12 @@ class StubLookup:
 
 
 LOOKUP = StubLookup(GLOBAL, GUEST, HUB_ONE)
+UNLOADED = StubLookup(
+    GLOBAL,
+    GUEST,
+    tables={SegmentIdentity: StubTableNeedingLoad(loaded=False)},
+)
+UNREGISTERED = StubLookup(GLOBAL, GUEST, tables={})
 
 
 def test_the_resolver_registry_is_a_name_lookup() -> None:
@@ -187,3 +212,31 @@ def test_fill_named_without_names_leaves_the_item() -> None:
 def test_fill_named_does_not_read_a_kind_as_an_id() -> None:
     item: dict[str, Json] = {"type": "edgeHub"}
     assert fill_named(HUB, item, LOOKUP) == {"type": "edgeHub"}
+
+
+@pytest.mark.parametrize("lookup", [UNLOADED, UNREGISTERED, ResolverRegistry()])
+def test_a_name_with_no_loaded_table_is_not_loaded(lookup: NameLookup) -> None:
+    with pytest.raises(NamesNotLoaded) as raised:
+        _ = resolve_text(SEGMENT.field("segment_id"), "Guest", lookup)
+    assert raised.value.identity is SegmentIdentity
+
+
+@pytest.mark.parametrize(
+    "item", [{"name": "Guest"}, {"segmentId": 3}], ids=["name", "id"]
+)
+def test_fill_named_with_a_table_not_loaded_is_not_loaded(
+    item: dict[str, Json],
+) -> None:
+    with pytest.raises(NamesNotLoaded) as raised:
+        _ = fill_named(SEGMENT, item, UNLOADED)
+    assert raised.value.identity is SegmentIdentity
+
+
+@pytest.mark.parametrize("lookup", [UNREGISTERED, ResolverRegistry()])
+@pytest.mark.parametrize(
+    "item", [{"name": "Guest"}, {"segmentId": 3}], ids=["name", "id"]
+)
+def test_fill_named_with_no_table_fills_nothing(
+    lookup: NameLookup, item: dict[str, Json]
+) -> None:
+    assert fill_named(SEGMENT, item, lookup) == item
