@@ -2,13 +2,17 @@ from typing import Annotated
 
 from pydantic import MISSING
 from pydantic import Field as ModelField
-from pyvelo.core import Layered, OverrideFlag, PatchError, VcoModel
+from pyvelo.client.models.configuration.device_settings.segment import (
+    DnsPrimaryProvider,
+)
+from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
+from pyvelo.core import Layered, OverrideFlag, PatchError, Profile, VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.core.layers import L
 from pyvelo.core.rebase import Path as PatchPath
 from pyvelo.engine.annotations import NewItemId, ServerOwned
 from pyvelo.engine.diff import Set
-from pyvelo.engine.document import Context, Reading
+from pyvelo.engine.document import Context, DocumentError, Reading
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
@@ -121,6 +125,38 @@ def test_an_unknown_name_the_reading_creates_is_listed() -> None:
 
 def test_other_refusals_of_the_old_engine_are_not_listed() -> None:
     assert classify(refusal("exists"), Reading({}), {}, (), None) is None
+
+
+def test_a_fixed_list_the_reading_does_not_check_is_listed() -> None:
+    category = classify(refusal("fixed_list"), Reading({}), {}, (), None)
+    assert category == "fixed_list_unchecked"
+
+
+def test_a_stated_flag_the_old_engine_refuses_is_listed() -> None:
+    old = PatchError("refused", PatchPath(("settings", "override")), "invalid_value")
+    assert classify(old, Reading({}), {}, (), None) == "flag_stated"
+
+
+def test_a_flag_that_contradicts_a_change_is_listed() -> None:
+    new = DocumentError(Path((FieldStep("override"),)), "flag_contradicts")
+    assert classify({}, new, {}, (), "edge") == "flag_contradicts"
+
+
+def test_a_change_to_an_unconverted_field_is_listed() -> None:
+    root = schema_of(FirewallSegment[Profile])
+    wire = root.field("firewall_logging_enabled").wire
+    new = DocumentError(Path((FieldStep(wire),)), "layer")
+    assert classify({}, new, {}, (), "profile", root=root) == "unconverted_refused"
+
+
+def test_a_value_only_a_ref_row_holds_is_listed() -> None:
+    root = schema_of(DnsPrimaryProvider)
+    edits = (
+        Set(Path((FieldStep("service"),)), before=ABSENT, after="x"),
+        Set(Path((FieldStep("ref"),)), before="r", after=ABSENT),
+    )
+    category = classify({}, Reading({}), {}, edits, None, root=root)
+    assert category == "ref_row_unowned"
 
 
 def test_a_scope_reaches_the_reading() -> None:

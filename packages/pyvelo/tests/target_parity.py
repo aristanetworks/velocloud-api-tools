@@ -8,10 +8,12 @@ from enum import IntEnum, StrEnum
 from pathlib import Path as FilePath
 from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
+from pyvelo.client.exceptions import DetachedObjectError, UnboundError
 from pyvelo.core import PatchError, VcoModel
 from pyvelo.core.base import IdentityResolver
 from pyvelo.core.fields import ConfigContext
-from pyvelo.engine.annotations import NewItemId
+from pyvelo.engine import layers
+from pyvelo.engine.annotations import NewItemId, RefRow
 from pyvelo.engine.diff import Add, Edit, Move, Remove, diff
 from pyvelo.engine.document import Context, DocumentError, Reading, read_document
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
@@ -31,8 +33,10 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
+    Field,
     List,
     Map,
+    Node,
     Object,
     SchemaError,
     Tuple,
@@ -40,6 +44,11 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.text import KeyScalar, key_text
+
+from tests.engine.strategies import (  # pyright: ignore[reportImplicitRelativeImport]
+    fields_at,
+    flat,
+)
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -51,6 +60,11 @@ type Category = Literal[
     "empty_object_stays_inherited",
     "server_owned_refused",
     "unknown_name_creates",
+    "fixed_list_unchecked",
+    "flag_contradicts",
+    "flag_stated",
+    "ref_row_unowned",
+    "unconverted_refused",
 ]
 type Kind = Literal["same", "both_refused", "listed", "differs", "skipped"]
 
@@ -60,6 +74,11 @@ CATEGORIES: tuple[Category, ...] = (
     "empty_object_stays_inherited",
     "server_owned_refused",
     "unknown_name_creates",
+    "fixed_list_unchecked",
+    "flag_contradicts",
+    "flag_stated",
+    "ref_row_unowned",
+    "unconverted_refused",
 )
 
 GOLDEN = FilePath(__file__).parent / "engine" / "golden" / "target_parity.txt"
@@ -163,13 +182,29 @@ def _fields(path: Path) -> set[str]:
     return {step.wire for step in path.steps if isinstance(step, FieldStep)}
 
 
+_FLAG = "override"
+_REF = "ref"
+_NEW_REFUSALS: dict[str, Category] = {
+    "server_owned": "server_owned_refused",
+    "flag_contradicts": "flag_contradicts",
+}
+
+
 def _old_kind(old: Json | BaseException) -> str | None:
     if isinstance(old, PatchError):
         return old.kind
     return None
 
 
+def _ends_at_flag(old: BaseException) -> bool:
+    return str(cast("PatchError", old).path).rsplit(".", 1)[-1] == _FLAG
+
+
 def _old_refused(old: BaseException, new: Reading) -> Category | None:
+    if _old_kind(old) == "fixed_list":
+        return "fixed_list_unchecked"
+    if _old_kind(old) == "invalid_value" and _ends_at_flag(old):
+        return "flag_stated"
     if _old_kind(old) == "no_item":
         if any(note.rule == "nothing_to_delete" for note in new.notes):
             return "delete_of_nothing_is_a_note"
@@ -187,20 +222,55 @@ def _left_inherited(patch: object, edits: tuple[Edit, ...]) -> bool:
     )
 
 
-def classify(
+def classify(  # noqa: PLR0913 (both outcomes, the patch, its edits and where it ran)
     old: Json | BaseException,
     new: Reading | Refusal,
     patch: object,
     edits: tuple[Edit, ...],
     layer: Layer | None,
+    *,
+    root: Object | None = None,
 ) -> Category | None:
     if isinstance(new, Reading) and isinstance(old, BaseException):
         return _old_refused(old, new)
     if isinstance(new, DocumentError) and not isinstance(old, BaseException):
-        return "server_owned_refused" if new.rule == "server_owned" else None
+        if new.rule == "layer" and root is not None and _unconverted(root, new.path):
+            return "unconverted_refused"
+        return _NEW_REFUSALS.get(new.rule)
     if isinstance(new, Reading) and layer == "edge" and _left_inherited(patch, edits):
         return "empty_object_stays_inherited"
+    if isinstance(new, Reading) and root is not None and _all_ref_rows(root, edits):
+        return "ref_row_unowned"
     return None
+
+
+def _unconverted(root: Object, path: Path) -> bool:
+    return any(layers.kind(f) == "unconverted" for f in fields_at(root, path))
+
+
+def _row_only(field: Field) -> bool:
+    row = field.annotation(RefRow)
+    return row is not None and row.row_only
+
+
+def _at_ref_row(root: Object, path: Path) -> bool:
+    if any(_row_only(field) for field in fields_at(root, path)):
+        return True
+    last = path.steps[-1] if path.steps else None
+    if not isinstance(last, FieldStep) or last.wire != _REF:
+        return False
+    parent = Path(path.steps[:-1])
+    holders: list[Node] = (
+        [f.node for f in fields_at(root, parent)] if parent.steps else [root]
+    )
+    return any(
+        isinstance(node, Object) and any(_row_only(f) for f in node.fields)
+        for node in flat(holders)
+    )
+
+
+def _all_ref_rows(root: Object, edits: tuple[Edit, ...]) -> bool:
+    return bool(edits) and all(_at_ref_row(root, edit.path) for edit in edits)
 
 
 def _refusal_text(error: BaseException) -> str:
@@ -240,7 +310,7 @@ def compare(
         )
         if not edits:
             return Outcome("same", None, "")
-    category = classify(after, new, patch, edits, ctx.scope.layer)
+    category = classify(after, new, patch, edits, ctx.scope.layer, root=root)
     where = (
         wire_path(edits[0].path)
         if edits
@@ -413,6 +483,10 @@ def watched(original: MergePatch, outcomes: list[tuple[str, Outcome]]) -> MergeP
             before = cast("Json", self.model_dump(mode="json", by_alias=True))
             try:
                 result = original(self, patch, resolvers=resolvers)
+            except (DetachedObjectError, UnboundError) as error:
+                guard = Outcome("skipped", None, f"guard {type(error).__name__}")
+                outcomes.append((type(self).__name__, guard))
+                raise
             except Exception as error:
                 outcomes.append(
                     (

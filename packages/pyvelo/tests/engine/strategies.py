@@ -452,13 +452,13 @@ def reachable(
     return _Reachable(scope, rule).value(root_place(root), s, t)
 
 
-def _fields_at(root: Object, path: Path) -> list[Field]:
+def fields_at(root: Object, path: Path) -> list[Field]:
     nodes: list[Node] = [root]
     fields: list[Field] = []
     for step in path.steps:
         reached: list[Node] = []
         fields = []
-        for node in _flat(nodes):
+        for node in flat(nodes):
             match node, step:
                 case Object(), FieldStep(wire=wire) if (
                     found := node.by_key(wire)
@@ -477,10 +477,10 @@ def _fields_at(root: Object, path: Path) -> list[Field]:
     return fields
 
 
-def _flat(nodes: list[Node]) -> Iterator[Node]:
+def flat(nodes: list[Node]) -> Iterator[Node]:
     for node in nodes:
         if isinstance(node, Union):
-            yield from _flat(list(node.variants))
+            yield from flat(list(node.variants))
         else:
             yield node
 
@@ -503,7 +503,7 @@ def _expected_refusal(
     if error.rule == "layer":
         return any(
             not layers.writable(named, scope.layer)
-            for named in _fields_at(root, error.path)
+            for named in fields_at(root, error.path)
         )
     return (
         error.rule in {"directive", "unknown_key"}
