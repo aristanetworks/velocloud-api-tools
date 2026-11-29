@@ -1,0 +1,92 @@
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pyvelo.engine.json import (
+    ABSENT,
+    Json,
+    Value,
+)
+from pyvelo.engine.names import (
+    NameLookup,
+)
+from pyvelo.engine.paths import (
+    Path,
+)
+from pyvelo.engine.places import (
+    Scope,
+)
+
+type DocumentRule = Literal[
+    "not_json",
+    "unknown_key",
+    "directive",
+    "duplicate",
+    "null_refused",
+    "masked_secret",
+    "server_owned",
+    "layer",
+    "invalid",
+    "names",
+    "exists",
+    "no_item",
+    "several_items",
+    "anchor",
+    "anchor_profile",
+    "nothing_to_delete",
+    "close_name",
+    "owns_place",
+    "address",
+    "compose",
+    "not_expressible",
+    "flag_contradicts",
+]
+
+
+type NoteRule = Literal["nothing_to_delete", "close_name", "not_idempotent"]
+
+
+class DocumentError(ValueError):
+    path: Path
+    rule: DocumentRule
+    data: Mapping[str, Json]
+
+    def __init__(
+        self, path: Path, rule: DocumentRule, data: Mapping[str, Json] | None = None
+    ) -> None:
+        super().__init__(f"{rule} at {path.steps}")
+        self.path = path
+        self.rule = rule
+        self.data = {} if data is None else data
+
+
+@dataclass(frozen=True, slots=True)
+class Note:
+    path: Path
+    rule: NoteRule
+    names: tuple[str, ...] = ()
+
+
+def new_uuid() -> Json:
+    return str(uuid.uuid4())
+
+
+UNSCOPED = Scope()
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    scope: Scope = UNSCOPED
+    profile: Value = ABSENT
+    names: NameLookup | None = None
+    new_id: Callable[[], Json] = field(default=new_uuid, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    value: Json
+    notes: tuple[Note, ...] = ()
+    pins: tuple[Path, ...] = ()
+    reached: tuple[Path, ...] = ()
+    ordered: tuple[Path, ...] = ()
