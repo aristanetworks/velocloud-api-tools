@@ -269,7 +269,11 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
         out = {k: _walk(entry_place(chosen, k), v, scope) for k, v in value.items()}
     else:
         out = _copy(value)
-    return canon(chosen, out, scope)
+    out = canon(chosen, out, scope)
+    settled = variant(place, out)
+    if settled is not None and settled.node is not node:
+        return _walk(place, out, scope)
+    return out
 
 
 def normalize_at(place: Place, value: Json, scope: Scope) -> Json:

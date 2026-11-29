@@ -179,6 +179,29 @@ def test_the_other_modules_have_no_rewrite_facts() -> None:
     }
 
 
+def test_normalize_is_idempotent_when_dropping_a_default_changes_the_variant() -> None:
+    route: Json = {
+        "nsdLogicalId": "3f2a0000-0000-4000-8000-000000000001",
+        "cidrIp": "10.0.0.0",
+        "cidrPrefix": "24",
+        "netMask": "255.255.255.0",
+        "destination": "10.0.0.0",
+        "nsdType": "dataCenter",
+        "nextHop": [],
+        "metric": 5,
+        "gateway": None,
+    }
+    doc: Json = {
+        "segments": [{"segment": {"segmentId": 0}, "routes": {"nsd": [route]}}]
+    }
+    root, scope = (
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        Scope("edge", "deviceSettings"),
+    )
+    once = normalize(root, doc, scope)
+    assert same_json(normalize(root, once, scope), once)
+
+
 @given(
     st.sampled_from(sorted(MODULE_ROOTS)).flatmap(
         lambda m: st.tuples(
