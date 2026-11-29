@@ -79,6 +79,13 @@ class _AddSite(NamedTuple):
     tags: Tags
 
 
+class _MapSite(NamedTuple):
+    where: Where
+    node: Map
+    value: dict[str, Json]
+    tags: Tags
+
+
 class _UnionSite(NamedTuple):
     where: Where
     node: Union
@@ -93,6 +100,7 @@ class _Sites:
     drops: list[_DropSite] = field(default_factory=list[_DropSite])
     adds: list[_AddSite] = field(default_factory=list[_AddSite])
     lists: list[_ListSite] = field(default_factory=list[_ListSite])
+    maps: list[_MapSite] = field(default_factory=list[_MapSite])
     unions: list[_UnionSite] = field(default_factory=list[_UnionSite])
     protected: set[Where] = field(default_factory=set[Where])
 
@@ -155,6 +163,7 @@ def _visit_tuple(sites: _Sites, node: Tuple, value: list[Json], at: _At) -> None
 
 
 def _visit_map(sites: _Sites, node: Map, value: dict[str, Json], at: _At) -> None:
+    sites.maps.append(_MapSite(at.where, node, value, at.tags))
     for key, item in value.items():
         _visit(sites, node.value, item, at.child(key), None)
 
@@ -294,6 +303,42 @@ def move_item(root: Object, doc: Json, rng: Chooser) -> Value:
     return _first(rng, [s for s in _walk(root, doc).lists if len(s.items) > 1], build)
 
 
+def _entry_value(node: Map, rng: Chooser) -> Json:
+    if node.value_nullable and chance(rng, NULL):
+        return None
+    return _fresh_gen(rng).value(node.value, 0)
+
+
+def add_entry(root: Object, doc: Json, rng: Chooser) -> Value:
+    def build(site: _MapSite) -> Value:
+        keys = _fresh_gen(rng).map_keys(site.node.key, 3)
+        key = next((k for k in keys if k not in site.value), None)
+        if key is None:
+            return ABSENT
+        grown = {**site.value, key: _entry_value(site.node, rng)}
+        return _checked(doc, put_at(doc, site.where, grown), site.tags)
+
+    return _first(rng, _walk(root, doc).maps, build)
+
+
+def remove_entry(root: Object, doc: Json, rng: Chooser) -> Value:
+    def build(site: _MapSite) -> Value:
+        key = rng.choice(list(site.value))
+        kept = {k: v for k, v in site.value.items() if k != key}
+        return _checked(doc, put_at(doc, site.where, kept), site.tags)
+
+    return _first(rng, [s for s in _walk(root, doc).maps if s.value], build)
+
+
+def change_entry(root: Object, doc: Json, rng: Chooser) -> Value:
+    def build(site: _MapSite) -> Value:
+        key = rng.choice(list(site.value))
+        changed = {**site.value, key: _entry_value(site.node, rng)}
+        return _checked(doc, put_at(doc, site.where, changed), site.tags)
+
+    return _first(rng, [s for s in _walk(root, doc).maps if s.value], build)
+
+
 class _KeySite(NamedTuple):
     site: _ListSite
     at: int
@@ -388,6 +433,9 @@ MUTATIONS: tuple[Mutation, ...] = (
     remove_item,
     add_item,
     move_item,
+    add_entry,
+    remove_entry,
+    change_entry,
     change_key,
     change_alt,
     switch_union,

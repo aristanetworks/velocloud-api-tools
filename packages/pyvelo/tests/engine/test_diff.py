@@ -25,7 +25,7 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.json import ABSENT, Json, same_json
 from pyvelo.engine.normalize import normalize
-from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
@@ -299,3 +299,21 @@ def test_a_removed_item_that_cannot_be_identified_replaces_the_list(
     edits = diff(QOS, a, b, PROFILE)
     assert edits == (Replace(rules, stored, [{"name": "Web"}]),)
     assert same_json(apply(QOS, edits, a, PROFILE), b)
+
+
+class _Counts(VcoModel):
+    counts: dict[int, int] = PydanticField(default_factory=dict)
+
+
+def test_an_int_keyed_map_adds_removes_and_changes_entries_by_number() -> None:
+    root = schema_of(_Counts)
+    a: Json = {"counts": {"1": 10, "2": 20, "07": 7}}
+    b: Json = {"counts": {"2": 21, "3": 30}}
+    edits = diff(root, a, b, Scope())
+    assert edits == (
+        Set(Path((FieldStep("counts"), EntryStep(2))), 20, 21),
+        Set(Path((FieldStep("counts"), EntryStep(3))), ABSENT, 30),
+        Set(Path((FieldStep("counts"), EntryStep(1))), 10, ABSENT),
+        Set(Path((FieldStep("counts"), EntryStep("07"))), 7, ABSENT),
+    )
+    assert same_json(apply(root, edits, a, Scope()), b)
