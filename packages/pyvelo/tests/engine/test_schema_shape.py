@@ -26,6 +26,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentMulticast,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
+from pyvelo.client.models.enterprise.service_data import AwsNvsBackupServer
 from pyvelo.core import VcoModel
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.schema import (
@@ -239,6 +240,12 @@ def test_a_field_is_found_under_each_of_its_keys() -> None:
     assert qos_rule.by_key("missing") is None
     with pytest.raises(KeyError):
         _ = qos_rule.field("missing")
+
+
+def test_a_stored_key_reads_the_field_whose_dump_key_it_is() -> None:
+    server = schema_of(AwsNvsBackupServer)
+    assert server.by_key("address_family") is server.field("address_family_legacy")
+    assert server.by_key("addressFamily") is server.field("address_family")
 
 
 def test_a_field_key_is_listed_once() -> None:

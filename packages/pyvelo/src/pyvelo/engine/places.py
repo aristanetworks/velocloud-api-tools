@@ -25,10 +25,6 @@ def root_place(root: Object) -> Place:
     return Place(Path(), root, None)
 
 
-def _fields_by_key(obj: Object) -> dict[str, Field]:
-    return obj.by_wire_or_key
-
-
 def _object_of(place: Place) -> Object:
     if not isinstance(place.node, Object):
         raise TypeError(f"{type(place.node).__name__} has no fields")
@@ -40,7 +36,7 @@ def field_place(place: Place, field: Field) -> Place:
 
 
 def object_children(place: Place, value: dict[str, Json]) -> list[tuple[str, Place]]:
-    by_key = _fields_by_key(_object_of(place))
+    by_key = _object_of(place).by_wire_or_key
     children: list[tuple[str, Place]] = []
     for key in value:
         field = by_key.get(key)
@@ -66,8 +62,7 @@ def _fits(node: Node, value: Json) -> bool:
 
 
 def _known_keys(obj: Object, value: dict[str, Json]) -> int:
-    by_key = _fields_by_key(obj)
-    return sum(1 for key in value if key in by_key)
+    return sum(1 for key in value if key in obj.by_wire_or_key)
 
 
 def _best_object(candidates: list[Object], value: Json) -> Object:

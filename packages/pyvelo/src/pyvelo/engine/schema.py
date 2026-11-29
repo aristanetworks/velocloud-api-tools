@@ -194,14 +194,6 @@ class Object:
         return {f.attr: f for f in self.fields}
 
     @functools.cached_property
-    def _by_key(self) -> dict[str, Field]:
-        found: dict[str, Field] = {}
-        for f in self.fields:
-            for key in f.keys:
-                _ = found.setdefault(key, f)
-        return found
-
-    @functools.cached_property
     def by_wire_or_key(self) -> dict[str, Field]:
         found: dict[str, Field] = {}
         for field in self.fields:
@@ -215,7 +207,7 @@ class Object:
         return self._by_attr[attr]
 
     def by_key(self, key: str) -> Field | None:
-        return self._by_key.get(key)
+        return self.by_wire_or_key.get(key)
 
 
 @functools.cache
