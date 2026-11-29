@@ -368,7 +368,22 @@ class _Differ:
             chosen_a, chosen_b = variant(place, a), variant(place, b)
             if chosen_a is None or chosen_b is None or chosen_a.node != chosen_b.node:
                 return [] if self.same(place, a, b) else [Replace(place.path, a, b)]
-            place = chosen_a
+            edits = self.within(chosen_a, a, b)
+            if self.vco and edits and not self.keeps(place, chosen_b, a, edits):
+                return [Replace(place.path, a, b)]
+            return edits
+        return self.within(place, a, b)
+
+    def keeps(self, place: Place, chosen: Place, a: Json, edits: list[Edit]) -> bool:
+        depth = len(place.path.steps)
+        applier = _Applier(self.scope)
+        result = copy_json(a)
+        for edit in edits:
+            result = applier.run(place, result, edit.path.steps[depth:], edit)
+        found = variant(place, result)
+        return found is not None and found.node == chosen.node
+
+    def within(self, place: Place, a: Json, b: Json) -> list[Edit]:
         node = place.node
         if isinstance(node, Object) and is_dict(a) and is_dict(b):
             return self.in_object(place, a, b)

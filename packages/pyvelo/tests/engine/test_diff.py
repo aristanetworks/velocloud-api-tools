@@ -151,6 +151,18 @@ def test_a_change_of_variant_is_a_replace() -> None:
     assert same_json(result, b)
 
 
+def test_a_default_that_picks_the_variant_is_kept() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    a = _segment(css={"config": {"authenticationAlgorithm": "MD5"}})
+    b = _segment(css={"config": {"IKEPROP": {}}})
+    edits = diff(root, a, b, scope)
+    assert [type(e) for e in edits] == [Replace]
+    path = render(edits[0].path, root, "wire")
+    assert path == 'segments["Global Segment"].css.config'
+    assert diff(root, apply(root, edits, a, scope), b, scope) == ()
+
+
 class Owned(VcoModel):
     name: str = ""
     stamp: Annotated[str | MISSING, ServerOwned()] = MISSING
