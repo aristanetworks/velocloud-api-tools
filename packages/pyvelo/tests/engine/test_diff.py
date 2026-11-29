@@ -329,3 +329,18 @@ def test_an_int_keyed_map_adds_removes_and_changes_entries_by_number() -> None:
         Set(Path((FieldStep("counts"), EntryStep("07"))), 7, ABSENT),
     )
     assert same_json(apply(root, edits, a, Scope()), b)
+
+
+def test_an_object_left_out_equals_its_default_as_the_profile_holds_it() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("profile", "deviceSettings")
+    relay: Json = {"enabled": False, "servers": [], "sourceFromSecondaryIp": False}
+    dhcp: Json = {
+        "dhcpRelay": relay,
+        "enabled": True,
+        "leaseTimeSeconds": 86400,
+        "options": [],
+    }
+    network: dict[str, Json] = {"name": "New", "segmentId": 0}
+    held: Json = {"lan": {"networks": [{**network, "dhcp": dhcp}]}}
+    assert diff(root, held, {"lan": {"networks": [network]}}, scope) == ()

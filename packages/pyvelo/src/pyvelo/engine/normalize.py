@@ -219,10 +219,8 @@ def _object(
         if is_owned(child, scope):
             continue
         walked = _walk(child, value[key], scope)
-        if key not in keep:
-            default = normal_default(child, scope)
-            if not isinstance(default, Absent) and same_json(walked, default):
-                continue
+        if key not in keep and is_normal_default(child, walked, scope):
+            continue
         out[key] = walked
     return out
 
@@ -286,6 +284,26 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
     return canon(chosen, out, scope)
 
 
+def _held_at(place: Place, value: Json, scope: Scope) -> Json:
+    chosen = variant(place, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None or not isinstance(node, Object | List) or scope.layer is None:
+        return value
+    if isinstance(node, List) and is_list(value):
+        return [
+            _held_at(item_place(chosen, AtStep(i)), item, scope)
+            for i, item in enumerate(value)
+        ]
+    if not is_dict(value):
+        return value
+    return {
+        key: _held_at(child, value[key], scope)
+        for key, child in object_children(chosen, value)
+        if child.field is None
+        or not isinstance(legacy.context_default(child.field, scope.layer), Absent)
+    }
+
+
 _NORMAL_DEFAULTS: dict[
     tuple[int, Scope, tuple[str | None, ...]], tuple[Field, Value]
 ] = {}
@@ -300,11 +318,20 @@ def normal_default(place: Place, scope: Scope) -> Value:
     if found is None:
         default = default_of(field, scope)
         normal = (
-            default if isinstance(default, Absent) else _walk(place, default, scope)
+            default
+            if isinstance(default, Absent)
+            else _walk(place, _held_at(place, default, scope), scope)
         )
         # the field is held so that its id is not reused while the entry lives
         found = _NORMAL_DEFAULTS[key] = (field, normal)
     return found[1]
+
+
+def is_normal_default(place: Place, normal: Json, scope: Scope) -> bool:
+    default = normal_default(place, scope)
+    return not isinstance(default, Absent) and same_json(
+        _held_at(place, normal, scope), default
+    )
 
 
 def _strip_children(place: Place, value: Json, scope: Scope) -> Json:
