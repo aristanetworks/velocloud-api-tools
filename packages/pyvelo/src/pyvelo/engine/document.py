@@ -1,0 +1,266 @@
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine.paths import (
+    AtStep,
+    EntryStep,
+    FieldStep,
+    ItemStep,
+    Path,
+    PathError,
+    Step,
+    parse,
+)
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_NAMES, List, Map, Node, Object, Tuple, Union
+from pyvelo.engine.text import key_text
+
+type DocumentRule = Literal[
+    "not_json",
+    "unknown_key",
+    "directive",
+    "duplicate",
+    "null_refused",
+    "masked_secret",
+    "server_owned",
+    "layer",
+    "invalid",
+    "names",
+    "exists",
+    "no_item",
+    "several_items",
+    "anchor",
+    "anchor_profile",
+    "nothing_to_delete",
+    "close_name",
+    "owns_place",
+    "address",
+    "compose",
+]
+
+type NoteRule = Literal["nothing_to_delete", "close_name", "not_idempotent"]
+
+
+class DocumentError(ValueError):
+    path: Path
+    rule: DocumentRule
+    data: Mapping[str, Json]
+
+    def __init__(
+        self, path: Path, rule: DocumentRule, data: Mapping[str, Json] | None = None
+    ) -> None:
+        super().__init__(f"{rule} at {path.steps}")
+        self.path = path
+        self.rule = rule
+        self.data = {} if data is None else data
+
+
+@dataclass(frozen=True, slots=True)
+class Note:
+    path: Path
+    rule: NoteRule
+    names: tuple[str, ...] = ()
+
+
+def new_uuid() -> Json:
+    return str(uuid.uuid4())
+
+
+_UNSCOPED = Scope()
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    scope: Scope = _UNSCOPED
+    profile: Value = ABSENT
+    names: object | None = None
+    new_id: Callable[[], Json] = field(default=new_uuid, compare=False)
+
+
+_NO_CONTEXT = Context()
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    value: Json
+    notes: tuple[Note, ...] = ()
+    pins: tuple[Path, ...] = ()
+    reached: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AnyItem:
+    pass
+
+
+type PatternStep = Step | AnyItem
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedPattern:
+    steps: tuple[PatternStep, ...]
+
+
+type Owns = tuple[OwnedPattern, ...]
+
+
+def _step_name(step: Step) -> str:
+    match step:
+        case FieldStep(wire):
+            return wire
+        case ItemStep(key):
+            return key_text(key)
+        case AtStep(index):
+            return f"#{index}"
+        case EntryStep(key):
+            return str(key)
+
+
+def nest(path: Path, document: Json) -> Json:
+    nested: Json = document
+    for step in reversed(path.steps):
+        nested = {_step_name(step): nested}
+    return nested
+
+
+def address(root: Object, at: str | Path | None) -> Path:
+    if at is None:
+        return Path()
+    if isinstance(at, Path):
+        return at
+    try:
+        return parse(at, root, "shown")
+    except PathError:
+        pass
+    try:
+        return parse(at, root, "wire")
+    except PathError:
+        raise DocumentError(Path(), "address", {"at": at}) from None
+
+
+def configuration_documents(document: Json) -> dict[str, Json]:
+    if not is_dict(document):
+        raise DocumentError(Path(), "not_json")
+    vco_names = set(MODULE_NAMES.values())
+    split: dict[str, Json] = {}
+    for key, value in document.items():
+        here = Path((FieldStep(key),))
+        module = MODULE_NAMES.get(key, key)
+        if module not in vco_names:
+            raise DocumentError(here, "unknown_key")
+        if module in split:
+            raise DocumentError(here, "duplicate")
+        if not is_dict(value):
+            raise DocumentError(here, "not_json")
+        split[module] = value
+    return split
+
+
+def _brackets(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    index = 0
+    quoted = False
+    start = -1
+    while index < len(text):
+        char = text[index]
+        if quoted:
+            if char == "\\":
+                index += 1
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char == "[" and start < 0:
+            start = index
+        elif char == "]" and start >= 0:
+            spans.append((start, index + 1))
+            start = -1
+        index += 1
+    return spans
+
+
+def _star_positions(text: str) -> tuple[list[int], str]:
+    stars: list[int] = []
+    pieces: list[str] = []
+    last = 0
+    for number, (start, end) in enumerate(_brackets(text)):
+        if text[start:end] == "[*]":
+            stars.append(number)
+            pieces.extend((text[last:start], "[#0]"))
+            last = end
+    pieces.append(text[last:])
+    return stars, "".join(pieces)
+
+
+def _variants(node: Node) -> tuple[Node, ...]:
+    return node.variants if isinstance(node, Union) else (node,)
+
+
+def _below(node: Node, step: Step) -> list[Node]:
+    found: list[Node] = []
+    for variant in _variants(node):
+        if isinstance(step, FieldStep) and isinstance(variant, Object):
+            member = variant.by_key(step.wire)
+            if member is not None:
+                found.append(member.node)
+        elif isinstance(step, ItemStep | AtStep) and isinstance(variant, List):
+            found.append(variant.item)
+        elif (
+            isinstance(step, AtStep)
+            and isinstance(variant, Tuple)
+            and step.index < len(variant.items)
+        ):
+            found.append(variant.items[step.index])
+        elif isinstance(step, EntryStep) and isinstance(variant, Map):
+            found.append(variant.value)
+    return found
+
+
+def _ends(root: Object, path: Path) -> list[Node]:
+    nodes: list[Node] = [root]
+    for step in path.steps:
+        nodes = [below for node in nodes for below in _below(node, step)]
+    return [variant for node in nodes for variant in _variants(node)]
+
+
+def parse_owned(text: str, root: Object) -> OwnedPattern:
+    stars, replaced = _star_positions(text)
+    path = address(root, replaced)
+    steps: list[PatternStep] = []
+    number = 0
+    for step in path.steps:
+        if isinstance(step, ItemStep | AtStep):
+            steps.append(AnyItem() if number in stars else step)
+            number += 1
+        else:
+            steps.append(step)
+    if not any(isinstance(end, List) for end in _ends(root, path)):
+        raise DocumentError(path, "owns_place", {"at": text})
+    return OwnedPattern(tuple(steps))
+
+
+def _step_matches(pattern_step: PatternStep, step: Step) -> bool:
+    if isinstance(pattern_step, AnyItem):
+        return isinstance(step, ItemStep | AtStep)
+    return pattern_step == step
+
+
+def _agree(pattern: OwnedPattern, path: Path) -> bool:
+    return all(
+        _step_matches(p, s) for p, s in zip(pattern.steps, path.steps, strict=False)
+    )
+
+
+def matches(pattern: OwnedPattern, path: Path) -> bool:
+    return len(pattern.steps) == len(path.steps) and _agree(pattern, path)
+
+
+def covers(pattern: OwnedPattern, path: Path) -> bool:
+    return len(pattern.steps) <= len(path.steps) and _agree(pattern, path)
+
+
+def under(path: Path, pattern: OwnedPattern) -> bool:
+    return len(path.steps) <= len(pattern.steps) and _agree(pattern, path)

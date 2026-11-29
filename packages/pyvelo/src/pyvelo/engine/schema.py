@@ -21,6 +21,7 @@ from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
+from pyvelo.client.enums.configuration import PYTHON_MODULE_NAMES
 from pyvelo.client.models import enterprise
 from pyvelo.client.models.configuration import (
     ControlPlaneData,
@@ -714,5 +715,13 @@ MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
         "controlPlane": ControlPlaneData,
         "imageUpdate": ImageUpdateData,
         "managementPlane": ManagementPlaneData,
+    }
+)
+
+MODULE_NAMES: Mapping[str, str] = MappingProxyType(
+    {
+        python: vco.value
+        for vco, python in PYTHON_MODULE_NAMES.items()
+        if vco.value in MODULE_ROOTS
     }
 )
