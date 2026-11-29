@@ -1,11 +1,14 @@
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
+from pyvelo.engine import legacy
 from pyvelo.engine.document import Context, DocumentError, Reading, nest, read_document
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Field,
@@ -366,3 +369,28 @@ def test_a_new_item_selector_takes_only_an_add() -> None:
     root, field, _, _ = _composite_list()
     error = refused(root, {field.wire: {"+": {"_op": "delete"}}}, {field.wire: []})
     assert error.rule == "directive"
+
+
+def test_a_new_profile_segment_gets_its_context_defaults() -> None:
+    root = schema_of(DeviceSettingsData)
+    segments = root.field("segments")
+    assert isinstance(segments.node, List)
+    assert isinstance(segments.node.item, Object)
+    filled = [
+        (f.wire, found)
+        for f in segments.node.item.fields
+        if (found := legacy.context_default(f, "profile")) is not None
+        and is_dict(found)
+    ]
+    assert filled
+    doc = {segments.wire: {"Guest": {}}}
+    stored: Json = {segments.wire: []}
+    profile = target(root, doc, stored, ctx=Context(Scope("profile", "deviceSettings")))
+    edge = target(root, doc, stored, ctx=Context(Scope("edge", "deviceSettings")))
+    assert is_dict(profile)
+    assert is_dict(edge)
+    [segment] = cast("list[dict[str, Json]]", profile[segments.wire])
+    [edge_segment] = cast("list[dict[str, Json]]", edge[segments.wire])
+    for wire, found in filled:
+        assert segment[wire] == found
+        assert wire not in edge_segment

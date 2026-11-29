@@ -1,7 +1,6 @@
 import math
-import re
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
@@ -35,14 +34,19 @@ from pyvelo.engine.normalize import (
     strip_owned,
 )
 from pyvelo.engine.pairing import (
+    Selection,
     alt_of,
     close_names,
-    index_of,
+    holding,
     item_step,
+    key_fields,
     key_of,
     pair_document,
-    select_all,
+    parsed_key,
+    position_of,
+    selection,
     value_at,
+    written_key,
 )
 from pyvelo.engine.paths import (
     AtStep,
@@ -65,7 +69,6 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.schema import (
     MODULE_NAMES,
-    ByValue,
     Field,
     Group,
     Keyed,
@@ -81,7 +84,7 @@ from pyvelo.engine.schema import (
     check_value,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
-from pyvelo.engine.text import KeyScalar, KeyValue, key_text, parse_key_text
+from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 type DocumentRule = Literal[
     "not_json",
@@ -586,7 +589,6 @@ _OP = "_op"
 _POSITION = "_position"
 _DIRECTIVES = frozenset((_OP, _POSITION))
 _NEW = "+"
-_AT = re.compile(r"#[0-9]+")
 
 type _Kind = Literal["plain", "add", "delete"]
 type _Edge = Literal["first", "last", "before", "after"]
@@ -697,78 +699,6 @@ def _objects(node: Node) -> list[Object]:
     return [v for v in _variants(node) if isinstance(v, Object)]
 
 
-def _takes_text(node: Node) -> bool:
-    return any(
-        isinstance(v, Opaque) or (isinstance(v, Scalar) and str in v.types)
-        for v in _variants(node)
-    )
-
-
-def _parsed(text: str) -> tuple[KeyScalar, ...] | None:
-    try:
-        return parse_key_text(text)
-    except ValueError:
-        return None
-
-
-def _key_value(parts: tuple[KeyScalar, ...]) -> KeyValue:
-    return parts[0] if len(parts) == 1 else parts
-
-
-def _part_of(text: str, node: Node) -> KeyScalar:
-    if _takes_text(node):
-        return text
-    parsed = _parsed(text)
-    return parsed[0] if parsed is not None and len(parsed) == 1 else text
-
-
-def _written_key(selector: str, nodes: Sequence[Node]) -> tuple[KeyScalar, ...] | None:
-    parsed = _parsed(selector)
-    if parsed is not None and len(parsed) == len(nodes):
-        if len(nodes) == 1 and not isinstance(parsed[0], str):
-            return (_part_of(selector, nodes[0]),)
-        return parsed
-    texts = selector.split(",") if len(nodes) > 1 else [selector]
-    if len(texts) != len(nodes):
-        return None
-    return tuple(_part_of(t, n) for t, n in zip(texts, nodes, strict=True))
-
-
-def _attr_field(obj: Object, attr: str) -> Field | None:
-    return next((f for f in obj.fields if f.attr == attr), None)
-
-
-def _key_chains(place: Place) -> tuple[tuple[Field, ...], ...] | None:
-    node = place.node
-    if not isinstance(node, List) or not isinstance(node.identity, Keyed):
-        return None
-    items = _objects(node.item)
-    if not items:
-        return None
-    chains: list[tuple[Field, ...]] = []
-    for dotted in node.identity.key:
-        chain: list[Field] = []
-        here: Object | None = items[0]
-        for attr in dotted.split("."):
-            found = None if here is None else _attr_field(here, attr)
-            if found is None:
-                return None
-            chain.append(found)
-            here = next(iter(_objects(found.node)), None)
-        chains.append(tuple(chain))
-    return tuple(chains)
-
-
-def _key_nodes(place: Place) -> tuple[Node, ...] | None:
-    node = place.node
-    if not isinstance(node, List):
-        return None
-    if isinstance(node.identity, ByValue) and not _objects(node.item):
-        return (node.item,)
-    chains = _key_chains(place)
-    return None if chains is None else tuple(chain[-1].node for chain in chains)
-
-
 def _same_part(given: Json, part: KeyScalar, *, fold: bool) -> bool:
     a, b = str(given), str(part)
     return a.casefold() == b.casefold() if fold else a == b
@@ -818,11 +748,16 @@ def _list_result(old: Value, stored: list[Json], result: list[Json]) -> Json:
     return [copy_json(item) if id(item) in kept else item for item in result]
 
 
+def _parts(key: KeyValue) -> tuple[KeyScalar, ...]:
+    return key if isinstance(key, tuple) else (key,)
+
+
 def _selector_step(selector: str) -> ItemStep | AtStep:
-    if _AT.fullmatch(selector):
-        return AtStep(int(selector[1:]))
-    parsed = _parsed(selector)
-    return ItemStep(selector if parsed is None else _key_value(parsed))
+    index = position_of(selector)
+    if index is not None:
+        return AtStep(index)
+    parsed = parsed_key(selector)
+    return ItemStep(selector if parsed is None else parsed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1047,11 +982,24 @@ class _Reader:
         chosen = place_variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return value
-        filled = self.filled(here, chosen.node, value, text)
+        defaulted = self.defaulted(chosen.node, value)
+        filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)
         if id_field is not None and _held_key(id_field, filled) is None:
             filled[id_field.wire] = self.ctx.new_id()
         return filled
+
+    def defaulted(self, obj: Object, value: dict[str, Json]) -> dict[str, Json]:
+        result = dict(value)
+        for named in obj.fields:
+            found = legacy.context_default(named, self.scope.layer)
+            if (
+                found is not None
+                and not isinstance(found, Absent)
+                and _held_key(named, result) is None
+            ):
+                result[named.wire] = copy_json(found)
+        return result
 
     def filled(
         self, here: Place, obj: Object, value: dict[str, Json], text: str
@@ -1286,12 +1234,14 @@ class _Items:
             self.reader.note(where, "not_idempotent")
             self.add(where, op, op.body, selector)
             return
-        found, unstable = self.find(self.stored, selector)
-        if len(found) > 1:
-            raise DocumentError(where, "several_items", {"positions": list(found)})
-        if found:
-            self.existing(found[0], op, unstable=unstable)
-        elif self.find(self.added_values(), selector)[0]:
+        found = self.find(self.stored, selector)
+        if len(found.positions) > 1:
+            data: dict[str, Json] = {"positions": list(found.positions)}
+            raise DocumentError(where, "several_items", data)
+        if found.positions:
+            unstable = found.by in {"position", "alt"}
+            self.existing(found.positions[0], op, unstable=unstable)
+        elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
             self.missing(where, selector, op)
@@ -1314,18 +1264,26 @@ class _Items:
             names = close_names(selector, self.stored_names())
             self.reader.note(where, "nothing_to_delete", names)
             return
-        written = self.written(selector)
-        if written is None or _AT.fullmatch(selector):
+        written = written_key(self.here, selector)
+        if written is None or position_of(selector) is not None:
             raise DocumentError(where, "no_item")
-        where = self.here.path.child(ItemStep(_key_value(written)))
-        chains = _key_chains(self.here)
-        if chains is None:
-            if op.body:
-                raise DocumentError(where, "directive")
-            given: Json = written[0]
+        where = self.here.path.child(ItemStep(written))
+        chains = key_fields(self.here)
+        if chains is not None:
+            parts = _parts(written)
+            given: Json = _keyed_body(where, op.body, chains, parts, fold=self.fold)
+        elif self.objects:
+            raise DocumentError(where, "no_item")
+        elif op.body:
+            raise DocumentError(where, "directive")
         else:
-            given = _keyed_body(where, op.body, chains, written, fold=self.fold)
+            given = cast("KeyScalar", written)
         self.add(where, op, given, selector)
+
+    @property
+    def objects(self) -> bool:
+        node = self.here.node
+        return isinstance(node, List) and bool(_objects(node.item))
 
     @property
     def fold(self) -> bool:
@@ -1370,41 +1328,21 @@ class _Items:
             if (key := key_of(self.here, item, self.scope)) is not None
         ]
 
-    def written(self, selector: str) -> tuple[KeyScalar, ...] | None:
-        nodes = _key_nodes(self.here)
-        return None if nodes is None else _written_key(selector, nodes)
+    def canonical(self, selector: str) -> str | None:
+        chains = key_fields(self.here)
+        written = written_key(self.here, selector)
+        if chains is None or len(chains) != 1 or written is None:
+            return None
+        return canonical_key(chains[0][-1], str(written), self.reader.ctx.names)
 
-    def readings(self, selector: str) -> Iterator[str]:
-        yield selector
-        written = self.written(selector)
-        if written is None:
-            return
-        yield key_text(_key_value(written))
-        chains = _key_chains(self.here)
-        if chains is None or len(chains) != 1:
-            return
-        name = canonical_key(chains[0][-1], str(written[0]), self.reader.ctx.names)
-        if name is not None:
-            yield key_text(name)
-
-    def find(self, items: list[Json], selector: str) -> tuple[tuple[int, ...], bool]:
-        for text in self.readings(selector):
-            found = select_all(self.here, items, text, self.scope)
-            if found:
-                return found, self.unstable(items[found[0]], text)
-        return (), False
-
-    def unstable(self, item: Json, text: str) -> bool:
-        if _AT.fullmatch(text):
-            return True
-        parsed = _parsed(text)
-        if parsed is None:
-            return False
-        key = _key_value(parsed)
-        if index_of(self.here, [item], key, self.scope) == 0:
-            return False
-        alt = alt_of(self.here, item, self.scope)
-        return alt is not None and key_text(alt) == key_text(key)
+    def find(self, items: list[Json], selector: str) -> Selection:
+        found = selection(self.here, items, selector, self.scope)
+        if found.positions:
+            return found
+        name = self.canonical(selector)
+        if name is None:
+            return found
+        return selection(self.here, items, key_text(name), self.scope)
 
     def to(self, where: Path, op: _Op, slot: int) -> _To | None:
         if isinstance(op.position, Absent):
@@ -1417,37 +1355,31 @@ class _Items:
         return _To(edge, self.anchor(where, anchor, slot))
 
     def anchor(self, where: Path, text: str, slot: int) -> int:
-        found = self.find(self.stored, text)[0]
+        found = self.find(self.stored, text).positions
         if not found:
-            found = tuple(
-                self.added[k] for k in self.find(self.added_values(), text)[0]
-            )
+            added = self.find(self.added_values(), text).positions
+            found = tuple(self.added[k] for k in added)
         if (
             not found
             and self.scope.layer == "edge"
             and is_list(self.profile)
-            and self.find(self.profile, text)[0]
+            and self.find(self.profile, text).positions
         ):
             raise DocumentError(where, "anchor_profile", {"anchor": text})
         if len(found) != 1 or found[0] == slot:
             raise DocumentError(where, "anchor", {"anchor": text})
         return found[0]
 
-    def holder(self, key: KeyValue) -> int | None:
-        for index, item in enumerate(self.stored):
-            if index_of(self.here, [item], key, self.scope) == 0:
-                return index
-            alt = alt_of(self.here, item, self.scope)
-            if alt is not None and key_text(alt) == key_text(key):
-                return index
-        return None
-
     def check(self) -> None:
         deleted = {e.slot for e in self.entries if e.op.kind == "delete"}
         for entry in self.entries:
-            held = None if entry.key is None else self.holder(entry.key)
-            if entry.new and held is not None:
-                rule: DocumentRule = "duplicate" if held in deleted else "exists"
+            held = (
+                ()
+                if entry.key is None
+                else holding(self.here, self.stored, entry.key, self.scope)
+            )
+            if entry.new and held:
+                rule: DocumentRule = "duplicate" if deleted & set(held) else "exists"
                 raise DocumentError(entry.where, rule)
             if entry.to is not None and entry.to.anchor in deleted:
                 raise DocumentError(entry.where, "anchor")

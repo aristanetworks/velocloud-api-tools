@@ -1,10 +1,11 @@
 from typing import TYPE_CHECKING, cast
 
+from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
 from pyvelo.engine.pairing import close_names, pair_document, select, select_all
-from pyvelo.engine.places import Place
-from pyvelo.engine.schema import List, Whole
+from pyvelo.engine.places import Place, field_place, root_place
+from pyvelo.engine.schema import List, Object, Whole, schema_of
 
-from .document_support import PROFILE_QOS, rules_place
+from .document_support import PROFILE_QOS, QOS, rules_place
 
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
@@ -75,3 +76,18 @@ def test_a_whole_list_pairs_nothing() -> None:
         (0, 1),
         True,
     )
+
+
+def test_a_selector_reads_a_spaced_key_and_the_parts_split_at_commas() -> None:
+    segments = field_place(root_place(QOS), QOS.field("segments"))
+    named: list[Json] = [{"segment": {"name": "Global Segment"}}]
+    assert select(segments, named, "Global Segment", PROFILE_QOS) == 0
+    bgp = schema_of(SegmentBgp)
+    aggregation = field_place(root_place(bgp), bgp.field("aggregation"))
+    assert isinstance(aggregation.node, List)
+    item = aggregation.node.item
+    assert isinstance(item, Object)
+    prefix, length = item.field("prefix").wire, item.field("prefix_length").wire
+    routes: list[Json] = [{prefix: "10.0.0.0", length: 24}]
+    assert select(aggregation, routes, "10.0.0.0,24", PROFILE_QOS) == 0
+    assert select(aggregation, routes, '"10.0.0.0",24', PROFILE_QOS) == 0

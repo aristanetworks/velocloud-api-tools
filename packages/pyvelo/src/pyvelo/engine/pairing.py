@@ -2,7 +2,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import final
+from typing import Literal, final
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.normalize import canon, new_item_id_field, normalize
@@ -25,10 +25,13 @@ from pyvelo.engine.schema import (
     Keyed,
     List,
     Map,
+    Node,
     Object,
     Opaque,
     Positional,
+    Scalar,
     Tuple,
+    Union,
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text, parse_key_text
 
@@ -442,7 +445,7 @@ def _label(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
     return _part(_item(place), item, identity.label, scope)
 
 
-def _parsed(selector: str) -> KeyValue | None:
+def parsed_key(selector: str) -> KeyValue | None:
     try:
         parts = parse_key_text(selector)
     except ValueError:
@@ -450,11 +453,16 @@ def _parsed(selector: str) -> KeyValue | None:
     return parts[0] if len(parts) == 1 else parts
 
 
-def _by_position(items: Sequence[Json], selector: str) -> list[int]:
+def position_of(selector: str) -> int | None:
     found = _POSITION.fullmatch(selector)
-    if found is None or int(found.group(1)) >= len(items):
+    return None if found is None else int(found.group(1))
+
+
+def _by_position(items: Sequence[Json], selector: str) -> list[int]:
+    index = position_of(selector)
+    if index is None or index >= len(items):
         return []
-    return [int(found.group(1))]
+    return [index]
 
 
 def _by_scalar(
@@ -475,24 +483,80 @@ def _by_scalar(
     ]
 
 
+def _variants(node: Node) -> tuple[Node, ...]:
+    return node.variants if isinstance(node, Union) else (node,)
+
+
+def _takes_text(node: Node) -> bool:
+    return any(
+        isinstance(v, Opaque) or (isinstance(v, Scalar) and str in v.types)
+        for v in _variants(node)
+    )
+
+
+def _part_of(text: str, node: Node) -> KeyScalar:
+    if _takes_text(node):
+        return text
+    parsed = parsed_key(text)
+    return text if parsed is None or isinstance(parsed, tuple) else parsed
+
+
+def written_key(place: Place, selector: str) -> KeyValue | None:
+    places = _key_places(place)
+    if places is None:
+        return None
+    nodes = [at.node for at in places]
+    parsed = parsed_key(selector)
+    parts = parsed if isinstance(parsed, tuple) else (parsed,)
+    if parsed is not None and len(parts) == len(nodes):
+        if len(nodes) == 1 and not isinstance(parsed, str):
+            return _part_of(selector, nodes[0])
+        return parsed
+    texts = selector.split(",") if len(nodes) > 1 else [selector]
+    if len(texts) != len(nodes):
+        return None
+    written = tuple(_part_of(t, n) for t, n in zip(texts, nodes, strict=True))
+    return written[0] if len(written) == 1 else written
+
+
+type MatchedBy = Literal["key", "position", "alt", "label"]
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    positions: tuple[int, ...]
+    by: MatchedBy | None = None
+
+
 def _readings(
     place: Place, items: Sequence[Json], selector: str, scope: Scope
-) -> Iterator[list[int]]:
-    wanted = _parsed(selector)
+) -> Iterator[tuple[MatchedBy, list[int]]]:
+    wanted = parsed_key(selector)
     if wanted is not None:
-        yield _matches(place, items, wanted, scope)
-    yield _by_position(items, selector)
-    yield _by_scalar(place, items, wanted, alt_of, scope)
-    yield _by_scalar(place, items, wanted, _label, scope)
+        yield "key", _matches(place, items, wanted, scope)
+    written = (
+        None if position_of(selector) is not None else written_key(place, selector)
+    )
+    if written is not None and _key_token(written) != _key_token(wanted):
+        yield "key", _matches(place, items, written, scope)
+    yield "position", _by_position(items, selector)
+    yield "alt", _by_scalar(place, items, wanted, alt_of, scope)
+    yield "label", _by_scalar(place, items, wanted, _label, scope)
+
+
+def selection(
+    place: Place, items: Sequence[Json], selector: str, scope: Scope
+) -> Selection:
+    for by, found in _readings(place, items, selector, scope):
+        if found:
+            return Selection(tuple(found), by)
+    return Selection(())
 
 
 def select_all(
     place: Place, items: Sequence[Json], selector: str, scope: Scope
 ) -> tuple[int, ...]:
-    for found in _readings(place, items, selector, scope):
-        if found:
-            return tuple(found)
-    return ()
+    return selection(place, items, selector, scope).positions
 
 
 def select(
@@ -500,6 +564,13 @@ def select(
 ) -> int | None:
     found = select_all(place, items, selector, scope)
     return found[0] if len(found) == 1 else None
+
+
+def holding(
+    place: Place, items: Sequence[Json], key: KeyValue, scope: Scope
+) -> tuple[int, ...]:
+    found = _matches(place, items, key, scope)
+    return tuple(found or _by_scalar(place, items, key, alt_of, scope))
 
 
 def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -> str:
@@ -526,21 +597,36 @@ def item_step(
     return AtStep(index)
 
 
-def _key_places(place: Place) -> tuple[Place, ...] | None:
+def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:
     identity = _identity(place)
-    if isinstance(identity, ByValue):
-        return (_item(place),)
     if not isinstance(identity, Keyed):
         return None
-    found: list[Place] = []
+    chains: list[tuple[Field, ...]] = []
     for dotted in identity.key:
         here = _item(place)
+        chain: list[Field] = []
         for attr in dotted.split("."):
             if not isinstance(here.node, Object):
                 return None
             field = next((f for f in here.node.fields if f.attr == attr), None)
             if field is None:
                 return None
+            chain.append(field)
+            here = field_place(here, field)
+        chains.append(tuple(chain))
+    return tuple(chains)
+
+
+def _key_places(place: Place) -> tuple[Place, ...] | None:
+    if isinstance(_identity(place), ByValue):
+        return (_item(place),)
+    chains = key_fields(place)
+    if chains is None:
+        return None
+    found: list[Place] = []
+    for chain in chains:
+        here = _item(place)
+        for field in chain:
             here = field_place(here, field)
         found.append(here)
     return tuple(found)
