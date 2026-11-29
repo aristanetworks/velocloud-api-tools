@@ -4,7 +4,7 @@ import pytest
 from pyvelo.client.models.configuration import QosData
 from pyvelo.engine.annotations import Flag, Layering, Presence
 from pyvelo.engine.document import DocumentError, parse_owned
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, same_json
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, same_json
 from pyvelo.engine.layers import (
     group_of,
     inherit,
@@ -130,6 +130,7 @@ def test_a_localize_base_holds_no_server_owned_key(
     profiles: tuple[Value, ...] = (ABSENT, {"marker": "profile"})
     for profile in profiles:
         base = localize_base(place, ABSENT, profile, scope)
+        assert not isinstance(base, Absent)
         assert same_json(strip_owned(place, base, scope), base)
 
 
@@ -144,6 +145,11 @@ def test_strip_owned_leaves_out_owned_places_at_every_depth() -> None:
     place = field_place(root_place(FIREWALL), FIREWALL.field("inbound"))
     value: Json = [{"name": "a", "ruleLogicalId": "x"}, {"name": "b"}]
     assert strip_owned(place, value, EDGE_FW) == [{"name": "a"}, {"name": "b"}]
+
+
+def test_a_localize_base_from_a_profile_null_is_absent() -> None:
+    place = field_place(root_place(FIREWALL), FIREWALL.field("services"))
+    assert localize_base(place, ABSENT, None, EDGE_FW) is ABSENT
 
 
 def test_a_localize_base_with_no_default_is_empty() -> None:
@@ -255,17 +261,52 @@ def _segment(name: str, segment_id: int, **more: Json) -> dict[str, Json]:
     return {"segment": {"segmentId": segment_id, "name": name}, **more}
 
 
+def _named(name: str, **more: Json) -> dict[str, Json]:
+    return {"segment": {"name": name}, **more}
+
+
+def _segments() -> Place:
+    return field_place(root_place(QOS), QOS.field("segments"))
+
+
 def test_a_profile_counterpart_pairs_an_item_by_its_key() -> None:
-    segments = field_place(root_place(QOS), QOS.field("segments"))
-    profile: Json = [_segment("Guest", 1, rules=[]), _segment("Global Segment", 0)]
-    edge_item: Json = {"segment": {"name": "Guest"}}
+    profile: Json = [_named("Guest", rules=[]), _named("Global Segment")]
     found = profile_counterpart(
-        segments, profile, ItemStep("Guest"), edge_item, EDGE_QOS
+        _segments(), profile, ItemStep("Guest"), _named("Guest"), EDGE_QOS
     )
     assert found == profile[0]
-    missing = _segment("Other", 9)
+    missing = _named("Other")
     assert (
-        profile_counterpart(segments, profile, ItemStep("Other"), missing, EDGE_QOS)
+        profile_counterpart(_segments(), profile, ItemStep("Other"), missing, EDGE_QOS)
+        is ABSENT
+    )
+
+
+def test_a_profile_counterpart_with_a_repeated_key_is_the_first_in_order() -> None:
+    profile: Json = [_named("Guest", rules=[]), _named("Guest")]
+    found = profile_counterpart(
+        _segments(), profile, AtStep(1), _named("Guest"), EDGE_QOS
+    )
+    assert found == profile[0]
+
+
+def test_an_item_named_by_alt_key_never_pairs_one_named_by_key() -> None:
+    by_alt: Json = [_segment("Guest", 1)]
+    by_key: Json = [_named("Guest")]
+    assert (
+        profile_counterpart(_segments(), by_alt, AtStep(0), _named("Guest"), EDGE_QOS)
+        is ABSENT
+    )
+    assert (
+        profile_counterpart(
+            _segments(), by_key, AtStep(0), _segment("Guest", 1), EDGE_QOS
+        )
+        is ABSENT
+    )
+    assert (
+        profile_counterpart(
+            _segments(), by_alt, AtStep(0), _segment("Guest", 7), EDGE_QOS
+        )
         is ABSENT
     )
 

@@ -10,10 +10,10 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of, strip_owned
-from pyvelo.engine.pairing import alt_of, index_of, key_of
+from pyvelo.engine.pairing import index_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
-from pyvelo.engine.places import Layer, Place, Scope, variant
-from pyvelo.engine.schema import Field, Group, List, Object
+from pyvelo.engine.places import Layer, Place, Scope, field_place, item_place, variant
+from pyvelo.engine.schema import Field, Group, Keyed, List, Object
 
 _PRESENCE = Presence()
 
@@ -110,10 +110,12 @@ def make_local(field: Field, value: Json) -> Json:
     return copy_json(value)
 
 
-def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Json:
+def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:
     field = place.field
     if field is not None and is_dict(edge) and _kept(field, edge):
         return copy_json(edge)
+    if profile is None:
+        return ABSENT
     if not isinstance(profile, Absent):
         return strip_owned(place, profile, scope)
     default = ABSENT if field is None else _display_default(field, scope)
@@ -129,27 +131,50 @@ def group_of(obj: Object, field: Field) -> Group | None:
     return next((g for g in obj.groups if g.name == member.group), None)
 
 
-def _paired(place: Place, items: list[Json], edge_item: Json, scope: Scope) -> Value:
-    alt = alt_of(place, edge_item, scope)
-    if alt is not None:
-        for item in items:
-            if same_json(alt_of(place, item, scope), alt):
-                return item
-    key = key_of(place, edge_item, scope)
-    if key is None:
+def _attr_at(place: Place, item: Json, dotted: str) -> Json:
+    here, value = place, item
+    for attr in dotted.split("."):
+        chosen = variant(here, value)
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+            return None
+        try:
+            field = chosen.node.field(attr)
+        except KeyError:
+            return None
+        found = next((value[k] for k in (field.wire, *field.keys) if k in value), None)
+        here, value = field_place(chosen, field), found
+    return value
+
+
+def _identity(place: Place, identity: Keyed, item: Json) -> tuple[str, Json]:
+    if identity.alt is not None:
+        found = _attr_at(place, item, identity.alt)
+        if found is not None:
+            return ("alt", found)
+    return ("key", [_attr_at(place, item, path) for path in identity.key])
+
+
+def _paired(place: Place, items: list[Json], edge_item: Json) -> Value:
+    identity = place.node.identity if isinstance(place.node, List) else None
+    if not isinstance(identity, Keyed):
         return ABSENT
-    open_items = [
-        item for item in items if alt is None or alt_of(place, item, scope) is None
-    ]
-    index = index_of(place, open_items, key, scope)
-    return ABSENT if index is None else open_items[index]
+    item_at = item_place(place, AtStep(0))
+    wanted = _identity(item_at, identity, edge_item)
+    return next(
+        (
+            item
+            for item in items
+            if same_json(_identity(item_at, identity, item), wanted)
+        ),
+        ABSENT,
+    )
 
 
 def _item(
     place: Place, profile: list[Json], step: Step, edge_item: Json | None, scope: Scope
 ) -> Value:
     if edge_item is not None:
-        return _paired(place, profile, edge_item, scope)
+        return _paired(place, profile, edge_item)
     if isinstance(step, ItemStep):
         index = index_of(place, profile, step.key, scope)
         return ABSENT if index is None else profile[index]
