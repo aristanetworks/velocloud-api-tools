@@ -73,7 +73,7 @@ MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
                 # VCO: no path is known for fips
                 ("**", "fips"),
             ),
-            # VCO: module-wide until device settings is converted
+            # VCO: rewrites IPv6 text anywhere in the module; no field marks which
             ipv6=True,
         ),
     }

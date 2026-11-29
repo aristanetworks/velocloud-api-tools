@@ -31,7 +31,6 @@ from .conform import (
 OPTIONAL = 0.3
 NULL = 0.1
 ATTEMPTS = 20
-_FRESH_DEPTH = 3
 _WORDS = (
     "",
     "a",
