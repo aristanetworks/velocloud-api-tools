@@ -1,3 +1,4 @@
+# pyright: reportImportCycles=false
 from pyvelo.engine.annotations import LegacyContextDefault
 from pyvelo.engine.json import ABSENT, Value
 from pyvelo.engine.places import Layer

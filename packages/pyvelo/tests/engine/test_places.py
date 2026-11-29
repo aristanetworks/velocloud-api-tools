@@ -1,6 +1,5 @@
 from typing import cast
 
-import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.client.models.configuration.device_settings.root import (
     EdgeZscaler,
@@ -235,7 +234,29 @@ def test_value_at_reads_below_a_key_no_field_holds() -> None:
     assert value_at(QOS, {}, path) is ABSENT
 
 
-def test_value_at_an_item_step_is_not_read_yet() -> None:
+def test_value_at_follows_an_item_step() -> None:
+    guest: Json = {"segment": {"name": "Guest", "segmentId": 1}}
+    first: Json = {"segment": {"name": "Global Segment", "segmentId": 0}}
+    doc: Json = {"segments": [first, guest]}
     path = Path((FieldStep("segments"), ItemStep("Guest")))
-    with pytest.raises(NotImplementedError):
-        _ = value_at(QOS, {"segments": [{"name": "Guest"}]}, path)
+    assert value_at(QOS, doc, path) == guest
+    below = path.child(FieldStep("segment")).child(FieldStep("segmentId"))
+    assert value_at(QOS, doc, below) == 1
+    missing = Path((FieldStep("segments"), ItemStep("Nope")))
+    assert value_at(QOS, doc, missing) is ABSENT
+    assert value_at(QOS, {"segments": [guest, guest]}, path) is ABSENT
+    assert value_at(QOS, {"segments": {"Guest": 1}}, path) is ABSENT
+
+
+def test_value_at_compares_an_item_key_under_the_scope() -> None:
+    server: Json = {"server": "2001:db8::1"}
+    doc: Json = {"ntp": {"servers": [server]}}
+    steps = (FieldStep("ntp"), FieldStep("servers"), ItemStep("2001:DB8:0::1"))
+    scope = Scope(module="deviceSettings")
+    assert value_at(DEVICE, doc, Path(steps), scope=scope) == server
+    assert value_at(DEVICE, doc, Path(steps)) is ABSENT
+
+
+def test_a_discriminator_that_fails_on_a_value_fits_no_variant() -> None:
+    lan = cast("List", schema_of(ModelLanInterfaces).field("interfaces").node)
+    assert variant(Place(Path(()), lan.item, None), {"name": 5}) is None

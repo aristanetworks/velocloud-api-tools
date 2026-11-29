@@ -688,7 +688,10 @@ def _tag_of(tp: object, variants: tuple[Node, ...]) -> Tag | None:
     discriminator = discriminator_of(tp)
 
     def read(value: Json) -> int | None:
-        found = reader(value)
+        try:
+            found = reader(value)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
         return None if found is None else index.get(found)
 
     return Tag(discriminator if isinstance(discriminator, str) else None, read)

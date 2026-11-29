@@ -5,6 +5,8 @@ from hypothesis import strategies as st
 from pydantic import Field as PydanticField
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.device_settings.segment import DeviceSegment
+from pyvelo.client.models.configuration.qos.rule import QosRule
+from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
@@ -17,6 +19,7 @@ from pyvelo.engine.normalize import (
     default_of,
     is_owned,
     is_readded,
+    new_item_id_field,
     normalize,
     own_order,
     vco_rewrites,
@@ -50,6 +53,12 @@ def test_a_display_default_reads_on_a_profile_only() -> None:
     assert default is not None
     assert default_of(field, Scope(layer="profile")) == default.json
     assert default_of(field, Scope(layer="edge")) is ABSENT
+
+
+def test_the_new_item_id_field_of_an_object() -> None:
+    cos = schema_of(WanLinkCosEntry)
+    assert new_item_id_field(cos) is cos.field("id")
+    assert new_item_id_field(schema_of(QosRule)) is None
 
 
 def test_a_field_without_a_default_has_none() -> None:

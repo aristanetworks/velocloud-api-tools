@@ -1,3 +1,4 @@
+# pyright: reportImportCycles=false
 import functools
 import json
 from collections.abc import Mapping
@@ -10,6 +11,7 @@ from pyvelo.engine import legacy
 from pyvelo.engine.annotations import (
     Default,
     Equivalent,
+    NewItemId,
     OwnOrder,
     Readded,
     ServerOwned,
@@ -159,6 +161,10 @@ def canon(place: Place, value: Json, scope: Scope) -> Json:
     if isinstance(out, str) and _rules(scope).ipv6:
         return _ipv6(out)
     return out
+
+
+def new_item_id_field(obj: Object) -> Field | None:
+    return next((f for f in obj.fields if f.annotation(NewItemId) is not None), None)
 
 
 def own_order(place: Place) -> bool:

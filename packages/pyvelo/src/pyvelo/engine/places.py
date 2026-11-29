@@ -1,3 +1,4 @@
+# pyright: reportImportCycles=false
 from dataclasses import dataclass
 from typing import Literal
 
@@ -188,18 +189,35 @@ def _below(place: Place, value: Json, step: FieldStep | AtStep | EntryStep) -> _
             return None
 
 
-def value_at(root: Object, doc: Json, path: Path) -> Value:
+def _below_item(place: Place, value: Json, step: ItemStep, scope: Scope) -> _Below:
+    from pyvelo.engine.pairing import index_of  # noqa: PLC0415 (pairing imports places)
+
+    if not isinstance(place.node, List) or not is_list(value):
+        return None
+    index = index_of(place, value, step.key, scope)
+    return None if index is None else (item_place(place, step), value[index])
+
+
+def value_at(
+    root: Object,
+    doc: Json,
+    path: Path,
+    *,
+    scope: Scope = Scope(),  # pyright: ignore[reportCallInDefaultInitializer] (frozen)
+) -> Value:
     place = root_place(root)
     value: Value = doc
     for step in path.steps:
         if isinstance(value, Absent):
             return ABSENT
-        if isinstance(step, ItemStep):
-            raise NotImplementedError("an item step is read once pairing exists")
         chosen = variant(place, value)
         if chosen is None:
             return ABSENT
-        found = _below(chosen, value, step)
+        found = (
+            _below_item(chosen, value, step, scope)
+            if isinstance(step, ItemStep)
+            else _below(chosen, value, step)
+        )
         if found is None:
             return ABSENT
         place, value = found
