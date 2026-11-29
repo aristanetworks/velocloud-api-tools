@@ -5,6 +5,7 @@ from pyvelo.client.models.configuration.device_settings.root import (
     EdgeZscaler,
     ModelLanInterfaces,
 )
+from pyvelo.client.models.configuration.device_settings.segment import SegmentCss
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import VcoModel
 from pyvelo.engine.json import ABSENT, Json
@@ -117,6 +118,20 @@ def test_a_union_of_objects_scores_by_the_keys_a_variant_declares() -> None:
     picked = variant(place, {"cloud": "x", "enabled": True})
     assert picked is not None
     assert picked.node is zscaler
+
+
+def test_a_union_of_lists_takes_the_list_whose_items_declare_the_most() -> None:
+    css = schema_of(SegmentCss)
+    sites = field_place(root_place(css), css.field("sites"))
+    gre = [{"data": {"linkInternalLogicalId": "x", "primaryAddressing": {}}}]
+    picked = variant(sites, gre)
+    assert picked is not None
+    assert isinstance(picked.node, List)
+    assert cast("Object", picked.node.item).cls.__name__ == "CssGreSite"
+    picked = variant(sites, [])
+    assert picked is not None
+    assert isinstance(picked.node, List)
+    assert cast("Object", picked.node.item).cls.__name__ == "CssIpsecSite"
 
 
 def test_a_tie_between_objects_takes_the_first() -> None:

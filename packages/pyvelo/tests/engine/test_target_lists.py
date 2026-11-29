@@ -438,3 +438,26 @@ def test_a_new_profile_segment_gets_its_context_defaults() -> None:
     for wire, found in filled:
         assert segment[wire] == found
         assert wire not in edge_segment
+
+
+def test_a_list_value_reads_under_the_list_variant_its_items_fit() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    addressing = {
+        "internalRouterIp": "",
+        "internalRouterMask": "",
+        "internalZenIp": "",
+        "internalZenMask": "",
+    }
+    site: Json = {
+        "data": {
+            "linkInternalLogicalId": str(uuid.UUID(int=0)),
+            "primaryAddressing": addressing,
+            "secondaryAddressing": addressing,
+        }
+    }
+    stored: Json = {"segments": [{"segment": {"segmentId": 0, "name": "g"}}]}
+    doc: Json = {"segments": {"g": {"css": {"sites": [site]}}}}
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    value = cast("dict[str, Any]", reading.value)
+    assert value["segments"][0]["css"]["sites"] == [site]

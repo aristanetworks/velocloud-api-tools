@@ -77,6 +77,28 @@ def _best_object(candidates: list[Object], value: dict[str, Json]) -> Object:
     return best
 
 
+def _score(node: Node, value: Json) -> int:
+    match node:
+        case Object() if is_dict(value):
+            return sum(
+                1 + _score(field.node, item)
+                for key, item in value.items()
+                if (field := node.by_wire_or_key.get(key)) is not None
+            )
+        case List() if is_list(value):
+            return sum(_score(node.item, item) for item in value)
+        case Map() if is_dict(value):
+            return sum(_score(node.value, item) for item in value.values())
+        case Union():
+            return max(_score(v, value) for v in node.variants)
+        case _:
+            return 0
+
+
+def _best_list(candidates: list[Node], value: list[Json]) -> Node:
+    return max(candidates, key=lambda node: _score(node, value))
+
+
 def _pick(node: Union, value: Json) -> Node | None:
     if node.tag is not None:
         index = node.tag.read(value)
@@ -89,6 +111,8 @@ def _pick(node: Union, value: Json) -> Node | None:
     first = fitting[0]
     if isinstance(first, Object) and is_dict(value):
         return _best_object([v for v in fitting if isinstance(v, Object)], value)
+    if isinstance(first, List) and is_list(value):
+        return _best_list([v for v in fitting if isinstance(v, List)], value)
     return first
 
 
