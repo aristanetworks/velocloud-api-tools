@@ -11,7 +11,7 @@ uv sync --all-packages --locked --quiet || echo "uv sync failed; running with th
 
 collected="$(mktemp)"
 uv run pytest "$tests_dir" -o addopts= -m 'not integration' --collect-only -q >"$collected" 2>&1 || true
-mapfile -t laws < <(grep -E '::test_[a-z][0-9]+_' "$collected" || true)
+mapfile -t laws < <(grep -E '::test_[a-z][0-9]+[a-z]?_' "$collected" || true)
 if grep -qE '^ERROR |errors? (during|in) collection' "$collected"; then
     echo "==> collection errors (their laws did not run)"
     grep -E '^ERROR |^E  ' "$collected" || true
