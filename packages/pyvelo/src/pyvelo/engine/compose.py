@@ -253,24 +253,23 @@ def _held(fields: Fields) -> _Held:
     return {cast("str", entry.key): entry for entry in fields.stated}
 
 
-def _value(at: Place, named: Field, entry: Stated | Refused) -> Statement:
+def _value(at: Place, named: Field, entry: Stated | Refused, within: Path) -> Statement:
     if isinstance(entry, Stated):
         return entry.value
-    return parse_at(field_place(at, named), entry.source, None)
+    here = field_place(at, named)
+    there = Place(within.child(FieldStep(named.wire)), here.node, here.field)
+    return parse_at(there, entry.source, None)
 
 
 def _as[S: Fields | Items | Entries | Exact](
-    at: Place, statement: Statement, kind: type[S]
+    at: Place, statement: _Value, kind: type[S]
 ) -> S:
+    path, read = statement.path, cast("Statement", statement)
     if isinstance(statement, Choice):
-        statement = next(
-            (read for node, read in statement.readings if node is at.node), statement
-        )
-    if isinstance(statement, kind) and (
-        isinstance(statement, Fields) or statement.node is at.node
-    ):
-        return statement
-    return cast("S", parse_value(at, unparse(statement), None))
+        read = next((r for node, r in statement.readings if node is at.node), statement)
+    if isinstance(read, kind) and (isinstance(read, Fields) or read.node is at.node):
+        return read
+    return cast("S", parse_value(Place(path, at.node, at.field), unparse(read), None))
 
 
 def _read_as(
@@ -490,13 +489,13 @@ class _Composer:
     ) -> _Value:
         within, named = at
         inherits = layers.kind(named) == "inheritable"
-        if inherits:
+        if inherits:  # an inheritable field refuses q's faulty value before p's
             _ = _seen(*then)
         p, q = _seen(*first), _seen(*then)
         here = field_place(within, named)
         merged = (self.inherited if inherits else self.value)(here, p, q)
         if governed and self.flag_lost(at, p, q, merged):
-            raise self.refuse(q.path, p.path)
+            raise self.refuse(then[1], first[1])
         return merged
 
     def flag_lost(
@@ -564,15 +563,18 @@ class _Composer:
                     continue
                 if named is not None and self.built:
                     self.check_new(
-                        (chosen, named), entry, qf.path, governed=named in governed
+                        (chosen, named),
+                        entry,
+                        (pf.path, qf.path),
+                        governed=named in governed,
                     )
                 out[key] = entry
                 continue
             step = FieldStep(named.wire)
             merged = self.field(
                 (chosen, named),
-                (_value(chosen, named, first[mine]), pf.path.child(step)),
-                (_value(chosen, named, entry), qf.path.child(step)),
+                (_value(chosen, named, first[mine], pf.path), pf.path.child(step)),
+                (_value(chosen, named, entry, qf.path), qf.path.child(step)),
                 governed=named in governed,
             )
             out[mine] = Stated(mine, named, merged)
@@ -583,17 +585,18 @@ class _Composer:
         self,
         at: tuple[Place, Field],
         q: Stated | Refused,
-        qp: Path,
+        paths: tuple[Path, Path],
         *,
         governed: bool,
     ) -> None:
         within, named = at
+        pp, qp = paths
         value = _json(q)
         new = governed and field_changed(
             within, named, {}, {named.wire: value}, UNSCOPED
         )
         if new or layers.holds_flags(field_place(within, named), value):
-            raise self.refuse(qp.child(FieldStep(named.wire)), within.path)
+            raise self.refuse(qp.child(FieldStep(named.wire)), pp)
 
     def groups(
         self,
@@ -765,8 +768,8 @@ class _Composer:
             key = _fresh(q.selector, entries | later)
             later[key] = replace(q, selector=key)
             return
-        p = entries[mine]
-        found = self.entry(at, mine, p, q)
+        p, first = entries[mine], merged.p.path.child(selector_step(mine))
+        found = self.entry(at, (mine, first), p, q)
         if (
             found is not None
             and found[0] == mine
@@ -781,7 +784,7 @@ class _Composer:
             (anchor := other.anchor) is not None and _same_item(at, mine, anchor)
             for other in entries.values()
         ):
-            raise self.refuse(where, p.path)
+            raise self.refuse(where, first)
         later[found[0]] = found[1]
 
     def mine(
@@ -799,11 +802,16 @@ class _Composer:
         return found
 
     def entry(
-        self, at: Place, mine: str, p: ItemStatement, q: ItemStatement
+        self,
+        at: Place,
+        item: tuple[str, Path],
+        p: ItemStatement,
+        q: ItemStatement,
     ) -> tuple[str, ItemStatement] | None:
+        mine, first = item
         if p.op == "delete":
             if q.op != "delete":
-                raise self.refuse(q.path, p.path)
+                raise self.refuse(q.path, first)
             return mine, p
         if q.op == "delete":
             if p.op == "add" or p.new:
@@ -815,7 +823,7 @@ class _Composer:
         new = _renamed(at, mine, unparse(body))
         if new is not None and _new_name(at, p) is None:
             if p.op != "add":
-                raise self.refuse(q.path, p.path)
+                raise self.refuse(q.path, first)
             mine = new
         position = q.position if q.position is not None else p.position
         op = "add" if p.op == "add" else "merge"

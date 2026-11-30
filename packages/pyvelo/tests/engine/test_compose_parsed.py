@@ -9,10 +9,11 @@ from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import Alias, Secret, VcoModel
 from pyvelo.engine import compose as compose_module
 from pyvelo.engine.compose import compose, compose_parsed
-from pyvelo.engine.document import DocumentError, nest
+from pyvelo.engine.document import Context, DocumentError, nest, target
 from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.secrets import MASK
 
@@ -72,6 +73,27 @@ def _rules(*steps: Step) -> Path:
 
 def _refused(path: Path, first: str) -> _Refusal:
     return _Refusal("compose", path, {"first": first})
+
+
+_KEY_Y: dict[str, Json] = {"name": "y", "segmentId": 1}
+_NAMED_X: dict[str, Json] = {"segment": {"name": "x", "segmentId": 0}}
+_NAMED_Y: dict[str, Json] = {"segment": _KEY_Y}
+_HC = "handOffControllers"
+_HP = "handoff_controllers"
+_PREFIX_10 = '"10.0.0.0",8'
+_PREFIX_12 = '"12.0.0.0",8'
+
+
+def _listed_rules(rules: Json) -> Json:
+    return {"segments": [{"segment": {"name": "Global Segment"}, "rules": rules}]}
+
+
+def _in_listed_rules(name: str) -> Path:
+    return _at(FieldStep("segments"), AtStep(0), FieldStep("rules"), ItemStep(name))
+
+
+def _aggregation(ops: Json) -> Json:
+    return {"segments": {'"y"': {"bgp": {"aggregation": ops}}}}
 
 
 type _Sample = tuple[Object, Json, Json, Json | _Refusal]
@@ -723,6 +745,96 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         {"entries": {"a": {"_op": "x"}}},
         _Refusal("directive", _at(FieldStep("entries"), EntryStep("a")), {}),
     ),
+    (
+        DS,
+        {"segments": [_NAMED_X, _NAMED_Y]},
+        {"segments": [{**_NAMED_Y, "css": {"enabled": True}}, _NAMED_X]},
+        _refused(
+            _at(FieldStep("segments"), AtStep(0), FieldStep("css")), "segments[#1]"
+        ),
+    ),
+    (
+        DS,
+        {"segments": {'"y"': _NAMED_Y}},
+        {"segments": [_NAMED_X, {**_NAMED_Y, "css": {"enabled": True}}]},
+        _refused(
+            _at(FieldStep("segments"), AtStep(1), FieldStep("css")), "segments[y]"
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 0}}),
+        _listed_rules({"Web": {"level": 1}, '"Web"': {"name": "Web3"}}),
+        _refused(_in_listed_rules("Web"), 'segments["Global Segment"].rules[Web]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 0}, "Mail": {"_position": {"after": "Web"}}}),
+        _listed_rules({"Web": {"level": 1}, '"Web"': {"_position": "first"}}),
+        _refused(_in_listed_rules("Web"), 'segments["Global Segment"].rules[Web]'),
+    ),
+    (
+        DS,
+        {"segments": [{"segment": _KEY_Y, _HC: None, _HP: {}}]},
+        {
+            "segments": {
+                '"y"': {"segment": _KEY_Y, _HP: None, _HC: {"autoSelect": True}}
+            }
+        },
+        _refused(
+            _at(
+                FieldStep("segments"),
+                ItemStep("y"),
+                FieldStep(_HC),
+                FieldStep("autoSelect"),
+            ),
+            f"segments[#0].{_HC}",
+        ),
+    ),
+    (
+        DS,
+        {
+            "segments": {
+                '"y"': {
+                    "_op": "add",
+                    "segment": _KEY_Y,
+                    _HP: {"override": False},
+                    _HC: {},
+                }
+            }
+        },
+        {"segments": [{"segment": _KEY_Y, _HP: {"autoSelect": True}, _HC: None}]},
+        _refused(
+            _at(
+                FieldStep("segments"),
+                AtStep(0),
+                FieldStep(_HC),
+                FieldStep("autoSelect"),
+            ),
+            f"segments[y].{_HC}",
+        ),
+    ),
+    (
+        DS,
+        {"segments": {'"y"': {"_op": "add", "segment": _KEY_Y, _HC: {}, _HP: None}}},
+        {"segments": [_NAMED_X, {"segment": _KEY_Y, _HP: {}, _HC: {}}]},
+        _refused(
+            _at(FieldStep("segments"), AtStep(1), FieldStep(_HC)), f"segments[y].{_HC}"
+        ),
+    ),
+    (
+        DS,
+        _aggregation({_PREFIX_12: {"asSet": True}}),
+        _aggregation(
+            {_PREFIX_10: {"_op": "add", "_position": {"after": ["12.0.0.0", 8]}}}
+        ),
+        _aggregation(
+            {
+                _PREFIX_12: {"asSet": True},
+                _PREFIX_10: {"_op": "add", "_position": {"after": _PREFIX_12}},
+            }
+        ),
+    ),
 )
 
 
@@ -820,3 +932,65 @@ def test_an_anchor_written_as_a_key_list_on_a_deleted_item_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         _ = compose(QOS, p, q)
     assert raised.value.path == _rules(ItemStep("Voice"))
+
+
+def test_a_masked_secret_over_a_faulty_pin_is_refused_as_a_directive() -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(DOC, {"passWord": {"_pin": "x", "y": 1}}, {"passWord": MASK})
+    assert (raised.value.rule, raised.value.path) == (
+        "directive",
+        _at(FieldStep("passWord")),
+    )
+
+
+def test_a_pin_inside_an_item_body_is_copied_as_an_unknown_key() -> None:
+    p = nest(RULES, {"Web": {"_pin": {"level": 1}}})
+    q = nest(RULES, {"Web": {"level": 2}})
+    assert compose(QOS, p, q) == nest(
+        RULES, {"Web": {"_pin": {"level": 1}, "level": 2}}
+    )
+
+
+def _prefixes(read: Json) -> list[Json]:
+    assert isinstance(read, dict)
+    segments = read["segments"]
+    assert isinstance(segments, list)
+    segment = segments[0]
+    assert isinstance(segment, dict)
+    bgp = segment["bgp"]
+    assert isinstance(bgp, dict)
+    items = bgp["aggregation"]
+    assert isinstance(items, list)
+    return [item["prefix"] for item in items if isinstance(item, dict)]
+
+
+def test_a_text_anchor_selects_the_item_a_key_list_anchor_did() -> None:
+    p = _aggregation({_PREFIX_12: {"asSet": True}})
+    q = _aggregation(
+        {_PREFIX_10: {"_op": "add", "_position": {"after": ["12.0.0.0", 8]}}}
+    )
+    listed = _aggregation(
+        {
+            _PREFIX_12: {"asSet": True},
+            _PREFIX_10: {"_op": "add", "_position": {"after": ["12.0.0.0", 8]}},
+        }
+    )
+    stored: Json = {
+        "segments": [
+            {
+                "segment": _KEY_Y,
+                "bgp": {
+                    "aggregation": [
+                        {"prefix": "9.0.0.0", "prefix_length": 8},
+                        {"prefix": "12.0.0.0", "prefix_length": 8},
+                    ]
+                },
+            }
+        ]
+    }
+    ctx = Context(Scope("edge", "deviceSettings"))
+    composed = compose(DS, p, q)
+    assert composed != listed
+    read = target(DS, composed, stored, ctx=ctx)
+    assert read == target(DS, listed, stored, ctx=ctx)
+    assert _prefixes(read) == ["9.0.0.0", "12.0.0.0", "10.0.0.0"]
