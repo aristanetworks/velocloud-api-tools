@@ -20,9 +20,18 @@ from engine_replay_support import (
 from engine_save_support import EDGE_ID, MODULE_IDS, world
 from pyvelo.config import PatchError
 from pyvelo.config.pipeline import ConfigPipeline
+from pyvelo.engine.places import Scope, root_place
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from refs_helpers import CONFIG
 
 NODE = "tests/test_hook.py::test_hook"
+
+
+def _found(old: Any, new: Any, stored: Any) -> list[Difference]:
+    where = root_place(schema_of(MODULE_ROOTS["firewall"]))
+    return list(
+        differences(old, new, stored, where=where, scope=Scope("edge", "firewall"))
+    )
 
 
 def _data(**segments: Any) -> dict[str, Any]:
@@ -32,7 +41,7 @@ def _data(**segments: Any) -> dict[str, Any]:
 def test_a_changed_value_is_found_with_the_rule_it_is_in() -> None:
     old: Any = _data(rules=[{"name": "a", "action": "allow"}])
     new = _data(rules=[{"name": "a", "action": "deny"}])
-    (found,) = differences(old, new, old)
+    (found,) = _found(old, new, old)
     assert (found.path, found.kind, found.old, found.new) == (
         "segments[G].outbound[a].action",
         "changed",
@@ -46,7 +55,7 @@ def test_a_key_left_out_of_an_added_rule_is_found_under_that_rule() -> None:
     stored = _data(rules=[{"name": "a"}])
     old: Any = _data(rules=[{"name": "a"}, {"name": "b", "comments": None}])
     new = _data(rules=[{"name": "a"}, {"name": "b"}])
-    (found,) = differences(old, new, stored)
+    (found,) = _found(old, new, stored)
     assert (found.path, found.kind) == ("segments[G].outbound[b].comments", "missing")
     assert found.under_added == "segments[G].outbound[b]"
     assert not found.stored_has
@@ -56,7 +65,7 @@ def test_a_rule_the_old_pipeline_left_out_is_a_missing_item() -> None:
     stored = _data(rules=[{"name": "a"}, {"name": "b"}])
     old: Any = _data(rules=[{"name": "a"}])
     new = _data(rules=[{"name": "a"}, {"name": "b"}])
-    (found,) = differences(old, new, stored)
+    (found,) = _found(old, new, stored)
     assert (found.path, found.kind) == ("segments[G].outbound[b]", "added")
     assert found.stored_has
 
@@ -65,12 +74,21 @@ def test_a_different_order_is_a_difference() -> None:
     stored = _data(rules=[{"name": "a"}, {"name": "b"}])
     old: Any = _data(rules=[{"name": "a"}, {"name": "b"}])
     new = _data(rules=[{"name": "b"}, {"name": "a"}])
-    (found,) = differences(old, new, stored)
+    (found,) = _found(old, new, stored)
     assert (found.kind, found.old, found.new) == (
         "order",
         ["a", "b"],
         ["b", "a"],
     )
+
+
+def test_a_renamed_rule_is_paired_with_its_stored_rule_and_is_not_added() -> None:
+    stored = _data(rules=[{"name": "a", "ruleLogicalId": "x"}])
+    old: Any = _data(rules=[{"name": "z", "ruleLogicalId": "x", "comments": None}])
+    new = _data(rules=[{"name": "z", "ruleLogicalId": "x"}])
+    (found,) = _found(old, new, stored)
+    assert (found.path, found.kind) == ("segments[G].outbound[z].comments", "missing")
+    assert found.under_added is None
 
 
 def test_a_digest_tells_two_changes_apart() -> None:
@@ -252,6 +270,28 @@ def test_a_rule_in_an_added_segment_is_compared_with_the_template_of_a_rule() ->
     new = _outbound({"name": "a", "match": {"ssm": "255.255.255.255"}})
     document: Any = {"segments": {"G": {"outbound": {"a": {"_op": "add"}}}}}
     assert _reasons(stored, old, new, document) == [("data.segments[G]", "template")]
+
+
+def test_a_value_other_than_the_templates_at_a_template_key_is_a_slice_defect() -> None:
+    stored: Any = {"segments": []}
+    old: Any = _outbound({"name": "a", "match": {"ssm": "any"}})
+    new = _outbound({"name": "a", "match": {"ssm": "10.0.0.1"}})
+    document: Any = {"segments": {"G": {"outbound": {"a": {"_op": "add"}}}}}
+    assert _reasons(stored, old, new, document) == [
+        ("data.segments[G].outbound[a].match.ssm", "slice_defect")
+    ]
+
+
+def test_nothing_under_an_empty_object_of_the_template_is_a_template_row() -> None:
+    route = ("_update", "data", "segments", "[G]", "rules", "[x]", "action")
+    route = (*route, "edge2EdgeRouteAction", "routeCfg")
+    added = "_update.data.segments[G].rules[x]"
+    inside = Difference(
+        (*route, "bypassGateway"), "added", None, 5, added, stored_has=False
+    )
+    at = Difference(route, "added", None, {}, added, stored_has=False)
+    assert not support.in_template("QOS", inside)
+    assert support.in_template("QOS", at)
 
 
 def test_a_key_the_old_pipeline_fills_that_nothing_holds_is_an_old_accident() -> None:

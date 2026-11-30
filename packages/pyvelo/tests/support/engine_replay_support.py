@@ -1,6 +1,5 @@
 import asyncio
 import copy
-import functools
 import hashlib
 import json
 import re
@@ -15,7 +14,18 @@ from pyvelo.client.engine_save import ModuleTarget, save_module_document
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json
-from pyvelo.engine.paths import FieldStep, ItemStep
+from pyvelo.engine.json import is_dict, same_json
+from pyvelo.engine.pairing import pair_items
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    field_place,
+    item_place,
+    root_place,
+    variant,
+)
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -54,6 +64,7 @@ STORE_FLAGS: Final = (
     "vpn_check",
 )
 ORDER: Final = "<order>"
+EMPTY: Final = "<empty>"
 UPDATE: Final = "configuration/updateConfigurationModule"
 
 
@@ -257,34 +268,75 @@ def _keyed(items: Sequence[Json]) -> dict[str, Json] | None:
     return {cast("str", key): item for key, item in zip(keys, items, strict=True)}
 
 
-def differences(
+def _below(place: Place | None, parent: Json, key: str) -> Place | None:
+    chosen = None if place is None else variant(place, parent)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return None
+    found = chosen.node.by_key(key)
+    return None if found is None else field_place(chosen, found)
+
+
+def differences(  # noqa: PLR0913 (a walk keeps its place and scope)
     old: Json,
     new: Json,
     stored: Json,
     steps: Steps = (),
     *,
     added: str | None = None,
+    where: Place | None = None,
+    scope: Scope | None = None,
 ) -> Iterator[Difference]:
     if isinstance(old, dict) and isinstance(new, dict):
         held = stored if isinstance(stored, dict) else {}
         for key in sorted(set(old) | set(new)):
-            where = (*steps, key)
+            at = (*steps, key)
             if key not in new:
-                yield Difference(where, "missing", old[key], None, added, key in held)
+                yield Difference(at, "missing", old[key], None, added, key in held)
             elif key not in old:
-                yield Difference(where, "added", None, new[key], added, key in held)
+                yield Difference(at, "added", None, new[key], added, key in held)
             else:
+                below = (
+                    root_place(schema_of(MODULE_ROOTS[scope.module]))
+                    if at[-2:] == ("_update", "data") and scope and scope.module
+                    else _below(where, new, key)
+                )
                 yield from differences(
-                    old[key], new[key], held.get(key), where, added=added
+                    old[key],
+                    new[key],
+                    held.get(key),
+                    at,
+                    added=added,
+                    where=below,
+                    scope=scope,
                 )
     elif isinstance(old, list) and isinstance(new, list):
-        yield from _list_differences(old, new, stored, steps, added=added)
+        yield from _list_differences(
+            old, new, stored, steps, added=added, where=where, scope=scope
+        )
     elif old != new:
         yield Difference(steps, "changed", old, new, added, stored is not None)
 
 
-def _list_differences(
-    old: list[Json], new: list[Json], stored: Json, steps: Steps, *, added: str | None
+def _added_keys(
+    new: list[Json], stored: Json, where: Place | None, scope: Scope | None
+) -> set[str]:
+    chosen = None if where is None else variant(where, new)
+    if chosen is None or scope is None or not isinstance(chosen.node, List):
+        return set()
+    held = stored if isinstance(stored, list) else []
+    paired = pair_items(chosen, held, new, scope)
+    return {key for index in paired.only_b if (key := _key_of(new[index])) is not None}
+
+
+def _list_differences(  # noqa: PLR0913 (a walk keeps its place and scope)
+    old: list[Json],
+    new: list[Json],
+    stored: Json,
+    steps: Steps,
+    *,
+    added: str | None,
+    where: Place | None,
+    scope: Scope | None,
 ) -> Iterator[Difference]:
     by_old, by_new = _keyed(old), _keyed(new)
     if by_old is None or by_new is None:
@@ -295,6 +347,7 @@ def _list_differences(
     if stored is None or stored == []:
         held = {}
     stored_keys = set() if held is None else set(held)
+    fresh_keys = _added_keys(new, stored, where, scope)
     for key in by_old.keys() - by_new.keys():
         yield Difference(
             (*steps, _item(key)),
@@ -313,13 +366,27 @@ def _list_differences(
         yield Difference(
             (*steps, ORDER), "order", list(by_old), list(by_new), added, stored_has=True
         )
+    below = None if where is None else _items_of(where, new)
     for key in common:
         item = None if held is None else held.get(key)
-        where = (*steps, _item(key))
-        fresh = render(where) if held is not None and item is None else None
+        at = (*steps, _item(key))
+        fresh = render(at) if key in fresh_keys else None
         yield from differences(
-            by_old[key], by_new[key], item, where, added=added or fresh
+            by_old[key],
+            by_new[key],
+            item,
+            at,
+            added=added or fresh,
+            where=below,
+            scope=scope,
         )
+
+
+def _items_of(where: Place, new: list[Json]) -> Place | None:
+    chosen = variant(where, new)
+    if chosen is None or not isinstance(chosen.node, List):
+        return None
+    return item_place(chosen, AtStep(0))
 
 
 def _selected(items: Json, selector: str, body: Json) -> tuple[str, Json]:
@@ -378,6 +445,9 @@ def _walk_patch(
             yield (*steps, key)
             continue
         wire = found.held_key(old_dict) or found.wire
+        if value == {}:
+            yield (*steps, wire, EMPTY)
+            continue
         yield from _walk_patch(
             found.node,
             value,
@@ -418,9 +488,17 @@ def _walk_items(
         )
 
 
-def patch_sets(module: str, document: Json, old: Json, stored: Json) -> list[Steps]:
+def _stated(module: str, document: Json, old: Json, stored: Json) -> list[Steps]:
     root = schema_of(MODULE_ROOTS[module])
     return list(_walk_patch(root, document, old, stored, ("_update", "data")))
+
+
+def patch_sets(module: str, document: Json, old: Json, stored: Json) -> list[Steps]:
+    return [at for at in _stated(module, document, old, stored) if at[-1] != EMPTY]
+
+
+def patch_empties(module: str, document: Json, old: Json, stored: Json) -> list[Steps]:
+    return [at[:-1] for at in _stated(module, document, old, stored) if at[-1] == EMPTY]
 
 
 def touches(sets: Sequence[Steps], difference: Difference) -> bool:
@@ -461,25 +539,6 @@ class Line:
         return "\t".join((*parts, self.reason, self.note))
 
 
-@functools.cache
-def _template_keys(module: str) -> tuple[frozenset[Steps], frozenset[Steps]]:
-    nodes: set[Steps] = set()
-    leaves: set[Steps] = set()
-
-    def walk(value: Json, at: Steps) -> None:
-        nodes.add(at)
-        if isinstance(value, dict) and value:
-            for key, item in value.items():
-                walk(item, (*at, key))
-        else:
-            leaves.add(at)
-
-    for row in TABLE:
-        if row.module == module:
-            walk(loaded(row.file).rule, ())
-    return frozenset(nodes - {()}), frozenset(leaves)
-
-
 def _relative(module: str, difference: Difference) -> Steps | None:
     held = difference.under_added or ""
     tails = {row.place.rpartition(".")[2] for row in TABLE if row.module == module}
@@ -494,22 +553,46 @@ def _relative(module: str, difference: Difference) -> Steps | None:
     return None
 
 
+def _template_value(module: str, relative: Steps) -> list[Json]:
+    found: list[Json] = []
+    for row in TABLE:
+        if row.module != module:
+            continue
+        held: Json = loaded(row.file).rule
+        for step in relative:
+            if not is_dict(held) or step not in held:
+                break
+            held = held[step]
+        else:
+            found.append(held)
+    return found
+
+
 def in_template(module: str, difference: Difference) -> bool:
-    if difference.under_added is None or difference.kind == "order":
+    if difference.under_added is None or difference.kind not in {"added", "changed"}:
         return False
     relative = _relative(module, difference)
-    if relative is None:
+    if not relative:
         return False
-    nodes, leaves = _template_keys(module)
-    return relative in nodes or any(
-        relative[:size] in leaves for size in range(1, len(relative))
+    return any(
+        same_json(held, difference.new) for held in _template_value(module, relative)
     )
 
 
-def reason_of(module: str, difference: Difference, sets: Sequence[Steps]) -> str:
+def _states_empty(empties: Sequence[Steps], difference: Difference) -> bool:
+    at = difference.steps
+    return any(len(each) >= len(at) and each[: len(at)] == at for each in empties)
+
+
+def reason_of(
+    module: str,
+    difference: Difference,
+    sets: Sequence[Steps],
+    empties: Sequence[Steps] = (),
+) -> str:
     if touches(sets, difference):
         return "slice_defect"
-    if in_template(module, difference):
+    if not _states_empty(empties, difference) and in_template(module, difference):
         return "template"
     old_filled = difference.kind == "missing" and not difference.stored_has
     old_dropped = difference.kind == "added" and difference.stored_has
@@ -554,11 +637,23 @@ def lines_of(
         for document in documents
         for steps in patch_sets(module, document, old_data, row["data"])
     ]
-    found = list(differences(cast("Json", old_params), cast("Json", new_params), held))
+    empties = [
+        steps
+        for document in documents
+        for steps in patch_empties(module, document, old_data, row["data"])
+    ]
+    found = list(
+        differences(
+            cast("Json", old_params),
+            cast("Json", new_params),
+            held,
+            scope=Scope(cast("Layer", layer), module),
+        )
+    )
     grouped: dict[tuple[str, str], list[Difference]] = {}
     plain: list[Difference] = []
     for difference in found:
-        reason = reason_of(module, difference, sets)
+        reason = reason_of(module, difference, sets, empties)
         item = _enclosing_item(difference)
         if reason == "template":
             grouped.setdefault((difference.under_added or "", reason), []).append(
@@ -584,7 +679,7 @@ def lines_of(
         *(
             line(
                 _within(difference.path),
-                reason_of(module, difference, sets),
+                reason_of(module, difference, sets, empties),
                 digest(difference.old, difference.new),
             )
             for difference in plain
