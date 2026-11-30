@@ -1167,6 +1167,8 @@ class _Items:
             self.entry(statement)
         self.reach_owned()
         self.check()
+        if old is None and items.entries and not self.entries and not self.whole:
+            return old
         return self.result(old)
 
     @property

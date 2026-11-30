@@ -268,6 +268,16 @@ def test_a_rule_renamed_into_the_name_of_a_kept_rule_is_refused() -> None:
     assert error.rule == "exists"
 
 
+def test_a_delete_of_nothing_from_a_list_stored_as_null_leaves_it_null() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    stored: Json = {"routedInterfaces": None}
+    document: Json = {"routed_interfaces": {"x": {"_op": "delete"}}}
+    reading = read(root, document, stored, ctx=Context(scope))
+    assert reading.value == stored
+    assert [n.rule for n in reading.notes] == ["nothing_to_delete"]
+    assert plan_edits(root, stored, reading, scope) == ()
+
+
 def test_a_position_selector_is_not_idempotent() -> None:
     reading = read_document(QOS, nest(RULES, {"#0": {}}), qos(rule("Web")))
     assert [n.rule for n in reading.notes] == ["not_idempotent"]

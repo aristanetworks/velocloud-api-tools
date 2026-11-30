@@ -5,8 +5,6 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
-    plan_edits,
-    read_document,
     target,
 )
 from pyvelo.engine.json import Json
@@ -16,8 +14,6 @@ from pyvelo.engine.schema import schema_of
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
 )
-
-from .document_support import covered
 
 _RULE: Json = {
     "type": "source",
@@ -103,27 +99,6 @@ def test_composing_two_edge_device_settings_documents_equals_reading_both() -> N
     want = _one_then_the_other(FIRST, SECOND)
     found = _one_then_the_other(compose(root, FIRST, SECOND))
     assert diff(root, want, found, scope) == ()
-
-
-UNSET_LIST: Json = {"routedInterfaces": None}
-DELETE_OF_NOTHING: Json = {"routed_interfaces": {"x": {"_op": "delete"}}}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a delete that names an item a list stored as null does not hold reads as "
-        "an empty list, and the edit that sets it is outside what the document reaches"
-    ),
-)
-def test_a_delete_from_a_list_stored_as_null_plans_only_what_the_document_reaches() -> (
-    None
-):
-    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
-    reading = read_document(root, DELETE_OF_NOTHING, UNSET_LIST, ctx=Context(scope))
-    for edit in plan_edits(root, UNSET_LIST, reading, scope):
-        assert covered(reading, edit), edit
 
 
 FIRST_RULE: Json = {"name": "", "match": {}, "action": {"type": "port_forwarding"}}
