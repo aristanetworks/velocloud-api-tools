@@ -109,8 +109,10 @@ async def test_a_document_saves_in_one_write(scenario: Scenario) -> None:
     client = world()
     target = TARGETS[scenario.layer]
     await save_module_document(client, target, scenario.module, scenario.document)
-    assert len(updates(client)) == 1
+    (sent,) = updates(client)
+    assert sent["id"] == MODULE_IDS[scenario.layer, scenario.module]
     data = stored_data(client, scenario.layer, scenario.module)
+    assert sent["_update"]["data"] == data
     rules = global_rules(data, scenario.key)
     assert [r["name"] for r in rules] == scenario.names
     if scenario.idempotent:
