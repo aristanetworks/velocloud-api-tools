@@ -37,6 +37,7 @@ from pyvelo.engine.places import (
     Scope,
 )
 from pyvelo.engine.reading import (
+    NO_CONTEXT,
     changed,
     check_valid,
     read_parsed,
@@ -87,16 +88,13 @@ __all__ = [
 ]
 
 
-_NO_CONTEXT = Context()
-
-
 def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     root: Object,
     document: Json,
     stored: Json,
     *,
     owns: Owns = (),
-    ctx: Context = _NO_CONTEXT,
+    ctx: Context = NO_CONTEXT,
     at: str | Path | None = None,
     strict_names: bool = False,
 ) -> Reading:
@@ -116,7 +114,7 @@ def target(  # noqa: PLR0913 (the reading's inputs)
     stored: Json,
     *,
     owns: Owns = (),
-    ctx: Context = _NO_CONTEXT,
+    ctx: Context = NO_CONTEXT,
     at: str | Path | None = None,
 ) -> Json:
     return read_document(root, document, stored, owns=owns, ctx=ctx, at=at).value

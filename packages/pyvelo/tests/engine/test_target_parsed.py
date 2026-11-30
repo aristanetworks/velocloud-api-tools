@@ -4,10 +4,17 @@ import pytest
 from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.core import Alias, Secret, VcoModel
-from pyvelo.engine.document import Context, DocumentError, nest, read_document
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    Note,
+    Reading,
+    nest,
+    read_document,
+)
 from pyvelo.engine.grammar import parse
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.reading import read_parsed
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.secrets import MASK
@@ -49,49 +56,145 @@ class _Port(VcoModel):
 PORT = schema_of(_Port)
 PROFILE: Json = {SYSLOG: True, SERVICES: {"ssh": {"enabled": True}}}
 
-SAMPLES: list[tuple[Object, Context, Json, Json]] = [
-    (FIREWALL, Context(PROFILE_FW), {SYSLOG: {"_pin": True}}, {}),
-    (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SYSLOG: {"_pin": True}}, {}),
-    (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SYSLOG: None}, {SYSLOG: False}),
-    (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SYSLOG: None}, {}),
-    (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SERVICES: {}}, {}),
+
+def _at(*steps: FieldStep | ItemStep) -> Path:
+    return Path(steps)
+
+
+def _wires(*wires: str) -> tuple[Path, ...]:
+    return tuple(_at(FieldStep(wire)) for wire in wires)
+
+
+TIMEOUTS: Json = {
+    "establishedTcpFlowTimeout": 7440,
+    "nonEstablishedTcpFlowTimeout": 240,
+    "udpFlowTimeout": 300,
+    "otherFlowTimeout": 60,
+}
+GLOBAL = (FieldStep("segments"), ItemStep("Global Segment"))
+RULES_AT = (*GLOBAL, FieldStep("rules"))
+PORT_STORED: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
+PORT_READ = Reading(
+    {"port": {"kind": "w", "shared": 5}},
+    reached=(_at(FieldStep("port")), _at(FieldStep("port"), FieldStep("kind"))),
+)
+
+SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
+    (
+        FIREWALL,
+        Context(PROFILE_FW),
+        {SYSLOG: {"_pin": True}},
+        {},
+        Reading({SYSLOG: True}, pins=_wires(SYSLOG), reached=_wires(SYSLOG)),
+    ),
+    (
+        FIREWALL,
+        Context(EDGE_FW, profile=PROFILE),
+        {SYSLOG: {"_pin": True}},
+        {},
+        Reading({SYSLOG: True}, pins=_wires(SYSLOG), reached=_wires(SYSLOG)),
+    ),
+    (
+        FIREWALL,
+        Context(EDGE_FW, profile=PROFILE),
+        {SYSLOG: None},
+        {SYSLOG: False},
+        Reading({}, reached=_wires(SYSLOG)),
+    ),
+    (
+        FIREWALL,
+        Context(EDGE_FW, profile=PROFILE),
+        {SYSLOG: None},
+        {},
+        Reading({}, reached=_wires(SYSLOG)),
+    ),
+    (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SERVICES: {}}, {}, Reading({})),
     (
         FIREWALL,
         Context(EDGE_FW, profile=PROFILE),
         {SERVICES: {"loggingEnabled": True}},
         {},
+        Reading(
+            {SERVICES: {"ssh": {"enabled": True}, "loggingEnabled": True}},
+            reached=(
+                _at(FieldStep(SERVICES), FieldStep("loggingEnabled")),
+                _at(FieldStep(SERVICES)),
+            ),
+        ),
     ),
-    (FIREWALL, Context(EDGE_FW, profile={ENABLED: False}), {ENABLED: True}, {}),
-    (FIREWALL, Context(EDGE_FW), {ENABLED: None}, {ENABLED: True}),
-    (QOS, Context(PROFILE_QOS), {"segments": {}}, qos({"name": "Web"})),
+    (
+        FIREWALL,
+        Context(EDGE_FW, profile={ENABLED: False}),
+        {ENABLED: True},
+        {},
+        Reading(
+            {
+                ENABLED: True,
+                "statefulFirewallSettings": TIMEOUTS,
+                "statefulFirewallSettingsV6": TIMEOUTS,
+            },
+            reached=_wires(
+                ENABLED, "statefulFirewallSettings", "statefulFirewallSettingsV6"
+            ),
+        ),
+    ),
+    (
+        FIREWALL,
+        Context(EDGE_FW),
+        {ENABLED: None},
+        {ENABLED: True},
+        Reading(
+            {},
+            reached=_wires(
+                ENABLED, "statefulFirewallSettings", "statefulFirewallSettingsV6"
+            ),
+        ),
+    ),
+    (
+        QOS,
+        Context(PROFILE_QOS),
+        {"segments": {}},
+        qos({"name": "Web"}),
+        Reading(qos({"name": "Web"})),
+    ),
     (
         QOS,
         Context(EDGE_QOS),
         nest(RULES, {"Web": {"name": "Web2"}}),
         qos({"name": "Web"}),
+        Reading(
+            qos({"name": "Web2"}),
+            notes=(Note(_at(*RULES_AT, ItemStep("Web")), "not_idempotent"),),
+            reached=(
+                _at(*RULES_AT, ItemStep("Web"), FieldStep("name")),
+                _at(*RULES_AT, ItemStep("Web2")),
+            ),
+            ordered=(_at(*RULES_AT),),
+        ),
     ),
     (
         PORT,
         Context(),
         {"port": {"kind_": "w", "pass_word": "x"}},
-        {"port": {"kind": "r", "shared": 5, "passWord": "x"}},
+        PORT_STORED,
+        PORT_READ,
     ),
     (
         PORT,
         Context(),
         {"port": {"kind_": "w", "pass_word": MASK}},
-        {"port": {"kind": "r", "shared": 5, "passWord": "x"}},
+        PORT_STORED,
+        PORT_READ,
     ),
 ]
 
 
 @pytest.mark.parametrize("sample", range(len(SAMPLES)))
-def test_read_parsed_gives_what_read_document_gives(sample: int) -> None:
-    root, ctx, document, stored = SAMPLES[sample]
+def test_read_parsed_reads_as_c3_read_a_document(sample: int) -> None:
+    root, ctx, document, stored, expected = SAMPLES[sample]
     parsed = parse(root, document, ctx.scope)
-    assert read_parsed(parsed, stored, ctx=ctx) == read_document(
-        root, document, stored, ctx=ctx
-    )
+    assert read_parsed(parsed, stored, ctx=ctx) == expected
+    assert read_document(root, document, stored, ctx=ctx) == expected
 
 
 def test_a_form_parsed_under_another_scope_is_refused() -> None:

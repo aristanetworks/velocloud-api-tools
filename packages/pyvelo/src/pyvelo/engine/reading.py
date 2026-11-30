@@ -243,7 +243,7 @@ def _given(place: Place, fields: Fields) -> _Given:
 def _reading_of(stmt: Statement, node: Node) -> Fields:
     found = stmt
     if isinstance(stmt, Choice):
-        found = next(read for variant, read in stmt.readings if variant == node)
+        found = next(read for variant, read in stmt.readings if variant is node)
     if not isinstance(found, Fields):
         raise TypeError("an object place reads a set of fields")
     return found
@@ -1408,7 +1408,7 @@ def _states_false(named: Field, stmt: Statement, key: str) -> bool:
     )
 
 
-_NO_CONTEXT = Context()
+NO_CONTEXT = Context()
 
 
 def read_parsed(
@@ -1416,7 +1416,7 @@ def read_parsed(
     stored: Json,
     *,
     owns: Owns = (),
-    ctx: Context = _NO_CONTEXT,
+    ctx: Context = NO_CONTEXT,
     strict_names: bool = False,
 ) -> Reading:
     if parsed.scope != ctx.scope:
