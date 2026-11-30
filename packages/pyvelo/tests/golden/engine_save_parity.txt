@@ -1,4 +1,4 @@
-# engine_save_parity: 42 lines: old_accident 24, ref_row_unowned 2, slice_defect 0, template 16
+# engine_save_parity: 16 lines: old_accident 0, ref_row_unowned 0, slice_defect 0, template 16
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-edge]	firewall	edge	data.segments[Global Segment].outbound[new]	template	31bd653d
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-profile]	firewall	profile	data.segments[Global Segment].outbound[new]	template	31bd653d
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_edge_rules_add_delete_reorder	firewall	edge	data.segments[Global Segment].outbound[c]	template	99ada7a6
@@ -8,32 +8,6 @@ packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-guest]	firewall	edge	data.segments[Guest]	template	13d8c570
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_profile_target_apply_adds_a_rule	firewall	profile	data.segments[Global Segment].outbound[block]	template	39717bbb
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_segment_key_in_another_case_edits_the_segment_it_names	firewall	edge	data.segments[Global Segment].outbound[x]	template	5a6f9e67
-packages/pyvelo/tests/config/test_named_state.py::test_a_device_settings_write_carries_its_refs_by_the_vcos_keys	QOS	profile	segments[Guest].rules[Web].action.edge2EdgeRouteAction.routeCfg.backhaulEdges[a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1]	ref_row_unowned	-
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	data.segments[Global Segment]	old_accident	3a179fcd
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	data.segments[Guest]	old_accident	f6b39374
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	data.segments[Guest].rules[Web]	old_accident	a7f85a5d
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	data.inbound	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	data.inboundV6	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	data.segments[Global Segment]	old_accident	47f61670
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment]	old_accident	c69e6e65
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Any-Other]	old_accident	dfdcba69
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Any-UDP]	old_accident	3e050eb3
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Internet-Other]	old_accident	1693b9e5
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Internet-UDP]	old_accident	b7dda4fe
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest]	old_accident	7ad47135
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Any-Other]	old_accident	f1545e22
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Any-UDP]	old_accident	6cdd5ef5
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Internet-Other]	old_accident	570c8b3a
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Internet-UDP]	old_accident	7672a885
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].rules[Web]	old_accident	a7f85a5d
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile device settings and its refs]	QOS	profile	segments[Guest].rules[Web].action.edge2EdgeRouteAction.routeCfg.backhaulEdges[a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1]	ref_row_unowned	-
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.inbound	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.inboundV6	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.segments[Global Segment].outbound[AllowAny]	old_accident	50d2fceb
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.segments[Guest].outbound[AllowAny]	old_accident	90423f6b
-packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.inbound	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.inboundV6	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.segments[Global Segment]	old_accident	47f61670
 packages/pyvelo/tests/config/test_pipeline_apply.py::test_once_a_save_wrote_its_entry_the_segment_is_the_edges_own	firewall	edge	data.segments[Guest]	template	4481f0e0
 packages/pyvelo/tests/config/test_pipeline_e2e.py::test_full_e2e_load_apply_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	cdb098de
 packages/pyvelo/tests/config/test_pipeline_load.py::test_two_loads_are_two_reads_and_a_second_load_sees_the_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	cdb098de

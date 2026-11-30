@@ -49,6 +49,18 @@ def _target_of(state: ConfigState) -> dict[str, Any]:
     }
 
 
+def _text(value: object) -> str:
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+def _held(state: ConfigState, store: ModuleStore, module: object) -> bool:
+    found = state.find_module(str(module))
+    row = None if found is None else store.rows.get(found.id_)
+    if found is None or row is None:
+        return True
+    return _text(found.raw_data) == _text(row.get("data"))
+
+
 def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     original_call = ModuleStore.__call__
     original_apply = ConfigPipeline.apply
@@ -77,6 +89,9 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
             capture.snapshot = snapshot_of(store)
             capture.rows_before = rows_text(store)
             capture.target = _target_of(state)
+        held = not isinstance(store, ModuleStore) or _held(
+            state, store, kwargs.get("module")
+        )
         try:
             patch = json.loads(json.dumps(kwargs.get("patch")))
             unserializable = False
@@ -90,6 +105,7 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
             patch=patch,
             unserializable=unserializable,
             after_write=True,
+            held=held,
         )
         capture.applies.append(entry)
         try:

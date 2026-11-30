@@ -65,6 +65,7 @@ class Applied:
     unserializable: bool
     raised: bool = False
     after_write: bool = False
+    held: bool = True
 
 
 @dataclass
@@ -567,14 +568,20 @@ def unreplayable(capture: Capture) -> tuple[str | None, list[Applied]]:
         return "no patch of this module was applied before the save", kept
     if len(kept) > 1:
         return "several patches were applied before the save", kept
+    if not kept[0].held:
+        return "the saved state is not what the store holds", kept
+    return _moved(capture), kept
+
+
+def _moved(capture: Capture) -> str | None:
     if capture.stored_changed:
-        return "the stored module changed after the state was read", kept
+        return "the stored module changed after the state was read"
     assert capture.first is not None
     params = cast("dict[str, Json]", capture.first["params"])
     row = _stored_row(capture, params)
     if row.get("version") != params.get("version"):
-        return "the state was read before the stored module changed", kept
-    return None, kept
+        return "the state was read before the stored module changed"
+    return None
 
 
 def _refused_at(error: DocumentError) -> str:

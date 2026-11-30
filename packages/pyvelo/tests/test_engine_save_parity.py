@@ -17,7 +17,7 @@ from engine_replay_support import (
     patch_sets,
     touches,
 )
-from engine_save_support import EDGE_ID, world
+from engine_save_support import EDGE_ID, MODULE_IDS, world
 from pyvelo.config import PatchError
 from pyvelo.config.pipeline import ConfigPipeline
 from refs_helpers import CONFIG
@@ -353,6 +353,27 @@ async def test_two_patches_before_the_first_save_are_not_replayable(
     assert line.split("\t")[4:] == [
         "not_replayable",
         "several patches were applied before the save",
+    ]
+
+
+async def test_a_state_that_is_not_what_the_store_holds_is_not_replayable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(engine_save_parity, "SEEN", {})
+    capture = Capture(NODE)
+    engine_save_parity.watch(capture, monkeypatch)
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load(EDGE_ID)
+    row = client.store.rows[MODULE_IDS[("edge", "firewall")]]
+    row["data"] = {**row["data"], "extra": 1}
+    _ = await pipeline.apply(state, module="firewall", patch=CHANGED)
+    _ = await pipeline.save(state)
+    engine_save_parity.finish(capture)
+    (line,) = engine_save_parity.SEEN[NODE]
+    assert line.split("\t")[4:] == [
+        "not_replayable",
+        "the saved state is not what the store holds",
     ]
 
 
