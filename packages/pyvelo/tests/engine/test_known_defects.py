@@ -78,7 +78,13 @@ SECOND: Json = {
 
 
 def _one_then_the_other_from(stored: Json, *documents: Json) -> Json:
-    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    return _one_then_the_other_from_in(
+        Scope("edge", "deviceSettings"), stored, *documents
+    )
+
+
+def _one_then_the_other_from_in(scope: Scope, stored: Json, *documents: Json) -> Json:
+    root = schema_of(DeviceSettingsData)
     here = stored
     for document in documents:
         here = target(root, document, here, ctx=Context(scope))
@@ -168,4 +174,24 @@ def test_a_null_composed_with_a_list_that_renames_its_item_equals_reading_both()
     second: Json = {"segments": [{"segment": _RENAMED}]}
     want = _one_then_the_other_from(stored, first, second)
     found = _one_then_the_other_from(stored, compose(root, first, second))
+    assert diff(root, want, found, scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a delete of nothing inside an item a list value builds is read as a "
+        "directive when the two documents are composed; read one after the other, "
+        "it deletes nothing"
+    ),
+)
+def test_a_delete_of_nothing_inside_a_built_item_composes() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    stored: Json = {"segments": [{"segment": {"name": "a"}}]}
+    first: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
+    hubs: Json = {"vpn_hubs": {"Gone": {"_op": "delete"}}}
+    second: Json = {"segments": {'"1"': {"vpn": {"hub_edges": hubs}}}}
+    want = _one_then_the_other_from_in(scope, stored, first, second)
+    found = _one_then_the_other_from_in(scope, stored, compose(root, first, second))
     assert diff(root, want, found, scope) == ()

@@ -69,7 +69,7 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import To, field_changed, place_slot
+from pyvelo.engine.reading import To, field_changed, place_slot, placing
 from pyvelo.engine.records import UNSCOPED, DocumentError
 from pyvelo.engine.schema import (
     ByValue,
@@ -333,6 +333,13 @@ def _anchor_slot(
     slots = [slot for slot in sorted(values) if slot in order]
     found = select_all(at, [unparse(values[slot]) for slot in slots], text, UNSCOPED)
     return slots[found[0]] if len(found) == 1 else None
+
+
+def _anchored_on(entries: Mapping[str, ItemStatement], selector: Selector) -> bool:
+    return any(
+        (anchor := other.anchor) is not None and selector.same_item(anchor)
+        for other in entries.values()
+    )
 
 
 def _renamed_anchor(
@@ -659,19 +666,24 @@ class _Composer:
             self.onto_item(at, work, entry, where)
         moved = {slot for slot, _, _ in work.moves}
         order = [i for i in range(len(p.items)) if i not in work.deleted]
+        live = [*order, *work.added]
         order.extend(slot for slot in work.added if slot not in moved)
+        placed: list[tuple[int, To, Path]] = []
         for slot, position, where in work.moves:
             if isinstance(position, Refused):
                 raise _raised(position, where)
             named = position.anchor
-            anchor = (
-                None
-                if named is None
-                else _anchor_slot(at, work.values, order, named.text)
-            )
+            anchor = None
+            if named is not None:
+                anchor = _anchor_slot(at, work.values, live, named.text)
             if named is not None and (anchor is None or anchor == slot):
                 raise self.refuse(where, p.path)
-            place_slot(order, slot, To(position.edge, anchor))
+            placed.append((slot, To(position.edge, anchor), where))
+        for k, _ in placing([(slot, to.anchor) for slot, to, _ in placed]):
+            slot, to, where = placed[k]
+            if to.anchor is not None and to.anchor not in order:
+                raise self.refuse(where, p.path)
+            place_slot(order, slot, to)
         return Exact(at.path, node, tuple(work.values[slot] for slot in order))
 
     def onto_item(
@@ -727,6 +739,8 @@ class _Composer:
         q = _renamed_anchor(_stated(written, where), merged.renamed)
         mine = self.mine(merged, q.selector, where)
         if mine is None:
+            if q.position is not None and _anchored_on(entries, q.selector):
+                raise self.refuse(where, merged.p.path)
             if q.op == "add" and q.position is None and _reorders(at, merged.p):
                 q = replace(q, position=Position("last", None))
             key = _fresh(q.selector.text, entries | later)
@@ -744,10 +758,7 @@ class _Composer:
         del entries[mine]
         if found is None:
             return
-        if any(
-            (anchor := other.anchor) is not None and p.selector.same_item(anchor)
-            for other in entries.values()
-        ):
+        if _anchored_on(entries, p.selector):
             raise self.refuse(where, first)
         later[found[0]] = found[1]
 

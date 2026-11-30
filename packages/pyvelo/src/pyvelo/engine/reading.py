@@ -227,6 +227,23 @@ def place_slot(order: list[int], slot: int, to: To) -> None:
     order.insert(_index_for(order, to), slot)
 
 
+def placing(placed: Sequence[tuple[int, int | None]]) -> list[tuple[int, bool]]:
+    """Each placement after the one of its anchor; True marks one made before it."""
+    moving = {slot for slot, _ in placed}
+    waiting, done = list(range(len(placed))), set[int]()
+    out: list[tuple[int, bool]] = []
+    while waiting:
+        ready = next(
+            (k for k in waiting if placed[k][1] not in moving or placed[k][1] in done),
+            None,
+        )
+        k = waiting[0] if ready is None else ready
+        waiting.remove(k)
+        done.add(placed[k][0])
+        out.append((k, ready is None))
+    return out
+
+
 def step_text(step: Step) -> str:
     return key_shown(step.key) if isinstance(step, ItemStep) else ""
 
@@ -1165,6 +1182,10 @@ class _Items:
             self.reader.reached.append(self.here.path)
         for statement in items.entries:
             self.entry(statement)
+        self.entries = [
+            replace(e, to=self.to(e.where, e.statement.position, e.slot))
+            for e in self.entries
+        ]
         self.reach_owned()
         self.check()
         if old is None and items.entries and not self.entries and not self.whole:
@@ -1240,8 +1261,8 @@ class _Items:
         self.named[index] = where
         if unstable:
             self.reader.note(where, "not_idempotent")
-        to = self.to(where, statement.position, index)
-        self.entries.append(Entry(where, statement, index, new=False, to=to))
+        _refuse_position(where, statement)
+        self.entries.append(Entry(where, statement, index, new=False))
 
     def missing(self, where: Path, statement: ItemStatement) -> None:
         selector = statement.selector
@@ -1294,11 +1315,11 @@ class _Items:
                 raise DocumentError(where, "duplicate")
             self.keys[key_text(key)] = where
             self.reader.close(self.here, where, value, self.stored)
-        to = self.to(where, statement.position, slot)
+        _refuse_position(where, statement)
         self.reader.ordered.append(self.here.path)
         self.values[slot] = value
         self.added.append(slot)
-        self.entries.append(Entry(where, statement, slot, new=True, key=key, to=to))
+        self.entries.append(Entry(where, statement, slot, new=True, key=key))
 
     def added_values(self) -> list[Json]:
         return [self.values[slot] for slot in self.added]
@@ -1428,14 +1449,21 @@ class _Items:
         order = [i for i in range(len(self.stored)) if i not in deleted]
         order.extend(e.slot for e in self.entries if e.new and e.to is None)
         placed = [e for e in self.entries if e.to is not None]
-        for index, entry in enumerate(placed):
+        for k, early in placing([(e.slot, cast("To", e.to).anchor) for e in placed]):
+            entry = placed[k]
             to = cast("To", entry.to)
-            if to.anchor is not None and any(
-                later.slot == to.anchor for later in placed[index + 1 :]
-            ):
+            if early:
                 self.reader.note(entry.where, "not_idempotent")
+            if to.anchor is not None and to.anchor not in order:
+                anchor = cast("Selector", entry.statement.anchor)
+                raise DocumentError(entry.where, "anchor", {"anchor": anchor.text})
             place_slot(order, entry.slot, to)
         return list_result(old, self.stored, [values[slot] for slot in order])
+
+
+def _refuse_position(where: Path, statement: ItemStatement) -> None:
+    if isinstance(statement.position, Refused):
+        raise DocumentError(where, statement.position.rule)
 
 
 def _body(statement: ItemStatement | EntryStatement) -> Statement:

@@ -47,7 +47,7 @@ from .strategies import (
     reachable_edits,
     strip_secrets,
 )
-from .test_target_lists import rule
+from .test_target_lists import body, names_of, rule
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
@@ -654,3 +654,42 @@ def test_any_rename_after_a_list_value_keeps_the_rule_or_is_refused(
     want = _rules_read(s, p, q)
     assert _rules_read(s, compose(QOS, p, q)) == want
     assert want[0] == {**rule(name, ruleLogicalId=_WEB_ID), "__extra_0": "kept"}
+
+
+@pytest.mark.parametrize("first_key", ["Ftp", "Web"])
+def test_an_anchor_on_an_item_the_first_adds_and_the_second_moves_composes(
+    first_key: str,
+) -> None:
+    s = qos(rule("Mail"))
+    p = nest(RULES, {"Web": body()})
+    moves: dict[str, Json] = {
+        "Ftp": body(_position={"after": "Web"}),
+        "Web": {"_position": "first"},
+    }
+    q = nest(RULES, {k: moves[k] for k in sorted(moves, key=lambda k: k != first_key)})
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert names_of(want) == ["Web", "Ftp", "Mail"]
+    found = _sequential(QOS, PROFILE_QOS, s, compose(QOS, p, q))
+    assert diff(QOS, want, found, PROFILE_QOS) == ()
+
+
+def test_moves_onto_a_list_value_place_an_item_after_the_anchor_it_moves() -> None:
+    s = qos(rule("Mail"))
+    p = nest(RULES, [rule("A"), rule("Web"), rule("B"), rule("Mail")])
+    q = nest(
+        RULES, {"Mail": {"_position": {"after": "Web"}}, "Web": {"_position": "first"}}
+    )
+    composed = compose(QOS, p, q)
+    assert composed == nest(RULES, [rule("Web"), rule("Mail"), rule("A"), rule("B")])
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert (
+        diff(QOS, want, _sequential(QOS, PROFILE_QOS, s, composed), PROFILE_QOS) == ()
+    )
+
+
+def test_moving_a_stored_item_the_first_places_another_by_is_refused() -> None:
+    p = nest(RULES, {"Mail": {"_position": {"after": "Web"}}})
+    q = nest(RULES, {"Web": {"_position": "first"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))

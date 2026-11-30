@@ -775,13 +775,69 @@ def test_an_add_is_not_read_as_another_items_label() -> None:
     }
 
 
-def test_an_anchor_on_an_item_the_document_places_later_is_not_idempotent() -> None:
+def _both_key_orders(first: tuple[str, Json], then: tuple[str, Json]) -> list[Json]:
+    return [dict([first, then]), dict([then, first])]
+
+
+@pytest.mark.parametrize(
+    "web",
+    [
+        body(),
+        body(_position="first"),
+        body(_op="add"),
+        body(_op="add", _position="first"),
+    ],
+)
+def test_an_anchor_on_an_item_the_document_adds_reads_the_same_in_either_key_order(
+    web: Json,
+) -> None:
+    stored = qos(rule("Mail"), rule("Voice"))
+    mail: Json = {"_position": {"after": "Web"}}
+    found = []
+    for order in _both_key_orders(("Mail", mail), ("Web", web)):
+        reading = read(QOS, nest(RULES, order), stored)
+        assert reading.notes == ()
+        found.append(names_of(reading.value))
+    assert found[0] == found[1]
+    assert found[0].index("Mail") == found[0].index("Web") + 1
+
+
+def test_an_anchor_on_a_stored_item_the_document_moves_reads_alike_either_way() -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    new = body(_position={"after": "Mail"})
+    for order in _both_key_orders(("New", new), ("Mail", {"_position": "first"})):
+        doc = nest(RULES, order)
+        reading = read(QOS, doc, stored)
+        assert reading.notes == ()
+        assert names_of(reading.value) == ["Mail", "New", "Web"]
+        assert read(QOS, doc, reading.value).value == reading.value
+
+
+def test_two_items_placed_after_each_other_are_not_idempotent() -> None:
     doc = nest(
         RULES,
-        {"New": body(_position={"after": "Mail"}), "Mail": {"_position": "first"}},
+        {
+            "Web": {"_position": {"after": "Mail"}},
+            "Mail": {"_position": {"after": "Web"}},
+        },
     )
-    reading = read(QOS, doc, qos(rule("Web"), rule("Mail")))
-    assert [n.rule for n in reading.notes] == ["not_idempotent"]
-    assert reading.notes[0].path == RULES.child(ItemStep("New"))
-    calm = nest(RULES, {"Mail": {"_position": "first"}, "New": body(_position="last")})
-    assert read(QOS, calm, qos(rule("Web"), rule("Mail"))).notes == ()
+    reading = read(QOS, doc, qos(rule("Web"), rule("Mail"), rule("Voice")))
+    assert [(n.rule, n.path) for n in reading.notes] == [
+        ("not_idempotent", RULES.child(ItemStep("Web")))
+    ]
+
+
+def test_an_anchor_on_an_item_added_after_each_other_is_refused() -> None:
+    doc = nest(
+        RULES,
+        {
+            "Web": body(_op="add", _position={"after": "Mail"}),
+            "Mail": body(_op="add", _position={"after": "Web"}),
+        },
+    )
+    with pytest.raises(DocumentError) as raised:
+        _ = read(QOS, doc, qos(rule("Voice")))
+    assert (raised.value.rule, raised.value.path) == (
+        "anchor",
+        RULES.child(ItemStep("Web")),
+    )

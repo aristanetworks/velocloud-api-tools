@@ -496,8 +496,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("Web"), _rule("Mail")),
         NO_OWNS,
         Reading(
-            qos(_rule("Mail"), _rule("Web"), built_rule(_rule("New"))),
-            notes=(Note(_at(*RULES_AT, ItemStep("New")), "not_idempotent"),),
+            qos(_rule("Mail"), built_rule(_rule("New")), _rule("Web")),
             reached=(
                 _at(*RULES_AT, ItemStep("New")),
                 _at(*RULES_AT, ItemStep("New"), FieldStep("match")),
