@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import functools
 import hashlib
 import json
 import re
@@ -26,6 +27,7 @@ from pyvelo.engine.schema import (
     Union,
     schema_of,
 )
+from pyvelo.engine.templates import TABLE, loaded
 from pyvelo.testing import MockVcoClient, ModuleStore, network_segment_wire
 from write_methods import is_write
 
@@ -459,10 +461,55 @@ class Line:
         return "\t".join((*parts, self.reason, self.note))
 
 
-def reason_of(difference: Difference, sets: Sequence[Steps]) -> str:
+@functools.cache
+def _template_keys(module: str) -> tuple[frozenset[Steps], frozenset[Steps]]:
+    nodes: set[Steps] = set()
+    leaves: set[Steps] = set()
+
+    def walk(value: Json, at: Steps) -> None:
+        nodes.add(at)
+        if isinstance(value, dict) and value:
+            for key, item in value.items():
+                walk(item, (*at, key))
+        else:
+            leaves.add(at)
+
+    for row in TABLE:
+        if row.module == module:
+            walk(loaded(row.file).rule, ())
+    return frozenset(nodes - {()}), frozenset(leaves)
+
+
+def _relative(module: str, difference: Difference) -> Steps | None:
+    held = difference.under_added or ""
+    tails = {row.place.rpartition(".")[2] for row in TABLE if row.module == module}
+    steps = difference.steps
+    for at in range(1, len(steps)):
+        if (
+            _is_item(steps[at])
+            and steps[at - 1] in tails
+            and render(steps[: at + 1]).startswith(held)
+        ):
+            return steps[at + 1 :]
+    return None
+
+
+def in_template(module: str, difference: Difference) -> bool:
+    if difference.under_added is None or difference.kind == "order":
+        return False
+    relative = _relative(module, difference)
+    if relative is None:
+        return False
+    nodes, leaves = _template_keys(module)
+    return relative in nodes or any(
+        relative[:size] in leaves for size in range(1, len(relative))
+    )
+
+
+def reason_of(module: str, difference: Difference, sets: Sequence[Steps]) -> str:
     if touches(sets, difference):
         return "slice_defect"
-    if difference.under_added is not None:
+    if in_template(module, difference):
         return "template"
     old_filled = difference.kind == "missing" and not difference.stored_has
     old_dropped = difference.kind == "added" and difference.stored_has
@@ -511,7 +558,7 @@ def lines_of(
     grouped: dict[tuple[str, str], list[Difference]] = {}
     plain: list[Difference] = []
     for difference in found:
-        reason = reason_of(difference, sets)
+        reason = reason_of(module, difference, sets)
         item = _enclosing_item(difference)
         if reason == "template":
             grouped.setdefault((difference.under_added or "", reason), []).append(
@@ -537,7 +584,7 @@ def lines_of(
         *(
             line(
                 _within(difference.path),
-                reason_of(difference, sets),
+                reason_of(module, difference, sets),
                 digest(difference.old, difference.new),
             )
             for difference in plain

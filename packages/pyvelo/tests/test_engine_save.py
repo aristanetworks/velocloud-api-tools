@@ -381,6 +381,9 @@ UI_NEVER_WRITES = re.compile(
 )
 
 
+TEMPLATE_VALUES = re.compile(r"\.outbound\[\d+\]\.match\.(ssm|dsm)$")
+
+
 def _has_keys(whole: Any, part: Any, path: str = "") -> bool:
     if isinstance(part, dict) and isinstance(whole, dict):
         return all(
@@ -393,7 +396,9 @@ def _has_keys(whole: Any, part: Any, path: str = "") -> bool:
             _has_keys(w, p, f"{path}[{i}]")
             for i, (w, p) in enumerate(zip(whole, part, strict=True))
         )
-    return not isinstance(part, dict | list) and not isinstance(whole, dict | list)
+    if isinstance(part, dict | list) or isinstance(whole, dict | list):
+        return False
+    return whole == part or bool(TEMPLATE_VALUES.search(path))
 
 
 @pytest.mark.parametrize("layer", LAYERS)

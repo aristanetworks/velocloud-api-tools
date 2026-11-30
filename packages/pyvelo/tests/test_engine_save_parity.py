@@ -234,6 +234,26 @@ def test_a_key_the_slice_adds_to_an_added_rule_beside_the_patch_is_a_template_ro
     ]
 
 
+def test_a_key_of_an_added_rule_that_its_template_does_not_hold_is_a_slice_defect() -> (
+    None
+):
+    stored = _outbound()
+    old: Any = _outbound({"name": "a"})
+    new = _outbound({"name": "a", "bogus": 1})
+    document: Any = {"segments": {"G": {"outbound": {"a": {"_op": "add"}}}}}
+    assert _reasons(stored, old, new, document) == [
+        ("data.segments[G].outbound[a].bogus", "slice_defect")
+    ]
+
+
+def test_a_rule_in_an_added_segment_is_compared_with_the_template_of_a_rule() -> None:
+    stored: Any = {"segments": []}
+    old: Any = _outbound({"name": "a", "match": {"ssm": "any"}})
+    new = _outbound({"name": "a", "match": {"ssm": "255.255.255.255"}})
+    document: Any = {"segments": {"G": {"outbound": {"a": {"_op": "add"}}}}}
+    assert _reasons(stored, old, new, document) == [("data.segments[G]", "template")]
+
+
 def test_a_key_the_old_pipeline_fills_that_nothing_holds_is_an_old_accident() -> None:
     stored = _outbound({"name": "a"})
     old: Any = _outbound({"name": "a", "comments": None})

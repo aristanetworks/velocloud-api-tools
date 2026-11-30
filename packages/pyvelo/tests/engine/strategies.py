@@ -324,27 +324,36 @@ def _without_secrets(place: Place, value: Json) -> Json:
     return value
 
 
-def _completed(place: Place, value: Json, scope: Scope) -> Json:
+def _completed(place: Place, value: Json, scope: Scope, held: Value) -> Json:
     chosen = place_variant(place, value)
     if chosen is None:
         return value
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
+        before = held if is_dict(held) else {}
         done = {
-            key: _completed(child, value[key], scope)
+            key: _completed(child, value[key], scope, before.get(key, ABSENT))
             for key, child in object_children(chosen, value)
         }
-        return templated(chosen, scope, done)
+        return done if is_dict(held) else templated(chosen, scope, done)
     if isinstance(node, List) and is_list(value):
+        before = held if is_list(held) else []
+        matching = pair_items(chosen, before, value, scope)
+        old_of = {j: i for i, j in matching.pairs}
         return [
-            _completed(item_place(chosen, AtStep(index)), item, scope)
+            _completed(
+                item_place(chosen, AtStep(index)),
+                item,
+                scope,
+                before[old_of[index]] if index in old_of else ABSENT,
+            )
             for index, item in enumerate(value)
         ]
     return value
 
 
-def completed(root: Object, value: Json, scope: Scope) -> Json:
-    return _completed(root_place(root), value, scope)
+def completed(root: Object, value: Json, scope: Scope, held: Value = ABSENT) -> Json:
+    return _completed(root_place(root), value, scope, held)
 
 
 def _required(named: Field | None) -> bool:
@@ -568,8 +577,8 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = completed(root, draw(documents(root)), scope)
-    t = completed(root, draw(reachable_edits(root, s, scope)), scope)
+    s = draw(documents(root))
+    t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
         doc = document(
