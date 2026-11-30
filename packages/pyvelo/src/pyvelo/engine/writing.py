@@ -14,6 +14,7 @@ from pyvelo.engine.grammar import (
     entry_statement,
     entry_step,
     exactly,
+    is_exact,
     parse,
     parse_at,
     selector_at,
@@ -281,7 +282,10 @@ class _Writer:
         ):
             raise error
         found = exactly(parse_at(place, strip_owned(place, b, self.scope), self.scope))
-        if not isinstance(found, Fields):
+        declared = Place(place.path, place.field.node, place.field)
+        if not isinstance(found, Fields) or not is_exact(
+            parse_at(declared, unparse(found), self.scope)
+        ):
             raise error
         return found
 
