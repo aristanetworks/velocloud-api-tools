@@ -6,6 +6,7 @@ from pyvelo.engine.document import (
     DocumentError,
     compose,
     conflicts,
+    nest,
     target,
 )
 from pyvelo.engine.json import Json
@@ -15,6 +16,8 @@ from pyvelo.engine.schema import schema_of
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
 )
+
+from .document_support import QOS, RULES
 
 _RULE: Json = {
     "type": "source",
@@ -246,3 +249,35 @@ def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
     one = target(root, compose(root, p, q), stored, ctx=ctx)
     other = target(root, compose(root, q, p), stored, ctx=ctx)
     assert diff(root, one, other, scope) == ()
+
+
+def _composed(*documents: Json) -> Json | None:
+    try:
+        return compose(QOS, *documents)
+    except DocumentError:
+        return None
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a field between two documents that state the choice whose row sets it is "
+        "refused when the first two are composed, and dropped by the last choice "
+        "when the last two are composed first"
+    ),
+)
+def test_a_field_between_two_choices_of_its_row_is_refused_by_both_bracketings() -> (
+    None
+):
+    p = nest(RULES, {"Web": {"network_service": "direct"}})
+    q = nest(
+        RULES,
+        {"Web": {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}}},
+    )
+    r = nest(RULES, {"Web": {"network_service": "direct"}})
+    inner = _composed(p, q)
+    outer = _composed(q, r)
+    left = None if inner is None else _composed(inner, r)
+    right = None if outer is None else _composed(p, outer)
+    assert (left is None) == (right is None)

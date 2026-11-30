@@ -797,7 +797,8 @@ def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
     }
     tag = rng.choice(_TAGS)
     for route, policy in zip(_ROUTES, rng.choice(_LAYOUTS), strict=True):
-        action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
+        own = rng.choice((*_TAGS, "CS0")) if chance(rng, 0.15) else tag
+        action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": own}
     if chance(rng, 0.3):
         action["edge2CloudRouteAction"] = {
             **cast("dict[str, Json]", action["edge2CloudRouteAction"]),
@@ -885,10 +886,13 @@ def _beside(rng: Chooser) -> dict[str, Json]:
     if chance(rng, 0.4):
         body["match"] = {"dscp": rng.randrange(0, 60)}
     action: dict[str, Json] = {}
+    cloud: dict[str, Json] = {}
     if chance(rng, 0.3):
-        action["edge2CloudRouteAction"] = {
-            "linkOuterDscpTag": rng.choice(("CS1", "CS5"))
-        }
+        cloud["linkOuterDscpTag"] = rng.choice(("CS1", "CS5"))
+    if chance(rng, 0.2):
+        cloud["linkInnerDscpTag"] = rng.choice(("CS2", "CS6"))
+    if cloud:
+        action["edge2CloudRouteAction"] = cloud
     if chance(rng, 0.3):
         action["QoS"] = {"txScheduler": {"bandwidthCapPct": rng.randrange(1, 90)}}
     if action:
@@ -936,15 +940,6 @@ def choice_cases(draw: st.DrawFn) -> ChoiceCase:
     return scope, stored, document, expanded, qos(*cleared_rules)
 
 
-def _tagged(rule: dict[str, Json]) -> dict[str, Json]:
-    place = qos_rule_place()
-    if choices.held(place, EDGE_QOS, rule).get("network_service") != "multipath":
-        return rule
-    for route in _ROUTES:
-        rule = with_value(QOS_RULE, rule, ("action", route, "linkOuterDscpTag"), "CS1")
-    return rule
-
-
 type DocumentCase = tuple[Scope, Json, tuple[Json, ...]]
 
 
@@ -977,9 +972,7 @@ def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
 def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
     rng = draw(st.randoms(use_true_random=False))
     scope = rng.choice((EDGE_QOS, PROFILE_QOS))
-    rules = [
-        _tagged(_stored_rule(f"Stored {i}", rng)) for i in range(rng.randrange(1, 3))
-    ]
+    rules = [_stored_rule(f"Stored {i}", rng) for i in range(rng.randrange(1, 3))]
     stored = qos(*rules)
     documents_: list[Json] = []
     added = False

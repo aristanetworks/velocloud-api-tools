@@ -22,17 +22,21 @@ from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
+from pyvelo.engine.templates import held_at
 
 from .document_support import (
     EDGE_QOS,
     PROFILE_QOS,
     QOS,
+    QOS_RULE,
     RULES,
     over,
     qos,
     qos_rule_place,
     rules_of,
 )
+from .rows import leaf_steps, with_value
+from .rows import without as without_steps
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
@@ -957,6 +961,19 @@ def test_a_rule_added_then_stated_multipath_composes_exactly(scope: Scope) -> No
     assert tags(rules_of(found)[0]) == ("CS0", "CS0", "CS0")
 
 
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_that_holds_the_final_choice_keeps_its_layout_and_tags(
+    scope: Scope,
+) -> None:
+    rule = with_tags(layout(stored(scope), "gateway", "auto", "gateway"), "CS1")
+    held = qos(rule)
+    want = sequential(scope, held, web(DIRECT), web(MULTIPATH))
+    found = sequential(scope, held, compose(QOS, web(DIRECT), web(MULTIPATH)))
+    assert same_json(rules_of(found)[0], rule)
+    assert diff(QOS, want, found, scope) != ()
+    assert diff(QOS, want, held_alike(scope, want, found), scope) == ()
+
+
 def test_composition_keeps_an_earlier_fill_the_later_choice_also_makes() -> None:
     assert compose(QOS, web(MULTIPATH), web(MULTIPATH)) == web(MULTIPATH)
 
@@ -983,33 +1000,94 @@ def sequential(scope: Scope, held: Json, *docs: Json) -> Json:
     return here
 
 
-def row_is_incomplete(scope: Scope, here: Json, doc: Json) -> bool:
+def choice_steps(scope: Scope, name: str) -> list[tuple[str, ...]]:
+    rows = choices.declared(qos_rule_place(), scope)[name].values()
+    found = {
+        steps
+        for row in rows
+        for patch in (row.sets, row.fills)
+        for steps, _ in leaf_steps(patch)
+    }
+    return sorted(found)
+
+
+def alike(scope: Scope, want: dict[str, Json], got: dict[str, Json]) -> dict[str, Json]:
     place = qos_rule_place()
-    rules = {r["name"]: r for r in rules_of(here) if is_dict(r)}
-    for name, body in bodies_of(doc).items():
-        now = rules.get(name)
-        if now is None or not is_dict(body):
+    mine, theirs = choices.held(place, scope, want), choices.held(place, scope, got)
+    result = got
+    for name in CHOICE_KEYS:
+        if name not in mine or mine[name] != theirs.get(name):
             continue
-        choice = body.get("network_service", body.get("networkService"))
-        held = choices.held(place, scope, now).get("network_service")
-        if choice is None or held != choice:
-            continue
-        exact = choices.held(place, scope, now, older=False).get("network_service")
-        tags = [at(now, f"action.{route}.linkOuterDscpTag") for route in ROUTES]
-        missing = choice == "multipath" and any(t is ABSENT or t is None for t in tags)
-        if exact != choice or missing:
-            return True
-    return False
+        for steps in choice_steps(scope, name):
+            value = held_at(QOS_RULE, want, steps)
+            result = (
+                without_steps(QOS_RULE, result, steps)
+                if isinstance(value, Absent)
+                else with_value(QOS_RULE, result, steps, value)
+            )
+    return result
 
 
-def steps_are_clean(scope: Scope, held: Json, docs: tuple[Json, ...]) -> bool:
-    here = held
-    ctx = numbered(scope)
-    for doc in docs:
-        if row_is_incomplete(scope, here, doc):
-            return False
-        here = target(QOS, doc, here, ctx=ctx)
-    return True
+def held_alike(scope: Scope, want: Json, got: Json) -> Json:
+    shown = copy_json(got)
+    for old_segment, segment in zip(
+        listed(want, "segments"), listed(shown, "segments"), strict=False
+    ):
+        rules = listed(segment, "rules")
+        for index, (old, new) in enumerate(
+            zip(listed(old_segment, "rules"), rules, strict=False)
+        ):
+            if is_dict(old) and is_dict(new) and old.get("name") == new.get("name"):
+                rules[index] = alike(scope, old, new)
+    return shown
+
+
+def assert_alike(scope: Scope, want: Json, got: Json) -> None:
+    if diff(QOS, want, got, scope) == ():
+        return
+    event("held choices compared")
+    assert diff(QOS, want, held_alike(scope, want, got), scope) == ()
+
+
+def stated_choices(scope: Scope, body: Json) -> dict[str, str]:
+    place = qos_rule_place()
+    found: dict[str, str] = {}
+    for key, value in body.items() if is_dict(body) else ():
+        name = choices.canonical(place, scope, key)
+        if name is not None and isinstance(value, str | bool):
+            found[name] = choices.value_text(value)
+    return found
+
+
+def a_field_between_choices(scope: Scope, p: Json, q: Json, r: Json) -> bool:
+    rows = choices.declared(qos_rule_place(), scope)
+    found = False
+    for name, first in bodies_of(p).items():
+        middle, last = bodies_of(q).get(name), bodies_of(r).get(name)
+        if not (is_dict(first) and is_dict(middle)):
+            continue
+        for choice, value in stated_choices(scope, first).items():
+            row = rows[choice].get(value)
+            if row is None or choice in stated_choices(scope, middle):
+                continue
+            if all(
+                isinstance(held_at(QOS_RULE, middle, steps), Absent)
+                for steps, _ in leaf_steps(row.sets)
+            ):
+                continue
+            if choice not in stated_choices(scope, last):
+                return False
+            found = True
+    return found
+
+
+def composed_or_refused(*docs: Json) -> Json | None:
+    try:
+        return compose(QOS, *docs)
+    except DocumentError as error:
+        if error.rule != "compose":
+            raise
+        return None
 
 
 @PROPERTY_SETTINGS
@@ -1023,22 +1101,12 @@ def test_c5_composition_of_choices_is_one_then_the_other(
     except DocumentError as error:
         event(f"sequential refused: {error.rule}")
         reject()
-    if not steps_are_clean(scope, held, docs):
-        event("a held row that is not complete")
-        return
-    try:
-        composed = compose(QOS, *docs)
-    except DocumentError as error:
-        if error.rule != "compose":
-            raise
+    composed = composed_or_refused(*docs)
+    if composed is None:
         event("compose refused")
         return
-    if row_is_incomplete(scope, held, composed):
-        event("a held row that is not complete")
-        return
     event("compose answered")
-    got = sequential(scope, held, composed)
-    assert diff(QOS, want, got, scope) == ()
+    assert_alike(scope, want, sequential(scope, held, composed))
 
 
 @PROPERTY_SETTINGS
@@ -1051,22 +1119,19 @@ def test_c5_composition_of_choices_is_associative(
         _ = sequential(scope, held, p, q, r)
     except DocumentError:
         reject()
-    if not steps_are_clean(scope, held, (p, q, r)):
-        event("a held row that is not complete")
+    inner = composed_or_refused(p, q)
+    left = None if inner is None else composed_or_refused(inner, r)
+    outer = composed_or_refused(q, r)
+    right = None if outer is None else composed_or_refused(p, outer)
+    if inner is None and right is not None and a_field_between_choices(scope, p, q, r):
+        event("only the left refuses: a field between two choices of its row")
         return
-    try:
-        left = compose(QOS, compose(QOS, p, q), r)
-        right = compose(QOS, p, compose(QOS, q, r))
-    except DocumentError as error:
-        if error.rule != "compose":
-            raise
+    assert (left is None) == (right is None)
+    if left is None or right is None:
         event("compose refused")
         return
-    if row_is_incomplete(scope, held, left) or row_is_incomplete(scope, held, right):
-        event("a held row that is not complete")
-        return
-    one, other = sequential(scope, held, left), sequential(scope, held, right)
-    assert diff(QOS, one, other, scope) == ()
+    event("compose answered")
+    assert_alike(scope, sequential(scope, held, left), sequential(scope, held, right))
 
 
 @PROPERTY_SETTINGS
@@ -1083,11 +1148,8 @@ def test_c5_side_by_side_choices_commute_or_conflict(
         a, b = sequential(scope, held, one), sequential(scope, held, other)
     except DocumentError:
         reject()
-    if row_is_incomplete(scope, held, one) or row_is_incomplete(scope, held, other):
-        event("a held row that is not complete")
-        return
     event("no conflict")
-    assert diff(QOS, a, b, scope) == ()
+    assert_alike(scope, a, b)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
