@@ -224,7 +224,7 @@ def _repath(statement: _Value, path: Path) -> _Value:  # noqa: PLR0911 (a case p
                 tuple(
                     entry
                     if isinstance(entry, Refused)
-                    else _reitem(entry, path.child(selector_step(entry.selector)))
+                    else _rebody(entry, path.child(selector_step(entry.selector)))
                     for entry in entries
                 ),
             )
@@ -235,7 +235,7 @@ def _repath(statement: _Value, path: Path) -> _Value:  # noqa: PLR0911 (a case p
                 tuple(
                     entry
                     if isinstance(entry, Refused)
-                    else _reentry(entry, path.child(entry_step(node, entry.key)))
+                    else _rebody(entry, path.child(entry_step(node, entry.key)))
                     for entry in entries
                 ),
             )
@@ -248,14 +248,7 @@ def _restated(entry: Stated, path: Path) -> Stated:
     return Stated(entry.key, entry.field, _repath(value, path))
 
 
-def _reitem(entry: ItemStatement, path: Path) -> ItemStatement:
-    body = entry.body
-    if body is None or isinstance(body, Refused):
-        return replace(entry, path=path)
-    return replace(entry, path=path, body=_repath(body, path))
-
-
-def _reentry(entry: EntryStatement, path: Path) -> EntryStatement:
+def _rebody[E: ItemStatement | EntryStatement](entry: E, path: Path) -> E:
     body = entry.body
     if body is None or isinstance(body, Refused):
         return replace(entry, path=path)
@@ -459,9 +452,9 @@ class _Merged:
     away: dict[str, str] = field(default_factory=dict[str, str])
 
     def renames(self, at: Place) -> None:
-        for entry in self.p.entries:
-            if isinstance(entry, Refused):
-                raise _raised(entry, self.p.path.child(selector_step(_key(entry))))
+        for written in self.p.entries:
+            where = self.p.path.child(selector_step(_key(written)))
+            entry = _stated(written, where)
             self.entries[entry.selector] = entry
             new = _new_name(at, entry)
             if new is not None:
@@ -689,10 +682,9 @@ class _Composer:
             raise self.refuse(q.path, p.path)
         given = [unparse(item) for item in q.items]
         out = list(q.items)
-        for entry in p.entries:
-            where = p.path.child(selector_step(_key(entry)))
-            if isinstance(entry, Refused):
-                raise _raised(entry, where)
+        for written in p.entries:
+            where = p.path.child(selector_step(_key(written)))
+            entry = _stated(written, where)
             if entry.new:
                 continue
             if position_of(entry.selector) is not None:
@@ -762,10 +754,9 @@ class _Composer:
         return Exact(at.path, node, tuple(work.values[slot] for slot in order))
 
     def onto_item(
-        self, at: Place, work: _Worked, entry: ItemStatement | Refused, where: Path
+        self, at: Place, work: _Worked, written: ItemStatement | Refused, where: Path
     ) -> None:
-        if isinstance(entry, Refused):
-            raise _raised(entry, where)
+        entry = _stated(written, where)
         found = (
             () if entry.new else select_all(at, work.given, entry.selector, UNSCOPED)
         )
@@ -803,12 +794,10 @@ class _Composer:
         return Items(at.path, cast("List", at.node), tuple(result.values()))
 
     def merge_item(
-        self, at: Place, merged: _Merged, entry: ItemStatement | Refused, where: Path
+        self, at: Place, merged: _Merged, written: ItemStatement | Refused, where: Path
     ) -> None:
-        if isinstance(entry, Refused):
-            raise _raised(entry, where)
         entries, later = merged.entries, merged.later
-        q = _renamed_anchor(at, entry, merged.renamed)
+        q = _renamed_anchor(at, _stated(written, where), merged.renamed)
         mine = self.mine(at, merged, q.selector, where)
         if mine is None:
             if q.op == "add" and q.position is None and _reorders(merged.p):
@@ -889,17 +878,15 @@ class _Composer:
     def entries(self, at: Place, p: Entries, q: Entries) -> Entries:
         node = cast("Map", at.node)
         out = {_key(entry): entry for entry in p.entries}
-        for entry in q.entries:
-            key = _key(entry)
+        for written in q.entries:
+            key = _key(written)
             step = entry_step(node, key)
             mine = out.get(key)
             if mine is None:
-                out[key] = entry
+                out[key] = written
                 continue
-            if isinstance(mine, Refused):
-                raise _raised(mine, p.path.child(step))
-            if isinstance(entry, Refused):
-                raise _raised(entry, q.path.child(step))
+            mine = _stated(mine, p.path.child(step))
+            entry = _stated(written, q.path.child(step))
             if mine.op == "delete":
                 if entry.op != "delete":
                     raise self.refuse(entry.path, mine.path)

@@ -345,7 +345,7 @@ def _wired(node: Union, value: dict[str, Json]) -> dict[str, Json]:
     wired: dict[str, Json] = {}
     for key, item in value.items():
         found = next(
-            (f for v in _variant_objects(node) if (f := v.by_key(key)) is not None),
+            (f for v in node_objects(node) if (f := v.by_key(key)) is not None),
             None,
         )
         wired[key if found is None else found.wire] = item
@@ -365,7 +365,7 @@ def _shared(held: Object, other: Object, old: dict[str, Json]) -> dict[str, Json
 def _other_kind(
     node: Union, held: Object, value: dict[str, Json], old: dict[str, Json]
 ) -> Object | None:
-    objects = _variant_objects(node)
+    objects = node_objects(node)
     known = [key for key in value if any(v.by_key(key) for v in objects)]
     if all(held.by_key(key) is not None for key in known):
         return None
@@ -381,10 +381,6 @@ def _other_kind(
         )
     ]
     return found[0] if len(found) == 1 else None
-
-
-def _variant_objects(node: Union) -> list[Object]:
-    return [v for v in node.variants if isinstance(v, Object)]
 
 
 def _refused_literal(node: Node, value: Json) -> bool:
