@@ -250,6 +250,24 @@ def test_a_rename_by_the_old_key_is_not_idempotent() -> None:
     ]
 
 
+def test_a_rule_renamed_into_the_name_of_a_rule_the_document_deletes_is_read() -> None:
+    stored = qos(rule("A"), rule("B"))
+    document = nest(RULES, {"B": {"_op": "delete"}, "A": {"name": "B"}})
+    assert names_of(target(QOS, document, stored)) == ["B"]
+
+
+def test_two_rules_renamed_into_each_others_names_in_one_document_are_read() -> None:
+    stored = qos(rule("A"), rule("B"))
+    document = nest(RULES, {"A": {"name": "B"}, "B": {"name": "A"}})
+    assert names_of(target(QOS, document, stored)) == ["B", "A"]
+
+
+def test_a_rule_renamed_into_the_name_of_a_kept_rule_is_refused() -> None:
+    stored = qos(rule("A"), rule("B"))
+    error = refused(QOS, nest(RULES, {"A": {"name": "B"}}), stored)
+    assert error.rule == "exists"
+
+
 def test_a_position_selector_is_not_idempotent() -> None:
     reading = read_document(QOS, nest(RULES, {"#0": {}}), qos(rule("Web")))
     assert [n.rule for n in reading.notes] == ["not_idempotent"]

@@ -123,6 +123,24 @@ def test_a_rename_then_a_change_of_the_new_name_goes_to_the_rename() -> None:
     )
 
 
+def test_a_rename_into_a_name_the_first_deletes_composes() -> None:
+    s = qos(rule("A"), rule("B"))
+    p = nest(RULES, {"B": {"_op": "delete"}})
+    q = nest(RULES, {"A": {"name": "B"}})
+    composed = compose(QOS, p, q)
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert want == _sequential(QOS, PROFILE_QOS, s, composed)
+
+
+def test_a_move_of_the_name_the_first_renames_into_composes() -> None:
+    s = qos(rule("A"), rule("B"))
+    p = nest(RULES, {"A": {"name": "B"}, "B": {"_op": "delete"}})
+    q = nest(RULES, {"B": {"_position": "first"}})
+    composed = compose(QOS, p, q)
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert want == _sequential(QOS, PROFILE_QOS, s, composed)
+
+
 def test_an_object_into_an_inherited_null_is_refused() -> None:
     where = Path((FieldStep(SERVICES),))
     with pytest.raises(DocumentError) as raised:

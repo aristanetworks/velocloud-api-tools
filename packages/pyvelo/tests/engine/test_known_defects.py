@@ -164,19 +164,3 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
         )
         == ()
     )
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a rule renamed to the name of a rule the same document deletes is refused "
-        "as taken, though the deleted rule's name is free once the document is applied"
-    ),
-)
-def test_a_rule_renamed_into_the_name_of_a_rule_the_document_deletes_is_read() -> None:
-    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
-    stored: Json = {"inboundV6": [{"name": "4"}, {"name": "x y"}]}
-    document: Json = {"inboundV6": {'"x y"': {"_op": "delete"}, '"4"': {"name": "x y"}}}
-    found = target(root, document, stored, ctx=Context(scope))
-    assert found == {"inboundV6": [{"name": "x y"}]}

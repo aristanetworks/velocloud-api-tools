@@ -1411,7 +1411,8 @@ class _Items:
                 if any(
                     other[part] == found
                     for slot, other in ids.items()
-                    if slot != entry.slot and not (entry.new and slot in deleted)
+                    if slot != entry.slot
+                    and not (slot in deleted and (entry.new or part == 0))
                 ):
                     raise DocumentError(entry.where, "exists")
 
