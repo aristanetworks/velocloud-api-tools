@@ -169,3 +169,29 @@ def test_a_null_composed_with_a_list_that_renames_its_item_equals_reading_both()
     want = _one_then_the_other_from(stored, first, second)
     found = _one_then_the_other_from(stored, compose(root, first, second))
     assert diff(root, want, found, scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "an unknown key stored on a rule is kept when a list value and a rename of the "
+        "rule are read one after the other, and dropped when the two are composed"
+    ),
+)
+def test_composing_a_list_with_a_rename_keeps_an_unknown_key_of_the_item() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    rule: Json = {"name": "a", "match": {}, "action": {"type": "port_forwarding"}}
+    stored: Json = {"inboundV6": [{**rule, "__extra_0": None}]}
+    first: Json = {"inbound_v6": [{**rule, "action": {"type_": "port_forwarding"}}]}
+    second: Json = {"inboundV6": {"a": {"name": "A"}}}
+    ctx = Context(scope)
+    want = blank_new_ids(
+        root,
+        stored,
+        target(root, second, target(root, first, stored, ctx=ctx), ctx=ctx),
+    )
+    found = blank_new_ids(
+        root, stored, target(root, compose(root, first, second), stored, ctx=ctx)
+    )
+    assert diff(root, want, found, scope) == ()
