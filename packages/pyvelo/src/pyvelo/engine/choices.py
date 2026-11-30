@@ -469,6 +469,40 @@ def collides(
     )
 
 
+def unfilled(
+    place: Place, scope: Scope | None, chosen: Chosen, stated: Sequence[Fields]
+) -> bool:
+    """Whether a path the choice's row fills is stated in none of the fields."""
+    row = _row_of(place, scope, chosen)
+    return row is not None and any(
+        all(_at(fields, steps) is None for fields in stated)
+        for steps, _ in _leaves(row.fills)
+    )
+
+
+def spelled_out(
+    place: Place, scope: Scope | None, chosen: Chosen, body: dict[str, Json]
+) -> dict[str, Json]:
+    """The body with the choice and the choices needing it as their set fields."""
+    table = _table(place, scope)
+    if table is None:
+        return body
+    obj = cast("Object", place.node)
+    result = dict(body)
+    for key, value in body.items():
+        option = table.spelled(key)
+        if option is None or not isinstance(value, str | bool):
+            continue
+        needs = option.needs is not None and option.needs.choice == chosen.name
+        row = option.values.get(value_text(value))
+        if row is None or not (option.name == chosen.name or needs):
+            continue
+        del result[key]
+        for steps, set_value in _leaves(row.sets):
+            result = _put(obj, result, steps, set_value)
+    return result
+
+
 def contends(place: Place, scope: Scope | None, chosen: Chosen, fields: Fields) -> bool:
     """Whether fields beside a choice read differently in the two orders."""
     row = _row_of(place, scope, chosen)

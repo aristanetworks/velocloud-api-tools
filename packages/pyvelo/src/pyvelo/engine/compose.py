@@ -600,15 +600,24 @@ class _Composer:
     def choosing(self, at: Place, pf: Fields, qf: Fields) -> tuple[Fields, Fields]:
         pf, qf = _chosen_in(at, self.scope, pf), _chosen_in(at, self.scope, qf)
         later = {e.name: e for e in qf.stated if isinstance(e, Chosen)}
-        for e in pf.stated:
-            if not isinstance(e, Chosen):
-                continue
-            if e.name in later:
+        for name in [e.name for e in pf.stated if isinstance(e, Chosen)]:
+            e = next(
+                (e for e in pf.stated if isinstance(e, Chosen) and e.name == name), None
+            )
+            if e is None or name in later:
                 continue
             steps = choices.collides(at, self.scope, e, qf)
-            if steps is not None:
+            if steps is None:
+                continue
+            if choices.unfilled(at, self.scope, e, (pf, qf)):
                 where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
                 raise self.refuse(where, e.path)
+            body = choices.spelled_out(
+                at, self.scope, e, cast("dict[str, Json]", unparse(pf))
+            )
+            there = Place(pf.path, at.node, at.field)
+            spelled = cast("Fields", parse_value(there, body, None))
+            pf = _chosen_in(at, self.scope, spelled)
         for e in later.values():
             pf = choices.cleared(at, self.scope, e, pf)
         return pf, qf

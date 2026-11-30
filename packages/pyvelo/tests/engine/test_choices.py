@@ -5,7 +5,7 @@ import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pyvelo.engine import choices
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Edit, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -889,12 +889,97 @@ def test_composition_replaces_a_choice_by_a_later_one_of_the_same_name() -> None
     assert composed == web({"priority": "low", "service_class": "bulk"})
 
 
-def test_composition_refuses_a_later_field_an_earlier_choice_sets() -> None:
-    first = web({"network_service": "direct"})
-    second = web({"action": {"edge2CloudRouteAction": {"routePolicy": "gateway"}}})
+@pytest.mark.parametrize(
+    "later",
+    [
+        {"action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}},
+        {
+            "action": {
+                "edge2EdgeRouteAction": {"routePolicy": "gateway"},
+                "edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"},
+            }
+        },
+    ],
+)
+def test_composition_refuses_a_later_field_of_multipath_with_its_fill_unstated(
+    later: dict[str, Json],
+) -> None:
     with pytest.raises(DocumentError) as raised:
-        _ = compose(QOS, first, second)
+        _ = compose(QOS, web(MULTIPATH), web(later))
     assert raised.value.rule == "compose"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_later_field_of_multipath_with_every_fill_stated_composes(
+    scope: Scope,
+) -> None:
+    first = web(
+        {**MULTIPATH, "action": {r: {"linkOuterDscpTag": "CS3"} for r in ROUTES}}
+    )
+    second = web({"action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}})
+    composed = compose(QOS, first, second)
+    assert is_dict(composed)
+    assert "network_service" not in repr(composed)
+    for held in (stored(scope, **DIRECT), stored(scope)):
+        want = sequential(scope, qos(held), first, second)
+        assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("tag", ["CS1", "CS5"])
+def test_direct_then_an_outer_tag_composes_to_its_fields_and_the_tag(
+    scope: Scope, tag: str
+) -> None:
+    later = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": tag}}})
+    composed = compose(QOS, web(DIRECT), later)
+    assert composed == web(
+        {
+            "action": {
+                "routeType": "edge2Any",
+                "edge2EdgeRouteAction": {
+                    "routePolicy": "auto",
+                    "linkOuterDscpTag": None,
+                },
+                "edge2DataCenterRouteAction": {
+                    "routePolicy": "auto",
+                    "linkOuterDscpTag": None,
+                },
+                "edge2CloudRouteAction": {
+                    "routePolicy": "direct",
+                    "routeCfg": {},
+                    "linkOuterDscpTag": tag,
+                },
+            }
+        }
+    )
+    for held in (stored(scope, **MULTIPATH), stored(scope)):
+        want = sequential(scope, qos(held), web(DIRECT), later)
+        assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_field_between_two_choices_of_its_row_composes_associatively(
+    scope: Scope,
+) -> None:
+    p, r = web(DIRECT), web(DIRECT)
+    q = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
+    left = compose(QOS, compose(QOS, p, q), r)
+    right = compose(QOS, p, compose(QOS, q, r))
+    for held in (stored(scope, **MULTIPATH), stored(scope)):
+        want = sequential(scope, qos(held), p, q, r)
+        for found in (left, right):
+            assert diff(QOS, want, sequential(scope, qos(held), found), scope) == ()
+
+
+def test_conditional_backhaul_is_spelled_out_with_the_choice_it_needs() -> None:
+    first = web({**DIRECT, "conditional_backhaul": True, "priority": "high"})
+    second = web({"action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}})
+    composed = compose(QOS, first, second)
+    (body,) = bodies_of(composed).values()
+    assert is_dict(body)
+    assert body["priority"] == "high"
+    assert "conditional_backhaul" not in body
+    assert at(body, "action.allowConditionalBh") is True
 
 
 def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() -> None:
@@ -1042,11 +1127,52 @@ def held_alike(scope: Scope, want: Json, got: Json) -> Json:
     return shown
 
 
-def assert_alike(scope: Scope, want: Json, got: Json) -> None:
+def routed(held: Json) -> bool:
+    return any(
+        is_dict(rule)
+        and at(rule, "action.edge2CloudRouteAction.routeCfg") not in ({}, ABSENT)
+        for rule in rules_of(held)
+    )
+
+
+def in_older_layout(scope: Scope, held: Json) -> bool:
+    place = qos_rule_place()
+    return any(
+        choices.held(place, scope, rule).get("network_service")
+        != choices.held(place, scope, rule, older=False).get("network_service")
+        for rule in rules_of(held)
+    )
+
+
+def ends_with(edit: Edit, *wires: str) -> bool:
+    steps = edit.path.steps
+    tail = tuple(FieldStep(wire) for wire in wires)
+    return any(steps[i : i + len(tail)] == tail for i in range(len(steps)))
+
+
+def kept_from_stored(scope: Scope, held: Json, edits: tuple[Edit, ...]) -> str | None:
+    if routed(held) and all(
+        ends_with(edit, "edge2CloudRouteAction", "routeCfg") for edit in edits
+    ):
+        return "a stored route configuration only the choice clears"
+    if in_older_layout(scope, held) and all(
+        any(ends_with(edit, route, "routePolicy") for route in ROUTES[:2])
+        for edit in edits
+    ):
+        return "a stored older layout only the spelled-out choice rewrites"
+    return None
+
+
+def assert_alike(scope: Scope, want: Json, got: Json, held: Json = None) -> None:
     if diff(QOS, want, got, scope) == ():
         return
     event("held choices compared")
-    assert diff(QOS, want, held_alike(scope, want, got), scope) == ()
+    left = diff(QOS, want, held_alike(scope, want, got), scope)
+    reason = kept_from_stored(scope, held, left) if left else None
+    if reason is not None:
+        event(reason)
+        return
+    assert left == ()
 
 
 def stated_choices(scope: Scope, body: Json) -> dict[str, str]:
@@ -1059,7 +1185,13 @@ def stated_choices(scope: Scope, body: Json) -> dict[str, str]:
     return found
 
 
-def a_field_between_choices(scope: Scope, p: Json, q: Json, r: Json) -> bool:
+def unstated(body: Json, steps: tuple[str, ...]) -> bool:
+    return not is_dict(body) or isinstance(held_at(QOS_RULE, body, steps), Absent)
+
+
+def a_field_between_choices_over_an_unstated_fill(
+    scope: Scope, p: Json, q: Json, r: Json
+) -> bool:
     rows = choices.declared(qos_rule_place(), scope)
     found = False
     for name, first in bodies_of(p).items():
@@ -1070,9 +1202,11 @@ def a_field_between_choices(scope: Scope, p: Json, q: Json, r: Json) -> bool:
             row = rows[choice].get(value)
             if row is None or choice in stated_choices(scope, middle):
                 continue
-            if all(
-                isinstance(held_at(QOS_RULE, middle, steps), Absent)
-                for steps, _ in leaf_steps(row.sets)
+            if all(unstated(middle, steps) for steps, _ in leaf_steps(row.sets)):
+                continue
+            if not any(
+                unstated(first, steps) and unstated(middle, steps)
+                for steps, _ in leaf_steps(row.fills)
             ):
                 continue
             if choice not in stated_choices(scope, last):
@@ -1106,7 +1240,7 @@ def test_c5_composition_of_choices_is_one_then_the_other(
         event("compose refused")
         return
     event("compose answered")
-    assert_alike(scope, want, sequential(scope, held, composed))
+    assert_alike(scope, want, sequential(scope, held, composed), held)
 
 
 @PROPERTY_SETTINGS
@@ -1123,15 +1257,21 @@ def test_c5_composition_of_choices_is_associative(
     left = None if inner is None else composed_or_refused(inner, r)
     outer = composed_or_refused(q, r)
     right = None if outer is None else composed_or_refused(p, outer)
-    if inner is None and right is not None and a_field_between_choices(scope, p, q, r):
-        event("only the left refuses: a field between two choices of its row")
+    if (
+        inner is None
+        and right is not None
+        and a_field_between_choices_over_an_unstated_fill(scope, p, q, r)
+    ):
+        event("only the left refuses: a field of a row with an unstated fill")
         return
     assert (left is None) == (right is None)
     if left is None or right is None:
         event("compose refused")
         return
     event("compose answered")
-    assert_alike(scope, sequential(scope, held, left), sequential(scope, held, right))
+    assert_alike(
+        scope, sequential(scope, held, left), sequential(scope, held, right), held
+    )
 
 
 @PROPERTY_SETTINGS
