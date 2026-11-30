@@ -9,9 +9,10 @@ from engine_save_support import (
     qos_rule,
 )
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
-from pyvelo.engine.contracts import BACKHAUL, MODULES, RowPlan, plan_row
+from pyvelo.engine.contracts import MODULES, RowPlan, plan_row, ref_row_patterns
 from pyvelo.engine.diff import Add, Set
 from pyvelo.engine.json import Json, copy_json, same_json
+from pyvelo.engine.owned import AnyItem
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
@@ -128,6 +129,57 @@ def test_the_refusal_names_the_edit_it_is_about() -> None:
     assert raised.value.path.steps[-2] == FieldStep("backhaulEdges")
 
 
-def test_the_table_names_modules_the_contract_covers() -> None:
-    assert set(BACKHAUL) <= set(MODULES)
-    assert all(BACKHAUL.values())
+DEFAULT = "Default-Internet-UDP"
+
+DEFAULTS_REFUSED: dict[str, dict[str, Any]] = {
+    "an_entry_added": {
+        DEFAULT: route({HUB_A.logical_id: backhaul_entry(HUB_A, SERVICE)})
+    },
+    "the_whole_route_config_set": {
+        DEFAULT: {
+            "action": {
+                ROUTE: {
+                    "routeCfg": {
+                        "type": "edge",
+                        "backhaulEdges": {
+                            HUB_A.logical_id: backhaul_entry(HUB_A, SERVICE)
+                        },
+                    }
+                }
+            }
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("case", list(DEFAULTS_REFUSED))
+def test_an_edit_of_a_default_rules_backhaul_list_is_refused(case: str) -> None:
+    document = in_global("defaults", DEFAULTS_REFUSED[case])
+    with pytest.raises(DocumentError) as raised:
+        _ = plan_row("QOS", QOS, document, ctx("QOS"))
+    assert raised.value.rule == "ref_row_unowned"
+
+
+def test_an_edit_of_a_default_rule_beside_the_backhaul_list_is_planned() -> None:
+    document = in_global("defaults", {DEFAULT: {"action": {ROUTE: {"vlanId": 5}}}})
+    assert plan_row("QOS", QOS, document, ctx("QOS")).changed
+
+
+def test_the_refused_lists_are_found_from_the_models() -> None:
+    found = {
+        "/".join(
+            "*" if isinstance(step, AnyItem) else cast("FieldStep", step).wire
+            for step in pattern.steps
+        )
+        for pattern in ref_row_patterns("QOS")
+    }
+    assert {
+        f"segments/*/{list_}/*/action/{action}/routeCfg/backhaulEdges"
+        for list_ in ("rules", "defaults")
+        for action in (
+            "edge2EdgeRouteAction",
+            "edge2DataCenterRouteAction",
+            "edge2CloudRouteAction",
+        )
+    } == found
+    assert ref_row_patterns("firewall") == ()

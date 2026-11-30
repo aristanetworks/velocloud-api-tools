@@ -1,35 +1,20 @@
 import functools
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from pyvelo.engine.derive import ref_row_owners
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set, apply
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
-from pyvelo.engine.owned import (
-    AnyItem,
-    OwnedPattern,
-    PatternStep,
-    covers,
-    parse_owned,
-    under,
-)
+from pyvelo.engine.owned import AnyItem, OwnedPattern, PatternStep, covers, under
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.records import Context, DocumentError, Reading
-from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    schema_of,
+)
 
 MODULES: Final = ("firewall", "QOS")
-
-BACKHAUL: Final[Mapping[str, tuple[str, ...]]] = {
-    "QOS": tuple(
-        f"segments[*].rules[*].action.{action}.routeCfg.backhaulEdges"
-        for action in (
-            "edge2EdgeRouteAction",
-            "edge2DataCenterRouteAction",
-            "edge2CloudRouteAction",
-        )
-    )
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,9 +26,8 @@ class RowPlan:
 
 
 @functools.cache
-def _patterns(module: str) -> tuple[OwnedPattern, ...]:
-    root = schema_of(MODULE_ROOTS[module])
-    return tuple(parse_owned(text, root) for text in BACKHAUL.get(module, ()))
+def ref_row_patterns(module: str) -> tuple[OwnedPattern, ...]:
+    return ref_row_owners(schema_of(MODULE_ROOTS[module]))
 
 
 def _holds(value: Value, steps: tuple[PatternStep, ...]) -> bool:
@@ -78,7 +62,7 @@ def _touches(edit: Edit, pattern: OwnedPattern) -> bool:
 
 def _refuse_backhaul(module: str, edits: tuple[Edit, ...]) -> None:
     for edit in edits:
-        if any(_touches(edit, pattern) for pattern in _patterns(module)):
+        if any(_touches(edit, pattern) for pattern in ref_row_patterns(module)):
             raise DocumentError(edit.path, "ref_row_unowned")
 
 

@@ -312,6 +312,22 @@ async def test_a_backhaul_change_is_refused_before_any_write(
     assert updates(client) == []
 
 
+async def test_a_default_rules_backhaul_change_is_refused_before_any_write() -> None:
+    client = backhaul_world()
+    document = in_global(
+        "defaults",
+        {
+            "Default-Internet-UDP": route(
+                {HUB_A.logical_id: backhaul_entry(HUB_A, SERVICE)}
+            )
+        },
+    )
+    with pytest.raises(DocumentError) as raised:
+        await save_module_document(client, TARGETS["profile"], "QOS", document)
+    assert raised.value.rule == "ref_row_unowned"
+    assert updates(client) == []
+
+
 @pytest.mark.parametrize("layer", LAYERS)
 async def test_a_change_beside_the_backhaul_and_a_plain_rule_are_saved(
     layer: str,
