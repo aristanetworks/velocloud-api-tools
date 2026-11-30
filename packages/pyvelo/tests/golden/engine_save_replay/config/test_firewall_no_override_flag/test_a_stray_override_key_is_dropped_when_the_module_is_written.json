@@ -1,0 +1,181 @@
+{
+ "applies": [
+  {
+   "after_write": false,
+   "module": "firewall",
+   "patch": {
+    "segments": {
+     "Global Segment": {
+      "outbound": {
+       "mine": {
+        "_op": "delete"
+       }
+      }
+     }
+    }
+   },
+   "path": null,
+   "raised": false,
+   "segment": null,
+   "target": {
+    "edge_config_id": 10,
+    "edge_id": null,
+    "enterprise_id": 5,
+    "layer": "edge",
+    "profile_config_id": 20
+   }
+  }
+ ],
+ "nodeid": "packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_a_stray_override_key_is_dropped_when_the_module_is_written",
+ "state": {
+  "composed": [],
+  "conditional_check": false,
+  "configurations": [
+   [
+    10,
+    {
+     "configurationType": "SEGMENT_BASED",
+     "id": 10,
+     "name": "Edge Specific Profile"
+    }
+   ],
+   [
+    20,
+    {
+     "configurationType": "SEGMENT_BASED",
+     "id": 20,
+     "name": "P"
+    }
+   ]
+  ],
+  "edges": [],
+  "enterprise_id": null,
+  "issue_rule_ids": false,
+  "objects": [
+   [
+    1,
+    {
+     "data": {
+      "segmentId": 0
+     },
+     "id": 1,
+     "logicalId": "00000000-0000-0000-0000-000000000000",
+     "name": "Global Segment",
+     "object": "NETWORK_SEGMENT",
+     "type": "REGULAR"
+    }
+   ]
+  ],
+  "processor_refs": [],
+  "return_data": true,
+  "rows": [
+   [
+    1,
+    {
+     "configurationId": 10,
+     "created": "2024-01-01T00:00:00Z",
+     "data": {
+      "segments": [
+       {
+        "outbound": [
+         {
+          "action": {
+           "allow_or_deny": "allow"
+          },
+          "match": {},
+          "name": "keep"
+         },
+         {
+          "action": {
+           "allow_or_deny": "allow"
+          },
+          "match": {},
+          "name": "mine"
+         }
+        ],
+        "outboundOverride": true,
+        "segment": {
+         "name": "Global Segment",
+         "segmentId": 0,
+         "segmentLogicalId": "00000000-0000-0000-0000-000000000000",
+         "type": "REGULAR"
+        }
+       }
+      ]
+     },
+     "description": null,
+     "enterpriseLogicalId": null,
+     "id": 1,
+     "metadata": null,
+     "modified": "2024-01-01T00:00:00Z",
+     "name": "firewall",
+     "schemaVersion": null,
+     "type": "ENTERPRISE",
+     "version": "e1"
+    }
+   ],
+   [
+    2,
+    {
+     "configurationId": 20,
+     "created": "2024-01-01T00:00:00Z",
+     "data": {
+      "segments": [
+       {
+        "outbound": [
+         {
+          "action": {
+           "allow_or_deny": "allow"
+          },
+          "match": {},
+          "name": "keep"
+         },
+         {
+          "action": {
+           "allow_or_deny": "allow"
+          },
+          "match": {},
+          "name": "mine"
+         }
+        ],
+        "segment": {
+         "name": "Global Segment",
+         "segmentId": 0,
+         "segmentLogicalId": "00000000-0000-0000-0000-000000000000",
+         "type": "REGULAR"
+        }
+       }
+      ]
+     },
+     "description": null,
+     "enterpriseLogicalId": null,
+     "id": 2,
+     "metadata": null,
+     "modified": "2024-01-01T00:00:00Z",
+     "name": "firewall",
+     "schemaVersion": null,
+     "type": "ENTERPRISE",
+     "version": "v1"
+    }
+   ]
+  ],
+  "security_objects": [],
+  "stacks": [
+   [
+    null,
+    [
+     10,
+     20
+    ]
+   ]
+  ],
+  "vpn_check": false
+ },
+ "stored_changed": false,
+ "writes": [
+  {
+   "method": "configuration/updateConfigurationModule",
+   "module": "firewall"
+  }
+ ]
+}

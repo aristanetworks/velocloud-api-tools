@@ -1,0 +1,118 @@
+{
+ "applies": [
+  {
+   "after_write": false,
+   "module": "firewall",
+   "patch": {
+    "new": {
+     "_op": "add",
+     "action": {
+      "allow_or_deny": "deny"
+     },
+     "match": {}
+    }
+   },
+   "path": "outbound",
+   "raised": false,
+   "segment": "Global Segment",
+   "target": {
+    "edge_config_id": null,
+    "edge_id": null,
+    "enterprise_id": null,
+    "layer": "profile",
+    "profile_config_id": 20
+   }
+  }
+ ],
+ "nodeid": "packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-profile]",
+ "state": {
+  "composed": [],
+  "conditional_check": false,
+  "configurations": [
+   [
+    20,
+    {
+     "configurationType": "SEGMENT_BASED",
+     "id": 20,
+     "name": "P"
+    }
+   ]
+  ],
+  "edges": [],
+  "enterprise_id": null,
+  "issue_rule_ids": false,
+  "objects": [
+   [
+    1,
+    {
+     "data": {
+      "segmentId": 0
+     },
+     "id": 1,
+     "logicalId": "00000000-0000-0000-0000-000000000000",
+     "name": "Global Segment",
+     "object": "NETWORK_SEGMENT",
+     "type": "REGULAR"
+    }
+   ]
+  ],
+  "processor_refs": [],
+  "return_data": true,
+  "rows": [
+   [
+    2,
+    {
+     "configurationId": 20,
+     "created": "2024-01-01T00:00:00Z",
+     "data": {
+      "segments": [
+       {
+        "outbound": [
+         {
+          "action": {
+           "allow_or_deny": "allow"
+          },
+          "match": {},
+          "name": "keep"
+         },
+         {
+          "action": {
+           "allow_or_deny": "allow"
+          },
+          "match": {},
+          "name": "mine"
+         }
+        ],
+        "segment": {
+         "name": "Global Segment",
+         "segmentId": 0,
+         "segmentLogicalId": "00000000-0000-0000-0000-000000000000",
+         "type": "REGULAR"
+        }
+       }
+      ]
+     },
+     "description": null,
+     "enterpriseLogicalId": null,
+     "id": 2,
+     "metadata": null,
+     "modified": "2024-01-01T00:00:00Z",
+     "name": "firewall",
+     "schemaVersion": null,
+     "type": "ENTERPRISE",
+     "version": "p1"
+    }
+   ]
+  ],
+  "security_objects": [],
+  "stacks": [],
+  "vpn_check": false
+ },
+ "stored_changed": false,
+ "writes": [
+  {
+   "method": "configuration/updateConfigurationModule",
+   "module": "firewall"
+  }
+ ]
+}
