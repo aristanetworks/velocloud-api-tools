@@ -7,8 +7,10 @@ from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import Alias, Secret, VcoModel
+from pyvelo.core.fields import KeyField
 from pyvelo.engine import compose as compose_module
-from pyvelo.engine.compose import compose, compose_parsed
+from pyvelo.engine.annotations import OwnOrder
+from pyvelo.engine.compose import compose, compose_parsed, conflicts, conflicts_parsed
 from pyvelo.engine.document import Context, DocumentError, nest, target
 from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import Json
@@ -55,6 +57,20 @@ class _Doc(VcoModel):
 
 
 DOC = schema_of(_Doc)
+
+
+class _Row(VcoModel):
+    name: str
+    size: int = 0
+
+
+class _Rows(VcoModel):
+    rows: Annotated[list[_Row], KeyField("name"), OwnOrder()] = ModelField(
+        default_factory=list
+    )
+
+
+ROWS = schema_of(_Rows)
 
 
 class _Refusal(NamedTuple):
@@ -876,6 +892,649 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
 )
 
 
+type _Expected = tuple[Path, ...] | _Refusal
+
+type _ConflictSample = tuple[Object, Json, Json, _Expected]
+
+CONFLICT_SAMPLES: tuple[_ConflictSample, ...] = (
+    (
+        DOC,
+        {"left": 1, "inner": {"alpha": 1}},
+        {"left": 2, "inner": {"alpha": 1}},
+        (_at(FieldStep("left")),),
+    ),
+    (DOC, {"left": 1}, {"left": 1}, ()),
+    (DOC, {"left": 1}, {"inner": {"alpha": 1}}, ()),
+    (DOC, {"passWord": MASK}, {"passWord": "x"}, ()),
+    (DOC, {"passWord": "x"}, {"passWord": MASK}, ()),
+    (DOC, {"passWord": "x"}, {"passWord": "y"}, (_at(FieldStep("passWord")),)),
+    (DOC, {"passWord": {"_pin": MASK}}, {"passWord": "x"}, ()),
+    (DOC, {"left": MASK}, {"left": 1}, (_at(FieldStep("left")),)),
+    (
+        DOC,
+        {"inner": {"alpha": 1, "beta": 2}},
+        {"inner": {"alpha": 2, "beta": 3}},
+        (
+            _at(FieldStep("inner"), FieldStep("alpha")),
+            _at(FieldStep("inner"), FieldStep("beta")),
+        ),
+    ),
+    (DOC, {"inner": 5}, {"inner": {"alpha": 1}}, (_at(FieldStep("inner")),)),
+    (DOC, {"inner": {"alpha": 1}}, {"inner": 5}, (_at(FieldStep("inner")),)),
+    (DOC, {"inner": {}}, {"inner": {}}, ()),
+    (DOC, {"left": {"_pin": 1}}, {"left": 1}, ()),
+    (DOC, {"left": {"_pin": 1}}, {"left": 2}, (_at(FieldStep("left")),)),
+    (DOC, {"left": 1}, {"left": {"_pin": 2}}, (_at(FieldStep("left")),)),
+    (
+        DOC,
+        {"inner": {"_pin": {"alpha": 1}}},
+        {"inner": {"alpha": 2}},
+        (_at(FieldStep("inner"), FieldStep("alpha")),),
+    ),
+    (
+        DOC,
+        {"left": {"_pin": 1, "x": 2}},
+        {"left": 1},
+        _Refusal("directive", _at(FieldStep("left")), {}),
+    ),
+    (
+        DOC,
+        {"left": 1},
+        {"left": {"_pin": 1, "x": 2}},
+        _Refusal("directive", _at(FieldStep("left")), {}),
+    ),
+    (
+        DOC,
+        {"left": {"_pin": 1, "x": 2}},
+        {"left": {"_pin": 1, "y": 2}},
+        _Refusal("directive", _at(FieldStep("left")), {}),
+    ),
+    (DOC, {"left": {"_pin": 1, "x": 2}}, {"inner": {}}, ()),
+    (DOC, {"left": None}, {"left": 1}, (_at(FieldStep("left")),)),
+    (DOC, {"left": None}, {"left": None}, ()),
+    (DOC, {"zz": 1, "left": 1}, {"zz": 2}, (_at(FieldStep("zz")),)),
+    (DOC, {"zz": 1}, {"zz": 1}, ()),
+    (DOC, {"zz": 1}, {"yy": 2}, ()),
+    (DOC, {"_x": 1}, {"_x": 2}, (_at(FieldStep("_x")),)),
+    (DOC, {"tags": ["a"]}, {"tags": ["b"]}, (_at(FieldStep("tags")),)),
+    (DOC, {"tags": ["a"]}, {"tags": ["a"]}, ()),
+    (DOC, {"tags": ["a"]}, {"tags": {"+x": {}}}, (_at(FieldStep("tags")),)),
+    (
+        DOC,
+        {"tags": {"x": {}}},
+        {"tags": {"x": {"_op": "delete"}}},
+        (_at(FieldStep("tags"), ItemStep("x")),),
+    ),
+    (DOC, {"port": {"kind": "w"}}, {"port": {"kind": "r"}}, (_at(FieldStep("port")),)),
+    (DOC, {"port": {"kind": "r"}}, {"port": {"kind": "w"}}, (_at(FieldStep("port")),)),
+    (
+        DOC,
+        {"port": {"kind": "w", "port": 1}},
+        {"port": {"kind": "w", "port": 2}},
+        (_at(FieldStep("port"), FieldStep("port")),),
+    ),
+    (
+        DOC,
+        {"port": {"kind": "w", "shared": 1}},
+        {"port": {"shared": 2}},
+        (_at(FieldStep("port"), FieldStep("shared")),),
+    ),
+    (
+        DOC,
+        {"port": {"shared": 1}},
+        {"port": {"kind": "w", "shared": 2}},
+        (_at(FieldStep("port"), FieldStep("shared")),),
+    ),
+    (DOC, {"port": {"kind": "w"}}, {"port": 5}, (_at(FieldStep("port")),)),
+    (
+        DOC,
+        {"port": {"kind": "w", "shared": 1}},
+        {"port": {"kind": "w", "shared": 1}},
+        (),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": {"alpha": 2}}},
+        (_at(FieldStep("entries"), EntryStep("a"), FieldStep("alpha")),),
+    ),
+    (DOC, {"entries": {"a": {"alpha": 1}}}, {"entries": {"b": {"alpha": 2}}}, ()),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "delete"}}},
+        {"entries": {"a": {"alpha": 1}}},
+        (_at(FieldStep("entries"), EntryStep("a")),),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": {"_op": "delete"}}},
+        (_at(FieldStep("entries"), EntryStep("a")),),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "delete"}}},
+        {"entries": {"a": {"_op": "delete"}}},
+        (),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "add", "alpha": 1}}},
+        {"entries": {"a": {"alpha": 1}}},
+        (),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "bogus"}}},
+        {"entries": {"a": {}}},
+        _Refusal("directive", _at(FieldStep("entries"), EntryStep("a")), {}),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": 5}},
+        _Refusal("directive", _at(FieldStep("entries"), EntryStep("a")), {}),
+    ),
+    (DOC, {"entries": {"a": {"_op": "bogus"}}}, {"entries": {"b": {}}}, ()),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "delete", "alpha": 1}}},
+        {"entries": {"a": {"alpha": 1}}},
+        _Refusal("directive", _at(FieldStep("entries"), EntryStep("a")), {}),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": {"_pin": {"alpha": 1}}}},
+        (),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": [1]},
+        (_at(FieldStep("entries")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {"Web": {"level": 2}}),
+        (_rules(ItemStep("Web"), FieldStep("level")),),
+    ),
+    (QOS, nest(RULES, {"Web": {"level": 1}}), nest(RULES, {"Web": {"level": 1}}), ()),
+    (QOS, nest(RULES, {"Web": {"level": 1}}), nest(RULES, {"Mail": {"level": 2}}), ()),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {'"Web"': {"level": 2}}),
+        (_rules(ItemStep("Web"), FieldStep("level")),),
+    ),
+    (QOS, nest(RULES, {"+a": {}}), nest(RULES, {"+b": {}}), (_rules(),)),
+    (QOS, nest(RULES, {"+a": {}}), nest(RULES, {"Web": {"level": 1}}), ()),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "add"}}),
+        nest(RULES, {"Mail": {"_op": "add"}}),
+        (_rules(),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_position": "first"}}),
+        nest(RULES, {"Mail": {"_position": "last"}}),
+        (_rules(),),
+    ),
+    (QOS, nest(RULES, {"Web": {"_position": "first"}}), nest(RULES, {"Mail": {}}), ()),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_position": "first"}}),
+        nest(RULES, {"Web": {"_position": "last"}}),
+        (_rules(), _rules(ItemStep("Web"))),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_position": "first"}}),
+        nest(RULES, {"Web": {"level": 1}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Web": {"level": 1}}),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "add", "level": 1}}),
+        nest(RULES, {"Web": {"level": 2}}),
+        (_rules(ItemStep("Web"), FieldStep("level")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"#1": {"level": 1}}),
+        nest(RULES, {"Web": {}}),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {}}),
+        nest(RULES, {"#1": {"level": 1}}),
+        (_rules(AtStep(1)),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"#1": {"level": 1}}),
+        nest(RULES, {"#1": {"level": 2}}),
+        (_rules(AtStep(1), FieldStep("level")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"#1": {"level": 1}}),
+        nest(RULES, {"#2": {"level": 2}}),
+        (_rules(AtStep(2)),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Mail"}}),
+        nest(RULES, {"Mail": {"level": 1}}),
+        (_rules(ItemStep("Mail")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Web2"}}),
+        nest(RULES, {"Web2": {}}),
+        (_rules(ItemStep("Web2")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Web2"}}),
+        nest(RULES, {"Web": {"name": "Web3"}}),
+        (_rules(ItemStep("Web"), FieldStep("name")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "add", "name": "Web2"}}),
+        nest(RULES, {"Web2": {}}),
+        (_rules(ItemStep("Web2")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"ruleLogicalId": 4}}),
+        nest(RULES, {"Mail": {"ruleLogicalId": 4}}),
+        (_rules(ItemStep("Mail")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Mail": {"_position": {"after": "Web"}}}),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Mail": {"_position": {"before": "Web"}}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Mail": {"_position": {"after": "Dns"}}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {"Mail": {"_position": {"after": "Web"}}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {'"Web"': {"_op": "delete"}}),
+        nest(RULES, {"Mail": {"_position": {"after": "Web"}}}),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(
+            RULES,
+            {
+                "Mail": {"_op": "add", "_position": {"after": "Web"}},
+                "Dns": {"_position": {"after": "Web"}},
+            },
+        ),
+        (_rules(ItemStep("Web")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"match": {"dip": "1.1.1.1"}}}),
+        nest(RULES, {"Web": {"match": {"dip": "2.2.2.2"}}}),
+        (_rules(ItemStep("Web"), FieldStep("match"), FieldStep("dip")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"match": None}}),
+        nest(RULES, {"Web": {"match": {"dip": "2.2.2.2"}}}),
+        (_rules(ItemStep("Web"), FieldStep("match")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"action": {"_pin": {"QoS": None}}}}),
+        nest(RULES, {"Web": {"action": {"QoS": None}}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"action": {"_pin": {"QoS": None}}}}),
+        nest(RULES, {"Web": {"action": {"QoS": {"type": "x"}}}}),
+        (_rules(ItemStep("Web"), FieldStep("action"), FieldStep("QoS")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"action": {"_pin": 1, "QoS": None}}}),
+        nest(RULES, {"Web": {"action": {"QoS": None}}}),
+        _Refusal("directive", _rules(ItemStep("Web"), FieldStep("action")), {}),
+    ),
+    (QOS, nest(RULES, {"Web": {"_pin": {"level": 1}}}), nest(RULES, {"Mail": {}}), ()),
+    (
+        QOS,
+        nest(RULES, [{"name": "Web", "match": {}, "action": {}}]),
+        nest(RULES, {"Web": {"level": 1}}),
+        (_rules(),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, [{"name": "Web", "match": {}, "action": {}}]),
+        (_rules(),),
+    ),
+    (
+        QOS,
+        nest(RULES, [{"name": "Web", "match": {}, "action": {}}]),
+        nest(RULES, [{"name": "Web", "match": {}, "action": {"x": 1}}]),
+        (_rules(),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": {"_op": "bogus"}}),
+        nest(RULES, {"r": {"level": 1}}),
+        _Refusal("directive", _rules(ItemStep("r")), {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": {"level": 1}}),
+        nest(RULES, {"r": {"_op": "bogus"}}),
+        _Refusal("directive", _rules(ItemStep("r")), {}),
+    ),
+    (QOS, nest(RULES, {"r": {"_op": "bogus"}}), nest(RULES, {"s": {"level": 1}}), ()),
+    (
+        QOS,
+        nest(RULES, {"r": 5}),
+        nest(RULES, {"r": {}}),
+        _Refusal("directive", _rules(ItemStep("r")), {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": {"_op": "bogus", "_position": "first"}}),
+        nest(RULES, {"+a": {}}),
+        (_rules(),),
+    ),
+    (QOS, nest(RULES, {"r": {"_op": "bogus"}}), nest(RULES, {"+a": {}}), ()),
+    (
+        QOS,
+        nest(RULES, {"r": {"_op": "delete", "level": 1}}),
+        nest(RULES, {"Mail": {"_position": {"after": "r"}}}),
+        (_rules(ItemStep("r")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Mail": {"_position": {"after": "Web", "before": "Dns"}}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Mail": {"_position": {"after": 5}}}),
+        (),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1, "_position": "sideways"}}),
+        nest(RULES, {"Web": {"level": 2}}),
+        (_rules(ItemStep("Web"), FieldStep("level")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1, "_position": "sideways"}}),
+        nest(RULES, {"Web": {"_position": "first"}}),
+        (_rules(), _rules(ItemStep("Web"))),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": {"_op": "bogus", "name": "Mail"}}),
+        nest(RULES, {"Mail": {"level": 1}}),
+        (_rules(ItemStep("Mail")),),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        {"serviceRateLimit": {"enabled": True}},
+        (),
+    ),
+    (ROWS, {"rows": {"+a": {"size": 1}}}, {"rows": {"+b": {"size": 1}}}, ()),
+    (
+        ROWS,
+        {"rows": {"a": {"_position": "first"}}},
+        {"rows": {"b": {"_position": "last"}}},
+        (),
+    ),
+    (
+        ROWS,
+        {"rows": {"a": {"size": 1}}},
+        {"rows": {"a": {"size": 2}}},
+        (_at(FieldStep("rows"), ItemStep("a"), FieldStep("size")),),
+    ),
+    (
+        ROWS,
+        {"rows": {"a": {"_position": "first"}}},
+        {"rows": {"a": {"_position": "last"}}},
+        (_at(FieldStep("rows"), ItemStep("a")),),
+    ),
+    (
+        QOS,
+        {"segments": {'"Global Segment"': {"rules": {"Web": {"level": 1}}}}},
+        {"segments": {"0": {"rules": {"Web": {"level": 2}}}}},
+        (),
+    ),
+    (
+        QOS,
+        {
+            "segments": [
+                {"segment": {"name": "Global Segment"}, "rules": {"Web": {"level": 1}}}
+            ]
+        },
+        {"segments": {'"Global Segment"': {"rules": {"Web": {"level": 2}}}}},
+        (_at(FieldStep("segments")),),
+    ),
+    (
+        QOS,
+        {"segments": {"x": {"_op": "delete"}}},
+        {"segments": {"x": {"cosMapping": {"override": True}}}},
+        (_at(FieldStep("segments"), ItemStep("x")),),
+    ),
+    (
+        DS,
+        {
+            "segments": {
+                '"y"': {
+                    "segment": {"name": "y", "segmentId": 1},
+                    "handOffControllers": {"autoSelect": True},
+                }
+            }
+        },
+        {
+            "segments": {
+                '"y"': {
+                    "segment": {"name": "y", "segmentId": 1},
+                    "handoff_controllers": {"autoSelect": False},
+                }
+            }
+        },
+        (
+            _at(
+                FieldStep("segments"),
+                ItemStep("y"),
+                FieldStep("handOffControllers"),
+                FieldStep("autoSelect"),
+            ),
+        ),
+    ),
+    (
+        DS,
+        {
+            "segments": {
+                '"y"': {
+                    "handOffControllers": {"autoSelect": True},
+                    "handoff_controllers": {"autoSelect": False},
+                }
+            }
+        },
+        {"segments": {'"y"': {"handoff_controllers": {"autoSelect": True}}}},
+        (
+            _at(
+                FieldStep("segments"),
+                ItemStep("y"),
+                FieldStep("handOffControllers"),
+                FieldStep("autoSelect"),
+            ),
+        ),
+    ),
+    (
+        DS,
+        {"segments": {'"y"': {"handOffControllers": {"autoSelect": True}}}},
+        {
+            "segments": {
+                '"y"': {
+                    "handOffControllers": {"autoSelect": True},
+                    "handoff_controllers": {"autoSelect": False},
+                }
+            }
+        },
+        (
+            _at(
+                FieldStep("segments"),
+                ItemStep("y"),
+                FieldStep("handOffControllers"),
+                FieldStep("autoSelect"),
+            ),
+        ),
+    ),
+    (
+        DS,
+        {"segments": {'"y"': {"css": {"enabled": True, "sites": []}}}},
+        {"segments": {'"y"': {"css": {"enabled": True, "sites": [{"x": 1}]}}}},
+        (
+            _at(
+                FieldStep("segments"),
+                ItemStep("y"),
+                FieldStep("css"),
+                FieldStep("sites"),
+            ),
+        ),
+    ),
+    (
+        DS,
+        {"segments": {'"y"': {"css": {"_pin": {"enabled": True}}}}},
+        {"segments": {'"y"': {"css": {"enabled": False}}}},
+        (
+            _at(
+                FieldStep("segments"),
+                ItemStep("y"),
+                FieldStep("css"),
+                FieldStep("enabled"),
+            ),
+        ),
+    ),
+    (
+        FIREWALL,
+        {SYSLOG: {"enabled": True}},
+        {SYSLOG: {"enabled": False}},
+        (_at(FieldStep("syslog_forwarding")),),
+    ),
+    (
+        FIREWALL,
+        {SERVICES: {"loggingEnabled": True}},
+        {SERVICES: None},
+        (_at(FieldStep("services")),),
+    ),
+)
+
+
+@pytest.mark.parametrize(("root", "p", "q", "want"), CONFLICT_SAMPLES)
+def test_conflicts_parsed_reports_as_recorded(
+    root: Object, p: Json, q: Json, want: _Expected
+) -> None:
+    first, then = parse(root, p, None), parse(root, q, None)
+    if isinstance(want, _Refusal):
+        with pytest.raises(DocumentError) as raised:
+            _ = conflicts_parsed(root, first, then)
+        found = raised.value
+        assert _Refusal(found.rule, found.path, dict(found.data)) == want
+        with pytest.raises(DocumentError):
+            _ = conflicts(root, p, q)
+        return
+    assert conflicts_parsed(root, first, then) == want
+    assert conflicts(root, p, q) == want
+
+
+def test_conflicts_parsed_takes_only_offline_forms() -> None:
+    with pytest.raises(TypeError):
+        _ = conflicts_parsed(QOS, parse(QOS, {}, PROFILE_QOS), parse(QOS, {}, None))
+    with pytest.raises(TypeError):
+        _ = conflicts_parsed(QOS, parse(QOS, {}, None), parse(QOS, {}, PROFILE_QOS))
+
+
+def test_conflicts_refuses_a_document_that_is_not_json_before_reading_either() -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = conflicts(QOS, [], {"left": float("nan")})
+    assert (raised.value.rule, raised.value.path) == ("not_json", Path())
+
+
+def test_a_key_list_anchor_on_a_deleted_item_is_a_conflict() -> None:
+    p = nest(RULES, {"Web": {"_op": "delete"}})
+    q = nest(RULES, {"Mail": {"_position": {"after": ["Web"]}}})
+    assert conflicts(QOS, p, q) == (_rules(ItemStep("Web")),)
+    assert conflicts(QOS, q, p) == (_rules(ItemStep("Web")),)
+
+
+def test_a_check_refuses_a_position_on_a_map_entry_both_documents_name() -> None:
+    p: Json = {"entries": {"a": {"_position": "first"}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = conflicts(DOC, p, {"entries": {"a": {}}})
+    assert (raised.value.rule, raised.value.path) == (
+        "directive",
+        _at(FieldStep("entries"), EntryStep("a")),
+    )
+
+
+def test_a_pin_inside_an_item_body_is_an_unknown_key_in_a_check() -> None:
+    p = nest(RULES, {"Web": {"_pin": {"level": 1}, "level": 2}})
+    assert conflicts(QOS, p, nest(RULES, {"Web": {"level": 2}})) == ()
+    q = nest(RULES, {"Web": {"_pin": {"level": 3}}})
+    assert conflicts(QOS, p, q) == (_rules(ItemStep("Web"), FieldStep("_pin")),)
+
+
 @pytest.mark.parametrize(("root", "p", "q", "want"), COMPOSE_SAMPLES)
 def test_compose_parsed_composes_as_recorded(
     root: Object, p: Json, q: Json, want: Json | _Refusal
@@ -910,23 +1569,10 @@ def test_compose_gives_a_value_that_shares_nothing_with_its_documents() -> None:
     assert p == {"tags": ["a"], "inner": {"alpha": 1}}
 
 
-_JSON_READERS = frozenset(("_Conflicts", "_places", "_anchor_of"))
-
-
 def _names(source: str) -> set[str]:
-    tree = ast.parse(source)
-    kept = [
-        node
-        for node in tree.body
-        if not (
-            isinstance(node, ast.ClassDef | ast.FunctionDef)
-            and node.name in _JSON_READERS
-        )
-    ]
     return {
         node.id
-        for top in kept
-        for node in ast.walk(top)
+        for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
     }
 

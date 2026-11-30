@@ -1,7 +1,6 @@
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -74,14 +73,6 @@ def node_variants(node: Node) -> tuple[Node, ...]:
 PIN = "_pin"
 
 
-def unpinned(at: Path, value: Json) -> tuple[bool, Json]:
-    if not is_dict(value) or PIN not in value:
-        return False, value
-    if len(value) != 1:
-        raise DocumentError(at, "directive")
-    return True, value[PIN]
-
-
 def selects_items(node: Union, picked: Place | None, value: dict[str, Json]) -> bool:
     return (
         picked is not None
@@ -100,59 +91,47 @@ POSITION = "_position"
 _DIRECTIVES = frozenset((OP, POSITION))
 
 
-type _Kind = Literal["plain", "add", "delete"]
+type _Op = tuple[ItemOp, dict[str, Json], Json | Absent]
 
 
-@dataclass(frozen=True, slots=True)
-class Op:
-    kind: _Kind
-    body: dict[str, Json]
-    position: Json | Absent
-
-
-def op_of(where: Path, value: Json) -> Op:
+def _op_of(value: Json) -> _Op | None:
     if not is_dict(value):
-        raise DocumentError(where, "directive")
+        return None
     body = {k: v for k, v in value.items() if k not in _DIRECTIVES}
     position = value.get(POSITION, ABSENT)
     match value.get(OP, ABSENT):
         case Absent():
-            return Op("plain", body, position)
+            return "merge", body, position
         case "add":
-            return Op("add", body, position)
+            return "add", body, position
         case "delete" if len(value) == 1:
-            return Op("delete", body, position)
+            return "delete", body, position
         case _:
-            raise DocumentError(where, "directive")
+            return None
 
 
-def _anchor_text(where: Path, anchor: Json) -> str:
+def _anchor_text(anchor: Json) -> str | None:
     if isinstance(anchor, str):
         return anchor
     if is_list(anchor) and anchor:
         parts = [p for p in anchor if isinstance(p, str | int | float)]
         if len(parts) == len(anchor):
             return key_text(parts[0] if len(parts) == 1 else tuple(parts))
-    raise DocumentError(where, "directive")
+    return None
 
 
-def _side(where: Path, position: dict[str, Json]) -> tuple[Edge, str | None]:
-    side, anchor = next(iter(position.items()))
-    match side:
-        case "before" | "after" if len(position) == 1:
-            return side, _anchor_text(where, anchor)
-        case _:
-            raise DocumentError(where, "directive")
-
-
-def wanted(where: Path, position: Json) -> tuple[Edge, str | None]:
+def _wanted(position: Json) -> Position | None:
     match position:
         case "first" | "last":
-            return position, None
-        case dict() if position:
-            return _side(where, position)
+            return Position(position, None)
+        case dict() if len(position) == 1:
+            side, anchor = next(iter(position.items()))
+            text = _anchor_text(anchor)
+            if text is not None and side in ("before", "after"):
+                return Position(cast("Edge", side), text)
+            return None
         case _:
-            raise DocumentError(where, "directive")
+            return None
 
 
 def node_objects(node: Node) -> list[Object]:
@@ -234,21 +213,22 @@ def entry_step(node: Map, key: str) -> EntryStep:
     return EntryStep(key)
 
 
-_ITEM_OPS: dict[str, ItemOp] = {"plain": "merge", "add": "add", "delete": "delete"}
-
-
 def _refused_entry(selector: str, value: Json) -> Refused:
     return Refused("directive", value, selector)
 
 
-def _position(where: Path, written: Json | Absent) -> Position | Refused | None:
+def _position(written: Json | Absent) -> Position | Refused | None:
     if isinstance(written, Absent):
         return None
-    try:
-        edge, anchor = wanted(where, written)
-    except DocumentError:
-        return Refused("directive", written)
-    return Position(edge, anchor)
+    return _wanted(written) or Refused("directive", written)
+
+
+def salvaged(refused: Refused) -> ItemStatement:
+    source = refused.source
+    stated = is_dict(source)
+    written = source.get(POSITION, ABSENT) if stated else ABSENT
+    op: ItemOp = "delete" if stated and source.get(OP) == "delete" else "merge"
+    return ItemStatement(Path(), cast("str", refused.key), op, None, _position(written))
 
 
 def _items(
@@ -258,20 +238,17 @@ def _items(
     entries: list[ItemStatement | Refused] = []
     for selector, value in document.items():
         step = selector_step(selector)
-        where = place.path.child(step)
-        try:
-            op = op_of(where, value)
-        except DocumentError:
+        op = _op_of(value)
+        if op is None:
             entries.append(_refused_entry(selector, value))
             continue
-        body = (
-            None
-            if op.kind == "delete"
-            else parse_value(item_place(at, step), op.body, scope)
+        kind, body, position = op
+        parsed = (
+            None if kind == "delete" else parse_value(item_place(at, step), body, scope)
         )
-        position = _position(where, op.position)
+        where = place.path.child(step)
         entries.append(
-            ItemStatement(where, selector, _ITEM_OPS[op.kind], body, position)
+            ItemStatement(where, selector, kind, parsed, _position(position))
         )
     return Items(place.path, node, tuple(entries))
 
@@ -283,21 +260,17 @@ def _entries(
     entries: list[EntryStatement | Refused] = []
     for key, value in document.items():
         step = entry_step(node, key)
-        where = place.path.child(step)
-        try:
-            op = op_of(where, value)
-        except DocumentError:
+        op = _op_of(value)
+        if op is None or not isinstance(op[2], Absent):
             entries.append(_refused_entry(key, value))
             continue
-        if not isinstance(op.position, Absent):
-            entries.append(_refused_entry(key, value))
-            continue
-        body = (
+        kind, body, _ = op
+        parsed = (
             None
-            if op.kind == "delete"
-            else parse_value(entry_place(at, step.key), op.body, scope)
+            if kind == "delete"
+            else parse_value(entry_place(at, step.key), body, scope)
         )
-        entries.append(EntryStatement(where, key, _ITEM_OPS[op.kind], body))
+        entries.append(EntryStatement(place.path.child(step), key, kind, parsed))
     return Entries(place.path, node, tuple(entries))
 
 
