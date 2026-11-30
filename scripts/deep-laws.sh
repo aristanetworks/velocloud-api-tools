@@ -9,9 +9,14 @@ tests_dir=packages/pyvelo/tests/engine
 
 uv sync --all-packages --locked --quiet || echo "uv sync failed; running with the environment as it is"
 
-mapfile -t laws < <(
-    uv run pytest "$tests_dir" -o addopts= -m 'not integration' --collect-only -q | grep -E '::test_[a-z][0-9]+_' || true
-)
+collected="$(mktemp)"
+uv run pytest "$tests_dir" -o addopts= -m 'not integration' --collect-only -q >"$collected" 2>&1 || true
+mapfile -t laws < <(grep -E '::test_[a-z][0-9]+_' "$collected" || true)
+if grep -qE '^ERROR |errors? (during|in) collection' "$collected"; then
+    echo "==> collection errors (their laws did not run)"
+    grep -E '^ERROR |^E  ' "$collected" || true
+fi
+rm -f "$collected"
 if [ ${#laws[@]} -eq 0 ]; then
     echo "no law tests found under $tests_dir (collection may have failed)"
     exit 0
