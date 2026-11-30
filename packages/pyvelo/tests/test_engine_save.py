@@ -20,7 +20,9 @@ from engine_save_support import (
 )
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
 from pyvelo.client.engine_save import (
+    IDENTITIES,
     SlicePlan,
+    _identity_named,  # pyright: ignore[reportPrivateUsage]
     plan_module_document,
     save_module_document,
 )
@@ -263,6 +265,11 @@ async def test_a_name_the_loaded_names_lack_is_refused_as_names(
     with pytest.raises(DocumentError) as raised:
         await plan_module_document(client, TARGETS["profile"], "firewall", document)
     assert raised.value.rule == "names"
+
+
+@pytest.mark.parametrize("identity", IDENTITIES)
+def test_a_names_refusal_names_the_identity_the_adapter_loads(identity: type) -> None:
+    assert _identity_named(identity.__name__) is identity
 
 
 SERVICE = "a6a6a6a6-a6a6-4a6a-8a6a-a6a6a6a6a6a6"

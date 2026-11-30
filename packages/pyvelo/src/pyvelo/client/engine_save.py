@@ -39,17 +39,18 @@ from pyvelo.engine.records import Context, DocumentError
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
 
-IDENTITIES: Final = {
-    cls.__name__: cls
-    for cls in (
-        SegmentIdentity,
-        AddressGroupIdentity,
-        ServiceGroupIdentity,
-        ApplicationIdentity,
-        HubIdentity,
-        NetworkServiceIdentity,
-    )
-}
+IDENTITIES: Final[tuple[type, ...]] = (
+    SegmentIdentity,
+    AddressGroupIdentity,
+    ServiceGroupIdentity,
+    ApplicationIdentity,
+    HubIdentity,
+    NetworkServiceIdentity,
+)
+
+
+def _identity_named(text: object) -> type | None:
+    return next((cls for cls in IDENTITIES if cls.__name__ == text), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +69,11 @@ class ModuleTarget:
 
 @dataclass(frozen=True, slots=True)
 class SlicePlan:
-    """What a save of a document would write, and the module it is a plan for."""
+    """A planned save of a document.
+
+    What is sent is ``plan.data``, after reconciliation and the legacy-key drop;
+    ``row.payload`` is not.
+    """
 
     row: RowPlan
     plan: ModulePlan
@@ -120,30 +125,25 @@ def _registry(
     return registry
 
 
-async def _load(registry: ResolverRegistry, identity: str) -> None:
+async def _load(registry: ResolverRegistry, identity: type) -> None:
     context = registry.current_context
-    resolver = registry.resolver_for(IDENTITIES[identity])
+    resolver = registry.resolver_for(identity)
     if context is None or resolver is None:
-        raise LookupError(f"no {identity} resolver to load")
+        raise LookupError(f"no {identity.__name__} resolver to load")
     await resolver.load(context)
 
 
 async def _row(
     registry: ResolverRegistry, module: str, raw: Json, document: Json, ctx: Context
 ) -> RowPlan:
-    loaded = {SegmentIdentity.__name__}
-    await _load(registry, SegmentIdentity.__name__)
+    loaded = {SegmentIdentity}
+    await _load(registry, SegmentIdentity)
     while True:
         try:
             return plan_row(module, raw, document, ctx)
         except DocumentError as error:
-            identity = error.data.get("identity")
-            if (
-                error.rule != "names"
-                or not isinstance(identity, str)
-                or identity in loaded
-                or identity not in IDENTITIES
-            ):
+            identity = _identity_named(error.data.get("identity"))
+            if error.rule != "names" or identity is None or identity in loaded:
                 raise
             loaded.add(identity)
             await _load(registry, identity)
