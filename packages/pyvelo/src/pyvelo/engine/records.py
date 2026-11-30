@@ -41,6 +41,7 @@ type DocumentRule = Literal[
     "compose",
     "not_expressible",
     "flag_contradicts",
+    "ref_row_unowned",
 ]
 
 
