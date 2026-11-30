@@ -374,7 +374,7 @@ def _rekey(root: Object, doc: Json, rng: Chooser, *, alt: bool) -> Value:
         current = find_at(item, key.wires)
         if isinstance(current, Absent) or current is None:
             return ABSENT
-        new = other_scalar(key.node, current, rng)
+        new = other_scalar(key.node, current, rng, named=True)
         if isinstance(new, Absent):
             return ABSENT
         siblings = [x for n, x in enumerate(site.items) if n != key.at]

@@ -67,9 +67,12 @@ def chance(rng: Chooser, p: float) -> bool:
     return rng.randrange(100) >= round(100 * (1 - p))
 
 
-def text(rng: Chooser) -> str:
-    number = rng.randrange(0, 100)
-    return rng.choice(_WORDS) + (str(number) if number else "")
+def text(rng: Chooser, *, named: bool = False) -> str:
+    while True:
+        number = rng.randrange(0, 100)
+        found = rng.choice(_WORDS) + (str(number) if number else "")
+        if found or not named:
+            return found
 
 
 def integer(rng: Chooser) -> int:
@@ -78,7 +81,7 @@ def integer(rng: Chooser) -> int:
     return rng.randrange(-5, 100)
 
 
-def scalar(node: Scalar, rng: Chooser) -> Json:
+def scalar(node: Scalar, rng: Chooser, *, named: bool = False) -> Json:
     if not node.types:
         return None
     tp = rng.choice(node.types)
@@ -91,10 +94,12 @@ def scalar(node: Scalar, rng: Chooser) -> Json:
         return rng.randrange(-100_000, 100_000) / 100
     if tp is uuid.UUID:
         return str(uuid.UUID(int=rng.randrange(2**128)))
-    return text(rng)
+    return text(rng, named=named)
 
 
-def other_scalar(node: Scalar, current: Json, rng: Chooser) -> Value:
+def other_scalar(
+    node: Scalar, current: Json, rng: Chooser, *, named: bool = False
+) -> Value:
     if not node.types:
         return ABSENT
     pool = finite_values(node)
@@ -102,7 +107,7 @@ def other_scalar(node: Scalar, current: Json, rng: Chooser) -> Value:
         options = [v for v in pool if not same_json(v, current)]
         return rng.choice(options) if options else ABSENT
     for _ in range(ATTEMPTS):
-        found = scalar(node, rng)
+        found = scalar(node, rng, named=named)
         if not same_json(found, current):
             return found
     return ABSENT
@@ -194,7 +199,10 @@ class Gen:
                 out[f.wire] = None
             else:
                 rest = Want(force=tuple(p for p in below if p))
-                out[f.wire] = self.value(f.node, depth + 1, rest)
+                found = self.value(f.node, depth + 1, rest)
+                if found == "" and any(not p for p in below):
+                    found = text(self.rng, named=True)
+                out[f.wire] = found
         if self.extras:
             for n in range(self.rng.randrange(0, 3)):
                 out[f"__extra_{n}"] = opaque(self.rng, 3)

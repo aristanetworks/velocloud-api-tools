@@ -114,7 +114,7 @@ _POSITIONS = st.integers(min_value=0, max_value=6)
 
 def key_scalars() -> st.SearchStrategy[KeyScalar]:
     return st.one_of(
-        st.text(),
+        st.text(min_size=1),
         st.integers(),
         st.floats(allow_nan=False, allow_infinity=False),
         st.booleans(),

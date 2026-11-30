@@ -77,12 +77,16 @@ SECOND: Json = {
 }
 
 
-def _one_then_the_other(*documents: Json) -> Json:
+def _one_then_the_other_from(stored: Json, *documents: Json) -> Json:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
-    here = START
+    here = stored
     for document in documents:
         here = target(root, document, here, ctx=Context(scope))
-    return blank_new_ids(root, START, here)
+    return blank_new_ids(root, stored, here)
+
+
+def _one_then_the_other(*documents: Json) -> Json:
+    return _one_then_the_other_from(START, *documents)
 
 
 @pytest.mark.xfail(
@@ -139,3 +143,29 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
         )
         == ()
     )
+
+
+_SEGMENT: Json = {"segmentId": 0, "name": "70", "type": "REGULAR"}
+_RENAMED: Json = {"segment_id": 0, "name": "WLAN0", "type_": "REGULAR"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a null the first document sets on a field of a segment the second document, "
+        "a whole list, renames by its segment ID is dropped when the two are composed"
+    ),
+)
+def test_a_null_composed_with_a_list_that_renames_its_item_equals_reading_both() -> (
+    None
+):
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    stored: Json = {
+        "segments": [{"segment": _SEGMENT, "hubInterconnect": {"enabled": False}}]
+    }
+    first: Json = {"segments": {'"70"': {"hubInterconnect": None}}}
+    second: Json = {"segments": [{"segment": _RENAMED}]}
+    want = _one_then_the_other_from(stored, first, second)
+    found = _one_then_the_other_from(stored, compose(root, first, second))
+    assert diff(root, want, found, scope) == ()
