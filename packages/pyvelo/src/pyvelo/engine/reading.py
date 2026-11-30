@@ -124,6 +124,7 @@ from pyvelo.engine.schema import (
     check_value,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
+from pyvelo.engine.templates import templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 
@@ -850,6 +851,7 @@ class Reader:
         chosen = place_variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return value
+        value = templated(chosen, self.scope, value)
         defaulted = self.defaulted(chosen.node, value)
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)

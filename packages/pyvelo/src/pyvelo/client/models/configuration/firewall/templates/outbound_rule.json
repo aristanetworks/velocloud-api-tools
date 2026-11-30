@@ -1,0 +1,49 @@
+{
+  "template": {
+    "match": {
+      "ipVersion": "IPv4",
+      "sip": "any",
+      "sipV6": "any",
+      "ssm": "255.255.255.255",
+      "dip": "any",
+      "dipV6": "any",
+      "dsm": "255.255.255.255",
+      "smac": "any",
+      "sInterface": "",
+      "dInterface": "",
+      "s_rule_type": "prefix",
+      "d_rule_type": "prefix",
+      "sport_low": -1,
+      "sport_high": -1,
+      "dport_low": -1,
+      "dport_high": -1,
+      "svlan": -1,
+      "dvlan": -1,
+      "appid": -1,
+      "classid": -1,
+      "dscp": -1,
+      "proto": -1,
+      "os_version": -1,
+      "hostname": "",
+      "vlan_type": "end-to-end"
+    },
+    "loggingEnabled": false,
+    "hostedLoggingEnabled": false,
+    "syslogForwardingEnabled": false,
+    "comments": null,
+    "securityServiceGroup": null
+  },
+  "variants": {
+    "at": "match.ipVersion",
+    "drop": {
+      "IPv4": [
+        "match.sipV6",
+        "match.dipV6"
+      ],
+      "IPv6": [
+        "match.sip",
+        "match.dip"
+      ]
+    }
+  }
+}

@@ -37,6 +37,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    built_rule,
     qos,
 )
 from .strategies import PROPERTY_SETTINGS
@@ -295,7 +296,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("Web")),
         NO_OWNS,
         Reading(
-            qos(_rule("Web"), _rule("Mail")),
+            qos(_rule("Web"), built_rule(_rule("Mail"))),
             reached=(
                 _at(*RULES_AT),
                 _at(*RULES_AT, ItemStep("Web"), FieldStep("name")),
@@ -352,7 +353,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("A"), _rule("B"), _rule("C")),
         NO_OWNS,
         Reading(
-            qos(_rule("C"), _rule("A"), _rule("D"), _rule("B")),
+            qos(_rule("C"), _rule("A"), built_rule(_rule("D")), _rule("B")),
             reached=(
                 _at(*RULES_AT, ItemStep("D")),
                 _at(*RULES_AT, ItemStep("D"), FieldStep("match")),
@@ -391,7 +392,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("A"), _rule("B")),
         NO_OWNS,
         Reading(
-            qos(_rule("B"), _rule("C"), _rule("A")),
+            qos(_rule("B"), built_rule(_rule("C")), _rule("A")),
             reached=(
                 _at(*RULES_AT, ItemStep("C")),
                 _at(*RULES_AT, ItemStep("C"), FieldStep("match")),
@@ -433,7 +434,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("Web")),
         NO_OWNS,
         Reading(
-            qos(_rule("Web"), _rule("A"), _rule("B")),
+            qos(_rule("Web"), built_rule(_rule("A")), built_rule(_rule("B"))),
             reached=(
                 _at(*RULES_AT, ItemStep("A")),
                 _at(*RULES_AT, ItemStep("A"), FieldStep("match")),
@@ -495,7 +496,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("Web"), _rule("Mail")),
         NO_OWNS,
         Reading(
-            qos(_rule("Mail"), _rule("Web"), _rule("New")),
+            qos(_rule("Mail"), _rule("Web"), built_rule(_rule("New"))),
             notes=(Note(_at(*RULES_AT, ItemStep("New")), "not_idempotent"),),
             reached=(
                 _at(*RULES_AT, ItemStep("New")),
@@ -553,7 +554,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("Web")),
         NO_OWNS,
         Reading(
-            qos(_rule("Web"), _rule("New")),
+            qos(_rule("Web"), built_rule(_rule("New"))),
             notes=(Note(_at(*RULES_AT, ItemStep("+")), "not_idempotent"),),
             reached=(
                 _at(*RULES_AT, ItemStep("+")),
@@ -590,7 +591,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         qos(_rule("Web")),
         NO_OWNS,
         Reading(
-            qos(_rule("Web"), _rule("Mail"), _rule("Webb")),
+            qos(_rule("Web"), built_rule(_rule("Mail")), built_rule(_rule("Webb"))),
             notes=(Note(_at(*RULES_AT, ItemStep("Webb")), "close_name", ("Web",)),),
             reached=(
                 _at(*RULES_AT, ItemStep("Mail")),

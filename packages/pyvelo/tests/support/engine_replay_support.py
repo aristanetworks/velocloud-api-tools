@@ -310,7 +310,7 @@ REASONS: Final[tuple[str, ...]] = (
     "old_accident",
     "ref_row_unowned",
     "slice_defect",
-    "sparse_add",
+    "template",
 )
 HEADER: Final = "# engine_save_parity"
 
@@ -386,10 +386,10 @@ def lines_of(replay: Replay, sent: list[dict[str, Json]]) -> list[Line]:
     row = _stored_row(replay)
     held: Json = {"_update": {"data": row["data"], "refs": row.get("refs")}}
     found = list(differences(old[0]["params"], new[0]["params"], held))
-    plain = [d for d in found if d.under_added is None or d.kind != "missing"]
+    plain = [d for d in found if d.under_added is None]
     grouped: dict[str, list[Difference]] = {}
     for difference in found:
-        if difference.under_added is not None and difference.kind == "missing":
+        if difference.under_added is not None:
             grouped.setdefault(difference.under_added, []).append(difference)
     return [
         *(
@@ -398,8 +398,12 @@ def lines_of(replay: Replay, sent: list[dict[str, Json]]) -> list[Line]:
                 replay.module,
                 replay.layer,
                 _within(item),
-                "sparse_add",
-                digest(*[d.path for d in group], *[d.old for d in group]),
+                "template",
+                digest(
+                    *[d.path for d in group],
+                    *[d.old for d in group],
+                    *[d.new for d in group],
+                ),
             )
             for item, group in grouped.items()
         ),

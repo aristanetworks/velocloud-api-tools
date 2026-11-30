@@ -68,6 +68,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import is_secret
+from pyvelo.engine.templates import templated
 from pyvelo.engine.text import KeyScalar
 
 from .conform import conforms
@@ -78,6 +79,7 @@ __all__ = [
     "MUTATIONS",
     "PROPERTY_SETTINGS",
     "cases_of_two",
+    "completed",
     "conforms",
     "documents",
     "documents_and_edits",
@@ -322,6 +324,29 @@ def _without_secrets(place: Place, value: Json) -> Json:
     return value
 
 
+def _completed(place: Place, value: Json, scope: Scope) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None:
+        return value
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        done = {
+            key: _completed(child, value[key], scope)
+            for key, child in object_children(chosen, value)
+        }
+        return templated(chosen, scope, done)
+    if isinstance(node, List) and is_list(value):
+        return [
+            _completed(item_place(chosen, AtStep(index)), item, scope)
+            for index, item in enumerate(value)
+        ]
+    return value
+
+
+def completed(root: Object, value: Json, scope: Scope) -> Json:
+    return _completed(root_place(root), value, scope)
+
+
 def _required(named: Field | None) -> bool:
     return named is not None and named.required
 
@@ -543,8 +568,8 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root))
-    t = draw(reachable_edits(root, s, scope))
+    s = completed(root, draw(documents(root)), scope)
+    t = completed(root, draw(reachable_edits(root, s, scope)), scope)
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
         doc = document(

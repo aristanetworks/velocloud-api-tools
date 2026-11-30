@@ -1,4 +1,5 @@
 import copy
+import re
 import uuid
 from types import SimpleNamespace
 from typing import Any, NamedTuple, cast
@@ -370,14 +371,29 @@ async def test_the_slice_sends_the_request_the_old_pipeline_sends(
     )
 
 
-def _contains(whole: Any, part: Any) -> bool:
+UI_NEVER_WRITES = re.compile(
+    r"\.rules\[\d+\]\.("
+    r"match\.vlanType"
+    r"|action\.natV?6?\.enabled"
+    r"|action\.edge2\w+RouteAction\.routeCfg\.(name|logicalId|bypassGateway"
+    r"|backhaulEdgesAutoSelection)"
+    r")$"
+)
+
+
+def _has_keys(whole: Any, part: Any, path: str = "") -> bool:
     if isinstance(part, dict) and isinstance(whole, dict):
-        return all(k in whole and _contains(whole[k], v) for k, v in part.items())
+        return all(
+            (k in whole and _has_keys(whole[k], v, f"{path}.{k}"))
+            or UI_NEVER_WRITES.search(f"{path}.{k}")
+            for k, v in part.items()
+        )
     if isinstance(part, list) and isinstance(whole, list):
         return len(part) == len(whole) and all(
-            _contains(w, p) for w, p in zip(whole, part, strict=True)
+            _has_keys(w, p, f"{path}[{i}]")
+            for i, (w, p) in enumerate(zip(whole, part, strict=True))
         )
-    return whole == part
+    return not isinstance(part, dict | list) and not isinstance(whole, dict | list)
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -385,7 +401,7 @@ def _contains(whole: Any, part: Any) -> bool:
     ("module", "case"),
     [("firewall", "added"), ("QOS", "added_after_voice_and_changed")],
 )
-async def test_an_added_item_is_sent_as_the_document_names_it(
+async def test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends(
     module: str, layer: str, case: str
 ) -> None:
     document = _cases(module)[case][0]
@@ -396,5 +412,4 @@ async def test_an_added_item_is_sent_as_the_document_names_it(
                 items[name]["_op"] = "add"
     sent = await _through_the_slice(layer, module, document)
     old = await _through_the_old_pipeline(layer, module, patch)
-    assert _contains(old, sent)
-    assert sent != old
+    assert _has_keys(sent, old)

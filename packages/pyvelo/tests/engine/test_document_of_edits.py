@@ -15,7 +15,7 @@ from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
-from .document_support import PROFILE_QOS, QOS, RULES, qos
+from .document_support import PROFILE_QOS, QOS, RULES, built_rule, qos
 from .strategies import PROPERTY_SETTINGS, cases_of_two, strip_secrets
 from .test_target_lists import rule
 
@@ -68,11 +68,10 @@ def test_a_rename_under_the_same_alt_key_writes_the_new_name() -> None:
 
 def test_an_add_after_a_named_item_writes_its_place() -> None:
     s = qos(rule("Web"), rule("Mail"))
-    t = qos(rule("Web"), rule("Voice"), rule("Mail"))
+    voice = built_rule(rule("Voice"))
+    t = qos(rule("Web"), voice, rule("Mail"))
     doc = written(QOS, s, t, PROFILE_QOS)
-    assert doc == nest(
-        RULES, {"Voice": {**rule("Voice"), "_position": {"after": "Web"}}}
-    )
+    assert doc == nest(RULES, {"Voice": {**voice, "_position": {"after": "Web"}}})
 
 
 def test_a_delete_writes_the_delete_op() -> None:
