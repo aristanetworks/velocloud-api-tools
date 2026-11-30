@@ -236,7 +236,7 @@ def test_reached_leaves_out_an_untouched_sibling() -> None:
     stored = qos(rule("Web"), rule("Mail"))
     document: Json = {
         "segments": {
-            "Global Segment": {"rules": {"Web": {"match": {"dip": "1.1.1.1"}}}}
+            "Global Segment": {"rules": {"Web": {"match": {"dip": "192.0.2.1"}}}}
         }
     }
     reading = read(QOS, document, stored, ctx=Context(PROFILE_QOS))
@@ -344,12 +344,12 @@ def _rules_doc(rules: Json) -> Json:
 @pytest.mark.parametrize(
     "rules",
     [
-        {"Web": {"match": {"dip": "1.1.1.1"}}},
+        {"Web": {"match": {"dip": "192.0.2.1"}}},
         {"New": body(_position="first")},
         {"Old": {"_op": "delete"}},
-        {"Mail": {"_position": "first", "match": {"dip": "2.2.2.2"}}},
+        {"Mail": {"_position": "first", "match": {"dip": "198.51.100.2"}}},
         {"Web": {"name": "Web2", "_position": "last"}},
-        {"#1": {"match": {"dip": "3.3.3.3"}}},
+        {"#1": {"match": {"dip": "203.0.113.3"}}},
     ],
 )
 def test_every_edit_lies_under_a_reached_path(rules: Json) -> None:
