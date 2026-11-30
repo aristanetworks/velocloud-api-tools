@@ -76,6 +76,7 @@ type Category = Literal[
     "profile_flag_kept",
     "mask_over_null_refused",
     "template",
+    "exact_form",
     "known_defect",
 ]
 type Kind = Literal["same", "both_refused", "listed", "unlisted", "skipped"]
@@ -97,6 +98,7 @@ CATEGORIES: tuple[Category, ...] = (
     "profile_flag_kept",
     "mask_over_null_refused",
     "template",
+    "exact_form",
     "known_defect",
 )
 
@@ -428,7 +430,20 @@ _OLD_CHECKS: dict[str, _Check] = {
 }
 
 
+def _states_exact(patch: object) -> bool:
+    if isinstance(patch, Mapping):
+        entries = cast("Mapping[object, object]", patch)
+        if "_exact" in entries or entries.get("_op") == "replace":
+            return True
+        return any(_states_exact(value) for value in entries.values())
+    if isinstance(patch, list):
+        return any(_states_exact(value) for value in cast("list[object]", patch))
+    return False
+
+
 def _old_refused(old: BaseException, new: Reading, case: _Case) -> Category | None:
+    if _states_exact(case.patch):
+        return "exact_form"
     kind = _old_kind(old)
     edits = case.edits_to(new.value)
     if kind in _OLD_CHECKS:

@@ -854,3 +854,45 @@ def test_an_anchor_on_an_item_added_after_each_other_is_refused() -> None:
         "anchor",
         RULES.child(ItemStep("Web")),
     )
+
+
+def _profile(document: Json, stored: Json) -> Json:
+    return target(QOS, document, stored, ctx=Context(PROFILE_QOS, new_id=lambda: "n"))
+
+
+def test_a_replaced_rule_is_its_new_body_in_its_place_with_its_stored_id() -> None:
+    stored = qos(
+        rule("Web", ruleLogicalId="a", match={"dscp": 5}, level=2),
+        rule("Mail", ruleLogicalId="b"),
+    )
+    site = body(match={"sport_low": 80})
+    found = _profile(nest(RULES, {"Web": {"_op": "replace", **site}}), stored)
+    (want,) = rules_of(_profile(nest(RULES, {"Web": site}), qos()))
+    assert is_dict(want)
+    mail = rule("Mail", ruleLogicalId="b")
+    assert rules_of(found) == [{**want, "ruleLogicalId": "a"}, mail]
+
+
+def test_a_replace_of_a_rule_that_is_not_there_creates_it() -> None:
+    replaced = _profile(nest(RULES, {"Web": {"_op": "replace", **body()}}), qos())
+    assert replaced == _profile(nest(RULES, {"Web": body()}), qos())
+
+
+def test_a_replace_equal_to_the_stored_rule_plans_nothing() -> None:
+    doc = nest(RULES, {"Web": {"_op": "replace", **body()}})
+    once = _profile(doc, qos(rule("Web", ruleLogicalId="a")))
+    reading = read_document(QOS, doc, once, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, once, reading, PROFILE_QOS) == ()
+
+
+def test_a_replaced_map_entry_is_its_new_body() -> None:
+    root, field, _ = _object_map()
+    stored: Json = {field.wire: {"a": {"cidrIp": "10.0.0.1", "description": "d"}}}
+    doc = {field.wire: {"a": {"_op": "replace", "cidrIp": "10.0.0.2"}}}
+    assert target(root, doc, stored) == {field.wire: {"a": {"cidrIp": "10.0.0.2"}}}
+
+
+def test_an_exact_item_of_a_list_value_is_refused() -> None:
+    doc = nest(RULES, [{"_exact": rule("Web")}])
+    error = refused(QOS, doc, qos(rule("Web")), ctx=Context(PROFILE_QOS))
+    assert error.rule == "directive"

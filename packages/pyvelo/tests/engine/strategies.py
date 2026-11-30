@@ -42,6 +42,7 @@ from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
+    field_place,
     item_place,
     object_children,
     root_place,
@@ -677,7 +678,7 @@ def _item_operation(
 ) -> Json:
     at, chosen, items = site
     here = _lookup(doc, at)
-    options = ["delete", "add", *(["position"] if items else [])]
+    options = ["delete", "add", *(["position", "replace"] if items else [])]
     match rng.choice(options):
         case "delete":
             event("item operation: delete")
@@ -688,6 +689,13 @@ def _item_operation(
                 return doc
             event("item operation: add")
             return _put(doc, at, f"__fresh_{serial}", body)
+        case "replace":
+            body = _required_body(chosen, rng)
+            if body is None:
+                return doc
+            event("item operation: replace")
+            selector = selector_of(chosen, items, rng.randrange(len(items)), scope)
+            return _put(doc, at, selector, {"_op": "replace", **body})
         case _:
             event("item operation: position")
             selector = selector_of(chosen, items, rng.randrange(len(items)), scope)
@@ -705,6 +713,41 @@ def _subset(value: Json, rng: Chooser) -> Json:
     return {key: _subset(value[key], rng) for key in keep}
 
 
+def _objects(
+    place: Place, doc: Json, at: tuple[str, ...], found: list[tuple[str, ...]]
+) -> None:
+    obj = place.node
+    if not isinstance(obj, Object) or not is_dict(doc):
+        return
+    for key, value in doc.items():
+        named = obj.by_key(key)
+        if (
+            named is None
+            or not isinstance(named.node, Object)
+            or not is_dict(value)
+            or any(k.startswith("_") for k in value)
+        ):
+            continue
+        found.append((*at, key))
+        _objects(field_place(place, named), value, (*at, key), found)
+
+
+def _exact_at(doc: Json, at: tuple[str, ...]) -> Json:
+    assert is_dict(doc)
+    if len(at) == 1:
+        return {**doc, at[0]: {"_exact": doc[at[0]]}}
+    return {**doc, at[0]: _exact_at(doc[at[0]], at[1:])}
+
+
+def _with_exact(root: Object, doc: Json, rng: Chooser) -> Json:
+    found: list[tuple[str, ...]] = []
+    _objects(root_place(root), doc, (), found)
+    if not found or not chance(rng, 0.3):
+        return doc
+    event("exact object")
+    return _exact_at(doc, rng.choice(found))
+
+
 def _with_operations(
     root: Object, doc: Json, s: Json, scope: Scope, rng: Chooser
 ) -> Json:
@@ -714,7 +757,7 @@ def _with_operations(
     for serial in range(rng.randrange(0, 3)):
         if sites:
             doc = _item_operation(doc, rng.choice(sites), scope, rng, serial)
-    return doc
+    return _with_exact(root, doc, rng)
 
 
 def _expressible(

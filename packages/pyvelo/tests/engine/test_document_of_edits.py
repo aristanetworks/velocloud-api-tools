@@ -49,6 +49,13 @@ HOPS = schema_of(_Hops)
 LOOSE = schema_of(_Loose)
 
 
+class _Holder(VcoModel):
+    loose: _Loose | MISSING = MISSING
+
+
+HOLDER = schema_of(_Holder)
+
+
 def written(root: Object, s: Json, t: Json, scope: Scope) -> Json:
     kept_s, kept_t = copy_json(s), copy_json(t)
     edits = diff(root, s, t, scope)
@@ -171,6 +178,18 @@ def test_a_changed_server_owned_alt_key_is_not_expressible() -> None:
 def test_removing_a_nullable_field_with_no_default_is_not_expressible() -> None:
     error = refusal(LOOSE, {"note": "kept"}, {}, UNSCOPED)
     assert error.path == Path((FieldStep("note"),))
+
+
+def test_removing_a_nullable_field_with_no_default_writes_its_object_exactly() -> None:
+    s: Json = {"loose": {"note": "kept", "hops": {}}}
+    t: Json = {"loose": {"hops": {}}}
+    assert written(HOLDER, s, t, UNSCOPED) == {"loose": {"_exact": {"hops": {}}}}
+
+
+def test_an_object_holding_an_unmodeled_key_is_not_written_exactly() -> None:
+    s: Json = {"loose": {"note": "kept", "legacy": 1}}
+    error = refusal(HOLDER, s, {"loose": {"legacy": 3}}, UNSCOPED)
+    assert error.path == Path((FieldStep("loose"), FieldStep("note")))
 
 
 def test_removing_a_stored_unmodeled_key_is_not_expressible() -> None:

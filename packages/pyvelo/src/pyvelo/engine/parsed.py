@@ -11,7 +11,7 @@ from pyvelo.engine.text import KeyValue, key_text
 
 NEW: Final = "+"
 
-type ItemOp = Literal["merge", "add", "delete"]
+type ItemOp = Literal["merge", "add", "delete", "replace"]
 type Edge = Literal["first", "last", "before", "after"]
 type SelectorForm = Literal["new", "position", "key", "text"]
 
@@ -90,6 +90,7 @@ class Chosen:
 class Fields:
     path: Path
     stated: tuple[Stated | Chosen | Refused, ...]
+    exact: bool = False
 
 
 @dataclass(frozen=True, slots=True)

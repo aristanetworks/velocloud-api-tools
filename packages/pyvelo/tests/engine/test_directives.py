@@ -5,8 +5,8 @@ from .test_owners import engine_sources
 PARSER = {"pyvelo.engine.parsed", "pyvelo.engine.grammar"}
 INTERPRETER = {"pyvelo.engine.reading"}
 PAIRING = {"pyvelo.engine.pairing"}
-DIRECTIVE_KEYS = {"_op", "_position", "_pin"}
-GRAMMAR_CONSTANTS = {"OP", "POSITION", "PIN", "NEW"}
+DIRECTIVE_KEYS = {"_op", "_position", "_pin", "_exact"}
+GRAMMAR_CONSTANTS = {"OP", "POSITION", "PIN", "EXACT", "NEW"}
 GRAMMAR_NAMES = GRAMMAR_CONSTANTS | {"op_of", "wanted"}
 GRAMMAR_PRIVATE = {"_op_of", "_wanted"}
 SELECTOR_NAMES = {"position_of", "written_key", "parsed_key", "is_new", "NEW"}

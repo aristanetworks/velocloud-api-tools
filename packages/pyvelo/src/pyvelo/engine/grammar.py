@@ -1,5 +1,6 @@
 import math
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import cast
 
 from pyvelo.engine import choices
@@ -91,6 +92,9 @@ OP = "_op"
 POSITION = "_position"
 
 
+EXACT = "_exact"
+
+
 _DIRECTIVES = frozenset((OP, POSITION))
 
 
@@ -107,6 +111,8 @@ def _op_of(value: Json) -> _Op | None:
             return "merge", body, position
         case "add":
             return "add", body, position
+        case "replace":
+            return "replace", body, position
         case "delete" if len(value) == 1:
             return "delete", body, position
         case _:
@@ -273,6 +279,9 @@ def _items(
         parsed = (
             None if kind == "delete" else parse_value(item_place(at, step), body, scope)
         )
+        if parsed is not None and is_exact(parsed):
+            entries.append(_refused_entry(selector, value))
+            continue
         where = place.path.child(step)
         entries.append(
             ItemStatement(
@@ -303,6 +312,9 @@ def _entries(
             if kind == "delete"
             else parse_value(entry_place(at, step.key), body, scope)
         )
+        if parsed is not None and is_exact(parsed):
+            entries.append(_refused_entry(key, value))
+            continue
         entries.append(EntryStatement(place.path.child(step), key, kind, parsed))
     return Entries(place.path, node, tuple(entries))
 
@@ -348,7 +360,41 @@ def _reading(
             return None
 
 
+def is_exact(statement: Statement) -> bool:
+    match statement:
+        case Fields(exact=exact):
+            return exact
+        case Choice(readings=readings):
+            return any(is_exact(read) for _, read in readings)
+        case _:
+            return False
+
+
+def exactly(statement: Statement, *, exact: bool = True) -> Statement | None:
+    """The object statement made exact or not, or None where no object is exact."""
+    match statement:
+        case Fields():
+            return replace(statement, exact=exact)
+        case Choice(readings=readings) if all(
+            isinstance(read, Fields) for _, read in readings
+        ):
+            return Choice(
+                statement.path,
+                tuple((node, replace(read, exact=exact)) for node, read in readings),
+            )
+        case _:
+            return None if exact else statement
+
+
+def shown(statement: Statement) -> Json:
+    """The statement printed without its exact form."""
+    return unparse(cast("Statement", exactly(statement, exact=False)))
+
+
 def _mapping(place: Place, document: dict[str, Json], scope: Scope | None) -> Statement:
+    if len(document) == 1 and is_dict(inner := document.get(EXACT)):
+        found = exactly(_mapping(place, inner, scope))
+        return Refused("directive", document) if found is None else found
     readings = [
         (node, found)
         for node in node_variants(place.node)
@@ -462,6 +508,8 @@ def _composite(statement: Pin | Fields | Items | Entries | Choice | Exact) -> Js
     match statement:
         case Pin(value=value):
             return {PIN: unparse(value)}
+        case Fields(stated=entries, exact=True):
+            return {EXACT: dict(_mapped(entry) for entry in entries)}
         case Fields(stated=entries) | Items(entries=entries) | Entries(entries=entries):
             return dict(_mapped(entry) for entry in entries)
         case Choice(readings=readings):

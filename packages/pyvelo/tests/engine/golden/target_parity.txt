@@ -306,6 +306,7 @@ packages/pyvelo/tests/test_patch_lists.py::test_value_refusals[patch3-names[zz]]
 packages/pyvelo/tests/test_patch_messages.py::test_a_built_map_refusal_names_the_json_form	missing_name_creates	old no_item	dffc40f0d221	1
 packages/pyvelo/tests/test_patch_messages.py::test_a_refusal_that_names_a_helper_names_its_json_form[patch19-add(]	missing_name_creates	old no_item	dffc40f0d221	1
 packages/pyvelo/tests/test_patch_messages.py::test_a_refusal_that_names_a_helper_names_its_json_form[patch9-add(]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch30-operation]	exact_form	old operation	5a81b4e866a5	1
 packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch44-no_item]	missing_name_creates	old no_item	dffc40f0d221	1
 packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch45-no_item]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
 packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch46-no_item]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1

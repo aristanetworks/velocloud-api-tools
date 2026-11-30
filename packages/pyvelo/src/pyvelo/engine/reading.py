@@ -8,6 +8,7 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.grammar import (
     NEW,
+    is_exact,
     key_parts,
     key_shown,
     keyed,
@@ -48,6 +49,7 @@ from pyvelo.engine.owned import Owns, matches, under
 from pyvelo.engine.pairing import (
     ListKeys,
     Selection,
+    alt_fields,
     alt_of,
     close_names,
     holding,
@@ -635,6 +637,7 @@ class Reader:
         obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
+        stored = self.cleared(place, obj, fields, stored)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
         stated = self.with_owned(within, _given(place, fields))
         outcomes: dict[str, _Outcome] = {}
@@ -662,6 +665,21 @@ class Reader:
                     raise DocumentError(at, "flag_contradicts")
                 self.reached.append(at)
         return turned
+
+    def cleared(
+        self, place: Place, obj: Object, fields: Fields, stored: Value
+    ) -> Value:
+        if not fields.exact:
+            return stored
+        self.reached.append(place.path)
+        if not is_dict(stored):
+            return stored
+        return {
+            key: value
+            for key, value in stored.items()
+            if (named := obj.by_key(key)) is None
+            or is_owned(field_place(place, named), self.scope)
+        }
 
     def chosen(
         self,
@@ -806,7 +824,7 @@ class Reader:
         local = layers.is_local(slot.named, slot.old)
         if _blank(stmt) and not pinned and not local:
             return _KEEP
-        if _is_mapping(stmt):
+        if _is_mapping(stmt) and not is_exact(stmt):
             base = self.base(slot, whole=whole)
             new = self.plain(slot.here, stmt, base, slot.profile)
         else:
@@ -988,6 +1006,8 @@ class Reader:
             prof = layers.profile_counterpart(
                 here, profile, step, edge_item, self.scope
             )
+            if is_exact(item):
+                raise DocumentError(at.path, "directive")
             if was is None:
                 result.append(self.built(at, item, prof, step_text(step)))
                 self.close(here, at.path, result[-1], stored)
@@ -1028,7 +1048,11 @@ class Reader:
             elif key in stored:
                 if entry.op == "add":
                     raise DocumentError(at.path, "exists")
-                result[key] = self.item(at, _body(entry), stored[key], prof)
+                if entry.op == "replace":
+                    self.reached.append(at.path)
+                    result[key] = self.built(at, _body(entry), prof, key, whole=False)
+                else:
+                    result[key] = self.item(at, _body(entry), stored[key], prof)
             else:
                 self.reached.append(at.path)
                 result[key] = self.built(at, _body(entry), prof, key)
@@ -1082,7 +1106,7 @@ class Reader:
             )
             fields = replace(fields, stated=kept)
         body = self.object(chosen, fields, ABSENT, profile)
-        if not is_dict(body):
+        if not is_dict(body) or fields.exact:
             return body
         before = was.node if was is not None and isinstance(was.node, Object) else obj
         stated = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
@@ -1294,6 +1318,8 @@ class _Items:
             raise DocumentError(where, "duplicate")
         if statement.op == "merge" and statement.position is None and not self.objects:
             raise DocumentError(where, "directive")
+        if statement.op == "replace" and not self.objects:
+            raise DocumentError(where, "directive")
         self.named[index] = where
         if unstable:
             self.reader.note(where, "not_idempotent")
@@ -1437,7 +1463,10 @@ class _Items:
             self.here, self.profile, step, item, self.scope
         )
         at = item_place(self.here, cast("ItemStep | AtStep", step))
-        value = self.reader.item(at, _body(entry.statement), item, prof)
+        if entry.statement.op == "replace":
+            value = self.replaced(at, entry, item, prof)
+        else:
+            value = self.reader.item(at, _body(entry.statement), item, prof)
         renamed = key_of(self.here, value, self.scope)
         if renamed != key_of(self.here, item, self.scope):
             self.reader.ordered.append(self.here.path)
@@ -1445,6 +1474,19 @@ class _Items:
                 self.reader.reached.append(self.here.path.child(ItemStep(renamed)))
             if Note(entry.where, "not_idempotent") not in self.reader.notes:
                 self.reader.note(entry.where, "not_idempotent")
+        return value
+
+    def replaced(self, at: Place, entry: Entry, item: Json, profile: Value) -> Json:
+        self.reader.reached.append(entry.where)
+        body = _body(entry.statement)
+        key = key_of(self.here, item, self.scope)
+        if key is not None and key_fields(self.here) is not None:
+            parts = key_parts(key)
+            body = keyed(self.here, body, parts, self.scope, entry.where, keep=True)
+        text = step_text(entry.where.steps[-1])
+        value = self.reader.built(at, body, profile, text, whole=False)
+        for chain in alt_fields(self.here, item):
+            value = _restored(value, item, chain)
         return value
 
     def ids(self, item: Json) -> tuple[str | None, str | None]:
@@ -1500,6 +1542,27 @@ class _Items:
                 raise DocumentError(entry.where, "anchor", {"anchor": anchor.text})
             place_slot(order, entry.slot, to)
         return list_result(old, self.stored, [values[slot] for slot in order])
+
+
+def _restored(value: Json, stored: Json, chain: tuple[Field, ...]) -> Json:
+    found = stored
+    for named in chain:
+        key = named.held_key(found) if is_dict(found) else None
+        if key is None or not is_dict(found):
+            return value
+        found = found[key]
+    if not is_dict(value):
+        return value
+    result = dict(value)
+    holder = result
+    for named in chain[:-1]:
+        key = named.held_key(holder) or named.wire
+        below = holder.get(key)
+        holder[key] = below = dict(below) if is_dict(below) else {}
+        holder = below
+    leaf = chain[-1]
+    holder[leaf.held_key(holder) or leaf.wire] = copy_json(found)
+    return result
 
 
 def _refuse_position(where: Path, statement: ItemStatement) -> None:

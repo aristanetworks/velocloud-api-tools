@@ -13,6 +13,7 @@ from pyvelo.engine.diff import (
 from pyvelo.engine.grammar import (
     entry_statement,
     entry_step,
+    exactly,
     parse,
     parse_at,
     selector_at,
@@ -29,6 +30,7 @@ from pyvelo.engine.json import (
     copy_json,
     is_dict,
     is_list,
+    same_json,
 )
 from pyvelo.engine.normalize import (
     default_of,
@@ -243,9 +245,19 @@ class _Writer:
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope):
                 continue
-            found = self.field(
-                place, key, child, a.get(key, ABSENT), b.get(key, ABSENT), exact=exact
-            )
+            try:
+                found = self.field(
+                    place,
+                    key,
+                    child,
+                    a.get(key, ABSENT),
+                    b.get(key, ABSENT),
+                    exact=exact,
+                )
+            except DocumentError as error:
+                if error.path != child.path or key in b:
+                    raise
+                return self.exactly(place, a, b, error)
             if isinstance(found, Absent):
                 continue
             if child.field is not None:
@@ -253,6 +265,25 @@ class _Writer:
             else:
                 stated.append(unmodeled(key, unparse(found)))
         return self.choosing(place, a, b, Fields(place.path, tuple(stated)))
+
+    def exactly(
+        self,
+        place: Place,
+        a: dict[str, Json],
+        b: dict[str, Json],
+        error: DocumentError,
+    ) -> Fields:
+        """The object stated exactly, where a key it drops has no other form."""
+        obj = cast("Object", place.node)
+        kept = {k: v for k, v in a.items() if obj.by_key(k) is None}
+        if place.field is None or any(
+            k not in b or not same_json(b[k], v) for k, v in kept.items()
+        ):
+            raise error
+        found = exactly(parse_at(place, strip_owned(place, b, self.scope), self.scope))
+        if not isinstance(found, Fields):
+            raise error
+        return found
 
     def field(  # noqa: PLR0913 (the field's place, key and both values)
         self,

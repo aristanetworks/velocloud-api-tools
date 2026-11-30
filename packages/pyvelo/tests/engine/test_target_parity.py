@@ -612,3 +612,15 @@ def test_the_terminal_line_appears_only_when_there_is_something_to_look_at() -> 
     assert summary_line("parity", {"unlisted": 2, "golden_stale": 1}, "r.json") == (
         "parity: 2 unlisted, 1 golden stale (see .pytest_cache/r.json)"
     )
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [{"rows": {"a": {"_op": "replace"}}}, {"inner": {"_exact": {}}}],
+    ids=str,
+)
+def test_a_form_the_old_reading_lacks_is_listed_as_the_exact_form(
+    patch: dict[str, object],
+) -> None:
+    old = refusal("operation", "rows", "a")
+    assert classify(old, Reading({}), patch, (), UNSCOPED, root=ROWS) == "exact_form"

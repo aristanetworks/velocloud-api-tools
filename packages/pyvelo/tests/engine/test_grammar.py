@@ -16,6 +16,7 @@ from pyvelo.engine.grammar import (
     refusals,
     unparse,
 )
+from pyvelo.engine.json import Json
 from pyvelo.engine.parsed import (
     Choice,
     Entries,
@@ -44,7 +45,6 @@ from .strategies import PROPERTY_SETTINGS
 from .test_document_laws import Case, cases_with_patch
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
     from pyvelo.engine.text import KeyScalar
 
 DEVICE = schema_of(DeviceSettingsData)
@@ -415,6 +415,77 @@ def test_a_pin_in_an_item_body_is_refused_as_a_directive() -> None:
     assert isinstance(entry, ItemStatement)
     assert isinstance(entry.body, Fields)
     assert entry.body.stated == (Refused("directive", 1, "_pin"),)
+
+
+SERVICES = FIREWALL.field("services").wire
+
+
+def test_an_exact_object_is_its_fields_marked_exact_and_prints_as_written() -> None:
+    written: Json = {SERVICES: {"_exact": {"loggingEnabled": True}}}
+    parsed = parse(FIREWALL, written, PROFILE_FW)
+    found = _field(parsed, SERVICES)
+    assert isinstance(found, Fields)
+    assert found.exact
+    assert [e.key for e in found.stated if isinstance(e, Stated)] == ["loggingEnabled"]
+    assert unparse(parsed) == written
+    assert parse(FIREWALL, unparse(parsed), PROFILE_FW) == parsed
+
+
+@pytest.mark.parametrize(
+    "written",
+    [{"_exact": {}, "loggingEnabled": True}, {"_exact": True}, {"_exact": None}],
+    ids=str,
+)
+def test_an_exact_form_that_is_not_one_object_is_refused(written: Json) -> None:
+    found = _field(parse(FIREWALL, {SERVICES: written}, PROFILE_FW), SERVICES)
+    assert isinstance(found, Fields)
+    assert [e.rule for e in found.stated if isinstance(e, Refused)] == ["directive"]
+
+
+def test_an_exact_form_where_no_object_is_held_is_refused() -> None:
+    written: Json = {"_exact": {"a": {}}}
+    found = _field(parse(DEVICE, {"segments": written}, None), "segments")
+    assert found == Refused("directive", written)
+
+
+def test_an_item_replaced_keeps_its_selector_op_body_and_position() -> None:
+    document: Json = {
+        "segments": {"a": {"_op": "replace", "_position": "first", "vpn": {}}}
+    }
+    parsed = parse(DEVICE, document, None)
+    segments = _field(parsed, "segments")
+    assert isinstance(segments, Items)
+    (entry,) = segments.entries
+    assert isinstance(entry, ItemStatement)
+    assert (entry.selector.text, entry.op, entry.position) == (
+        "a",
+        "replace",
+        Position("first", None),
+    )
+    assert isinstance(entry.body, Fields)
+    assert unparse(parsed) == document
+    assert parse(DEVICE, unparse(parsed), None) == parsed
+
+
+def test_a_map_entry_replaced_keeps_its_key_and_body() -> None:
+    document: Json = {"loopbackInterfaces": {"loop1": {"_op": "replace"}}}
+    parsed = parse(DEVICE, document, None)
+    entries = _field(parsed, "loopbackInterfaces")
+    assert isinstance(entries, Entries)
+    (entry,) = entries.entries
+    assert isinstance(entry, EntryStatement)
+    assert (entry.key, entry.op) == ("loop1", "replace")
+    assert unparse(parsed) == document
+
+
+def test_an_exact_body_of_an_item_or_entry_is_refused_as_a_directive() -> None:
+    body: Json = {"_exact": {"description": "d"}}
+    document: Json = {"segments": {"a": body}, "loopbackInterfaces": {"loop1": body}}
+    parsed = parse(DEVICE, document, None)
+    assert [(r.rule, r.key) for r in refusals(parsed)] == [
+        ("directive", "a"),
+        ("directive", "loop1"),
+    ]
 
 
 def test_refusals_lists_every_refusal_in_walk_order() -> None:

@@ -31,9 +31,14 @@ from .document_support import over
 class Places:
     places: set[Path] = field(default_factory=set[Path])
     ordered: set[Path] = field(default_factory=set[Path])
+    named: set[Path] = field(default_factory=set[Path])
 
     def __or__(self, other: "Places") -> "Places":
-        return Places(self.places | other.places, self.ordered | other.ordered)
+        return Places(
+            self.places | other.places,
+            self.ordered | other.ordered,
+            self.named | other.named,
+        )
 
 
 def _under(a: Path, b: Path) -> bool:
@@ -84,6 +89,8 @@ def under(found: Places, edit: Edit) -> bool:
 
 
 def beside(found: Places, edit: Edit) -> bool:
+    if isinstance(edit, Remove) and edit.path in found.named:
+        return True
     return under(found, edit) or any(_under(edit.path, p) for p in found.places)
 
 
@@ -120,6 +127,9 @@ class _Walk:
 
     def statement(self, place: Place, statement: Statement, held: Json) -> None:
         match statement:
+            case Fields(exact=True):
+                self.found.places.add(place.path)
+                self.fields(place, statement, held)
             case Fields(stated=()) | Items(entries=()) | Entries(entries=()):
                 if not (is_list if isinstance(statement, Items) else is_dict)(held):
                     self.found.places.add(place.path)
@@ -209,8 +219,11 @@ class _Walk:
         index = found[0]
         step = item_step(at, stored, index, self.scope)
         here = item_place(at, step)
-        if entry.body is None:
+        if entry.op != "delete":
+            self.found.named.add(here.path)
+        if entry.body is None or entry.op == "replace":
             self.found.places.add(here.path)
+        if entry.body is None:
             return
         self.statement(here, entry.body, stored[index])
         was = key_of(at, stored[index], self.scope)

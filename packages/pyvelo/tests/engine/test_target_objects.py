@@ -490,3 +490,38 @@ def test_a_field_that_goes_with_the_old_kind_leaves_nothing_reached() -> None:
     reading = read(schema_of(_Port), document, stored)
     gone = Path((FieldStep("port"), FieldStep("passWord")))
     assert gone not in reading.reached
+
+
+class _Holder(VcoModel):
+    probe: _Probe = ModelField(default_factory=_Probe)
+
+
+HOLDER = schema_of(_Holder)
+
+
+def test_an_exact_object_drops_what_it_does_not_state_and_keeps_server_owned() -> None:
+    stored: Json = {"probe": {"count": 3, "note": "n", "stamp": "s", "extra": 1}}
+    doc: Json = {"probe": {"_exact": {"someValue": 2}}}
+    found = read_document(HOLDER, doc, stored).value
+    assert found == {"probe": {"stamp": "s", "extra": 1, "someValue": 2}}
+
+
+def test_an_exact_object_equal_to_the_stored_one_plans_nothing() -> None:
+    stored: Json = {"probe": {"count": 3, "stamp": "s"}}
+    doc: Json = {"probe": {"_exact": {"count": 3}}}
+    reading = read_document(HOLDER, doc, stored)
+    assert plan_edits(HOLDER, stored, reading, UNSCOPED) == ()
+
+
+def test_an_exact_object_on_an_inherited_edge_field_takes_nothing_of_the_profile() -> (
+    None
+):
+    profile: Json = {"services": {"loggingEnabled": True, "ssh": {"enabled": True}}}
+    doc: Json = {"services": {"_exact": {"loggingEnabled": False}}}
+    ctx = Context(EDGE_FW, profile=profile)
+    found = read_document(FIREWALL, doc, {}, ctx=ctx).value
+    assert is_dict(found)
+    services = found["services"]
+    assert is_dict(services)
+    assert "ssh" not in services
+    assert services["loggingEnabled"] is False

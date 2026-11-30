@@ -627,24 +627,44 @@ def item_step(
     return AtStep(index)
 
 
+def _chain(start: Place, dotted: str) -> tuple[Field, ...] | None:
+    here = start
+    chain: list[Field] = []
+    for attr in dotted.split("."):
+        if not isinstance(here.node, Object):
+            return None
+        field = next((f for f in here.node.fields if f.attr == attr), None)
+        if field is None:
+            return None
+        chain.append(field)
+        here = field_place(here, field)
+    return tuple(chain)
+
+
 def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:
     identity = _identity(place)
     if not isinstance(identity, Keyed):
         return None
     chains: list[tuple[Field, ...]] = []
     for dotted in identity.key:
-        here = _item(place)
-        chain: list[Field] = []
-        for attr in dotted.split("."):
-            if not isinstance(here.node, Object):
-                return None
-            field = next((f for f in here.node.fields if f.attr == attr), None)
-            if field is None:
-                return None
-            chain.append(field)
-            here = field_place(here, field)
-        chains.append(tuple(chain))
+        chain = _chain(_item(place), dotted)
+        if chain is None:
+            return None
+        chains.append(chain)
     return tuple(chains)
+
+
+def alt_fields(place: Place, item: Json) -> tuple[tuple[Field, ...], ...]:
+    """The fields that hold an item's stored IDs: its alt key and its new-item ID."""
+    identity = _identity(place)
+    start = variant(_item(place), item)
+    if start is None:
+        return ()
+    paths = [identity.alt] if isinstance(identity, Keyed) and identity.alt else []
+    own = _alt_path(_item(place), item)
+    paths.extend([] if own is None else [own])
+    found = (_chain(start, dotted) for dotted in dict.fromkeys(paths))
+    return tuple(chain for chain in found if chain is not None)
 
 
 def _key_places(place: Place) -> tuple[Place, ...] | None:
