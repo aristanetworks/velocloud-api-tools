@@ -629,9 +629,7 @@ class _Composer:
         if written is None or entry.selector.index is not None:
             raise self.refuse(entry.path, pp)
         if key_fields(at) is not None:
-            fold = isinstance(node.identity, Keyed) and node.identity.fold_case
-            parts = key_parts(written)
-            built = keyed(at, _body(entry), parts, None, fold=fold, where=entry.path)
+            built = keyed(at, _body(entry), key_parts(written), None, entry.path)
             return _seen(built, entry.path)
         if node_objects(node.item):
             raise self.refuse(entry.path, pp)

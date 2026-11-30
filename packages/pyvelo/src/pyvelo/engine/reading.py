@@ -60,7 +60,6 @@ from pyvelo.engine.pairing import (
     position_of,
     selection,
     typed_text,
-    written_key,
 )
 from pyvelo.engine.parsed import (
     Choice,
@@ -79,6 +78,7 @@ from pyvelo.engine.parsed import (
     Pin,
     Position,
     Refused,
+    Selector,
     Stated,
     Statement,
 )
@@ -424,8 +424,16 @@ def _refuse_selector_entry(
         raise DocumentError(where, "no_item")
 
 
-def _names_nothing(place: Place, selector: str, written: KeyValue | None) -> bool:
-    if written is not None or position_of(selector) is not None:
+def _names_refused(
+    path: Path, error: NameNotFound | NamesNotLoaded, text: str
+) -> DocumentError:
+    return DocumentError(
+        path, "names", {"identity": error.identity.__name__, "text": text}
+    )
+
+
+def _names_nothing(place: Place, selector: Selector) -> bool:
+    if selector.key is not None or selector.index is not None:
         return False
     node = place.node
     identity = node.identity if isinstance(node, List) else None
@@ -708,8 +716,7 @@ class Reader:
         try:
             return resolve_text(slot.named, text, self.ctx.names)
         except (NameNotFound, NamesNotLoaded) as error:
-            data: dict[str, Json] = {"identity": error.identity.__name__, "text": text}
-        raise DocumentError(slot.here.path, "names", data)
+            raise _names_refused(slot.here.path, error, text) from None
 
     def owned(self, slot: _Slot, value: Json) -> _Outcome:
         old = slot.old
@@ -869,8 +876,7 @@ class Reader:
             return fill_named(obj, value, self.ctx.names)
         except (NameNotFound, NamesNotLoaded) as error:
             shown = error.text if isinstance(error, NameNotFound) else text
-            data: dict[str, Json] = {"identity": error.identity.__name__, "text": shown}
-        raise DocumentError(here.path, "names", data)
+            raise _names_refused(here.path, error, shown) from None
 
     def close(self, here: Place, where: Path, value: Json, stored: list[Json]) -> None:
         key = key_of(here, value, self.scope)
@@ -1187,8 +1193,8 @@ class _Items:
         if isinstance(statement, Refused):
             step = selector_step(cast("str", statement.key))
             raise DocumentError(self.here.path.child(step), statement.rule)
-        selector = statement.selector.text
-        where = self.here.path.child(selector_step(selector))
+        selector = statement.selector
+        where = self.here.path.child(selector_step(selector.text))
         if self.reader.building and statement.op != "add":
             raise DocumentError(where, "directive")
         if statement.new:
@@ -1234,42 +1240,32 @@ class _Items:
         self.entries.append(Entry(where, statement, index, new=False, to=to))
 
     def missing(self, where: Path, statement: ItemStatement) -> None:
-        selector = statement.selector.text
-        written = written_key(self.here, selector)
-        if _names_nothing(self.here, selector, written):
+        selector = statement.selector
+        if _names_nothing(self.here, selector):
             raise DocumentError(where, "no_item")
         if statement.op == "delete":
-            names = close_names(selector, self.stored_names())
+            names = close_names(selector.text, self.stored_names())
             self.reader.note(where, "nothing_to_delete", names)
             return
-        if written is None or position_of(selector) is not None:
+        if selector.key is None or selector.index is not None:
             raise DocumentError(where, "no_item")
-        where = self.here.path.child(ItemStep(written))
+        where = self.here.path.child(ItemStep(selector.key))
         body = _body(statement)
         if key_fields(self.here) is not None:
-            parts = key_parts(written)
-            given = keyed(self.here, body, parts, self.scope, fold=self.fold)
+            parts = key_parts(selector.key)
+            given = keyed(self.here, body, parts, self.scope, where)
         elif self.objects:
             raise DocumentError(where, "no_item")
         elif not _blank(body):
             raise DocumentError(where, "directive")
         else:
-            given = Given(where, cast("KeyScalar", written))
-        self.add(where, statement, given, selector)
+            given = Given(where, cast("KeyScalar", selector.key))
+        self.add(where, statement, given, selector.text)
 
     @property
     def objects(self) -> bool:
         node = self.here.node
         return isinstance(node, List) and bool(node_objects(node.item))
-
-    @property
-    def fold(self) -> bool:
-        node = self.here.node
-        return (
-            isinstance(node, List)
-            and isinstance(node.identity, Keyed)
-            and node.identity.fold_case
-        )
 
     def add(
         self, where: Path, statement: ItemStatement, given: Statement, text: str
@@ -1310,22 +1306,19 @@ class _Items:
             if (key := key_of(self.here, item, self.scope)) is not None
         ]
 
-    def canonical(self, selector: str) -> str | None:
+    def canonical(self, selector: Selector) -> str | None:
         chains = key_fields(self.here)
-        written = written_key(self.here, selector)
-        if chains is None or len(chains) != 1 or written is None:
+        if chains is None or len(chains) != 1 or selector.key is None:
             return None
         try:
-            return canonical_key(chains[0][-1], str(written), self.reader.ctx.names)
+            return canonical_key(
+                chains[0][-1], str(selector.key), self.reader.ctx.names
+            )
         except NamesNotLoaded as error:
-            data: dict[str, Json] = {
-                "identity": error.identity.__name__,
-                "text": selector,
-            }
-        raise DocumentError(self.here.path, "names", data)
+            raise _names_refused(self.here.path, error, selector.text) from None
 
-    def find(self, items: list[Json], selector: str) -> Selection:
-        found = selection(self.here, items, selector, self.scope)
+    def find(self, items: list[Json], selector: Selector) -> Selection:
+        found = selection(self.here, items, selector.text, self.scope)
         if found.positions:
             return found
         name = self.canonical(selector)
@@ -1342,22 +1335,22 @@ class _Items:
             return None
         if position.anchor is None:
             return To(position.edge)
-        return To(position.edge, self.anchor(where, position.anchor.text, slot))
+        return To(position.edge, self.anchor(where, position.anchor, slot))
 
-    def anchor(self, where: Path, text: str, slot: int) -> int:
-        found = self.find(self.stored, text).positions
+    def anchor(self, where: Path, anchor: Selector, slot: int) -> int:
+        found = self.find(self.stored, anchor).positions
         if not found:
-            added = self.find(self.added_values(), text).positions
+            added = self.find(self.added_values(), anchor).positions
             found = tuple(self.added[k] for k in added)
         if (
             not found
             and self.scope.layer == "edge"
             and is_list(self.profile)
-            and self.find(self.profile, text).positions
+            and self.find(self.profile, anchor).positions
         ):
-            raise DocumentError(where, "anchor_profile", {"anchor": text})
+            raise DocumentError(where, "anchor_profile", {"anchor": anchor.text})
         if len(found) != 1 or found[0] == slot:
-            raise DocumentError(where, "anchor", {"anchor": text})
+            raise DocumentError(where, "anchor", {"anchor": anchor.text})
         return found[0]
 
     def check(self) -> None:

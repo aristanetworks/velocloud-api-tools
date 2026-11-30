@@ -88,6 +88,15 @@ class _Slots(VcoModel):
 SLOTS = schema_of(_Slots)
 
 
+class _Folded(VcoModel):
+    slots: Annotated[list[_Slot], KeyField("name", fold_case=True)] = ModelField(
+        default_factory=list
+    )
+
+
+FOLDED = schema_of(_Folded)
+
+
 def _field(parsed: Parsed, wire: str) -> Statement:
     found = [
         item.value
@@ -452,17 +461,20 @@ def test_keyed_fills_the_key_fields_from_its_parts() -> None:
     web = item_place(rules, ItemStep("Web"))
     body = parse_at(web, {"match": {}}, None)
     parts: tuple[KeyScalar, ...] = key_parts("Web")
-    filled = keyed(rules, body, parts, None, fold=False)
+    filled = keyed(rules, body, parts, None, web.path)
     assert unparse(filled) == {"match": {}, "name": "Web"}
     assert isinstance(filled, Fields)
     assert filled.path == web.path
     stated = parse_at(web, {"name": "web"}, None)
     with pytest.raises(DocumentError) as raised:
-        _ = keyed(rules, stated, parts, None, fold=False)
+        _ = keyed(rules, stated, parts, None, web.path)
     assert raised.value.rule == "duplicate"
-    assert keyed(rules, stated, parts, None, fold=True) == stated
+    folded = field_place(root_place(FOLDED), FOLDED.field("slots"))
+    there = item_place(folded, ItemStep("Web"))
+    same = parse_at(there, {"name": "web"}, None)
+    assert keyed(folded, same, parts, None, there.path) == same
     other = parse_at(web, {"name": "Mail"}, None)
-    assert keyed(rules, other, parts, None, fold=False, keep=True) == other
+    assert keyed(rules, other, parts, None, web.path, keep=True) == other
 
 
 @PROPERTY_SETTINGS

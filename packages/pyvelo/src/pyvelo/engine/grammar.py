@@ -59,6 +59,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     Field,
+    Keyed,
     List,
     Map,
     Node,
@@ -516,21 +517,25 @@ def refusals(parsed: Parsed | Statement) -> tuple[Refused, ...]:
     return tuple(_walk(parsed.body if isinstance(parsed, Parsed) else parsed))
 
 
-def keyed(  # noqa: PLR0913 (the list place, the body, its key and how parts compare)
+def keyed(  # noqa: PLR0913 (the list place, the body, its key and where it is)
     place: Place,
     body: Statement,
     parts: tuple[KeyScalar, ...],
     scope: Scope | None,
+    where: Path,
     *,
-    fold: bool,
     keep: bool = False,
-    where: Path | None = None,
 ) -> Statement:
     chains = key_fields(place)
     printed = unparse(body)
     if chains is None or not is_dict(printed):
         return body
+    node = place.node
+    fold = (
+        isinstance(node, List)
+        and isinstance(node.identity, Keyed)
+        and node.identity.fold_case
+    )
+    filled = keyed_body(where, printed, chains, parts, fold=fold, keep=keep)
     step = ItemStep(parts[0] if len(parts) == 1 else parts)
-    at = place.path.child(step) if where is None else where
-    filled = keyed_body(at, printed, chains, parts, fold=fold, keep=keep)
     return parse_at(item_place(place, step), filled, scope)
