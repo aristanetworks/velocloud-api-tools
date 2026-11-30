@@ -1,4 +1,3 @@
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
@@ -25,6 +24,9 @@ from pyvelo.engine.grammar import (
     step_text,
     unpinned,
     wanted,
+)
+from pyvelo.engine.grammar import (
+    check_json as check_json,  # noqa: PLC0414 (reading still exports it)
 )
 from pyvelo.engine.json import (
     ABSENT,
@@ -171,9 +173,6 @@ def turn_on_flags(  # noqa: PLR0913 (the place is optional, as in changed)
     return turned
 
 
-_MAX_DEPTH = 64
-
-
 @dataclass(frozen=True, slots=True)
 class _Keep:
     pass
@@ -183,25 +182,6 @@ _KEEP = _Keep()
 
 
 type _Outcome = Json | Absent | _Keep
-
-
-def check_json(value: object, path: Path) -> None:
-    if value is None or isinstance(value, bool | int | str):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise DocumentError(path, "not_json")
-        return
-    if not isinstance(value, list | dict) or len(path.steps) >= _MAX_DEPTH:
-        raise DocumentError(path, "not_json")
-    if isinstance(value, list):
-        for index, item in enumerate(cast("list[object]", value)):
-            check_json(item, path.child(AtStep(index)))
-        return
-    for key, item in cast("dict[object, object]", value).items():
-        if not isinstance(key, str):
-            raise DocumentError(path, "not_json")
-        check_json(item, path.child(FieldStep(key)))
 
 
 def _stated(

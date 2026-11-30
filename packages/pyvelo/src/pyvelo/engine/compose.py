@@ -9,6 +9,7 @@ from pyvelo.engine.grammar import (
     PIN,
     POSITION,
     To,
+    entry_step,
     key_parts,
     keyed_body,
     node_objects,
@@ -42,7 +43,6 @@ from pyvelo.engine.pairing import (
 )
 from pyvelo.engine.paths import (
     AtStep,
-    EntryStep,
     FieldStep,
     Path,
     PathError,
@@ -195,12 +195,6 @@ def _fresh(selector: str, taken: Mapping[str, Json]) -> str:
         count += 1
         found = f"{selector}~{count}"
     return found
-
-
-def _entry_step(node: Map, key: str) -> EntryStep:
-    if node.key.types and all(t is int for t in node.key.types) and key.isdigit():
-        return EntryStep(int(key))
-    return EntryStep(key)
 
 
 def _wire_text(path: Path, root: Object) -> str:
@@ -745,7 +739,7 @@ class _Composer:
         node = cast("Map", at.node)
         out = {key: copy_json(value) for key, value in p.items()}
         for key, value in q.items():
-            step = _entry_step(node, key)
+            step = entry_step(node, key)
             where = qp.child(step)
             if key not in out:
                 out[key] = copy_json(value)
@@ -898,7 +892,7 @@ class _Conflicts:
         for key, value in q.items():
             if key not in p:
                 continue
-            where = path.child(_entry_step(node, key))
+            where = path.child(entry_step(node, key))
             p_op, q_op = op_of(where, p[key]), op_of(where, value)
             if (p_op.kind == "delete") != (q_op.kind == "delete"):
                 self.found.append(where)

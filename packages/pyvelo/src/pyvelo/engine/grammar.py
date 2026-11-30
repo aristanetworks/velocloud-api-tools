@@ -1,3 +1,5 @@
+import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -10,12 +12,36 @@ from pyvelo.engine.json import (
     is_dict,
     is_list,
 )
+from pyvelo.engine.layers import null_reads_as
 from pyvelo.engine.pairing import (
+    key_fields,
     parsed_key,
     position_of,
 )
+from pyvelo.engine.parsed import NEW as NEW  # noqa: PLC0414 (grammar still exports it)
+from pyvelo.engine.parsed import (
+    Choice,
+    Edge,
+    Entries,
+    EntryStatement,
+    Exact,
+    Fields,
+    Given,
+    ItemOp,
+    Items,
+    ItemStatement,
+    Mask,
+    Null,
+    Parsed,
+    Pin,
+    Position,
+    Refused,
+    Stated,
+    Statement,
+)
 from pyvelo.engine.paths import (
     AtStep,
+    EntryStep,
     FieldStep,
     ItemStep,
     Path,
@@ -23,15 +49,23 @@ from pyvelo.engine.paths import (
 )
 from pyvelo.engine.places import (
     Place,
+    Scope,
+    entry_place,
+    field_place,
+    item_place,
+    root_place,
+    variant,
 )
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     Field,
     List,
+    Map,
     Node,
     Object,
     Union,
 )
+from pyvelo.engine.secrets import MASK, is_mask, is_secret
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 
@@ -68,13 +102,7 @@ POSITION = "_position"
 _DIRECTIVES = frozenset((OP, POSITION))
 
 
-NEW = "+"
-
-
 type _Kind = Literal["plain", "add", "delete"]
-
-
-type _Edge = Literal["first", "last", "before", "after"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +114,7 @@ class Op:
 
 @dataclass(frozen=True, slots=True)
 class To:
-    edge: _Edge
+    edge: Edge
     anchor: int | None = None
 
 
@@ -126,7 +154,7 @@ def _anchor_text(where: Path, anchor: Json) -> str:
     raise DocumentError(where, "directive")
 
 
-def _side(where: Path, position: dict[str, Json]) -> tuple[_Edge, str | None]:
+def _side(where: Path, position: dict[str, Json]) -> tuple[Edge, str | None]:
     side, anchor = next(iter(position.items()))
     match side:
         case "before" | "after" if len(position) == 1:
@@ -135,7 +163,7 @@ def _side(where: Path, position: dict[str, Json]) -> tuple[_Edge, str | None]:
             raise DocumentError(where, "directive")
 
 
-def wanted(where: Path, position: Json) -> tuple[_Edge, str | None]:
+def wanted(where: Path, position: Json) -> tuple[Edge, str | None]:
     match position:
         case "first" | "last":
             return position, None
@@ -242,3 +270,326 @@ def selector_step(selector: str) -> ItemStep | AtStep:
         return AtStep(index)
     parsed = parsed_key(selector)
     return ItemStep(selector if parsed is None else parsed)
+
+
+_MAX_DEPTH = 64
+
+
+def check_json(value: object, path: Path) -> None:
+    if value is None or isinstance(value, bool | int | str):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise DocumentError(path, "not_json")
+        return
+    if not isinstance(value, list | dict) or len(path.steps) >= _MAX_DEPTH:
+        raise DocumentError(path, "not_json")
+    if isinstance(value, list):
+        for index, item in enumerate(cast("list[object]", value)):
+            check_json(item, path.child(AtStep(index)))
+        return
+    for key, item in cast("dict[object, object]", value).items():
+        if not isinstance(key, str):
+            raise DocumentError(path, "not_json")
+        check_json(item, path.child(FieldStep(key)))
+
+
+def entry_step(node: Map, key: str) -> EntryStep:
+    if node.key.types and all(t is int for t in node.key.types) and key.isdigit():
+        return EntryStep(int(key))
+    return EntryStep(key)
+
+
+_ITEM_OPS: dict[str, ItemOp] = {"plain": "merge", "add": "add", "delete": "delete"}
+
+
+def _refused_entry(selector: str, value: Json) -> Refused:
+    return Refused("directive", value, selector)
+
+
+def _position(where: Path, written: Json | Absent) -> Position | Refused | None:
+    if isinstance(written, Absent):
+        return None
+    try:
+        edge, anchor = wanted(where, written)
+    except DocumentError:
+        return Refused("directive", written)
+    return Position(edge, anchor)
+
+
+def _items(
+    place: Place, node: List, document: dict[str, Json], scope: Scope | None
+) -> Items:
+    at = Place(place.path, node, place.field)
+    entries: list[ItemStatement | Refused] = []
+    for selector, value in document.items():
+        step = selector_step(selector)
+        where = place.path.child(step)
+        try:
+            op = op_of(where, value)
+        except DocumentError:
+            entries.append(_refused_entry(selector, value))
+            continue
+        body = (
+            None
+            if op.kind == "delete"
+            else _statement(item_place(at, step), op.body, scope)
+        )
+        position = _position(where, op.position)
+        entries.append(
+            ItemStatement(where, selector, _ITEM_OPS[op.kind], body, position)
+        )
+    return Items(place.path, node, tuple(entries))
+
+
+def _entries(
+    place: Place, node: Map, document: dict[str, Json], scope: Scope | None
+) -> Entries:
+    at = Place(place.path, node, place.field)
+    entries: list[EntryStatement | Refused] = []
+    for key, value in document.items():
+        step = entry_step(node, key)
+        where = place.path.child(step)
+        try:
+            op = op_of(where, value)
+        except DocumentError:
+            entries.append(_refused_entry(key, value))
+            continue
+        if not isinstance(op.position, Absent):
+            entries.append(_refused_entry(key, value))
+            continue
+        body = (
+            None
+            if op.kind == "delete"
+            else _statement(entry_place(at, step.key), op.body, scope)
+        )
+        entries.append(EntryStatement(where, key, _ITEM_OPS[op.kind], body))
+    return Entries(place.path, node, tuple(entries))
+
+
+def _fields(
+    place: Place, obj: Object, document: dict[str, Json], scope: Scope | None
+) -> Fields:
+    at = Place(place.path, obj, place.field)
+    stated: list[Stated | Refused] = []
+    seen: set[str] = set()
+    for key, value in document.items():
+        field = obj.by_key(key)
+        if key.startswith("_"):
+            stated.append(Refused("directive", value, key))
+        elif field is None:
+            stated.append(Refused("unknown_key", value, key))
+        elif field.wire in seen:
+            stated.append(Refused("duplicate", value, key))
+        else:
+            seen.add(field.wire)
+            there = field_place(at, field)
+            stated.append(Stated(key, field, _field(there, field, value, scope)))
+    return Fields(place.path, tuple(stated))
+
+
+def _reading(
+    node: Node, place: Place, document: dict[str, Json], scope: Scope | None
+) -> Fields | Items | Entries | None:
+    at = Place(place.path, node, place.field)
+    match node:
+        case Object():
+            return _fields(at, node, document, scope)
+        case List():
+            return _items(at, node, document, scope)
+        case Map() if node_objects(node.value):
+            return _entries(at, node, document, scope)
+        case _:
+            return None
+
+
+def _mapping(place: Place, document: dict[str, Json], scope: Scope | None) -> Statement:
+    readings = [
+        (node, found)
+        for node in node_variants(place.node)
+        if (found := _reading(node, place, document, scope)) is not None
+    ]
+    if not readings:
+        return Given(place.path, document)
+    if isinstance(place.node, Union):
+        return Choice(place.path, tuple(readings))
+    return readings[0][1]
+
+
+def _sequence(place: Place, given: list[Json], scope: Scope | None) -> Statement:
+    lists = [node for node in node_variants(place.node) if isinstance(node, List)]
+    if not lists:
+        return Given(place.path, given)
+    picked = variant(place, given)
+    node = picked.node if picked is not None else lists[0]
+    node = node if isinstance(node, List) else lists[0]
+    at = Place(place.path, node, place.field)
+    return Exact(
+        place.path,
+        node,
+        tuple(
+            _statement(item_place(at, AtStep(index)), item, scope)
+            for index, item in enumerate(given)
+        ),
+    )
+
+
+def _statement(place: Place, value: Json, scope: Scope | None) -> Statement:
+    if is_dict(value):
+        return _mapping(place, value, scope)
+    if is_list(value):
+        return _sequence(place, value, scope)
+    return Given(place.path, value)
+
+
+def _field(
+    place: Place,
+    field: Field,
+    value: Json,
+    scope: Scope | None,
+    *,
+    pinned: bool = False,
+) -> Statement:
+    if not pinned and is_dict(value) and PIN in value:
+        if len(value) != 1:
+            return Refused("directive", value)
+        return Pin(place.path, _field(place, field, value[PIN], scope, pinned=True))
+    if is_secret(field) and is_mask(value):
+        return Mask(place.path)
+    if value is None:
+        reading = None if scope is None else null_reads_as(field, scope)
+        if pinned and reading == "inherit":
+            return Refused("null_refused", None)
+        return Null(place.path, reading)
+    return _statement(place, value, scope)
+
+
+def parse_at(place: Place, value: Json, scope: Scope | None) -> Statement:
+    if place.field is None:
+        return _statement(place, value, scope)
+    return _field(place, place.field, value, scope)
+
+
+def parse(root: Object, document: Json, scope: Scope | None) -> Parsed:
+    check_json(document, Path())
+    if not is_dict(document):
+        raise DocumentError(Path(), "not_json")
+    return Parsed(root, scope, _fields(root_place(root), root, document, scope))
+
+
+def _mapped(
+    item: Stated | Refused | ItemStatement | EntryStatement,
+) -> tuple[str, Json]:
+    match item:
+        case Stated(key=key, value=value):
+            return key, unparse(value)
+        case Refused(key=str() as key, source=source):
+            return key, source
+        case Refused():
+            raise TypeError("a refusal in a mapping names its key")
+        case ItemStatement(selector=key, op=op, body=body, position=position):
+            return key, _operation(op, body, position)
+        case EntryStatement(key=key, op=op, body=body):
+            return key, _operation(op, body, None)
+
+
+def _operation(
+    op: ItemOp, body: Statement | None, position: Position | Refused | None
+) -> Json:
+    printed: dict[str, Json] = {} if op == "merge" else {OP: op}
+    if body is not None:
+        shown = unparse(body)
+        if not is_dict(shown):
+            raise TypeError("an item body prints as an object")
+        printed.update(shown)
+    match position:
+        case None:
+            pass
+        case Refused(source=source):
+            printed[POSITION] = source
+        case Position(edge="first" | "last" as edge):
+            printed[POSITION] = edge
+        case Position(edge=edge, anchor=anchor):
+            printed[POSITION] = {edge: anchor}
+    return printed
+
+
+def _composite(statement: Pin | Fields | Items | Entries | Choice | Exact) -> Json:
+    match statement:
+        case Pin(value=value):
+            return {PIN: unparse(value)}
+        case Fields(stated=entries) | Items(entries=entries) | Entries(entries=entries):
+            return dict(_mapped(entry) for entry in entries)
+        case Choice(readings=readings):
+            return unparse(readings[0][1])
+        case Exact(items=items):
+            return [unparse(item) for item in items]
+
+
+def unparse(statement: Statement | Parsed) -> Json:
+    match statement:
+        case Parsed(body=body):
+            return unparse(body)
+        case Given(value=value) | Refused(source=value):
+            return value
+        case Null():
+            return None
+        case Mask():
+            return MASK
+        case _:
+            return _composite(statement)
+
+
+type _Part = Statement | Stated | ItemStatement | EntryStatement | Position | None
+
+
+def _below(node: Pin | Fields | Items | Entries | Choice | Exact) -> tuple[_Part, ...]:
+    match node:
+        case Pin(value=value):
+            return (value,)
+        case Fields(stated=below) | Items(entries=below) | Entries(entries=below):
+            return tuple(below)
+        case Choice(readings=readings):
+            return tuple(reading for _, reading in readings)
+        case Exact(items=items):
+            return items
+
+
+def _walk(node: _Part) -> Iterator[Refused]:
+    match node:
+        case Refused():
+            yield node
+        case Stated(value=value) | EntryStatement(body=value):
+            yield from _walk(value)
+        case ItemStatement(body=body, position=position):
+            yield from _walk(body)
+            yield from _walk(position)
+        case Pin() | Fields() | Items() | Entries() | Choice() | Exact():
+            for part in _below(node):
+                yield from _walk(part)
+        case _:
+            return
+
+
+def refusals(parsed: Parsed | Statement) -> tuple[Refused, ...]:
+    return tuple(_walk(parsed.body if isinstance(parsed, Parsed) else parsed))
+
+
+def keyed(  # noqa: PLR0913 (the list place, the body, its key and how parts compare)
+    place: Place,
+    body: Statement,
+    parts: tuple[KeyScalar, ...],
+    scope: Scope | None,
+    *,
+    fold: bool,
+    keep: bool = False,
+) -> Statement:
+    chains = key_fields(place)
+    printed = unparse(body)
+    if chains is None or not is_dict(printed):
+        return body
+    step = ItemStep(parts[0] if len(parts) == 1 else parts)
+    filled = keyed_body(
+        place.path.child(step), printed, chains, parts, fold=fold, keep=keep
+    )
+    return parse_at(item_place(place, step), filled, scope)
