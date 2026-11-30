@@ -498,12 +498,14 @@ EDGE_TAG = "action.edge_to_edge_route_action.link_outer_dscp_tag"
 CLOUD_POLICY = "action.edge_to_cloud_route_action.route_policy"
 
 
-def with_tags(rule: dict[str, Json], tag: Json) -> dict[str, Json]:
+def with_tags(rule: dict[str, Json], tag: Json | Absent) -> dict[str, Json]:
     held = copy_json(rule)
     for route in ROUTES:
         found = at(held, f"action.{route}")
         assert is_dict(found)
-        found["linkOuterDscpTag"] = tag
+        _ = found.pop("linkOuterDscpTag", None)
+        if not isinstance(tag, Absent):
+            found["linkOuterDscpTag"] = tag
     return held
 
 
@@ -579,6 +581,56 @@ def test_the_export_of_a_gateway_rule_with_no_outer_tag_is_its_fields(
     assert shown_at(shown, CLOUD_POLICY) == "gateway"
     template = exported_rule(scope, stored(scope))
     assert "network_service" not in template
+
+
+OLDER_MULTIPATH = [("gateway", "gateway", "gateway"), ("gateway", "auto", "gateway")]
+
+
+def older_untagged(
+    scope: Scope, layout_of: tuple[str, str, str], tag: Json | Absent
+) -> dict[str, Json]:
+    return with_tags(layout(stored(scope), *layout_of), tag)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("layout_of", OLDER_MULTIPATH)
+@pytest.mark.parametrize("tag", [ABSENT, None])
+def test_an_older_multipath_rule_with_no_outer_tag_exports_multipath(
+    scope: Scope, layout_of: tuple[str, str, str], tag: Json | Absent
+) -> None:
+    held = older_untagged(scope, layout_of, tag)
+    shown = exported_rule(scope, held)
+    assert shown["network_service"] == "multipath"
+    assert at(shown, CLOUD_POLICY) is ABSENT
+    assert at(shown, EDGE_TAG) == tag
+    reading = read_document(
+        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+    )
+    assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("layout_of", OLDER_MULTIPATH)
+@pytest.mark.parametrize("tag", [ABSENT, None])
+def test_multipath_on_an_older_rule_with_no_outer_tag_is_no_change(
+    scope: Scope, layout_of: tuple[str, str, str], tag: Json | Absent
+) -> None:
+    held = older_untagged(scope, layout_of, tag)
+    value = read_document(QOS, web(MULTIPATH), qos(held), ctx=Context(scope)).value
+    assert diff(QOS, qos(held), value, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("layout_of", OLDER_MULTIPATH)
+@pytest.mark.parametrize("tag", [ABSENT, None])
+def test_conditional_backhaul_alone_on_an_older_rule_with_no_outer_tag_is_accepted(
+    scope: Scope, layout_of: tuple[str, str, str], tag: Json | Absent
+) -> None:
+    held = older_untagged(scope, layout_of, tag)
+    after = read_rule(scope, held, {"conditional_backhaul": False})
+    assert at(after, "action.allowConditionalBh") is False
+    assert at(after, "action.userDisableConditionalBh") is True
+    assert (policies(after), tags(after)) == (policies(held), tags(held))
 
 
 @pytest.mark.parametrize("scope", SCOPES)

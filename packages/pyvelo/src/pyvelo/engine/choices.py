@@ -180,13 +180,12 @@ def _contains(obj: Object, stored: Value, patch: Json) -> bool:
 
 
 def _holds(obj: Object, stored: Value, row: Row, *, older: bool) -> bool:
-    layouts = (
-        (row.sets, *(_merged(row.sets, over) for over in row.holds))
-        if older
-        else (row.sets,)
-    )
-    return any(_contains(obj, stored, layout) for layout in layouts) and not any(
+    if _contains(obj, stored, row.sets) and not any(
         _gone(held_at(obj, stored, steps)) for steps, _ in _leaves(row.fills)
+    ):
+        return True
+    return older and any(
+        _contains(obj, stored, _merged(row.sets, over)) for over in row.holds
     )
 
 
