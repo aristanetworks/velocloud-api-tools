@@ -827,6 +827,19 @@ def test_two_items_placed_after_each_other_are_not_idempotent() -> None:
     ]
 
 
+def test_a_stored_and_an_added_item_anchored_on_each_other_are_refused() -> None:
+    stored = qos(rule("Web"), rule("Mail"), rule("Voice"))
+    web: Json = {"_position": {"after": "New"}}
+    new = body(_op="add", _position={"after": "Web"})
+    for order in _both_key_orders(("Web", web), ("New", new)):
+        with pytest.raises(DocumentError) as raised:
+            _ = read(QOS, nest(RULES, order), stored)
+        assert (raised.value.rule, raised.value.path) == (
+            "anchor",
+            RULES.child(ItemStep("New")),
+        )
+
+
 def test_an_anchor_on_an_item_added_after_each_other_is_refused() -> None:
     doc = nest(
         RULES,

@@ -244,6 +244,21 @@ def placing(placed: Sequence[tuple[int, int | None]]) -> list[tuple[int, bool]]:
     return out
 
 
+def anchor_cycle(placed: Sequence[tuple[int, int | None]]) -> set[int]:
+    at = {slot: k for k, (slot, _) in enumerate(placed)}
+    found: set[int] = set()
+    for start in range(len(placed)):
+        chain: list[int] = []
+        k: int | None = start
+        while k is not None and k not in chain:
+            chain.append(k)
+            anchor = placed[k][1]
+            k = None if anchor is None else at.get(anchor)
+        if k is not None:
+            found.update(chain[chain.index(k) :])
+    return found
+
+
 def step_text(step: Step) -> str:
     return key_shown(step.key) if isinstance(step, ItemStep) else ""
 
@@ -1449,7 +1464,12 @@ class _Items:
         order = [i for i in range(len(self.stored)) if i not in deleted]
         order.extend(e.slot for e in self.entries if e.new and e.to is None)
         placed = [e for e in self.entries if e.to is not None]
-        for k, early in placing([(e.slot, cast("To", e.to).anchor) for e in placed]):
+        pairs = [(e.slot, cast("To", e.to).anchor) for e in placed]
+        for k in sorted(anchor_cycle(pairs)):
+            if placed[k].new:
+                anchor = cast("Selector", placed[k].statement.anchor)
+                raise DocumentError(placed[k].where, "anchor", {"anchor": anchor.text})
+        for k, early in placing(pairs):
             entry = placed[k]
             to = cast("To", entry.to)
             if early:
