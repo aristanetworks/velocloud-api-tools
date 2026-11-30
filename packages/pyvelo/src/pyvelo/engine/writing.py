@@ -11,10 +11,12 @@ from pyvelo.engine.diff import (
     longest_run,
 )
 from pyvelo.engine.grammar import (
+    entry_statement,
     entry_step,
     node_objects,
     parse_at,
     selector_step,
+    unmodeled,
     unparse,
     writable_selector,
 )
@@ -239,8 +241,7 @@ class _Writer:
             if child.field is not None:
                 stated.append(Stated(key, child.field, found))
             else:
-                rule = "directive" if key.startswith("_") else "unknown_key"
-                stated.append(Refused(rule, unparse(found), key))
+                stated.append(unmodeled(key, unparse(found)))
         return Fields(place.path, tuple(stated))
 
     def field(  # noqa: PLR0913 (the field's place, key and both values)
@@ -346,8 +347,9 @@ class _Writer:
     ) -> Statement:
         if i is None:
             return self.built(item_place(place, AtStep(j)), item)
-        inner = self.value(self.at(place, a, i), a[i], item)
-        return Fields(place.path, ()) if isinstance(inner, Absent) else inner
+        here = self.at(place, a, i)
+        inner = self.value(here, a[i], item)
+        return Fields(here.path, ()) if isinstance(inner, Absent) else inner
 
     def items(
         self, place: Place, node: List, a: list[Json], b: list[Json]
@@ -450,12 +452,7 @@ class _Writer:
             )
             if isinstance(found, Absent):
                 continue
-            shown = unparse(found)
-            entries.append(
-                EntryStatement(at, key, "merge", found)
-                if is_dict(shown)
-                else Refused("directive", shown, key)
-            )
+            entries.append(entry_statement(node, key, found, place.path))
         return Entries(place.path, node, tuple(entries))
 
 

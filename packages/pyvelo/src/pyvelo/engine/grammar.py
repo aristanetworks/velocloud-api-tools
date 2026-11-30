@@ -218,6 +218,19 @@ def entry_step(node: Map, key: str) -> EntryStep:
     return EntryStep(key)
 
 
+def unmodeled(key: str, value: Json) -> Refused:
+    return Refused("directive" if key.startswith("_") else "unknown_key", value, key)
+
+
+def entry_statement(
+    node: Map, key: str, body: Statement, where: Path
+) -> EntryStatement | Refused:
+    shown = unparse(body)
+    if not is_dict(shown):
+        return _refused_entry(key, shown)
+    return EntryStatement(where.child(entry_step(node, key)), key, "merge", body)
+
+
 def _refused_entry(selector: str, value: Json) -> Refused:
     return Refused("directive", value, selector)
 
@@ -287,10 +300,8 @@ def _fields(
     seen: set[str] = set()
     for key, value in document.items():
         field = obj.by_key(key)
-        if key.startswith("_"):
-            stated.append(Refused("directive", value, key))
-        elif field is None:
-            stated.append(Refused("unknown_key", value, key))
+        if key.startswith("_") or field is None:
+            stated.append(unmodeled(key, value))
         elif field.wire in seen:
             stated.append(Refused("duplicate", value, key))
         else:
