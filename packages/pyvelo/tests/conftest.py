@@ -21,7 +21,7 @@ from pyvelo.testing import (
 )
 from pyvelo.testing import make_segment_resolver as _make_segment_resolver
 
-from . import target_parity
+from . import sequence_agreement, target_parity
 from ._type_support import (
     JsonRpcResponseFactory,
     MockVcoClientFactory,
@@ -153,6 +153,9 @@ def pytest_testnodedown(node: object, error: object) -> None:
         saves, collected = engine_save_parity.loads(text)
         engine_save_parity.SEEN.update(saves)
         engine_save_parity.COLLECTED.update(collected)
+    text = output.get("sequence_agreement")
+    if text is not None:
+        sequence_agreement.SEEN.update(sequence_agreement.loads(text))
 
 
 def _unfiltered(config: pytest.Config) -> bool:
@@ -183,6 +186,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         output["engine_save_parity"] = engine_save_parity.dumps(
             engine_save_parity.SEEN, engine_save_parity.COLLECTED
         )
+        output["sequence_agreement"] = sequence_agreement.dumps(sequence_agreement.SEEN)
         return
     unfiltered = _unfiltered(session.config)
     cache = session.config.rootpath / ".pytest_cache"
@@ -223,6 +227,10 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         )
         if line is not None:
             _SUMMARY.append(line)
+    if sequence_agreement.SEEN:
+        report = sequence_agreement.report_of(sequence_agreement.SEEN)
+        target_parity.write_report(cache / "sequence-agreement-report.json", report)
+        _SUMMARY.append(sequence_agreement.summary_line(report))
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:

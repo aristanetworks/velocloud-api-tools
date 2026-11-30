@@ -25,6 +25,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
+from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
     lasting_ids,
@@ -773,6 +774,7 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
 @given(pairs())
 def test_c8d_nothing_else_changes(case: Pair) -> None:
     root, scope, s, (p, q) = case
+    sequence_agreement.record(root, scope, s, p, q)
     t = _composed_target(case)
     if t is None:
         return
