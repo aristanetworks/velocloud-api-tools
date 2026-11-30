@@ -30,6 +30,7 @@ from .conform import (
 
 OPTIONAL = 0.3
 NULL = 0.1
+EXTRAS = 0.1
 ATTEMPTS = 20
 _WORDS = (
     "",
@@ -203,8 +204,8 @@ class Gen:
                 if found == "" and any(not p for p in below):
                     found = text(self.rng, named=True)
                 out[f.wire] = found
-        if self.extras:
-            for n in range(self.rng.randrange(0, 3)):
+        if self.extras and chance(self.rng, EXTRAS):
+            for n in range(self.rng.randrange(1, 3)):
                 out[f"__extra_{n}"] = opaque(self.rng, 3)
         return out
 
