@@ -8,24 +8,16 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.grammar import (
     NEW,
-    Entry,
-    Op,
-    To,
     key_parts,
     key_shown,
-    keyed_body,
-    list_result,
+    keyed,
     node_objects,
     node_variants,
-    op_of,
     parse_at,
     parse_value,
-    place_slot,
     selector_step,
     selects_items,
-    step_text,
     unparse,
-    wanted,
 )
 from pyvelo.engine.json import (
     ABSENT,
@@ -71,14 +63,20 @@ from pyvelo.engine.pairing import (
 )
 from pyvelo.engine.parsed import (
     Choice,
+    Edge,
     Entries,
+    EntryStatement,
+    Exact,
     Fields,
     Given,
+    ItemOp,
     Items,
+    ItemStatement,
     Mask,
     Null,
     Parsed,
     Pin,
+    Position,
     Refused,
     Stated,
     Statement,
@@ -194,6 +192,55 @@ def turn_on_flags(  # noqa: PLR0913 (the place is optional, as in changed)
 
 
 @dataclass(frozen=True, slots=True)
+class To:
+    edge: Edge
+    anchor: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    where: Path
+    statement: ItemStatement
+    slot: int
+    new: bool
+    key: KeyValue | None = None
+    to: To | None = None
+
+
+def _index_for(order: list[int], to: To) -> int:
+    match to.edge:
+        case "first":
+            return 0
+        case "last":
+            return len(order)
+        case "before":
+            return order.index(cast("int", to.anchor))
+        case "after":
+            return order.index(cast("int", to.anchor)) + 1
+
+
+def place_slot(order: list[int], slot: int, to: To) -> None:
+    if slot in order:
+        order.remove(slot)
+    order.insert(_index_for(order, to), slot)
+
+
+def step_text(step: Step) -> str:
+    return key_shown(step.key) if isinstance(step, ItemStep) else ""
+
+
+def list_result(old: Value, stored: list[Json], result: list[Json]) -> Json:
+    if (
+        is_list(old)
+        and len(result) == len(stored)
+        and all(a is b for a, b in zip(result, stored, strict=True))
+    ):
+        return old
+    kept = {id(item) for item in stored}
+    return [copy_json(item) if id(item) in kept else item for item in result]
+
+
+@dataclass(frozen=True, slots=True)
 class _Keep:
     pass
 
@@ -224,7 +271,7 @@ def _blank(stmt: Statement) -> bool:
             return False
 
 
-def _unpinned(path: Path, stmt: Statement) -> tuple[bool, Statement]:
+def _without_pin(path: Path, stmt: Statement) -> tuple[bool, Statement]:
     if isinstance(stmt, Refused):
         raise DocumentError(path, stmt.rule)
     return (True, stmt.value) if isinstance(stmt, Pin) else (False, stmt)
@@ -370,9 +417,9 @@ def _typed(node: Node, text: str) -> Json:
 
 
 def _refuse_selector_entry(
-    where: Path, key: str, op: "Op", stored: dict[str, Json]
+    where: Path, key: str, op: ItemOp, stored: dict[str, Json]
 ) -> None:
-    if key in stored or op.kind == "delete":
+    if key in stored or op == "delete":
         return
     if key.startswith(NEW):
         raise DocumentError(where, "directive")
@@ -603,7 +650,7 @@ class Reader:
         self, within: _Within, named: Field, stmt: Statement, *, built: bool
     ) -> _Outcome:
         slot = self.slot(within, named)
-        pinned, stmt = _unpinned(slot.here.path, stmt)
+        pinned, stmt = _without_pin(slot.here.path, stmt)
         if pinned or not _is_mapping(stmt):
             self.reached.append(slot.here.path)
         outcome = self.value(slot, stmt, pinned=pinned, whole=self.whole(within, named))
@@ -743,27 +790,20 @@ class Reader:
     def collection(
         self, here: Place, stmt: Statement, old: Value, profile: Value
     ) -> Json:
-        value = unparse(stmt)
-        if is_list(value):
-            chosen = place_variant(here, value)
-            if chosen is not None and isinstance(chosen.node, List):
-                return self.list_value(chosen, value, old, profile)
-        elif is_dict(value) and is_list(old) and old:
-            chosen = place_variant(here, old)
-            if chosen is not None and isinstance(chosen.node, List):
-                return _Items(self, chosen, old, profile).read(value, old)
-        for node in node_variants(here.node):
-            at = Place(here.path, node, here.field)
-            if isinstance(node, List) and is_list(value):
-                return self.list_value(at, value, old, profile)
-            if isinstance(node, List) and is_dict(value):
-                return _Items(self, at, old if is_list(old) else [], profile).read(
-                    value, old
-                )
-            if isinstance(node, Map) and is_dict(value):
-                return self.map_value(at, value, old, profile)
-        self.reached.append(here.path)
-        return copy_json(value)
+        if isinstance(stmt, Choice):
+            stmt = _collected(here, stmt, old)
+        if not isinstance(stmt, Exact | Items | Entries):
+            self.reached.append(here.path)
+            return copy_json(unparse(stmt))
+        at = Place(here.path, stmt.node, here.field)
+        match stmt:
+            case Exact():
+                return self.list_value(at, stmt, old, profile)
+            case Items():
+                held = old if is_list(old) else []
+                return _Items(self, at, held, profile).read(stmt, old)
+            case Entries():
+                return self.map_value(at, stmt, old, profile)
 
     def note(self, where: Path, rule: NoteRule, names: tuple[str, ...] = ()) -> None:
         if self.strict_names and rule != "not_idempotent":
@@ -780,29 +820,27 @@ class Reader:
             return value
         return self.resolved(_Slot(here, item, ABSENT, ABSENT), value)
 
-    def scalars(self, here: Place, given: list[Json]) -> Json:
-        return [
-            self.scalar(item_place(here, AtStep(index)), item, here.field)
-            for index, item in enumerate(given)
-        ]
-
-    def item(self, here: Place, body: Json, old: Json, profile: Value) -> Json:
+    def item(self, here: Place, body: Statement, old: Json, profile: Value) -> Json:
         if not node_objects(here.node):
-            if body:
+            if not _blank(body):
                 raise DocumentError(here.path, "directive")
             return old
-        return self.plain(here, parse_value(here, body, self.scope), old, profile)
+        return self.plain(here, body, old, profile)
 
     def built(
-        self, here: Place, given: Json, profile: Value, text: str, *, whole: bool = True
+        self,
+        here: Place,
+        given: Statement,
+        profile: Value,
+        text: str,
+        *,
+        whole: bool = True,
     ) -> Json:
-        if not is_dict(given):
-            return self.scalar(here, given, None)
+        if not _is_mapping(given):
+            return self.scalar(here, unparse(given), None)
         self.building += whole
         try:
-            value = self.plain(
-                here, parse_value(here, given, self.scope), ABSENT, profile
-            )
+            value = self.plain(here, given, ABSENT, profile)
         finally:
             self.building -= whole
         chosen = place_variant(here, value)
@@ -869,14 +907,14 @@ class Reader:
                     raise DocumentError(where, "duplicate")
                 seen.add(key_text(found))
 
-    def list_value(
-        self, here: Place, given: list[Json], old: Value, profile: Value
-    ) -> Json:
-        node = here.node
-        if not isinstance(node, List):
-            raise TypeError(f"{type(node).__name__} has no items")
+    def list_value(self, here: Place, exact: Exact, old: Value, profile: Value) -> Json:
+        node = exact.node
+        given = [unparse(item) for item in exact.items]
         if isinstance(node.identity, Whole) or not node_objects(node.item):
-            return self.scalars(here, given)
+            return [
+                self.scalar(item_place(here, AtStep(index)), item, here.field)
+                for index, item in enumerate(given)
+            ]
         self.reached.append(here.path)
         stored = old if is_list(old) else []
         matching = pair_document(here, stored, given, self.scope)
@@ -884,11 +922,11 @@ class Reader:
         self.refuse_repeats(here, given, paired)
         result: list[Json] = []
         keys = ListKeys(here, given, self.scope)
-        for index, item in enumerate(given):
+        for index, item in enumerate(exact.items):
             step = keys.step(given, index)
             at = item_place(here, step)
             was = paired.get(index)
-            edge_item = item if was is None else stored[was]
+            edge_item = given[index] if was is None else stored[was]
             prof = layers.profile_counterpart(
                 here, profile, step, edge_item, self.scope
             )
@@ -902,42 +940,40 @@ class Reader:
         return list_result(old, stored, result)
 
     def map_value(
-        self, here: Place, doc: dict[str, Json], old: Value, profile: Value
+        self, here: Place, entries: Entries, old: Value, profile: Value
     ) -> Json:
-        node = here.node
-        if not isinstance(node, Map) or not node_objects(node.value):
-            self.reached.append(here.path)
-            return copy_json(doc)
         if not is_dict(old):
             self.reached.append(here.path)
         stored = old if is_dict(old) else {}
         result = dict(stored)
-        unstated = {
-            key: {}
-            for key in stored
-            if key not in doc and self.leads_to_owned(here.path.child(EntryStep(key)))
-        }
-        for key, value in (doc | unstated).items():
+        named = {entry.key for entry in entries.entries}
+        held = ((key, entry_place(here, key)) for key in stored if key not in named)
+        owned = [
+            EntryStatement(at.path, key, "merge", parse_value(at, {}, self.scope))
+            for key, at in held
+            if self.leads_to_owned(at.path)
+        ]
+        for entry in (*entries.entries, *owned):
+            key = cast("str", entry.key)
             at = entry_place(here, key)
-            op = op_of(at.path, value)
-            if not isinstance(op.position, Absent):
-                raise DocumentError(at.path, "directive")
-            _refuse_selector_entry(at.path, key, op, stored)
+            if isinstance(entry, Refused):
+                raise DocumentError(at.path, entry.rule)
+            _refuse_selector_entry(at.path, key, entry.op, stored)
             prof = layers.profile_counterpart(
                 here, profile, EntryStep(key), None, self.scope
             )
-            if op.kind == "delete":
+            if entry.op == "delete":
                 if result.pop(key, ABSENT) is ABSENT:
                     self.note(at.path, "nothing_to_delete", close_names(key, stored))
                 else:
                     self.reached.append(at.path)
             elif key in stored:
-                if op.kind == "add":
+                if entry.op == "add":
                     raise DocumentError(at.path, "exists")
-                result[key] = self.item(at, op.body, stored[key], prof)
+                result[key] = self.item(at, _body(entry), stored[key], prof)
             else:
                 self.reached.append(at.path)
-                result[key] = self.built(at, op.body, prof, key)
+                result[key] = self.built(at, _body(entry), prof, key)
         if result.keys() == stored.keys() and all(
             result[k] is v for k, v in stored.items()
         ):
@@ -1043,7 +1079,7 @@ class Reader:
     def stated_member(
         self, slot: _Slot, stmt: Statement, *, whole: bool
     ) -> tuple[_Outcome, bool]:
-        pinned, stmt = _unpinned(slot.here.path, stmt)
+        pinned, stmt = _without_pin(slot.here.path, stmt)
         if pinned:
             self.pins.append(slot.here.path)
         out = self.value(slot, stmt, pinned=True, whole=whole)
@@ -1119,11 +1155,11 @@ class _Items:
     def scope(self) -> Scope:
         return self.reader.scope
 
-    def read(self, ops: dict[str, Json], old: Value) -> Json:
+    def read(self, items: Items, old: Value) -> Json:
         if self.whole:
             self.reader.reached.append(self.here.path)
-        for selector, value in ops.items():
-            self.entry(selector, value)
+        for statement in items.entries:
+            self.entry(statement)
         self.reach_owned()
         self.check()
         return self.result(old)
@@ -1137,83 +1173,91 @@ class _Items:
             return
         for index in range(len(self.stored)):
             step = item_step(self.here, self.stored, index, self.scope)
-            if index not in self.named and self.reader.leads_to_owned(
-                self.here.path.child(step)
-            ):
-                self.existing(index, Op("plain", {}, ABSENT), unstable=False)
+            at = item_place(self.here, step)
+            if index not in self.named and self.reader.leads_to_owned(at.path):
+                body = parse_value(at, {}, self.scope)
+                nothing = ItemStatement(at.path, step_text(step), "merge", body, None)
+                self.existing(index, nothing, unstable=False)
 
     def deleted(self) -> set[int]:
-        deleted = {e.slot for e in self.entries if e.op.kind == "delete"}
+        deleted = {e.slot for e in self.entries if e.statement.op == "delete"}
         if self.whole:
             deleted.update(i for i in range(len(self.stored)) if i not in self.named)
         return deleted
 
-    def entry(self, selector: str, value: Json) -> None:
+    def entry(self, statement: ItemStatement | Refused) -> None:
+        if isinstance(statement, Refused):
+            step = selector_step(cast("str", statement.key))
+            raise DocumentError(self.here.path.child(step), statement.rule)
+        selector = statement.selector
         where = self.here.path.child(selector_step(selector))
-        op = op_of(where, value)
-        if self.reader.building and op.kind != "add":
+        if self.reader.building and statement.op != "add":
             raise DocumentError(where, "directive")
-        if selector.startswith(NEW):
-            if op.kind != "add":
-                raise DocumentError(where, "directive")
-            self.reader.note(where, "not_idempotent")
-            self.add(where, op, op.body, selector)
+        if statement.new:
+            self.fresh(where, statement)
             return
         found = self.find(self.stored, selector)
-        if op.kind == "add" and found.by == "label":
+        if statement.op == "add" and found.by == "label":
             found = Selection(())
         if len(found.positions) > 1:
             data: dict[str, Json] = {"positions": list(found.positions)}
             raise DocumentError(where, "several_items", data)
         if found.positions:
             unstable = found.by in {"position", "alt"}
-            self.existing(found.positions[0], op, unstable=unstable)
-            if op.kind == "delete":
+            self.existing(found.positions[0], statement, unstable=unstable)
+            if statement.op == "delete":
                 self.reader.reached.append(self.named[found.positions[0]])
-            elif not isinstance(op.position, Absent):
+            elif statement.position is not None:
                 self.reader.ordered.append(self.here.path)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
-            self.missing(where, selector, op)
+            self.missing(where, statement)
 
-    def existing(self, index: int, op: Op, *, unstable: bool) -> None:
+    def fresh(self, where: Path, statement: ItemStatement) -> None:
+        if statement.op != "add":
+            raise DocumentError(where, "directive")
+        self.reader.note(where, "not_idempotent")
+        self.add(where, statement, _body(statement), statement.selector)
+
+    def existing(self, index: int, statement: ItemStatement, *, unstable: bool) -> None:
         step = item_step(self.here, self.stored, index, self.scope)
         where = self.here.path.child(step)
-        if op.kind == "add":
+        if statement.op == "add":
             raise DocumentError(where, "exists")
         if index in self.named:
             raise DocumentError(where, "duplicate")
-        if op.kind == "plain" and isinstance(op.position, Absent) and not self.objects:
+        if statement.op == "merge" and statement.position is None and not self.objects:
             raise DocumentError(where, "directive")
         self.named[index] = where
         if unstable:
             self.reader.note(where, "not_idempotent")
-        to = self.to(where, op, index)
-        self.entries.append(Entry(where, op, index, new=False, to=to))
+        to = self.to(where, statement.position, index)
+        self.entries.append(Entry(where, statement, index, new=False, to=to))
 
-    def missing(self, where: Path, selector: str, op: Op) -> None:
+    def missing(self, where: Path, statement: ItemStatement) -> None:
+        selector = statement.selector
         written = written_key(self.here, selector)
         if _names_nothing(self.here, selector, written):
             raise DocumentError(where, "no_item")
-        if op.kind == "delete":
+        if statement.op == "delete":
             names = close_names(selector, self.stored_names())
             self.reader.note(where, "nothing_to_delete", names)
             return
         if written is None or position_of(selector) is not None:
             raise DocumentError(where, "no_item")
         where = self.here.path.child(ItemStep(written))
-        chains = key_fields(self.here)
-        if chains is not None:
+        body = _body(statement)
+        if key_fields(self.here) is not None:
             parts = key_parts(written)
-            given: Json = keyed_body(where, op.body, chains, parts, fold=self.fold)
+            given = keyed(self.here, body, parts, self.scope, fold=self.fold)
         elif self.objects:
             raise DocumentError(where, "no_item")
-        elif op.body:
+        elif not _blank(body):
             raise DocumentError(where, "directive")
         else:
-            given = cast("KeyScalar", written)
-        self.add(where, op, given, selector)
+            given = Given(where, cast("KeyScalar", written))
+        self.add(where, statement, given, selector)
 
     @property
     def objects(self) -> bool:
@@ -1229,30 +1273,34 @@ class _Items:
             and node.identity.fold_case
         )
 
-    def add(self, where: Path, op: Op, given: Json, text: str) -> None:
+    def add(
+        self, where: Path, statement: ItemStatement, given: Statement, text: str
+    ) -> None:
         slot = len(self.stored) + len(self.added)
         step = where.steps[-1]
         at = item_place(self.here, step if isinstance(step, ItemStep) else AtStep(slot))
+        shown = unparse(given)
         prof = layers.profile_counterpart(
-            self.here, self.profile, AtStep(slot), given, self.scope
+            self.here, self.profile, AtStep(slot), shown, self.scope
         )
         if node_objects(at.node):
-            value = self.reader.built(at, given, prof, text, whole=op.kind == "add")
-        elif is_dict(given):
+            whole = statement.op == "add"
+            value = self.reader.built(at, given, prof, text, whole=whole)
+        elif _is_mapping(given):
             raise DocumentError(where, "directive")
         else:
-            value = self.reader.scalar(at, given, self.here.field)
+            value = self.reader.scalar(at, shown, self.here.field)
         key = _added_key(self.here, value, self.scope)
         if key is not None:
             if key_text(key) in self.keys:
                 raise DocumentError(where, "duplicate")
             self.keys[key_text(key)] = where
             self.reader.close(self.here, where, value, self.stored)
-        to = self.to(where, op, slot)
+        to = self.to(where, statement.position, slot)
         self.reader.ordered.append(self.here.path)
         self.values[slot] = value
         self.added.append(slot)
-        self.entries.append(Entry(where, op, slot, new=True, key=key, to=to))
+        self.entries.append(Entry(where, statement, slot, new=True, key=key, to=to))
 
     def added_values(self) -> list[Json]:
         return [self.values[slot] for slot in self.added]
@@ -1287,15 +1335,16 @@ class _Items:
             return found
         return selection(self.here, items, key_text(name), self.scope)
 
-    def to(self, where: Path, op: Op, slot: int) -> To | None:
-        if isinstance(op.position, Absent):
+    def to(
+        self, where: Path, position: Position | Refused | None, slot: int
+    ) -> To | None:
+        if isinstance(position, Refused):
+            raise DocumentError(where, position.rule)
+        if position is None or own_order(self.here):
             return None
-        edge, anchor = wanted(where, op.position)
-        if own_order(self.here):
-            return None
-        if anchor is None:
-            return To(edge)
-        return To(edge, self.anchor(where, anchor, slot))
+        if position.anchor is None:
+            return To(position.edge)
+        return To(position.edge, self.anchor(where, position.anchor, slot))
 
     def anchor(self, where: Path, text: str, slot: int) -> int:
         found = self.find(self.stored, text).positions
@@ -1336,7 +1385,7 @@ class _Items:
             self.here, self.profile, step, item, self.scope
         )
         at = item_place(self.here, cast("ItemStep | AtStep", step))
-        value = self.reader.item(at, entry.op.body, item, prof)
+        value = self.reader.item(at, _body(entry.statement), item, prof)
         renamed = key_of(self.here, value, self.scope)
         if renamed != key_of(self.here, item, self.scope):
             self.reader.ordered.append(self.here.path)
@@ -1358,7 +1407,7 @@ class _Items:
         ids = {slot: self.ids(value) for slot, value in values.items()}
         deleted = self.deleted()
         for entry in self.entries:
-            if entry.op.kind == "delete":
+            if entry.statement.op == "delete":
                 continue
             mine = ids[entry.slot]
             was = (None, None) if entry.new else self.ids(self.stored[entry.slot])
@@ -1376,7 +1425,7 @@ class _Items:
     def result(self, old: Value) -> Json:
         values = dict(enumerate(self.stored)) | self.values
         for entry in self.entries:
-            if not entry.new and entry.op.kind != "delete":
+            if not entry.new and entry.statement.op != "delete":
                 values[entry.slot] = self.change(entry)
         self.refuse_taken(values)
         deleted = self.deleted()
@@ -1391,6 +1440,21 @@ class _Items:
                 self.reader.note(entry.where, "not_idempotent")
             place_slot(order, entry.slot, to)
         return list_result(old, self.stored, [values[slot] for slot in order])
+
+
+def _body(statement: ItemStatement | EntryStatement) -> Statement:
+    return cast("Statement", statement.body)
+
+
+def _collected(here: Place, choice: Choice, old: Value) -> Statement:
+    held = place_variant(here, old) if is_list(old) and old else None
+    read = [r for _, r in choice.readings if isinstance(r, Items | Entries | Given)]
+    stored = [
+        r
+        for node, r in choice.readings
+        if held is not None and node is held.node and isinstance(r, Items)
+    ]
+    return next(iter(stored or read), choice)
 
 
 def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:

@@ -7,7 +7,6 @@ from pyvelo.engine.json import (
     ABSENT,
     Absent,
     Json,
-    Value,
     copy_json,
     is_dict,
     is_list,
@@ -45,7 +44,6 @@ from pyvelo.engine.paths import (
     FieldStep,
     ItemStep,
     Path,
-    Step,
 )
 from pyvelo.engine.places import (
     Place,
@@ -112,22 +110,6 @@ class Op:
     position: Json | Absent
 
 
-@dataclass(frozen=True, slots=True)
-class To:
-    edge: Edge
-    anchor: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Entry:
-    where: Path
-    op: Op
-    slot: int
-    new: bool
-    key: KeyValue | None = None
-    to: To | None = None
-
-
 def op_of(where: Path, value: Json) -> Op:
     if not is_dict(value):
         raise DocumentError(where, "directive")
@@ -173,39 +155,6 @@ def wanted(where: Path, position: Json) -> tuple[Edge, str | None]:
             raise DocumentError(where, "directive")
 
 
-def _has_place(order: list[int], slot: int, to: To) -> bool:
-    at = order.index(slot)
-    match to.edge:
-        case "first":
-            return at == 0
-        case "last":
-            return at == len(order) - 1
-        case "before":
-            return at + 1 < len(order) and order[at + 1] == to.anchor
-        case "after":
-            return at > 0 and order[at - 1] == to.anchor
-
-
-def _index_for(order: list[int], to: To) -> int:
-    match to.edge:
-        case "first":
-            return 0
-        case "last":
-            return len(order)
-        case "before":
-            return order.index(cast("int", to.anchor))
-        case "after":
-            return order.index(cast("int", to.anchor)) + 1
-
-
-def place_slot(order: list[int], slot: int, to: To) -> None:
-    if slot in order:
-        if _has_place(order, slot, to):
-            return
-        order.remove(slot)
-    order.insert(_index_for(order, to), slot)
-
-
 def node_objects(node: Node) -> list[Object]:
     return [v for v in node_variants(node) if isinstance(v, Object)]
 
@@ -243,21 +192,6 @@ def keyed_body(  # noqa: PLR0913 (the body, its key and how parts compare)
 
 def key_shown(key: KeyValue) -> str:
     return key_text(key) if isinstance(key, tuple) else str(key)
-
-
-def step_text(step: Step) -> str:
-    return key_shown(step.key) if isinstance(step, ItemStep) else ""
-
-
-def list_result(old: Value, stored: list[Json], result: list[Json]) -> Json:
-    if (
-        is_list(old)
-        and len(result) == len(stored)
-        and all(a is b for a, b in zip(result, stored, strict=True))
-    ):
-        return old
-    kept = {id(item) for item in stored}
-    return [copy_json(item) if id(item) in kept else item for item in result]
 
 
 def key_parts(key: KeyValue) -> tuple[KeyScalar, ...]:

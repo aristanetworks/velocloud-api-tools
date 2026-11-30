@@ -8,7 +8,6 @@ from pyvelo.engine.grammar import (
     OP,
     PIN,
     POSITION,
-    To,
     check_json,
     entry_step,
     key_parts,
@@ -16,7 +15,6 @@ from pyvelo.engine.grammar import (
     node_objects,
     node_variants,
     op_of,
-    place_slot,
     selector_step,
     selects_items,
     unpinned,
@@ -57,7 +55,7 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import field_changed
+from pyvelo.engine.reading import To, field_changed, place_slot
 from pyvelo.engine.records import UNSCOPED, DocumentError
 from pyvelo.engine.schema import (
     ByValue,
