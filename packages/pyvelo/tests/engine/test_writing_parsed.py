@@ -1,15 +1,17 @@
 import json
 
 import pytest
+from hypothesis import given
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import DocumentError
-from pyvelo.engine.grammar import refusals, unparse
+from pyvelo.engine.grammar import parse, refusals, unparse
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
-from pyvelo.engine.places import Scope
-from pyvelo.engine.schema import Object
+from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.writing import document, document_parsed
 
+from .strategies import PROPERTY_SETTINGS, cases_of_two, strip_secrets
 from .writer_samples import DOC, SAMPLES
 
 type Expected = Json | tuple[str, Path]
@@ -177,3 +179,25 @@ def test_a_root_replaced_by_a_non_object_is_not_expressible() -> None:
         with pytest.raises(DocumentError) as raised:
             _ = document_parsed(root, edits, stored, scope)
         assert (raised.value.rule, raised.value.path) == ("not_expressible", Path())
+
+
+@pytest.mark.parametrize(("name", "root", "stored", "after", "scope"), SAMPLES)
+def test_c7_a_printed_document_of_edits_parses_to_itself(
+    name: str, root: Object, stored: Json, after: Json, scope: Scope
+) -> None:
+    if isinstance(EXPECTED[name], tuple):
+        return
+    written = document_parsed(root, diff(root, stored, after, scope), stored, scope)
+    assert parse(root, unparse(written), scope) == written
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_two())
+def test_c7_a_generated_document_of_edits_parses_to_itself(
+    case: tuple[str, Layer, Json, Json],
+) -> None:
+    module, layer, s, t = case
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    s, t = strip_secrets(root, s), strip_secrets(root, t)
+    written = document_parsed(root, diff(root, s, t, scope), s, scope)
+    assert parse(root, unparse(written), scope) == written

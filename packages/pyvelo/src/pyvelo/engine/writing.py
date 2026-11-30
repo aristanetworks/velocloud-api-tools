@@ -14,6 +14,7 @@ from pyvelo.engine.grammar import (
     entry_statement,
     entry_step,
     node_objects,
+    parse,
     parse_at,
     selector_step,
     unmodeled,
@@ -465,7 +466,7 @@ def document_parsed(
         written = Fields(Path(), ())
     if not isinstance(written, Fields):
         raise DocumentError(Path(), "not_expressible")
-    return Parsed(root, scope, written)
+    return parse(root, unparse(written), scope)
 
 
 def document(root: Object, edits: Sequence[Edit], stored: Json, scope: Scope) -> Json:
