@@ -5,6 +5,7 @@ from typing import Annotated
 import pytest
 from pydantic import MISSING, BeforeValidator
 from pydantic import Field as ModelField
+from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.device_settings.segment import (
     DnsPrimaryProvider,
@@ -18,7 +19,7 @@ from pyvelo.engine.annotations import NewItemId, ServerOwned
 from pyvelo.engine.diff import Set
 from pyvelo.engine.document import Context, DocumentError, Reading
 from pyvelo.engine.json import ABSENT, Json
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
@@ -289,6 +290,39 @@ def test_null_set_where_nothing_or_null_is_stored_is_listed() -> None:
     assert category == "null_sets_null"
     unsaid = {"both": {"x": None}}
     assert classify({}, reading, unsaid, (edit,), UNSCOPED, root=ROWS) is None
+
+
+def _outbound_edit(item: str, *wires: str) -> Set:
+    steps = (
+        FieldStep("segments"),
+        ItemStep("Global Segment"),
+        FieldStep("outbound"),
+        ItemStep(item),
+        *(FieldStep(wire) for wire in wires),
+    )
+    return Set(Path(steps), before=ABSENT, after=-1)
+
+
+def test_a_template_key_on_an_added_item_is_listed() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"name": "Global Segment", "segmentId": 0},
+                "outbound": [{"name": "kept"}],
+            }
+        ]
+    }
+
+    def category(*edits: Set) -> str | None:
+        return classify({}, Reading({}), {}, edits, scope, root=root, before=stored)
+
+    assert category(_outbound_edit("new", "match", "sport_low")) == "template"
+    assert category(_outbound_edit("new", "loggingEnabled")) == "template"
+    assert category(_outbound_edit("new", "name")) is None
+    assert category(_outbound_edit("kept", "match", "sport_low")) is None
+    mixed = (_outbound_edit("new", "match", "dport_low"), _outbound_edit("new", "name"))
+    assert category(*mixed) is None
 
 
 def test_a_flag_kept_on_a_profile_is_listed() -> None:

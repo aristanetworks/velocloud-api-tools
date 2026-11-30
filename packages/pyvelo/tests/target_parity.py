@@ -20,6 +20,7 @@ from pyvelo.engine.document import Context, DocumentError, Reading, read_documen
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.names import NameTable, names_of
 from pyvelo.engine.normalize import MODULE_RULES, is_owned
+from pyvelo.engine.owned import matches
 from pyvelo.engine.pairing import item_step, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
@@ -46,6 +47,7 @@ from pyvelo.engine.schema import (
     Union,
     schema_of,
 )
+from pyvelo.engine.templates import TABLE, loaded, pattern
 from pyvelo.engine.text import KeyScalar, key_text
 
 from tests.engine.strategies import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -73,6 +75,7 @@ type Category = Literal[
     "null_sets_null",
     "profile_flag_kept",
     "mask_over_null_refused",
+    "template",
     "known_defect",
 ]
 type Kind = Literal["same", "both_refused", "listed", "unlisted", "skipped"]
@@ -93,6 +96,7 @@ CATEGORIES: tuple[Category, ...] = (
     "null_sets_null",
     "profile_flag_kept",
     "mask_over_null_refused",
+    "template",
     "known_defect",
 )
 
@@ -480,7 +484,61 @@ def _profile_flag_kept(case: _Case, edits: tuple[Edit, ...]) -> bool:
     )
 
 
+def _template_keys(
+    value: Json,
+    nodes: set[tuple[str, ...]],
+    leaves: set[tuple[str, ...]],
+    at: tuple[str, ...] = (),
+) -> None:
+    nodes.add(at)
+    if is_dict(value) and value:
+        for key, item in value.items():
+            _template_keys(item, nodes, leaves, (*at, key))
+    else:
+        leaves.add(at)
+
+
+def _is_template_edit(case: _Case, edit: Edit) -> bool:
+    if isinstance(edit, Move):
+        return False
+    steps = edit.path.steps
+    for at in range(1, len(steps)):
+        if not isinstance(steps[at], ItemStep | AtStep):
+            continue
+        row = next(
+            (
+                row
+                for row in TABLE
+                if row.module == case.scope.module
+                and row.layer in {"both", case.scope.layer}
+                and matches(pattern(row.module, row.place), Path(steps[:at]))
+            ),
+            None,
+        )
+        below = steps[at + 1 :]
+        if row is None or not all(isinstance(s, FieldStep) for s in below):
+            continue
+        item = Path(steps[: at + 1])
+        if not isinstance(_value_at(case.root, case.before, item, case.scope), Absent):
+            continue
+        wires = tuple(s.wire for s in below if isinstance(s, FieldStep))
+        nodes: set[tuple[str, ...]] = set()
+        leaves: set[tuple[str, ...]] = set()
+        _template_keys(loaded(row.file).rule, nodes, leaves)
+        return bool(wires) and (
+            wires in nodes
+            or any(wires[:size] in leaves for size in range(1, len(wires)))
+        )
+    return False
+
+
+def _only_template_keys(case: _Case, edits: tuple[Edit, ...]) -> bool:
+    return bool(edits) and all(_is_template_edit(case, edit) for edit in edits)
+
+
 def _value_change(case: _Case, edits: tuple[Edit, ...]) -> Category | None:
+    if _only_template_keys(case, edits):
+        return "template"
     if _null_kept(case, edits):
         return "null_sets_null"
     if _profile_flag_kept(case, edits):
