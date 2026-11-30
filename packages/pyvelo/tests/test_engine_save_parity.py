@@ -1,51 +1,28 @@
-import os
+import copy
 from typing import Any
 
+import engine_replay_support as support
+import engine_save_parity
 import pytest
 from engine_replay_support import (
-    PARITY_GOLDEN,
+    ORDER,
     REASONS,
-    Replay,
-    corpus,
+    Capture,
+    Difference,
     differences,
     digest,
     golden_lines,
     header_of,
-    load,
-    record,
-    replay_lines,
+    lines_of,
+    patch_sets,
+    touches,
 )
+from engine_save_support import EDGE_ID, world
+from pyvelo.config import PatchError
+from pyvelo.config.pipeline import ConfigPipeline
+from refs_helpers import CONFIG
 
-CASES = [load(path) for path in corpus()]
-NODEIDS = {case.nodeid for case in CASES}
-
-
-@pytest.mark.parametrize("replay", CASES, ids=lambda replay: replay.nodeid)
-async def test_a_replayed_save_differs_as_the_golden_records(
-    replay: Replay, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lines = await replay_lines(replay, monkeypatch)
-    if os.environ.get("PYVELO_RECORD_SAVES") == "1":
-        record(replay, lines, NODEIDS)
-        return
-    held = [line for line in golden_lines() if line.split("\t")[0] == replay.nodeid]
-    assert sorted(line.text() for line in lines) == sorted(held)
-
-
-def test_the_golden_names_only_replayed_saves_and_counts_its_lines() -> None:
-    lines = golden_lines()
-    assert {line.split("\t")[0] for line in lines} <= NODEIDS
-    assert {line.split("\t")[4] for line in lines} <= set(REASONS)
-    assert PARITY_GOLDEN.read_text().splitlines()[0] == header_of(lines)
-    assert lines == sorted(lines)
-
-
-def test_every_save_of_the_corpus_is_one_firewall_or_qos_update() -> None:
-    for case in CASES:
-        assert case.module in {"firewall", "QOS"}
-        assert {write["method"] for write in case.writes} == {
-            "configuration/updateConfigurationModule"
-        }
+NODE = "tests/test_hook.py::test_hook"
 
 
 def _data(**segments: Any) -> dict[str, Any]:
@@ -53,7 +30,7 @@ def _data(**segments: Any) -> dict[str, Any]:
 
 
 def test_a_changed_value_is_found_with_the_rule_it_is_in() -> None:
-    old = _data(rules=[{"name": "a", "action": "allow"}])
+    old: Any = _data(rules=[{"name": "a", "action": "allow"}])
     new = _data(rules=[{"name": "a", "action": "deny"}])
     (found,) = differences(old, new, old)
     assert (found.path, found.kind, found.old, found.new) == (
@@ -67,7 +44,7 @@ def test_a_changed_value_is_found_with_the_rule_it_is_in() -> None:
 
 def test_a_key_left_out_of_an_added_rule_is_found_under_that_rule() -> None:
     stored = _data(rules=[{"name": "a"}])
-    old = _data(rules=[{"name": "a"}, {"name": "b", "comments": None}])
+    old: Any = _data(rules=[{"name": "a"}, {"name": "b", "comments": None}])
     new = _data(rules=[{"name": "a"}, {"name": "b"}])
     (found,) = differences(old, new, stored)
     assert (found.path, found.kind) == ("segments[G].outbound[b].comments", "missing")
@@ -77,7 +54,7 @@ def test_a_key_left_out_of_an_added_rule_is_found_under_that_rule() -> None:
 
 def test_a_rule_the_old_pipeline_left_out_is_a_missing_item() -> None:
     stored = _data(rules=[{"name": "a"}, {"name": "b"}])
-    old = _data(rules=[{"name": "a"}])
+    old: Any = _data(rules=[{"name": "a"}])
     new = _data(rules=[{"name": "a"}, {"name": "b"}])
     (found,) = differences(old, new, stored)
     assert (found.path, found.kind) == ("segments[G].outbound[b]", "added")
@@ -86,7 +63,7 @@ def test_a_rule_the_old_pipeline_left_out_is_a_missing_item() -> None:
 
 def test_a_different_order_is_a_difference() -> None:
     stored = _data(rules=[{"name": "a"}, {"name": "b"}])
-    old = _data(rules=[{"name": "a"}, {"name": "b"}])
+    old: Any = _data(rules=[{"name": "a"}, {"name": "b"}])
     new = _data(rules=[{"name": "b"}, {"name": "a"}])
     (found,) = differences(old, new, stored)
     assert (found.kind, found.old, found.new) == (
@@ -99,3 +76,338 @@ def test_a_different_order_is_a_difference() -> None:
 def test_a_digest_tells_two_changes_apart() -> None:
     assert digest("a", 1) != digest("a", 2)
     assert digest("a", 1) == digest("a", 1)
+
+
+def _difference(*steps: str, kind: str = "changed") -> Difference:
+    return Difference(steps, kind, 1, 2, None, stored_has=True)
+
+
+def test_a_patch_in_python_names_sets_the_wire_keys_of_the_request() -> None:
+    old: Any = {"segments": [{"segment": {"name": "Guest"}, "rules": []}]}
+    document: Any = {
+        "segments": {
+            "guest": {
+                "rules": {"x": {"_op": "add", "match": {"destination_port_low": 2}}}
+            }
+        }
+    }
+    found = patch_sets("QOS", document, old, None)
+    assert (
+        "_update",
+        "data",
+        "segments",
+        "[Guest]",
+        "rules",
+        "[x]",
+        "match",
+        "dport_low",
+    ) in found
+    assert ("_update", "data", "segments", "[Guest]", "rules", "[x]", "name") in found
+
+
+def test_a_patch_names_a_stored_rule_by_its_place_and_a_delete_sets_the_rule() -> None:
+    old: Any = {
+        "segments": [
+            {"segment": {"name": "G"}, "outbound": [{"name": "a"}, {"name": "b"}]}
+        ]
+    }
+    document: Any = {
+        "segments": {
+            "G": {"outbound": {"#1": {"logging_enabled": True}, "a": {"_op": "delete"}}}
+        }
+    }
+    found = patch_sets("firewall", document, old, old)
+    base = ("_update", "data", "segments", "[G]", "outbound")
+    assert (*base, "[b]", "loggingEnabled") in found
+    assert (*base, "[a]") in found
+
+
+def test_a_position_in_a_patch_sets_the_order_of_its_list_only() -> None:
+    old: Any = {
+        "segments": [
+            {"segment": {"name": "G"}, "outbound": [{"name": "a"}, {"name": "b"}]}
+        ]
+    }
+    document: Any = {"segments": {"G": {"outbound": {"b": {"_position": "first"}}}}}
+    (found,) = patch_sets("firewall", document, old, old)
+    assert found[-1] == ORDER
+    order = _difference(*found, kind="order")
+    assert touches([found], order)
+    assert not touches([found], _difference(*found[:-1], "[a]", "name"))
+
+
+def test_a_difference_at_a_key_the_patch_sets_touches_it_and_another_does_not() -> None:
+    sets = [("_update", "data", "segments", "[G]", "outbound", "[a]", "action")]
+    inside = _difference(
+        "_update",
+        "data",
+        "segments",
+        "[G]",
+        "outbound",
+        "[a]",
+        "action",
+        "allow_or_deny",
+    )
+    beside = _difference(
+        "_update", "data", "segments", "[G]", "outbound", "[a]", "comments"
+    )
+    above = _difference("_update", "data", "segments", "[G]", "outbound", "[a]")
+    assert touches(sets, inside)
+    assert touches(sets, above)
+    assert not touches(sets, beside)
+
+
+def _capture(stored: dict[str, Any], old: dict[str, Any]) -> Capture:
+    row = {"id": 1, "name": "firewall", "data": stored, "version": "v"}
+    capture = Capture(NODE)
+    capture.target = {"layer": "edge"}
+    capture.snapshot = {"rows": [[1, row]]}
+    capture.first = {
+        "method": "configuration/updateConfigurationModule",
+        "params": {"id": 1, "version": "v", "_update": {"data": old}},
+    }
+    return capture
+
+
+def _request(data: dict[str, Any]) -> list[dict[str, Any]]:
+    params = {"id": 1, "version": "v", "_update": {"data": data}}
+    return [{"method": "configuration/updateConfigurationModule", "params": params}]
+
+
+def _outbound(*rules: dict[str, Any]) -> dict[str, Any]:
+    return {"segments": [{"segment": {"name": "G"}, "outbound": list(rules)}]}
+
+
+def _reasons(
+    stored: dict[str, Any], old: dict[str, Any], new: dict[str, Any], document: Any
+) -> list[tuple[str, str]]:
+    lines = lines_of(_capture(stored, old), "firewall", _request(new), [document])
+    return [(line.path, line.reason) for line in lines]
+
+
+def test_a_key_the_patch_sets_that_the_slice_changes_is_a_slice_defect() -> None:
+    stored = _outbound({"name": "a", "action": {"allow_or_deny": "allow"}})
+    old: Any = _outbound({"name": "a", "action": {"allow_or_deny": "deny"}})
+    new = _outbound({"name": "a", "action": {"allow_or_deny": "allow"}})
+    document: Any = {
+        "segments": {"G": {"outbound": {"a": {"action": {"allow_or_deny": "deny"}}}}}
+    }
+    assert _reasons(stored, old, new, document) == [
+        ("data.segments[G].outbound[a].action.allow_or_deny", "slice_defect")
+    ]
+
+
+def test_a_key_the_patch_sets_that_the_slice_leaves_out_is_a_slice_defect() -> None:
+    stored = _outbound({"name": "a"})
+    old: Any = _outbound({"name": "a", "comments": "x"})
+    new = _outbound({"name": "a"})
+    document: Any = {"segments": {"G": {"outbound": {"a": {"comments": "x"}}}}}
+    assert _reasons(stored, old, new, document) == [
+        ("data.segments[G].outbound[a].comments", "slice_defect")
+    ]
+
+
+def test_a_key_of_an_added_rule_that_the_patch_sets_is_not_a_template_row() -> None:
+    stored = _outbound()
+    old: Any = _outbound({"name": "a", "match": {"sip": "1.1.1.1"}})
+    new = _outbound({"name": "a", "match": {"sip": "any", "ssm": "255.255.255.255"}})
+    document: Any = {
+        "segments": {
+            "G": {"outbound": {"a": {"_op": "add", "match": {"sip": "1.1.1.1"}}}}
+        }
+    }
+    assert sorted(_reasons(stored, old, new, document)) == [
+        ("data.segments[G].outbound[a]", "template"),
+        ("data.segments[G].outbound[a].match.sip", "slice_defect"),
+    ]
+
+
+def test_a_key_the_slice_adds_to_an_added_rule_beside_the_patch_is_a_template_row() -> (
+    None
+):
+    stored = _outbound()
+    old: Any = _outbound({"name": "a"})
+    new = _outbound({"name": "a", "hostedLoggingEnabled": False})
+    document: Any = {"segments": {"G": {"outbound": {"a": {"_op": "add"}}}}}
+    assert _reasons(stored, old, new, document) == [
+        ("data.segments[G].outbound[a]", "template")
+    ]
+
+
+def test_a_key_the_old_pipeline_fills_that_nothing_holds_is_an_old_accident() -> None:
+    stored = _outbound({"name": "a"})
+    old: Any = _outbound({"name": "a", "comments": None})
+    new = _outbound({"name": "a"})
+    document: Any = {"segments": {"G": {"outbound": {"a": {"logging_enabled": True}}}}}
+    assert _reasons(stored, old, new, document) == [
+        ("data.segments[G].outbound[a]", "old_accident")
+    ]
+
+
+def test_a_save_the_slice_does_not_send_is_a_slice_defect() -> None:
+    capture = _capture(_outbound(), _outbound())
+    (line,) = lines_of(capture, "firewall", [], [{}])
+    assert (line.path, line.reason) == ("requests", "slice_defect")
+
+
+def test_the_golden_counts_its_lines_sorts_them_and_names_known_reasons() -> None:
+    lines = golden_lines()
+    held = support.PARITY_GOLDEN.read_text().splitlines()[0]
+    assert held == header_of(lines)
+    assert lines == sorted(lines)
+    assert {line.split("\t")[4] for line in lines} <= set(REASONS) - {"not_replayable"}
+
+
+def test_a_report_lists_a_line_outside_the_golden_and_a_golden_line_not_produced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    known = f"{NODE}\tfirewall\tedge\ta\ttemplate\t1"
+    gone = f"{NODE}\tfirewall\tedge\tb\ttemplate\t2"
+    new = f"{NODE}\tfirewall\tedge\tc\tslice_defect\t3"
+    skipped = f"{NODE}\tfirewall\tedge\t-\tnot_replayable\tseveral"
+    monkeypatch.setattr(engine_save_parity, "golden_lines", lambda: [known, gone])
+    report = engine_save_parity.report_of(
+        {NODE: [known, new], "n::t": [skipped], "q::t": []},
+        ["x::y\tz"],
+        unfiltered=False,
+    )
+    assert report["unfiltered"] is False
+    assert report["unlisted"] == [new]
+    assert report["golden_stale"] == [gone, "x::y\tz"]
+    assert report["not_replayable"] == [skipped]
+    assert report["counts"] == {
+        "saves": 3,
+        "equal": 1,
+        "unlisted": 1,
+        "golden_stale": 2,
+        "lines:not_replayable": 1,
+        "lines:slice_defect": 1,
+        "lines:template": 1,
+    }
+
+
+async def _saved(
+    monkeypatch: pytest.MonkeyPatch,
+    *patches: tuple[str, dict[str, Any]],
+    layer: str = "edge",
+) -> Capture:
+    monkeypatch.setattr(engine_save_parity, "SEEN", {})
+    capture = Capture(NODE)
+    engine_save_parity.watch(capture, monkeypatch)
+    pipeline = ConfigPipeline(world())
+    state = await (
+        pipeline.load(EDGE_ID) if layer == "edge" else pipeline.load_profile(CONFIG)
+    )
+    for module, patch in patches:
+        _ = await pipeline.apply(state, module=module, patch=patch)
+    _ = await pipeline.save(state)
+    return capture
+
+
+CHANGED = {
+    "segments": {
+        "Global Segment": {"outbound": {"b": {"action": {"allow_or_deny": "deny"}}}}
+    }
+}
+RULE_VALUE = {
+    "segments": {"Global Segment": {"rules": {"web": {"match": {"dscp": 5}}}}}
+}
+
+
+async def test_a_save_the_slice_repeats_request_for_request_leaves_no_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture = await _saved(monkeypatch, ("firewall", CHANGED))
+    engine_save_parity.finish(capture)
+    assert engine_save_parity.SEEN == {NODE: []}
+
+
+@pytest.mark.parametrize("module", ["business_policy", "QOS"])
+async def test_a_business_policy_save_is_replayed_under_either_module_name(
+    module: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = await _saved(monkeypatch, (module, RULE_VALUE), layer="profile")
+    engine_save_parity.finish(capture)
+    assert engine_save_parity.SEEN == {NODE: []}
+
+
+def test_a_first_write_that_is_not_a_firewall_or_qos_update_is_not_replayed() -> None:
+    capture = Capture(NODE)
+    capture.snapshot = {}
+    capture.saving = 1
+    capture.first = {"method": "configuration/insertConfigurationModule", "params": {}}
+    capture.first_module = "firewall"
+    engine_save_parity.SEEN.clear()
+    engine_save_parity.finish(capture)
+    assert engine_save_parity.SEEN == {}
+
+
+async def test_two_patches_before_the_first_save_are_not_replayable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture = await _saved(
+        monkeypatch, ("firewall", CHANGED), ("firewall", {"firewall_enabled": False})
+    )
+    engine_save_parity.finish(capture)
+    (line,) = engine_save_parity.SEEN[NODE]
+    assert line.split("\t")[4:] == [
+        "not_replayable",
+        "several patches were applied before the save",
+    ]
+
+
+async def test_a_refused_patch_before_the_save_is_left_out_of_the_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(engine_save_parity, "SEEN", {})
+    capture = Capture(NODE)
+    engine_save_parity.watch(capture, monkeypatch)
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    with pytest.raises(PatchError):
+        _ = await pipeline.apply(state, module="firewall", patch={"no_such_key": 1})
+    _ = await pipeline.apply(state, module="firewall", patch=CHANGED)
+    _ = await pipeline.save(state)
+    engine_save_parity.finish(capture)
+    assert engine_save_parity.SEEN == {NODE: []}
+
+
+async def test_a_patch_applied_after_the_first_save_is_not_part_of_the_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(engine_save_parity, "SEEN", {})
+    capture = Capture(NODE)
+    engine_save_parity.watch(capture, monkeypatch)
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    _ = await pipeline.apply(state, module="firewall", patch=CHANGED)
+    _ = await pipeline.save(state)
+    _ = await pipeline.apply(
+        state, module="firewall", patch={"firewall_enabled": False}
+    )
+    _ = await pipeline.save(state)
+    engine_save_parity.finish(capture)
+    assert engine_save_parity.SEEN == {NODE: []}
+
+
+async def test_a_request_the_slice_changes_is_a_slice_defect_in_the_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture = await _saved(monkeypatch, ("firewall", CHANGED))
+    real = support.writes_of
+
+    def changed(client: Any) -> list[dict[str, Any]]:
+        sent: Any = copy.deepcopy(real(client))
+        for item in sent[0]["params"]["_update"]["data"]["segments"][0]["outbound"]:
+            if item["name"] == "b":
+                item["action"]["allow_or_deny"] = "allow"
+        return sent
+
+    monkeypatch.setattr(support, "writes_of", changed)
+    engine_save_parity.finish(capture)
+    (line,) = engine_save_parity.SEEN[NODE]
+    fields = line.split("\t")
+    assert fields[3:5] == [
+        "data.segments[Global Segment].outbound[b].action.allow_or_deny",
+        "slice_defect",
+    ]

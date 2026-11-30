@@ -1,26 +1,39 @@
+import asyncio
+import copy
 import hashlib
 import json
 import re
+import threading
 import uuid
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
 
-import pytest
 from pyvelo.client.engine_save import ModuleTarget, save_module_document
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json
+from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.records import DocumentError
-from pyvelo.testing import MockVcoClient, network_segment_wire
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Field,
+    List,
+    Map,
+    Node,
+    Object,
+    Union,
+    schema_of,
+)
+from pyvelo.testing import MockVcoClient, ModuleStore, network_segment_wire
 from write_methods import is_write
 
 _UUID: Final = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
-_FRESH: Final = re.compile(r"<new-\d+>")
-REPLAY_ROOT: Final = GOLDEN_ROOT.parent / "engine_save_replay"
-PARITY_GOLDEN: Final = GOLDEN_ROOT.parent / "engine_save_parity.txt"
-MODULES: Final = {"firewall": "firewall", "business_policy": "QOS"}
+PARITY_GOLDEN: Final = (
+    Path(__file__).resolve().parent.parent / "golden" / "engine_save_parity.txt"
+)
+MODULES: Final = {"firewall": "firewall", "business_policy": "QOS", "QOS": "QOS"}
 STORE_DICTS: Final = (
     "rows",
     "configurations",
@@ -38,38 +51,48 @@ STORE_FLAGS: Final = (
     "issue_rule_ids",
     "vpn_check",
 )
+ORDER: Final = "<order>"
+UPDATE: Final = "configuration/updateConfigurationModule"
 
 
-@dataclass(frozen=True)
-class Replay:
-    nodeid: str
+@dataclass
+class Applied:
+    state: int
     module: str
-    layer: str
-    applies: list[dict[str, Any]]
-    writes: list[dict[str, Any]]
-    stored_changed: bool
-    state: dict[str, Any]
-    golden: list[dict[str, Json]]
+    segment: str | None
+    path: str | None
+    patch: Json
+    unserializable: bool
+    raised: bool = False
+    after_write: bool = False
 
 
-def corpus() -> list[Path]:
-    return sorted(REPLAY_ROOT.rglob("*.json"))
+@dataclass
+class Capture:
+    nodeid: str
+    applies: list[Applied] = field(default_factory=list[Applied])
+    target: dict[str, Any] = field(default_factory=dict[str, Any])
+    snapshot: dict[str, Any] | None = None
+    rows_before: str = ""
+    saving: int | None = None
+    first: dict[str, Json] | None = None
+    first_module: str | None = None
+    stored_changed: bool = False
 
 
-def load(path: Path) -> Replay:
-    data = json.loads(path.read_text())
-    applies = data["applies"]
-    golden = json.loads((GOLDEN_ROOT / path.relative_to(REPLAY_ROOT)).read_text())
-    return Replay(
-        nodeid=data["nodeid"],
-        module=data["writes"][0]["module"],
-        layer=applies[0]["target"]["layer"],
-        applies=applies,
-        writes=data["writes"],
-        stored_changed=data["stored_changed"],
-        state=data["state"],
-        golden=golden,
-    )
+def dump_pairs(table: dict[Any, Any]) -> list[list[Any]]:
+    return [[key, copy.deepcopy(value)] for key, value in table.items()]
+
+
+def snapshot_of(store: ModuleStore) -> dict[str, Any]:
+    return {
+        **{name: dump_pairs(getattr(store, name)) for name in STORE_DICTS},
+        **{name: getattr(store, name) for name in STORE_FLAGS},
+    }
+
+
+def rows_text(store: ModuleStore) -> str:
+    return json.dumps(dump_pairs(store.rows), sort_keys=True, default=str)
 
 
 def client_of(state: dict[str, Any]) -> MockVcoClient:
@@ -86,10 +109,10 @@ def client_of(state: dict[str, Any]) -> MockVcoClient:
     return client
 
 
-def target_of(replay: Replay, client: MockVcoClient) -> ModuleTarget:
-    target = replay.applies[0]["target"]
+def target_of(capture: Capture, client: MockVcoClient) -> ModuleTarget:
+    target = capture.target
     enterprise_id = target["enterprise_id"]
-    if replay.layer == "profile":
+    if target["layer"] == "profile":
         return ModuleTarget(
             profile_id=target["profile_config_id"], enterprise_id=enterprise_id
         )
@@ -99,9 +122,9 @@ def target_of(replay: Replay, client: MockVcoClient) -> ModuleTarget:
     return ModuleTarget(edge_id=edge_id, enterprise_id=enterprise_id)
 
 
-def document_of(apply: dict[str, Any]) -> Json:
-    address = address_path(apply["segment"], apply["path"])
-    return cast("Json", nested_under(address, apply["patch"]))
+def document_of(apply: Applied) -> Json:
+    address = address_path(apply.segment, apply.path)
+    return cast("Json", nested_under(address, apply.patch))
 
 
 def writes_of(client: MockVcoClient) -> list[dict[str, Json]]:
@@ -132,9 +155,7 @@ def renumbered(value: Json, kept: set[str]) -> Json:
     names: dict[str, str] = {}
 
     def name(text: str) -> str:
-        if _UUID.fullmatch(text) and text in kept:
-            return text
-        if _UUID.fullmatch(text) or _FRESH.fullmatch(text):
+        if _UUID.fullmatch(text) and text not in kept:
             return names.setdefault(text, f"<id-{len(names) + 1}>")
         return text
 
@@ -180,14 +201,38 @@ def digest(*values: Json) -> str:
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:8]
 
 
+type Steps = tuple[str, ...]
+
+
+def _item(name: str) -> str:
+    return f"[{name}]"
+
+
+def _is_item(step: str) -> bool:
+    return step.startswith("[") and step.endswith("]")
+
+
+def render(steps: Steps) -> str:
+    text = ""
+    for step in steps:
+        if step == ORDER:
+            continue
+        text += step if _is_item(step) or not text else f".{step}"
+    return text
+
+
 @dataclass(frozen=True)
 class Difference:
-    path: str
+    steps: Steps
     kind: str
     old: Json
     new: Json
     under_added: str | None
     stored_has: bool
+
+    @property
+    def path(self) -> str:
+        return render(self.steps)
 
 
 def _key_of(item: Json) -> str | None:
@@ -210,56 +255,38 @@ def _keyed(items: Sequence[Json]) -> dict[str, Json] | None:
 
 
 def differences(
-    old: Json, new: Json, stored: Json, path: str = "", *, added: str | None = None
+    old: Json,
+    new: Json,
+    stored: Json,
+    steps: Steps = (),
+    *,
+    added: str | None = None,
 ) -> Iterator[Difference]:
     if isinstance(old, dict) and isinstance(new, dict):
         held = stored if isinstance(stored, dict) else {}
         for key in sorted(set(old) | set(new)):
-            where = f"{path}.{key}" if path else key
+            where = (*steps, key)
             if key not in new:
-                yield Difference(
-                    where,
-                    "missing",
-                    old[key],
-                    None,
-                    under_added=added,
-                    stored_has=key in held,
-                )
+                yield Difference(where, "missing", old[key], None, added, key in held)
             elif key not in old:
-                yield Difference(
-                    where,
-                    "added",
-                    None,
-                    new[key],
-                    under_added=added,
-                    stored_has=key in held,
-                )
+                yield Difference(where, "added", None, new[key], added, key in held)
             else:
                 yield from differences(
                     old[key], new[key], held.get(key), where, added=added
                 )
     elif isinstance(old, list) and isinstance(new, list):
-        yield from _list_differences(old, new, stored, path, added=added)
+        yield from _list_differences(old, new, stored, steps, added=added)
     elif old != new:
-        yield Difference(
-            path, "changed", old, new, under_added=added, stored_has=stored is not None
-        )
+        yield Difference(steps, "changed", old, new, added, stored is not None)
 
 
 def _list_differences(
-    old: list[Json], new: list[Json], stored: Json, path: str, *, added: str | None
+    old: list[Json], new: list[Json], stored: Json, steps: Steps, *, added: str | None
 ) -> Iterator[Difference]:
     by_old, by_new = _keyed(old), _keyed(new)
     if by_old is None or by_new is None:
         if old != new:
-            yield Difference(
-                path,
-                "changed",
-                old,
-                new,
-                under_added=added,
-                stored_has=stored is not None,
-            )
+            yield Difference(steps, "changed", old, new, added, stored is not None)
         return
     held = _keyed(stored) if isinstance(stored, list) else None
     if stored is None or stored == []:
@@ -267,42 +294,143 @@ def _list_differences(
     stored_keys = set() if held is None else set(held)
     for key in by_old.keys() - by_new.keys():
         yield Difference(
-            f"{path}[{key}]",
+            (*steps, _item(key)),
             "missing",
             by_old[key],
             None,
-            under_added=added,
-            stored_has=key in stored_keys,
+            added,
+            key in stored_keys,
         )
     for key in by_new.keys() - by_old.keys():
         yield Difference(
-            f"{path}[{key}]",
-            "added",
-            None,
-            by_new[key],
-            under_added=added,
-            stored_has=key in stored_keys,
+            (*steps, _item(key)), "added", None, by_new[key], added, key in stored_keys
         )
     common = [key for key in by_old if key in by_new]
     if common != [key for key in by_new if key in by_old]:
         yield Difference(
-            path,
-            "order",
-            list(by_old),
-            list(by_new),
-            under_added=added,
-            stored_has=True,
+            (*steps, ORDER), "order", list(by_old), list(by_new), added, stored_has=True
         )
     for key in common:
         item = None if held is None else held.get(key)
-        where = f"{path}[{key}]"
+        where = (*steps, _item(key))
+        fresh = render(where) if held is not None and item is None else None
         yield from differences(
-            by_old[key],
-            by_new[key],
-            item,
-            where,
-            added=added or (where if held is not None and item is None else None),
+            by_old[key], by_new[key], item, where, added=added or fresh
         )
+
+
+def _selected(items: Json, selector: str, body: Json) -> tuple[str, Json]:
+    keyed = _keyed(items) if isinstance(items, list) else None
+    if keyed is not None:
+        names = list(keyed)
+        if selector.startswith("#") and selector[1:].isdigit():
+            index = int(selector[1:])
+            if index < len(names):
+                return names[index], keyed[names[index]]
+        for name, item in keyed.items():
+            if name.casefold() == selector.casefold():
+                return name, item
+    if isinstance(body, dict) and isinstance(body.get("name"), str):
+        return cast("str", body["name"]), None
+    return selector, None
+
+
+def _field_of(node: Node | None, key: str) -> Field | None:
+    if isinstance(node, Object):
+        return node.by_key(key)
+    if isinstance(node, Union):
+        for variant in node.variants:
+            found = _field_of(variant, key)
+            if found is not None:
+                return found
+    return None
+
+
+def _walk_patch(
+    node: Node | None, patch: Json, old: Json, stored: Json, steps: Steps
+) -> Iterator[Steps]:
+    if not isinstance(patch, dict):
+        yield steps
+        return
+    if isinstance(node, List):
+        yield from _walk_items(node, patch, old, stored, steps)
+        return
+    old_dict = old if isinstance(old, dict) else {}
+    stored_dict = stored if isinstance(stored, dict) else {}
+    if isinstance(node, Map):
+        for key, value in patch.items():
+            yield from _walk_patch(
+                node.value,
+                value,
+                old_dict.get(key),
+                stored_dict.get(key),
+                (*steps, key),
+            )
+        return
+    for key, value in patch.items():
+        if key.startswith("_"):
+            continue
+        found = _field_of(node, key)
+        if found is None:
+            yield (*steps, key)
+            continue
+        wire = found.held_key(old_dict) or found.wire
+        yield from _walk_patch(
+            found.node,
+            value,
+            old_dict.get(wire),
+            stored_dict.get(found.held_key(stored_dict) or found.wire),
+            (*steps, wire),
+        )
+
+
+def _walk_items(
+    node: List, patch: dict[str, Json], old: Json, stored: Json, steps: Steps
+) -> Iterator[Steps]:
+    for selector, body in patch.items():
+        op = body.get("_op") if isinstance(body, dict) else None
+        name, existing = _selected(old, selector, body)
+        stored_name, stored_item = _selected(stored, selector, body)
+        if existing is None:
+            name = stored_name if stored_item is not None else name
+            existing = stored_item
+        if isinstance(body, dict) and isinstance(body.get("name"), str):
+            name = cast("str", body["name"])
+        at = (*steps, _item(name))
+        if op == "delete":
+            yield at
+            continue
+        if isinstance(body, dict) and ("_position" in body or op == "move"):
+            yield (*steps, ORDER)
+        if op == "add":
+            yield (*at, "name")
+        yield from _walk_patch(
+            node.item,
+            {k: v for k, v in body.items() if not k.startswith("_")}
+            if isinstance(body, dict)
+            else body,
+            existing,
+            stored_item,
+            at,
+        )
+
+
+def patch_sets(module: str, document: Json, old: Json, stored: Json) -> list[Steps]:
+    root = schema_of(MODULE_ROOTS[module])
+    return list(_walk_patch(root, document, old, stored, ("_update", "data")))
+
+
+def touches(sets: Sequence[Steps], difference: Difference) -> bool:
+    at = difference.steps
+    for each in sets:
+        if difference.kind == "order" or each[-1:] == (ORDER,):
+            if at == each:
+                return True
+            continue
+        shorter = min(len(at), len(each))
+        if at[:shorter] == each[:shorter]:
+            return True
+    return False
 
 
 REASONS: Final[tuple[str, ...]] = (
@@ -312,6 +440,7 @@ REASONS: Final[tuple[str, ...]] = (
     "slice_defect",
     "template",
 )
+LISTED: Final = tuple(reason for reason in REASONS if reason != "not_replayable")
 HEADER: Final = "# engine_save_parity"
 
 
@@ -329,138 +458,177 @@ class Line:
         return "\t".join((*parts, self.reason, self.note))
 
 
-def unreplayable(replay: Replay) -> str | None:
-    reason = None
-    if len(replay.applies) != 1:
-        reason = "several patches in one save"
-    elif len(replay.writes) != 1:
-        reason = "several saves in one test"
-    elif replay.applies[0]["raised"]:
-        reason = "the patch was refused by the old pipeline"
-    elif replay.applies[0]["after_write"]:
-        reason = "the patch came after the save"
-    elif replay.stored_changed:
-        reason = "the stored module changed after the state was read"
-    elif _stored_version(replay) != _stored_params(replay).get("version"):
-        reason = "the state was read before the stored module changed"
-    return reason
+def reason_of(difference: Difference, sets: Sequence[Steps]) -> str:
+    if touches(sets, difference):
+        return "slice_defect"
+    if difference.under_added is not None:
+        return "template"
+    old_filled = difference.kind == "missing" and not difference.stored_has
+    old_dropped = difference.kind == "added" and difference.stored_has
+    return "old_accident" if old_filled or old_dropped else "slice_defect"
 
 
-def _stored_params(replay: Replay) -> dict[str, Any]:
-    return cast("dict[str, Any]", replay.golden[0]["params"])
-
-
-def _stored_row(replay: Replay) -> dict[str, Any]:
-    wanted = _stored_params(replay)["id"]
-    return next(row for _, row in replay.state["rows"] if row["id"] == wanted)
-
-
-def _stored_version(replay: Replay) -> Any:
-    return _stored_row(replay).get("version")
-
-
-def not_replayable(replay: Replay, note: str) -> list[Line]:
-    return [
-        Line(replay.nodeid, replay.module, replay.layer, "-", "not_replayable", note)
-    ]
-
-
-def lines_of(replay: Replay, sent: list[dict[str, Json]]) -> list[Line]:
-    kept = uuids_of(cast("Json", replay.golden))
-    old = cast("list[dict[str, Json]]", renumbered(cast("Json", replay.golden), kept))
-    new = cast("list[dict[str, Json]]", renumbered(cast("Json", sent), kept))
-    if len(old) != len(new):
-        return [
-            _line(
-                replay,
-                Difference(
-                    "requests",
-                    "changed",
-                    len(old),
-                    len(new),
-                    under_added=None,
-                    stored_has=True,
-                ),
-            )
-        ]
-    row = _stored_row(replay)
-    held: Json = {"_update": {"data": row["data"], "refs": row.get("refs")}}
-    found = list(differences(old[0]["params"], new[0]["params"], held))
-    plain = [d for d in found if d.under_added is None]
-    grouped: dict[str, list[Difference]] = {}
-    for difference in found:
-        if difference.under_added is not None:
-            grouped.setdefault(difference.under_added, []).append(difference)
-    return [
-        *(
-            Line(
-                replay.nodeid,
-                replay.module,
-                replay.layer,
-                _within(item),
-                "template",
-                digest(
-                    *[d.path for d in group],
-                    *[d.old for d in group],
-                    *[d.new for d in group],
-                ),
-            )
-            for item, group in grouped.items()
-        ),
-        *(_line(replay, difference) for difference in plain),
-    ]
+def _stored_row(capture: Capture, params: dict[str, Json]) -> dict[str, Any]:
+    assert capture.snapshot is not None
+    wanted = params["id"]
+    return next(row for _, row in capture.snapshot["rows"] if row["id"] == wanted)
 
 
 def _within(path: str) -> str:
     return path.removeprefix("_update.")
 
 
-def _line(replay: Replay, difference: Difference) -> Line:
-    old_filled = difference.kind == "missing" and not difference.stored_has
-    old_dropped = difference.kind == "added" and difference.stored_has
-    reason = "old_accident" if old_filled or old_dropped else "slice_defect"
-    return Line(
-        replay.nodeid,
-        replay.module,
-        replay.layer,
-        _within(difference.path),
-        reason,
-        digest(difference.old, difference.new),
+def lines_of(
+    capture: Capture,
+    module: str,
+    sent: list[dict[str, Json]],
+    documents: Sequence[Json],
+) -> list[Line]:
+    assert capture.first is not None
+    assert capture.snapshot is not None
+    layer = capture.target["layer"]
+
+    def line(path: str, reason: str, note: str) -> Line:
+        return Line(capture.nodeid, module, layer, path, reason, note)
+
+    if not sent:
+        return [line("requests", "slice_defect", "no save was sent")]
+    kept = uuids_of(cast("Json", capture.snapshot["rows"]))
+    old = cast("dict[str, Json]", renumbered(cast("Json", capture.first), kept))
+    new = cast("dict[str, Json]", renumbered(cast("Json", sent[0]), kept))
+    old_params = cast("dict[str, Json]", old["params"])
+    new_params = cast("dict[str, Json]", new["params"])
+    row = _stored_row(capture, old_params)
+    held: Json = {"_update": {"data": row["data"], "refs": row.get("refs")}}
+    old_data = cast("dict[str, Json]", old_params["_update"])["data"]
+    sets = [
+        steps
+        for document in documents
+        for steps in patch_sets(module, document, old_data, row["data"])
+    ]
+    found = list(differences(cast("Json", old_params), cast("Json", new_params), held))
+    grouped: dict[tuple[str, str], list[Difference]] = {}
+    plain: list[Difference] = []
+    for difference in found:
+        reason = reason_of(difference, sets)
+        item = _enclosing_item(difference)
+        if reason == "template":
+            grouped.setdefault((difference.under_added or "", reason), []).append(
+                difference
+            )
+        elif reason == "old_accident" and item is not None:
+            grouped.setdefault((item, reason), []).append(difference)
+        else:
+            plain.append(difference)
+    return [
+        *(
+            line(
+                _within(item),
+                reason,
+                digest(
+                    *[d.path for d in group],
+                    *[d.old for d in group],
+                    *[d.new for d in group],
+                ),
+            )
+            for (item, reason), group in grouped.items()
+        ),
+        *(
+            line(
+                _within(difference.path),
+                reason_of(difference, sets),
+                digest(difference.old, difference.new),
+            )
+            for difference in plain
+        ),
+    ]
+
+
+def _enclosing_item(difference: Difference) -> str | None:
+    last = max(
+        (at for at, step in enumerate(difference.steps[:-1]) if _is_item(step)),
+        default=None,
+    )
+    return None if last is None else render(difference.steps[: last + 1])
+
+
+def unreplayable(capture: Capture) -> tuple[str | None, list[Applied]]:
+    saved = [
+        each
+        for each in capture.applies
+        if each.state == capture.saving
+        and not each.after_write
+        and MODULES.get(each.module) == capture.first_module
+    ]
+    if any(each.unserializable for each in saved):
+        return "a patch has no JSON form", saved
+    kept = [each for each in saved if not each.raised]
+    if not kept:
+        return "no patch of this module was applied before the save", kept
+    if len(kept) > 1:
+        return "several patches were applied before the save", kept
+    if capture.stored_changed:
+        return "the stored module changed after the state was read", kept
+    assert capture.first is not None
+    params = cast("dict[str, Json]", capture.first["params"])
+    row = _stored_row(capture, params)
+    if row.get("version") != params.get("version"):
+        return "the state was read before the stored module changed", kept
+    return None, kept
+
+
+def _refused_at(error: DocumentError) -> str:
+    return render(
+        tuple(
+            _item(str(step.key)) if isinstance(step, ItemStep) else str(step.wire)
+            for step in error.path.steps
+            if isinstance(step, FieldStep | ItemStep)
+        )
     )
 
 
-async def replay_lines(replay: Replay, monkeypatch: pytest.MonkeyPatch) -> list[Line]:
-    reason = unreplayable(replay)
+async def replay_lines(capture: Capture) -> list[Line]:
+    reason, kept = unreplayable(capture)
+    module = cast("str", capture.first_module)
+    layer = capture.target["layer"]
+
+    def line(path: str, reason: str, note: str) -> Line:
+        return Line(capture.nodeid, module, layer, path, reason, note)
+
     if reason is not None:
-        return not_replayable(replay, reason)
-    client = client_of(replay.state)
-    served = segments_served(replay.state)
+        return [line("-", "not_replayable", reason)]
+    assert capture.snapshot is not None
+    client = client_of(capture.snapshot)
+    served = segments_served(capture.snapshot)
 
     async def segments(_request: object) -> Sequence[NetworkSegment]:
         return served
 
-    monkeypatch.setattr(client, "get_enterprise_network_segments", segments)
+    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
+    documents = [document_of(each) for each in kept]
     try:
-        await save_module_document(
-            client,
-            target_of(replay, client),
-            MODULES[replay.applies[0]["module"]],
-            document_of(replay.applies[0]),
+        _ = await save_module_document(
+            client, target_of(capture, client), module, documents[0]
         )
     except DocumentError as error:
-        if error.rule != "ref_row_unowned":
-            raise
-        return [
-            Line(
-                replay.nodeid,
-                replay.module,
-                replay.layer,
-                str(error.path.steps),
-                "ref_row_unowned",
-                "-",
-            )
-        ]
-    return lines_of(replay, writes_of(client))
+        if error.rule == "ref_row_unowned":
+            return [line(_refused_at(error), "ref_row_unowned", "-")]
+        return [line("-", "slice_defect", f"refused: {error.rule}")]
+    except Exception as error:  # noqa: BLE001 (any failure of the slice is a row)
+        return [line("-", "slice_defect", f"raised {type(error).__name__}")]
+    return lines_of(capture, module, writes_of(client), documents)
+
+
+def replay(capture: Capture) -> list[Line]:
+    result: list[list[Line]] = []
+
+    def work() -> None:
+        result.append(asyncio.run(replay_lines(capture)))
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+    return result[0]
 
 
 def golden_lines() -> list[str]:
@@ -473,19 +641,9 @@ def golden_lines() -> list[str]:
     ]
 
 
-def header_of(lines: list[str]) -> str:
-    counts: dict[str, int] = dict.fromkeys(REASONS, 0)
+def header_of(lines: Sequence[str]) -> str:
+    counts: dict[str, int] = dict.fromkeys(LISTED, 0)
     for line in lines:
         counts[line.split("\t")[4]] += 1
     summary = ", ".join(f"{reason} {count}" for reason, count in counts.items())
     return f"{HEADER}: {len(lines)} lines: {summary}"
-
-
-def record(replay: Replay, lines: list[Line], nodeids: set[str]) -> None:
-    kept = [
-        line
-        for line in golden_lines()
-        if line.split("\t")[0] in nodeids and line.split("\t")[0] != replay.nodeid
-    ]
-    merged = sorted({*kept, *(line.text() for line in lines)})
-    PARITY_GOLDEN.write_text("\n".join([header_of(merged), *merged]) + "\n")

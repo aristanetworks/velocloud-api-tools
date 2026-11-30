@@ -1,6 +1,4 @@
-# engine_save_parity: 63 lines: not_replayable 46, old_accident 4, ref_row_unowned 0, slice_defect 0, template 13
-packages/pyvelo/tests/config/test_concurrent_use.py::test_apply_and_save_by_the_task_that_holds_the_lock_raise	firewall	edge	-	not_replayable	the patch was refused by the old pipeline
-packages/pyvelo/tests/config/test_concurrent_use.py::test_apply_during_a_save_waits_and_its_edit_stays_planned	firewall	edge	-	not_replayable	several saves in one test
+# engine_save_parity: 42 lines: old_accident 24, ref_row_unowned 2, slice_defect 0, template 16
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-edge]	firewall	edge	data.segments[Global Segment].outbound[new]	template	31bd653d
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-profile]	firewall	profile	data.segments[Global Segment].outbound[new]	template	31bd653d
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_edge_rules_add_delete_reorder	firewall	edge	data.segments[Global Segment].outbound[c]	template	99ada7a6
@@ -10,55 +8,36 @@ packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-guest]	firewall	edge	data.segments[Guest]	template	13d8c570
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_profile_target_apply_adds_a_rule	firewall	profile	data.segments[Global Segment].outbound[block]	template	39717bbb
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_segment_key_in_another_case_edits_the_segment_it_names	firewall	edge	data.segments[Global Segment].outbound[x]	template	5a6f9e67
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	-	not_replayable	several patches in one save
+packages/pyvelo/tests/config/test_named_state.py::test_a_device_settings_write_carries_its_refs_by_the_vcos_keys	QOS	profile	segments[Guest].rules[Web].action.edge2EdgeRouteAction.routeCfg.backhaulEdges[a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1]	ref_row_unowned	-
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	data.segments[Global Segment]	old_accident	3a179fcd
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	data.segments[Guest]	old_accident	f6b39374
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge QoS]	QOS	edge	data.segments[Guest].rules[Web]	old_accident	a7f85a5d
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	data.inbound	old_accident	d09bea4c
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	data.inboundV6	old_accident	d09bea4c
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[edge firewall]	firewall	edge	data.segments[Global Segment]	old_accident	47f61670
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment]	old_accident	c69e6e65
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Any-Other]	old_accident	dfdcba69
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Any-UDP]	old_accident	3e050eb3
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Internet-Other]	old_accident	1693b9e5
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Global Segment].defaults[Default-Internet-UDP]	old_accident	b7dda4fe
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest]	old_accident	7ad47135
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Any-Other]	old_accident	f1545e22
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Any-UDP]	old_accident	6cdd5ef5
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Internet-Other]	old_accident	570c8b3a
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].defaults[Default-Internet-UDP]	old_accident	7672a885
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile QoS]	QOS	profile	data.segments[Guest].rules[Web]	old_accident	a7f85a5d
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile device settings and its refs]	QOS	profile	segments[Guest].rules[Web].action.edge2EdgeRouteAction.routeCfg.backhaulEdges[a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1]	ref_row_unowned	-
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.inbound	old_accident	d09bea4c
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.inboundV6	old_accident	d09bea4c
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.segments[Global Segment].outbound[AllowAny]	old_accident	50d2fceb
+packages/pyvelo/tests/config/test_named_state.py::test_a_state_from_its_named_dump_plans_and_sends_what_the_wire_dump_does[profile firewall]	firewall	profile	data.segments[Guest].outbound[AllowAny]	old_accident	90423f6b
 packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.inbound	old_accident	d09bea4c
 packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.inboundV6	old_accident	d09bea4c
-packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.segments[Global Segment].firewall_logging_enabled	old_accident	6d9695b0
-packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.segments[Global Segment].futureKey	old_accident	074b53a3
-packages/pyvelo/tests/config/test_patch_real_models.py::test_firewall_rule_add_change_delete_move	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_patch_real_models.py::test_qos_rule_add_change_delete_move	QOS	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_patch_real_models.py::test_the_deepest_patch_apply_takes_is_planned_and_saved	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_pipeline_apply.py::test_once_a_save_wrote_its_entry_the_segment_is_the_edges_own	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_pipeline_e2e.py::test_e2e_multiple_patches	firewall	edge	-	not_replayable	several patches in one save
+packages/pyvelo/tests/config/test_named_state.py::test_the_edge_firewall_plan_reconciles_the_segment_it_lacks	firewall	edge	data.segments[Global Segment]	old_accident	47f61670
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_once_a_save_wrote_its_entry_the_segment_is_the_edges_own	firewall	edge	data.segments[Guest]	template	4481f0e0
 packages/pyvelo/tests/config/test_pipeline_e2e.py::test_full_e2e_load_apply_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	cdb098de
 packages/pyvelo/tests/config/test_pipeline_load.py::test_two_loads_are_two_reads_and_a_second_load_sees_the_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	cdb098de
-packages/pyvelo/tests/config/test_revert.py::test_revert_after_a_conflict_gives_the_module_as_stored	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_revert.py::test_revert_after_a_save_puts_the_module_back_as_saved	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_redo_patch_is_sent_as_given_and_redoes_the_lost_edits	QOS	profile	-	not_replayable	several patches in one save
+packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_rule_ids_the_vco_makes_leave_nothing_to_write	QOS	profile	data.segments[Guest].rules[New]	template	2a47cefa
 packages/pyvelo/tests/config/test_state_plan.py::test_rule_added_in_a_reconciled_segment	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	cdb098de
-packages/pyvelo/tests/config/test_state_plan.py::test_state_keeps_working_after_a_write	firewall	edge	-	not_replayable	the patch came after the save
-packages/pyvelo/tests/config/test_write_back.py::test_a_rule_deleted_and_added_again_is_redone_by_the_delete_and_the_add[False-WriteNotAppliedError]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back.py::test_a_rule_deleted_and_added_again_is_redone_by_the_delete_and_the_add[True-ConfigConflictError]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back.py::test_a_rule_deleted_and_added_again_is_saved_as_a_new_rule	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back.py::test_apply_works_after_a_save	firewall	edge	-	not_replayable	several patches in one save
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_firewall_rule_gets_its_id_from_the_vco	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	cdb098de
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_an_added_rule_stored_in_another_place_is_redone_as_a_move	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_reconciled_segment_is_a_lost_edit_when_refused[False]	firewall	edge	-	not_replayable	the state was read before the stored module changed
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_reconciled_segment_is_a_lost_edit_when_refused[True]	firewall	edge	-	not_replayable	the state was read before the stored module changed
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_leaves_a_clash_out_unless_asked	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_leaves_out_an_add_whose_place_is_gone	firewall	edge	-	not_replayable	the stored module changed after the state was read
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_names_an_item_as_the_stored_list_does	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_redoes_a_place_and_a_move[False]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_redoes_a_place_and_a_move[True]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_redoes_the_change_made_in_a_reconciled_segment	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_refused_delete_of_a_same_named_rule_is_the_one_lost_edit[False]	firewall	edge	-	not_replayable	the state was read before the stored module changed
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_refused_delete_of_a_same_named_rule_is_the_one_lost_edit[True]	firewall	edge	-	not_replayable	the state was read before the stored module changed
-packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_a_reconciled_segment_named_as_a_stored_segments_id_keeps_its_key[0]	firewall	edge	-	not_replayable	the patch was refused by the old pipeline
-packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_a_reconciled_segment_named_as_a_stored_segments_id_keeps_its_key[4]	firewall	edge	-	not_replayable	the patch was refused by the old pipeline
-packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_a_reconciled_segment_named_as_a_stored_segments_id_keeps_its_key[6]	firewall	edge	-	not_replayable	the patch was refused by the old pipeline
-packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_a_twin_rule_keeps_its_position_beside_a_rule_added_under_its_id	firewall	edge	-	not_replayable	the stored module changed after the state was read
-packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_an_add_under_another_rules_id_is_refused_as_in_the_vcos_form	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_lost_edits_keep_the_vcos_form_of_what_is_not_redone	firewall	edge	-	not_replayable	the stored module changed after the state was read
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_names_of_the_redo_patch_change_nothing_it_does[a_clash]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_names_of_the_redo_patch_change_nothing_it_does[a_place_and_a_move]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_names_of_the_redo_patch_change_nothing_it_does[a_twin_behind_a_new_rule]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_clash]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_place_and_a_move]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_place_that_is_gone]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_reconciled_segment]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_twin_behind_a_new_rule]	firewall	edge	-	not_replayable	several patches in one save
-packages/pyvelo/tests/config/test_write_error_names.py::test_what_is_not_redone_reads_as_the_errors_lines_do[a_clash]	firewall	edge	-	not_replayable	the stored module changed after the state was read
-packages/pyvelo/tests/config/test_write_error_names.py::test_what_is_not_redone_reads_as_the_errors_lines_do[a_place_that_is_gone]	firewall	edge	-	not_replayable	the stored module changed after the state was read
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_an_added_rule_stored_in_another_place_is_redone_as_a_move	firewall	edge	data.segments[Global Segment].outbound[x]	template	5a6f9e67
