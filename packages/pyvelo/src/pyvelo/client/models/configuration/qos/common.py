@@ -31,7 +31,11 @@ ServiceRateLimitInputType = Literal["percent", "rate"]
 CosMappingInputType = Literal["weight", "bandwidth"]
 
 RouteConfigType = Literal[
-    "dataCenter", "cloudSecurityService", "edge", "cloudWebSecurityPolicy"
+    "dataCenter",
+    "cloudSecurityService",
+    "edge",
+    "cloudWebSecurityPolicy",
+    "wssIntegration",
 ]
 
 BackhaulEdgeType = Literal["edgeHub", "edgeHubCluster"]

@@ -1310,7 +1310,7 @@ pyvelo.client.models.configuration.qos.rule.RouteConfig.backhaul_edges_auto_sele
 pyvelo.client.models.configuration.qos.rule.RouteConfig.bypass_gateway | wire=bypassGateway | keys=['bypass_gateway', 'bypassGateway'] | optional | non-null | Scalar(builtins.bool) | [Default(json=False, layers=None)]
 pyvelo.client.models.configuration.qos.rule.RouteConfig.logical_id | wire=logicalId | keys=['logical_id', 'logicalId'] | optional | nullable | Scalar(uuid.UUID) | [Default(json=None, layers=None)]
 pyvelo.client.models.configuration.qos.rule.RouteConfig.name | wire=name | keys=['name'] | optional | nullable | Scalar(builtins.str) | [Default(json=None, layers=None)]
-pyvelo.client.models.configuration.qos.rule.RouteConfig.type_ | wire=type | keys=['type_', 'type'] | optional | non-null | Scalar(typing.Literal['dataCenter', 'cloudSecurityService', 'edge', 'cloudWebSecurityPolicy']) | []
+pyvelo.client.models.configuration.qos.rule.RouteConfig.type_ | wire=type | keys=['type_', 'type'] | optional | non-null | Scalar(typing.Literal['dataCenter', 'cloudSecurityService', 'edge', 'cloudWebSecurityPolicy', 'wssIntegration']) | []
 pyvelo.client.models.configuration.qos.rule.SlaSettings.jitter_ms | wire=jitterMs | keys=['jitter_ms', 'jitterMs'] | optional | non-null | Scalar(builtins.str) | [Default(json='0', layers=None)]
 pyvelo.client.models.configuration.qos.rule.SlaSettings.latency_ms | wire=latencyMs | keys=['latency_ms', 'latencyMs'] | optional | non-null | Scalar(builtins.str) | [Default(json='0', layers=None)]
 pyvelo.client.models.configuration.qos.rule.SlaSettings.loss_percent | wire=lossPct | keys=['loss_percent', 'lossPct', 'lossPercent'] | optional | non-null | Scalar(builtins.str) | [Default(json='0.0', layers=None)]

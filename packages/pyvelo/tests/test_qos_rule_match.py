@@ -185,3 +185,19 @@ def test_a_new_rule_for_both_families_has_every_address_field() -> None:
     plan = plan_module(mod, level=EDGE)
     new_match = plan.data["segments"][0]["rules"][1]["match"]
     assert ADDRESS_KEYS & set(new_match) == ADDRESS_KEYS
+
+
+def test_a_rule_backhauled_to_a_cloud_web_security_service_loads() -> None:
+    route_cfg = {
+        "type": "wssIntegration",
+        "logicalId": "00000000-0000-4000-8000-000000000001",
+        "name": "Web Security",
+        "bypassGateway": False,
+    }
+    raw_rule = rule("r1", {})
+    raw_rule["action"]["edge2CloudRouteAction"] = {"routeCfg": route_cfg}
+    mod = qos(raw_rule)
+    action = mod.data.segments[0].rules[0].action.edge_to_cloud_route_action
+    assert action.route_cfg.type_ == "wssIntegration"
+    dumped = action.route_cfg.model_dump(mode="json", by_alias=True)
+    assert dumped["type"] == "wssIntegration"
