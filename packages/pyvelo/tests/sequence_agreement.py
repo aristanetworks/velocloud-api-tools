@@ -92,9 +92,20 @@ def record(root: Object, scope: Scope, s: Json, p: Json, q: Json) -> None:
     SEEN[f"{scope.module}: {judged(root, scope, s, p, q)}"] += 1
 
 
+BRACKETING = "bracketing "
+
+
+def bracketing(scope: Scope, outcome: str) -> None:
+    SEEN[f"{BRACKETING}{scope.module}: {outcome}"] += 1
+
+
 def report_of(seen: Mapping[str, int]) -> dict[str, object]:
     causes: Counter[str] = Counter()
+    brackets: Counter[str] = Counter()
     for key, n in seen.items():
+        if key.startswith(BRACKETING):
+            brackets[key.partition(": ")[2]] += n
+            continue
         causes[key.partition(": ")[2]] += n
     judged_ = sum(
         n
@@ -108,7 +119,17 @@ def report_of(seen: Mapping[str, int]) -> dict[str, object]:
         "agreed": agreed,
         "share": round(agreed / judged_, 4) if judged_ else None,
         "causes": dict(causes.most_common()),
-        "by_module": dict(sorted(seen.items())),
+        "by_module": dict(
+            sorted((k, n) for k, n in seen.items() if not k.startswith(BRACKETING))
+        ),
+        "bracketings": dict(brackets.most_common()),
+        "bracketings_by_module": dict(
+            sorted(
+                (k.removeprefix(BRACKETING), n)
+                for k, n in seen.items()
+                if k.startswith(BRACKETING)
+            )
+        ),
     }
 
 

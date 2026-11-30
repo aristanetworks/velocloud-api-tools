@@ -7,6 +7,8 @@ from pyvelo.engine.document import (
     compose,
     conflicts,
     nest,
+    plan_edits,
+    read_document,
     target,
 )
 from pyvelo.engine.json import Json
@@ -17,7 +19,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     blank_new_ids,
 )
 
-from .document_support import QOS, RULES, qos, rules_of, sequential, stored
+from .document_support import PROFILE_QOS, QOS, RULES, covered, qos, stored
 
 _RULE: Json = {
     "type": "source",
@@ -250,29 +252,79 @@ def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
     strict=True,
     raises=AssertionError,
     reason=(
-        "a composer fault: a choice written out as its fields in a composition "
-        "states an empty route configuration, which merges nothing, so a stored "
-        "backhaul configuration stays where the choice itself replaces it, and the "
-        "earlier level read again changes a place the later level does not state"
+        "a reading fault, atypical: with two networks whose names are empty, a "
+        "delete of '1' names one of them by its VLAN ID on the first read and the "
+        "network named '1' by its label on the second, with no note that the "
+        "document is not idempotent"
     ),
 )
-def test_a_written_out_choice_clears_a_stored_route_configuration() -> None:
-    scope = Scope("edge", "QOS")
-    rule = stored(scope, network_service="multipath")
-    action = rule["action"]
-    assert isinstance(action, dict)
-    cloud = action["edge2CloudRouteAction"]
-    assert isinstance(cloud, dict)
-    cloud["routeCfg"] = {"type": "edge", "name": "hub", "bypassGateway": False}
-    p = nest(RULES, {"Web": {"network_service": "direct"}})
-    q = nest(RULES, {"Web": {"action": {"routeType": "edge2Any"}}})
-    (found,) = rules_of(sequential(scope, qos(rule), compose(QOS, p, q)))
-    assert isinstance(found, dict)
-    action = found["action"]
-    assert isinstance(action, dict)
-    assert action["edge2CloudRouteAction"] == {
-        **cloud,
-        "routePolicy": "direct",
-        "routeCfg": {},
-        "linkOuterDscpTag": None,
+def test_a_delete_by_key_then_by_label_reads_twice_alike() -> None:
+    scope = Scope("profile", "deviceSettings")
+    held: Json = {
+        "lan": {
+            "networks": [
+                {"name": "", "vlanId": 1},
+                {"name": "", "vlanId": -1},
+                {"name": "1", "vlanId": 0},
+            ]
+        }
     }
+    doc: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
+    ctx = Context(scope)
+    once = target(DS, doc, held, ctx=ctx)
+    assert diff(DS, once, target(DS, doc, once, ctx=ctx), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a choice reaches the leaves its row sets, and "
+        "where the stored rule holds no object above a leaf (a QoS with no "
+        "schedulers) the plan sets the new object whole, above the places reached"
+    ),
+)
+def test_a_choice_over_a_rule_with_no_schedulers_reaches_the_objects_it_writes() -> (
+    None
+):
+    held = qos(
+        {
+            "name": "1",
+            "match": {},
+            "action": {
+                "edge2EdgeRouteAction": {},
+                "edge2DataCenterRouteAction": {},
+                "edge2CloudRouteAction": {},
+                "QoS": {},
+            },
+        }
+    )
+    doc = nest(RULES, {"1": {"priority": "high"}})
+    reading = read_document(QOS, doc, held, ctx=Context(PROFILE_QOS))
+    for edit in plan_edits(QOS, held, reading, PROFILE_QOS):
+        assert covered(reading, edit), edit
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault under the direct row without its outer tag: a later choice "
+        "drops an earlier tag, since another row of the choice fills it, but the same "
+        "choice written out as its fields under a third level states no tag, so the "
+        "two bracketings read differently"
+    ),
+)
+def test_a_tag_then_direct_then_a_field_of_its_row_bracket_alike() -> None:
+    scope = Scope("edge", "QOS")
+    held = qos(stored(scope, network_service="direct"))
+    p = nest(
+        RULES,
+        {"Web": {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}}},
+    )
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    r = nest(RULES, {"Web": {"action": {"routeType": "edge2Any"}}})
+    ctx = Context(scope)
+    left = target(QOS, compose(QOS, compose(QOS, p, q), r), held, ctx=ctx)
+    right = target(QOS, compose(QOS, p, compose(QOS, q, r)), held, ctx=ctx)
+    assert diff(QOS, left, right, scope) == ()

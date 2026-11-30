@@ -121,25 +121,36 @@ def test_switching_a_rule_from_direct_to_multipath_sets_and_clears_completely(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_direct_clears_the_outer_tags(scope: Scope) -> None:
+def test_direct_leaves_the_outer_tags_as_held(scope: Scope) -> None:
     held = with_tags(stored(scope, **MULTIPATH), "CS1")
     after = read_rule(scope, held, DIRECT)
-    assert tags(after) == (None, None, None)
+    assert tags(after) == ("CS1", "CS1", "CS1")
     assert policies(after) == ("auto", "auto", "direct")
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_direct_beside_an_outer_tag_is_refused(scope: Scope) -> None:
+def test_direct_beside_an_outer_tag_writes_both(scope: Scope) -> None:
     body: dict[str, Json] = {
         **DIRECT,
         "action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": "CS1"}},
     }
-    error = refusal(scope, None, body)
-    assert error.rule == "choice_and_field"
-    assert error.data == {
-        "choice": "network_service",
-        "field": "action.edge2EdgeRouteAction.linkOuterDscpTag",
+    added = added_qos(scope, body)
+    assert tags(added) == ("CS1", None, None)
+    assert policies(added) == ("auto", "auto", "direct")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_direct_with_backhaul_off_beside_an_outer_tag_reads_twice_alike(
+    scope: Scope,
+) -> None:
+    body: dict[str, Json] = {
+        "conditional_backhaul": False,
+        "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}},
     }
+    once = read_rule(scope, stored(scope, **DIRECT), body)
+    assert at(once, "action.allowConditionalBh") is False
+    assert tags(once)[2] == "CS1"
+    assert same_json(read_rule(scope, once, body), once)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -153,7 +164,7 @@ def test_an_inner_tag_beside_direct_is_written(scope: Scope, held: str | None) -
     after = read_rule(scope, rule, body)
     assert at(after, "action.edge2CloudRouteAction.linkInnerDscpTag") == "CS5"
     assert policies(after) == ("auto", "auto", "direct")
-    assert tags(after) == (None, None, None)
+    assert tags(after) == ((None,) * 3 if held is None else ("CS1",) * 3)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -506,22 +517,22 @@ def test_the_export_writes_a_tag_only_where_it_differs_from_cs0(scope: Scope) ->
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_export_of_a_direct_rule_with_an_outer_tag_is_its_fields(
+def test_the_export_of_a_direct_rule_with_an_outer_tag_is_the_choice_and_the_tag(
     scope: Scope,
 ) -> None:
     held = with_tags(stored(scope, **DIRECT), "CS0")
     shown = exported_rule(scope, held)
-    assert "network_service" not in shown
+    assert shown["network_service"] == "direct"
     assert at(shown, CLOUD_TAG) == "CS0"
-    assert at(shown, CLOUD_POLICY) == "direct"
+    assert at(shown, CLOUD_POLICY) is ABSENT
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_export_of_a_direct_rule_leaves_out_its_null_tags(scope: Scope) -> None:
+def test_the_export_of_a_direct_rule_states_its_tags_as_held(scope: Scope) -> None:
     shown = exported_rule(scope, stored(scope, **DIRECT))
     assert shown["network_service"] == "direct"
-    assert at(shown, CLOUD_TAG) is ABSENT
-    assert at(shown, EDGE_TAG) is ABSENT
+    assert at(shown, CLOUD_TAG) is None
+    assert at(shown, EDGE_TAG) is None
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -641,14 +652,12 @@ def test_the_older_layout_with_a_direct_edge_exports_direct(scope: Scope) -> Non
     "layout_of",
     [("gateway", "gateway", "direct"), ("direct", "auto", "direct")],
 )
-def test_an_older_direct_layout_with_an_outer_tag_holds_no_choice(
+def test_an_older_direct_layout_with_an_outer_tag_holds_direct(
     scope: Scope, layout_of: tuple[str, str, str]
 ) -> None:
     held = with_tags(layout(stored(scope), *layout_of), "CS1")
-    assert "network_service" not in exported_rule(scope, held)
-    after = read_rule(scope, held, DIRECT)
-    assert policies(after) == ("auto", "auto", "direct")
-    assert tags(after) == (None, None, None)
+    assert exported_rule(scope, held)["network_service"] == "direct"
+    assert same_json(read_rule(scope, held, DIRECT), held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -904,31 +913,15 @@ def test_a_later_field_of_multipath_with_every_fill_stated_composes(
 
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize("tag", ["CS1", "CS5"])
-def test_direct_then_an_outer_tag_composes_to_its_fields_and_the_tag(
+def test_direct_then_an_outer_tag_composes_to_direct_and_the_tag(
     scope: Scope, tag: str
 ) -> None:
-    later = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": tag}}})
+    field: dict[str, Json] = {
+        "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": tag}}
+    }
+    later = web(field)
     composed = compose(QOS, web(DIRECT), later)
-    assert composed == web(
-        {
-            "action": {
-                "routeType": "edge2Any",
-                "edge2EdgeRouteAction": {
-                    "routePolicy": "auto",
-                    "linkOuterDscpTag": None,
-                },
-                "edge2DataCenterRouteAction": {
-                    "routePolicy": "auto",
-                    "linkOuterDscpTag": None,
-                },
-                "edge2CloudRouteAction": {
-                    "routePolicy": "direct",
-                    "routeCfg": {},
-                    "linkOuterDscpTag": tag,
-                },
-            }
-        }
-    )
+    assert composed == web({**DIRECT, **field})
     for held in (stored(scope, **MULTIPATH), stored(scope)):
         want = sequential(scope, qos(held), web(DIRECT), later)
         assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
@@ -942,7 +935,7 @@ def test_a_choice_needing_a_written_out_choice_is_written_out_with_it(
     later_needs = level == "later"
     needing: dict[str, Json] = {"conditional_backhaul": True}
     field: dict[str, Json] = {
-        "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}
+        "action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}
     }
     first = web({**DIRECT, "priority": "high", **({} if later_needs else needing)})
     second = web({**field, **(needing if later_needs else {})})
@@ -954,6 +947,24 @@ def test_a_choice_needing_a_written_out_choice_is_written_out_with_it(
     assert at(body, "action.allowConditionalBh") is True
     (rule,) = rules_of(sequential(scope, qos(stored(scope)), composed))
     assert at(rule, "action.allowConditionalBh") is True
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_written_out_choice_clears_a_stored_route_configuration(
+    scope: Scope,
+) -> None:
+    rule = stored(scope, **MULTIPATH)
+    cloud = at(rule, "action.edge2CloudRouteAction")
+    assert is_dict(cloud)
+    cloud["routeCfg"] = {"type": "edge", "name": "hub", "bypassGateway": False}
+    p = web(DIRECT)
+    q = web({"action": {"routeType": "edge2Any"}})
+    (found,) = rules_of(sequential(scope, qos(rule), compose(QOS, p, q)))
+    assert at(found, "action.edge2CloudRouteAction") == {
+        **cloud,
+        "routePolicy": "direct",
+        "routeCfg": {},
+    }
 
 
 def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() -> None:
@@ -976,11 +987,11 @@ def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() ->
             "network_service": "direct",
         }
     )
-    held = qos(stored(EDGE_QOS, **MULTIPATH))
-    ctx = Context(EDGE_QOS)
-    one = target(QOS, composed, held, ctx=ctx)
-    other = target(QOS, second, target(QOS, first, held, ctx=ctx), ctx=ctx)
-    assert diff(QOS, one, other, EDGE_QOS) == ()
+    held = with_tags(stored(EDGE_QOS, **MULTIPATH), "CS3")
+    (found,) = rules_of(target(QOS, composed, qos(held), ctx=Context(EDGE_QOS)))
+    assert tags(found) == ("CS3", "CS3", "CS3")
+    assert at(found, "action.edge2CloudRouteAction.linkInnerDscpTag") == "CS2"
+    assert policies(found) == ("auto", "auto", "direct")
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -989,15 +1000,16 @@ def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() ->
     "beside",
     [{}, {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS5"}}}],
 )
-def test_multipath_then_direct_composes_to_direct_exactly(
+def test_multipath_then_direct_composes_to_direct(
     scope: Scope, tag: Json, beside: dict[str, Json]
 ) -> None:
     first = web({**MULTIPATH, **beside})
     composed = compose(QOS, first, web(DIRECT))
     assert composed == web(DIRECT)
-    for held in (stored(scope, **DIRECT), with_tags(stored(scope), tag)):
-        want = sequential(scope, qos(held), first, web(DIRECT))
-        assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
+    held = with_tags(stored(scope), tag)
+    (found,) = rules_of(sequential(scope, qos(held), composed))
+    assert tags(found) == (tag, tag, tag)
+    assert policies(found) == ("auto", "auto", "direct")
 
 
 @pytest.mark.parametrize("scope", SCOPES)

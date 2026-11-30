@@ -10,7 +10,7 @@ from pyvelo.engine.schema import Object, node_objects
 from pyvelo.engine.templates import held_at
 
 from .chooser import Chooser, chance
-from .document_support import PROFILE_QOS, QOS, QOS_RULE, over, qos_rule_place
+from .document_support import PROFILE_QOS, QOS, QOS_RULE, qos_rule_place
 
 type Steps = tuple[str, ...]
 
@@ -115,8 +115,25 @@ def _written(scope: Scope, body: dict[str, Json], name: str) -> dict[str, Json]:
         return body
     out = {key: value for key, value in body.items() if key != name}
     for steps, value in leaf_steps(row.sets):
-        out = with_value(QOS_RULE, out, steps, value)
+        exact: Json = {EXACT: value} if is_dict(value) else value
+        out = with_value(QOS_RULE, out, steps, exact)
     return out
+
+
+EXACT = "_exact"
+
+
+def _exact_over(earlier: Json, later: Json) -> Json:
+    if not (is_dict(earlier) and is_dict(later)):
+        return later
+    if EXACT in later:
+        return later
+    if EXACT in earlier:
+        return {EXACT: _exact_over(earlier[EXACT], later)}
+    merged = {k: copy_json(v) for k, v in earlier.items()}
+    for key, value in later.items():
+        merged[key] = _exact_over(merged[key], value) if key in merged else value
+    return merged
 
 
 def _drop(body: dict[str, Json], steps: Steps) -> dict[str, Json]:
@@ -163,7 +180,7 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
         for needing in (n for n, needed in NEEDS.items() if needed == name):
             earlier = _written(scope, earlier, needing)
             later = _written(scope, later, needing)
-    return over(earlier, later)
+    return _exact_over(earlier, later)
 
 
 def overlay(scope: Scope, p: Json, q: Json) -> dict[str, Json] | None:
@@ -218,18 +235,41 @@ def at_stated_choices(
     return bool(paths) and all(tail in paths for tail in tails)
 
 
-def under_an_emptied_object(root: Object, doc: Json, edit: Edit) -> bool:
+def _stated_values(docs: tuple[Json, ...]) -> set[tuple[str, str]]:
+    place = qos_rule_place()
+    return {
+        (name, str(value).lower() if isinstance(value, bool) else str(value))
+        for doc in docs
+        for segment in _listed(doc.get("segments") if is_dict(doc) else None)
+        for rule in _listed(segment.get("rules") if is_dict(segment) else None)
+        for key, value in (rule if is_dict(rule) else {}).items()
+        if (name := choices.canonical(place, PROFILE_QOS, key)) is not None
+    }
+
+
+def outside_the_stated_rows(
+    root: Object, docs: tuple[Json, ...], edits: Iterable[Edit]
+) -> bool:
     if root.cls is not QOS.cls:
         return False
     rows = choices.declared(qos_rule_place(), PROFILE_QOS)
-    emptied = {
+    stated = _stated_values(docs)
+    own = {
         steps
-        for name in _stated_names((doc,))
-        for row in rows[name].values()
-        for steps, value in leaf_steps(row.sets)
-        if value == {}
+        for name, value in stated
+        if (row := rows[name].get(value)) is not None
+        for patch in (row.sets, row.fills)
+        for steps, _ in leaf_steps(patch)
     }
-    tail = tuple(
-        s.wire if isinstance(s, FieldStep) else None for s in edit.path.steps[4:]
-    )
-    return any(tail[: len(steps)] == steps for steps in emptied)
+    other = {
+        steps
+        for name, _ in stated
+        for row in rows[name].values()
+        for patch in (row.sets, row.fills)
+        for steps, _ in leaf_steps(patch)
+    } - own
+    tails = [
+        tuple(s.wire if isinstance(s, FieldStep) else None for s in e.path.steps[4:])
+        for e in edits
+    ]
+    return bool(tails) and all(tail in other for tail in tails)

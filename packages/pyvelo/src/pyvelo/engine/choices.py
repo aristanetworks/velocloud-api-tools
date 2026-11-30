@@ -5,7 +5,15 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 from typing import Final, cast
 
-from pyvelo.engine.json import Absent, Json, Value, copy_json, is_dict, same_json
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    same_json,
+)
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,
@@ -39,6 +47,7 @@ class Row:
 @dataclass(frozen=True, slots=True)
 class Needs:
     choice: str
+    at: "Steps"
     values: tuple[str, ...]
 
 
@@ -97,6 +106,7 @@ def loaded(file: str) -> Table:
                 if needs is None
                 else Needs(
                     cast("str", needs["choice"]),
+                    _steps(cast("str", needs["at"])),
                     tuple(cast("list[str]", needs["values"])),
                 ),
                 tuple(cast("list[str]", entry.get("unsupported", []))),
@@ -271,8 +281,24 @@ def _on_nsd(table: Table, place: Place, stated: Fields, stored: Value) -> bool:
     return _on_nsd_body(table, cast("Object", place.node), stored)
 
 
-def _requires(needs: Needs, picked: Mapping[str, str], now: Mapping[str, str]) -> bool:
-    return picked.get(needs.choice, now.get(needs.choice)) in needs.values
+def _planned(
+    table: Table, needs: Needs, picked: Mapping[str, str], stated: Fields
+) -> Value:
+    """The value a picked row or the document gives the required field, if any."""
+    option = table.spelled(needs.choice)
+    text = picked.get(needs.choice)
+    row = None if option is None or text is None else option.values.get(text)
+    sets = () if row is None else _leaves(row.sets)
+    found: Value = next((v for steps, v in sets if steps == needs.at), ABSENT)
+    given = _at(stated, needs.at)
+    if not isinstance(found, Absent) or given is None:
+        return found
+    return given.value if isinstance(given, Given) else None
+
+
+def _requires(needs: Needs, planned: Value, obj: Object, body: Value) -> bool:
+    found = held_at(obj, body, needs.at) if isinstance(planned, Absent) else planned
+    return isinstance(found, str) and found in needs.values
 
 
 def expand(
@@ -290,6 +316,7 @@ def expand(
         option = cast("Option", table.spelled(written))
         picked[option.name] = (written, value_text(raw))
     now = held(place, scope, stored)
+    obj = cast("Object", place.node)
     texts = {name: text for name, (_, text) in picked.items()}
     nsd = _on_nsd(table, place, stated, stored)
     sets: Json = {}
@@ -301,7 +328,10 @@ def expand(
         row = option.values.get(text)
         if row is None or nsd:
             raise _refuse(place, written, option, text)
-        if option.needs is not None and not _requires(option.needs, texts, now):
+        needs = option.needs
+        if needs is not None and not _requires(
+            needs, _planned(table, needs, texts, stated), obj, stored
+        ):
             raise _refuse(place, written, option, text)
         for steps, _ in _leaves(row.sets):
             if _at(stated, steps) is not None:
@@ -389,7 +419,8 @@ def _giving(
     table = _table(place, scope)
     if table is None or not is_dict(body):
         return NOTHING
-    if _on_nsd_body(table, cast("Object", place.node), body):
+    obj = cast("Object", place.node)
+    if _on_nsd_body(table, obj, body):
         return NOTHING
     was, now = held_now
     picks: dict[str, str | bool] = {}
@@ -398,7 +429,7 @@ def _giving(
         text = now.get(option.name)
         if text is None or was.get(option.name) == text:
             continue
-        if option.needs is not None and not _requires(option.needs, {}, now):
+        if option.needs is not None and not _requires(option.needs, ABSENT, obj, body):
             continue
         picks[option.name] = _stated_value(text)
         row = option.values[text]
@@ -458,6 +489,39 @@ def _dropped(statement: Statement, steps: Steps) -> Statement | None:
             return statement
 
 
+def _exact_at(statement: Statement, steps: Steps) -> Statement:
+    match statement:
+        case Pin(value=inner):
+            return replace(statement, value=_exact_at(inner, steps))
+        case Choice(readings=readings):
+            return replace(
+                statement,
+                readings=tuple((node, _exact_at(r, steps)) for node, r in readings),
+            )
+        case Fields() if not steps:
+            return replace(statement, exact=True)
+        case Fields(stated=entries):
+            return replace(
+                statement,
+                stated=tuple(
+                    replace(entry, value=_exact_at(entry.value, steps[1:]))
+                    if isinstance(entry, Stated) and entry.field.wire == steps[0]
+                    else entry
+                    for entry in entries
+                ),
+            )
+        case _:
+            return statement
+
+
+def exact_at(fields: Fields, emptied: Sequence[Steps]) -> Fields:
+    """The fields with the object at each of those paths stated exactly."""
+    result: Statement = fields
+    for steps in emptied:
+        result = _exact_at(result, steps)
+    return cast("Fields", result)
+
+
 def _named_by(entry: Stated | Chosen | Refused, wire: str) -> bool:
     return isinstance(entry, Stated) and entry.field.wire == wire
 
@@ -511,18 +575,22 @@ def unfilled(
     )
 
 
+type Written = tuple[dict[str, Json], tuple[Steps, ...]]
+
+
 def written_out(
     place: Place,
     scope: Scope | None,
     chosen: Chosen,
     bodies: tuple[dict[str, Json], dict[str, Json]],
-) -> tuple[dict[str, Json], dict[str, Json]]:
-    """The bodies with the choice, and each choice needing it, as their rows' fields."""
+) -> tuple[Written, Written]:
+    """The two bodies with the choice written out, and the objects its rows empty."""
     obj = cast("Object", place.node)
     table = cast("Table", _table(place, scope))
 
-    def out(body: dict[str, Json], *, own: bool) -> dict[str, Json]:
+    def out(body: dict[str, Json], *, own: bool) -> Written:
         result = dict(body)
+        emptied: list[Steps] = []
         for key, value in body.items():
             found = recognized(place, scope, key, value)
             if found is None or not isinstance(found[1], Chosen):
@@ -535,7 +603,9 @@ def written_out(
             del result[key]
             for steps, set_value in _leaves(row.sets):
                 result = _put(obj, result, steps, set_value)
-        return result
+                if is_dict(set_value):
+                    emptied.append(steps)
+        return result, tuple(emptied)
 
     earlier, later = bodies
     return out(earlier, own=True), out(later, own=False)

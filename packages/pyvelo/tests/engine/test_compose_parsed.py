@@ -253,7 +253,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         FIREWALL,
         {SERVICES: None},
         {SERVICES: {"loggingEnabled": True}},
-        _refused(_at(FieldStep("services")), "services"),
+        {"services": {"_exact": {"loggingEnabled": True}}},
     ),
     (FIREWALL, {SYSLOG: True}, {SYSLOG: False}, {SYSLOG: False}),
     (FIREWALL, {SYSLOG: True}, {SYSLOG: True}, {SYSLOG: True}),
@@ -569,7 +569,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         QOS,
         nest(RULES, {"Web": {"_op": "delete"}}),
         nest(RULES, {"Web": {}}),
-        _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules[Web]'),
+        {"segments": {'"Global Segment"': {"rules": {"Web": {"_op": "replace"}}}}},
     ),
     (
         QOS,
@@ -737,7 +737,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         DOC,
         {"entries": {"a": {"_op": "delete"}}},
         {"entries": {"a": {"beta": 2}}},
-        _refused(_at(FieldStep("entries"), EntryStep("a")), "entries.a"),
+        {"entries": {"a": {"_op": "replace", "beta": 2}}},
     ),
     (
         DOC,
@@ -810,45 +810,72 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         DS,
         {"segments": {'"y"': {"_op": "add", "segment": _KEY_Y, _HC: {}, _HP: None}}},
         {"segments": [_NAMED_X, {"segment": _KEY_Y, _HP: {}, _HC: {}}]},
-        _refused(
-            _at(FieldStep("segments"), AtStep(1), FieldStep(_HC)), f"segments[y].{_HC}"
-        ),
+        {
+            "segments": [
+                {"segment": {"name": "x", "segmentId": 0}},
+                {
+                    "segment": {"name": "y", "segmentId": 1},
+                    "handOffControllers": {},
+                    "handoff_controllers": {"_exact": {}},
+                },
+            ]
+        },
     ),
     (
         QOS,
         nest(RULES, {"Web": {"level": 0}}),
         _listed_rules({"Web": {"action": None}, '"Web"': {"action": {"QoS": None}}}),
-        _refused(
-            _in_listed_rules("Web", FieldStep("action")),
-            'segments["Global Segment"].rules[Web].action',
-        ),
+        {
+            "segments": [
+                {
+                    "rules": {"Web": {"level": 0, "action": {"_exact": {"QoS": None}}}},
+                    "segment": {"name": "Global Segment"},
+                }
+            ]
+        },
     ),
     (
         QOS,
         _listed_rules({"Web": {"level": 0}}),
         nest(RULES, {"Web": {"action": None}, '"Web"': {"action": {"QoS": None}}}),
-        _refused(
-            _rules(ItemStep("Web"), FieldStep("action")),
-            "segments[#0].rules[Web].action",
-        ),
+        {
+            "segments": [
+                {
+                    "segment": {"name": "Global Segment"},
+                    "rules": {"Web": {"level": 0, "action": {"_exact": {"QoS": None}}}},
+                }
+            ]
+        },
     ),
     (
         QOS,
         nest(RULES, {"Web": {"level": 0}}),
         _listed_rules({"Web": {"match": None}, '"Web"': {"match": {"dip": "1.1.1.1"}}}),
-        _refused(
-            _in_listed_rules("Web", FieldStep("match")),
-            'segments["Global Segment"].rules[Web].match',
-        ),
+        {
+            "segments": [
+                {
+                    "rules": {
+                        "Web": {"level": 0, "match": {"_exact": {"dip": "1.1.1.1"}}}
+                    },
+                    "segment": {"name": "Global Segment"},
+                }
+            ]
+        },
     ),
     (
         QOS,
         _listed_rules({"Web": {"level": 0}}),
         nest(RULES, {"Web": {"match": None}, '"Web"': {"match": {"dip": "1.1.1.1"}}}),
-        _refused(
-            _rules(ItemStep("Web"), FieldStep("match")),
-            "segments[#0].rules[Web].match",
-        ),
+        {
+            "segments": [
+                {
+                    "segment": {"name": "Global Segment"},
+                    "rules": {
+                        "Web": {"level": 0, "match": {"_exact": {"dip": "1.1.1.1"}}}
+                    },
+                }
+            ]
+        },
     ),
     (
         DS,

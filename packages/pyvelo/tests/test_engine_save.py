@@ -501,7 +501,7 @@ async def test_the_second_plan_of_a_rule_given_by_its_choices_changes_nothing(
 
 
 @pytest.mark.parametrize("layer", LAYERS)
-async def test_direct_sets_the_cloud_route_and_clears_the_outer_tags(
+async def test_direct_sets_the_cloud_route_and_keeps_the_outer_tags(
     layer: str,
 ) -> None:
     client = world()
@@ -513,7 +513,7 @@ async def test_direct_sets_the_cloud_route_and_clears_the_outer_tags(
     action = _fresh_rule(client, layer)["action"]
     assert action[CLOUD]["routePolicy"] == "direct"
     for name in (*ROUTE_ACTIONS, CLOUD):
-        assert action[name]["linkOuterDscpTag"] is None
+        assert action[name]["linkOuterDscpTag"] == "CS0"
     for name in ROUTE_ACTIONS:
         assert action[name]["routePolicy"] == "auto"
     assert action["QoS"]["txScheduler"]["priority"] == "high"

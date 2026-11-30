@@ -5,6 +5,8 @@ from typing import NoReturn, cast
 from pyvelo.engine import choices, legacy
 from pyvelo.engine.grammar import (
     entry_step,
+    exactly,
+    is_exact,
     key_parts,
     keyed,
     keyed_body,
@@ -15,6 +17,7 @@ from pyvelo.engine.grammar import (
     selector_at,
     selector_step,
     selects_items,
+    shown,
     unparse,
 )
 from pyvelo.engine.json import (
@@ -41,6 +44,7 @@ from pyvelo.engine.parsed import (
     Exact,
     Fields,
     Given,
+    ItemOp,
     Items,
     ItemStatement,
     Mask,
@@ -238,7 +242,7 @@ def _read_as(
         case Fields():
             return here, statement
         case Choice():
-            value = cast("dict[str, Json]", unparse(statement))
+            value = cast("dict[str, Json]", shown(statement))
             node = here.node
             if node_objects(node):
                 picked = place_variant(here, value)
@@ -422,7 +426,14 @@ def _found_in(
     new = _new_name(at, entry)
     text = entry.selector.text if new is None else new
     found = select_all(at, given, text, UNSCOPED)
-    return found, entry.op == "delete" or new is not None or len(found) > 1
+    gone = entry.op in {"delete", "replace"}
+    return found, gone or new is not None or len(found) > 1
+
+
+def _op_after(first: ItemOp, then: ItemOp) -> ItemOp:
+    if first == "add":
+        return "add"
+    return "replace" if "replace" in {first, then} else "merge"
 
 
 def _members(obj: Object, group: Group, doc: Mapping[str, object]) -> list[str]:
@@ -445,7 +456,13 @@ class _Composer:
         q_value = _seen(q.value, q.path) if isinstance(q, Pin) else q
         if isinstance(q, Null):
             return q
-        inner = self.inner(here, p_value, q_value)
+        after_null = exactly(q_value) if isinstance(p_value, Null) else None
+        if is_exact(q_value):
+            inner = q_value
+        elif after_null is not None:
+            inner = cast("_Value", after_null)
+        else:
+            inner = self.inner(here, p_value, q_value)
         pinned = isinstance(p, Pin) or isinstance(q, Pin)
         return Pin(p.path, inner) if pinned else inner
 
@@ -473,8 +490,8 @@ class _Composer:
     def object(self, here: Place, p: _Mapping, q: _Mapping) -> Fields:
         chosen, retagged = here, False
         if isinstance(here.node, Union):
-            pj = cast("dict[str, Json]", unparse(p))
-            qj = cast("dict[str, Json]", unparse(q))
+            pj = cast("dict[str, Json]", shown(p))
+            qj = cast("dict[str, Json]", shown(q))
             if _kind_change(here.node.tag, pj, qj):
                 raise self.refuse(q.path, p.path)
             chosen = _object_at(here, pj, qj)
@@ -502,7 +519,7 @@ class _Composer:
             )
             out[mine] = Stated(mine, named, merged)
         self.groups(chosen, (first, pf.path), (then, qf.path), out)
-        return Fields(here.path, tuple(out.values()))
+        return Fields(here.path, tuple(out.values()), exact=pf.exact)
 
     def choosing(self, at: Place, pf: Fields, qf: Fields) -> tuple[Fields, Fields]:
         pf = choices.recognized_in(at, self.scope, pf)
@@ -513,20 +530,20 @@ class _Composer:
                 where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
                 raise self.refuse(where, chosen.path)
             bodies = (
-                cast("dict[str, Json]", unparse(pf)),
-                cast("dict[str, Json]", unparse(qf)),
+                cast("dict[str, Json]", shown(pf)),
+                cast("dict[str, Json]", shown(qf)),
             )
             written = choices.written_out(at, self.scope, chosen, bodies)
             pf, qf = (
-                self.reparsed(at, f, body)
-                for f, body in zip((pf, qf), written, strict=True)
+                choices.exact_at(self.reparsed(at, f, body), emptied)
+                for f, (body, emptied) in zip((pf, qf), written, strict=True)
             )
         return choices.cleared(at, self.scope, pf, qf), qf
 
     def reparsed(self, at: Place, fields: Fields, body: dict[str, Json]) -> Fields:
         there = Place(fields.path, at.node, at.field)
         read = cast("Fields", parse_value(there, body, None))
-        return choices.recognized_in(at, self.scope, read)
+        return choices.recognized_in(at, self.scope, replace(read, exact=fields.exact))
 
     def groups(
         self,
@@ -653,7 +670,7 @@ class _Composer:
             if entry.new
             else select_all(at, work.given, entry.selector.text, UNSCOPED)
         )
-        if len(found) > 1 or (found and entry.op == "add"):
+        if len(found) > 1 or (found and entry.op in {"add", "replace"}):
             raise self.refuse(where, work.p.path)
         if entry.op == "delete":
             work.deleted.update(found)
@@ -746,15 +763,19 @@ class _Composer:
     ) -> tuple[str, ItemStatement] | None:
         mine, first = item
         if p.op == "delete":
-            if q.op != "delete":
+            if q.op == "delete":
+                return mine, p
+            if _new_name(at, q) is not None:
                 raise self.refuse(q.path, first)
-            return mine, p
+            body, position = q.body, q.position
+            return mine, ItemStatement(p.path, p.selector, "replace", body, position)
         if q.op == "delete":
             if p.op == "add" or p.new:
                 return None
             return mine, ItemStatement(p.path, p.selector, "delete", None, None)
         here = item_place(at, selector_step(mine))
-        merged = unparse(self.value(here, _body(p), _body(q)))
+        later = _body(q) if q.op == "replace" else self.value(here, _body(p), _body(q))
+        merged = unparse(later)
         body = parse_value(Place(p.path, here.node, here.field), merged, None)
         selector = p.selector
         new = _renamed(at, selector, merged)
@@ -763,7 +784,7 @@ class _Composer:
                 raise self.refuse(q.path, first)
             mine, selector = new, selector_at(at, new)
         position = q.position if q.position is not None else p.position
-        op = "add" if p.op == "add" else "merge"
+        op = _op_after(p.op, q.op)
         return mine, ItemStatement(p.path, selector, op, body, position)
 
     def check_anchors(
@@ -789,13 +810,17 @@ class _Composer:
             entry = _stated(written, q.path.child(step))
             if mine.op == "delete":
                 if entry.op != "delete":
-                    raise self.refuse(entry.path, mine.path)
+                    out[key] = EntryStatement(mine.path, key, "replace", entry.body)
                 continue
             if entry.op == "delete":
                 out[key] = EntryStatement(mine.path, key, "delete", None)
                 continue
-            body = self.value(entry_place(at, step.key), _body(mine), _body(entry))
-            out[key] = replace(mine, body=body)
+            body = (
+                _body(entry)
+                if entry.op == "replace"
+                else self.value(entry_place(at, step.key), _body(mine), _body(entry))
+            )
+            out[key] = replace(mine, op=_op_after(mine.op, entry.op), body=body)
         return Entries(at.path, node, tuple(out.values()))
 
 
@@ -865,6 +890,14 @@ def _names(at: Place, entry: ItemStatement | Refused) -> set[str]:
     return found
 
 
+def _replaced_apart(
+    a: ItemStatement | EntryStatement, b: ItemStatement | EntryStatement
+) -> bool:
+    return "replace" in {a.op, b.op} and (
+        a.op != b.op or not same_json(unparse(_body(a)), unparse(_body(b)))
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Conflicts:
     found: list[Path] = field(default_factory=list[Path])
@@ -873,6 +906,11 @@ class _Conflicts:
     def value(self, here: Place, p: Statement, q: Statement, path: Path) -> None:
         first, then = _plain(p, path), _plain(q, path)
         if isinstance(first, Mask) or isinstance(then, Mask):
+            return
+        if (is_exact(first) or is_exact(then)) and not same_json(
+            unparse(first), unparse(then)
+        ):
+            self.found.append(path)
             return
         if isinstance(first, Fields | Items | Entries | Choice) and isinstance(
             then, Fields | Items | Entries | Choice
@@ -893,8 +931,8 @@ class _Conflicts:
     def object(self, here: Place, p: _Mapping, q: _Mapping, path: Path) -> None:
         chosen = here
         if isinstance(here.node, Union):
-            pj = cast("dict[str, Json]", unparse(p))
-            qj = cast("dict[str, Json]", unparse(q))
+            pj = cast("dict[str, Json]", shown(p))
+            qj = cast("dict[str, Json]", shown(q))
             if _kind_change(here.node.tag, pj, qj) or _kind_change(
                 here.node.tag, qj, pj
             ):
@@ -957,7 +995,7 @@ class _Conflicts:
         step = selector_step(_key(pair[0]))
         where = path.child(step)
         a, b = _stated(pair[0], where), _stated(pair[1], where)
-        if (a.op == "delete") != (b.op == "delete"):
+        if (a.op == "delete") != (b.op == "delete") or _replaced_apart(a, b):
             self.found.append(where)
             return
         if a.position is not None and b.position is not None:
@@ -981,7 +1019,7 @@ class _Conflicts:
                 continue
             where = path.child(entry_step(q.node, key))
             a, b = _stated(mine[key], where), _stated(theirs, where)
-            if (a.op == "delete") != (b.op == "delete"):
+            if (a.op == "delete") != (b.op == "delete") or _replaced_apart(a, b):
                 self.found.append(where)
             elif a.op != "delete":
                 self.value(entry_place(at, key), _body(a), _body(b), where)

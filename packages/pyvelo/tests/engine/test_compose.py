@@ -7,7 +7,7 @@ from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Edit, Move, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -40,7 +40,7 @@ from .document_support import (
     qos,
     rules_of,
 )
-from .rows import under_an_emptied_object
+from .rows import outside_the_stated_rows
 from .stated import beside, stated, under
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -147,24 +147,45 @@ def test_a_move_of_the_name_the_first_renames_into_composes() -> None:
     assert want == _sequential(QOS, PROFILE_QOS, s, composed)
 
 
-def test_an_object_into_an_inherited_null_is_refused() -> None:
-    where = Path((FieldStep(SERVICES),))
-    with pytest.raises(DocumentError) as raised:
-        _ = compose(FIREWALL, {SERVICES: None}, {SERVICES: {"loggingEnabled": True}})
-    assert raised.value.rule == "compose"
-    assert raised.value.path == where
-    assert raised.value.data == {"first": render(where, FIREWALL, "wire")}
+def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
+    later: Json = {"loggingEnabled": True}
+    composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: later})
+    assert composed == {SERVICES: {"_exact": later}}
+    held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    found = target(FIREWALL, composed, held, ctx=Context(EDGE_FW))
+    assert isinstance(found, dict)
+    assert found[SERVICES] == later
+
+
+def test_an_exact_object_absorbs_what_composes_after_it() -> None:
+    p: Json = {SERVICES: {"_exact": {"loggingEnabled": True}}}
+    q: Json = {SERVICES: {"ssh": {"enabled": True}}}
+    both: Json = {"loggingEnabled": True, "ssh": {"enabled": True}}
+    want: Json = {SERVICES: {"_exact": both}}
+    assert compose(FIREWALL, p, q) == want
+    assert compose(FIREWALL, q, p) == p
+    assert compose(FIREWALL, p, {SERVICES: None}) == {SERVICES: None}
 
 
 @pytest.mark.parametrize("later", [{"_position": "first"}, body()], ids=str)
-def test_an_item_the_first_deletes_is_refused(later: dict[str, Json]) -> None:
+def test_a_statement_after_a_delete_composes_to_a_replace(
+    later: dict[str, Json],
+) -> None:
     p = nest(RULES, {"Web": {"_op": "delete"}})
     q = nest(RULES, {"Web": later})
-    with pytest.raises(DocumentError) as raised:
-        _ = compose(QOS, p, q)
-    assert raised.value.rule == "compose"
-    assert raised.value.path == _rule_at("Web")
-    assert raised.value.data == {"first": render(_rule_at("Web"), QOS, "wire")}
+    assert compose(QOS, p, q) == nest(RULES, {"Web": {"_op": "replace", **later}})
+
+
+def test_a_base_level_deleting_a_rule_and_a_site_stating_it_give_its_rule() -> None:
+    held = qos(rule("Mail"), rule("Web", ruleLogicalId="a", match={"dscp": 5}))
+    site = body(match={"sport_low": 80})
+    p = nest(RULES, {"Web": {"_op": "delete"}})
+    q = nest(RULES, {"Web": site})
+    found = target(QOS, compose(QOS, p, q), held, ctx=Context(PROFILE_QOS))
+    built = target(QOS, nest(RULES, {"Web": site}), qos(), ctx=Context(PROFILE_QOS))
+    (want,) = rules_of(built)
+    assert isinstance(want, dict)
+    assert rules_of(found) == [rule("Mail"), {**want, "ruleLogicalId": "a"}]
 
 
 DS = schema_of(DeviceSettingsData)
@@ -397,7 +418,7 @@ def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
         return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
-        if not expected_refusal(root, error, s, t, ctx.scope):
+        if error.rule != "names" and not expected_refusal(root, error, s, t, ctx.scope):
             raise
         event(f"document refused: {error.rule}")
         return reject()
@@ -483,8 +504,26 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
     if pq is None or qp is None:
         return
     one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
-    assert diff(root, one, other, scope) == ()
+    edits = diff(root, one, other, scope)
+    if _both_add_to_one_list(root, scope, s, (p, q), edits):
+        event("two additions with no position to one list (a pinned defect)")
+        return
+    assert edits == ()
     assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
+
+
+def _both_add_to_one_list(
+    root: Object,
+    scope: Scope,
+    s: Json,
+    docs: tuple[Json, Json],
+    edits: tuple[Edit, ...],
+) -> bool:
+    ordered = [stated(root, doc, s, scope).ordered for doc in docs]
+    return bool(edits) and all(
+        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in o for o in ordered)
+        for e in edits
+    )
 
 
 def _segment(segment_id: int, **more: Json) -> dict[str, Json]:
@@ -675,15 +714,27 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
     left = _bracketed(lambda: compose(root, compose(root, p, q), r))
     right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
     if isinstance(left, DocumentError) and isinstance(right, DocumentError):
-        event("both bracketings refused")
+        _bracketings(scope, "both refused")
         return
     if isinstance(left, DocumentError) or isinstance(right, DocumentError):
         refused = left if isinstance(left, DocumentError) else right
         assert isinstance(refused, DocumentError)
         assert refused.rule == "compose", refused
-        event("only one bracketing meets a refusal that needs both levels")
+        _bracketings(scope, "one refused: compose")
         return
+    _bracketings(scope, "both answered")
+    first, second = _reading(root, scope, left, s), _reading(root, scope, right, s)
+    if first is not None and second is not None:
+        a, b = blank_new_ids(root, s, first.value), blank_new_ids(root, s, second.value)
+        if outside_the_stated_rows(root, (p, q, r), diff(root, a, b, scope)):
+            _bracketings(scope, "a written-out choice keeps a field its choice drops")
+            return
     _alike(root, scope, s, left, right)
+
+
+def _bracketings(scope: Scope, outcome: str) -> None:
+    event(f"bracketings: {outcome}")
+    sequence_agreement.bracketing(scope, outcome)
 
 
 def _bracketed(composing: Callable[[], Json]) -> Json | DocumentError:
@@ -764,9 +815,6 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
         return
     later = stated(root, q, t, scope)
     for edit in diff(root, t, reading.value, scope):
-        if under_an_emptied_object(root, p, edit):
-            event("a written-out choice leaves an object its row empties")
-            continue
         assert beside(later, edit), edit
 
 

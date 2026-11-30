@@ -10,16 +10,9 @@
           "sets": {
             "action": {
               "routeType": "edge2Any",
-              "edge2EdgeRouteAction": {"routePolicy": "auto", "linkOuterDscpTag": null},
-              "edge2DataCenterRouteAction": {
-                "routePolicy": "auto",
-                "linkOuterDscpTag": null
-              },
-              "edge2CloudRouteAction": {
-                "routePolicy": "direct",
-                "routeCfg": {},
-                "linkOuterDscpTag": null
-              }
+              "edge2EdgeRouteAction": {"routePolicy": "auto"},
+              "edge2DataCenterRouteAction": {"routePolicy": "auto"},
+              "edge2CloudRouteAction": {"routePolicy": "direct", "routeCfg": {}}
             }
           },
           "holds": [
@@ -71,7 +64,11 @@
     {
       "name": "conditional_backhaul",
       "alias": "conditionalBackhaul",
-      "needs": {"choice": "network_service", "values": ["direct", "multipath"]},
+      "needs": {
+        "choice": "network_service",
+        "at": "action.edge2CloudRouteAction.routePolicy",
+        "values": ["direct", "gateway"]
+      },
       "values": {
         "true": {
           "sets": {
