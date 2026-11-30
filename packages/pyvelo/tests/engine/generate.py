@@ -49,6 +49,7 @@ _WORDS = (
     "0",
     "-1",
 )
+_NAMED = tuple(word for word in _WORDS if word)
 _PREFIXES = ("WLAN", "LAG", "SFP", "CELL", "USB", "")
 
 
@@ -69,11 +70,8 @@ def chance(rng: Chooser, p: float) -> bool:
 
 
 def text(rng: Chooser, *, named: bool = False) -> str:
-    while True:
-        number = rng.randrange(0, 100)
-        found = rng.choice(_WORDS) + (str(number) if number else "")
-        if found or not named:
-            return found
+    number = rng.randrange(0, 100)
+    return rng.choice(_NAMED if named else _WORDS) + (str(number) if number else "")
 
 
 def integer(rng: Chooser) -> int:

@@ -1,6 +1,6 @@
 import json
 import random
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import cast
 
 from hypothesis import find, given
@@ -30,7 +30,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
-from .generate import generate
+from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -373,3 +373,20 @@ def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:
                 here = reachable(root, here, edit(root, here, rng), scope)
                 repeated += repeated_item_ids(root, here)
     assert repeated == 0
+
+
+class _FirstChoice:
+    def choice[T](self, seq: Sequence[T], /) -> T:
+        return seq[0]
+
+    def randrange(self, start: int, stop: int | None = None, /) -> int:
+        del stop
+        return start
+
+    def random(self) -> float:
+        return 0.0
+
+
+def test_a_named_text_is_drawn_from_the_non_empty_words_at_once() -> None:
+    assert text(_FirstChoice(), named=True) == "a"
+    assert not text(_FirstChoice())
