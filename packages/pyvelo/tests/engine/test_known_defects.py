@@ -1,7 +1,7 @@
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import diff
-from pyvelo.engine.document import Context, compose, target
+from pyvelo.engine.document import Context, DocumentError, compose, target
 from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
@@ -82,6 +82,7 @@ def _one_then_the_other(*documents: Json) -> Json:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=DocumentError,
     reason=(
         "the second document's key is folded into the first document's list value, "
         "where reading refuses it as unknown; the two documents read one after the "
