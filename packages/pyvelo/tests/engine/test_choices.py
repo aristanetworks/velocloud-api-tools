@@ -371,9 +371,7 @@ def test_a_backhaul_mapping_for_another_choice_is_invalid(name: str) -> None:
     assert refusal(EDGE_QOS, None, body).rule == "invalid"
 
 
-def test_a_choice_given_as_a_mapping_is_unsupported_naming_the_choice_and_value() -> (
-    None
-):
+def test_a_backhaul_target_is_unsupported_naming_the_choice_and_value() -> None:
     error = refusal(EDGE_QOS, None, {"network_service": {"backhaul": {"hubs": []}}})
     assert error.rule == "choice_unsupported"
     assert error.data == {"choice": "network_service", "value": "backhaul"}

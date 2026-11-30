@@ -569,6 +569,10 @@ async def choices_exercise(  # noqa: PLR0915 (one linear scenario)
         action[CLOUD]["routePolicy"] == "gateway" and tags_of(action) == ["CS0"] * 3,
         f"{label}: multipath after direct is not stored with CS0",
     )
+    check(
+        not await ops.changed(doc(back)),
+        f"{label}: the return to multipath is not idempotent",
+    )
     answers.append("second plan of every document above: unchanged")
 
     gone = {"_op": "delete"}

@@ -13,7 +13,7 @@ from pyvelo.engine.places import Place, Scope, field_place
 from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
 
 PACKAGE: Final = "pyvelo.client.models.configuration"
-NONE_REMOVED: Final[frozenset[Path]] = frozenset()
+NONE_STATED: Final[frozenset[Path]] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,17 +157,17 @@ def templated(
     place: Place,
     scope: Scope,
     value: dict[str, Json],
-    removed: frozenset[Path] = NONE_REMOVED,
+    stated: frozenset[Path] = NONE_STATED,
 ) -> dict[str, Json]:
     row = _declared(place, scope)
     if row is None or not isinstance(place.node, Object):
         return value
     template = loaded(row.file)
     rule = copy_json(template.rule)
-    stated = held_at(place.node, value, template.switch)
-    if isinstance(stated, Absent):
-        stated = held_at(place.node, rule, template.switch)
-    if isinstance(stated, str):
-        for steps in template.drops.get(stated, ()):
+    switched = held_at(place.node, value, template.switch)
+    if isinstance(switched, Absent):
+        switched = held_at(place.node, rule, template.switch)
+    if isinstance(switched, str):
+        for steps in template.drops.get(switched, ()):
             _pruned(rule, steps)
-    return _merged(place, scope, rule, value, removed)
+    return _merged(place, scope, rule, value, stated)
