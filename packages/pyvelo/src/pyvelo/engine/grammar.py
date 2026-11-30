@@ -333,7 +333,7 @@ def _items(
         body = (
             None
             if op.kind == "delete"
-            else _statement(item_place(at, step), op.body, scope)
+            else parse_value(item_place(at, step), op.body, scope)
         )
         position = _position(where, op.position)
         entries.append(
@@ -361,7 +361,7 @@ def _entries(
         body = (
             None
             if op.kind == "delete"
-            else _statement(entry_place(at, step.key), op.body, scope)
+            else parse_value(entry_place(at, step.key), op.body, scope)
         )
         entries.append(EntryStatement(where, key, _ITEM_OPS[op.kind], body))
     return Entries(place.path, node, tuple(entries))
@@ -390,7 +390,7 @@ def _fields(
 
 def _reading(
     node: Node, place: Place, document: dict[str, Json], scope: Scope | None
-) -> Fields | Items | Entries | None:
+) -> Fields | Items | Entries | Given | None:
     at = Place(place.path, node, place.field)
     match node:
         case Object():
@@ -399,6 +399,8 @@ def _reading(
             return _items(at, node, document, scope)
         case Map() if node_objects(node.value):
             return _entries(at, node, document, scope)
+        case Map():
+            return Given(place.path, document)
         case _:
             return None
 
@@ -409,7 +411,7 @@ def _mapping(place: Place, document: dict[str, Json], scope: Scope | None) -> St
         for node in node_variants(place.node)
         if (found := _reading(node, place, document, scope)) is not None
     ]
-    if not readings:
+    if all(isinstance(found, Given) for _, found in readings):
         return Given(place.path, document)
     if isinstance(place.node, Union):
         return Choice(place.path, tuple(readings))
@@ -428,13 +430,13 @@ def _sequence(place: Place, given: list[Json], scope: Scope | None) -> Statement
         place.path,
         node,
         tuple(
-            _statement(item_place(at, AtStep(index)), item, scope)
+            parse_value(item_place(at, AtStep(index)), item, scope)
             for index, item in enumerate(given)
         ),
     )
 
 
-def _statement(place: Place, value: Json, scope: Scope | None) -> Statement:
+def parse_value(place: Place, value: Json, scope: Scope | None) -> Statement:
     if is_dict(value):
         return _mapping(place, value, scope)
     if is_list(value):
@@ -457,16 +459,13 @@ def _field(
     if is_secret(field) and is_mask(value):
         return Mask(place.path)
     if value is None:
-        reading = None if scope is None else null_reads_as(field, scope)
-        if pinned and reading == "inherit":
-            return Refused("null_refused", None)
-        return Null(place.path, reading)
-    return _statement(place, value, scope)
+        return Null(place.path, None if scope is None else null_reads_as(field, scope))
+    return parse_value(place, value, scope)
 
 
 def parse_at(place: Place, value: Json, scope: Scope | None) -> Statement:
     if place.field is None:
-        return _statement(place, value, scope)
+        return parse_value(place, value, scope)
     return _field(place, place.field, value, scope)
 
 

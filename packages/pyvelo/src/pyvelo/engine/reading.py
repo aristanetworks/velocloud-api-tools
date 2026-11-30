@@ -18,15 +18,14 @@ from pyvelo.engine.grammar import (
     node_objects,
     node_variants,
     op_of,
+    parse_at,
+    parse_value,
     place_slot,
     selector_step,
     selects_items,
     step_text,
-    unpinned,
+    unparse,
     wanted,
-)
-from pyvelo.engine.grammar import (
-    check_json as check_json,  # noqa: PLC0414 (reading still exports it)
 )
 from pyvelo.engine.json import (
     ABSENT,
@@ -70,6 +69,20 @@ from pyvelo.engine.pairing import (
     typed_text,
     written_key,
 )
+from pyvelo.engine.parsed import (
+    Choice,
+    Entries,
+    Fields,
+    Given,
+    Items,
+    Mask,
+    Null,
+    Parsed,
+    Pin,
+    Refused,
+    Stated,
+    Statement,
+)
 from pyvelo.engine.paths import (
     AtStep,
     EntryStep,
@@ -87,7 +100,14 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.records import Context, DocumentError, DocumentRule, Note, NoteRule
+from pyvelo.engine.records import (
+    Context,
+    DocumentError,
+    DocumentRule,
+    Note,
+    NoteRule,
+    Reading,
+)
 from pyvelo.engine.schema import (
     Field,
     Group,
@@ -183,21 +203,49 @@ _KEEP = _Keep()
 
 type _Outcome = Json | Absent | _Keep
 
+type _Given = dict[str, tuple[Field, Statement]]
 
-def _stated(
-    place: Place, obj: Object, doc: dict[str, Json]
-) -> dict[str, tuple[Field, Json]]:
-    found: dict[str, tuple[Field, Json]] = {}
-    for key, value in doc.items():
-        here = place.path.child(FieldStep(key))
-        if key.startswith("_"):
-            raise DocumentError(here, "directive")
-        named = obj.by_key(key)
-        if named is None:
-            raise DocumentError(here, "unknown_key")
-        if named.wire in found:
-            raise DocumentError(here, "duplicate")
-        found[named.wire] = (named, value)
+
+def _is_mapping(stmt: Statement) -> bool:
+    return isinstance(stmt, Fields | Choice | Items | Entries) or (
+        isinstance(stmt, Given) and is_dict(stmt.value)
+    )
+
+
+def _blank(stmt: Statement) -> bool:
+    match stmt:
+        case Fields(stated=held) | Items(entries=held) | Entries(entries=held):
+            return not held
+        case Choice(readings=readings):
+            return _blank(readings[0][1])
+        case Given(value=value):
+            return is_dict(value) and not value
+        case _:
+            return False
+
+
+def _unpinned(path: Path, stmt: Statement) -> tuple[bool, Statement]:
+    if isinstance(stmt, Refused):
+        raise DocumentError(path, stmt.rule)
+    return (True, stmt.value) if isinstance(stmt, Pin) else (False, stmt)
+
+
+def _given(place: Place, fields: Fields) -> _Given:
+    for entry in fields.stated:
+        if isinstance(entry, Refused):
+            here = place.path.child(FieldStep(cast("str", entry.key)))
+            raise DocumentError(here, entry.rule)
+    return {
+        e.field.wire: (e.field, e.value) for e in fields.stated if isinstance(e, Stated)
+    }
+
+
+def _reading_of(stmt: Statement, node: Node) -> Fields:
+    found = stmt
+    if isinstance(stmt, Choice):
+        found = next(read for variant, read in stmt.readings if variant == node)
+    if not isinstance(found, Fields):
+        raise TypeError("an object place reads a set of fields")
     return found
 
 
@@ -225,12 +273,11 @@ def _assembled(
     return result
 
 
-def _choose(
-    here: Place, value: dict[str, Json], old: Value
-) -> tuple[Place | None, bool]:
+def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, bool]:
     node = here.node
     if not isinstance(node, Union):
         return here, False
+    value = cast("dict[str, Json]", unparse(stmt))
     stored = place_variant(here, old) if is_dict(old) else None
     if stored is None or not isinstance(stored.node, Object) or not is_dict(old):
         picked = place_variant(here, value)
@@ -458,9 +505,7 @@ class Reader:
             for attr in group.members
         )
 
-    def with_owned(
-        self, within: _Within, stated: dict[str, tuple[Field, Json]]
-    ) -> dict[str, tuple[Field, Json]]:
+    def with_owned(self, within: _Within, stated: _Given) -> _Given:
         if not self.owns:
             return stated
         result = dict(stated)
@@ -470,7 +515,8 @@ class Reader:
                 continue
             value = self.unstated(within, named, path, stated)
             if not isinstance(value, Absent):
-                result[named.wire] = (named, value)
+                there = field_place(within.place, named)
+                result[named.wire] = (named, parse_at(there, value, self.scope))
         return result
 
     def unstated(
@@ -478,7 +524,7 @@ class Reader:
         within: _Within,
         named: Field,
         path: Path,
-        stated: dict[str, tuple[Field, Json]],
+        stated: _Given,
     ) -> Value:
         old = named.held_value(within.held)
         if not self.owns_place(path):
@@ -498,14 +544,13 @@ class Reader:
         return []
 
     def object(
-        self, place: Place, doc: dict[str, Json], stored: Value, profile: Value
+        self, place: Place, fields: Fields, stored: Value, profile: Value
     ) -> Json:
         obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
-        stated = _stated(place, obj, doc)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
-        stated = self.with_owned(within, stated)
+        stated = self.with_owned(within, _given(place, fields))
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
             for group in obj.groups:
@@ -555,15 +600,13 @@ class Reader:
         )
 
     def field(
-        self, within: _Within, named: Field, value: Json, *, built: bool
+        self, within: _Within, named: Field, stmt: Statement, *, built: bool
     ) -> _Outcome:
         slot = self.slot(within, named)
-        pinned, value = unpinned(slot.here.path, value)
-        if pinned or not is_dict(value):
+        pinned, stmt = _unpinned(slot.here.path, stmt)
+        if pinned or not _is_mapping(stmt):
             self.reached.append(slot.here.path)
-        outcome = self.value(
-            slot, value, pinned=pinned, whole=self.whole(within, named)
-        )
+        outcome = self.value(slot, stmt, pinned=pinned, whole=self.whole(within, named))
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
         if layers.kind(named) != "unconverted" and not layers.writable(
@@ -585,26 +628,31 @@ class Reader:
         return not diff_at(place, was, now, self.scope)
 
     def value(
-        self, slot: _Slot, value: Json, *, pinned: bool, whole: bool = False
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
     ) -> _Outcome:
         named = slot.named
-        if is_secret(named) and is_mask(value):
+        if isinstance(stmt, Mask):
             return self.mask(slot, pinned=pinned)
+        if isinstance(stmt, Given):
+            stmt = Given(stmt.path, self.typed(slot, stmt.value))
+        if is_owned(slot.here, self.scope):
+            return self.owned(slot, unparse(stmt))
+        if isinstance(stmt, Null):
+            return self.null(slot, stmt, pinned=pinned)
+        inherits = layers.inherits_here(named, self.scope)
+        if inherits and (whole or not layers.is_local(named, slot.old)):
+            return self.inherited(slot, stmt, pinned=pinned, whole=whole)
+        new = self.plain(slot.here, stmt, slot.old, slot.profile)
+        return layers.make_local(named, new) if pinned and inherits else new
+
+    def typed(self, slot: _Slot, value: Json) -> Json:
         if isinstance(value, bool) and not _takes_bool(slot.here.node):
             raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
         if isinstance(value, str):
             value = _typed(slot.here.node, value)
-        if isinstance(value, str) and is_name(named, value):
-            value = self.resolved(slot, value)
-        if is_owned(slot.here, self.scope):
-            return self.owned(slot, value)
-        if value is None:
-            return self.null(slot, pinned=pinned)
-        inherits = layers.inherits_here(named, self.scope)
-        if inherits and (whole or not layers.is_local(named, slot.old)):
-            return self.inherited(slot, value, pinned=pinned, whole=whole)
-        new = self.plain(slot.here, value, slot.old, slot.profile)
-        return layers.make_local(named, new) if pinned and inherits else new
+        if isinstance(value, str) and is_name(slot.named, value):
+            return self.resolved(slot, value)
+        return value
 
     @staticmethod
     def mask(slot: _Slot, *, pinned: bool) -> _Outcome:
@@ -630,9 +678,9 @@ class Reader:
             shown = MASK
         raise DocumentError(slot.here.path, "server_owned", {"stored": shown})
 
-    def null(self, slot: _Slot, *, pinned: bool) -> _Outcome:
+    def null(self, slot: _Slot, stmt: Null, *, pinned: bool) -> _Outcome:
         named = slot.named
-        match layers.null_reads_as(named, self.scope):
+        match stmt.reading:
             case "inherit" if not pinned:
                 if layers.runs_local(named, slot.old):
                     return layers.inherit(named, slot.old)
@@ -649,21 +697,21 @@ class Reader:
         return layers.localize_base(slot.here, edge, slot.profile, self.scope)
 
     def inherited(
-        self, slot: _Slot, value: Json, *, pinned: bool, whole: bool = False
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
     ) -> _Outcome:
         local = layers.is_local(slot.named, slot.old)
-        if is_dict(value) and not value and not pinned and not local:
+        if _blank(stmt) and not pinned and not local:
             return _KEEP
-        if is_dict(value):
+        if _is_mapping(stmt):
             base = self.base(slot, whole=whole)
-            new = self.plain(slot.here, value, base, slot.profile)
+            new = self.plain(slot.here, stmt, base, slot.profile)
         else:
-            new = self.plain(slot.here, value, ABSENT, slot.profile)
+            new = self.plain(slot.here, stmt, ABSENT, slot.profile)
         if not pinned and self.runs_as(slot, new):
             return _KEEP
         self.reached.append(slot.here.path)
         key = layers.flag_key(slot.named)
-        if key is not None and _states_false(slot.named, value, key):
+        if key is not None and _states_false(slot.named, stmt, key):
             raise DocumentError(
                 slot.here.path.child(FieldStep(key)), "flag_contradicts"
             )
@@ -677,21 +725,25 @@ class Reader:
         now = layers.make_local(slot.named, new)
         return not diff_at(slot.here, was, now, self.scope)
 
-    def plain(self, here: Place, value: Json, old: Value, profile: Value) -> Json:
-        if is_dict(value):
-            chosen, rebuilt = _choose(here, value, old)
+    def plain(self, here: Place, stmt: Statement, old: Value, profile: Value) -> Json:
+        if _is_mapping(stmt):
+            chosen, rebuilt = _choose(here, stmt, old)
             if chosen is not None and isinstance(chosen.node, Object):
+                fields = _reading_of(stmt, chosen.node)
                 if rebuilt or not is_dict(old):
                     self.reached.append(here.path)
                 if rebuilt and is_dict(old):
-                    return self.rebuilt(here, chosen, value, old, profile)
-                return self.object(chosen, value, old, profile)
+                    return self.rebuilt(here, chosen, fields, old, profile)
+                return self.object(chosen, fields, old, profile)
         if any(isinstance(v, List | Map) for v in node_variants(here.node)):
-            return self.collection(here, value, old, profile)
+            return self.collection(here, stmt, old, profile)
         self.reached.append(here.path)
-        return copy_json(value)
+        return copy_json(unparse(stmt))
 
-    def collection(self, here: Place, value: Json, old: Value, profile: Value) -> Json:
+    def collection(
+        self, here: Place, stmt: Statement, old: Value, profile: Value
+    ) -> Json:
+        value = unparse(stmt)
         if is_list(value):
             chosen = place_variant(here, value)
             if chosen is not None and isinstance(chosen.node, List):
@@ -739,7 +791,7 @@ class Reader:
             if body:
                 raise DocumentError(here.path, "directive")
             return old
-        return self.plain(here, body, old, profile)
+        return self.plain(here, parse_value(here, body, self.scope), old, profile)
 
     def built(
         self, here: Place, given: Json, profile: Value, text: str, *, whole: bool = True
@@ -748,7 +800,9 @@ class Reader:
             return self.scalar(here, given, None)
         self.building += whole
         try:
-            value = self.plain(here, given, ABSENT, profile)
+            value = self.plain(
+                here, parse_value(here, given, self.scope), ABSENT, profile
+            )
         finally:
             self.building -= whole
         chosen = place_variant(here, value)
@@ -901,8 +955,11 @@ class Reader:
             return True
         held = old[then.wire]
         trial = Reader(self.ctx, owns=self.owns, building=self.building)
+        there = field_place(was, then)
         try:
-            read = trial.plain(field_place(was, then), item, held, ABSENT)
+            read = trial.plain(
+                there, parse_value(there, item, self.scope), held, ABSENT
+            )
         except DocumentError:
             return False
         return same_json(read, held)
@@ -911,25 +968,30 @@ class Reader:
         self,
         here: Place,
         chosen: Place,
-        value: dict[str, Json],
+        fields: Fields,
         old: dict[str, Json],
         profile: Value,
     ) -> Json:
         obj = chosen.node
         was = place_variant(here, old)
         if not isinstance(obj, Object):
-            return self.object(chosen, value, ABSENT, profile)
+            return self.object(chosen, fields, ABSENT, profile)
         if was is not None:
-            value = {
-                key: item
-                for key, item in value.items()
-                if not self.goes_with_old_kind(was, obj, key, item, old)
-            }
-        body = self.object(chosen, value, ABSENT, profile)
+            kept = tuple(
+                entry
+                for entry in fields.stated
+                if not (
+                    isinstance(entry, Refused)
+                    and entry.key is not None
+                    and self.goes_with_old_kind(was, obj, entry.key, entry.source, old)
+                )
+            )
+            fields = replace(fields, stated=kept)
+        body = self.object(chosen, fields, ABSENT, profile)
         if not is_dict(body):
             return body
         before = was.node if was is not None and isinstance(was.node, Object) else obj
-        stated = {f.wire for key in value if (f := obj.by_key(key)) is not None}
+        stated = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
         result = dict(body)
         for key, item in old.items():
             then, now = before.by_key(key), obj.by_key(key)
@@ -945,13 +1007,13 @@ class Reader:
         return turn_on_flags(obj, old, result, self.scope, rebuilt=True, place=chosen)
 
     def group(
-        self, within: _Within, group: Group, stated: dict[str, tuple[Field, Json]]
+        self, within: _Within, group: Group, stated: _Given
     ) -> dict[str, _Outcome]:
         members = [within.obj.field(attr) for attr in group.members]
         given = {m.wire: stated[m.wire][1] for m in members if m.wire in stated}
         if not given:
             return {}
-        if any(value is None for value in given.values()):
+        if any(isinstance(value, Null) for value in given.values()):
             return self.inherit_group(within, group, members, given)
         whole = self.owned_group(within, group)
         anchor = within.obj.field(group.anchor)
@@ -964,9 +1026,9 @@ class Reader:
         within: _Within,
         group: Group,
         members: list[Field],
-        given: dict[str, Json],
+        given: dict[str, Statement],
     ) -> dict[str, _Outcome]:
-        valued = [wire for wire, value in given.items() if value is not None]
+        valued = [wire for wire, value in given.items() if not isinstance(value, Null)]
         if valued:
             here = within.place.path.child(FieldStep(valued[0]))
             raise DocumentError(here, "layer", {"group": group.name})
@@ -979,12 +1041,12 @@ class Reader:
         return outcomes
 
     def stated_member(
-        self, slot: _Slot, value: Json, *, whole: bool
+        self, slot: _Slot, stmt: Statement, *, whole: bool
     ) -> tuple[_Outcome, bool]:
-        pinned, value = unpinned(slot.here.path, value)
+        pinned, stmt = _unpinned(slot.here.path, stmt)
         if pinned:
             self.pins.append(slot.here.path)
-        out = self.value(slot, value, pinned=True, whole=whole)
+        out = self.value(slot, stmt, pinned=True, whole=whole)
         equal = not pinned and (
             isinstance(out, _Keep)
             or (not isinstance(out, Absent) and self.runs_as(slot, out))
@@ -996,7 +1058,7 @@ class Reader:
         within: _Within,
         group: Group,
         members: list[Field],
-        given: dict[str, Json],
+        given: dict[str, Statement],
         *,
         whole: bool = False,
     ) -> dict[str, _Outcome]:
@@ -1335,11 +1397,36 @@ def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
     return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
 
 
-def _states_false(named: Field, value: Json, key: str) -> bool:
-    node = named.node
-    if not isinstance(node, Object) or not is_dict(value):
+def _states_false(named: Field, stmt: Statement, key: str) -> bool:
+    if not isinstance(named.node, Object) or not isinstance(stmt, Fields):
         return False
     return any(
-        (f := node.by_key(k)) is not None and f.wire == key and v is not True
-        for k, v in value.items()
+        isinstance(e, Stated)
+        and e.field.wire == key
+        and not (isinstance(e.value, Given) and e.value.value is True)
+        for e in stmt.stated
+    )
+
+
+_NO_CONTEXT = Context()
+
+
+def read_parsed(
+    parsed: Parsed,
+    stored: Json,
+    *,
+    owns: Owns = (),
+    ctx: Context = _NO_CONTEXT,
+    strict_names: bool = False,
+) -> Reading:
+    if parsed.scope != ctx.scope:
+        raise TypeError("a document is read under the scope it was parsed under")
+    reader = Reader(ctx, strict_names=strict_names, owns=owns)
+    value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
+    return Reading(
+        value,
+        notes=tuple(reader.notes),
+        pins=tuple(reader.pins),
+        reached=tuple(dict.fromkeys(reader.reached)),
+        ordered=tuple(dict.fromkeys(reader.ordered)),
     )

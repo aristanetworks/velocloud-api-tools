@@ -9,6 +9,7 @@ from pyvelo.engine.grammar import (
     PIN,
     POSITION,
     To,
+    check_json,
     entry_step,
     key_parts,
     keyed_body,
@@ -56,7 +57,7 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import check_json, field_changed
+from pyvelo.engine.reading import field_changed
 from pyvelo.engine.records import UNSCOPED, DocumentError
 from pyvelo.engine.schema import (
     ByValue,

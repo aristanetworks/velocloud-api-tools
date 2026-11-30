@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import pytest
 from hypothesis import given
+from pydantic import MISSING
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import Secret, VcoModel
 from pyvelo.engine.document import DocumentError
@@ -56,6 +57,17 @@ class _Vault(VcoModel):
 VAULT = schema_of(_Vault)
 
 
+class _Inner(VcoModel):
+    size: int = 0
+
+
+class _Either(VcoModel):
+    holder: dict[str, int] | _Inner | MISSING = MISSING
+
+
+EITHER = schema_of(_Either)
+
+
 def _field(parsed: Parsed, wire: str) -> Statement:
     found = [
         item.value
@@ -106,9 +118,9 @@ def test_null_carries_the_reading_of_its_place() -> None:
     assert _field(parse(FIREWALL, document, None), SYSLOG) == Null(where, None)
 
 
-def test_a_pinned_null_that_reads_as_inherit_is_refused() -> None:
+def test_a_pinned_null_keeps_the_reading_of_its_place() -> None:
     parsed = parse(FIREWALL, {SYSLOG: {"_pin": None}}, EDGE_FW)
-    assert _field(parsed, SYSLOG) == Pin(_at(SYSLOG), Refused("null_refused", None))
+    assert _field(parsed, SYSLOG) == Pin(_at(SYSLOG), Null(_at(SYSLOG), "inherit"))
     offline = parse(FIREWALL, {SYSLOG: {"_pin": None}}, None)
     assert _field(offline, SYSLOG) == Pin(_at(SYSLOG), Null(_at(SYSLOG), None))
 
@@ -393,3 +405,12 @@ def test_c7_a_printed_parse_parses_to_itself(case: Case) -> None:
 def test_unparse_prints_a_document_with_no_directive_as_written(case: Case) -> None:
     root, ctx, s, _ = case
     assert unparse(parse(root, s, ctx.scope)) == s
+
+
+def test_a_choice_keeps_the_variant_that_reads_a_map_of_scalars_as_given() -> None:
+    document: Json = {"holder": {"a": 1}}
+    holder = _field(parse(EITHER, document, None), "holder")
+    assert isinstance(holder, Choice)
+    assert [type(node) for node, _ in holder.readings] == [Map, Object]
+    assert [type(found) for _, found in holder.readings] == [Given, Fields]
+    assert unparse(holder) == {"a": 1}
