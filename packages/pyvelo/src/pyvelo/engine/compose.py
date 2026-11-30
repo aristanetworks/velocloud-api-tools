@@ -166,81 +166,6 @@ def _raised(refused: Refused, at: Path) -> DocumentError:
     return DocumentError(at, refused.rule, dict(refused.data))
 
 
-def _repath(statement: _Value, path: Path) -> _Value:  # noqa: PLR0911 (a case per kind)
-    match statement:
-        case Given() | Null() | Mask():
-            return replace(statement, path=path)
-        case Pin(value=inner):
-            return Pin(
-                path, inner if isinstance(inner, Refused) else _repath(inner, path)
-            )
-        case Fields(stated=stated):
-            return Fields(
-                path,
-                tuple(
-                    entry
-                    if isinstance(entry, Refused)
-                    else _restated(entry, path.child(FieldStep(entry.field.wire)))
-                    for entry in stated
-                ),
-            )
-        case Choice(readings=readings):
-            return Choice(
-                path,
-                tuple(
-                    (node, read if isinstance(read, Refused) else _repath(read, path))
-                    for node, read in readings
-                ),
-            )
-        case Exact(node=node, items=items):
-            return Exact(
-                path,
-                node,
-                tuple(
-                    item
-                    if isinstance(item, Refused)
-                    else _repath(item, path.child(AtStep(j)))
-                    for j, item in enumerate(items)
-                ),
-            )
-        case Items(node=node, entries=entries):
-            return Items(
-                path,
-                node,
-                tuple(
-                    entry
-                    if isinstance(entry, Refused)
-                    else _rebody(entry, path.child(selector_step(entry.selector.text)))
-                    for entry in entries
-                ),
-            )
-        case Entries(node=node, entries=entries):
-            return Entries(
-                path,
-                node,
-                tuple(
-                    entry
-                    if isinstance(entry, Refused)
-                    else _rebody(entry, path.child(entry_step(node, entry.key)))
-                    for entry in entries
-                ),
-            )
-
-
-def _restated(entry: Stated, path: Path) -> Stated:
-    value = entry.value
-    if isinstance(value, Refused):
-        return entry
-    return Stated(entry.key, entry.field, _repath(value, path))
-
-
-def _rebody[E: ItemStatement | EntryStatement](entry: E, path: Path) -> E:
-    body = entry.body
-    if body is None or isinstance(body, Refused):
-        return replace(entry, path=path)
-    return replace(entry, path=path, body=_repath(body, path))
-
-
 def _seen(statement: Statement, at: Path) -> _Value:
     if isinstance(statement, Refused):
         raise _raised(statement, at)
@@ -493,10 +418,10 @@ class _Composer:
         p_value = _seen(p.value, p.path) if isinstance(p, Pin) else p
         q_value = _seen(q.value, q.path) if isinstance(q, Pin) else q
         if isinstance(q, Null):
-            return _repath(self.replaced(p_value, q), p.path)
+            return self.replaced(p_value, q)
         inner = self.inner(here, p_value, q_value)
         pinned = isinstance(p, Pin) or isinstance(q, Pin)
-        return _repath(Pin(p.path, inner) if pinned else inner, p.path)
+        return Pin(p.path, inner) if pinned else inner
 
     def into_built(self, here: Place, p: _Value, q: _Value) -> _Value:
         self.built += 1
@@ -848,9 +773,10 @@ class _Composer:
             return mine, ItemStatement(p.path, p.selector, "delete", None, None)
         here = item_place(at, selector_step(mine))
         merge = self.into_built if p.op == "add" or p.new else self.value
-        body = merge(here, _body(p), _body(q))
+        merged = unparse(merge(here, _body(p), _body(q)))
+        body = parse_value(Place(p.path, here.node, here.field), merged, None)
         selector = p.selector
-        new = _renamed(at, selector, unparse(body))
+        new = _renamed(at, selector, merged)
         if new is not None and _new_name(at, p) is None:
             if p.op != "add":
                 raise self.refuse(q.path, first)
@@ -906,13 +832,16 @@ _RULES: dict[tuple[type[object], type[object]], Callable[..., _Value]] = {
 def compose_parsed(root: Object, p: Parsed, q: Parsed) -> Parsed:
     if p.scope is not None or q.scope is not None:
         raise TypeError("composition takes documents parsed offline")
-    body = _Composer(root).object(root_place(root), p.body, q.body)
-    return Parsed(root, None, body)
+    return parse(root, _composed(root, p, q), None)
+
+
+def _composed(root: Object, p: Parsed, q: Parsed) -> Json:
+    return unparse(_Composer(root).object(root_place(root), p.body, q.body))
 
 
 def compose(root: Object, p: Json, q: Json) -> Json:
     first, then = parse(root, p, None), parse(root, q, None)
-    return copy_json(unparse(compose_parsed(root, first, then)))
+    return copy_json(_composed(root, first, then))
 
 
 def _plain(statement: Statement, at: Path) -> _Value:
