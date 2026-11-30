@@ -5,6 +5,7 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
+    conflicts,
     target,
 )
 from pyvelo.engine.json import Json
@@ -195,3 +196,28 @@ def test_a_delete_of_nothing_inside_a_built_item_composes() -> None:
     want = _one_then_the_other_from_in(scope, stored, first, second)
     found = _one_then_the_other_from_in(scope, stored, compose(root, first, second))
     assert diff(root, want, found, scope) == ()
+
+
+_PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "two documents that each add one named rule to the same ordered list, "
+        "neither saying where, report no conflict and the two orders of the "
+        "composition put the rules in different places"
+    ),
+)
+def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [{"name": "Web", **_PORT}]}
+    p: Json = {"inbound": {"A": _PORT}}
+    q: Json = {"inbound": {"B": _PORT}}
+    if conflicts(root, p, q):
+        return
+    ctx = Context(scope)
+    one = target(root, compose(root, p, q), stored, ctx=ctx)
+    other = target(root, compose(root, q, p), stored, ctx=ctx)
+    assert diff(root, one, other, scope) == ()
