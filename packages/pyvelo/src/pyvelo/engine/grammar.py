@@ -36,6 +36,7 @@ from pyvelo.engine.parsed import (
     Refused,
     Stated,
     Statement,
+    is_new,
 )
 from pyvelo.engine.paths import (
     AtStep,
@@ -132,6 +133,10 @@ def _wanted(position: Json) -> Position | None:
             return None
         case _:
             return None
+
+
+def writable_selector(text: str) -> bool:
+    return not is_new(text)
 
 
 def node_objects(node: Node) -> list[Object]:

@@ -10,7 +10,14 @@ from pyvelo.engine.diff import (
     diff_at,
     longest_run,
 )
-from pyvelo.engine.grammar import NEW, OP, POSITION, node_objects
+from pyvelo.engine.grammar import (
+    entry_step,
+    node_objects,
+    parse_at,
+    selector_step,
+    unparse,
+    writable_selector,
+)
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -39,8 +46,22 @@ from pyvelo.engine.pairing import (
     selector_of,
     written_key,
 )
+from pyvelo.engine.parsed import (
+    Entries,
+    EntryStatement,
+    Fields,
+    Items,
+    ItemStatement,
+    Null,
+    Parsed,
+    Position,
+    Refused,
+    Stated,
+    Statement,
+)
 from pyvelo.engine.paths import (
     AtStep,
+    Path,
 )
 from pyvelo.engine.places import (
     Place,
@@ -133,26 +154,28 @@ class _Writer:
     def changed(self, place: Place, a: Json, b: Json, *, exact: bool) -> bool:
         return bool(diff_at(place, a, b, self.scope, "exact" if exact else "vco"))
 
-    def whole(self, place: Place, value: Json) -> Json:
-        return strip_owned(place, value, self.scope)
+    def whole(self, place: Place, value: Json) -> Statement:
+        return parse_at(place, strip_owned(place, value, self.scope), self.scope)
 
-    def built(self, place: Place, value: Json) -> Json:
-        out = self.whole(place, value)
+    def built(self, place: Place, value: Json) -> Statement:
+        out = strip_owned(place, value, self.scope)
         if layers.fills(place, out, self.scope.layer):
             raise DocumentError(place.path, "not_expressible")
-        return out
+        return parse_at(place, out, self.scope)
 
     def at(self, place: Place, items: list[Json], index: int) -> Place:
         return item_place(place, item_step(place, items, index, self.scope))
 
-    def value(self, place: Place, a: Json, b: Json, *, exact: bool = False) -> Value:
+    def value(
+        self, place: Place, a: Json, b: Json, *, exact: bool = False
+    ) -> Statement | Absent:
         if not self.changed(place, a, b, exact=exact):
             return ABSENT
         if isinstance(place.node, Union):
             return self.union(place, a, b, exact=exact)
         return self.within(place, a, b, exact=exact)
 
-    def union(self, place: Place, a: Json, b: Json, *, exact: bool) -> Json:
+    def union(self, place: Place, a: Json, b: Json, *, exact: bool) -> Statement:
         node = cast("Union", place.node)
         was, now = place_variant(place, a), place_variant(place, b)
         if was is None or now is None:
@@ -168,7 +191,7 @@ class _Writer:
             picked = None if out is None else place_variant(place, {**a, **out})
             if out is None or picked is None or picked.node != now.node:
                 raise DocumentError(place.path, "not_expressible")
-            return out
+            return parse_at(now, out, self.scope)
         replaced = any(
             isinstance(e, Replace) and e.path == place.path
             for e in diff_at(place, a, b, self.scope)
@@ -178,7 +201,7 @@ class _Writer:
     def rebuilt(
         self, was: Place, now: Place, a: dict[str, Json], b: dict[str, Json]
     ) -> dict[str, Json]:
-        out = cast("dict[str, Json]", self.whole(now, b))
+        out = cast("dict[str, Json]", strip_owned(now, b, self.scope))
         before, after = cast("Object", was.node), cast("Object", now.node)
         stated = {f.wire for key in b if (f := after.by_key(key)) is not None}
         for key in a:
@@ -190,7 +213,7 @@ class _Writer:
                 out[new.wire] = _removal(child, self.scope)
         return out
 
-    def within(self, place: Place, a: Json, b: Json, *, exact: bool) -> Json:
+    def within(self, place: Place, a: Json, b: Json, *, exact: bool) -> Statement:
         node = place.node
         if isinstance(node, Object) and is_dict(a) and is_dict(b):
             return self.object(place, a, b, exact=exact)
@@ -202,8 +225,8 @@ class _Writer:
 
     def object(
         self, place: Place, a: dict[str, Json], b: dict[str, Json], *, exact: bool
-    ) -> dict[str, Json]:
-        out: dict[str, Json] = {}
+    ) -> Fields:
+        stated: list[Stated | Refused] = []
         keys: dict[str, Json] = dict.fromkeys([*b, *(k for k in a if k not in b)])
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope):
@@ -211,9 +234,14 @@ class _Writer:
             found = self.field(
                 place, key, child, a.get(key, ABSENT), b.get(key, ABSENT), exact=exact
             )
-            if not isinstance(found, Absent):
-                out[key] = found
-        return out
+            if isinstance(found, Absent):
+                continue
+            if child.field is not None:
+                stated.append(Stated(key, child.field, found))
+            else:
+                rule = "directive" if key.startswith("_") else "unknown_key"
+                stated.append(Refused(rule, unparse(found), key))
+        return Fields(place.path, tuple(stated))
 
     def field(  # noqa: PLR0913 (the field's place, key and both values)
         self,
@@ -224,7 +252,7 @@ class _Writer:
         after: Value,
         *,
         exact: bool,
-    ) -> Value:
+    ) -> Statement | Absent:
         named = child.field
         inherits = named is not None and layers.inherits_here(named, self.scope)
         if isinstance(after, Absent):
@@ -239,7 +267,7 @@ class _Writer:
 
     def removed(
         self, place: Place, key: str, child: Place, before: Value, *, exact: bool
-    ) -> Value:
+    ) -> Statement | Absent:
         if isinstance(before, Absent) or not self.changed(
             place, {key: before}, {}, exact=exact
         ):
@@ -247,8 +275,9 @@ class _Writer:
         removal = _removal(child, self.scope)
         if is_dict(before) and is_dict(removal):
             found = self.value(child, before, removal, exact=exact)
-            return removal if isinstance(found, Absent) else found
-        return removal
+            if not isinstance(found, Absent):
+                return found
+        return parse_at(child, removal, self.scope)
 
     def inheritable(  # noqa: PLR0913 (as field)
         self,
@@ -259,14 +288,14 @@ class _Writer:
         after: Json,
         *,
         exact: bool,
-    ) -> Value:
+    ) -> Statement | Absent:
         named = cast("Field", child.field)
         was = {} if isinstance(before, Absent) else {key: before}
         if not self.changed(place, was, {key: after}, exact=exact):
             return ABSENT
         local = layers.is_local(named, before)
         if local and not layers.is_local(named, after):
-            return None
+            return Null(child.path, layers.null_reads_as(named, self.scope))
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
         base = layers.localize_base(child, before, ABSENT, self.scope)
@@ -276,11 +305,13 @@ class _Writer:
                 return found
         return self.whole(child, after)
 
-    def in_list(self, place: Place, node: List, a: list[Json], b: list[Json]) -> Json:
+    def in_list(
+        self, place: Place, node: List, a: list[Json], b: list[Json]
+    ) -> Statement:
         if isinstance(node.identity, Whole) or not node_objects(node.item):
-            return copy_json(b)
+            return parse_at(place, copy_json(b), self.scope)
         if isinstance(node.identity, Keyed):
-            ops = self.items(place, a, b)
+            ops = self.items(place, node, a, b)
             if ops is not None:
                 return ops
         return self.list_value(place, node, a, b)
@@ -300,7 +331,7 @@ class _Writer:
         text = key_text(key)
         written = written_key(place, text)
         if (
-            text.startswith(NEW)
+            not writable_selector(text)
             or written is None
             or key_text(written) != text
             or select(place, b, text, self.scope) != j
@@ -310,7 +341,17 @@ class _Writer:
             return None
         return text
 
-    def items(self, place: Place, a: list[Json], b: list[Json]) -> Json | None:
+    def item_body(
+        self, place: Place, a: list[Json], item: Json, j: int, i: int | None
+    ) -> Statement:
+        if i is None:
+            return self.built(item_place(place, AtStep(j)), item)
+        inner = self.value(self.at(place, a, i), a[i], item)
+        return Fields(place.path, ()) if isinstance(inner, Absent) else inner
+
+    def items(
+        self, place: Place, node: List, a: list[Json], b: list[Json]
+    ) -> Items | None:
         matching = pair_items(place, a, b, self.scope)
         if matching.whole:
             return None
@@ -323,10 +364,10 @@ class _Writer:
             texts[j] = text
         for j, i in paired.items():
             texts[j] = selector_of(place, a, i, self.scope)
-        ops: dict[str, Json] = {
-            selector_of(place, a, i, self.scope): {OP: "delete"}
-            for i in matching.only_a
-        }
+        ops: list[ItemStatement | Refused] = [
+            ItemStatement(place.path.child(selector_step(t)), t, "delete", None, None)
+            for t in (selector_of(place, a, i, self.scope) for i in matching.only_a)
+        ]
         ordered = own_order(place)
         staying = (
             set()
@@ -335,28 +376,33 @@ class _Writer:
         )
         for j, item in enumerate(b):
             i = paired.get(j)
-            if i is None:
-                body = self.built(item_place(place, AtStep(j)), item)
-            else:
-                inner = self.value(self.at(place, a, i), a[i], item)
-                body = {} if isinstance(inner, Absent) else inner
-            if not is_dict(body):
+            body = self.item_body(place, a, item, j, i)
+            shown = unparse(body)
+            if not is_dict(shown):
                 return None
+            where = None
             if not ordered and (i is None or i not in staying):
-                where: Json = "first" if j == 0 else {"after": texts[j - 1]}
-                body = {**body, POSITION: where}
-            if i is None or body:
-                ops[texts[j]] = body
-        return ops
+                where = (
+                    Position("after", texts[j - 1]) if j else Position("first", None)
+                )
+            if i is None or shown or where is not None:
+                step = selector_step(texts[j])
+                ops.append(
+                    ItemStatement(
+                        place.path.child(step), texts[j], "merge", body, where
+                    )
+                )
+        return Items(place.path, node, tuple(ops))
 
     def list_value(
         self, place: Place, node: List, a: list[Json], b: list[Json]
-    ) -> Json:
+    ) -> Statement:
         bodies = [
-            self.whole(item_place(place, AtStep(j)), item) for j, item in enumerate(b)
+            strip_owned(item_place(place, AtStep(j)), item, self.scope)
+            for j, item in enumerate(b)
         ]
         if isinstance(node.identity, ByValue):
-            return bodies
+            return parse_at(place, bodies, self.scope)
         pairs = pair_document(place, a, b, self.scope).pairs
         paired = {j for _, j in pairs}
         for j in range(len(b)):
@@ -367,16 +413,15 @@ class _Writer:
                 raise DocumentError(self.at(place, b, j).path, "not_expressible")
         for i, j in pairs:
             inner = self.value(self.at(place, a, i), a[i], b[j])
-            if isinstance(inner, Absent):
-                inner = {}
-            if not is_dict(inner):
+            shown = {} if isinstance(inner, Absent) else unparse(inner)
+            if not is_dict(shown):
                 continue
             item_at = item_place(place, AtStep(j))
             identity: dict[str, Json] = {}
             for attr in _identity_attrs(place, item_at, b[j]):
                 _put_attr(item_at, b[j], attr, identity)
-            bodies[j] = _merged(identity, inner)
-        return bodies
+            bodies[j] = _merged(identity, shown)
+        return parse_at(place, bodies, self.scope)
 
     def in_map(
         self,
@@ -386,26 +431,45 @@ class _Writer:
         b: dict[str, Json],
         *,
         exact: bool,
-    ) -> Json:
+    ) -> Statement:
         if not node_objects(node.value):
-            return copy_json(b)
-        out: dict[str, Json] = {}
+            return parse_at(place, copy_json(b), self.scope)
+        entries: list[EntryStatement | Refused] = []
         for key in [*b, *(k for k in a if k not in b)]:
             child = entry_place(place, key)
+            at = place.path.child(entry_step(node, key))
             if key not in b:
-                out[key] = {OP: "delete"}
-            elif b[key] is None:
+                entries.append(EntryStatement(at, key, "delete", None))
+                continue
+            if b[key] is None:
                 raise DocumentError(child.path, "not_expressible")
-            elif key not in a:
-                out[key] = self.built(child, b[key])
-            else:
-                found = self.value(child, a[key], b[key], exact=exact)
-                if not isinstance(found, Absent):
-                    out[key] = found
-        return out
+            found = (
+                self.built(child, b[key])
+                if key not in a
+                else self.value(child, a[key], b[key], exact=exact)
+            )
+            if isinstance(found, Absent):
+                continue
+            shown = unparse(found)
+            entries.append(
+                EntryStatement(at, key, "merge", found)
+                if is_dict(shown)
+                else Refused("directive", shown, key)
+            )
+        return Entries(place.path, node, tuple(entries))
+
+
+def document_parsed(
+    root: Object, edits: Sequence[Edit], stored: Json, scope: Scope
+) -> Parsed:
+    after = apply(root, edits, stored, scope)
+    written = _Writer(scope).value(root_place(root), stored, after)
+    if isinstance(written, Absent):
+        written = Fields(Path(), ())
+    if not isinstance(written, Fields):
+        raise DocumentError(Path(), "not_expressible")
+    return Parsed(root, scope, written)
 
 
 def document(root: Object, edits: Sequence[Edit], stored: Json, scope: Scope) -> Json:
-    after = apply(root, edits, stored, scope)
-    written = _Writer(scope).value(root_place(root), stored, after)
-    return {} if isinstance(written, Absent) else written
+    return unparse(document_parsed(root, edits, stored, scope))

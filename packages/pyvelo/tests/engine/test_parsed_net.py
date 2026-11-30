@@ -1,22 +1,27 @@
+import json
 from typing import Annotated, Literal
 
 import pytest
 from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.core import Alias, Secret, VcoModel
+from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
     conflicts,
+    document,
     nest,
     read_document,
 )
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, schema_of
 
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
+from .writer_samples import DOC
 
 FIREWALL_STORED: Json = {
     "segments": [{"segment": {"segmentId": 0, "name": "global"}, "outbound": []}]
@@ -143,4 +148,23 @@ def test_a_pin_inside_an_item_body_is_refused_as_a_directive() -> None:
     assert _refused(QOS, nest(RULES, [{"_pin": 1}]), stored, ctx) == (
         "directive",
         Path((*QOS_RULES, AtStep(0), pin)),
+    )
+
+
+def test_a_stored_key_starting_with_an_underscore_is_written_back_as_stored() -> None:
+    scope = Scope()
+    stored: Json = {
+        "entries": {"a": {"alpha": 1, "_vendor": 1}},
+        "tags": ["x"],
+    }
+    after: Json = {
+        "entries": {"a": {"alpha": 2, "_vendor": 3}, "b": {"_vendor": 4}},
+        "tags": ["y"],
+    }
+    written = document(DOC, diff(DOC, stored, after, scope), stored, scope)
+    assert json.dumps(written) == json.dumps(
+        {
+            "entries": {"a": {"alpha": 2, "_vendor": 3}, "b": {"_vendor": 4}},
+            "tags": ["y"],
+        }
     )

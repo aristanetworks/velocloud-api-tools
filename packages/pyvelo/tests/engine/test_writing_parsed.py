@@ -1,0 +1,179 @@
+import json
+
+import pytest
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import DocumentError
+from pyvelo.engine.grammar import refusals, unparse
+from pyvelo.engine.json import Json
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import Object
+from pyvelo.engine.writing import document, document_parsed
+
+from .writer_samples import DOC, SAMPLES
+
+type Expected = Json | tuple[str, Path]
+
+EXPECTED: dict[str, Expected] = {
+    "a rename under the same alt key": {
+        "segments": {'"Global Segment"': {"rules": {"Web": {"name": "Web2"}}}}
+    },
+    "an add after a named item": {
+        "segments": {
+            '"Global Segment"': {
+                "rules": {
+                    "Voice": {
+                        "name": "Voice",
+                        "match": {},
+                        "action": {
+                            "edge2EdgeRouteAction": {},
+                            "edge2DataCenterRouteAction": {},
+                            "edge2CloudRouteAction": {},
+                            "QoS": {},
+                        },
+                        "_position": {"after": "Web"},
+                    }
+                }
+            }
+        }
+    },
+    "a delete": {
+        "segments": {'"Global Segment"': {"rules": {"Mail": {"_op": "delete"}}}}
+    },
+    "a move to first": {
+        "segments": {'"Global Segment"': {"rules": {"Voice": {"_position": "first"}}}}
+    },
+    "an add at the front with a stored unmodeled key": {
+        "segments": {
+            '"Global Segment"': {
+                "rules": {
+                    "Voice": {
+                        "name": "Voice",
+                        "match": {},
+                        "action": {
+                            "edge2EdgeRouteAction": {},
+                            "edge2DataCenterRouteAction": {},
+                            "edge2CloudRouteAction": {},
+                            "QoS": {},
+                        },
+                        "_vendor": 1,
+                        "_position": "first",
+                    }
+                }
+            }
+        }
+    },
+    "a stored unmodeled key changed in an item": {
+        "segments": {'"Global Segment"': {"rules": {"Web": {"_vendor": 2, "level": 3}}}}
+    },
+    "a change of kind": {
+        "dslSettings": {"mode": "vdsl2", "properties": {"profile": "17a"}}
+    },
+    "a positional list edit": {"hops": [{}, {"address": "c"}]},
+    "a positional list item added": {"hops": [{}, {"address": "c", "weight": 2}]},
+    "a removed field with a default": {
+        "qoe": {"video": {"latency": {"yellow": 25, "red": 65}}}
+    },
+    "a wireless interface added": {
+        "lan": {
+            "interfaces": [
+                {"name": "WLAN1", "ssid": "guest", "passphrase": "placeholder"}
+            ]
+        }
+    },
+    "a value set to null": {"note": None},
+    "an unmodeled key changed beside a field": {"note": "b", "_vendor": 2},
+    "a map entry added, changed and removed": {
+        "entries": {"a": {"alpha": 5}, "d": {"beta": 4}, "b": {"_op": "delete"}}
+    },
+    "a map entry added with an unmodeled key": {
+        "entries": {"a": {"alpha": 1, "_vendor": 2}}
+    },
+    "a by-value list changed": {"tags": ["b", "c", "a"]},
+    "a keyed list in its own order": {"rows": {"a": {"size": 3}, "c": {"name": "c"}}},
+    "a change of tagged variant": {"port": {"kind": "r", "shared": 5}},
+    "a field of a tagged variant changed": {"port": {"shared": 6}},
+    "a list value item added to a flagged list": {
+        "segments": [{"segment": {"name": ""}, "css": {"sites": []}}]
+    },
+    "an added item lacking a default the reading fills": (
+        "not_expressible",
+        Path(
+            steps=(FieldStep(wire="segments"), ItemStep(key=""), FieldStep(wire="css"))
+        ),
+    ),
+    "a changed server-owned alt key": (
+        "not_expressible",
+        Path(
+            steps=(
+                FieldStep(wire="segments"),
+                ItemStep(key="Global Segment"),
+                FieldStep(wire="rules"),
+                ItemStep(key="Web"),
+            )
+        ),
+    ),
+    "a nullable field removed with no default": (
+        "not_expressible",
+        Path(steps=(FieldStep(wire="note"),)),
+    ),
+    "a stored unmodeled key removed": (
+        "not_expressible",
+        Path(steps=(FieldStep(wire="legacy"),)),
+    ),
+    "a change of variant at an untagged union": (
+        "not_expressible",
+        Path(steps=(FieldStep(wire="choice"),)),
+    ),
+    "a change of variant the stored keys still pick": (
+        "not_expressible",
+        Path(steps=(FieldStep(wire="nsd"), AtStep(index=0))),
+    ),
+    "a null map entry": (
+        "not_expressible",
+        Path(steps=(FieldStep(wire="hops"), EntryStep(key="b"))),
+    ),
+    "nothing changed": {},
+}
+
+
+def test_every_sample_has_a_recorded_result() -> None:
+    assert [name for name, *_ in SAMPLES] == list(EXPECTED)
+
+
+@pytest.mark.parametrize(("name", "root", "stored", "after", "scope"), SAMPLES)
+def test_document_parsed_prints_what_the_earlier_document_gave(
+    name: str, root: Object, stored: Json, after: Json, scope: Scope
+) -> None:
+    edits = diff(root, stored, after, scope)
+    expected = EXPECTED[name]
+    if isinstance(expected, tuple):
+        with pytest.raises(DocumentError) as raised:
+            _ = document_parsed(root, edits, stored, scope)
+        assert (raised.value.rule, raised.value.path) == expected
+        return
+    parsed = document_parsed(root, edits, stored, scope)
+    printed = json.dumps(expected)
+    assert json.dumps(unparse(parsed)) == printed
+    assert json.dumps(document(root, edits, stored, scope)) == printed
+
+
+def test_an_unmodeled_stored_key_is_written_as_a_refusal_that_prints_as_stored() -> (
+    None
+):
+    name = "an unmodeled key changed beside a field"
+    _, root, stored, after, scope = next(s for s in SAMPLES if s[0] == name)
+    parsed = document_parsed(root, diff(root, stored, after, scope), stored, scope)
+    assert [(r.rule, r.key, r.source) for r in refusals(parsed)] == [
+        ("directive", "_vendor", 2)
+    ]
+
+
+def test_a_root_replaced_by_a_non_object_is_not_expressible() -> None:
+    root, scope = DOC, Scope()
+    stored: Json = {"tags": ["a"]}
+    for after in (None, [], "x"):
+        edits = diff(root, stored, after, scope)
+        with pytest.raises(DocumentError) as raised:
+            _ = document_parsed(root, edits, stored, scope)
+        assert (raised.value.rule, raised.value.path) == ("not_expressible", Path())
