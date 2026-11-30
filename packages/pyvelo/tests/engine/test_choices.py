@@ -335,9 +335,15 @@ def test_two_spellings_of_one_choice_are_a_duplicate(scope: Scope) -> None:
     assert refusal(scope, None, body).rule == "duplicate"
 
 
-@pytest.mark.parametrize("value", [None, 3, ["direct"]])
+@pytest.mark.parametrize("value", [None, 3, ["direct"], {}, {"hubs": ["Hub"]}])
 def test_a_choice_that_is_not_a_text_is_invalid(value: Json) -> None:
     assert refusal(EDGE_QOS, None, {"network_service": value}).rule == "invalid"
+
+
+@pytest.mark.parametrize("name", ["priority", "service_class", "conditional_backhaul"])
+def test_a_backhaul_mapping_for_another_choice_is_invalid(name: str) -> None:
+    body: dict[str, Json] = {**DIRECT, name: {"backhaul": {"hubs": []}}}
+    assert refusal(EDGE_QOS, None, body).rule == "invalid"
 
 
 def test_a_choice_given_as_a_mapping_is_unsupported_naming_the_choice_and_value() -> (

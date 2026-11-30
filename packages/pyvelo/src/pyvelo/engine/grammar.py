@@ -336,8 +336,8 @@ def _chosen(
     if name in seen:
         return Refused("duplicate", value, key)
     seen.add(name)
-    if is_dict(value):
-        shown = next(iter(value), "")
+    shown = choices.unsupported(at, scope, key, value)
+    if shown is not None:
         return Refused(
             "choice_unsupported", value, key, (("choice", name), ("value", shown))
         )

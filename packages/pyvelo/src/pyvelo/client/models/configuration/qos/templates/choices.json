@@ -4,6 +4,7 @@
     {
       "name": "network_service",
       "alias": "networkService",
+      "unsupported": ["backhaul"],
       "values": {
         "direct": {
           "sets": {

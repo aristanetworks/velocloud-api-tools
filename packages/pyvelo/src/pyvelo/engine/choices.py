@@ -48,6 +48,7 @@ class Option:
     alias: str
     values: Mapping[str, Row]
     needs: Needs | None
+    unsupported: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +99,7 @@ def loaded(file: str) -> Table:
                     cast("str", needs["choice"]),
                     tuple(cast("list[str]", needs["values"])),
                 ),
+                tuple(cast("list[str]", entry.get("unsupported", []))),
             )
         )
     return Table(tuple(options), _steps(refused["at"]), refused["starts"])
@@ -125,6 +127,15 @@ def canonical(place: Place, scope: Scope | None, key: str) -> str | None:
     table = _table(place, scope)
     option = None if table is None else table.spelled(key)
     return None if option is None else option.name
+
+
+def unsupported(place: Place, scope: Scope | None, key: str, value: Json) -> str | None:
+    """The unsupported form a mapping value of a choice names, if any."""
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(key)
+    if option is None or not is_dict(value):
+        return None
+    return next((form for form in option.unsupported if form in value), None)
 
 
 def value_text(value: str | bool) -> str:  # noqa: FBT001 (a stated value, not a flag)
