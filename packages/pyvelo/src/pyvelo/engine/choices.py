@@ -11,6 +11,7 @@ from pyvelo.engine.parsed import (
     Chosen,
     Fields,
     Given,
+    Null,
     Pin,
     Refused,
     Stated,
@@ -159,9 +160,15 @@ def _merged(first: Json, second: Json) -> Json:
     return result
 
 
+def _gone(value: Value) -> bool:
+    return value is None or isinstance(value, Absent)
+
+
 def _holds_leaf(found: Value, wanted: Json) -> bool:
     if is_dict(wanted) and not wanted:
         return isinstance(found, Absent) or (is_dict(found) and not found)
+    if wanted is None:
+        return _gone(found)
     return not isinstance(found, Absent) and same_json(found, wanted)
 
 
@@ -178,7 +185,9 @@ def _holds(obj: Object, stored: Value, row: Row, *, older: bool) -> bool:
         if older
         else (row.sets,)
     )
-    return any(_contains(obj, stored, layout) for layout in layouts)
+    return any(_contains(obj, stored, layout) for layout in layouts) and not any(
+        _gone(held_at(obj, stored, steps)) for steps, _ in _leaves(row.fills)
+    )
 
 
 def held(
@@ -308,10 +317,7 @@ def applied(
     for steps, value in _leaves(expansion.sets):
         result = _put(obj, result, steps, value)
     for steps, value in _leaves(expansion.fills):
-        current = held_at(obj, result, steps)
-        if _at(stated, steps) is None and (
-            current is None or isinstance(current, Absent)
-        ):
+        if _at(stated, steps) is None and _gone(held_at(obj, result, steps)):
             result = _put(obj, result, steps, value)
             reached.append(_path(place, steps))
     return result, tuple(reached)
@@ -341,10 +347,6 @@ def _on_nsd_body(table: Table, obj: Object, body: Json) -> bool:
 
 def _supported(option: Option, now: Mapping[str, str]) -> bool:
     return option.needs is None or now.get(option.needs.choice) in option.needs.values
-
-
-def _gone(value: Value) -> bool:
-    return value is None or isinstance(value, Absent)
 
 
 def _is(value: Value, wanted: Json) -> bool:
@@ -392,17 +394,11 @@ def written(place: Place, scope: Scope | None, before: Value, after: Json) -> Gi
         if text is None or was.get(option.name) == text or not _supported(option, now):
             continue
         row = option.values[text]
-        fills = list(_leaves(row.fills))
-        if any(
-            _gone(held_at(obj, after, steps)) and _gone(held_at(obj, before, steps))
-            for steps, _ in fills
-        ):
-            continue
         picks[option.name] = _stated_value(text)
         omit.extend(steps for steps, _ in _leaves(row.sets))
         omit.extend(
             steps
-            for steps, fill in fills
+            for steps, fill in _leaves(row.fills)
             if _gone(held_at(obj, before, steps))
             and _is(held_at(obj, after, steps), fill)
         )
@@ -473,23 +469,27 @@ def collides(
     )
 
 
+def contends(place: Place, scope: Scope | None, chosen: Chosen, fields: Fields) -> bool:
+    """Whether fields beside a choice read differently in the two orders."""
+    row = _row_of(place, scope, chosen)
+    return collides(place, scope, chosen, fields) is not None or (
+        row is not None
+        and any(_states_null(fields, steps) for steps, _ in _leaves(row.fills))
+    )
+
+
 def cleared(
     place: Place, scope: Scope | None, chosen: Chosen, fields: Fields
 ) -> Fields:
     row = _row_of(place, scope, chosen)
     if row is None:
         return fields
-    return without(fields, [steps for steps, _ in _leaves(row.sets)])
+    nulls = [steps for steps, _ in _leaves(row.fills) if _states_null(fields, steps)]
+    return without(fields, [*(steps for steps, _ in _leaves(row.sets)), *nulls])
 
 
-def lost_fill(
-    place: Place, scope: Scope | None, was: Chosen, now: Chosen, stated: Fields
-) -> bool:
-    before, after = _row_of(place, scope, was), _row_of(place, scope, now)
-    if before is None:
-        return False
-    kept = {steps for steps, _ in _leaves(after.fills)} if after is not None else set()
-    return any(
-        steps not in kept and _at(stated, steps) is None
-        for steps, _ in _leaves(before.fills)
-    )
+def _states_null(fields: Fields, steps: Steps) -> bool:
+    found = _at(fields, steps)
+    while isinstance(found, Pin):
+        found = found.value
+    return isinstance(found, Null)

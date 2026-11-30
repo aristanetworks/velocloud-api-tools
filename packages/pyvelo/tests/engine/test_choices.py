@@ -134,6 +134,42 @@ def test_switching_a_rule_from_direct_to_multipath_sets_and_clears_completely(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
+def test_direct_clears_the_outer_tags(scope: Scope) -> None:
+    held = with_tags(stored(scope, **MULTIPATH), "CS1")
+    after = read_rule(scope, held, DIRECT)
+    assert tags(after) == (None, None, None)
+    assert policies(after) == ("auto", "auto", "direct")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_direct_beside_an_outer_tag_is_refused(scope: Scope) -> None:
+    body: dict[str, Json] = {
+        **DIRECT,
+        "action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": "CS1"}},
+    }
+    error = refusal(scope, None, body)
+    assert error.rule == "choice_and_field"
+    assert error.data == {
+        "choice": "network_service",
+        "field": "action.edge2EdgeRouteAction.linkOuterDscpTag",
+    }
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("held", [None, "multipath"])
+def test_an_inner_tag_beside_direct_is_written(scope: Scope, held: str | None) -> None:
+    body: dict[str, Json] = {
+        **DIRECT,
+        "action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS5"}},
+    }
+    rule = None if held is None else with_tags(stored(scope, **MULTIPATH), "CS1")
+    after = read_rule(scope, rule, body)
+    assert at(after, "action.edge2CloudRouteAction.linkInnerDscpTag") == "CS5"
+    assert policies(after) == ("auto", "auto", "direct")
+    assert tags(after) == (None, None, None)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
 def test_a_stated_tag_wins_over_the_fill(scope: Scope) -> None:
     body: dict[str, Json] = {
         **MULTIPATH,
@@ -141,6 +177,28 @@ def test_a_stated_tag_wins_over_the_fill(scope: Scope) -> None:
     }
     added = added_qos(scope, body)
     assert tags(added) == ("CS0", "CS0", "CS1")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("null", [None, {"_pin": None}])
+def test_a_stated_null_tag_beside_multipath_wins_over_the_fill(
+    scope: Scope, null: Json
+) -> None:
+    body: dict[str, Json] = {
+        **MULTIPATH,
+        "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": null}},
+    }
+    assert tags(added_qos(scope, body)) == ("CS0", "CS0", None)
+
+
+@pytest.mark.parametrize("null", [None, {"_pin": None}])
+def test_a_later_multipath_drops_an_earlier_null_tag(null: Json) -> None:
+    first = web({"action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": null}}})
+    assert compose(QOS, first, web(MULTIPATH)) == web(MULTIPATH)
+    kept = web({"action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": "CS1"}}})
+    assert compose(QOS, kept, web(MULTIPATH)) == web(
+        {**MULTIPATH, "action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": "CS1"}}}
+    )
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -197,6 +255,8 @@ def test_a_choice_the_stored_rule_holds_plans_nothing(
 ) -> None:
     cloud = "direct" if held_layout == "direct" else "gateway"
     held = layout(stored(scope), *edge_center, cloud)
+    if held_layout == "multipath":
+        held = with_tags(held, "CS1")
     value = read_document(
         QOS,
         nest(RULES, {"Web": {"network_service": held_layout}}),
@@ -219,6 +279,8 @@ def test_a_choice_the_stored_rule_holds_in_an_older_layout_plans_nothing(
     scope: Scope, value: str, layout_of: tuple[str, str, str]
 ) -> None:
     held = layout(stored(scope), *layout_of)
+    if value == "multipath":
+        held = with_tags(held, "CS3")
     read = read_document(
         QOS,
         nest(RULES, {"Web": {"network_service": value, "priority": "low"}}),
@@ -485,11 +547,34 @@ def test_the_export_writes_a_tag_only_where_it_differs_from_cs0(scope: Scope) ->
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_export_of_a_direct_rule_leaves_its_tags_as_fields(scope: Scope) -> None:
+def test_the_export_of_a_direct_rule_with_an_outer_tag_is_its_fields(
+    scope: Scope,
+) -> None:
     held = with_tags(stored(scope, **DIRECT), "CS0")
     shown = exported_rule(scope, held)
-    assert shown["network_service"] == "direct"
+    assert "network_service" not in shown
     assert shown_at(shown, CLOUD_TAG) == "CS0"
+    assert shown_at(shown, CLOUD_POLICY) == "direct"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_export_of_a_direct_rule_leaves_out_its_null_tags(scope: Scope) -> None:
+    shown = exported_rule(scope, stored(scope, **DIRECT))
+    assert shown["network_service"] == "direct"
+    assert shown_at(shown, CLOUD_TAG) is ABSENT
+    assert shown_at(shown, EDGE_TAG) is ABSENT
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_export_of_a_gateway_rule_with_no_outer_tag_is_its_fields(
+    scope: Scope,
+) -> None:
+    held = layout(stored(scope, **DIRECT), "auto", "auto", "gateway")
+    shown = exported_rule(scope, held)
+    assert "network_service" not in shown
+    assert shown_at(shown, CLOUD_POLICY) == "gateway"
+    template = exported_rule(scope, stored(scope))
+    assert "network_service" not in template
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -527,6 +612,8 @@ def test_a_rule_in_an_older_layout_exports_its_choice(
     cloud = "direct" if held_layout == "direct" else "gateway"
     for edge, center in layouts:
         held = layout(stored(scope, **DIRECT), edge, center, cloud)
+        if held_layout == "multipath":
+            held = with_tags(held, "CS0")
         shown = exported_rule(scope, held)
         assert shown["network_service"] == held_layout
         assert shown_at(shown, CLOUD_POLICY) is ABSENT
@@ -537,7 +624,22 @@ def test_the_older_layout_with_a_direct_edge_exports_direct(scope: Scope) -> Non
     held = layout(stored(scope, **DIRECT), "direct", "auto", "direct")
     assert exported_rule(scope, held)["network_service"] == "direct"
     mixed = layout(stored(scope, **DIRECT), "direct", "auto", "gateway")
-    assert "network_service" not in exported_rule(scope, mixed)
+    assert "network_service" not in exported_rule(scope, with_tags(mixed, "CS0"))
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    "layout_of",
+    [("gateway", "gateway", "direct"), ("direct", "auto", "direct")],
+)
+def test_an_older_direct_layout_with_an_outer_tag_holds_no_choice(
+    scope: Scope, layout_of: tuple[str, str, str]
+) -> None:
+    held = with_tags(layout(stored(scope), *layout_of), "CS1")
+    assert "network_service" not in exported_rule(scope, held)
+    after = read_rule(scope, held, DIRECT)
+    assert policies(after) == ("auto", "auto", "direct")
+    assert tags(after) == (None, None, None)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -798,6 +900,7 @@ def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() ->
                 "edge2CloudRouteAction": {
                     "routePolicy": "gateway",
                     "linkOuterDscpTag": "CS1",
+                    "linkInnerDscpTag": "CS2",
                 }
             }
         }
@@ -806,7 +909,7 @@ def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() ->
     composed = compose(QOS, first, second)
     assert composed == web(
         {
-            "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}},
+            "action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS2"}},
             "network_service": "direct",
         }
     )
@@ -817,10 +920,41 @@ def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() ->
     assert diff(QOS, one, other, EDGE_QOS) == ()
 
 
-def test_composition_refuses_a_later_choice_that_loses_an_earlier_fill() -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = compose(QOS, web(MULTIPATH), web(DIRECT))
-    assert raised.value.rule == "compose"
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("tag", [None, "CS1"])
+@pytest.mark.parametrize(
+    "beside",
+    [{}, {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS5"}}}],
+)
+def test_multipath_then_direct_composes_to_direct_exactly(
+    scope: Scope, tag: Json, beside: dict[str, Json]
+) -> None:
+    first = web({**MULTIPATH, **beside})
+    composed = compose(QOS, first, web(DIRECT))
+    assert composed == web(DIRECT)
+    for held in (stored(scope, **DIRECT), with_tags(stored(scope), tag)):
+        want = sequential(scope, qos(held), first, web(DIRECT))
+        assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_switching_away_and_back_over_a_gateway_rule_with_no_tag_composes_exactly(
+    scope: Scope,
+) -> None:
+    held = qos(layout(stored(scope), "auto", "auto", "gateway"))
+    want = sequential(scope, held, web(DIRECT), web(MULTIPATH))
+    found = sequential(scope, held, compose(QOS, web(DIRECT), web(MULTIPATH)))
+    assert diff(QOS, want, found, scope) == ()
+    assert tags(rules_of(found)[0]) == ("CS0", "CS0", "CS0")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_added_then_stated_multipath_composes_exactly(scope: Scope) -> None:
+    added = web({"_op": "add", "match": {"appid": 5}})
+    found = sequential(scope, qos(), compose(QOS, added, web(MULTIPATH)))
+    want = sequential(scope, qos(), added, web(MULTIPATH))
+    assert diff(QOS, want, found, scope) == ()
+    assert tags(rules_of(found)[0]) == ("CS0", "CS0", "CS0")
 
 
 def test_composition_keeps_an_earlier_fill_the_later_choice_also_makes() -> None:
@@ -834,6 +968,11 @@ def test_two_documents_that_choose_and_set_the_same_place_conflict() -> None:
     assert conflicts(QOS, field, choose)
     assert conflicts(QOS, choose, web({"network_service": "multipath"}))
     assert not conflicts(QOS, choose, web({"priority": "low"}))
+    null = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": None}}})
+    tagged = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
+    assert conflicts(QOS, web(MULTIPATH), null)
+    assert conflicts(QOS, null, web(MULTIPATH))
+    assert not conflicts(QOS, web(MULTIPATH), tagged)
 
 
 def sequential(scope: Scope, held: Json, *docs: Json) -> Json:

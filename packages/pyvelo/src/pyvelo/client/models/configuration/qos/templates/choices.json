@@ -10,9 +10,16 @@
           "sets": {
             "action": {
               "routeType": "edge2Any",
-              "edge2EdgeRouteAction": {"routePolicy": "auto"},
-              "edge2DataCenterRouteAction": {"routePolicy": "auto"},
-              "edge2CloudRouteAction": {"routePolicy": "direct", "routeCfg": {}}
+              "edge2EdgeRouteAction": {"routePolicy": "auto", "linkOuterDscpTag": null},
+              "edge2DataCenterRouteAction": {
+                "routePolicy": "auto",
+                "linkOuterDscpTag": null
+              },
+              "edge2CloudRouteAction": {
+                "routePolicy": "direct",
+                "routeCfg": {},
+                "linkOuterDscpTag": null
+              }
             }
           },
           "holds": [

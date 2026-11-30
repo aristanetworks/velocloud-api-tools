@@ -603,14 +603,12 @@ class _Composer:
         for e in pf.stated:
             if not isinstance(e, Chosen):
                 continue
-            then = later.get(e.name)
-            if then is None:
-                steps = choices.collides(at, self.scope, e, qf)
-                if steps is not None:
-                    where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
-                    raise self.refuse(where, e.path)
-            elif choices.lost_fill(at, self.scope, e, then, pf):
-                raise self.refuse(then.path, e.path)
+            if e.name in later:
+                continue
+            steps = choices.collides(at, self.scope, e, qf)
+            if steps is not None:
+                where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
+                raise self.refuse(where, e.path)
         for e in later.values():
             pf = choices.cleared(at, self.scope, e, pf)
         return pf, qf
@@ -1042,10 +1040,7 @@ class _Conflicts:
                     ),
                     None,
                 )
-                if (
-                    other is None
-                    and choices.collides(at, self.scope, entry, theirs) is not None
-                ):
+                if other is None and choices.contends(at, self.scope, entry, theirs):
                     self.found.append(path.child(FieldStep(entry.name)))
 
     def operations(self, at: Place, p: Items, q: Items, path: Path) -> None:
