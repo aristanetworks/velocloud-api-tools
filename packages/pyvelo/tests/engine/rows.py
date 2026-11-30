@@ -216,3 +216,20 @@ def at_stated_choices(
         for e in edits
     ]
     return bool(paths) and all(tail in paths for tail in tails)
+
+
+def under_an_emptied_object(root: Object, doc: Json, edit: Edit) -> bool:
+    if root.cls is not QOS.cls:
+        return False
+    rows = choices.declared(qos_rule_place(), PROFILE_QOS)
+    emptied = {
+        steps
+        for name in _stated_names((doc,))
+        for row in rows[name].values()
+        for steps, value in leaf_steps(row.sets)
+        if value == {}
+    }
+    tail = tuple(
+        s.wire if isinstance(s, FieldStep) else None for s in edit.path.steps[4:]
+    )
+    return any(tail[: len(steps)] == steps for steps in emptied)

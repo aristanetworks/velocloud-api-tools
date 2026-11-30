@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, legacy
 from pyvelo.engine.grammar import (
     entry_step,
     key_parts,
@@ -69,7 +69,7 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import To, field_changed, place_slot, placing
+from pyvelo.engine.reading import To, place_slot, placing
 from pyvelo.engine.records import UNSCOPED, DocumentError
 from pyvelo.engine.schema import (
     ByValue,
@@ -304,15 +304,14 @@ def _flag_off_beside_change(obj: Object, flagged: _Held, other: _Held) -> bool:
         named = obj.by_key(key)
         return key if named is None else named.wire
 
+    own = {wire(key): _json(entry) for key, entry in flagged.items()}
     return any(
         wire(key) in flags and _json(entry) is not True
         for key, entry in flagged.items()
-    ) and any(wire(key) not in flags for key in other)
-
-
-def _governed_change(within: Place, named: Field, a: Statement, b: Statement) -> bool:
-    return field_changed(
-        within, named, {named.wire: unparse(a)}, {named.wire: unparse(b)}, UNSCOPED
+    ) and any(
+        wire(key) not in flags
+        and not (wire(key) in own and same_json(own[wire(key)], _json(entry)))
+        for key, entry in other.items()
     )
 
 
@@ -434,17 +433,7 @@ def _members(obj: Object, group: Group, doc: Mapping[str, object]) -> list[str]:
 @dataclass(slots=True)
 class _Composer:
     root: Object
-    inheritable: int = 0
-    disagreed: bool = False
-    built: int = 0
     scope: Scope = UNSCOPED
-
-    def replaced[S: Statement | Stated | Chosen](
-        self, p: Statement | Stated | Chosen, q: S
-    ) -> S:
-        if self.inheritable and not same_json(_json(p), _json(q)):
-            self.disagreed = True
-        return q
 
     def refuse(self, at: Path, first: Path) -> DocumentError:
         return DocumentError(at, "compose", {"first": _wire_text(first, self.root)})
@@ -455,70 +444,25 @@ class _Composer:
         p_value = _seen(p.value, p.path) if isinstance(p, Pin) else p
         q_value = _seen(q.value, q.path) if isinstance(q, Pin) else q
         if isinstance(q, Null):
-            return self.replaced(p_value, q)
+            return q
         inner = self.inner(here, p_value, q_value)
         pinned = isinstance(p, Pin) or isinstance(q, Pin)
         return Pin(p.path, inner) if pinned else inner
-
-    def into_built(self, here: Place, p: _Value, q: _Value) -> _Value:
-        self.built += 1
-        try:
-            return self.value(here, p, q)
-        finally:
-            self.built -= 1
 
     def field(
         self,
         at: tuple[Place, Field],
         first: tuple[Statement, Path],
         then: tuple[Statement, Path],
-        *,
-        governed: bool,
     ) -> _Value:
         within, named = at
-        inherits = layers.kind(named) == "inheritable"
-        if inherits:  # an inheritable field refuses q's faulty value before p's
-            _ = _seen(*then)
         p, q = _seen(*first), _seen(*then)
-        here = field_place(within, named)
-        merged = (self.inherited if inherits else self.value)(here, p, q)
-        if governed and self.flag_lost(at, p, q, merged):
-            raise self.refuse(then[1], first[1])
-        return merged
-
-    def flag_lost(
-        self, at: tuple[Place, Field], p: _Value, q: _Value, merged: _Value
-    ) -> bool:
-        within, named = at
-        if self.built:
-            return _governed_change(within, named, p, merged)
-        here = field_place(within, named)
-        try:
-            back = _Composer(self.root, self.inheritable, scope=self.scope).value(
-                here, q, p
-            )
-        except DocumentError:
-            return True
-        return _governed_change(within, named, back, merged)
-
-    def inherited(self, here: Place, p: _Value, q: _Value) -> _Value:
-        if isinstance(p, Null) and not isinstance(q, Null | Pin):
-            raise self.refuse(q.path, p.path)
-        outer, self.disagreed = self.disagreed, False
-        self.inheritable += 1
-        try:
-            found = self.value(here, p, q)
-        finally:
-            self.inheritable -= 1
-        disagreed, self.disagreed = self.disagreed, outer or self.disagreed
-        if not disagreed or isinstance(found, Null | Pin):
-            return found
-        return Pin(here.path, found)
+        return self.value(field_place(within, named), p, q)
 
     def inner(self, here: Place, p: _Value, q: _Value) -> _Value:
         read = _readings(here, p, q)
         if read is None:
-            return self.replaced(p, q)
+            return q
         at, first, then = read
         rule = _RULES.get((_kind(first), _kind(then)), _Composer.mismatched)
         return rule(self, at, first, then)
@@ -543,22 +487,11 @@ class _Composer:
             obj, then, first
         ):
             raise self.refuse(qf.path, pf.path)
-        governed = layers.governed(obj) if legacy.flag_fields(obj) else ()
         out, held = _kept(obj, first, retagged=retagged)
         for key, entry in then.items():
             named = obj.by_key(key)
             mine = None if named is None else held.get(named.wire)
             if named is None or mine is None:
-                if named is None and key in first:
-                    out[key] = self.replaced(first[key], entry)
-                    continue
-                if named is not None and self.built:
-                    self.check_new(
-                        (chosen, named),
-                        entry,
-                        (pf.path, qf.path),
-                        governed=named in governed,
-                    )
                 out[key] = entry
                 continue
             step = FieldStep(named.wire)
@@ -566,7 +499,6 @@ class _Composer:
                 (chosen, named),
                 (_value(chosen, named, first[mine], pf.path), pf.path.child(step)),
                 (_value(chosen, named, entry, qf.path), qf.path.child(step)),
-                governed=named in governed,
             )
             out[mine] = Stated(mine, named, merged)
         self.groups(chosen, (first, pf.path), (then, qf.path), out)
@@ -595,23 +527,6 @@ class _Composer:
         there = Place(fields.path, at.node, at.field)
         read = cast("Fields", parse_value(there, body, None))
         return choices.recognized_in(at, self.scope, read)
-
-    def check_new(
-        self,
-        at: tuple[Place, Field],
-        q: Stated | Chosen | Refused,
-        paths: tuple[Path, Path],
-        *,
-        governed: bool,
-    ) -> None:
-        within, named = at
-        pp, qp = paths
-        value = _json(q)
-        new = governed and field_changed(
-            within, named, {}, {named.wire: value}, UNSCOPED
-        )
-        if new or layers.holds_flags(field_place(within, named), value):
-            raise self.refuse(qp.child(FieldStep(named.wire)), pp)
 
     def groups(
         self,
@@ -644,7 +559,7 @@ class _Composer:
             i = paired.get(j)
             if i is not None:
                 here = item_place(at, AtStep(j))
-                out.append(self.into_built(here, _item(p, i), _item(q, j)))
+                out.append(self.value(here, _item(p, i), _item(q, j)))
             elif _may_pair(at, given[j]):
                 raise self.refuse(q.path.child(AtStep(j)), p.path)
             else:
@@ -673,10 +588,7 @@ class _Composer:
         return Exact(at.path, cast("List", at.node), tuple(out))
 
     def over_item(self, at: Place, entry: ItemStatement, q: Exact, j: int) -> _Value:
-        here, body = item_place(at, AtStep(j)), _body(entry)
-        if entry.op != "add" and layers.holds_flags(here, unparse(body)):
-            raise self.refuse(q.path.child(AtStep(j)), entry.path)
-        return self.into_built(here, body, _item(q, j))
+        return self.value(item_place(at, AtStep(j)), _body(entry), _item(q, j))
 
     def pairs(self, at: Place, entry: ItemStatement, item: Json, qp: Path) -> bool:
         alt = alt_of(at, item, UNSCOPED)
@@ -750,7 +662,7 @@ class _Composer:
             slot = found[0]
             here = item_place(at, AtStep(slot))
             was = _item(work.p, slot)
-            value = self.into_built(here, was, _body(entry))
+            value = self.value(here, was, _body(entry))
             if _rekeyed(at, unparse(was), unparse(value)):
                 raise self.refuse(where, work.p.path)
             work.values[slot] = value
@@ -804,7 +716,7 @@ class _Composer:
         del entries[mine]
         if found is None:
             return
-        if _anchored_on(entries, p.selector):
+        if q.position != p.position and _anchored_on(entries, p.selector):
             raise self.refuse(where, first)
         later[found[0]] = found[1]
 
@@ -842,8 +754,7 @@ class _Composer:
                 return None
             return mine, ItemStatement(p.path, p.selector, "delete", None, None)
         here = item_place(at, selector_step(mine))
-        merge = self.into_built if p.op == "add" or p.new else self.value
-        merged = unparse(merge(here, _body(p), _body(q)))
+        merged = unparse(self.value(here, _body(p), _body(q)))
         body = parse_value(Place(p.path, here.node, here.field), merged, None)
         selector = p.selector
         new = _renamed(at, selector, merged)
@@ -883,8 +794,7 @@ class _Composer:
             if entry.op == "delete":
                 out[key] = EntryStatement(mine.path, key, "delete", None)
                 continue
-            merge = self.into_built if mine.op == "add" else self.value
-            body = merge(entry_place(at, step.key), _body(mine), _body(entry))
+            body = self.value(entry_place(at, step.key), _body(mine), _body(entry))
             out[key] = replace(mine, body=body)
         return Entries(at.path, node, tuple(out.values()))
 

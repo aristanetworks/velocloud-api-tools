@@ -7,19 +7,21 @@ from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import VcoModel
-from pyvelo.engine import legacy
-from pyvelo.engine.diff import Edit, Set, diff
+from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
+    Reading,
     compose,
     conflicts,
     document,
     nest,
+    plan_edits,
+    read_document,
     target,
 )
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
+from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
@@ -31,19 +33,19 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 from .document_support import (
     EDGE_FW,
     FIREWALL,
-    PROFILE_FW,
     PROFILE_QOS,
     QOS,
     RULES,
     qos,
     rules_of,
 )
-from .rows import at_stated_choices
+from .rows import under_an_emptied_object
+from .stated import beside, stated, under
 from .strategies import (
     PROPERTY_SETTINGS,
+    choice_documents,
     documents,
     expected_refusal,
-    fields_at,
     patches,
     reachable_edits,
     strip_secrets,
@@ -153,9 +155,10 @@ def test_an_object_into_an_inherited_null_is_refused() -> None:
     assert raised.value.data == {"first": render(where, FIREWALL, "wire")}
 
 
-def test_an_item_the_first_deletes_is_refused() -> None:
+@pytest.mark.parametrize("later", [{"_position": "first"}, body()], ids=str)
+def test_an_item_the_first_deletes_is_refused(later: dict[str, Json]) -> None:
     p = nest(RULES, {"Web": {"_op": "delete"}})
-    q = nest(RULES, {"Web": {"_position": "first"}})
+    q = nest(RULES, {"Web": later})
     with pytest.raises(DocumentError) as raised:
         _ = compose(QOS, p, q)
     assert raised.value.rule == "compose"
@@ -167,36 +170,37 @@ DS = schema_of(DeviceSettingsData)
 SEGMENTS = Path((FieldStep("segments"),))
 
 
-def _refused_at(p: Json, q: Json) -> Path:
-    with pytest.raises(DocumentError) as raised:
-        _ = compose(DS, p, q)
-    assert raised.value.rule == "compose"
-    return raised.value.path
-
-
 def test_a_list_value_over_an_item_the_first_may_create_below_a_flag() -> None:
     p: Json = {"segments": {'""': {"segment": {"name": ""}, "css": {}}}}
     q: Json = {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]}
-    assert _refused_at(p, q) == SEGMENTS.child(AtStep(0))
+    assert compose(DS, p, q) == q
 
 
-def test_a_value_set_back_below_a_flag_is_refused() -> None:
-    networks = Path((FieldStep("lan"), FieldStep("networks")))
+def test_a_value_set_back_below_a_flag_is_the_later_value() -> None:
     p: Json = {"lan": {"networks": [{"advertise": True, "name": "", "vlan_id": 0}]}}
     q: Json = {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}}
-    at = networks.child(AtStep(0)).child(FieldStep("advertise"))
-    assert _refused_at(p, q) == at
+    assert compose(DS, p, q) == q
 
 
-def test_a_change_below_a_flag_inside_an_item_the_first_adds_is_refused() -> None:
+def test_a_change_below_a_flag_inside_an_item_the_first_adds_joins_the_add() -> None:
     p: Json = {"segments": {'""': {"_op": "add", "segment": {"name": ""}}}}
     q: Json = {"segments": {'""': {"css": {"enabled": True}}}}
-    assert _refused_at(p, q) == SEGMENTS.child(ItemStep("")).child(FieldStep("css"))
+    added = {"_op": "add", "segment": {"name": ""}, "css": {"enabled": True}}
+    assert compose(DS, p, q) == {"segments": {'""': added}}
 
 
-def test_a_governed_scalar_set_back_is_refused() -> None:
-    at = Path((FieldStep("ntp"), FieldStep("enabled")))
-    assert _refused_at({"ntp": {"enabled": True}}, {"ntp": {"enabled": False}}) == at
+@pytest.mark.parametrize("layer", _LAYERS)
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_site_level_over_a_base_ntp_enabled_is_the_site_value(
+    layer: Layer, *, stored: bool
+) -> None:
+    p: Json = {"ntp": {"enabled": True}}
+    q: Json = {"ntp": {"enabled": False}}
+    composed = compose(DS, p, q)
+    assert composed == q
+    scope = Scope(layer, "deviceSettings")
+    s: Json = {"ntp": {"enabled": stored, "override": False}}
+    assert _sequential(DS, scope, s, composed) == _sequential(DS, scope, s, q)
 
 
 def _addressing(cidr: str) -> Json:
@@ -242,25 +246,6 @@ def test_a_key_the_first_renames_away_is_refused() -> None:
     assert raised.value.data == {"first": render(_rule_at("Web"), QOS, "wire")}
 
 
-def _read_on(scope: Scope, profile: Json, s: Json, *docs: Json) -> Json:
-    ctx = Context(scope, profile=profile) if scope.layer == "edge" else Context(scope)
-    for doc in docs:
-        s = target(FIREWALL, doc, s, ctx=ctx)
-    return s
-
-
-def _reads_in_order(
-    composed: Json, *docs: Json, scopes: tuple[Scope, ...] = (EDGE_FW, PROFILE_FW)
-) -> None:
-    profiles: tuple[Json, ...] = ({SYSLOG: True}, {SYSLOG: False})
-    for scope, profile in itertools.product(scopes, profiles):
-        stored: tuple[Json, ...] = ({}, profile, {SYSLOG: profile != {SYSLOG: True}})
-        for s in stored:
-            want = _read_on(scope, profile, s, *docs)
-            got = _read_on(scope, profile, s, composed)
-            assert diff(FIREWALL, want, got, scope) == ()
-
-
 def test_a_pin_beside_other_keys_is_refused_as_the_reader_refuses_it() -> None:
     bad: Json = {"left": {"_pin": 1, "alpha": 2}}
     plain: Json = {"left": 2}
@@ -273,39 +258,33 @@ def test_a_pin_beside_other_keys_is_refused_as_the_reader_refuses_it() -> None:
         )
 
 
-def test_a_changed_value_under_an_inheritable_field_is_pinned() -> None:
-    p: Json = {SYSLOG: True}
-    q: Json = {SYSLOG: False}
-    composed = compose(FIREWALL, p, q)
-    assert composed == {SYSLOG: {"_pin": False}}
-    _reads_in_order(composed, p, q)
-    assert compose(FIREWALL, p, p) == p
+@pytest.mark.parametrize("stored", [{}, {SYSLOG: None}, {SYSLOG: False}])
+def test_levels_that_disagree_on_an_inheritable_field_compose_to_the_site_value(
+    stored: Json,
+) -> None:
+    composed = compose(FIREWALL, {SYSLOG: True}, {SYSLOG: False})
+    assert composed == {SYSLOG: False}
+    ctx = Context(EDGE_FW, profile={SYSLOG: False})
+    reading = read_document(FIREWALL, composed, stored, ctx=ctx)
+    assert plan_edits(FIREWALL, stored, reading, EDGE_FW) == ()
 
 
-def test_a_changed_value_inside_an_inheritable_field_pins_the_field() -> None:
+def test_a_changed_value_inside_an_inheritable_field_is_the_later_value() -> None:
     p: Json = {SERVICES: {"loggingEnabled": True}}
     q: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
-    composed = compose(FIREWALL, p, q)
-    assert composed == {SERVICES: {"_pin": q[SERVICES]}}
+    assert compose(FIREWALL, p, q) == q
 
 
-def test_a_value_after_an_inherited_null_is_refused() -> None:
+@pytest.mark.parametrize("later", [True, {"_pin": True}], ids=str)
+def test_a_value_after_an_inherited_null_is_the_value(later: Json) -> None:
+    assert compose(FIREWALL, {SYSLOG: None}, {SYSLOG: later}) == {SYSLOG: later}
+
+
+@pytest.mark.parametrize("later", [{FEATURES: {"idpsEnabled": True}}, {ATP: True}])
+def test_a_member_value_after_its_group_is_inherited_is_refused(later: Json) -> None:
     with pytest.raises(DocumentError) as raised:
-        _ = compose(FIREWALL, {SYSLOG: None}, {SYSLOG: True})
+        _ = compose(FIREWALL, {FEATURES: None}, later)
     assert raised.value.rule == "compose"
-    assert raised.value.path == Path((FieldStep(SYSLOG),))
-    p: Json = {SYSLOG: None}
-    q: Json = {SYSLOG: {"_pin": True}}
-    composed = compose(FIREWALL, p, q)
-    assert composed == q
-    _reads_in_order(composed, p, q, scopes=(EDGE_FW,))
-
-
-def test_a_member_value_after_its_group_is_inherited_is_refused() -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = compose(FIREWALL, {ATP: None}, {FEATURES: {"idpsEnabled": True}})
-    assert raised.value.rule == "compose"
-    assert raised.value.path == Path((FieldStep(FEATURES),))
 
 
 def test_a_member_inherited_after_a_change_inherits_the_whole_group() -> None:
@@ -485,60 +464,10 @@ def _composed(root: Object, p: Json, q: Json) -> Json | None:
     try:
         found = compose(root, p, q)
     except DocumentError as error:
-        if error.rule != "compose":
-            raise
-        event("compose refused")
+        event(f"compose refused: {error.rule}")
         return None
     event("compose answered")
     return found
-
-
-@PROPERTY_SETTINGS
-@given(successive(2))
-def test_c5_composition_is_one_then_the_other(case: Case) -> None:
-    root, scope, s, (p, q) = case
-    composed = _composed(root, p, q)
-    if composed is None:
-        return
-    want = _sequential(root, scope, s, p, q)
-    got = _sequential(root, scope, s, composed)
-    found = diff(root, want, got, scope)
-    if found and all(_legacy_flag_turned_on(root, e) for e in found):
-        event("a legacy flag only an object built whole turns on")
-        return
-    if found and at_stated_choices(root, (p, q), found):
-        event("a stated choice composed once")
-        return
-    assert found == ()
-    assert lasting_ids(root, s, got) == lasting_ids(root, s, want)
-
-
-def _legacy_flag_turned_on(root: Object, edit: Edit) -> bool:
-    if not isinstance(edit, Set) or edit.after is not True or not edit.path.steps:
-        return False
-    holders = fields_at(root, Path(edit.path.steps[:-1]))
-    named = fields_at(root, edit.path)
-    return any(
-        f in legacy.flag_fields(h.node)
-        for h in holders
-        if isinstance(h.node, Object)
-        for f in named
-    )
-
-
-@PROPERTY_SETTINGS
-@given(successive(3))
-def test_c5_composition_is_associative(case: Case) -> None:
-    root, scope, s, (p, q, r) = case
-    pq, qr = _composed(root, p, q), _composed(root, q, r)
-    if pq is None or qr is None:
-        return
-    left, right = _composed(root, pq, r), _composed(root, p, qr)
-    if left is None or right is None:
-        return
-    one, other = _sequential(root, scope, s, left), _sequential(root, scope, s, right)
-    assert diff(root, one, other, scope) == ()
-    assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
 
 
 @PROPERTY_SETTINGS
@@ -697,3 +626,159 @@ def test_moving_a_stored_item_the_first_places_another_by_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         _ = compose(QOS, p, q)
     assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))
+
+
+type Pair = tuple[Object, Scope, Json, tuple[Json, ...]]
+
+
+@st.composite
+def _choice_pairs(draw: st.DrawFn, count: int) -> Pair:
+    scope, s, docs = draw(choice_documents(count))
+    return QOS, scope, s, docs
+
+
+def pairs() -> st.SearchStrategy[Pair]:
+    return st.one_of(successive(2), side_by_side(), _choice_pairs(2))
+
+
+def triples() -> st.SearchStrategy[Pair]:
+    return st.one_of(successive(3), _choice_pairs(3))
+
+
+def _reading(root: Object, scope: Scope, doc: Json, s: Json) -> Reading | None:
+    try:
+        return read_document(root, doc, s, ctx=Context(scope))
+    except DocumentError as error:
+        event(f"read refused: {error.rule}")
+        return None
+
+
+def _idempotent(reading: Reading) -> bool:
+    return not any(note.rule == "not_idempotent" for note in reading.notes)
+
+
+def _alike(root: Object, scope: Scope, s: Json, one: Json, other: Json) -> None:
+    first, second = _reading(root, scope, one, s), _reading(root, scope, other, s)
+    assert (first is None) == (second is None)
+    if first is None or second is None:
+        return
+    a, b = blank_new_ids(root, s, first.value), blank_new_ids(root, s, second.value)
+    assert diff(root, a, b, scope) == ()
+    assert lasting_ids(root, s, a) == lasting_ids(root, s, b)
+
+
+@PROPERTY_SETTINGS
+@given(triples())
+def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
+    root, scope, s, (p, q, r) = case
+    left = _bracketed(lambda: compose(root, compose(root, p, q), r))
+    right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
+    if isinstance(left, DocumentError) and isinstance(right, DocumentError):
+        event("both bracketings refused")
+        return
+    if isinstance(left, DocumentError) or isinstance(right, DocumentError):
+        refused = left if isinstance(left, DocumentError) else right
+        assert isinstance(refused, DocumentError)
+        assert refused.rule == "compose", refused
+        event("only one bracketing meets a refusal that needs both levels")
+        return
+    _alike(root, scope, s, left, right)
+
+
+def _bracketed(composing: Callable[[], Json]) -> Json | DocumentError:
+    try:
+        return composing()
+    except DocumentError as error:
+        return error
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8a_the_empty_document_is_the_identity(case: Pair) -> None:
+    root, scope, s, (p, _) = case
+    _alike(root, scope, s, compose(root, p, {}), p)
+    _alike(root, scope, s, compose(root, {}, p), p)
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8a_a_document_composed_with_itself_reads_as_itself(case: Pair) -> None:
+    root, scope, s, (p, _) = case
+    reading = _reading(root, scope, p, s)
+    if reading is None or not _idempotent(reading):
+        return
+    composed = _composed(root, p, p)
+    assert composed is not None
+    _alike(root, scope, s, composed, p)
+
+
+def _repeats(root: Object, scope: Scope, doc: Json, s: Json) -> bool:
+    once = _reading(root, scope, doc, s)
+    twice = None if once is None else _reading(root, scope, doc, once.value)
+    return (
+        once is not None
+        and twice is not None
+        and _idempotent(twice)
+        and diff(root, once.value, twice.value, scope) == ()
+    )
+
+
+def _composed_target(case: Pair) -> Json | None:
+    root, scope, s, (p, q) = case
+    composed = _composed(root, p, q)
+    reading = None if composed is None else _reading(root, scope, composed, s)
+    return None if reading is None else reading.value
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8b_the_later_level_holds(case: Pair) -> None:
+    root, scope, s, (p, q) = case
+    t = _composed_target(case)
+    if t is None:
+        return
+    earlier = _reading(root, scope, p, s)
+    starts = (s,) if earlier is None else (s, earlier.value)
+    if not all(_repeats(root, scope, q, start) for start in starts):
+        event("the later level is not idempotent")
+        return
+    reading = _reading(root, scope, q, t)
+    assert reading is not None
+    assert diff(root, t, reading.value, scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
+    root, scope, _, (p, q) = case
+    t = _composed_target(case)
+    if t is None:
+        return
+    reading = _reading(root, scope, p, t)
+    if reading is None:
+        event("the earlier level refused on the composition")
+        return
+    if not _idempotent(reading):
+        event("the earlier level is not idempotent")
+        return
+    later = stated(root, q, t, scope)
+    for edit in diff(root, t, reading.value, scope):
+        if under_an_emptied_object(root, p, edit):
+            event("a written-out choice leaves an object its row empties")
+            continue
+        assert beside(later, edit), edit
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8d_nothing_else_changes(case: Pair) -> None:
+    root, scope, s, (p, q) = case
+    t = _composed_target(case)
+    if t is None:
+        return
+    places = stated(root, p, s, scope) | stated(root, q, s, scope)
+    earlier = _reading(root, scope, p, s)
+    if earlier is not None:
+        places |= stated(root, q, earlier.value, scope)
+    for edit in diff(root, s, t, scope):
+        assert under(places, edit), edit

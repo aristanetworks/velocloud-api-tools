@@ -1072,10 +1072,10 @@ def read_or_refused(scope: Scope, held: Json, *docs: Json) -> Json | None:
 
 @PROPERTY_SETTINGS
 @given(choice_documents(2))
-def test_k3_composition_of_choices_is_the_overlay(
+def test_composition_of_choices_is_the_overlay_of_their_rows(
     case: tuple[Scope, Json, tuple[Json, ...]],
 ) -> None:
-    scope, held, (p, q) = case
+    scope, _, (p, q) = case
     composed = composed_or_refused(p, q)
     want = overlay(scope, p, q)
     assert (composed is None) == (want is None)
@@ -1084,36 +1084,11 @@ def test_k3_composition_of_choices_is_the_overlay(
         return
     found = {k: spelled_canonically(scope, v) for k, v in rule_bodies(composed).items()}
     assert same_json(found, want)
-    if read_or_refused(scope, held, p, q) is None:
-        event("the levels read in turn refused")
-        return
-    event("the composed document read")
-    _ = sequential(scope, held, composed)
-
-
-@PROPERTY_SETTINGS
-@given(choice_documents(3))
-def test_k3_composition_of_choices_is_associative(
-    case: tuple[Scope, Json, tuple[Json, ...]],
-) -> None:
-    scope, held, (p, q, r) = case
-    inner, outer = composed_or_refused(p, q), composed_or_refused(q, r)
-    left = None if inner is None else composed_or_refused(inner, r)
-    right = None if outer is None else composed_or_refused(p, outer)
-    if left is None or right is None:
-        event("a bracketing refused")
-        return
-    one, other = read_or_refused(scope, held, left), read_or_refused(scope, held, right)
-    if one is None or other is None:
-        event("a reading refused")
-        return
-    event("both read")
-    assert diff(QOS, one, other, scope) == ()
 
 
 @PROPERTY_SETTINGS
 @given(choice_documents(2))
-def test_k3_side_by_side_choices_commute_or_conflict(
+def test_c5_side_by_side_choices_commute_or_conflict(
     case: tuple[Scope, Json, tuple[Json, ...]],
 ) -> None:
     scope, held, (p, q) = case

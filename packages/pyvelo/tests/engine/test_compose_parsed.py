@@ -202,7 +202,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         FIREWALL,
         {SERVICES: {"loggingEnabled": True}},
         {SERVICES: {"loggingEnabled": None}},
-        {SERVICES: {"_pin": {"loggingEnabled": None}}},
+        {SERVICES: {"loggingEnabled": None}},
     ),
     (
         DS,
@@ -230,9 +230,11 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         DS,
         {"segments": {'""': {"_op": "add", "segment": {"name": ""}}}},
         {"segments": {'""': {"css": {"enabled": True}}}},
-        _refused(
-            _at(FieldStep("segments"), ItemStep(""), FieldStep("css")), 'segments[""]'
-        ),
+        {
+            "segments": {
+                '""': {"_op": "add", "segment": {"name": ""}, "css": {"enabled": True}}
+            }
+        },
     ),
     (
         FIREWALL,
@@ -244,7 +246,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         FIREWALL,
         {SYSLOG: None},
         {SYSLOG: True},
-        _refused(_at(FieldStep("syslog_forwarding")), "syslog_forwarding"),
+        {SYSLOG: True},
     ),
     (FIREWALL, {SYSLOG: None}, {SYSLOG: {"_pin": True}}, {SYSLOG: {"_pin": True}}),
     (
@@ -253,33 +255,25 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         {SERVICES: {"loggingEnabled": True}},
         _refused(_at(FieldStep("services")), "services"),
     ),
-    (FIREWALL, {SYSLOG: True}, {SYSLOG: False}, {SYSLOG: {"_pin": False}}),
+    (FIREWALL, {SYSLOG: True}, {SYSLOG: False}, {SYSLOG: False}),
     (FIREWALL, {SYSLOG: True}, {SYSLOG: True}, {SYSLOG: True}),
     (
         FIREWALL,
         {SERVICES: {"loggingEnabled": True}},
         {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}},
-        {SERVICES: {"_pin": {"loggingEnabled": False, "ssh": {"enabled": True}}}},
+        {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}},
     ),
     (
         DS,
         {"lan": {"networks": [{"advertise": True, "name": "", "vlan_id": 0}]}},
         {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}},
-        _refused(
-            _at(
-                FieldStep("lan"),
-                FieldStep("networks"),
-                AtStep(0),
-                FieldStep("advertise"),
-            ),
-            "lan.networks[#0].advertise",
-        ),
+        {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}},
     ),
     (
         DS,
         {"ntp": {"enabled": True}},
         {"ntp": {"enabled": False}},
-        _refused(_at(FieldStep("ntp"), FieldStep("enabled")), "ntp.enabled"),
+        {"ntp": {"enabled": False}},
     ),
     (
         DS,
@@ -339,7 +333,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         DS,
         {"segments": {'""': {"segment": {"name": ""}, "css": {}}}},
         {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]},
-        _refused(_at(FieldStep("segments"), AtStep(0)), 'segments[""]'),
+        {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]},
     ),
     (
         QOS,
@@ -767,17 +761,13 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         DS,
         {"segments": [_NAMED_X, _NAMED_Y]},
         {"segments": [{**_NAMED_Y, "css": {"enabled": True}}, _NAMED_X]},
-        _refused(
-            _at(FieldStep("segments"), AtStep(0), FieldStep("css")), "segments[#1]"
-        ),
+        {"segments": [{**_NAMED_Y, "css": {"enabled": True}}, _NAMED_X]},
     ),
     (
         DS,
         {"segments": {'"y"': _NAMED_Y}},
         {"segments": [_NAMED_X, {**_NAMED_Y, "css": {"enabled": True}}]},
-        _refused(
-            _at(FieldStep("segments"), AtStep(1), FieldStep("css")), "segments[y]"
-        ),
+        {"segments": [_NAMED_X, {**_NAMED_Y, "css": {"enabled": True}}]},
     ),
     (
         QOS,
@@ -799,15 +789,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
                 '"y"': {"segment": _KEY_Y, _HP: None, _HC: {"autoSelect": True}}
             }
         },
-        _refused(
-            _at(
-                FieldStep("segments"),
-                ItemStep("y"),
-                FieldStep(_HC),
-                FieldStep("autoSelect"),
-            ),
-            f"segments[#0].{_HC}",
-        ),
+        {"segments": [{"segment": _KEY_Y, _HC: None, _HP: {"autoSelect": True}}]},
     ),
     (
         DS,
@@ -822,15 +804,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
             }
         },
         {"segments": [{"segment": _KEY_Y, _HP: {"autoSelect": True}, _HC: None}]},
-        _refused(
-            _at(
-                FieldStep("segments"),
-                AtStep(0),
-                FieldStep(_HC),
-                FieldStep("autoSelect"),
-            ),
-            f"segments[y].{_HC}",
-        ),
+        {"segments": [{"segment": _KEY_Y, _HP: {"override": False}, _HC: None}]},
     ),
     (
         DS,
