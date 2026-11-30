@@ -40,8 +40,8 @@ PACE = 40
 
 
 @pytest.fixture(autouse=True)
-def paced(vco_client: object) -> None:
-    vco_client._rate_limit = PACE  # pyright: ignore[reportAttributeAccessIssue]
+def paced(vco_client: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vco_client, "_rate_limit", PACE)
 
 
 def items(segment: str, key: str, rules: dict[str, Document]) -> Document:
