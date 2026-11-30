@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -12,6 +13,7 @@ from live_support import (
     failure_text,
     find_module,
     outcome,
+    read_profile,
     read_stack,
     record,
     restoring,
@@ -24,7 +26,11 @@ from pyvelo.client.engine_save import (
     save_module_document,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
+from pyvelo.client.models.configuration import QosData
+from pyvelo.engine.document import named
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
+from pyvelo.engine.schema import schema_of
 from pyvelo.engine.templates import TABLE, loaded
 
 if TYPE_CHECKING:
@@ -414,3 +420,233 @@ async def test_a_policy_rule_is_inserted_changed_renamed_deleted_on_an_edge(
     lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     await run(lab, capsys, "QOS", "edge")
+
+
+ROUTES = ("edge2EdgeRouteAction", "edge2DataCenterRouteAction", "edge2CloudRouteAction")
+CLOUD = "edge2CloudRouteAction"
+CHOICE_KEYS = ("network_service", "priority", "service_class", "conditional_backhaul")
+
+
+def action_of(rule: dict[str, Any] | None) -> dict[str, Any]:
+    assert rule is not None
+    return cast("dict[str, Any]", rule["action"])
+
+
+def tags_of(action: dict[str, Any]) -> list[object]:
+    return [action[name].get("linkOuterDscpTag", "absent") for name in ROUTES]
+
+
+async def conditional_backhaul_allowed(ops: Ops, segment: str) -> bool | None:
+    if ops.target.edge_id is not None:
+        _, config = await read_stack(
+            ops.lab.client, ops.target.edge_id, ops.lab.enterprise_id
+        )
+    else:
+        assert ops.target.profile_id is not None
+        config = await read_profile(
+            ops.lab.client, ops.target.profile_id, ops.lab.enterprise_id
+        )
+    stored = find_module(config, Name.DEVICE_SETTINGS)
+    if stored is None:
+        return None
+    raw = cast("dict[str, Any]", stored.raw_data)
+    for entry in raw.get("segments") or []:
+        if entry["segment"]["name"] == segment:
+            vpn = entry.get("vpn") or {}
+            return bool(vpn.get("conditionalBackhaul"))
+    return None
+
+
+async def choices_exercise(  # noqa: PLR0915 (one linear scenario)
+    ops: Ops, label: str, capsys: pytest.CaptureFixture[str]
+) -> list[str]:
+    raw = await ops.read()
+    segment = segment_name(raw, "rules") or await ops.inherited_segment()
+    if segment is None:
+        pytest.skip("no segment of the QOS module holds a rules list")
+    existing = rules_of(raw, segment, "rules")
+    where: object = {"after": str(existing[0]["name"])} if existing else "first"
+    name = synthetic_name()
+    match = {"proto": 6, "dport_low": 65021, "dport_high": 65021}
+    answers: list[str] = []
+
+    def doc(body: Document) -> Document:
+        return items(segment, "rules", {name: body})
+
+    async def attempt(what: str, body: Document) -> tuple[dict[str, Any], str | None]:
+        refusal = await ops.attempt(doc(body))
+        if refusal is not None:
+            record(capsys, f"refusal, {label}, {what}: {refusal}")
+        stored = rule_named(await ops.read(), segment, "rules", name)
+        check(stored is not None, f"{label}: after {what}, the rule is not stored")
+        assert stored is not None
+        return stored, refusal
+
+    async def step(what: str, body: Document) -> dict[str, Any]:
+        stored, refusal = await attempt(what, body)
+        if refusal is not None:
+            pytest.fail(f"{label}: {what} was refused: {refusal}", pytrace=False)
+        return stored
+
+    first = {
+        "_position": where,
+        "match": match,
+        "network_service": "multipath",
+        "priority": "high",
+    }
+    rule = await step("the multipath add", first)
+    absent = missing_template_keys("QOS", rule)
+    check(not absent, f"{label}: the added rule lacks template keys {absent}")
+    action = action_of(rule)
+    check(
+        [action[n]["routePolicy"] for n in ROUTES] == ["auto", "auto", "gateway"],
+        f"{label}: multipath is not stored as its row",
+    )
+    check(
+        tags_of(action) == ["CS0"] * 3,
+        f"{label}: multipath did not store CS0 on the three route actions",
+    )
+    check(
+        action["QoS"]["txScheduler"]["priority"] == "high"
+        and action["QoS"]["rxScheduler"]["priority"] == "high",
+        f"{label}: the priority is not stored on both schedulers",
+    )
+    check(
+        not await ops.changed(doc(first)),
+        f"{label}: the multipath add is not idempotent",
+    )
+
+    direct = {"network_service": "direct"}
+    action = action_of(await step("the switch to direct", direct))
+    check(
+        action[CLOUD]["routePolicy"] == "direct",
+        f"{label}: direct is not stored on the cloud route action",
+    )
+    check(
+        tags_of(action) == [None, None, None],
+        f"{label}: direct did not store null outer tags",
+    )
+    answers.append(
+        "direct stored as: " + ", ".join(str(action[n]["routePolicy"]) for n in ROUTES)
+    )
+    check(not await ops.changed(doc(direct)), f"{label}: direct is not idempotent")
+
+    allowed = await conditional_backhaul_allowed(ops, segment)
+    answers.append(
+        "the segment's device settings allow conditional backhaul: "
+        + ("unknown" if allowed is None else yes(allowed))
+    )
+    for flag in (True, False):
+        body = {"network_service": "direct", "conditional_backhaul": flag}
+        what = f"conditional backhaul {flag}"
+        if flag and allowed is False:
+            stored, refusal = await attempt(what, body)
+            check(refusal is not None, f"{label}: {what} was not refused")
+            check(
+                action_of(stored)["allowConditionalBh"] is False,
+                f"{label}: a refused {what} changed the stored rule",
+            )
+            answers.append(f"conditional backhaul true refused: {refusal}")
+            continue
+        action = action_of(await step(what, body))
+        check(
+            action["allowConditionalBh"] is flag
+            and action["userDisableConditionalBh"] is (not flag),
+            f"{label}: the two conditional backhaul flags are not stored as set",
+        )
+        check(
+            action[CLOUD]["routePolicy"] == "direct",
+            f"{label}: direct was lost beside conditional backhaul",
+        )
+        check(
+            not await ops.changed(doc(body)),
+            f"{label}: conditional backhaul {flag} is not idempotent",
+        )
+
+    back = {"network_service": "multipath"}
+    action = action_of(await step("the return to multipath", back))
+    check(
+        action[CLOUD]["routePolicy"] == "gateway" and tags_of(action) == ["CS0"] * 3,
+        f"{label}: multipath after direct is not stored with CS0",
+    )
+    answers.append("second plan of every document above: unchanged")
+
+    gone = {"_op": "delete"}
+    await ops.save(doc(gone))
+    check(
+        rule_named(await ops.read(), segment, "rules", name) is None,
+        f"{label}: the delete is not stored",
+    )
+    return answers
+
+
+async def run_choices(lab: Lab, capsys: pytest.CaptureFixture[str], layer: str) -> None:
+    if layer == "edge":
+        layout = await lab.pick_writable_edge(Name.QOS)
+        target = ModuleTarget(edge_id=layout.edge_id, enterprise_id=lab.enterprise_id)
+        site = lab.edge_site(layout, Name.QOS)
+    else:
+        profile_id = await lab.pick_writable_profile(Name.QOS)
+        target = ModuleTarget(profile_id=profile_id, enterprise_id=lab.enterprise_id)
+        site = lab.profile_site(profile_id, Name.QOS)
+    label = f"choices on a {layer}"
+    async with restoring(site):
+        answers = await choices_exercise(Ops(lab, target, "QOS", site), label, capsys)
+    for answer in answers:
+        record(capsys, f"probe, {label}: {answer}")
+
+
+@pytest.mark.live_write
+async def test_a_rule_given_by_its_choices_is_added_and_switched_on_a_profile(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await run_choices(lab, capsys, "profile")
+
+
+@pytest.mark.live_write
+async def test_a_rule_given_by_its_choices_is_added_and_switched_on_an_edge(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await run_choices(lab, capsys, "edge")
+
+
+def count_choices(rule: dict[str, Any], counts: Counter[str]) -> None:
+    for key in CHOICE_KEYS:
+        counts[f"{key}={rule[key]}" if key in rule else f"{key} as plain fields"] += 1
+
+
+def exported_rules(raw: dict[str, Any], scope: Scope) -> list[dict[str, Any]]:
+    shown = cast("dict[str, Any]", named(schema_of(QosData), cast("Json", raw), scope))
+    return [
+        cast("dict[str, Any]", rule)
+        for entry in shown.get("segments") or []
+        for rule in entry.get("rules") or []
+    ]
+
+
+async def test_the_export_of_the_marked_business_policy_modules_counts_by_choice(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    modules: list[tuple[Layer, dict[str, Any]]] = []
+    for layout in lab.targets:
+        stored = find_module(layout.edge, Name.QOS)
+        if stored is not None:
+            modules.append(("edge", cast("dict[str, Any]", stored.raw_data)))
+    for entry in lab.profiles:
+        if not entry.target:
+            continue
+        config = await read_profile(lab.client, entry.profile_id, lab.enterprise_id)
+        stored = find_module(config, Name.QOS)
+        if stored is not None:
+            modules.append(("profile", cast("dict[str, Any]", stored.raw_data)))
+    if not modules:
+        pytest.skip("no marked edge or profile has a QOS module to export")
+    counts: Counter[str] = Counter()
+    rules = 0
+    for layer, raw in modules:
+        for rule in exported_rules(raw, Scope(layer, "QOS")):
+            rules += 1
+            count_choices(rule, counts)
+    record(capsys, f"export: {len(modules)} marked modules, {rules} stored rules")
+    for key in sorted(counts):
+        record(capsys, f"export: {counts[key]} rules with {key}")

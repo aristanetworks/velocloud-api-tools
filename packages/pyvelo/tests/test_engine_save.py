@@ -443,3 +443,169 @@ async def test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends(
     sent = await _through_the_slice(layer, module, document)
     old = await _through_the_old_pipeline(layer, module, patch)
     assert _has_keys(sent, old)
+
+
+FRESH = "fresh"
+ROUTE_ACTIONS = ("edge2EdgeRouteAction", "edge2DataCenterRouteAction")
+CLOUD = "edge2CloudRouteAction"
+MATCH_ONLY: Document = {"proto": 6, "dport_low": 80, "dport_high": 80}
+
+
+def _fresh_rule(client: Any, layer: str) -> dict[str, Any]:
+    rules = global_rules(stored_data(client, layer, "QOS"), "rules")
+    return next(r for r in rules if r["name"] == FRESH)
+
+
+def _choices_document(**choices: Any) -> Document:
+    return in_global("rules", {FRESH: {"match": MATCH_ONLY, **choices}})
+
+
+def _later(**choices: Any) -> Document:
+    return in_global("rules", {FRESH: choices})
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_rule_given_by_its_choices_alone_is_saved_complete_in_one_write(
+    layer: str,
+) -> None:
+    client = world()
+    document = _choices_document(network_service="multipath", priority="high")
+    await save_module_document(client, TARGETS[layer], "QOS", document)
+    (sent,) = updates(client)
+    rule = _fresh_rule(client, layer)
+    assert sent["_update"]["data"] == stored_data(client, layer, "QOS")
+    template = qos_rule("template", "t")
+    assert set(template["action"]) <= set(rule["action"])
+    assert rule["match"]["dip"] == "any"
+    for name in ROUTE_ACTIONS:
+        assert rule["action"][name]["routePolicy"] == "auto"
+    assert rule["action"][CLOUD]["routePolicy"] == "gateway"
+    for name in (*ROUTE_ACTIONS, CLOUD):
+        assert rule["action"][name]["linkOuterDscpTag"] == "CS0"
+    assert rule["action"]["QoS"]["txScheduler"]["priority"] == "high"
+    assert rule["action"]["QoS"]["rxScheduler"]["priority"] == "high"
+    assert rule["action"]["allowConditionalBh"] is False
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_the_second_plan_of_a_rule_given_by_its_choices_changes_nothing(
+    layer: str,
+) -> None:
+    client = world()
+    document = _choices_document(network_service="multipath", priority="high")
+    await save_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    assert not replay.row.changed
+    assert replay.plan.operation == "none"
+    assert len(updates(client)) == 1
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_direct_sets_the_cloud_route_and_clears_the_outer_tags(
+    layer: str,
+) -> None:
+    client = world()
+    first = _choices_document(network_service="multipath", priority="high")
+    await save_module_document(client, TARGETS[layer], "QOS", first)
+    direct = _later(network_service="direct")
+    await save_module_document(client, TARGETS[layer], "QOS", direct)
+    assert len(updates(client)) == 2
+    action = _fresh_rule(client, layer)["action"]
+    assert action[CLOUD]["routePolicy"] == "direct"
+    for name in (*ROUTE_ACTIONS, CLOUD):
+        assert action[name]["linkOuterDscpTag"] is None
+    for name in ROUTE_ACTIONS:
+        assert action[name]["routePolicy"] == "auto"
+    assert action["QoS"]["txScheduler"]["priority"] == "high"
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", direct)
+    assert not replay.row.changed
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_multipath_after_direct_fills_the_tags_again(layer: str) -> None:
+    client = world()
+    await save_module_document(
+        client,
+        TARGETS[layer],
+        "QOS",
+        _choices_document(network_service="direct"),
+    )
+    action = _fresh_rule(client, layer)["action"]
+    assert action[CLOUD]["routePolicy"] == "direct"
+    assert action[CLOUD]["linkOuterDscpTag"] is None
+    await save_module_document(
+        client, TARGETS[layer], "QOS", _later(network_service="multipath")
+    )
+    action = _fresh_rule(client, layer)["action"]
+    assert action[CLOUD]["routePolicy"] == "gateway"
+    for name in (*ROUTE_ACTIONS, CLOUD):
+        assert action[name]["linkOuterDscpTag"] == "CS0"
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("word", ["true", "false"])
+async def test_conditional_backhaul_beside_direct_sets_both_flags(
+    layer: str, word: str
+) -> None:
+    flag = word == "true"
+    client = world()
+    document = _choices_document(network_service="direct", conditional_backhaul=flag)
+    await save_module_document(client, TARGETS[layer], "QOS", document)
+    action = _fresh_rule(client, layer)["action"]
+    assert action["allowConditionalBh"] is flag
+    assert action["userDisableConditionalBh"] is (not flag)
+    assert action[CLOUD]["routePolicy"] == "direct"
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    assert not replay.row.changed
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_conditional_backhaul_added_to_a_stored_direct_rule_sets_the_flags(
+    layer: str,
+) -> None:
+    client = world()
+    await save_module_document(
+        client,
+        TARGETS[layer],
+        "QOS",
+        _choices_document(network_service="direct", priority="low"),
+    )
+    await save_module_document(
+        client, TARGETS[layer], "QOS", _later(conditional_backhaul=True)
+    )
+    action = _fresh_rule(client, layer)["action"]
+    assert action["allowConditionalBh"] is True
+    assert action["userDisableConditionalBh"] is False
+    assert action[CLOUD]["routePolicy"] == "direct"
+    assert action["QoS"]["txScheduler"]["priority"] == "low"
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_conditional_backhaul_without_a_network_service_is_refused(
+    layer: str,
+) -> None:
+    client = world()
+    with pytest.raises(DocumentError) as raised:
+        await save_module_document(
+            client,
+            TARGETS[layer],
+            "QOS",
+            _choices_document(conditional_backhaul=True),
+        )
+    assert raised.value.rule == "choice_unsupported"
+    assert updates(client) == []
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_choice_on_a_rule_to_a_data_center_service_is_refused(
+    layer: str,
+) -> None:
+    client = world()
+    document = in_global(
+        "rules",
+        {FRESH: {"match": {"dip": "dc:service"}, "network_service": "direct"}},
+    )
+    with pytest.raises(DocumentError) as raised:
+        await save_module_document(client, TARGETS[layer], "QOS", document)
+    assert raised.value.rule == "choice_unsupported"
+    assert updates(client) == []
