@@ -227,7 +227,7 @@ def test_a_key_the_slice_adds_to_an_added_rule_beside_the_patch_is_a_template_ro
 ):
     stored = _outbound()
     old: Any = _outbound({"name": "a"})
-    new = _outbound({"name": "a", "hostedLoggingEnabled": False})
+    new = _outbound({"name": "a", "loggingEnabled": False})
     document: Any = {"segments": {"G": {"outbound": {"a": {"_op": "add"}}}}}
     assert _reasons(stored, old, new, document) == [
         ("data.segments[G].outbound[a]", "template")

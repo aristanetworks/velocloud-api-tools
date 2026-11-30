@@ -242,7 +242,8 @@ def test_a_stated_firewall_value_wins_over_the_template(scope: Scope) -> None:
     assert at(added, "match.smac") == "aa:bb:cc:dd:ee:ff"
     assert at(added, "loggingEnabled") is True
     assert at(added, "comments") is None
-    assert at(added, "syslogForwardingEnabled") is False
+    assert at(added, "hostedLoggingEnabled") is ABSENT
+    assert at(added, "syslogForwardingEnabled") is ABSENT
 
 
 def test_a_python_name_is_the_same_key_as_its_wire_name() -> None:

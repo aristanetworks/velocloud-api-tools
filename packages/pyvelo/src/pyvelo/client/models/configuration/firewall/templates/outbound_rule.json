@@ -28,8 +28,6 @@
       "vlan_type": "end-to-end"
     },
     "loggingEnabled": false,
-    "hostedLoggingEnabled": false,
-    "syslogForwardingEnabled": false,
     "comments": null,
     "securityServiceGroup": null
   },
