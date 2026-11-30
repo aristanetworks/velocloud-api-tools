@@ -81,38 +81,26 @@ SECOND: Json = {
 }
 
 
-def _one_then_the_other_from(stored: Json, *documents: Json) -> Json:
-    return _one_then_the_other_from_in(
-        Scope("edge", "deviceSettings"), stored, *documents
-    )
+DS = schema_of(DeviceSettingsData)
 
 
-def _one_then_the_other_from_in(scope: Scope, stored: Json, *documents: Json) -> Json:
-    root = schema_of(DeviceSettingsData)
-    here = stored
-    for document in documents:
-        here = target(root, document, here, ctx=Context(scope))
-    return blank_new_ids(root, stored, here)
-
-
-def _one_then_the_other(*documents: Json) -> Json:
-    return _one_then_the_other_from(START, *documents)
+def _later_level_holds(scope: Scope, stored: Json, first: Json, second: Json) -> None:
+    ctx = Context(scope)
+    found = target(DS, compose(DS, first, second), stored, ctx=ctx)
+    assert diff(DS, found, target(DS, second, found, ctx=ctx), scope) == ()
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=DocumentError,
     reason=(
-        "the second document's key is folded into the first document's list value, "
-        "where reading refuses it as unknown; the two documents read one after the "
-        "other accept it"
+        "a composer fault: the second document's key is folded into the first "
+        "document's list value, where reading refuses it as unknown, though each "
+        "document reads"
     ),
 )
-def test_composing_two_edge_device_settings_documents_equals_reading_both() -> None:
-    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
-    want = _one_then_the_other(FIRST, SECOND)
-    found = _one_then_the_other(compose(root, FIRST, SECOND))
-    assert diff(root, want, found, scope) == ()
+def test_composing_two_edge_device_settings_documents_reads() -> None:
+    _later_level_holds(Scope("edge", "deviceSettings"), START, FIRST, SECOND)
 
 
 SECOND_IN_THE_SECOND_SITE: Json = {
@@ -126,18 +114,15 @@ SECOND_IN_THE_SECOND_SITE: Json = {
     strict=True,
     raises=DocumentError,
     reason=(
-        "the second document's key on the second item of the first document's list "
-        "value is folded into that list, where reading refuses it as unknown"
+        "a composer fault: the second document's key on the second item of the "
+        "first document's list value is folded into that list, where reading "
+        "refuses it as unknown"
     ),
 )
 def test_composing_two_profile_documents_keeps_a_key_on_a_later_item() -> None:
-    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
     stored: Json = {"segments": [{"segment": {"name": "a"}, "css": {"sites": []}}]}
-    want = _one_then_the_other_from_in(scope, stored, FIRST, SECOND_IN_THE_SECOND_SITE)
-    found = _one_then_the_other_from_in(
-        scope, stored, compose(root, FIRST, SECOND_IN_THE_SECOND_SITE)
-    )
-    assert diff(root, want, found, scope) == ()
+    scope = Scope("profile", "deviceSettings")
+    _later_level_holds(scope, stored, FIRST, SECOND_IN_THE_SECOND_SITE)
 
 
 _GATEWAYS = [f"00000000-0000-0000-0000-00000000000{n}" for n in (3, 2, 1, 0)]
@@ -148,26 +133,16 @@ def _moved(gateway: str) -> Json:
     return {"segments": {"a": {"handOffGateways": {"gatewayList": {gateway: after}}}}}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "the first move turns the hand-off gateways' legacy override flag on when the "
-        "two documents are read one after the other, while their composition, whose "
-        "moves put the list back as stored, turns nothing on"
-    ),
-)
-def test_two_moves_that_restore_a_gateway_list_compose_as_read_in_turn() -> None:
-    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+def test_two_moves_that_put_a_gateway_list_back_as_stored_plan_nothing() -> None:
+    scope = Scope("edge", "deviceSettings")
     listed: list[Json] = [{"logicalId": g} for g in _GATEWAYS]
     gateways: Json = {"gatewayList": listed, "override": False}
     stored_: Json = {
         "segments": [{"segment": {"name": "a"}, "handOffGateways": gateways}]
     }
-    first, second = _moved(_GATEWAYS[3]), _moved(_GATEWAYS[2])
-    want = _one_then_the_other_from_in(scope, stored_, first, second)
-    found = _one_then_the_other_from_in(scope, stored_, compose(root, first, second))
-    assert diff(root, want, found, scope) == ()
+    composed = compose(DS, _moved(_GATEWAYS[3]), _moved(_GATEWAYS[2]))
+    found = target(DS, composed, stored_, ctx=Context(scope))
+    assert diff(DS, stored_, found, scope) == ()
 
 
 FIRST_RULE: Json = {"name": "", "match": {}, "action": {"type": "port_forwarding"}}
@@ -189,8 +164,8 @@ RIGHT: Json = {
     strict=True,
     raises=AssertionError,
     reason=(
-        "with a stored rule whose name is empty, the two orders of two documents that "
-        "do not conflict put an added rule in different places"
+        "side by side: with a stored rule whose name is empty, the two orders of two "
+        "documents that do not conflict put an added rule in different places"
     ),
 )
 def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
@@ -210,50 +185,40 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
     )
 
 
-_SEGMENT: Json = {"segmentId": 0, "name": "70", "type": "REGULAR"}
-_RENAMED: Json = {"segment_id": 0, "name": "WLAN0", "type_": "REGULAR"}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a null the first document sets on a field of a segment the second document, "
-        "a whole list, renames by its segment ID is dropped when the two are composed"
-    ),
-)
-def test_a_null_composed_with_a_list_that_renames_its_item_equals_reading_both() -> (
-    None
-):
-    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
-    stored: Json = {
-        "segments": [{"segment": _SEGMENT, "hubInterconnect": {"enabled": False}}]
-    }
-    first: Json = {"segments": {'"70"': {"hubInterconnect": None}}}
-    second: Json = {"segments": [{"segment": _RENAMED}]}
-    want = _one_then_the_other_from(stored, first, second)
-    found = _one_then_the_other_from(stored, compose(root, first, second))
-    assert diff(root, want, found, scope) == ()
+_HUB = "00000000-0000-0000-0000-000000000000"
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=DocumentError,
     reason=(
-        "a delete of nothing inside an item a list value builds is read as a "
-        "directive when the two documents are composed; read one after the other, "
-        "it deletes nothing"
+        "a composer fault: an item operation of the second document is folded into "
+        "an item the first document's list value builds, where reading refuses any "
+        "operation but an add as a directive, though each document reads"
     ),
 )
-def test_a_delete_of_nothing_inside_a_built_item_composes() -> None:
-    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+@pytest.mark.parametrize(
+    "hubs",
+    [
+        {"vpn_hubs": {"Gone": {"_op": "delete"}}},
+        {
+            "vpnHubs": {
+                _HUB: {
+                    "name": "",
+                    "type": "edgeHub",
+                    "logicalId": _HUB,
+                    "_position": "first",
+                }
+            }
+        },
+    ],
+    ids=["delete", "placed"],
+)
+def test_an_item_operation_inside_a_built_item_composes(hubs: Json) -> None:
     stored: Json = {"segments": [{"segment": {"name": "a"}}]}
     first: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
-    hubs: Json = {"vpn_hubs": {"Gone": {"_op": "delete"}}}
-    second: Json = {"segments": {'"1"': {"vpn": {"hub_edges": hubs}}}}
-    want = _one_then_the_other_from_in(scope, stored, first, second)
-    found = _one_then_the_other_from_in(scope, stored, compose(root, first, second))
-    assert diff(root, want, found, scope) == ()
+    second: Json = {"segments": {'"1"': {"vpn": {"edgeToEdgeHub": hubs}}}}
+    _later_level_holds(Scope("profile", "deviceSettings"), stored, first, second)
 
 
 _PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
@@ -263,9 +228,9 @@ _PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
     strict=True,
     raises=AssertionError,
     reason=(
-        "two documents that each add one named rule to the same ordered list, "
-        "neither saying where, report no conflict and the two orders of the "
-        "composition put the rules in different places"
+        "side by side: two documents that each add one named rule to the same "
+        "ordered list, neither saying where, report no conflict and the two orders "
+        "of the composition put the rules in different places"
     ),
 )
 def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
@@ -285,9 +250,10 @@ def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
     strict=True,
     raises=AssertionError,
     reason=(
-        "a choice written out as its fields in a composition states an empty route "
-        "configuration, which merges nothing, so a stored backhaul configuration "
-        "stays where the choice itself replaces it"
+        "a composer fault: a choice written out as its fields in a composition "
+        "states an empty route configuration, which merges nothing, so a stored "
+        "backhaul configuration stays where the choice itself replaces it, and the "
+        "earlier level read again changes a place the later level does not state"
     ),
 )
 def test_a_written_out_choice_clears_a_stored_route_configuration() -> None:

@@ -549,8 +549,10 @@ def test_an_id_changed_by_one_document_and_taken_by_the_next_composes(
     strict=True,
     raises=DocumentError,
     reason=(
-        "a document that deletes an item and one that gives another item its id "
-        "read one after the other, but their composition is refused as taken"
+        "a composer fault: a document that deletes an item and one that gives "
+        "another item its id compose to one map document, which the reading "
+        "refuses because the id still exists; only a list value can carry both, "
+        "and the composer does not write one"
     ),
 )
 @COMPOSED
