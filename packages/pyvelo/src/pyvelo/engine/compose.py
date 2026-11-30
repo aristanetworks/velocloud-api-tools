@@ -225,6 +225,88 @@ def _raised(refused: Refused, at: Path) -> DocumentError:
     return DocumentError(at, refused.rule, dict(refused.data))
 
 
+def _repath(statement: _Value, path: Path) -> _Value:  # noqa: PLR0911 (a case per kind)
+    match statement:
+        case Given() | Null() | Mask():
+            return replace(statement, path=path)
+        case Pin(value=inner):
+            return Pin(
+                path, inner if isinstance(inner, Refused) else _repath(inner, path)
+            )
+        case Fields(stated=stated):
+            return Fields(
+                path,
+                tuple(
+                    entry
+                    if isinstance(entry, Refused)
+                    else _restated(entry, path.child(FieldStep(entry.field.wire)))
+                    for entry in stated
+                ),
+            )
+        case Choice(readings=readings):
+            return Choice(
+                path,
+                tuple(
+                    (node, read if isinstance(read, Refused) else _repath(read, path))
+                    for node, read in readings
+                ),
+            )
+        case Exact(node=node, items=items):
+            return Exact(
+                path,
+                node,
+                tuple(
+                    item
+                    if isinstance(item, Refused)
+                    else _repath(item, path.child(AtStep(j)))
+                    for j, item in enumerate(items)
+                ),
+            )
+        case Items(node=node, entries=entries):
+            return Items(
+                path,
+                node,
+                tuple(
+                    entry
+                    if isinstance(entry, Refused)
+                    else _reitem(entry, path.child(selector_step(entry.selector)))
+                    for entry in entries
+                ),
+            )
+        case Entries(node=node, entries=entries):
+            return Entries(
+                path,
+                node,
+                tuple(
+                    entry
+                    if isinstance(entry, Refused)
+                    else _reentry(entry, path.child(entry_step(node, entry.key)))
+                    for entry in entries
+                ),
+            )
+
+
+def _restated(entry: Stated, path: Path) -> Stated:
+    value = entry.value
+    if isinstance(value, Refused):
+        return entry
+    return Stated(entry.key, entry.field, _repath(value, path))
+
+
+def _reitem(entry: ItemStatement, path: Path) -> ItemStatement:
+    body = entry.body
+    if body is None or isinstance(body, Refused):
+        return replace(entry, path=path)
+    return replace(entry, path=path, body=_repath(body, path))
+
+
+def _reentry(entry: EntryStatement, path: Path) -> EntryStatement:
+    body = entry.body
+    if body is None or isinstance(body, Refused):
+        return replace(entry, path=path)
+    return replace(entry, path=path, body=_repath(body, path))
+
+
 def _seen(statement: Statement, at: Path) -> _Value:
     if isinstance(statement, Refused):
         raise _raised(statement, at)
@@ -466,11 +548,10 @@ class _Composer:
         p_value = _seen(p.value, p.path) if isinstance(p, Pin) else p
         q_value = _seen(q.value, q.path) if isinstance(q, Pin) else q
         if isinstance(q, Null):
-            return self.replaced(p_value, q)
+            return _repath(self.replaced(p_value, q), p.path)
         inner = self.inner(here, p_value, q_value)
-        return (
-            Pin(here.path, inner) if isinstance(p, Pin) or isinstance(q, Pin) else inner
-        )
+        pinned = isinstance(p, Pin) or isinstance(q, Pin)
+        return _repath(Pin(p.path, inner) if pinned else inner, p.path)
 
     def into_built(self, here: Place, p: _Value, q: _Value) -> _Value:
         self.built += 1
@@ -827,8 +908,7 @@ class _Composer:
             mine = new
         position = q.position if q.position is not None else p.position
         op = "add" if p.op == "add" else "merge"
-        path = at.path.child(selector_step(mine))
-        return mine, ItemStatement(path, mine, op, body, position)
+        return mine, ItemStatement(p.path, mine, op, body, position)
 
     def check_anchors(
         self, at: Place, entries: dict[str, ItemStatement], qp: Path, pp: Path

@@ -88,8 +88,10 @@ def _listed_rules(rules: Json) -> Json:
     return {"segments": [{"segment": {"name": "Global Segment"}, "rules": rules}]}
 
 
-def _in_listed_rules(name: str) -> Path:
-    return _at(FieldStep("segments"), AtStep(0), FieldStep("rules"), ItemStep(name))
+def _in_listed_rules(name: str, *more: Step) -> Path:
+    return _at(
+        FieldStep("segments"), AtStep(0), FieldStep("rules"), ItemStep(name), *more
+    )
 
 
 def _aggregation(ops: Json) -> Json:
@@ -820,6 +822,42 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         {"segments": [_NAMED_X, {"segment": _KEY_Y, _HP: {}, _HC: {}}]},
         _refused(
             _at(FieldStep("segments"), AtStep(1), FieldStep(_HC)), f"segments[y].{_HC}"
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 0}}),
+        _listed_rules({"Web": {"action": None}, '"Web"': {"action": {"QoS": None}}}),
+        _refused(
+            _in_listed_rules("Web", FieldStep("action")),
+            'segments["Global Segment"].rules[Web].action',
+        ),
+    ),
+    (
+        QOS,
+        _listed_rules({"Web": {"level": 0}}),
+        nest(RULES, {"Web": {"action": None}, '"Web"': {"action": {"QoS": None}}}),
+        _refused(
+            _rules(ItemStep("Web"), FieldStep("action")),
+            "segments[#0].rules[Web].action",
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 0}}),
+        _listed_rules({"Web": {"match": None}, '"Web"': {"match": {"dip": "1.1.1.1"}}}),
+        _refused(
+            _in_listed_rules("Web", FieldStep("match")),
+            'segments["Global Segment"].rules[Web].match',
+        ),
+    ),
+    (
+        QOS,
+        _listed_rules({"Web": {"level": 0}}),
+        nest(RULES, {"Web": {"match": None}, '"Web"': {"match": {"dip": "1.1.1.1"}}}),
+        _refused(
+            _rules(ItemStep("Web"), FieldStep("match")),
+            "segments[#0].rules[Web].match",
         ),
     ),
     (
