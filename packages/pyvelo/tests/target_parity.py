@@ -21,7 +21,7 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.names import NameTable, names_of
 from pyvelo.engine.normalize import MODULE_RULES, is_owned
 from pyvelo.engine.owned import matches
-from pyvelo.engine.pairing import item_step, key_of
+from pyvelo.engine.pairing import alt_of, item_step, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -102,6 +102,7 @@ CATEGORIES: tuple[Category, ...] = (
 
 GOLDEN = FilePath(__file__).parent / "engine" / "golden" / "target_parity.txt"
 NEW_ID = "<new>"
+_UNSCOPED = Scope()
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +181,26 @@ def _blank(place: Place, value: Json, known: frozenset[Json]) -> Json:
 def blank_new_ids(root: Object, before: Json, value: Json) -> Json:
     known = frozenset(_ids(root_place(root), before))
     return _blank(root_place(root), value, known)
+
+
+def _alts(place: Place, value: Json, at: str) -> Iterator[tuple[str, KeyScalar]]:
+    chosen = variant(place, value)
+    listed = chosen is not None and isinstance(chosen.node, List) and is_list(value)
+    for key, child in _children(place, value):
+        below = _child(value, key)
+        label = key
+        if listed:
+            alt = alt_of(cast("Place", chosen), below, _UNSCOPED)
+            named = key_of(cast("Place", chosen), below, _UNSCOPED)
+            label = key if named is None else key_text(named)
+            if alt is not None:
+                yield f"{at}[{label}]", alt
+        yield from _alts(child, below, f"{at}/{label}")
+
+
+def lasting_ids(root: Object, before: Json, value: Json) -> dict[str, KeyScalar]:
+    known = {alt for _, alt in _alts(root_place(root), before, "")}
+    return {at: alt for at, alt in _alts(root_place(root), value, "") if alt in known}
 
 
 def wire_path(path: Path) -> str:

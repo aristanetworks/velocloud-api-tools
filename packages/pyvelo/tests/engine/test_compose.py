@@ -25,6 +25,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
+    lasting_ids,
 )
 
 from .document_support import (
@@ -35,6 +36,7 @@ from .document_support import (
     QOS,
     RULES,
     qos,
+    rules_of,
 )
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -498,11 +500,13 @@ def test_c5_composition_is_one_then_the_other(case: Case) -> None:
     if composed is None:
         return
     want = _sequential(root, scope, s, p, q)
-    found = diff(root, want, _sequential(root, scope, s, composed), scope)
+    got = _sequential(root, scope, s, composed)
+    found = diff(root, want, got, scope)
     if found and all(_legacy_flag_turned_on(root, e) for e in found):
         event("a legacy flag only an object built whole turns on")
         return
     assert found == ()
+    assert lasting_ids(root, s, got) == lasting_ids(root, s, want)
 
 
 def _legacy_flag_turned_on(root: Object, edit: Edit) -> bool:
@@ -528,8 +532,9 @@ def test_c5_composition_is_associative(case: Case) -> None:
     left, right = _composed(root, pq, r), _composed(root, p, qr)
     if left is None or right is None:
         return
-    one = _sequential(root, scope, s, left)
-    assert diff(root, one, _sequential(root, scope, s, right), scope) == ()
+    one, other = _sequential(root, scope, s, left), _sequential(root, scope, s, right)
+    assert diff(root, one, other, scope) == ()
+    assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
 
 
 @PROPERTY_SETTINGS
@@ -543,8 +548,9 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
     pq, qp = _composed(root, p, q), _composed(root, q, p)
     if pq is None or qp is None:
         return
-    one = _sequential(root, scope, s, pq)
-    assert diff(root, one, _sequential(root, scope, s, qp), scope) == ()
+    one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
+    assert diff(root, one, other, scope) == ()
+    assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
 
 
 def _segment(segment_id: int, **more: Json) -> dict[str, Json]:
@@ -572,3 +578,79 @@ def test_an_item_changed_by_name_before_a_list_value_with_a_segment_id_is_refuse
     with pytest.raises(DocumentError) as raised:
         _ = compose(root, p, q)
     assert raised.value.rule == "compose"
+
+
+_WEB_ID = "11111111-1111-4111-8111-111111111111"
+_MAIL_ID = "22222222-2222-4222-8222-222222222222"
+
+
+def _stored_with_ids() -> Json:
+    return qos(
+        rule("Web", ruleLogicalId=_WEB_ID, __extra_0="kept"),
+        rule("Mail", ruleLogicalId=_MAIL_ID),
+    )
+
+
+def _rules_read(s: Json, *docs: Json) -> list[dict[str, Json]]:
+    here = s
+    for doc in docs:
+        here = target(QOS, doc, here, ctx=Context(PROFILE_QOS))
+    return [r for r in rules_of(here) if isinstance(r, dict)]
+
+
+def test_a_rename_after_a_list_value_is_refused() -> None:
+    p = nest(RULES, [rule("Web"), rule("Mail")])
+    q = nest(RULES, {"Web": {"name": "Web2"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))
+
+
+def test_a_case_only_rename_after_a_list_value_is_refused() -> None:
+    rule_a: Json = {"name": "a", "match": {}, "action": {"type": "port_forwarding"}}
+    p: Json = {"inbound_v6": [rule_a]}
+    q: Json = {"inboundV6": {"a": {"name": "A"}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, p, q)
+    at = Path((FieldStep("inboundV6"), ItemStep("a")))
+    assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def test_a_rename_after_a_list_value_that_states_the_rule_id_keeps_the_rule() -> None:
+    s = _stored_with_ids()
+    p = nest(RULES, [rule("Web", ruleLogicalId=_WEB_ID), rule("Mail")])
+    q = nest(RULES, {"Web": {"name": "Web2"}})
+    composed = compose(QOS, p, q)
+    want = _rules_read(s, p, q)
+    found = _rules_read(s, composed)
+    assert found == want
+    assert [(r["name"], r["ruleLogicalId"]) for r in found] == [
+        ("Web2", _WEB_ID),
+        ("Mail", _MAIL_ID),
+    ]
+    assert found[0]["__extra_0"] == "kept"
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.tuples(
+        st.text(min_size=1).filter(lambda name: name not in {"Web", "Mail"}),
+        st.booleans(),
+    )
+)
+def test_any_rename_after_a_list_value_keeps_the_rule_or_is_refused(
+    case: tuple[str, bool],
+) -> None:
+    name, states_id = case
+    s = _stored_with_ids()
+    web = rule("Web", ruleLogicalId=_WEB_ID) if states_id else rule("Web")
+    p = nest(RULES, [web, rule("Mail")])
+    q = nest(RULES, {"Web": {"name": name}})
+    if not states_id:
+        with pytest.raises(DocumentError) as raised:
+            _ = compose(QOS, p, q)
+        assert raised.value.rule == "compose"
+        return
+    want = _rules_read(s, p, q)
+    assert _rules_read(s, compose(QOS, p, q)) == want
+    assert want[0] == {**rule(name, ruleLogicalId=_WEB_ID), "__extra_0": "kept"}

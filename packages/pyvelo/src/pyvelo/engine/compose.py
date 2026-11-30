@@ -316,6 +316,17 @@ def _may_pair(at: Place, item: Json) -> bool:
     return False
 
 
+def _rekeyed(at: Place, was: Json, now: Json) -> bool:
+    """A list value pairs by key or stored ID: a new key and no ID pairs nothing."""
+    if not isinstance(at.node, List) or not isinstance(at.node.identity, Keyed):
+        return False
+    before = key_of(at, was, UNSCOPED)
+    if before is None or alt_of(at, now, UNSCOPED) is not None:
+        return False
+    after = key_of(at, now, UNSCOPED)
+    return after is None or key_text(after) != key_text(before)
+
+
 def _anchor_slot(
     at: Place, values: dict[int, Statement], order: list[int], text: str
 ) -> int | None:
@@ -680,7 +691,11 @@ class _Composer:
         if found:
             slot = found[0]
             here = item_place(at, AtStep(slot))
-            work.values[slot] = self.into_built(here, _item(work.p, slot), _body(entry))
+            was = _item(work.p, slot)
+            value = self.into_built(here, was, _body(entry))
+            if _rekeyed(at, unparse(was), unparse(value)):
+                raise self.refuse(where, work.p.path)
+            work.values[slot] = value
         else:
             given = _body(entry) if entry.new else self.created(at, entry, work.p.path)
             if node_objects(cast("List", at.node).item) and _may_pair(
