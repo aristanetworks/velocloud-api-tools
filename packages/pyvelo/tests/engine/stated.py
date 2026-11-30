@@ -89,7 +89,10 @@ def under(found: Places, edit: Edit) -> bool:
 
 
 def beside(found: Places, edit: Edit) -> bool:
-    if isinstance(edit, Remove) and edit.path in found.named:
+    gone = isinstance(edit, Remove) or (
+        isinstance(edit, Set) and isinstance(edit.after, Absent)
+    )
+    if gone and edit.path in found.named:
         return True
     return under(found, edit) or any(_under(edit.path, p) for p in found.places)
 
@@ -133,6 +136,8 @@ class _Walk:
             case Fields(stated=()) | Items(entries=()) | Entries(entries=()):
                 if not (is_list if isinstance(statement, Items) else is_dict)(held):
                     self.found.places.add(place.path)
+                else:
+                    self.found.named.add(place.path)
             case Fields():
                 self.fields(place, statement, held)
             case Items() | Entries():
