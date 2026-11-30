@@ -896,6 +896,7 @@ class Reader:
         if not _is_mapping(given):
             return self.scalar(here, unparse(given), None)
         self.building += whole
+        start = len(self.reached)
         try:
             value = self.plain(here, given, ABSENT, profile)
         finally:
@@ -903,7 +904,7 @@ class Reader:
         chosen = place_variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return value
-        value = templated(chosen, self.scope, value)
+        value = templated(chosen, self.scope, value, frozenset(self.reached[start:]))
         defaulted = self.defaulted(chosen.node, value)
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)

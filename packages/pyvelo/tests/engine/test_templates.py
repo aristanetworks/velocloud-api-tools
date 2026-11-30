@@ -246,6 +246,45 @@ def test_a_stated_firewall_value_wins_over_the_template(scope: Scope) -> None:
     assert at(added, "syslogForwardingEnabled") is ABSENT
 
 
+@pytest.mark.parametrize("scope", QOS_SCOPES)
+def test_a_business_policy_rule_added_with_sla_null_sends_no_sla(scope: Scope) -> None:
+    added = added_qos(scope, {"action": {"sla": None}})
+    assert at(added, "action.sla") is ABSENT
+    assert at(added, "action.QoS.type") == "transactional"
+
+
+@pytest.mark.parametrize("scope", FIREWALL_SCOPES)
+def test_a_firewall_rule_added_with_an_optional_field_null_sends_that_null(
+    scope: Scope,
+) -> None:
+    added = added_firewall(
+        scope, {**STATED_FIREWALL, "comments": None, "securityServiceGroup": None}
+    )
+    assert at(added, "comments") is None
+    assert at(added, "securityServiceGroup") is None
+    assert at(added, "match.dport_low") == 22
+
+
+@pytest.mark.parametrize("scope", FIREWALL_SCOPES)
+def test_a_firewall_key_the_document_states_removed_is_not_filled_from_the_template(
+    scope: Scope,
+) -> None:
+    place = firewall_place()
+    assert isinstance(place.node, Object)
+    removed = frozenset(
+        field_place(place, found).path
+        for key in ("comments", "securityServiceGroup")
+        if (found := place.node.by_key(key)) is not None
+    )
+    assert len(removed) == 2
+    value: dict[str, Json] = {"name": "block", "match": {"ipVersion": "IPv4"}}
+    filled = templated(place, scope, value, removed)
+    assert "comments" not in filled
+    assert "securityServiceGroup" not in filled
+    assert at(filled, "match.sip") == "any"
+    assert at(templated(place, scope, value), "comments") is None
+
+
 def test_a_python_name_is_the_same_key_as_its_wire_name() -> None:
     stated: Json = {
         "match": {"application_id": 7},

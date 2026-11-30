@@ -13,6 +13,7 @@ from pyvelo.engine.places import Place, Scope, field_place
 from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
 
 PACKAGE: Final = "pyvelo.client.models.configuration"
+NONE_REMOVED: Final[frozenset[Path]] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +123,11 @@ def _pruned(rule: dict[str, Json], steps: tuple[str, ...]) -> None:
 
 
 def _merged(
-    place: Place, scope: Scope, rule: dict[str, Json], body: dict[str, Json]
+    place: Place,
+    scope: Scope,
+    rule: dict[str, Json],
+    body: dict[str, Json],
+    stated: frozenset[Path],
 ) -> dict[str, Json]:
     obj = cast("Object", place.node)
     result = dict(body)
@@ -136,18 +141,24 @@ def _merged(
             continue
         held = found.held_key(body)
         if held is None:
-            result[found.wire] = copy_json(value)
+            if there.path not in stated:
+                result[found.wire] = copy_json(value)
             continue
         objects = node_objects(found.node)
         below = body[held]
         if is_dict(value) and is_dict(below) and len(objects) == 1:
             result[held] = _merged(
-                Place(there.path, objects[0], found), scope, value, below
+                Place(there.path, objects[0], found), scope, value, below, stated
             )
     return result
 
 
-def templated(place: Place, scope: Scope, value: dict[str, Json]) -> dict[str, Json]:
+def templated(
+    place: Place,
+    scope: Scope,
+    value: dict[str, Json],
+    removed: frozenset[Path] = NONE_REMOVED,
+) -> dict[str, Json]:
     row = _declared(place, scope)
     if row is None or not isinstance(place.node, Object):
         return value
@@ -159,4 +170,4 @@ def templated(place: Place, scope: Scope, value: dict[str, Json]) -> dict[str, J
     if isinstance(stated, str):
         for steps in template.drops.get(stated, ()):
             _pruned(rule, steps)
-    return _merged(place, scope, rule, value)
+    return _merged(place, scope, rule, value, removed)
