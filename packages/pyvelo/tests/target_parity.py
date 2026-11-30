@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from pathlib import Path as FilePath
 from typing import TYPE_CHECKING, ClassVar, Literal, cast
@@ -17,12 +17,12 @@ from pyvelo.core.fields import ConfigContext
 from pyvelo.engine.annotations import FixedList, NewItemId, RefRow
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, diff
 from pyvelo.engine.document import Context, DocumentError, Reading, read_document
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.names import NameTable, names_of
 from pyvelo.engine.normalize import MODULE_RULES, is_owned
 from pyvelo.engine.owned import matches
-from pyvelo.engine.pairing import alt_of, item_step, key_of
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.pairing import ListKeys, alt_of, item_step, key_of, pair_document
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -302,6 +302,16 @@ class _Case:
     scope: Scope
     patch: object
     before: Json
+    reading: Json = None
+    added: dict[Path, frozenset[Step]] = field(
+        default_factory=dict[Path, frozenset[Step]]
+    )
+    stated: dict[str, list[object]] = field(default_factory=dict[str, list[object]])
+
+    def stated_paths(self) -> dict[str, list[object]]:
+        if not self.stated:
+            self.stated.update(_stated(self.root, self.patch))
+        return self.stated
 
     def edits_to(self, value: Json) -> tuple[Edit, ...]:
         blanked = blank_new_ids(self.root, self.before, value)
@@ -505,22 +515,47 @@ def _profile_flag_kept(case: _Case, edits: tuple[Edit, ...]) -> bool:
     )
 
 
-def _template_keys(
-    value: Json,
-    nodes: set[tuple[str, ...]],
-    leaves: set[tuple[str, ...]],
-    at: tuple[str, ...] = (),
-) -> None:
-    nodes.add(at)
-    if is_dict(value) and value:
-        for key, item in value.items():
-            _template_keys(item, nodes, leaves, (*at, key))
-    else:
-        leaves.add(at)
+def _added(case: _Case, item: Path) -> bool:
+    holder = Path(item.steps[:-1])
+    if holder not in case.added:
+        case.added[holder] = _added_steps(case, holder)
+    return item.steps[-1] in case.added[holder]
+
+
+def _added_steps(case: _Case, holder: Path) -> frozenset[Step]:
+    within, listed = _held_at(case.root, case.reading, holder, case.scope)
+    chosen = None if within is None or not is_list(listed) else variant(within, listed)
+    if chosen is None or not is_list(listed):
+        return frozenset()
+    stored = _value_at(case.root, case.before, holder, case.scope)
+    fresh = (
+        range(len(listed))
+        if not is_list(stored)
+        else pair_document(chosen, stored, listed, case.scope).only_b
+    )
+    keys = ListKeys(chosen, listed, case.scope)
+    return frozenset(keys.step(listed, index) for index in fresh)
+
+
+def _template_value(rule: Json, wires: tuple[str, ...]) -> Value:
+    held: Value = rule
+    for wire in wires:
+        if not is_dict(held) or wire not in held:
+            return ABSENT
+        held = held[wire]
+    return held
+
+
+def _unstated(case: _Case, path: Path) -> bool:
+    where = wire_path(path)
+    return not any(
+        at == where or at.startswith((f"{where}.", f"{where}[", f"{where}{{"))
+        for at in case.stated_paths()
+    )
 
 
 def _is_template_edit(case: _Case, edit: Edit) -> bool:
-    if isinstance(edit, Move):
+    if not isinstance(edit, Set) or not _unstated(case, edit.path):
         return False
     steps = edit.path.steps
     for at in range(1, len(steps)):
@@ -539,16 +574,15 @@ def _is_template_edit(case: _Case, edit: Edit) -> bool:
         below = steps[at + 1 :]
         if row is None or not all(isinstance(s, FieldStep) for s in below):
             continue
-        item = Path(steps[: at + 1])
-        if not isinstance(_value_at(case.root, case.before, item, case.scope), Absent):
+        if not _added(case, Path(steps[: at + 1])):
             continue
         wires = tuple(s.wire for s in below if isinstance(s, FieldStep))
-        nodes: set[tuple[str, ...]] = set()
-        leaves: set[tuple[str, ...]] = set()
-        _template_keys(loaded(row.file).rule, nodes, leaves)
-        return bool(wires) and (
-            wires in nodes
-            or any(wires[:size] in leaves for size in range(1, len(wires)))
+        held = _template_value(loaded(row.file).rule, wires)
+        return (
+            bool(wires)
+            and not isinstance(held, Absent)
+            and not isinstance(edit.after, Absent)
+            and same_json(held, edit.after)
         )
     return False
 
@@ -557,9 +591,13 @@ def _only_template_keys(case: _Case, edits: tuple[Edit, ...]) -> bool:
     return bool(edits) and all(_is_template_edit(case, edit) for edit in edits)
 
 
-def _value_change(case: _Case, edits: tuple[Edit, ...]) -> Category | None:
+def _value_change(case: _Case, edits: tuple[Edit, ...]) -> Category | None:  # noqa: PLR0911 (one category per check, in order)
     if _only_template_keys(case, edits):
         return "template"
+    if case.scope.layer == "edge" and _left_inherited(case, edits):
+        return "empty_object_stays_inherited"
+    if _all_ref_rows(case.root, edits):
+        return "ref_row_unowned"
     if _null_kept(case, edits):
         return "null_sets_null"
     if _profile_flag_kept(case, edits):
@@ -618,32 +656,35 @@ def classify(  # noqa: PLR0913 (both outcomes, the patch, its edits and where it
     root: Object,
     before: Json = None,
 ) -> Category | None:
-    case = _Case(root, scope, patch, before)
+    reading = new.value if isinstance(new, Reading) else None
+    case = _Case(root, scope, patch, before, reading)
     if isinstance(new, Reading) and isinstance(old, BaseException):
         return _old_refused(old, new, case)
     if isinstance(new, DocumentError) and not isinstance(old, BaseException):
         return _new_refused(old, new, case)
     if not isinstance(new, Reading) or isinstance(old, BaseException):
         return None
-    if scope.layer == "edge" and _left_inherited(case, edits):
-        return "empty_object_stays_inherited"
-    if _all_ref_rows(root, edits):
-        return "ref_row_unowned"
     return _value_change(case, edits)
 
 
 def _value_at(root: Object, value: Json, path: Path, scope: Scope) -> Value:
+    return _held_at(root, value, path, scope)[1]
+
+
+def _held_at(
+    root: Object, value: Json, path: Path, scope: Scope
+) -> tuple[Place | None, Value]:
     place = root_place(root)
     held: Value = value
     for step in path.steps:
         chosen = None if isinstance(held, Absent) else variant(place, held)
         if chosen is None:
-            return ABSENT
+            return None, ABSENT
         node = chosen.node
         if isinstance(step, FieldStep) and isinstance(node, Object) and is_dict(held):
             field = node.by_key(step.wire)
             if field is None:
-                return ABSENT
+                return None, ABSENT
             place, held = field_place(chosen, field), held.get(step.wire, ABSENT)
         elif (
             isinstance(step, ItemStep | AtStep)
@@ -659,11 +700,11 @@ def _value_at(root: Object, value: Json, path: Path, scope: Scope) -> Value:
                 None,
             )
             if index is None:
-                return ABSENT
+                return None, ABSENT
             place, held = item_place(chosen, step), held[index]
         else:
-            return ABSENT
-    return held
+            return None, ABSENT
+    return place, held
 
 
 def _row_only(field: Field) -> bool:

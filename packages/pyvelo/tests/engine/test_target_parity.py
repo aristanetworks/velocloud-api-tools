@@ -292,7 +292,7 @@ def test_null_set_where_nothing_or_null_is_stored_is_listed() -> None:
     assert classify({}, reading, unsaid, (edit,), UNSCOPED, root=ROWS) is None
 
 
-def _outbound_edit(item: str, *wires: str) -> Set:
+def _outbound_edit(item: str, *wires: str, after: Json = -1) -> Set:
     steps = (
         FieldStep("segments"),
         ItemStep("Global Segment"),
@@ -300,29 +300,69 @@ def _outbound_edit(item: str, *wires: str) -> Set:
         ItemStep(item),
         *(FieldStep(wire) for wire in wires),
     )
-    return Set(Path(steps), before=ABSENT, after=-1)
+    return Set(Path(steps), before=ABSENT, after=after)
+
+
+_RULE_ID = "11111111-1111-4111-8111-111111111111"
+_PROFILE_FIREWALL = Scope("profile", "firewall")
+
+
+def _outbound(*rules: Json) -> Json:
+    segment: Json = {"name": "Global Segment", "segmentId": 0}
+    return {"segments": [{"segment": segment, "outbound": list(rules)}]}
+
+
+def _template_category(
+    *edits: Set, patch: object = None, scope: Scope = _PROFILE_FIREWALL
+) -> str | None:
+    stored = _outbound({"name": "kept", "ruleLogicalId": _RULE_ID})
+    reading = Reading(
+        _outbound({"name": "renamed", "ruleLogicalId": _RULE_ID}, {"name": "new"})
+    )
+    return classify(
+        {},
+        reading,
+        patch or {},
+        edits,
+        scope,
+        root=schema_of(FirewallData),
+        before=stored,
+    )
 
 
 def test_a_template_key_on_an_added_item_is_listed() -> None:
-    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
-    stored: Json = {
-        "segments": [
-            {
-                "segment": {"name": "Global Segment", "segmentId": 0},
-                "outbound": [{"name": "kept"}],
-            }
-        ]
-    }
-
-    def category(*edits: Set) -> str | None:
-        return classify({}, Reading({}), {}, edits, scope, root=root, before=stored)
-
-    assert category(_outbound_edit("new", "match", "sport_low")) == "template"
-    assert category(_outbound_edit("new", "loggingEnabled")) == "template"
-    assert category(_outbound_edit("new", "name")) is None
-    assert category(_outbound_edit("kept", "match", "sport_low")) is None
+    assert _template_category(_outbound_edit("new", "match", "sport_low")) == "template"
+    logging = _outbound_edit("new", "loggingEnabled", after=False)
+    assert _template_category(logging) == "template"
+    assert _template_category(_outbound_edit("new", "name")) is None
     mixed = (_outbound_edit("new", "match", "dport_low"), _outbound_edit("new", "name"))
-    assert category(*mixed) is None
+    assert _template_category(*mixed) is None
+
+
+def test_a_template_key_with_another_value_is_not_listed() -> None:
+    assert (
+        _template_category(_outbound_edit("new", "match", "sport_low", after=7)) is None
+    )
+    assert _template_category(_outbound_edit("new", "loggingEnabled", after=-1)) is None
+
+
+def test_a_template_key_the_patch_states_is_not_listed() -> None:
+    rule = {"match": {"sport_low": 80}}
+    patch = {"segments": {"Global Segment": {"outbound": {"new": rule}}}}
+    edit = _outbound_edit("new", "match", "sport_low")
+    assert _template_category(edit, patch=patch) is None
+
+
+def test_a_template_key_on_a_rule_both_readings_rename_is_not_listed() -> None:
+    assert _template_category(_outbound_edit("renamed", "match", "sport_low")) is None
+    assert _template_category(_outbound_edit("kept", "match", "sport_low")) is None
+
+
+def test_a_template_key_below_an_empty_object_on_an_edge_is_a_template_key() -> None:
+    patch = {"segments": {"Global Segment": {"outbound": {"new": {"match": {}}}}}}
+    edit = _outbound_edit("new", "match", "sport_low")
+    edge = Scope("edge", "firewall")
+    assert _template_category(edit, patch=patch, scope=edge) == "template"
 
 
 def test_a_flag_kept_on_a_profile_is_listed() -> None:
