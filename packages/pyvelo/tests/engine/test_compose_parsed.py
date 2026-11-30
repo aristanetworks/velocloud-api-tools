@@ -1,0 +1,822 @@
+import ast
+import inspect
+from typing import Annotated, Literal, NamedTuple
+
+import pytest
+from pydantic import MISSING
+from pydantic import Field as ModelField
+from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core import Alias, Secret, VcoModel
+from pyvelo.engine import compose as compose_module
+from pyvelo.engine.compose import compose, compose_parsed
+from pyvelo.engine.document import DocumentError, nest
+from pyvelo.engine.grammar import parse, unparse
+from pyvelo.engine.json import Json
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
+from pyvelo.engine.schema import Object, schema_of
+from pyvelo.engine.secrets import MASK
+
+from .document_support import FIREWALL, PROFILE_QOS, QOS, RULES
+from .test_target_lists import rule
+
+SYSLOG = FIREWALL.field("syslog_forwarding").wire
+SERVICES = FIREWALL.field("services").wire
+ATP = FIREWALL.field("atp_enabled").wire
+FEATURES = FIREWALL.field("security_features").wire
+DS = schema_of(DeviceSettingsData)
+
+
+class _Inner(VcoModel):
+    alpha: int = 0
+    beta: int = 0
+
+
+class _Wired(VcoModel):
+    kind_: Annotated[Literal["w"], Alias("kind")] = "w"
+    shared: int = 0
+    port: int = 0
+
+
+class _Radio(VcoModel):
+    kind_: Annotated[Literal["r"], Alias("kind")] = "r"
+    shared: int = 0
+
+
+class _Doc(VcoModel):
+    left: int = 0
+    inner: _Inner = ModelField(default_factory=_Inner)
+    pass_word: Annotated[str, Secret()] = ""
+    tags: list[str] = ModelField(default_factory=list)
+    entries: dict[str, _Inner] = ModelField(default_factory=dict)
+    port: Annotated[_Wired | _Radio | MISSING, ModelField(discriminator="kind_")] = (
+        MISSING
+    )
+
+
+DOC = schema_of(_Doc)
+
+
+class _Refusal(NamedTuple):
+    rule: str
+    path: Path
+    data: dict[str, Json]
+
+
+def _at(*steps: Step) -> Path:
+    return Path(steps)
+
+
+def _rules(*steps: Step) -> Path:
+    return Path((*RULES.steps, *steps))
+
+
+def _refused(path: Path, first: str) -> _Refusal:
+    return _Refusal("compose", path, {"first": first})
+
+
+type _Sample = tuple[Object, Json, Json, Json | _Refusal]
+
+COMPOSE_SAMPLES: tuple[_Sample, ...] = (
+    (DOC, {"passWord": "x"}, {"passWord": MASK}, {"passWord": "x"}),
+    (DOC, {"passWord": {"_pin": "x"}}, {"passWord": MASK}, {"passWord": {"_pin": "x"}}),
+    (
+        FIREWALL,
+        {ATP: True, FEATURES: {"idpsEnabled": True}},
+        {ATP: None},
+        {ATP: None, FEATURES: None},
+    ),
+    (
+        FIREWALL,
+        {SERVICES: {"loggingEnabled": True}},
+        {SERVICES: None},
+        {SERVICES: None},
+    ),
+    (DOC, {"left": {"_pin": 1}}, {"left": 2}, {"left": {"_pin": 2}}),
+    (
+        DOC,
+        {"inner": {"_pin": {"alpha": 1}}},
+        {"inner": {"beta": 2}},
+        {"inner": {"_pin": {"alpha": 1, "beta": 2}}},
+    ),
+    (DOC, {"left": 1}, {"left": {"_pin": None}}, {"left": {"_pin": None}}),
+    (DOC, {"left": 1}, {"left": 2}, {"left": 2}),
+    (
+        DOC,
+        {"inner": 5},
+        {"inner": {"alpha": 1}},
+        _refused(_at(FieldStep("inner")), "inner"),
+    ),
+    (DOC, {"inner": {"alpha": 1}}, {"inner": 5}, {"inner": 5}),
+    (
+        DOC,
+        {"left": 1, "inner": {"alpha": 1}},
+        {"inner": {"beta": 2}},
+        {"left": 1, "inner": {"alpha": 1, "beta": 2}},
+    ),
+    (DOC, {"zz": 1, "left": 1}, {"zz": 2}, {"zz": 2, "left": 1}),
+    (DOC, {"_x": 1}, {"_x": 2, "yy": 3}, {"_x": 2, "yy": 3}),
+    (
+        DOC,
+        {"left": {"_pin": 1, "alpha": 2}},
+        {"left": 2},
+        _Refusal("directive", _at(FieldStep("left")), {}),
+    ),
+    (
+        DOC,
+        {"left": 2},
+        {"left": {"_pin": 1, "alpha": 2}},
+        _Refusal("directive", _at(FieldStep("left")), {}),
+    ),
+    (
+        DOC,
+        {"port": {"kind": "w", "port": 1}},
+        {"port": {"kind": "r"}},
+        _refused(_at(FieldStep("port")), "port"),
+    ),
+    (
+        DOC,
+        {"port": {"shared": 1, "nope": 2}},
+        {"port": {"kind": "r"}},
+        {"port": {"shared": 1, "nope": 2, "kind": "r"}},
+    ),
+    (
+        DOC,
+        {"port": {"port": 1}},
+        {"port": {"shared": 2}},
+        {"port": {"port": 1, "shared": 2}},
+    ),
+    (
+        DOC,
+        {"passWord": "x", "pass_word": "y"},
+        {"passWord": "z"},
+        {"passWord": "x", "pass_word": "z"},
+    ),
+    (DOC, {"passWord": "x"}, {"pass_word": "y", "passWord": "z"}, {"passWord": "z"}),
+    (
+        DOC,
+        {"left": 1},
+        {"pass_word": "y", "passWord": {"_pin": 1, "a": 2}},
+        {"left": 1, "pass_word": "y", "passWord": {"_pin": 1, "a": 2}},
+    ),
+    (
+        FIREWALL,
+        {SERVICES: {"loggingEnabled": True}},
+        {SERVICES: {"loggingEnabled": None}},
+        {SERVICES: {"_pin": {"loggingEnabled": None}}},
+    ),
+    (
+        DS,
+        {"segments": {"": {"ecmp": {"loadSharing": {"hashParams": {}}}}}},
+        {"segments": {"": {"ecmp": {"override": False}}}},
+        _refused(
+            _at(FieldStep("segments"), ItemStep(""), FieldStep("ecmp")),
+            'segments[""].ecmp',
+        ),
+    ),
+    (
+        DS,
+        {"routedInterfaces": {"SFP1": {"dslSettings": {"mode": "vdsl2"}}}},
+        {"routedInterfaces": {"SFP1": {"multicast": {"pimHelloTimerSeconds": 9}}}},
+        {
+            "routedInterfaces": {
+                "SFP1": {
+                    "dslSettings": {"mode": "vdsl2"},
+                    "multicast": {"pimHelloTimerSeconds": 9},
+                }
+            }
+        },
+    ),
+    (
+        DS,
+        {"segments": {'""': {"_op": "add", "segment": {"name": ""}}}},
+        {"segments": {'""': {"css": {"enabled": True}}}},
+        _refused(
+            _at(FieldStep("segments"), ItemStep(""), FieldStep("css")), 'segments[""]'
+        ),
+    ),
+    (
+        FIREWALL,
+        {ATP: None},
+        {FEATURES: {"idpsEnabled": True}},
+        _refused(_at(FieldStep("securityFeatures")), ""),
+    ),
+    (
+        FIREWALL,
+        {SYSLOG: None},
+        {SYSLOG: True},
+        _refused(_at(FieldStep("syslog_forwarding")), "syslog_forwarding"),
+    ),
+    (FIREWALL, {SYSLOG: None}, {SYSLOG: {"_pin": True}}, {SYSLOG: {"_pin": True}}),
+    (
+        FIREWALL,
+        {SERVICES: None},
+        {SERVICES: {"loggingEnabled": True}},
+        _refused(_at(FieldStep("services")), "services"),
+    ),
+    (FIREWALL, {SYSLOG: True}, {SYSLOG: False}, {SYSLOG: {"_pin": False}}),
+    (FIREWALL, {SYSLOG: True}, {SYSLOG: True}, {SYSLOG: True}),
+    (
+        FIREWALL,
+        {SERVICES: {"loggingEnabled": True}},
+        {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}},
+        {SERVICES: {"_pin": {"loggingEnabled": False, "ssh": {"enabled": True}}}},
+    ),
+    (
+        DS,
+        {"lan": {"networks": [{"advertise": True, "name": "", "vlan_id": 0}]}},
+        {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}},
+        _refused(
+            _at(
+                FieldStep("lan"),
+                FieldStep("networks"),
+                AtStep(0),
+                FieldStep("advertise"),
+            ),
+            "lan.networks[#0].advertise",
+        ),
+    ),
+    (
+        DS,
+        {"ntp": {"enabled": True}},
+        {"ntp": {"enabled": False}},
+        _refused(_at(FieldStep("ntp"), FieldStep("enabled")), "ntp.enabled"),
+    ),
+    (
+        DS,
+        {"ntp": {"enabled": True}},
+        {"ntp": {"enabled": True}},
+        {"ntp": {"enabled": True}},
+    ),
+    (
+        DS,
+        {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": "10.0.0.1"}}}},
+        {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": "10.0.0.2"}}}},
+        {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": "10.0.0.2"}}}},
+    ),
+    (
+        DS,
+        {"routedInterfaces": {"GE9": {"_op": "add", "addressing": {}}}},
+        {"routedInterfaces": {"GE9": {"addressing": {"cidrIp": "10.0.0.2"}}}},
+        {
+            "routedInterfaces": {
+                "GE9": {"_op": "add", "addressing": {"cidrIp": "10.0.0.2"}}
+            }
+        },
+    ),
+    (DOC, {"tags": {"a": {}}}, {"tags": ["b"]}, {"tags": ["b"]}),
+    (DOC, {"tags": ["a"]}, {"tags": ["b", "a"]}, {"tags": ["b", "a"]}),
+    (
+        QOS,
+        nest(RULES, [rule("Web"), rule("Mail")]),
+        nest(RULES, [{**rule("Mail"), "level": 2}, rule("Web")]),
+        nest(RULES, [{**rule("Mail"), "level": 2}, rule("Web")]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, [rule("Web"), rule("Mail")]),
+        _refused(_rules(AtStep(1)), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, [rule("Web"), {}]),
+        nest(RULES, [rule("Web"), {}]),
+    ),
+    (
+        DS,
+        {"segments": {'""': {"segment": {"segmentId": 0, "name": ""}, "nat": {}}}},
+        {"segments": [{"segment": {"segmentId": 1, "name": ""}}]},
+        {"segments": [{"segment": {"segmentId": 1, "name": ""}}]},
+    ),
+    (
+        DS,
+        {"segments": {'""': {"nat": {}}}},
+        {"segments": [{"segment": {"segmentId": 1, "name": ""}}]},
+        _refused(_at(FieldStep("segments")), 'segments[""]'),
+    ),
+    (
+        DS,
+        {"segments": {'""': {"segment": {"name": ""}, "css": {}}}},
+        {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]},
+        _refused(_at(FieldStep("segments"), AtStep(0)), 'segments[""]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, [{**rule("Web"), "level": 2}, rule("Mail")]),
+        nest(
+            RULES,
+            [
+                {
+                    "level": 2,
+                    "name": "Web",
+                    "match": {},
+                    "action": {
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                },
+                rule("Mail"),
+            ],
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, [rule("Web")]),
+        _refused(_rules(AtStep(0)), 'segments["Global Segment"].rules[Web]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Web2"}}),
+        nest(RULES, [rule("Web2")]),
+        _refused(_rules(AtStep(0)), 'segments["Global Segment"].rules[Web]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"#0": {"level": 1}}),
+        nest(RULES, [rule("Web")]),
+        _refused(_rules(), 'segments["Global Segment"].rules[#0]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_position": "first"}}),
+        nest(RULES, [rule("Mail"), rule("Web")]),
+        nest(RULES, [rule("Mail"), rule("Web")]),
+    ),
+    (
+        DS,
+        {"segments": {'""': {"segment": {"name": ""}}}},
+        {"segments": [{"segment": {"segmentId": 0, "name": ""}}]},
+        _refused(_at(FieldStep("segments")), 'segments[""]'),
+    ),
+    (
+        DS,
+        {"segments": [{"segment": {"name": ""}}]},
+        {"segments": {}},
+        {"segments": [{"segment": {"name": ""}}]},
+    ),
+    (
+        DS,
+        {"segments": {'""': {"dns": {}}}},
+        {"segments": {'""': {"dns": [{}]}}},
+        {"segments": {'""': {"dns": [{}]}}},
+    ),
+    (DOC, {"inner": {"alpha": 1}}, {"inner": [1]}, {"inner": [1]}),
+    (
+        DS,
+        {"ha": {"nodes": [{}, {}]}},
+        {"ha": {"nodes": {"#1": {"_position": "first"}}}},
+        _refused(_at(FieldStep("ha"), FieldStep("nodes")), "ha.nodes"),
+    ),
+    (
+        DS,
+        {"ha": {"nodes": [{}, {}]}},
+        {"ha": {"nodes": {"#1": {"_op": "delete"}}}},
+        _refused(_at(FieldStep("ha"), FieldStep("nodes")), "ha.nodes"),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web"), rule("Mail"), rule("Voice")]),
+        nest(RULES, {"Mail": {"_op": "delete"}, "Voice": {"_position": "first"}}),
+        nest(RULES, [rule("Voice"), rule("Web")]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web"), rule("Mail"), rule("Voice")]),
+        nest(RULES, {"Web": {"_position": {"after": "Voice"}}}),
+        nest(RULES, [rule("Mail"), rule("Voice"), rule("Web")]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web"), rule("Mail")]),
+        nest(RULES, {"Web": {"_position": {"after": "Nothing"}}}),
+        _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web"), rule("Mail")]),
+        nest(RULES, {"Web": {"_position": {"before": "Web"}}}),
+        _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"+x": {}}),
+        nest(RULES, [rule("Web"), {}]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"+x": {"_position": "first"}}),
+        nest(RULES, [{}, rule("Web")]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"Mail": {}}),
+        _refused(_rules(ItemStep("Mail")), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"Web": {"_op": "add"}}),
+        _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"Web": {"level": 4}}),
+        nest(RULES, [{**rule("Web"), "level": 4}]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"#0": {"level": 4}}),
+        nest(RULES, [{**rule("Web"), "level": 4}]),
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"Web": {"_position": 3}}),
+        _Refusal("directive", _rules(ItemStep("Web")), {}),
+    ),
+    (DOC, {"tags": ["a"]}, {"tags": {"b": {}}}, {"tags": ["a", "b"]}),
+    (
+        DOC,
+        {"tags": ["a"]},
+        {"tags": {"b": {"x": 1}}},
+        _Refusal("directive", _at(FieldStep("tags"), ItemStep("b")), {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_position": "first"}}),
+        nest(RULES, {"#0": {"level": 1}}),
+        _refused(_rules(AtStep(0)), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Web2"}}),
+        nest(RULES, {"Web2": {"_position": "first"}}),
+        nest(RULES, {"Web": {"name": "Web2", "_position": "first"}}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Web2"}}),
+        nest(RULES, {"Web": {"_position": "first"}}),
+        _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules[Web]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"name": "Web2"}, "Mail": {"level": 1}}),
+        nest(RULES, {"Mail": {"_position": {"after": "Web2"}}}),
+        nest(
+            RULES,
+            {
+                "Web": {"name": "Web2"},
+                "Mail": {"level": 1, "_position": {"after": "Web"}},
+            },
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_position": "first"}}),
+        nest(
+            RULES,
+            {
+                "Mail": {
+                    "_op": "add",
+                    "name": "Mail",
+                    "match": {},
+                    "action": {
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                }
+            },
+        ),
+        nest(
+            RULES,
+            {
+                "Web": {"_position": "first"},
+                "Mail": {
+                    "_op": "add",
+                    "name": "Mail",
+                    "match": {},
+                    "action": {
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                    "_position": "last",
+                },
+            },
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {"Mail": {"level": 2}}),
+        nest(RULES, {"Web": {"level": 1}, "Mail": {"level": 2}}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"+a": {}}),
+        nest(RULES, {"+a": {"level": 1}}),
+        nest(RULES, {"+a": {}, "+a~1": {"level": 1}}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Web": {}}),
+        _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules[Web]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+    ),
+    (
+        QOS,
+        nest(
+            RULES,
+            {
+                "Mail": {
+                    "_op": "add",
+                    "name": "Mail",
+                    "match": {},
+                    "action": {
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                }
+            },
+        ),
+        nest(RULES, {"Mail": {"_op": "delete"}}),
+        nest(RULES, {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"+a": {}}),
+        nest(RULES, {"+a": {"_op": "delete"}}),
+        nest(RULES, {"+a": {}, "+a~1": {"_op": "delete"}}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1, "_position": "first"}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1, "_position": "last"}}),
+        nest(RULES, {"Web": {"level": 2}}),
+        nest(RULES, {"Web": {"level": 2, "_position": "last"}}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {"Web": {"level": 2, "_position": "first"}}),
+        nest(RULES, {"Web": {"level": 2, "_position": "first"}}),
+    ),
+    (
+        QOS,
+        nest(
+            RULES,
+            {
+                "Voice": {
+                    "_op": "add",
+                    "name": "Voice",
+                    "match": {},
+                    "action": {
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                }
+            },
+        ),
+        nest(RULES, {"Voice": {"name": "Voice2"}}),
+        nest(
+            RULES,
+            {
+                "Voice2": {
+                    "_op": "add",
+                    "name": "Voice2",
+                    "match": {},
+                    "action": {
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                }
+            },
+        ),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Voice": {**rule("Voice"), "_position": "first"}}),
+        nest(RULES, {"Voice": {"name": "Voice2"}}),
+        _refused(_rules(ItemStep("Voice")), 'segments["Global Segment"].rules[Voice]'),
+    ),
+    (
+        QOS,
+        nest(
+            RULES,
+            {
+                "Voice": {**rule("Voice"), "_position": "first"},
+                "Mail": {"_position": {"after": "Voice"}},
+            },
+        ),
+        nest(RULES, {"Voice": {"_position": "last"}}),
+        _refused(_rules(ItemStep("Voice")), 'segments["Global Segment"].rules[Voice]'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Voice": {"_position": {"after": "Web"}}}),
+        nest(RULES, {"Web": {"_op": "delete"}}),
+        _refused(_rules(ItemStep("Voice")), 'segments["Global Segment"].rules'),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": {"_op": "bogus"}, "Web": {"level": 1}}),
+        nest(RULES, {"Web": {"level": 2}}),
+        _Refusal("directive", _rules(ItemStep("r")), {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"Web": {"level": 1}}),
+        nest(RULES, {"Web": {"_op": "bogus"}}),
+        _Refusal("directive", _rules(ItemStep("Web")), {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": {"_op": "bogus"}}),
+        {"serviceRateLimit": {"enabled": True}},
+        {
+            "segments": {'"Global Segment"': {"rules": {"r": {"_op": "bogus"}}}},
+            "serviceRateLimit": {"enabled": True},
+        },
+    ),
+    (
+        QOS,
+        nest(RULES, [rule("Web")]),
+        nest(RULES, {"r": 5}),
+        _Refusal("directive", _rules(ItemStep("r")), {}),
+    ),
+    (
+        QOS,
+        nest(RULES, {"r": 5}),
+        nest(RULES, [rule("Web")]),
+        _Refusal("directive", _rules(ItemStep("r")), {}),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"b": {"beta": 2}}},
+        {"entries": {"a": {"alpha": 1}, "b": {"beta": 2}}},
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": {"beta": 2}}},
+        {"entries": {"a": {"alpha": 1, "beta": 2}}},
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "add", "alpha": 1}}},
+        {"entries": {"a": {"beta": 2}}},
+        {"entries": {"a": {"_op": "add", "alpha": 1, "beta": 2}}},
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "delete"}}},
+        {"entries": {"a": {"beta": 2}}},
+        _refused(_at(FieldStep("entries"), EntryStep("a")), "entries.a"),
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"_op": "delete"}}},
+        {"entries": {"a": {"_op": "delete"}}},
+        {"entries": {"a": {"_op": "delete"}}},
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": {"_op": "delete"}}},
+        {"entries": {"a": {"_op": "delete"}}},
+    ),
+    (
+        DOC,
+        {"entries": {"a": {"alpha": 1}}},
+        {"entries": {"a": {"_op": "x"}}},
+        _Refusal("directive", _at(FieldStep("entries"), EntryStep("a")), {}),
+    ),
+)
+
+
+@pytest.mark.parametrize(("root", "p", "q", "want"), COMPOSE_SAMPLES)
+def test_compose_parsed_composes_as_recorded(
+    root: Object, p: Json, q: Json, want: Json | _Refusal
+) -> None:
+    first, then = parse(root, p, None), parse(root, q, None)
+    if isinstance(want, _Refusal):
+        with pytest.raises(DocumentError) as raised:
+            _ = compose_parsed(root, first, then)
+        found = raised.value
+        assert _Refusal(found.rule, found.path, dict(found.data)) == want
+        with pytest.raises(DocumentError):
+            _ = compose(root, p, q)
+        return
+    assert unparse(compose_parsed(root, first, then)) == want
+    assert compose(root, p, q) == want
+
+
+def test_compose_parsed_takes_only_offline_forms() -> None:
+    with pytest.raises(TypeError):
+        _ = compose_parsed(QOS, parse(QOS, {}, PROFILE_QOS), parse(QOS, {}, None))
+    with pytest.raises(TypeError):
+        _ = compose_parsed(QOS, parse(QOS, {}, None), parse(QOS, {}, PROFILE_QOS))
+
+
+def test_compose_gives_a_value_that_shares_nothing_with_its_documents() -> None:
+    p: Json = {"tags": ["a"], "inner": {"alpha": 1}}
+    composed = compose(DOC, p, {"left": 1})
+    assert isinstance(composed, dict)
+    tags = composed["tags"]
+    assert isinstance(tags, list)
+    tags.append("b")
+    assert p == {"tags": ["a"], "inner": {"alpha": 1}}
+
+
+_JSON_READERS = frozenset(("_Conflicts", "_places", "_anchor_of"))
+
+
+def _names(source: str) -> set[str]:
+    tree = ast.parse(source)
+    kept = [
+        node
+        for node in tree.body
+        if not (
+            isinstance(node, ast.ClassDef | ast.FunctionDef)
+            and node.name in _JSON_READERS
+        )
+    ]
+    return {
+        node.id
+        for top in kept
+        for node in ast.walk(top)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    }
+
+
+def test_the_composer_reads_no_directive_from_json() -> None:
+    source = inspect.getsource(compose_module)
+    forbidden = {"op_of", "unpinned", "wanted", "OP", "POSITION", "PIN", "NEW"}
+    assert not forbidden & _names(source)
+
+
+@pytest.mark.parametrize(
+    ("p", "q"),
+    [
+        ({"entries": {"a": {"_position": "first"}}}, {"entries": {"a": {}}}),
+        ({"entries": {"a": {}}}, {"entries": {"a": {"_position": "first"}}}),
+    ],
+)
+def test_a_position_on_a_map_entry_is_refused_where_two_entries_meet(
+    p: Json, q: Json
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(DOC, p, q)
+    assert (raised.value.rule, raised.value.path) == (
+        "directive",
+        _at(FieldStep("entries"), EntryStep("a")),
+    )
+
+
+def test_an_anchor_written_as_a_key_list_follows_a_rename() -> None:
+    p = nest(RULES, {"Web": {"name": "Web2"}, "Mail": {"level": 1}})
+    q = nest(RULES, {"Mail": {"_position": {"after": ["Web2"]}}})
+    assert compose(QOS, p, q) == nest(
+        RULES,
+        {"Web": {"name": "Web2"}, "Mail": {"level": 1, "_position": {"after": "Web"}}},
+    )
+
+
+def test_an_anchor_written_as_a_key_list_on_a_deleted_item_is_refused() -> None:
+    p = nest(RULES, {"Voice": {"_position": {"after": ["Web"]}}})
+    q = nest(RULES, {"Web": {"_op": "delete"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert raised.value.path == _rules(ItemStep("Voice"))

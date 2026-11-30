@@ -516,13 +516,13 @@ def keyed(  # noqa: PLR0913 (the list place, the body, its key and how parts com
     *,
     fold: bool,
     keep: bool = False,
+    where: Path | None = None,
 ) -> Statement:
     chains = key_fields(place)
     printed = unparse(body)
     if chains is None or not is_dict(printed):
         return body
     step = ItemStep(parts[0] if len(parts) == 1 else parts)
-    filled = keyed_body(
-        place.path.child(step), printed, chains, parts, fold=fold, keep=keep
-    )
+    at = place.path.child(step) if where is None else where
+    filled = keyed_body(at, printed, chains, parts, fold=fold, keep=keep)
     return parse_at(item_place(place, step), filled, scope)

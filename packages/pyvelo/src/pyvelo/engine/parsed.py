@@ -14,6 +14,10 @@ type ItemOp = Literal["merge", "add", "delete"]
 type Edge = Literal["first", "last", "before", "after"]
 
 
+def is_new(selector: str) -> bool:
+    return selector.startswith(NEW)
+
+
 @dataclass(frozen=True, slots=True)
 class Refused:
     rule: DocumentRule
@@ -87,7 +91,7 @@ class ItemStatement:
 
     @property
     def new(self) -> bool:
-        return self.selector.startswith(NEW)
+        return is_new(self.selector)
 
     @property
     def places(self) -> bool:
