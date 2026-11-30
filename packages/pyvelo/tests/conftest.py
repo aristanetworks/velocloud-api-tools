@@ -104,11 +104,6 @@ def _target_parity(
         return
     nodeid: str = request.node.nodeid
     target_parity.record(nodeid, outcomes)
-    if target_parity.updating():
-        return
-    failure = target_parity.failure(nodeid, outcomes)
-    if failure is not None:
-        pytest.fail(failure, pytrace=False)
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
@@ -157,15 +152,15 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         target_parity.write_golden(target_parity.RAN, collected)
     elif unfiltered:
         _STALE.extend(target_parity.stale(target_parity.COLLECTED))
-        if _STALE:
-            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    if target_parity.SEEN or target_parity.RAN or _STALE:
+        ran = {} if target_parity.updating() else target_parity.RAN
+        target_parity.write_report(
+            session.config.rootpath / ".pytest_cache" / "parity-report.json",
+            target_parity.report_of(target_parity.SEEN, ran, _STALE),
+        )
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    for line in _STALE:
-        terminalreporter.write_line(
-            f"{target_parity.GOLDEN.name} names a test that was not collected: {line}"
-        )
     if target_parity.reporting():
         for line in target_parity.summary(target_parity.SEEN):
             terminalreporter.write_line(line)

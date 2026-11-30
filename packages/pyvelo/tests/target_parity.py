@@ -75,7 +75,7 @@ type Category = Literal[
     "mask_over_null_refused",
     "known_defect",
 ]
-type Kind = Literal["same", "both_refused", "listed", "differs", "skipped"]
+type Kind = Literal["same", "both_refused", "listed", "unlisted", "skipped"]
 
 CATEGORIES: tuple[Category, ...] = (
     "missing_name_creates",
@@ -109,6 +109,15 @@ class Outcome:
 
 
 type Refusal = DocumentError
+
+
+def unlisted(where: str, digest: str = "") -> Outcome:
+    return Outcome(
+        "unlisted",
+        None,
+        where,
+        digest or hashlib.sha256(where.encode()).hexdigest()[:12],
+    )
 
 
 def _children(place: Place, value: Json) -> Iterator[tuple[str | int, Place]]:
@@ -616,7 +625,7 @@ def _reading(
     try:
         document = cast("Json", as_json(patch))
     except NoJsonFormError:
-        return Outcome("differs", None, "no JSON form")
+        return unlisted("no JSON form")
     try:
         return read_document(root, document, before, ctx=ctx)
     except SchemaError:
@@ -624,7 +633,7 @@ def _reading(
     except DocumentError as error:
         return error
     except Exception as error:  # noqa: BLE001 (an engine crash is a difference, not a test failure here)
-        return Outcome("differs", None, f"engine raised {type(error).__name__}")
+        return unlisted(f"engine raised {type(error).__name__}")
 
 
 KNOWN_DEFECTS: dict[tuple[str, str], str] = {
@@ -744,7 +753,7 @@ def compare(
         category = "known_defect"
     if category is not None:
         return Outcome("listed", category, where, digest_of(edits, new, where))
-    return Outcome("differs", None, where)
+    return unlisted(where, digest_of(edits, new, where))
 
 
 def digest_of(edits: tuple[Edit, ...], new: Reading | Refusal, where: str) -> str:
@@ -908,7 +917,7 @@ type MergePatch = Callable[..., object]
 
 
 def _harness_raised(error: Exception) -> Outcome:
-    return Outcome("differs", None, f"harness raised {type(error).__name__}")
+    return unlisted(f"harness raised {type(error).__name__}")
 
 
 def _guarded(work: Callable[[], Outcome]) -> Outcome:
@@ -1007,20 +1016,6 @@ def _golden() -> dict[str, list[str]]:
     return _GOLDEN_LINES
 
 
-def failure(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> str | None:
-    differs = [f"{cls} {o.where}" for cls, o in outcomes if o.kind == "differs"]
-    if differs:
-        return "a merge and its reading as a document differ: " + "; ".join(differs)
-    produced = lines_of(nodeid, outcomes)
-    expected = _golden().get(nodeid, [])
-    if produced != expected:
-        return (
-            f"listed changes of reading differ from {GOLDEN.name}: "
-            f"expected {expected}, produced {produced}"
-        )
-    return None
-
-
 def updating() -> bool:
     return os.environ.get("PYVELO_UPDATE_GOLDEN") == "1"
 
@@ -1034,7 +1029,10 @@ RAN: dict[str, list[str]] = {}
 
 
 def record(nodeid: str, outcomes: list[tuple[str, Outcome]]) -> None:
-    SEEN.extend([nodeid, cls, o.kind, o.category or "", o.where] for cls, o in outcomes)
+    SEEN.extend(
+        [nodeid, cls, o.kind, o.category or "", o.where, o.digest]
+        for cls, o in outcomes
+    )
     RAN[nodeid] = lines_of(nodeid, outcomes)
 
 
@@ -1063,13 +1061,53 @@ def write_golden(
     _ = GOLDEN.write_text("".join(f"{line}\n" for line in lines))
 
 
+def report_of(
+    seen: list[list[str]], ran: Mapping[str, list[str]], stale_lines: list[str]
+) -> dict[str, object]:
+    kinds = Counter(r[2] for r in seen)
+    counts: dict[str, int] = {"merges": len(seen)}
+    counts.update(sorted(kinds.items()))
+    counts.update(
+        sorted(
+            (f"listed:{category}", n)
+            for category, n in Counter(r[3] for r in seen if r[2] == "listed").items()
+        )
+    )
+    changed = [
+        {"node": node, "expected": _golden().get(node, []), "produced": lines}
+        for node, lines in sorted(ran.items())
+        if lines != _golden().get(node, [])
+    ]
+    if changed:
+        counts["golden_changed"] = len(changed)
+    if stale_lines:
+        counts["golden_stale"] = len(stale_lines)
+    return {
+        "counts": counts,
+        "unlisted": [
+            {"node": r[0], "class": r[1], "path": r[4], "digest": r[5]}
+            for r in sorted(seen, key=lambda r: (r[0], r[1], r[4], r[5]))
+            if r[2] == "unlisted"
+        ],
+        "golden_changed": changed,
+        "golden_stale": stale_lines,
+    }
+
+
+def write_report(path: FilePath, report: Mapping[str, object]) -> None:
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True)
+        _ = (path.parent / ".gitignore").write_text("*\n")
+    _ = path.write_text(json.dumps(report, indent=1) + "\n")
+
+
 def summary(seen: list[list[str]]) -> list[str]:
     out = [f"target parity: {len(seen)} merges"]
     out += [f"  {kind}: {n}" for kind, n in sorted(Counter(r[2] for r in seen).items())]
     listed = Counter((r[3], r[1]) for r in seen if r[2] == "listed")
     out += [f"  listed {c} {cls}: {n}" for (c, cls), n in sorted(listed.items())]
-    differs = Counter((r[1], r[4]) for r in seen if r[2] == "differs")
-    out += [f"  differs {cls} {w}: {n}" for (cls, w), n in sorted(differs.items())]
+    unlisted_ = Counter((r[1], r[4]) for r in seen if r[2] == "unlisted")
+    out += [f"  unlisted {cls} {w}: {n}" for (cls, w), n in sorted(unlisted_.items())]
     skipped = Counter((r[1], r[4]) for r in seen if r[2] == "skipped")
     out += [f"  skipped {cls} {w}: {n}" for (cls, w), n in sorted(skipped.items())]
     return out

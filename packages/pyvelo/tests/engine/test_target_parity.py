@@ -1,3 +1,4 @@
+import json
 from pathlib import Path as FilePath
 from typing import Annotated
 
@@ -31,12 +32,13 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     blank_new_ids,
     classify,
     compare,
-    failure,
     golden_order,
     lines_of,
+    report_of,
     stale,
     watched,
     write_golden,
+    write_report,
 )
 
 
@@ -90,9 +92,10 @@ def test_a_patch_both_refuse_is_both_refused() -> None:
     assert outcome.where.startswith("unknown_key")
 
 
-def test_a_different_result_differs_at_its_wire_path() -> None:
+def test_a_different_result_is_unlisted_at_its_wire_path() -> None:
     outcome = compare(_Rows, {"count": 1}, {"count": 2}, {"count": 3}, CTX)
-    assert outcome == Outcome("differs", None, ".count")
+    assert (outcome.kind, outcome.where) == ("unlisted", ".count")
+    assert outcome.digest
 
 
 def test_a_class_the_schema_refuses_is_skipped() -> None:
@@ -108,9 +111,8 @@ def test_a_patch_with_no_json_form_the_old_engine_refuses_is_both_refused(
 ) -> None:
     outcome = compare(_Rows, {}, patch, refusal("not_json"), CTX)
     assert outcome == Outcome("both_refused", None, "no JSON form; not_json")
-    assert compare(_Rows, {}, patch, {}, CTX) == Outcome(
-        "differs", None, "no JSON form"
-    )
+    unlisted = compare(_Rows, {}, patch, {}, CTX)
+    assert (unlisted.kind, unlisted.where) == ("unlisted", "no JSON form")
 
 
 def test_new_item_ids_the_stored_value_lacks_are_blanked() -> None:
@@ -139,7 +141,7 @@ def test_a_missing_name_the_reading_creates_is_listed() -> None:
     assert (outcome.kind, outcome.category) == ("listed", "missing_name_creates")
     assert outcome.where == "old no_item"
     elsewhere = refusal("no_item", "count")
-    assert compare(_Rows, {"rows": []}, patch, elsewhere, CTX).kind == "differs"
+    assert compare(_Rows, {"rows": []}, patch, elsewhere, CTX).kind == "unlisted"
 
 
 def test_a_delete_of_nothing_is_listed_as_a_note() -> None:
@@ -356,7 +358,7 @@ def test_a_known_defect_is_listed_apart_from_reading_changes(
     moved = compare(_Rows, {"count": 1}, {"count": 4}, {"count": 3}, CTX)
     assert moved.digest != outcome.digest
     other = compare(_Rows, {"level": 1}, {}, {"rows": [{"name": "x"}]}, CTX)
-    assert other.kind == "differs"
+    assert other.kind == "unlisted"
 
 
 def test_a_known_defect_line_sorts_after_every_reading_change() -> None:
@@ -364,12 +366,64 @@ def test_a_known_defect_line_sorts_after_every_reading_change() -> None:
     assert sorted(lines, key=golden_order) == [lines[1], lines[2], lines[0]]
 
 
-def test_failure_names_a_difference_and_a_count_off_the_golden_file() -> None:
-    differs = [("_Rows", Outcome("differs", None, ".count"))]
-    assert "_Rows .count" in str(failure("nowhere::test", differs))
-    listed = [("_Rows", Outcome("listed", "null_sets_null", ".count"))]
-    assert "expected []" in str(failure("nowhere::test", listed))
-    assert failure("nowhere::test", [("_Rows", Outcome("same", None, ""))]) is None
+def test_a_merge_outside_the_golden_that_differs_is_unlisted_in_the_report() -> None:
+    outcome = compare(_Rows, {"count": 1}, {"count": 2}, {"count": 3}, CTX)
+    seen = [["n::t", "_Rows", outcome.kind, "", outcome.where, outcome.digest]]
+    report = report_of(seen, {"n::t": []}, [])
+    assert report["counts"] == {"merges": 1, "unlisted": 1}
+    assert report["unlisted"] == [
+        {"node": "n::t", "class": "_Rows", "path": ".count", "digest": outcome.digest}
+    ]
+
+
+def test_a_difference_from_the_golden_lines_is_a_report_entry() -> None:
+    listed = [("_Rows", Outcome("listed", "null_sets_null", ".count", "a1"))]
+    ran = {"nowhere::test": lines_of("nowhere::test", listed)}
+    report = report_of([], ran, ["gone::t\tnull_sets_null\t1"])
+    assert report["golden_changed"] == [
+        {"node": "nowhere::test", "expected": [], "produced": ran["nowhere::test"]}
+    ]
+    assert report["golden_stale"] == ["gone::t\tnull_sets_null\t1"]
+    assert report["counts"] == {"merges": 0, "golden_changed": 1, "golden_stale": 1}
+
+
+def test_a_report_counts_each_kind_and_each_listed_category() -> None:
+    seen = [
+        ["a::t", "_Rows", "same", "", "", ""],
+        ["a::t", "_Rows", "both_refused", "", "x", ""],
+        ["a::t", "_Rows", "skipped", "", "_Flagged", ""],
+        ["a::t", "_Rows", "listed", "null_sets_null", ".count", "d"],
+        ["a::t", "_Rows", "listed", "null_sets_null", ".count", "d"],
+    ]
+    assert report_of(seen, {}, [])["counts"] == {
+        "merges": 5,
+        "same": 1,
+        "both_refused": 1,
+        "skipped": 1,
+        "listed": 2,
+        "listed:null_sets_null": 2,
+    }
+
+
+def test_a_report_is_written_where_asked_even_below_a_missing_directory(
+    tmp_path: FilePath,
+) -> None:
+    path = tmp_path / "cache" / "parity-report.json"
+    write_report(path, report_of([], {}, []))
+    assert json.loads(path.read_text()) == {
+        "counts": {"merges": 0},
+        "unlisted": [],
+        "golden_changed": [],
+        "golden_stale": [],
+    }
+
+
+@pytest.mark.parametrize("kind", ["unknown_field", "no_item", "server_owned"])
+def test_a_patch_both_refuse_is_both_refused_whatever_the_refusal_kinds(
+    kind: str,
+) -> None:
+    outcome = compare(_Rows, {}, {"bogus": 1}, refusal(kind), CTX)
+    assert outcome.kind == "both_refused"
 
 
 RAISE: dict[str, object] = {"raise": True}
@@ -423,9 +477,10 @@ def test_a_harness_crash_is_a_difference_and_leaves_the_merge_alone(
     assert wrapped(_Plain(), {"count": 2}) == {"count": 2}
     with pytest.raises(PatchError):
         _ = wrapped(_Plain(), RAISE)
-    assert [o for _, o in outcomes] == [
-        Outcome("differs", None, "harness raised RuntimeError")
+    assert [(o.kind, o.where) for _, o in outcomes] == [
+        ("unlisted", "harness raised RuntimeError")
     ] * 2
+    assert all(o.digest for _, o in outcomes)
 
 
 def test_a_golden_line_of_a_test_not_collected_is_stale_and_dropped(
@@ -472,4 +527,4 @@ def test_an_engine_lookup_error_is_a_difference_not_a_refusal(
 
     monkeypatch.setattr(target_parity, "read_document", lookup)
     outcome = compare(_Rows, {}, {"count": 1}, refusal("no_item"), CTX)
-    assert outcome == Outcome("differs", None, "engine raised KeyError")
+    assert (outcome.kind, outcome.where) == ("unlisted", "engine raised KeyError")
