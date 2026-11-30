@@ -52,6 +52,10 @@ def qos_rule_place() -> Place:
 QOS_RULE = cast("Object", qos_rule_place().node)
 
 
+def is_qos_rule(node: object) -> bool:
+    return isinstance(node, Object) and node.cls is QOS_RULE.cls
+
+
 def rules_of(value: Json) -> list[Json]:
     assert isinstance(value, dict)
     segments = value["segments"]

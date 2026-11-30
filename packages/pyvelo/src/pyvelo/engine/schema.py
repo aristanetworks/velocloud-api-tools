@@ -737,7 +737,8 @@ MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
 
 def module_of(root: Object) -> str | None:
     return next(
-        (name for name, cls in MODULE_ROOTS.items() if schema_of(cls) is root), None
+        (name for name, cls in MODULE_ROOTS.items() if schema_of(cls).cls is root.cls),
+        None,
     )
 
 

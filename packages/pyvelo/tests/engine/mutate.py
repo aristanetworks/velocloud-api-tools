@@ -35,7 +35,7 @@ from .conform import (
     put_at,
     variant_of,
 )
-from .document_support import QOS_RULE
+from .document_support import is_qos_rule
 from .generate import (
     ATTEMPTS,
     NULL,
@@ -440,7 +440,7 @@ def choose_row(root: Object, doc: Json, rng: Chooser) -> Value:
         ]
         return _checked(doc, put_at(doc, site.where, kept), site.tags)
 
-    rules = [s for s in _walk(root, doc).lists if s.node.item is QOS_RULE and s.items]
+    rules = [s for s in _walk(root, doc).lists if is_qos_rule(s.node.item) and s.items]
     return _first(rng, rules, build)
 
 

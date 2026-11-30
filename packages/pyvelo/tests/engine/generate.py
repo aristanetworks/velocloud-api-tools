@@ -28,7 +28,7 @@ from .conform import (
     key_parts,
     put_at,
 )
-from .document_support import QOS_RULE
+from .document_support import is_qos_rule
 from .rows import apply_row
 
 OPTIONAL = 0.3
@@ -194,7 +194,7 @@ class Gen:
                 if found == "" and any(not p for p in below):
                     found = text(self.rng, named=True)
                 out[f.wire] = found
-        if node is QOS_RULE and chance(self.rng, ROW):
+        if is_qos_rule(node) and chance(self.rng, ROW):
             out = apply_row(out, self.rng)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
