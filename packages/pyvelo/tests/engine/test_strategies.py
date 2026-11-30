@@ -330,14 +330,15 @@ def test_a_failing_document_shrinks_to_a_small_one() -> None:
 
 def test_every_kind_of_edit_applies_to_some_document() -> None:
     applied: set[str] = set()
-    for seed in range(100):
-        rng = random.Random(seed)
-        doc = generate(DEVICE, rng, extras=True)
-        applied.update(
-            mutation.__name__
-            for mutation in MUTATIONS
-            if mutation(DEVICE, doc, rng) is not ABSENT
-        )
+    for root in (DEVICE, QOS):
+        for seed in range(100):
+            rng = random.Random(seed)
+            doc = generate(root, rng, extras=True)
+            applied.update(
+                mutation.__name__
+                for mutation in MUTATIONS
+                if mutation(root, doc, rng) is not ABSENT
+            )
     assert applied == {mutation.__name__ for mutation in MUTATIONS}
 
 

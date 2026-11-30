@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol, cast
+from typing import cast
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, same_json
 from pyvelo.engine.schema import (
@@ -17,6 +17,7 @@ from pyvelo.engine.schema import (
     Union,
 )
 
+from .chooser import Chooser, chance
 from .conform import (
     Where,
     admits,
@@ -27,10 +28,13 @@ from .conform import (
     key_parts,
     put_at,
 )
+from .document_support import QOS_RULE
+from .rows import apply_row
 
 OPTIONAL = 0.3
 NULL = 0.1
 EXTRAS = 0.1
+ROW = 0.25
 ATTEMPTS = 20
 _WORDS = (
     "",
@@ -53,20 +57,8 @@ _NAMED = tuple(word for word in _WORDS if word)
 _PREFIXES = ("WLAN", "LAG", "SFP", "CELL", "USB", "")
 
 
-class Chooser(Protocol):
-    def choice[T](self, seq: Sequence[T], /) -> T: ...
-
-    def randrange(self, start: int, stop: int | None = None, /) -> int: ...
-
-    def random(self) -> float: ...
-
-
 class NoVariantError(LookupError):
     pass
-
-
-def chance(rng: Chooser, p: float) -> bool:
-    return rng.randrange(100) >= round(100 * (1 - p))
 
 
 def text(rng: Chooser, *, named: bool = False) -> str:
@@ -202,6 +194,8 @@ class Gen:
                 if found == "" and any(not p for p in below):
                     found = text(self.rng, named=True)
                 out[f.wire] = found
+        if node is QOS_RULE and chance(self.rng, ROW):
+            out = apply_row(out, self.rng)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
                 out[f"__extra_{n}"] = opaque(self.rng, 3)

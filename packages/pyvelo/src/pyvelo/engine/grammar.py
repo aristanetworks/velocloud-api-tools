@@ -336,6 +336,11 @@ def _chosen(
     if name in seen:
         return Refused("duplicate", value, key)
     seen.add(name)
+    if is_dict(value):
+        shown = next(iter(value), "")
+        return Refused(
+            "choice_unsupported", value, key, (("choice", name), ("value", shown))
+        )
     if not isinstance(value, str | bool):
         return Refused("invalid", value, key)
     return Chosen(at.path.child(FieldStep(key)), key, value)

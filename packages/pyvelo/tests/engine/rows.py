@@ -1,0 +1,75 @@
+from collections.abc import Iterator
+
+from pyvelo.engine import choices
+from pyvelo.engine.json import Absent, Json, copy_json, is_dict
+from pyvelo.engine.schema import Object, node_objects
+from pyvelo.engine.templates import held_at
+
+from .chooser import Chooser, chance
+from .document_support import PROFILE_QOS, QOS_RULE, qos_rule_place
+
+type Steps = tuple[str, ...]
+
+CHOICE_NAMES = ("network_service", "priority", "service_class", "conditional_backhaul")
+
+
+def leaf_steps(patch: Json, steps: Steps = ()) -> Iterator[tuple[Steps, Json]]:
+    if is_dict(patch) and patch:
+        for key, below in patch.items():
+            yield from leaf_steps(below, (*steps, key))
+    elif steps:
+        yield steps, patch
+
+
+def without(obj: Object, body: dict[str, Json], steps: Steps) -> dict[str, Json]:
+    field = obj.by_key(steps[0])
+    key = steps[0] if field is None else field.held_key(body)
+    if key is None or key not in body:
+        return body
+    if len(steps) == 1:
+        return {k: v for k, v in body.items() if k != key}
+    below = body[key]
+    inner = [] if field is None else node_objects(field.node)
+    if not is_dict(below) or len(inner) != 1:
+        return {k: v for k, v in body.items() if k != key}
+    return {**body, key: without(inner[0], below, steps[1:])}
+
+
+def with_value(
+    obj: Object, body: dict[str, Json], steps: Steps, value: Json
+) -> dict[str, Json]:
+    field = obj.by_key(steps[0])
+    key = steps[0] if field is None else field.held_key(body) or field.wire
+    if len(steps) == 1:
+        return {**body, key: copy_json(value)}
+    below = body.get(key)
+    inner = [] if field is None else node_objects(field.node)
+    return {
+        **body,
+        key: with_value(
+            inner[0] if len(inner) == 1 else obj,
+            below if is_dict(below) else {},
+            steps[1:],
+            value,
+        ),
+    }
+
+
+def stated_in(obj: Object, body: dict[str, Json], steps: Steps) -> bool:
+    return not isinstance(held_at(obj, body, steps), Absent)
+
+
+def apply_row(body: dict[str, Json], rng: Chooser) -> dict[str, Json]:
+    rows = choices.declared(qos_rule_place(), PROFILE_QOS)
+    name = rng.choice(CHOICE_NAMES)
+    value = rng.choice(sorted(rows[name]))
+    row = rows[name][value]
+    for steps, found in leaf_steps(row.sets):
+        body = with_value(QOS_RULE, body, steps, found)
+    if row.holds and chance(rng, 0.3):
+        for steps, found in leaf_steps(rng.choice(row.holds)):
+            body = with_value(QOS_RULE, body, steps, found)
+    for steps, found in leaf_steps(row.fills):
+        if chance(rng, 0.7):
+            body = with_value(QOS_RULE, body, steps, found)
+    return body

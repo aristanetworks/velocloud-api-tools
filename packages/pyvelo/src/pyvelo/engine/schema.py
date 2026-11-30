@@ -734,6 +734,13 @@ MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
     }
 )
 
+
+def module_of(root: Object) -> str | None:
+    return next(
+        (name for name, cls in MODULE_ROOTS.items() if schema_of(cls) is root), None
+    )
+
+
 MODULE_NAMES: Mapping[str, str] = MappingProxyType(
     {
         python: vco.value

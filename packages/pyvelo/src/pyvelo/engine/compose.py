@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
-from pyvelo.engine import layers, legacy
+from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.grammar import (
     entry_step,
     key_parts,
@@ -62,6 +62,7 @@ from pyvelo.engine.paths import (
 )
 from pyvelo.engine.places import (
     Place,
+    Scope,
     entry_place,
     field_place,
     item_place,
@@ -81,6 +82,7 @@ from pyvelo.engine.schema import (
     Positional,
     Tag,
     Union,
+    module_of,
     node_objects,
     node_variants,
 )
@@ -424,6 +426,31 @@ def _found_in(
     return found, entry.op == "delete" or new is not None or len(found) > 1
 
 
+def _choice_name(
+    at: Place, scope: Scope, entry: Stated | Chosen | Refused
+) -> str | None:
+    if (
+        isinstance(entry, Refused)
+        and entry.rule == "unknown_key"
+        and entry.key is not None
+        and isinstance(entry.source, str | bool)
+    ):
+        return choices.canonical(at, scope, entry.key)
+    return None
+
+
+def _chosen_in(at: Place, scope: Scope, fields: Fields) -> Fields:
+    names = [_choice_name(at, scope, entry) for entry in fields.stated]
+    out: list[Stated | Chosen | Refused] = []
+    for entry, name in zip(fields.stated, names, strict=True):
+        if name is not None and names.count(name) == 1 and isinstance(entry, Refused):
+            path = fields.path.child(FieldStep(cast("str", entry.key)))
+            out.append(Chosen(path, name, cast("str | bool", entry.source)))
+        else:
+            out.append(entry)
+    return Fields(fields.path, tuple(out))
+
+
 def _members(obj: Object, group: Group, doc: Mapping[str, object]) -> list[str]:
     wires = {obj.field(attr).wire for attr in group.members}
     return [k for k in doc if (n := obj.by_key(k)) is not None and n.wire in wires]
@@ -435,6 +462,7 @@ class _Composer:
     inheritable: int = 0
     disagreed: bool = False
     built: int = 0
+    scope: Scope = UNSCOPED
 
     def replaced[S: Statement | Stated | Chosen](
         self, p: Statement | Stated | Chosen, q: S
@@ -491,7 +519,9 @@ class _Composer:
             return _governed_change(within, named, p, merged)
         here = field_place(within, named)
         try:
-            back = _Composer(self.root, self.inheritable).value(here, q, p)
+            back = _Composer(self.root, self.inheritable, scope=self.scope).value(
+                here, q, p
+            )
         except DocumentError:
             return True
         return _governed_change(within, named, back, merged)
@@ -531,6 +561,7 @@ class _Composer:
             chosen = _object_at(here, pj, qj)
             retagged = _retagged(here.node.tag, pj, qj)
         pf, qf = _as(chosen, p, Fields), _as(chosen, q, Fields)
+        pf, qf = self.choosing(chosen, pf, qf)
         obj = cast("Object", chosen.node)
         first, then = _held(pf), _held(qf)
         if _flag_off_beside_change(obj, first, then) or _flag_off_beside_change(
@@ -565,6 +596,24 @@ class _Composer:
             out[mine] = Stated(mine, named, merged)
         self.groups(chosen, (first, pf.path), (then, qf.path), out)
         return Fields(here.path, tuple(out.values()))
+
+    def choosing(self, at: Place, pf: Fields, qf: Fields) -> tuple[Fields, Fields]:
+        pf, qf = _chosen_in(at, self.scope, pf), _chosen_in(at, self.scope, qf)
+        later = {e.name: e for e in qf.stated if isinstance(e, Chosen)}
+        for e in pf.stated:
+            if not isinstance(e, Chosen):
+                continue
+            then = later.get(e.name)
+            if then is None:
+                steps = choices.collides(at, self.scope, e, qf)
+                if steps is not None:
+                    where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
+                    raise self.refuse(where, e.path)
+            elif choices.lost_fill(at, self.scope, e, then, pf):
+                raise self.refuse(then.path, e.path)
+        for e in later.values():
+            pf = choices.cleared(at, self.scope, e, pf)
+        return pf, qf
 
     def check_new(
         self,
@@ -875,8 +924,13 @@ def compose_parsed(root: Object, p: Parsed, q: Parsed) -> Parsed:
     return parse(root, _composed(root, p, q), None)
 
 
+def _scope_of(root: Object) -> Scope:
+    return Scope(None, module_of(root))
+
+
 def _composed(root: Object, p: Parsed, q: Parsed) -> Json:
-    return unparse(_Composer(root).object(root_place(root), p.body, q.body))
+    composer = _Composer(root, scope=_scope_of(root))
+    return unparse(composer.object(root_place(root), p.body, q.body))
 
 
 def compose(root: Object, p: Json, q: Json) -> Json:
@@ -923,6 +977,7 @@ def _names(at: Place, entry: ItemStatement | Refused) -> set[str]:
 @dataclass(frozen=True, slots=True)
 class _Conflicts:
     found: list[Path] = field(default_factory=list[Path])
+    scope: Scope = UNSCOPED
 
     def value(self, here: Place, p: Statement, q: Statement, path: Path) -> None:
         first, then = _plain(p, path), _plain(q, path)
@@ -956,6 +1011,8 @@ class _Conflicts:
                 return
             chosen = _object_at(here, pj, qj)
         pf, qf = _as(chosen, p, Fields), _as(chosen, q, Fields)
+        pf, qf = _chosen_in(chosen, self.scope, pf), _chosen_in(chosen, self.scope, qf)
+        self.overlaps(chosen, (pf, qf), path)
         obj = cast("Object", chosen.node)
         first = _held(pf)
         held = {n.wire: key for key in first if (n := obj.by_key(key)) is not None}
@@ -971,6 +1028,25 @@ class _Conflicts:
                     _value(chosen, named, entry, qf.path),
                     path.child(FieldStep(named.wire)),
                 )
+
+    def overlaps(self, at: Place, pair: tuple[Fields, Fields], path: Path) -> None:
+        for mine, theirs in (pair, (pair[1], pair[0])):
+            for entry in mine.stated:
+                if not isinstance(entry, Chosen):
+                    continue
+                other = next(
+                    (
+                        e
+                        for e in theirs.stated
+                        if isinstance(e, Chosen) and e.name == entry.name
+                    ),
+                    None,
+                )
+                if (
+                    other is None
+                    and choices.collides(at, self.scope, entry, theirs) is not None
+                ):
+                    self.found.append(path.child(FieldStep(entry.name)))
 
     def operations(self, at: Place, p: Items, q: Items, path: Path) -> None:
         if (
@@ -1038,7 +1114,7 @@ class _Conflicts:
 def conflicts_parsed(root: Object, p: Parsed, q: Parsed) -> tuple[Path, ...]:
     if p.scope is not None or q.scope is not None:
         raise TypeError("conflicts take documents parsed offline")
-    found = _Conflicts()
+    found = _Conflicts(scope=_scope_of(root))
     found.object(root_place(root), p.body, q.body, Path())
     unique = dict.fromkeys(found.found)
     return tuple(sorted(unique, key=lambda path: _wire_text(path, root)))

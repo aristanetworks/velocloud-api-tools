@@ -1,12 +1,21 @@
 import functools
 import json
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from typing import Final, cast
 
 from pyvelo.engine.json import Absent, Json, Value, copy_json, is_dict, same_json
-from pyvelo.engine.parsed import Choice, Fields, Given, Pin, Stated, Statement
+from pyvelo.engine.parsed import (
+    Choice,
+    Chosen,
+    Fields,
+    Given,
+    Pin,
+    Refused,
+    Stated,
+    Statement,
+)
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.records import DocumentError
@@ -152,12 +161,18 @@ def _contains(obj: Object, stored: Value, patch: Json) -> bool:
     )
 
 
-def _holds(obj: Object, stored: Value, row: Row) -> bool:
-    layouts = (row.sets, *(_merged(row.sets, over) for over in row.holds))
+def _holds(obj: Object, stored: Value, row: Row, *, older: bool) -> bool:
+    layouts = (
+        (row.sets, *(_merged(row.sets, over) for over in row.holds))
+        if older
+        else (row.sets,)
+    )
     return any(_contains(obj, stored, layout) for layout in layouts)
 
 
-def held(place: Place, scope: Scope | None, stored: Value) -> Mapping[str, str]:
+def held(
+    place: Place, scope: Scope | None, stored: Value, *, older: bool = True
+) -> Mapping[str, str]:
     table = _table(place, scope)
     if table is None or not isinstance(place.node, Object):
         return {}
@@ -166,7 +181,7 @@ def held(place: Place, scope: Scope | None, stored: Value) -> Mapping[str, str]:
         option.name: value
         for option in table.options
         for value, row in option.values.items()
-        if _holds(obj, stored, row)
+        if _holds(obj, stored, row, older=older)
     }
 
 
@@ -275,9 +290,10 @@ def _put(
 
 def applied(
     place: Place, body: dict[str, Json], expansion: Expansion, stated: Fields
-) -> dict[str, Json]:
+) -> tuple[dict[str, Json], tuple[Path, ...]]:
     obj = cast("Object", place.node)
     result = body
+    reached = [_path(place, steps) for steps, _ in _leaves(expansion.sets)]
     for steps, value in _leaves(expansion.sets):
         result = _put(obj, result, steps, value)
     for steps, value in _leaves(expansion.fills):
@@ -286,12 +302,183 @@ def applied(
             current is None or isinstance(current, Absent)
         ):
             result = _put(obj, result, steps, value)
+            reached.append(_path(place, steps))
+    return result, tuple(reached)
+
+
+def _path(place: Place, steps: Steps) -> Path:
+    return Path((*place.path.steps, *(FieldStep(step) for step in steps)))
+
+
+@dataclass(frozen=True, slots=True)
+class Giving:
+    picks: Mapping[str, str | bool]
+    omit: tuple[Steps, ...]
+
+
+NOTHING: Final = Giving({}, ())
+
+
+def _stated_value(text: str) -> str | bool:
+    return text == "true" if text in {"true", "false"} else text
+
+
+def _on_nsd_body(table: Table, obj: Object, body: Json) -> bool:
+    dip = held_at(obj, body, table.refused_at)
+    return isinstance(dip, str) and dip.startswith(table.refused_prefix)
+
+
+def _supported(option: Option, now: Mapping[str, str]) -> bool:
+    return option.needs is None or now.get(option.needs.choice) in option.needs.values
+
+
+def _gone(value: Value) -> bool:
+    return value is None or isinstance(value, Absent)
+
+
+def _is(value: Value, wanted: Json) -> bool:
+    return not isinstance(value, Absent) and same_json(value, wanted)
+
+
+def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:
+    table = _table(place, scope)
+    if table is None or not is_dict(stored):
+        return NOTHING
+    obj = cast("Object", place.node)
+    if _on_nsd_body(table, obj, stored):
+        return NOTHING
+    now = held(place, scope, stored)
+    picks: dict[str, str | bool] = {}
+    omit: list[Steps] = []
+    for option in table.options:
+        text = now.get(option.name)
+        if text is None or not _supported(option, now):
+            continue
+        row = option.values[text]
+        picks[option.name] = _stated_value(text)
+        omit.extend(steps for steps, _ in _leaves(row.sets))
+        omit.extend(
+            steps
+            for steps, fill in _leaves(row.fills)
+            if _is(held_at(obj, stored, steps), fill)
+        )
+    return Giving(picks, tuple(omit))
+
+
+def written(place: Place, scope: Scope | None, before: Value, after: Json) -> Giving:
+    table = _table(place, scope)
+    if table is None or not is_dict(after):
+        return NOTHING
+    obj = cast("Object", place.node)
+    if _on_nsd_body(table, obj, after):
+        return NOTHING
+    now = held(place, scope, after, older=False)
+    was = held(place, scope, before)
+    picks: dict[str, str | bool] = {}
+    omit: list[Steps] = []
+    for option in table.options:
+        text = now.get(option.name)
+        if text is None or was.get(option.name) == text or not _supported(option, now):
+            continue
+        row = option.values[text]
+        fills = list(_leaves(row.fills))
+        if any(
+            _gone(held_at(obj, after, steps)) and _gone(held_at(obj, before, steps))
+            for steps, _ in fills
+        ):
+            continue
+        picks[option.name] = _stated_value(text)
+        omit.extend(steps for steps, _ in _leaves(row.sets))
+        omit.extend(
+            steps
+            for steps, fill in fills
+            if _gone(held_at(obj, before, steps))
+            and _is(held_at(obj, after, steps), fill)
+        )
+    return Giving(picks, tuple(omit))
+
+
+def _dropped(statement: Statement, steps: Steps) -> Statement | None:
+    match statement:
+        case Pin(value=inner):
+            kept = _dropped(inner, steps)
+            return None if kept is None else replace(statement, value=kept)
+        case Fields(stated=entries):
+            if not any(_named_by(entry, steps[0]) for entry in entries):
+                return statement
+            out: list[Stated | Chosen | Refused] = []
+            for entry in entries:
+                if not _named_by(entry, steps[0]):
+                    out.append(entry)
+                    continue
+                kept = (
+                    None
+                    if len(steps) == 1
+                    else _dropped(cast("Stated", entry).value, steps[1:])
+                )
+                if kept is not None:
+                    out.append(replace(cast("Stated", entry), value=kept))
+            return replace(statement, stated=tuple(out)) if out else None
+        case _:
+            return statement
+
+
+def _named_by(entry: Stated | Chosen | Refused, wire: str) -> bool:
+    return isinstance(entry, Stated) and entry.field.wire == wire
+
+
+def without(fields: Fields, omit: Sequence[Steps]) -> Fields:
+    result = fields
+    for steps in omit:
+        kept = _dropped(result, steps)
+        result = replace(result, stated=()) if kept is None else cast("Fields", kept)
     return result
 
 
-def reached(place: Place, expansion: Expansion) -> Sequence[Path]:
-    return tuple(
-        Path((*place.path.steps, *(FieldStep(step) for step in steps)))
-        for part in (expansion.sets, expansion.fills)
-        for steps, _ in _leaves(part)
+def give(fields: Fields, giving: Giving) -> Fields:
+    kept = without(fields, giving.omit)
+    picked = tuple(
+        Chosen(fields.path.child(FieldStep(name)), name, value)
+        for name, value in giving.picks.items()
+    )
+    return replace(kept, stated=(*kept.stated, *picked))
+
+
+def _row_of(place: Place, scope: Scope | None, chosen: Chosen) -> Row | None:
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(chosen.name)
+    return None if option is None else option.values.get(value_text(chosen.value))
+
+
+def collides(
+    place: Place, scope: Scope | None, chosen: Chosen, fields: Fields
+) -> Steps | None:
+    row = _row_of(place, scope, chosen)
+    if row is None:
+        return None
+    return next(
+        (steps for steps, _ in _leaves(row.sets) if _at(fields, steps) is not None),
+        None,
+    )
+
+
+def cleared(
+    place: Place, scope: Scope | None, chosen: Chosen, fields: Fields
+) -> Fields:
+    row = _row_of(place, scope, chosen)
+    if row is None:
+        return fields
+    return without(fields, [steps for steps, _ in _leaves(row.sets)])
+
+
+def lost_fill(
+    place: Place, scope: Scope | None, was: Chosen, now: Chosen, stated: Fields
+) -> bool:
+    before, after = _row_of(place, scope, was), _row_of(place, scope, now)
+    if before is None:
+        return False
+    kept = {steps for steps, _ in _leaves(after.fills)} if after is not None else set()
+    return any(
+        steps not in kept and _at(stated, steps) is None
+        for steps, _ in _leaves(before.fills)
     )

@@ -25,6 +25,7 @@ from pyvelo.engine.schema import (
     Whole,
 )
 
+from .chooser import Chooser, chance
 from .conform import (
     Where,
     admits,
@@ -34,18 +35,18 @@ from .conform import (
     put_at,
     variant_of,
 )
+from .document_support import QOS_RULE
 from .generate import (
     ATTEMPTS,
     NULL,
-    Chooser,
     Gen,
     NoVariantError,
     Want,
-    chance,
     opaque,
     other_scalar,
     shapes,
 )
+from .rows import apply_row
 
 type Tags = tuple[tuple[Where, Union, int], ...]
 type Mutation = Callable[[Object, Json, Chooser], Value]
@@ -426,6 +427,23 @@ def switch_union(root: Object, doc: Json, rng: Chooser) -> Value:
     return _first(rng, _walk(root, doc).unions, build)
 
 
+def choose_row(root: Object, doc: Json, rng: Chooser) -> Value:
+    def build(site: _ListSite) -> Value:
+        i = rng.randrange(len(site.items))
+        item = site.items[i]
+        if not is_dict(item):
+            return ABSENT
+        kept: list[Json] = [
+            *site.items[:i],
+            apply_row(item, rng),
+            *site.items[i + 1 :],
+        ]
+        return _checked(doc, put_at(doc, site.where, kept), site.tags)
+
+    rules = [s for s in _walk(root, doc).lists if s.node.item is QOS_RULE and s.items]
+    return _first(rng, rules, build)
+
+
 MUTATIONS: tuple[Mutation, ...] = (
     change_scalar,
     drop_optional,
@@ -439,6 +457,7 @@ MUTATIONS: tuple[Mutation, ...] = (
     change_key,
     change_alt,
     switch_union,
+    choose_row,
 )
 
 

@@ -71,7 +71,23 @@ def test_an_add_after_a_named_item_writes_its_place() -> None:
     voice = built_rule(rule("Voice"))
     t = qos(rule("Web"), voice, rule("Mail"))
     doc = written(QOS, s, t, PROFILE_QOS)
-    assert doc == nest(RULES, {"Voice": {**voice, "_position": {"after": "Web"}}})
+    body = copy_json(voice)
+    action = body["action"]
+    assert isinstance(action, dict)
+    scheduling = action.pop("QoS")
+    assert isinstance(scheduling, dict)
+    tx, rx = scheduling["txScheduler"], scheduling["rxScheduler"]
+    assert isinstance(tx, dict)
+    assert isinstance(rx, dict)
+    del tx["priority"], rx["priority"], scheduling["type"]
+    action["QoS"] = scheduling
+    expected: Json = {
+        **body,
+        "priority": "low",
+        "service_class": "transactional",
+        "_position": {"after": "Web"},
+    }
+    assert doc == nest(RULES, {"Voice": expected})
 
 
 def test_a_delete_writes_the_delete_op() -> None:

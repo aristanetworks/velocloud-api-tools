@@ -316,7 +316,7 @@ def _given(place: Place, fields: Fields) -> _Given:
     for entry in fields.stated:
         if isinstance(entry, Refused):
             here = place.path.child(FieldStep(cast("str", entry.key)))
-            raise DocumentError(here, entry.rule)
+            raise DocumentError(here, entry.rule, dict(entry.data))
     return {
         e.field.wire: (e.field, e.value) for e in fields.stated if isinstance(e, Stated)
     }
@@ -675,10 +675,10 @@ class Reader:
             return result
         expansion = choices.expand(place, self.scope, picks, fields, stored)
         base = result if result is not None else stored if is_dict(stored) else {}
-        after = choices.applied(place, base, expansion, fields)
+        after, written = choices.applied(place, base, expansion, fields)
         if after is base:
             return result
-        self.reached.extend(choices.reached(place, expansion))
+        self.reached.extend(written)
         return after
 
     def assembled(

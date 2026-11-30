@@ -2,7 +2,7 @@ import dataclasses
 import os
 from collections.abc import Iterator
 from itertools import count
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
 from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
@@ -71,16 +71,19 @@ from pyvelo.engine.secrets import is_secret
 from pyvelo.engine.templates import held_at, templated
 from pyvelo.engine.text import KeyScalar
 
+from .chooser import Chooser, chance
 from .conform import conforms
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS_RULE, qos, qos_rule_place
-from .generate import Chooser, chance, generate, opaque
+from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
+from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
 
 __all__ = [
     "MUTATIONS",
     "PROPERTY_SETTINGS",
     "cases_of_two",
     "choice_cases",
+    "choice_documents",
     "completed",
     "conforms",
     "documents",
@@ -748,7 +751,7 @@ def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     return _with_operations(root, doc, stripped, scope, rng)
 
 
-type ChoiceCase = tuple[Scope, Json, Json, Json]
+type ChoiceCase = tuple[Scope, Json, Json, Json, Json]
 
 _ROUTES = (
     "edge2EdgeRouteAction",
@@ -770,6 +773,16 @@ _PRIORITIES = ("high", "normal", "low")
 _CLASSES = ("realtime", "transactional", "bulk")
 
 
+_CLOUD_CFG = ("action", "edge2CloudRouteAction", "routeCfg")
+
+
+def _switches(scope: Scope, body: dict[str, Json]) -> bool:
+    place = qos_rule_place()
+    return any(
+        choices.canonical(place, scope, key) == "network_service" for key in body
+    )
+
+
 def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
     rule = qos_rule_place()
     action: dict[str, Json] = {
@@ -785,59 +798,16 @@ def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
     tag = rng.choice(_TAGS)
     for route, policy in zip(_ROUTES, rng.choice(_LAYOUTS), strict=True):
         action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
+    if chance(rng, 0.3):
+        action["edge2CloudRouteAction"] = {
+            **cast("dict[str, Json]", action["edge2CloudRouteAction"]),
+            "routeCfg": {"type": "edge", "name": "hub", "bypassGateway": False},
+        }
     return templated(
         rule,
         EDGE_QOS,
         {"name": name, "match": {"appid": rng.randrange(0, 9)}, "action": action},
     )
-
-
-def _without(
-    obj: Object, body: dict[str, Json], steps: tuple[str, ...]
-) -> dict[str, Json]:
-    field = obj.by_key(steps[0])
-    key = steps[0] if field is None else field.held_key(body)
-    if key is None or key not in body:
-        return body
-    if len(steps) == 1:
-        return {k: v for k, v in body.items() if k != key}
-    below = body[key]
-    inner = (
-        []
-        if field is None
-        else [n for n in flat([field.node]) if isinstance(n, Object)]
-    )
-    if not is_dict(below) or len(inner) != 1:
-        return {k: v for k, v in body.items() if k != key}
-    return {**body, key: _without(inner[0], below, steps[1:])}
-
-
-def _with(
-    obj: Object, body: dict[str, Json], steps: tuple[str, ...], value: Json
-) -> dict[str, Json]:
-    field = obj.by_key(steps[0])
-    key = steps[0] if field is None else field.held_key(body) or field.wire
-    if len(steps) == 1:
-        return {**body, key: value}
-    below = body.get(key)
-    inner = (
-        []
-        if field is None
-        else [n for n in flat([field.node]) if isinstance(n, Object)]
-    )
-    return {
-        **body,
-        key: _with(
-            inner[0] if len(inner) == 1 else obj,
-            below if is_dict(below) else {},
-            steps[1:],
-            value,
-        ),
-    }
-
-
-def _stated_in(obj: Object, body: dict[str, Json], steps: tuple[str, ...]) -> bool:
-    return not isinstance(held_at(obj, body, steps), Absent)
 
 
 def _choice_draws(
@@ -889,31 +859,21 @@ def _chosen_body(
     for name, raw in drawn.items():
         text = choices.value_text(raw)
         row = rows[name][text]
-        for steps, _ in _leaf_steps(row.sets):
-            with_choices = _without(obj, with_choices, steps)
-            expanded = _without(obj, expanded, steps)
+        for steps, _ in leaf_steps(row.sets):
+            with_choices = without(obj, with_choices, steps)
+            expanded = without(obj, expanded, steps)
         with_choices[_spelled(name, rng)] = raw
         if held.get(name) == text:
             continue
-        for steps, value in _leaf_steps(row.sets):
-            expanded = _with(obj, expanded, steps, value)
-        for steps, value in _leaf_steps(row.fills):
+        for steps, value in leaf_steps(row.sets):
+            expanded = with_value(obj, expanded, steps, value)
+        for steps, value in leaf_steps(row.fills):
             was = held_at(obj, stored, steps)
-            if not _stated_in(obj, expanded, steps) and (
+            if not stated_in(obj, expanded, steps) and (
                 was is None or isinstance(was, Absent)
             ):
-                expanded = _with(obj, expanded, steps, value)
+                expanded = with_value(obj, expanded, steps, value)
     return with_choices, expanded
-
-
-def _leaf_steps(
-    patch: Json, steps: tuple[str, ...] = ()
-) -> Iterator[tuple[tuple[str, ...], Json]]:
-    if is_dict(patch) and patch:
-        for key, below in patch.items():
-            yield from _leaf_steps(below, (*steps, key))
-    elif steps:
-        yield steps, patch
 
 
 def _fresh(rng: Chooser) -> dict[str, Json]:
@@ -943,6 +903,7 @@ def choice_cases(draw: st.DrawFn) -> ChoiceCase:
     names = [f"Stored {index}" for index in range(rng.randrange(0, 4))]
     rules = [_stored_rule(name, rng) for name in names]
     stored = qos(*rules)
+    cleared_rules: list[dict[str, Json]] = []
     items: dict[str, Json] = {}
     expanded_items: dict[str, Json] = {}
     for rule in rules:
@@ -950,6 +911,11 @@ def choice_cases(draw: st.DrawFn) -> ChoiceCase:
         assert isinstance(name, str)
         found = (
             _chosen_body(scope, rule, _beside(rng), rng) if chance(rng, 0.3) else None
+        )
+        cleared_rules.append(
+            with_value(QOS_RULE, rule, _CLOUD_CFG, {})
+            if found is not None and _switches(scope, found[0])
+            else rule
         )
         if found is not None:
             items[name], expanded_items[name] = found
@@ -967,4 +933,66 @@ def choice_cases(draw: st.DrawFn) -> ChoiceCase:
     document: Json = {"segments": {segment: {"rules": items}}}
     expanded: Json = {"segments": {segment: {"rules": expanded_items}}}
     event(f"rules with choices: {len(items)}")
-    return scope, stored, document, expanded
+    return scope, stored, document, expanded, qos(*cleared_rules)
+
+
+def _tagged(rule: dict[str, Json]) -> dict[str, Json]:
+    place = qos_rule_place()
+    if choices.held(place, EDGE_QOS, rule).get("network_service") != "multipath":
+        return rule
+    for route in _ROUTES:
+        rule = with_value(QOS_RULE, rule, ("action", route, "linkOuterDscpTag"), "CS1")
+    return rule
+
+
+type DocumentCase = tuple[Scope, Json, tuple[Json, ...]]
+
+
+def _row_field(rng: Chooser, taken: set[str]) -> tuple[tuple[str, ...], Json] | None:
+    rows = choices.declared(qos_rule_place(), EDGE_QOS)
+    options = [name for name in CHOICE_NAMES if name not in taken]
+    if not options:
+        return None
+    name = rng.choice(options)
+    row = rows[name][rng.choice(sorted(rows[name]))]
+    return rng.choice(list(leaf_steps(row.sets)))
+
+
+def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
+    body = _beside(rng)
+    drawn = _choice_draws(scope, stored, rng, forced=False)
+    rows = choices.declared(qos_rule_place(), scope)
+    for name, raw in drawn.items():
+        for steps, _ in leaf_steps(rows[name][choices.value_text(raw)].sets):
+            body = without(QOS_RULE, body, steps)
+        body[_spelled(name, rng)] = raw
+    if chance(rng, 0.25):
+        found = _row_field(rng, set(drawn))
+        if found is not None:
+            body = with_value(QOS_RULE, body, found[0], found[1])
+    return body
+
+
+@st.composite
+def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
+    rng = draw(st.randoms(use_true_random=False))
+    scope = rng.choice((EDGE_QOS, PROFILE_QOS))
+    rules = [
+        _tagged(_stored_rule(f"Stored {i}", rng)) for i in range(rng.randrange(1, 3))
+    ]
+    stored = qos(*rules)
+    documents_: list[Json] = []
+    added = False
+    for number in range(count):
+        items: dict[str, Json] = {}
+        for rule in rules:
+            if chance(rng, 0.8):
+                items[cast("str", rule["name"])] = _stating(rng, scope, rule)
+        if number == 0 and (added := chance(rng, 0.3)):
+            items["Fresh"] = {"_op": "add", **_stating(rng, scope, ABSENT)}
+        if number > 0 and added and chance(rng, 0.5):
+            items["Fresh"] = _stating(rng, scope, ABSENT)
+        if not items:
+            items[cast("str", rules[0]["name"])] = _stating(rng, scope, rules[0])
+        documents_.append({"segments": {"Global Segment": {"rules": items}}})
+    return scope, stored, tuple(documents_)

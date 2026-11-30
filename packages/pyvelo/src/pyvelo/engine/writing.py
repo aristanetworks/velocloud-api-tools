@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
-from pyvelo.engine import layers
+from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Edit,
     Replace,
@@ -164,7 +164,16 @@ class _Writer:
         out = strip_owned(place, value, self.scope)
         if layers.fills(place, out, self.scope.layer):
             raise DocumentError(place.path, "not_expressible")
-        return parse_at(place, out, self.scope)
+        parsed = parse_at(place, out, self.scope)
+        if isinstance(parsed, Fields) and place.field is None:
+            return self.choosing(place, ABSENT, out, parsed)
+        return parsed
+
+    def choosing(
+        self, place: Place, before: Value, after: Json, fields: Fields
+    ) -> Fields:
+        giving = choices.written(place, self.scope, before, after)
+        return choices.give(fields, giving) if giving.picks else fields
 
     def at(self, place: Place, items: list[Json], index: int) -> Place:
         return item_place(place, item_step(place, items, index, self.scope))
@@ -243,7 +252,7 @@ class _Writer:
                 stated.append(Stated(key, child.field, found))
             else:
                 stated.append(unmodeled(key, unparse(found)))
-        return Fields(place.path, tuple(stated))
+        return self.choosing(place, a, b, Fields(place.path, tuple(stated)))
 
     def field(  # noqa: PLR0913 (the field's place, key and both values)
         self,

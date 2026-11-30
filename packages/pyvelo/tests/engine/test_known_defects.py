@@ -6,6 +6,7 @@ from pyvelo.engine.document import (
     DocumentError,
     compose,
     conflicts,
+    nest,
     target,
 )
 from pyvelo.engine.json import Json
@@ -15,6 +16,9 @@ from pyvelo.engine.schema import schema_of
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
 )
+
+from .document_support import QOS, RULES, qos
+from .test_choices import stored
 
 _RULE: Json = {
     "type": "source",
@@ -246,3 +250,33 @@ def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
     one = target(root, compose(root, p, q), stored, ctx=ctx)
     other = target(root, compose(root, q, p), stored, ctx=ctx)
     assert diff(root, one, other, scope) == ()
+
+
+def _multipath_without_tags(scope: Scope) -> Json:
+    rule = stored(scope, network_service="direct")
+    action = rule["action"]
+    assert isinstance(action, dict)
+    cloud = action["edge2CloudRouteAction"]
+    assert isinstance(cloud, dict)
+    cloud["routePolicy"] = "gateway"
+    return qos(rule)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a choice that leaves and returns to the row a stored rule holds without its "
+        "fill is composed to the choice alone, which is no change against that rule; "
+        "read one after the other, the second document fills the tags"
+    ),
+)
+def test_composing_a_switch_away_and_back_over_a_rule_without_its_fill() -> None:
+    scope = Scope("edge", "QOS")
+    held = _multipath_without_tags(scope)
+    away: Json = nest(RULES, {"Web": {"network_service": "direct"}})
+    back: Json = nest(RULES, {"Web": {"network_service": "multipath"}})
+    ctx = Context(scope)
+    want = target(QOS, back, target(QOS, away, held, ctx=ctx), ctx=ctx)
+    found = target(QOS, compose(QOS, away, back), held, ctx=ctx)
+    assert diff(QOS, want, found, scope) == ()
