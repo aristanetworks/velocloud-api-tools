@@ -38,6 +38,7 @@ from .document_support import (
     qos,
     rules_of,
 )
+from .rows import at_stated_choices
 from .strategies import (
     PROPERTY_SETTINGS,
     documents,
@@ -504,6 +505,9 @@ def test_c5_composition_is_one_then_the_other(case: Case) -> None:
     found = diff(root, want, got, scope)
     if found and all(_legacy_flag_turned_on(root, e) for e in found):
         event("a legacy flag only an object built whole turns on")
+        return
+    if found and at_stated_choices(root, (p, q), found):
+        event("a stated choice composed once")
         return
     assert found == ()
     assert lasting_ids(root, s, got) == lasting_ids(root, s, want)

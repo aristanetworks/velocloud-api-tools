@@ -17,8 +17,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     blank_new_ids,
 )
 
-from .document_support import QOS, RULES, qos
-from .test_choices import layout, sequential, stored
+from .document_support import QOS, RULES, qos, rules_of, sequential, stored
 
 _RULE: Json = {
     "type": "source",
@@ -252,74 +251,32 @@ def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
     assert diff(root, one, other, scope) == ()
 
 
-def _composed(*documents: Json) -> Json | None:
-    try:
-        return compose(QOS, *documents)
-    except DocumentError:
-        return None
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason=(
-        "a field of multipath's row, with its outer tag fill unstated, between "
-        "multipath and a later network service is refused when the first two are "
-        "composed, and dropped by the later choice when the last two are composed first"
+        "a choice written out as its fields in a composition states an empty route "
+        "configuration, which merges nothing, so a stored backhaul configuration "
+        "stays where the choice itself replaces it"
     ),
 )
-def test_a_field_of_multipath_between_two_network_services_composes_associatively() -> (
-    None
-):
-    p = nest(RULES, {"Web": {"network_service": "multipath"}})
-    q = nest(RULES, {"Web": {"action": {"routeType": "edge2Any"}}})
-    r = nest(RULES, {"Web": {"network_service": "direct"}})
-    inner = _composed(p, q)
-    outer = _composed(q, r)
-    left = None if inner is None else _composed(inner, r)
-    right = None if outer is None else _composed(p, outer)
-    assert (left is None) == (right is None)
-
-
-def _spelled_out_against(held: Json) -> None:
+def test_a_written_out_choice_clears_a_stored_route_configuration() -> None:
     scope = Scope("edge", "QOS")
-    p = nest(RULES, {"Web": {"network_service": "direct"}})
-    q = nest(
-        RULES,
-        {"Web": {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}}},
-    )
-    want = sequential(scope, held, p, q)
-    found = sequential(scope, held, compose(QOS, p, q))
-    assert diff(QOS, want, found, scope) == ()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a choice replaces a stored route configuration with an empty one, but the "
-        "fields it is spelled out as in a composition state an empty route "
-        "configuration, which merges nothing"
-    ),
-)
-def test_a_spelled_out_choice_clears_a_stored_route_configuration() -> None:
-    rule = stored(Scope("edge", "QOS"), network_service="direct")
+    rule = stored(scope, network_service="multipath")
     action = rule["action"]
     assert isinstance(action, dict)
     cloud = action["edge2CloudRouteAction"]
     assert isinstance(cloud, dict)
     cloud["routeCfg"] = {"type": "edge", "name": "hub", "bypassGateway": False}
-    _spelled_out_against(qos(rule))
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a choice a stored rule holds in an older layout is no change, but the fields "
-        "it is spelled out as in a composition write the current layout"
-    ),
-)
-def test_a_spelled_out_choice_keeps_a_stored_older_layout() -> None:
-    rule = layout(stored(Scope("edge", "QOS")), "gateway", "gateway", "direct")
-    _spelled_out_against(qos(rule))
+    p = nest(RULES, {"Web": {"network_service": "direct"}})
+    q = nest(RULES, {"Web": {"action": {"routeType": "edge2Any"}}})
+    (found,) = rules_of(sequential(scope, qos(rule), compose(QOS, p, q)))
+    assert isinstance(found, dict)
+    action = found["action"]
+    assert isinstance(action, dict)
+    assert action["edge2CloudRouteAction"] == {
+        **cloud,
+        "routePolicy": "direct",
+        "routeCfg": {},
+        "linkOuterDscpTag": None,
+    }

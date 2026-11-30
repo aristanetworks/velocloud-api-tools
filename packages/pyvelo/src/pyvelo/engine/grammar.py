@@ -313,11 +313,13 @@ def _fields(
     at = Place(place.path, obj, place.field)
     stated: list[Stated | Chosen | Refused] = []
     seen: set[str] = set()
-    named = choices.declared(at, scope)
     for key, value in document.items():
         field = obj.by_key(key)
-        if field is None and key in named:
-            stated.append(_chosen(at, scope, key, value, seen))
+        found = None if field is not None else choices.recognized(at, scope, key, value)
+        if found is not None:
+            name, entry = found
+            stated.append(Refused("duplicate", value, key) if name in seen else entry)
+            seen.add(name)
         elif key.startswith("_") or field is None:
             stated.append(unmodeled(key, value))
         elif field.wire in seen:
@@ -327,23 +329,6 @@ def _fields(
             there = field_place(at, field)
             stated.append(Stated(key, field, _field(there, field, value, scope)))
     return Fields(place.path, tuple(stated))
-
-
-def _chosen(
-    at: Place, scope: Scope | None, key: str, value: Json, seen: set[str]
-) -> Chosen | Refused:
-    name = cast("str", choices.canonical(at, scope, key))
-    if name in seen:
-        return Refused("duplicate", value, key)
-    seen.add(name)
-    shown = choices.unsupported(at, scope, key, value)
-    if shown is not None:
-        return Refused(
-            "choice_unsupported", value, key, (("choice", name), ("value", shown))
-        )
-    if not isinstance(value, str | bool):
-        return Refused("invalid", value, key)
-    return Chosen(at.path.child(FieldStep(key)), key, value)
 
 
 def _reading(

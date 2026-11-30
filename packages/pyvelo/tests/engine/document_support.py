@@ -1,8 +1,9 @@
+import itertools
 from typing import cast
 
 from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.engine.diff import Add, Edit, Move, Remove
-from pyvelo.engine.document import Reading
+from pyvelo.engine.document import Context, Reading, nest, read_document, target
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
@@ -93,3 +94,38 @@ def built_rule(rule: dict[str, Json], scope: Scope = PROFILE_QOS) -> dict[str, J
     template = template_for(item_place(rules_place(), AtStep(0)), scope)
     assert not isinstance(template, Absent)
     return cast("dict[str, Json]", over(template, rule))
+
+
+ROUTES = ("edge2EdgeRouteAction", "edge2DataCenterRouteAction", "edge2CloudRouteAction")
+
+
+def stored(scope: Scope, **choice: Json) -> dict[str, Json]:
+    document = nest(RULES, {"Web": {"_op": "add", "match": {"appid": 5}, **choice}})
+    (added,) = rules_of(read_document(QOS, document, qos(), ctx=Context(scope)).value)
+    assert is_dict(added)
+    return added
+
+
+def layout(
+    rule: dict[str, Json], edge: str, center: str, cloud: str
+) -> dict[str, Json]:
+    held = copy_json(rule)
+    action = held["action"]
+    assert is_dict(action)
+    for route, policy in zip(ROUTES, (edge, center, cloud), strict=True):
+        found = action[route]
+        assert is_dict(found)
+        found["routePolicy"] = policy
+    return held
+
+
+def numbered(scope: Scope) -> Context:
+    ids = itertools.count()
+    return Context(scope, new_id=lambda: f"00000000-0000-4000-9000-{next(ids):012d}")
+
+
+def sequential(scope: Scope, held: Json, *docs: Json) -> Json:
+    here, ctx = held, numbered(scope)
+    for doc in docs:
+        here = target(QOS, doc, here, ctx=ctx)
+    return here

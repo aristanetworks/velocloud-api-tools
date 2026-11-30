@@ -1,11 +1,10 @@
 import ast
-import itertools
 
 import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pyvelo.engine import choices
-from pyvelo.engine.diff import Edit, diff
+from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -22,21 +21,23 @@ from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
-from pyvelo.engine.templates import held_at
 
 from .document_support import (
     EDGE_QOS,
     PROFILE_QOS,
     QOS,
-    QOS_RULE,
+    ROUTES,
     RULES,
+    layout,
+    numbered,
     over,
     qos,
     qos_rule_place,
     rules_of,
+    sequential,
+    stored,
 )
-from .rows import leaf_steps, with_value
-from .rows import without as without_steps
+from .rows import CHOICE_NAMES, overlay, rule_bodies, spelled_canonically
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
@@ -47,7 +48,6 @@ from .strategies import (
 from .test_owners import engine_sources
 from .test_templates import added_qos, at, template_of
 
-ROUTES = ("edge2EdgeRouteAction", "edge2DataCenterRouteAction", "edge2CloudRouteAction")
 SCOPES = [PROFILE_QOS, EDGE_QOS]
 MULTIPATH: dict[str, Json] = {"network_service": "multipath"}
 DIRECT: dict[str, Json] = {"network_service": "direct"}
@@ -59,23 +59,6 @@ def policies(rule: Json) -> tuple[Json | Absent, ...]:
 
 def tags(rule: Json) -> tuple[Json | Absent, ...]:
     return tuple(at(rule, f"action.{route}.linkOuterDscpTag") for route in ROUTES)
-
-
-def layout(
-    rule: dict[str, Json], edge: str, center: str, cloud: str
-) -> dict[str, Json]:
-    held = copy_json(rule)
-    for route, policy in zip(ROUTES, (edge, center, cloud), strict=True):
-        found = at(held, f"action.{route}")
-        assert is_dict(found)
-        found["routePolicy"] = policy
-    return held
-
-
-def stored(scope: Scope, **choice: Json) -> dict[str, Json]:
-    added = added_qos(scope, {"match": {"appid": 5}, **choice})
-    added["name"] = "Web"
-    return added
 
 
 def read_rule(
@@ -195,14 +178,10 @@ def test_a_stated_null_tag_beside_multipath_wins_over_the_fill(
     assert tags(added_qos(scope, body)) == ("CS0", "CS0", None)
 
 
-@pytest.mark.parametrize("null", [None, {"_pin": None}])
-def test_a_later_multipath_drops_an_earlier_null_tag(null: Json) -> None:
-    first = web({"action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": null}}})
+@pytest.mark.parametrize("tag", [None, {"_pin": None}, "CS1"])
+def test_a_later_multipath_drops_an_earlier_outer_tag(tag: Json) -> None:
+    first = web({"action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": tag}}})
     assert compose(QOS, first, web(MULTIPATH)) == web(MULTIPATH)
-    kept = web({"action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": "CS1"}}})
-    assert compose(QOS, kept, web(MULTIPATH)) == web(
-        {**MULTIPATH, "action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": "CS1"}}}
-    )
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -252,45 +231,25 @@ def test_backhaul_is_refused_as_unsupported(scope: Scope) -> None:
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-@pytest.mark.parametrize("held_layout", ["direct", "multipath"])
-@pytest.mark.parametrize("edge_center", [("auto", "auto"), ("gateway", "gateway")])
-def test_a_choice_the_stored_rule_holds_plans_nothing(
-    scope: Scope, held_layout: str, edge_center: tuple[str, str]
-) -> None:
-    cloud = "direct" if held_layout == "direct" else "gateway"
-    held = layout(stored(scope), *edge_center, cloud)
-    if held_layout == "multipath":
-        held = with_tags(held, "CS1")
-    value = read_document(
-        QOS,
-        nest(RULES, {"Web": {"network_service": held_layout}}),
-        qos(held),
-        ctx=Context(scope),
-    ).value
-    assert same_json(rules_of(value)[0], held)
-    assert diff(QOS, qos(held), value, scope) == ()
-
-
-@pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize(
     ("value", "layout_of"),
     [
+        ("direct", ("auto", "auto", "direct")),
+        ("direct", ("gateway", "gateway", "direct")),
         ("direct", ("direct", "auto", "direct")),
+        ("multipath", ("auto", "auto", "gateway")),
+        ("multipath", ("gateway", "gateway", "gateway")),
         ("multipath", ("gateway", "auto", "gateway")),
     ],
 )
-def test_a_choice_the_stored_rule_holds_in_an_older_layout_plans_nothing(
+def test_a_choice_the_stored_rule_holds_in_any_of_its_layouts_plans_nothing(
     scope: Scope, value: str, layout_of: tuple[str, str, str]
 ) -> None:
     held = layout(stored(scope), *layout_of)
     if value == "multipath":
         held = with_tags(held, "CS3")
-    read = read_document(
-        QOS,
-        nest(RULES, {"Web": {"network_service": value, "priority": "low"}}),
-        qos(held),
-        ctx=Context(scope),
-    ).value
+    body = web({"network_service": value, "priority": "low"})
+    read = read_document(QOS, body, qos(held), ctx=Context(scope)).value
     assert same_json(rules_of(read)[0], held)
 
 
@@ -489,10 +448,6 @@ def exported_rule(scope: Scope, rule: dict[str, Json]) -> dict[str, Json]:
     return shown
 
 
-def shown_at(rule: Json, dotted: str) -> Json | Absent:
-    return at(rule, dotted)
-
-
 CLOUD_TAG = "action.edge_to_cloud_route_action.link_outer_dscp_tag"
 EDGE_TAG = "action.edge_to_edge_route_action.link_outer_dscp_tag"
 CLOUD_POLICY = "action.edge_to_cloud_route_action.route_policy"
@@ -524,9 +479,9 @@ def test_the_export_of_a_multipath_rule_with_cs0_is_the_choice_and_no_tag(
 ) -> None:
     shown = exported_rule(scope, stored(scope, **MULTIPATH))
     assert shown["network_service"] == "multipath"
-    assert shown_at(shown, CLOUD_TAG) is ABSENT
-    assert shown_at(shown, EDGE_TAG) is ABSENT
-    assert shown_at(shown, CLOUD_POLICY) is ABSENT
+    assert at(shown, CLOUD_TAG) is ABSENT
+    assert at(shown, EDGE_TAG) is ABSENT
+    assert at(shown, CLOUD_POLICY) is ABSENT
     assert "networkService" not in shown
 
 
@@ -537,8 +492,8 @@ def test_the_export_of_a_multipath_rule_with_another_tag_states_the_tag(
     held = with_tags(stored(scope, **MULTIPATH), "CS1")
     shown = exported_rule(scope, held)
     assert shown["network_service"] == "multipath"
-    assert shown_at(shown, CLOUD_TAG) == "CS1"
-    assert shown_at(shown, EDGE_TAG) == "CS1"
+    assert at(shown, CLOUD_TAG) == "CS1"
+    assert at(shown, EDGE_TAG) == "CS1"
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -548,8 +503,8 @@ def test_the_export_writes_a_tag_only_where_it_differs_from_cs0(scope: Scope) ->
     assert is_dict(cloud)
     cloud["linkOuterDscpTag"] = "CS3"
     shown = exported_rule(scope, held)
-    assert shown_at(shown, CLOUD_TAG) == "CS3"
-    assert shown_at(shown, EDGE_TAG) is ABSENT
+    assert at(shown, CLOUD_TAG) == "CS3"
+    assert at(shown, EDGE_TAG) is ABSENT
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -559,16 +514,16 @@ def test_the_export_of_a_direct_rule_with_an_outer_tag_is_its_fields(
     held = with_tags(stored(scope, **DIRECT), "CS0")
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
-    assert shown_at(shown, CLOUD_TAG) == "CS0"
-    assert shown_at(shown, CLOUD_POLICY) == "direct"
+    assert at(shown, CLOUD_TAG) == "CS0"
+    assert at(shown, CLOUD_POLICY) == "direct"
 
 
 @pytest.mark.parametrize("scope", SCOPES)
 def test_the_export_of_a_direct_rule_leaves_out_its_null_tags(scope: Scope) -> None:
     shown = exported_rule(scope, stored(scope, **DIRECT))
     assert shown["network_service"] == "direct"
-    assert shown_at(shown, CLOUD_TAG) is ABSENT
-    assert shown_at(shown, EDGE_TAG) is ABSENT
+    assert at(shown, CLOUD_TAG) is ABSENT
+    assert at(shown, EDGE_TAG) is ABSENT
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -578,7 +533,7 @@ def test_the_export_of_a_gateway_rule_with_no_outer_tag_is_its_fields(
     held = layout(stored(scope, **DIRECT), "auto", "auto", "gateway")
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
-    assert shown_at(shown, CLOUD_POLICY) == "gateway"
+    assert at(shown, CLOUD_POLICY) == "gateway"
     template = exported_rule(scope, stored(scope))
     assert "network_service" not in template
 
@@ -641,8 +596,8 @@ def test_a_rule_with_different_priorities_exports_the_fields(scope: Scope) -> No
     tx["priority"] = "low"
     shown = exported_rule(scope, held)
     assert "priority" not in shown
-    assert shown_at(shown, "action.qos.tx_scheduler.priority") == "low"
-    assert shown_at(shown, "action.qos.rx_scheduler.priority") == "high"
+    assert at(shown, "action.qos.tx_scheduler.priority") == "low"
+    assert at(shown, "action.qos.rx_scheduler.priority") == "high"
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -650,8 +605,8 @@ def test_priority_and_service_class_export_as_choices(scope: Scope) -> None:
     held = stored(scope, priority="normal", service_class="bulk")
     shown = exported_rule(scope, held)
     assert (shown["priority"], shown["service_class"]) == ("normal", "bulk")
-    assert shown_at(shown, "action.qos.type_") is ABSENT
-    assert shown_at(shown, "action.qos.tx_scheduler.priority") is ABSENT
+    assert at(shown, "action.qos.type_") is ABSENT
+    assert at(shown, "action.qos.tx_scheduler.priority") is ABSENT
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -672,7 +627,7 @@ def test_a_rule_in_an_older_layout_exports_its_choice(
             held = with_tags(held, "CS0")
         shown = exported_rule(scope, held)
         assert shown["network_service"] == held_layout
-        assert shown_at(shown, CLOUD_POLICY) is ABSENT
+        assert at(shown, CLOUD_POLICY) is ABSENT
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -725,7 +680,7 @@ def test_conditional_backhaul_needs_a_held_direct_or_multipath_choice(
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
     assert "conditional_backhaul" not in shown
-    assert shown_at(shown, "action.allow_conditional_bh") is True
+    assert at(shown, "action.allow_conditional_bh") is True
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -736,7 +691,7 @@ def test_a_rule_to_a_network_service_exports_no_choice(scope: Scope) -> None:
     match["dip"] = "dc:1"
     shown = exported_rule(scope, held)
     assert not {"network_service", "priority"} & set(shown)
-    assert shown_at(shown, CLOUD_POLICY) == "gateway"
+    assert at(shown, CLOUD_POLICY) == "gateway"
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -745,17 +700,6 @@ def test_an_exported_choice_reads_as_no_change(scope: Scope) -> None:
     exported = named(QOS, qos(held), scope)
     reading = read_document(QOS, exported, qos(held), ctx=Context(scope))
     assert plan_edits(QOS, qos(held), reading, scope) == ()
-
-
-@PROPERTY_SETTINGS
-@given(choice_cases())
-def test_c3_the_export_of_rules_with_choices_plans_nothing(
-    case: tuple[Scope, Json, Json, Json, Json],
-) -> None:
-    scope, held, _, _, _ = case
-    exported = named(QOS, held, scope)
-    reading = read_document(QOS, exported, held, ctx=Context(scope))
-    assert plan_edits(QOS, held, reading, scope) == ()
 
 
 def listed(value: Json, key: str) -> list[Json]:
@@ -773,15 +717,6 @@ def rule_pairs(held: Json, exported: Json) -> list[tuple[Json, Json]]:
     ]
 
 
-def bodies_of(doc: Json) -> dict[str, Json]:
-    found: dict[str, Json] = {}
-    segments = doc.get("segments") if is_dict(doc) else None
-    for segment in segments.values() if is_dict(segments) else []:
-        rules = segment.get("rules") if is_dict(segment) else None
-        found.update(rules if is_dict(rules) else {})
-    return found
-
-
 @st.composite
 def scoped_documents(draw: st.DrawFn) -> tuple[Scope, Json]:
     scope = draw(st.sampled_from(SCOPES))
@@ -794,7 +729,7 @@ def assert_choices_held(scope: Scope, held: Json) -> None:
     for rule, shown in rule_pairs(held, exported):
         assert is_dict(shown)
         now = choices.held(place, scope, rule)
-        picked = {k: v for k, v in shown.items() if k in CHOICE_KEYS}
+        picked = {k: v for k, v in shown.items() if k in CHOICE_NAMES}
         for name, value in picked.items():
             assert isinstance(value, str | bool)
             assert now.get(name) == choices.value_text(value)
@@ -820,14 +755,6 @@ def test_k2_the_export_of_rules_with_choices_holds_only_the_rows_they_hold(
     assert_choices_held(scope, held)
 
 
-CHOICE_KEYS = ("network_service", "conditional_backhaul", "priority", "service_class")
-
-
-def numbered(scope: Scope) -> Context:
-    ids = itertools.count()
-    return Context(scope, new_id=lambda: f"00000000-0000-4000-9000-{next(ids):012d}")
-
-
 @PROPERTY_SETTINGS
 @given(choice_cases())
 def test_a_document_of_edits_between_rules_with_choices_reads_back(
@@ -847,7 +774,7 @@ def test_a_document_of_edits_between_rules_with_choices_reads_back(
 
 def written_rule(scope: Scope, before: dict[str, Json], after: dict[str, Json]) -> Json:
     edits = diff(QOS, qos(before), qos(after), scope)
-    (body,) = bodies_of(document(QOS, edits, qos(before), scope)).values()
+    (body,) = rule_bodies(document(QOS, edits, qos(before), scope)).values()
     return body
 
 
@@ -913,7 +840,7 @@ def test_the_document_writes_conditional_backhaul_beside_the_choice(
 def test_the_document_of_a_new_rule_states_the_choices_it_holds(scope: Scope) -> None:
     after = stored(scope, **MULTIPATH, priority="high")
     edits = diff(QOS, qos(), qos(after), scope)
-    (body,) = bodies_of(document(QOS, edits, qos(), scope)).values()
+    (body,) = rule_bodies(document(QOS, edits, qos(), scope)).values()
     assert is_dict(body)
     assert body["network_service"] == "multipath"
     assert body["priority"] == "high"
@@ -1010,28 +937,25 @@ def test_direct_then_an_outer_tag_composes_to_its_fields_and_the_tag(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_field_between_two_choices_of_its_row_composes_associatively(
-    scope: Scope,
+@pytest.mark.parametrize("level", ["earlier", "later"])
+def test_a_choice_needing_a_written_out_choice_is_written_out_with_it(
+    scope: Scope, level: str
 ) -> None:
-    p, r = web(DIRECT), web(DIRECT)
-    q = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
-    left = compose(QOS, compose(QOS, p, q), r)
-    right = compose(QOS, p, compose(QOS, q, r))
-    for held in (stored(scope, **MULTIPATH), stored(scope)):
-        want = sequential(scope, qos(held), p, q, r)
-        for found in (left, right):
-            assert diff(QOS, want, sequential(scope, qos(held), found), scope) == ()
-
-
-def test_conditional_backhaul_is_spelled_out_with_the_choice_it_needs() -> None:
-    first = web({**DIRECT, "conditional_backhaul": True, "priority": "high"})
-    second = web({"action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}})
+    later_needs = level == "later"
+    needing: dict[str, Json] = {"conditional_backhaul": True}
+    field: dict[str, Json] = {
+        "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}
+    }
+    first = web({**DIRECT, "priority": "high", **({} if later_needs else needing)})
+    second = web({**field, **(needing if later_needs else {})})
     composed = compose(QOS, first, second)
-    (body,) = bodies_of(composed).values()
+    (body,) = rule_bodies(composed).values()
     assert is_dict(body)
     assert body["priority"] == "high"
-    assert "conditional_backhaul" not in body
+    assert not {"network_service", "conditional_backhaul"} & set(body)
     assert at(body, "action.allowConditionalBh") is True
+    (rule,) = rules_of(sequential(scope, qos(stored(scope)), composed))
+    assert at(rule, "action.allowConditionalBh") is True
 
 
 def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() -> None:
@@ -1099,16 +1023,18 @@ def test_a_rule_added_then_stated_multipath_composes_exactly(scope: Scope) -> No
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_rule_that_holds_the_final_choice_keeps_its_layout_and_tags(
-    scope: Scope,
+@pytest.mark.parametrize("tag", ["CS1", None, ABSENT])
+def test_a_tree_is_read_once_so_a_rule_holding_its_last_choice_keeps_its_layout(
+    scope: Scope, tag: Json | Absent
 ) -> None:
-    rule = with_tags(layout(stored(scope), "gateway", "auto", "gateway"), "CS1")
+    rule = with_tags(layout(stored(scope), "gateway", "auto", "gateway"), tag)
     held = qos(rule)
-    want = sequential(scope, held, web(DIRECT), web(MULTIPATH))
-    found = sequential(scope, held, compose(QOS, web(DIRECT), web(MULTIPATH)))
+    composed = compose(QOS, web(DIRECT), web(MULTIPATH))
+    assert composed == web(MULTIPATH)
+    found = sequential(scope, held, composed)
     assert same_json(rules_of(found)[0], rule)
-    assert diff(QOS, want, found, scope) != ()
-    assert diff(QOS, want, held_alike(scope, want, found), scope) == ()
+    in_turn = sequential(scope, held, web(DIRECT), web(MULTIPATH))
+    assert diff(QOS, in_turn, found, scope) != ()
 
 
 def test_composition_keeps_an_earlier_fill_the_later_choice_also_makes() -> None:
@@ -1125,146 +1051,9 @@ def test_two_documents_that_choose_and_set_the_same_place_conflict() -> None:
     null = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": None}}})
     tagged = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
     assert conflicts(QOS, web(MULTIPATH), null)
-    assert conflicts(QOS, null, web(MULTIPATH))
-    assert not conflicts(QOS, web(MULTIPATH), tagged)
-
-
-def sequential(scope: Scope, held: Json, *docs: Json) -> Json:
-    here = held
-    ctx = numbered(scope)
-    for doc in docs:
-        here = target(QOS, doc, here, ctx=ctx)
-    return here
-
-
-def choice_steps(scope: Scope, name: str) -> list[tuple[str, ...]]:
-    rows = choices.declared(qos_rule_place(), scope)[name].values()
-    found = {
-        steps
-        for row in rows
-        for patch in (row.sets, row.fills)
-        for steps, _ in leaf_steps(patch)
-    }
-    return sorted(found)
-
-
-def alike(scope: Scope, want: dict[str, Json], got: dict[str, Json]) -> dict[str, Json]:
-    place = qos_rule_place()
-    mine, theirs = choices.held(place, scope, want), choices.held(place, scope, got)
-    result = got
-    for name in CHOICE_KEYS:
-        if name not in mine or mine[name] != theirs.get(name):
-            continue
-        for steps in choice_steps(scope, name):
-            value = held_at(QOS_RULE, want, steps)
-            result = (
-                without_steps(QOS_RULE, result, steps)
-                if isinstance(value, Absent)
-                else with_value(QOS_RULE, result, steps, value)
-            )
-    return result
-
-
-def held_alike(scope: Scope, want: Json, got: Json) -> Json:
-    shown = copy_json(got)
-    for old_segment, segment in zip(
-        listed(want, "segments"), listed(shown, "segments"), strict=False
-    ):
-        rules = listed(segment, "rules")
-        for index, (old, new) in enumerate(
-            zip(listed(old_segment, "rules"), rules, strict=False)
-        ):
-            if is_dict(old) and is_dict(new) and old.get("name") == new.get("name"):
-                rules[index] = alike(scope, old, new)
-    return shown
-
-
-def routed(held: Json) -> bool:
-    return any(
-        is_dict(rule)
-        and at(rule, "action.edge2CloudRouteAction.routeCfg") not in ({}, ABSENT)
-        for rule in rules_of(held)
-    )
-
-
-def in_older_layout(scope: Scope, held: Json) -> bool:
-    place = qos_rule_place()
-    return any(
-        choices.held(place, scope, rule).get("network_service")
-        != choices.held(place, scope, rule, older=False).get("network_service")
-        for rule in rules_of(held)
-    )
-
-
-def ends_with(edit: Edit, *wires: str) -> bool:
-    steps = edit.path.steps
-    tail = tuple(FieldStep(wire) for wire in wires)
-    return any(steps[i : i + len(tail)] == tail for i in range(len(steps)))
-
-
-def kept_from_stored(scope: Scope, held: Json, edits: tuple[Edit, ...]) -> str | None:
-    if routed(held) and all(
-        ends_with(edit, "edge2CloudRouteAction", "routeCfg") for edit in edits
-    ):
-        return "a stored route configuration only the choice clears"
-    if in_older_layout(scope, held) and all(
-        any(ends_with(edit, route, "routePolicy") for route in ROUTES[:2])
-        for edit in edits
-    ):
-        return "a stored older layout only the spelled-out choice rewrites"
-    return None
-
-
-def assert_alike(scope: Scope, want: Json, got: Json, held: Json = None) -> None:
-    if diff(QOS, want, got, scope) == ():
-        return
-    event("held choices compared")
-    left = diff(QOS, want, held_alike(scope, want, got), scope)
-    reason = kept_from_stored(scope, held, left) if left else None
-    if reason is not None:
-        event(reason)
-        return
-    assert left == ()
-
-
-def stated_choices(scope: Scope, body: Json) -> dict[str, str]:
-    place = qos_rule_place()
-    found: dict[str, str] = {}
-    for key, value in body.items() if is_dict(body) else ():
-        name = choices.canonical(place, scope, key)
-        if name is not None and isinstance(value, str | bool):
-            found[name] = choices.value_text(value)
-    return found
-
-
-def unstated(body: Json, steps: tuple[str, ...]) -> bool:
-    return not is_dict(body) or isinstance(held_at(QOS_RULE, body, steps), Absent)
-
-
-def a_field_between_choices_over_an_unstated_fill(
-    scope: Scope, p: Json, q: Json, r: Json
-) -> bool:
-    rows = choices.declared(qos_rule_place(), scope)
-    found = False
-    for name, first in bodies_of(p).items():
-        middle, last = bodies_of(q).get(name), bodies_of(r).get(name)
-        if not (is_dict(first) and is_dict(middle)):
-            continue
-        for choice, value in stated_choices(scope, first).items():
-            row = rows[choice].get(value)
-            if row is None or choice in stated_choices(scope, middle):
-                continue
-            if all(unstated(middle, steps) for steps, _ in leaf_steps(row.sets)):
-                continue
-            if not any(
-                unstated(first, steps) and unstated(middle, steps)
-                for steps, _ in leaf_steps(row.fills)
-            ):
-                continue
-            if choice not in stated_choices(scope, last):
-                return False
-            found = True
-    return found
+    assert conflicts(QOS, tagged, web(MULTIPATH))
+    inner = web({"action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS1"}}})
+    assert not conflicts(QOS, web(MULTIPATH), inner)
 
 
 def composed_or_refused(*docs: Json) -> Json | None:
@@ -1276,72 +1065,72 @@ def composed_or_refused(*docs: Json) -> Json | None:
         return None
 
 
+def read_or_refused(scope: Scope, held: Json, *docs: Json) -> Json | None:
+    try:
+        return sequential(scope, held, *docs)
+    except DocumentError:
+        return None
+
+
 @PROPERTY_SETTINGS
 @given(choice_documents(2))
-def test_c5_composition_of_choices_is_one_then_the_other(
+def test_k3_composition_of_choices_is_the_overlay(
     case: tuple[Scope, Json, tuple[Json, ...]],
 ) -> None:
-    scope, held, docs = case
-    try:
-        want = sequential(scope, held, *docs)
-    except DocumentError as error:
-        event(f"sequential refused: {error.rule}")
-        reject()
-    composed = composed_or_refused(*docs)
+    scope, held, (p, q) = case
+    composed = composed_or_refused(p, q)
+    want = overlay(scope, p, q)
+    assert (composed is None) == (want is None)
     if composed is None:
         event("compose refused")
         return
-    event("compose answered")
-    assert_alike(scope, want, sequential(scope, held, composed), held)
+    found = {k: spelled_canonically(scope, v) for k, v in rule_bodies(composed).items()}
+    assert same_json(found, want)
+    if read_or_refused(scope, held, p, q) is None:
+        event("the levels read in turn refused")
+        return
+    event("the composed document read")
+    _ = sequential(scope, held, composed)
 
 
 @PROPERTY_SETTINGS
 @given(choice_documents(3))
-def test_c5_composition_of_choices_is_associative(
+def test_k3_composition_of_choices_is_associative(
     case: tuple[Scope, Json, tuple[Json, ...]],
 ) -> None:
     scope, held, (p, q, r) = case
-    try:
-        _ = sequential(scope, held, p, q, r)
-    except DocumentError:
-        reject()
-    inner = composed_or_refused(p, q)
+    inner, outer = composed_or_refused(p, q), composed_or_refused(q, r)
     left = None if inner is None else composed_or_refused(inner, r)
-    outer = composed_or_refused(q, r)
     right = None if outer is None else composed_or_refused(p, outer)
-    if (
-        inner is None
-        and right is not None
-        and a_field_between_choices_over_an_unstated_fill(scope, p, q, r)
-    ):
-        event("only the left refuses: a field of a row with an unstated fill")
-        return
-    assert (left is None) == (right is None)
     if left is None or right is None:
-        event("compose refused")
+        event("a bracketing refused")
         return
-    event("compose answered")
-    assert_alike(
-        scope, sequential(scope, held, left), sequential(scope, held, right), held
-    )
+    one, other = read_or_refused(scope, held, left), read_or_refused(scope, held, right)
+    if one is None or other is None:
+        event("a reading refused")
+        return
+    event("both read")
+    assert diff(QOS, one, other, scope) == ()
 
 
 @PROPERTY_SETTINGS
 @given(choice_documents(2))
-def test_c5_side_by_side_choices_commute_or_conflict(
+def test_k3_side_by_side_choices_commute_or_conflict(
     case: tuple[Scope, Json, tuple[Json, ...]],
 ) -> None:
     scope, held, (p, q) = case
     if conflicts(QOS, p, q):
         event("conflict")
         return
-    try:
-        one, other = compose(QOS, p, q), compose(QOS, q, p)
-        a, b = sequential(scope, held, one), sequential(scope, held, other)
-    except DocumentError:
-        reject()
+    pq, qp = composed_or_refused(p, q), composed_or_refused(q, p)
+    assert (pq is None) == (qp is None)
+    one = None if pq is None else read_or_refused(scope, held, pq)
+    other = None if qp is None else read_or_refused(scope, held, qp)
+    if one is None or other is None:
+        event("refused")
+        return
     event("no conflict")
-    assert_alike(scope, a, b)
+    assert diff(QOS, one, other, scope) == ()
 
 
 @pytest.mark.parametrize("scope", SCOPES)

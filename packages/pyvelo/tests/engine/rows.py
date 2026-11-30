@@ -1,12 +1,16 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from typing import cast
 
 from pyvelo.engine import choices
+from pyvelo.engine.diff import Edit
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
+from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, node_objects
 from pyvelo.engine.templates import held_at
 
 from .chooser import Chooser, chance
-from .document_support import PROFILE_QOS, QOS_RULE, qos_rule_place
+from .document_support import PROFILE_QOS, QOS, QOS_RULE, over, qos_rule_place
 
 type Steps = tuple[str, ...]
 
@@ -73,3 +77,142 @@ def apply_row(body: dict[str, Json], rng: Chooser) -> dict[str, Json]:
         if chance(rng, 0.7):
             body = with_value(QOS_RULE, body, steps, found)
     return body
+
+
+NEEDS = {"conditional_backhaul": "network_service"}
+
+
+def rule_bodies(doc: Json) -> dict[str, Json]:
+    found: dict[str, Json] = {}
+    segments = doc.get("segments") if is_dict(doc) else None
+    for segment in segments.values() if is_dict(segments) else []:
+        rules = segment.get("rules") if is_dict(segment) else None
+        found.update(rules if is_dict(rules) else {})
+    return found
+
+
+def spelled_canonically(scope: Scope, body: Json) -> Json:
+    if not is_dict(body):
+        return body
+    place = qos_rule_place()
+    return {choices.canonical(place, scope, k) or k: v for k, v in body.items()}
+
+
+def _row(scope: Scope, name: str, value: Json) -> choices.Row | None:
+    text = str(value).lower() if isinstance(value, bool) else value
+    if not isinstance(text, str):
+        return None
+    return choices.declared(qos_rule_place(), scope)[name].get(text)
+
+
+def _stated(body: dict[str, Json], steps: Steps) -> bool:
+    return stated_in(QOS_RULE, body, steps)
+
+
+def _written(scope: Scope, body: dict[str, Json], name: str) -> dict[str, Json]:
+    row = _row(scope, name, body.get(name))
+    if row is None:
+        return body
+    out = {key: value for key, value in body.items() if key != name}
+    for steps, value in leaf_steps(row.sets):
+        out = with_value(QOS_RULE, out, steps, value)
+    return out
+
+
+def _drop(body: dict[str, Json], steps: Steps) -> dict[str, Json]:
+    out = without(QOS_RULE, body, steps)
+    for end in range(len(steps) - 1, 0, -1):
+        if (
+            held_at(QOS_RULE, out, steps[:end])
+            == {}
+            != held_at(QOS_RULE, body, steps[:end])
+        ):
+            out = without(QOS_RULE, out, steps[:end])
+    return out
+
+
+def _dropped(scope: Scope, earlier: dict[str, Json], later: dict[str, Json]) -> Json:
+    rows = choices.declared(qos_rule_place(), scope)
+    for name in (n for n in CHOICE_NAMES if n in later):
+        _ = earlier.pop(name, None)
+        for row in rows[name].values():
+            for patch in (row.sets, row.fills):
+                for steps, _ in leaf_steps(patch):
+                    earlier = _drop(earlier, steps)
+    return earlier
+
+
+def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
+    later = cast("dict[str, Json]", spelled_canonically(scope, q))
+    earlier = cast(
+        "dict[str, Json]",
+        _dropped(scope, cast("dict[str, Json]", spelled_canonically(scope, p)), later),
+    )
+    for name in CHOICE_NAMES:
+        row = _row(scope, name, earlier.get(name))
+        if name in later or row is None:
+            continue
+        if not any(_stated(later, steps) for steps, _ in leaf_steps(row.sets)):
+            continue
+        if any(
+            not _stated(earlier, steps) and not _stated(later, steps)
+            for steps, _ in leaf_steps(row.fills)
+        ):
+            return None
+        earlier = _written(scope, earlier, name)
+        for needing in (n for n, needed in NEEDS.items() if needed == name):
+            earlier = _written(scope, earlier, needing)
+            later = _written(scope, later, needing)
+    return over(earlier, later)
+
+
+def overlay(scope: Scope, p: Json, q: Json) -> dict[str, Json] | None:
+    first, then = rule_bodies(p), rule_bodies(q)
+    out: dict[str, Json] = {}
+    for name in {**first, **then}:
+        if name in first and name in then:
+            found = _overlaid_rule(scope, first[name], then[name])
+            if found is None:
+                return None
+            out[name] = found
+        else:
+            out[name] = spelled_canonically(scope, then.get(name, first.get(name)))
+    return out
+
+
+def _listed(value: Json) -> list[Json]:
+    if is_dict(value):
+        return list(value.values())
+    return value if isinstance(value, list) else []
+
+
+def _stated_names(docs: tuple[Json, ...]) -> set[str]:
+    place = qos_rule_place()
+    return {
+        name
+        for doc in docs
+        for segment in _listed(doc.get("segments") if is_dict(doc) else None)
+        for rule in _listed(segment.get("rules") if is_dict(segment) else None)
+        for key in (rule if is_dict(rule) else {})
+        if (name := choices.canonical(place, PROFILE_QOS, key)) is not None
+    }
+
+
+def at_stated_choices(
+    root: Object, docs: tuple[Json, ...], edits: Iterable[Edit]
+) -> bool:
+    if root.cls is not QOS.cls:
+        return False
+    rows = choices.declared(qos_rule_place(), PROFILE_QOS)
+    paths = {
+        steps
+        for name in _stated_names(docs)
+        for row in rows[name].values()
+        for patch in (row.sets, row.fills)
+        for steps, _ in leaf_steps(patch)
+    }
+    tails = [
+        tuple(s.wire if isinstance(s, FieldStep) else None for s in e.path.steps[4:])
+        for e in edits
+    ]
+    return bool(paths) and all(tail in paths for tail in tails)

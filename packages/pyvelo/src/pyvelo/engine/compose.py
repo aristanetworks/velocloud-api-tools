@@ -426,31 +426,6 @@ def _found_in(
     return found, entry.op == "delete" or new is not None or len(found) > 1
 
 
-def _choice_name(
-    at: Place, scope: Scope, entry: Stated | Chosen | Refused
-) -> str | None:
-    if (
-        isinstance(entry, Refused)
-        and entry.rule == "unknown_key"
-        and entry.key is not None
-        and isinstance(entry.source, str | bool)
-    ):
-        return choices.canonical(at, scope, entry.key)
-    return None
-
-
-def _chosen_in(at: Place, scope: Scope, fields: Fields) -> Fields:
-    names = [_choice_name(at, scope, entry) for entry in fields.stated]
-    out: list[Stated | Chosen | Refused] = []
-    for entry, name in zip(fields.stated, names, strict=True):
-        if name is not None and names.count(name) == 1 and isinstance(entry, Refused):
-            path = fields.path.child(FieldStep(cast("str", entry.key)))
-            out.append(Chosen(path, name, cast("str | bool", entry.source)))
-        else:
-            out.append(entry)
-    return Fields(fields.path, tuple(out))
-
-
 def _members(obj: Object, group: Group, doc: Mapping[str, object]) -> list[str]:
     wires = {obj.field(attr).wire for attr in group.members}
     return [k for k in doc if (n := obj.by_key(k)) is not None and n.wire in wires]
@@ -598,29 +573,28 @@ class _Composer:
         return Fields(here.path, tuple(out.values()))
 
     def choosing(self, at: Place, pf: Fields, qf: Fields) -> tuple[Fields, Fields]:
-        pf, qf = _chosen_in(at, self.scope, pf), _chosen_in(at, self.scope, qf)
-        later = {e.name: e for e in qf.stated if isinstance(e, Chosen)}
-        for name in [e.name for e in pf.stated if isinstance(e, Chosen)]:
-            e = next(
-                (e for e in pf.stated if isinstance(e, Chosen) and e.name == name), None
-            )
-            if e is None or name in later:
-                continue
-            steps = choices.collides(at, self.scope, e, qf)
-            if steps is None:
-                continue
-            if choices.unfilled(at, self.scope, e, (pf, qf)):
+        pf = choices.recognized_in(at, self.scope, pf)
+        qf = choices.recognized_in(at, self.scope, qf)
+        while (found := choices.overrun(at, self.scope, pf, qf)) is not None:
+            chosen, steps = found
+            if choices.unfilled(at, self.scope, chosen, (pf, qf)):
                 where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
-                raise self.refuse(where, e.path)
-            body = choices.spelled_out(
-                at, self.scope, e, cast("dict[str, Json]", unparse(pf))
+                raise self.refuse(where, chosen.path)
+            bodies = (
+                cast("dict[str, Json]", unparse(pf)),
+                cast("dict[str, Json]", unparse(qf)),
             )
-            there = Place(pf.path, at.node, at.field)
-            spelled = cast("Fields", parse_value(there, body, None))
-            pf = _chosen_in(at, self.scope, spelled)
-        for e in later.values():
-            pf = choices.cleared(at, self.scope, e, pf)
-        return pf, qf
+            written = choices.written_out(at, self.scope, chosen, bodies)
+            pf, qf = (
+                self.reparsed(at, f, body)
+                for f, body in zip((pf, qf), written, strict=True)
+            )
+        return choices.cleared(at, self.scope, pf, qf), qf
+
+    def reparsed(self, at: Place, fields: Fields, body: dict[str, Json]) -> Fields:
+        there = Place(fields.path, at.node, at.field)
+        read = cast("Fields", parse_value(there, body, None))
+        return choices.recognized_in(at, self.scope, read)
 
     def check_new(
         self,
@@ -1018,8 +992,12 @@ class _Conflicts:
                 return
             chosen = _object_at(here, pj, qj)
         pf, qf = _as(chosen, p, Fields), _as(chosen, q, Fields)
-        pf, qf = _chosen_in(chosen, self.scope, pf), _chosen_in(chosen, self.scope, qf)
-        self.overlaps(chosen, (pf, qf), path)
+        pf = choices.recognized_in(chosen, self.scope, pf)
+        qf = choices.recognized_in(chosen, self.scope, qf)
+        self.found.extend(
+            path.child(FieldStep(e.name))
+            for e in choices.contends(chosen, self.scope, pf, qf)
+        )
         obj = cast("Object", chosen.node)
         first = _held(pf)
         held = {n.wire: key for key in first if (n := obj.by_key(key)) is not None}
@@ -1035,22 +1013,6 @@ class _Conflicts:
                     _value(chosen, named, entry, qf.path),
                     path.child(FieldStep(named.wire)),
                 )
-
-    def overlaps(self, at: Place, pair: tuple[Fields, Fields], path: Path) -> None:
-        for mine, theirs in (pair, (pair[1], pair[0])):
-            for entry in mine.stated:
-                if not isinstance(entry, Chosen):
-                    continue
-                other = next(
-                    (
-                        e
-                        for e in theirs.stated
-                        if isinstance(e, Chosen) and e.name == entry.name
-                    ),
-                    None,
-                )
-                if other is None and choices.contends(at, self.scope, entry, theirs):
-                    self.found.append(path.child(FieldStep(entry.name)))
 
     def operations(self, at: Place, p: Items, q: Items, path: Path) -> None:
         if (
