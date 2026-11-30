@@ -140,6 +140,36 @@ def test_composing_two_profile_documents_keeps_a_key_on_a_later_item() -> None:
     assert diff(root, want, found, scope) == ()
 
 
+_GATEWAYS = [f"00000000-0000-0000-0000-00000000000{n}" for n in (3, 2, 1, 0)]
+
+
+def _moved(gateway: str) -> Json:
+    after: Json = {"_position": {"after": _GATEWAYS[1]}}
+    return {"segments": {"a": {"handOffGateways": {"gatewayList": {gateway: after}}}}}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "the first move turns the hand-off gateways' legacy override flag on when the "
+        "two documents are read one after the other, while their composition, whose "
+        "moves put the list back as stored, turns nothing on"
+    ),
+)
+def test_two_moves_that_restore_a_gateway_list_compose_as_read_in_turn() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    listed: list[Json] = [{"logicalId": g} for g in _GATEWAYS]
+    gateways: Json = {"gatewayList": listed, "override": False}
+    stored_: Json = {
+        "segments": [{"segment": {"name": "a"}, "handOffGateways": gateways}]
+    }
+    first, second = _moved(_GATEWAYS[3]), _moved(_GATEWAYS[2])
+    want = _one_then_the_other_from_in(scope, stored_, first, second)
+    found = _one_then_the_other_from_in(scope, stored_, compose(root, first, second))
+    assert diff(root, want, found, scope) == ()
+
+
 FIRST_RULE: Json = {"name": "", "match": {}, "action": {"type": "port_forwarding"}}
 LEFT: Json = {
     "firewall_enabled": True,
