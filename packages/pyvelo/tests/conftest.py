@@ -135,6 +135,7 @@ def _unfiltered(config: pytest.Config) -> bool:
 
 
 _STALE: list[str] = []
+_SUMMARY: list[str] = []
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
@@ -154,13 +155,24 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         _STALE.extend(target_parity.stale(target_parity.COLLECTED))
     if target_parity.SEEN or target_parity.RAN or _STALE:
         ran = {} if target_parity.updating() else target_parity.RAN
-        target_parity.write_report(
-            session.config.rootpath / ".pytest_cache" / "parity-report.json",
-            target_parity.report_of(target_parity.SEEN, ran, _STALE),
+        report = target_parity.report_of(
+            target_parity.SEEN, ran, _STALE, unfiltered=unfiltered
         )
+        target_parity.write_report(
+            session.config.rootpath / ".pytest_cache" / "parity-report.json", report
+        )
+        line = target_parity.summary_line(
+            "target parity",
+            cast("dict[str, object]", report["counts"]),
+            "parity-report.json",
+        )
+        if line is not None:
+            _SUMMARY.append(line)
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     if target_parity.reporting():
         for line in target_parity.summary(target_parity.SEEN):
             terminalreporter.write_line(line)
+    for line in _SUMMARY:
+        terminalreporter.write_line(line)

@@ -1062,7 +1062,11 @@ def write_golden(
 
 
 def report_of(
-    seen: list[list[str]], ran: Mapping[str, list[str]], stale_lines: list[str]
+    seen: list[list[str]],
+    ran: Mapping[str, list[str]],
+    stale_lines: list[str],
+    *,
+    unfiltered: bool,
 ) -> dict[str, object]:
     kinds = Counter(r[2] for r in seen)
     counts: dict[str, int] = {"merges": len(seen)}
@@ -1083,6 +1087,7 @@ def report_of(
     if stale_lines:
         counts["golden_stale"] = len(stale_lines)
     return {
+        "unfiltered": unfiltered,
         "counts": counts,
         "unlisted": [
             {"node": r[0], "class": r[1], "path": r[4], "digest": r[5]}
@@ -1099,6 +1104,18 @@ def write_report(path: FilePath, report: Mapping[str, object]) -> None:
         path.parent.mkdir(parents=True)
         _ = (path.parent / ".gitignore").write_text("*\n")
     _ = path.write_text(json.dumps(report, indent=1) + "\n")
+
+
+def summary_line(label: str, counts: Mapping[str, object], name: str) -> str | None:
+    found = {
+        key: counts[key]
+        for key in ("unlisted", "golden_changed", "golden_stale")
+        if counts.get(key)
+    }
+    if not found:
+        return None
+    parts = ", ".join(f"{n} {key.replace('_', ' ')}" for key, n in found.items())
+    return f"{label}: {parts} (see .pytest_cache/{name})"
 
 
 def summary(seen: list[list[str]]) -> list[str]:

@@ -36,6 +36,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lines_of,
     report_of,
     stale,
+    summary_line,
     watched,
     write_golden,
     write_report,
@@ -369,7 +370,7 @@ def test_a_known_defect_line_sorts_after_every_reading_change() -> None:
 def test_a_merge_outside_the_golden_that_differs_is_unlisted_in_the_report() -> None:
     outcome = compare(_Rows, {"count": 1}, {"count": 2}, {"count": 3}, CTX)
     seen = [["n::t", "_Rows", outcome.kind, "", outcome.where, outcome.digest]]
-    report = report_of(seen, {"n::t": []}, [])
+    report = report_of(seen, {"n::t": []}, [], unfiltered=True)
     assert report["counts"] == {"merges": 1, "unlisted": 1}
     assert report["unlisted"] == [
         {"node": "n::t", "class": "_Rows", "path": ".count", "digest": outcome.digest}
@@ -379,7 +380,7 @@ def test_a_merge_outside_the_golden_that_differs_is_unlisted_in_the_report() -> 
 def test_a_difference_from_the_golden_lines_is_a_report_entry() -> None:
     listed = [("_Rows", Outcome("listed", "null_sets_null", ".count", "a1"))]
     ran = {"nowhere::test": lines_of("nowhere::test", listed)}
-    report = report_of([], ran, ["gone::t\tnull_sets_null\t1"])
+    report = report_of([], ran, ["gone::t\tnull_sets_null\t1"], unfiltered=True)
     assert report["golden_changed"] == [
         {"node": "nowhere::test", "expected": [], "produced": ran["nowhere::test"]}
     ]
@@ -395,7 +396,7 @@ def test_a_report_counts_each_kind_and_each_listed_category() -> None:
         ["a::t", "_Rows", "listed", "null_sets_null", ".count", "d"],
         ["a::t", "_Rows", "listed", "null_sets_null", ".count", "d"],
     ]
-    assert report_of(seen, {}, [])["counts"] == {
+    assert report_of(seen, {}, [], unfiltered=True)["counts"] == {
         "merges": 5,
         "same": 1,
         "both_refused": 1,
@@ -409,8 +410,9 @@ def test_a_report_is_written_where_asked_even_below_a_missing_directory(
     tmp_path: FilePath,
 ) -> None:
     path = tmp_path / "cache" / "parity-report.json"
-    write_report(path, report_of([], {}, []))
+    write_report(path, report_of([], {}, [], unfiltered=False))
     assert json.loads(path.read_text()) == {
+        "unfiltered": False,
         "counts": {"merges": 0},
         "unlisted": [],
         "golden_changed": [],
@@ -528,3 +530,11 @@ def test_an_engine_lookup_error_is_a_difference_not_a_refusal(
     monkeypatch.setattr(target_parity, "read_document", lookup)
     outcome = compare(_Rows, {}, {"count": 1}, refusal("no_item"), CTX)
     assert (outcome.kind, outcome.where) == ("unlisted", "engine raised KeyError")
+
+
+def test_the_terminal_line_appears_only_when_there_is_something_to_look_at() -> None:
+    quiet = {"unlisted": 0, "golden_stale": 0}
+    assert summary_line("parity", quiet, "r.json") is None
+    assert summary_line("parity", {"unlisted": 2, "golden_stale": 1}, "r.json") == (
+        "parity: 2 unlisted, 1 golden stale (see .pytest_cache/r.json)"
+    )
