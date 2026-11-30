@@ -45,6 +45,13 @@ def rules_place() -> Place:
     return field_place(segment, segment.node.field("rules"))
 
 
+def qos_rule_place() -> Place:
+    return item_place(rules_place(), AtStep(0))
+
+
+QOS_RULE = cast("Object", qos_rule_place().node)
+
+
 def rules_of(value: Json) -> list[Json]:
     assert isinstance(value, dict)
     segments = value["segments"]

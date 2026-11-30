@@ -8,8 +8,6 @@ from pyvelo.engine.grammar import (
     key_parts,
     keyed,
     keyed_body,
-    node_objects,
-    node_variants,
     parse,
     parse_at,
     parse_value,
@@ -37,6 +35,7 @@ from pyvelo.engine.pairing import (
 )
 from pyvelo.engine.parsed import (
     Choice,
+    Chosen,
     Entries,
     EntryStatement,
     Exact,
@@ -82,6 +81,8 @@ from pyvelo.engine.schema import (
     Positional,
     Tag,
     Union,
+    node_objects,
+    node_variants,
 )
 from pyvelo.engine.text import KeyScalar, key_text
 
@@ -89,7 +90,7 @@ type _Value = Given | Null | Mask | Pin | Fields | Choice | Exact | Items | Entr
 
 type _Mapping = Fields | Items | Entries | Choice
 
-type _Held = dict[str, Stated | Refused]
+type _Held = dict[str, Stated | Chosen | Refused]
 
 
 def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
@@ -186,17 +187,30 @@ def _key(entry: ItemStatement | EntryStatement | Refused) -> str:
     return cast("str", entry.key)
 
 
-def _json(statement: Statement | Stated) -> Json:
-    return unparse(statement.value if isinstance(statement, Stated) else statement)
+def _json(statement: Statement | Stated | Chosen) -> Json:
+    match statement:
+        case Stated(value=value):
+            return unparse(value)
+        case Chosen(value=value):
+            return value
+        case _:
+            return unparse(statement)
 
 
 def _held(fields: Fields) -> _Held:
-    return {cast("str", entry.key): entry for entry in fields.stated}
+    return {
+        entry.name if isinstance(entry, Chosen) else cast("str", entry.key): entry
+        for entry in fields.stated
+    }
 
 
-def _value(at: Place, named: Field, entry: Stated | Refused, within: Path) -> Statement:
+def _value(
+    at: Place, named: Field, entry: Stated | Chosen | Refused, within: Path
+) -> Statement:
     if isinstance(entry, Stated):
         return entry.value
+    if isinstance(entry, Chosen):
+        raise TypeError("a choice is not the value of a field")
     here = field_place(at, named)
     there = Place(within.child(FieldStep(named.wire)), here.node, here.field)
     return parse_at(there, entry.source, None)
@@ -422,7 +436,9 @@ class _Composer:
     disagreed: bool = False
     built: int = 0
 
-    def replaced[S: Statement | Stated](self, p: Statement | Stated, q: S) -> S:
+    def replaced[S: Statement | Stated | Chosen](
+        self, p: Statement | Stated | Chosen, q: S
+    ) -> S:
         if self.inheritable and not same_json(_json(p), _json(q)):
             self.disagreed = True
         return q
@@ -553,7 +569,7 @@ class _Composer:
     def check_new(
         self,
         at: tuple[Place, Field],
-        q: Stated | Refused,
+        q: Stated | Chosen | Refused,
         paths: tuple[Path, Path],
         *,
         governed: bool,

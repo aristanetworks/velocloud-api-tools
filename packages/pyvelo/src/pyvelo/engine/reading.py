@@ -2,7 +2,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
-from pyvelo.engine import layers, legacy
+from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.diff import (
     diff_at,
 )
@@ -11,8 +11,6 @@ from pyvelo.engine.grammar import (
     key_parts,
     key_shown,
     keyed,
-    node_objects,
-    node_variants,
     parse_at,
     parse_value,
     selector_at,
@@ -63,6 +61,7 @@ from pyvelo.engine.pairing import (
 )
 from pyvelo.engine.parsed import (
     Choice,
+    Chosen,
     Edge,
     Entries,
     EntryStatement,
@@ -122,6 +121,8 @@ from pyvelo.engine.schema import (
     Union,
     Whole,
     check_value,
+    node_objects,
+    node_variants,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
 from pyvelo.engine.templates import templated
@@ -646,6 +647,7 @@ class Reader:
                     within, named, value, built=not is_dict(stored)
                 )
         result = self.assembled(place, obj, stored, outcomes)
+        result = self.chosen(place, fields, stored, result)
         if result is None:
             return stored if is_dict(stored) else {}
         turned = (
@@ -660,6 +662,24 @@ class Reader:
                     raise DocumentError(at, "flag_contradicts")
                 self.reached.append(at)
         return turned
+
+    def chosen(
+        self,
+        place: Place,
+        fields: Fields,
+        stored: Value,
+        result: dict[str, Json] | None,
+    ) -> dict[str, Json] | None:
+        picks = {e.name: e.value for e in fields.stated if isinstance(e, Chosen)}
+        if not picks:
+            return result
+        expansion = choices.expand(place, self.scope, picks, fields, stored)
+        base = result if result is not None else stored if is_dict(stored) else {}
+        after = choices.applied(place, base, expansion, fields)
+        if after is base:
+            return result
+        self.reached.extend(choices.reached(place, expansion))
+        return after
 
     def assembled(
         self,

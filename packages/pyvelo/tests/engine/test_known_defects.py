@@ -112,6 +112,31 @@ def test_composing_two_edge_device_settings_documents_equals_reading_both() -> N
     assert diff(root, want, found, scope) == ()
 
 
+SECOND_IN_THE_SECOND_SITE: Json = {
+    "segments": {
+        "a": {"css": {"sites": [{"data": {}}, {"data": {"pskType": "alpha"}}]}}
+    }
+}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "the second document's key on the second item of the first document's list "
+        "value is folded into that list, where reading refuses it as unknown"
+    ),
+)
+def test_composing_two_profile_documents_keeps_a_key_on_a_later_item() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    stored: Json = {"segments": [{"segment": {"name": "a"}, "css": {"sites": []}}]}
+    want = _one_then_the_other_from_in(scope, stored, FIRST, SECOND_IN_THE_SECOND_SITE)
+    found = _one_then_the_other_from_in(
+        scope, stored, compose(root, FIRST, SECOND_IN_THE_SECOND_SITE)
+    )
+    assert diff(root, want, found, scope) == ()
+
+
 FIRST_RULE: Json = {"name": "", "match": {}, "action": {"type": "port_forwarding"}}
 LEFT: Json = {
     "firewall_enabled": True,

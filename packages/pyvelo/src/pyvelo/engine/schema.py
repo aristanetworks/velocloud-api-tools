@@ -219,6 +219,14 @@ class Object:
         return self.by_wire_or_key.get(key)
 
 
+def node_variants(node: Node) -> tuple[Node, ...]:
+    return node.variants if isinstance(node, Union) else (node,)
+
+
+def node_objects(node: Node) -> list[Object]:
+    return [v for v in node_variants(node) if isinstance(v, Object)]
+
+
 @functools.cache
 def schema_of(cls: type[BaseModel]) -> Object:
     origin = cls.__pydantic_generic_metadata__["origin"]

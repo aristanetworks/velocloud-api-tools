@@ -42,6 +42,8 @@ type DocumentRule = Literal[
     "not_expressible",
     "flag_contradicts",
     "ref_row_unowned",
+    "choice_and_field",
+    "choice_unsupported",
 ]
 
 

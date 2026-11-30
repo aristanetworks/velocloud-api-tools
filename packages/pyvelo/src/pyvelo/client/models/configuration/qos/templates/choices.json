@@ -1,0 +1,131 @@
+{
+  "refused_at": {"at": "match.dip", "starts": "dc:"},
+  "choices": [
+    {
+      "name": "network_service",
+      "alias": "networkService",
+      "values": {
+        "direct": {
+          "sets": {
+            "action": {
+              "routeType": "edge2Any",
+              "edge2EdgeRouteAction": {"routePolicy": "auto"},
+              "edge2DataCenterRouteAction": {"routePolicy": "auto"},
+              "edge2CloudRouteAction": {"routePolicy": "direct", "routeCfg": {}}
+            }
+          },
+          "holds": [
+            {
+              "action": {
+                "edge2EdgeRouteAction": {"routePolicy": "gateway"},
+                "edge2DataCenterRouteAction": {"routePolicy": "gateway"}
+              }
+            },
+            {
+              "action": {
+                "edge2EdgeRouteAction": {"routePolicy": "direct"}
+              }
+            }
+          ]
+        },
+        "multipath": {
+          "sets": {
+            "action": {
+              "routeType": "edge2Any",
+              "edge2EdgeRouteAction": {"routePolicy": "auto"},
+              "edge2DataCenterRouteAction": {"routePolicy": "auto"},
+              "edge2CloudRouteAction": {"routePolicy": "gateway", "routeCfg": {}}
+            }
+          },
+          "fills": {
+            "action": {
+              "edge2EdgeRouteAction": {"linkOuterDscpTag": "CS0"},
+              "edge2DataCenterRouteAction": {"linkOuterDscpTag": "CS0"},
+              "edge2CloudRouteAction": {"linkOuterDscpTag": "CS0"}
+            }
+          },
+          "holds": [
+            {
+              "action": {
+                "edge2EdgeRouteAction": {"routePolicy": "gateway"},
+                "edge2DataCenterRouteAction": {"routePolicy": "gateway"}
+              }
+            },
+            {
+              "action": {
+                "edge2EdgeRouteAction": {"routePolicy": "gateway"}
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "conditional_backhaul",
+      "alias": "conditionalBackhaul",
+      "needs": {"choice": "network_service", "values": ["direct", "multipath"]},
+      "values": {
+        "true": {
+          "sets": {
+            "action": {
+              "allowConditionalBh": true,
+              "userDisableConditionalBh": false
+            }
+          }
+        },
+        "false": {
+          "sets": {
+            "action": {
+              "allowConditionalBh": false,
+              "userDisableConditionalBh": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "priority",
+      "values": {
+        "high": {
+          "sets": {
+            "action": {
+              "QoS": {
+                "txScheduler": {"priority": "high"},
+                "rxScheduler": {"priority": "high"}
+              }
+            }
+          }
+        },
+        "normal": {
+          "sets": {
+            "action": {
+              "QoS": {
+                "txScheduler": {"priority": "normal"},
+                "rxScheduler": {"priority": "normal"}
+              }
+            }
+          }
+        },
+        "low": {
+          "sets": {
+            "action": {
+              "QoS": {
+                "txScheduler": {"priority": "low"},
+                "rxScheduler": {"priority": "low"}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "service_class",
+      "alias": "serviceClass",
+      "values": {
+        "realtime": {"sets": {"action": {"QoS": {"type": "realtime"}}}},
+        "transactional": {"sets": {"action": {"QoS": {"type": "transactional"}}}},
+        "bulk": {"sets": {"action": {"QoS": {"type": "bulk"}}}}
+      }
+    }
+  ]
+}

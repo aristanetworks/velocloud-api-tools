@@ -13,7 +13,6 @@ from pyvelo.engine.diff import (
 from pyvelo.engine.grammar import (
     entry_statement,
     entry_step,
-    node_objects,
     parse,
     parse_at,
     selector_at,
@@ -86,6 +85,7 @@ from pyvelo.engine.schema import (
     Object,
     Union,
     Whole,
+    node_objects,
 )
 from pyvelo.engine.text import key_text
 

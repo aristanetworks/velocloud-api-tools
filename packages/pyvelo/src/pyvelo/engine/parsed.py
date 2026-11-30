@@ -80,9 +80,16 @@ class Stated:
 
 
 @dataclass(frozen=True, slots=True)
+class Chosen:
+    path: Path
+    name: str
+    value: str | bool
+
+
+@dataclass(frozen=True, slots=True)
 class Fields:
     path: Path
-    stated: tuple[Stated | Refused, ...]
+    stated: tuple[Stated | Chosen | Refused, ...]
 
 
 @dataclass(frozen=True, slots=True)

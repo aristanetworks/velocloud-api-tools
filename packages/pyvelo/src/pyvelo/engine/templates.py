@@ -5,13 +5,12 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast
 
-from pyvelo.engine.grammar import node_objects
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope, field_place
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
 
 PACKAGE: Final = "pyvelo.client.models.configuration"
 
@@ -66,21 +65,27 @@ def pattern(module: str, text: str) -> OwnedPattern:
     return parse_owned(text, schema_of(MODULE_ROOTS[module]))
 
 
-def _declared(place: Place, scope: Scope) -> Declared | None:
+def declaration(
+    table: tuple[Declared, ...], place: Place, scope: Scope | None
+) -> Declared | None:
     steps = place.path.steps
-    if scope.module is None or not steps:
+    if scope is None or scope.module is None or not steps:
         return None
     where = Path(steps[:-1])
     return next(
         (
             row
-            for row in TABLE
+            for row in table
             if row.module == scope.module
             and row.layer in {"both", scope.layer}
             and matches(pattern(row.module, row.place), where)
         ),
         None,
     )
+
+
+def _declared(place: Place, scope: Scope) -> Declared | None:
+    return declaration(TABLE, place, scope)
 
 
 def template_for(place: Place, scope: Scope) -> Json | Absent:
@@ -90,7 +95,7 @@ def template_for(place: Place, scope: Scope) -> Json | Absent:
     return copy_json(loaded(row.file).rule)
 
 
-def _stated(obj: Object, body: Json, steps: tuple[str, ...]) -> Value:
+def held_at(obj: Object, body: Value, steps: tuple[str, ...]) -> Value:
     value: Value = body
     node = obj
     for step in steps:
@@ -148,9 +153,9 @@ def templated(place: Place, scope: Scope, value: dict[str, Json]) -> dict[str, J
         return value
     template = loaded(row.file)
     rule = copy_json(template.rule)
-    stated = _stated(place.node, value, template.switch)
+    stated = held_at(place.node, value, template.switch)
     if isinstance(stated, Absent):
-        stated = _stated(place.node, rule, template.switch)
+        stated = held_at(place.node, rule, template.switch)
     if isinstance(stated, str):
         for steps in template.drops.get(stated, ()):
             _pruned(rule, steps)

@@ -2,6 +2,7 @@ import math
 from collections.abc import Iterator
 from typing import cast
 
+from pyvelo.engine import choices
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -20,6 +21,7 @@ from pyvelo.engine.pairing import (
 from pyvelo.engine.parsed import NEW as NEW  # noqa: PLC0414 (grammar still exports it)
 from pyvelo.engine.parsed import (
     Choice,
+    Chosen,
     Edge,
     Entries,
     EntryStatement,
@@ -65,14 +67,11 @@ from pyvelo.engine.schema import (
     Node,
     Object,
     Union,
+    node_objects,
+    node_variants,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
-
-
-def node_variants(node: Node) -> tuple[Node, ...]:
-    return node.variants if isinstance(node, Union) else (node,)
-
 
 PIN = "_pin"
 
@@ -150,10 +149,6 @@ def selector_at(at: Place, text: str) -> Selector:
 def writable_selector(at: Place, text: str) -> bool:
     found = selector_at(at, text)
     return found.form != "new" and found.key is not None and key_text(found.key) == text
-
-
-def node_objects(node: Node) -> list[Object]:
-    return [v for v in node_variants(node) if isinstance(v, Object)]
 
 
 def _same_part(given: Json, part: KeyScalar, *, fold: bool) -> bool:
@@ -316,11 +311,14 @@ def _fields(
     place: Place, obj: Object, document: dict[str, Json], scope: Scope | None
 ) -> Fields:
     at = Place(place.path, obj, place.field)
-    stated: list[Stated | Refused] = []
+    stated: list[Stated | Chosen | Refused] = []
     seen: set[str] = set()
+    named = choices.declared(at, scope)
     for key, value in document.items():
         field = obj.by_key(key)
-        if key.startswith("_") or field is None:
+        if field is None and key in named:
+            stated.append(_chosen(at, scope, key, value, seen))
+        elif key.startswith("_") or field is None:
             stated.append(unmodeled(key, value))
         elif field.wire in seen:
             stated.append(Refused("duplicate", value, key))
@@ -329,6 +327,18 @@ def _fields(
             there = field_place(at, field)
             stated.append(Stated(key, field, _field(there, field, value, scope)))
     return Fields(place.path, tuple(stated))
+
+
+def _chosen(
+    at: Place, scope: Scope | None, key: str, value: Json, seen: set[str]
+) -> Chosen | Refused:
+    name = cast("str", choices.canonical(at, scope, key))
+    if name in seen:
+        return Refused("duplicate", value, key)
+    seen.add(name)
+    if not isinstance(value, str | bool):
+        return Refused("invalid", value, key)
+    return Chosen(at.path.child(FieldStep(key)), key, value)
 
 
 def _reading(
@@ -420,11 +430,13 @@ def parse(root: Object, document: Json, scope: Scope | None) -> Parsed:
 
 
 def _mapped(
-    item: Stated | Refused | ItemStatement | EntryStatement,
+    item: Stated | Chosen | Refused | ItemStatement | EntryStatement,
 ) -> tuple[str, Json]:
     match item:
         case Stated(key=key, value=value):
             return key, unparse(value)
+        case Chosen(name=name, value=value):
+            return name, value
         case Refused(key=str() as key, source=source):
             return key, source
         case Refused():
@@ -482,7 +494,9 @@ def unparse(statement: Statement | Parsed) -> Json:
             return _composite(statement)
 
 
-type _Part = Statement | Stated | ItemStatement | EntryStatement | Position | None
+type _Part = (
+    Statement | Stated | Chosen | ItemStatement | EntryStatement | Position | None
+)
 
 
 def _below(node: Pin | Fields | Items | Entries | Choice | Exact) -> tuple[_Part, ...]:

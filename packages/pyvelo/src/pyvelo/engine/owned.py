@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from pyvelo.engine import layers
-from pyvelo.engine.grammar import node_variants
 from pyvelo.engine.json import (
     Json,
     is_dict,
@@ -28,6 +27,7 @@ from pyvelo.engine.schema import (
     Node,
     Object,
     Tuple,
+    node_variants,
 )
 from pyvelo.engine.text import key_text
 

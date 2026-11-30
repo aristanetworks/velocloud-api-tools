@@ -6,7 +6,7 @@ from typing import Literal, get_args
 
 from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
-from pyvelo.engine import layers
+from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import diff, diff_at
 from pyvelo.engine.document import (
     Context,
@@ -68,17 +68,19 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import is_secret
-from pyvelo.engine.templates import templated
+from pyvelo.engine.templates import held_at, templated
 from pyvelo.engine.text import KeyScalar
 
 from .conform import conforms
-from .generate import Chooser, generate, opaque
+from .document_support import EDGE_QOS, PROFILE_QOS, QOS_RULE, qos, qos_rule_place
+from .generate import Chooser, chance, generate, opaque
 from .mutate import MUTATIONS, edit
 
 __all__ = [
     "MUTATIONS",
     "PROPERTY_SETTINGS",
     "cases_of_two",
+    "choice_cases",
     "completed",
     "conforms",
     "documents",
@@ -744,3 +746,225 @@ def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     if form == 3:
         return _subset(doc, rng)
     return _with_operations(root, doc, stripped, scope, rng)
+
+
+type ChoiceCase = tuple[Scope, Json, Json, Json]
+
+_ROUTES = (
+    "edge2EdgeRouteAction",
+    "edge2DataCenterRouteAction",
+    "edge2CloudRouteAction",
+)
+_LAYOUTS = (
+    ("auto", "auto", "direct"),
+    ("auto", "auto", "gateway"),
+    ("gateway", "gateway", "direct"),
+    ("gateway", "gateway", "gateway"),
+    ("direct", "auto", "direct"),
+    ("gateway", "auto", "gateway"),
+    ("auto", "auto", "backhaul"),
+    ("gateway", "gateway", "backhaul"),
+)
+_TAGS = (None, "CS1", "CS3")
+_PRIORITIES = ("high", "normal", "low")
+_CLASSES = ("realtime", "transactional", "bulk")
+
+
+def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
+    rule = qos_rule_place()
+    action: dict[str, Json] = {
+        "routeType": rng.choice(("edge2Any", "edge2Any", "edge2Cloud")),
+        "allowConditionalBh": chance(rng, 0.5),
+        "userDisableConditionalBh": chance(rng, 0.5),
+        "QoS": {
+            "type": rng.choice(_CLASSES),
+            "txScheduler": {"priority": rng.choice(_PRIORITIES)},
+            "rxScheduler": {"priority": rng.choice(_PRIORITIES)},
+        },
+    }
+    tag = rng.choice(_TAGS)
+    for route, policy in zip(_ROUTES, rng.choice(_LAYOUTS), strict=True):
+        action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
+    return templated(
+        rule,
+        EDGE_QOS,
+        {"name": name, "match": {"appid": rng.randrange(0, 9)}, "action": action},
+    )
+
+
+def _without(
+    obj: Object, body: dict[str, Json], steps: tuple[str, ...]
+) -> dict[str, Json]:
+    field = obj.by_key(steps[0])
+    key = steps[0] if field is None else field.held_key(body)
+    if key is None or key not in body:
+        return body
+    if len(steps) == 1:
+        return {k: v for k, v in body.items() if k != key}
+    below = body[key]
+    inner = (
+        []
+        if field is None
+        else [n for n in flat([field.node]) if isinstance(n, Object)]
+    )
+    if not is_dict(below) or len(inner) != 1:
+        return {k: v for k, v in body.items() if k != key}
+    return {**body, key: _without(inner[0], below, steps[1:])}
+
+
+def _with(
+    obj: Object, body: dict[str, Json], steps: tuple[str, ...], value: Json
+) -> dict[str, Json]:
+    field = obj.by_key(steps[0])
+    key = steps[0] if field is None else field.held_key(body) or field.wire
+    if len(steps) == 1:
+        return {**body, key: value}
+    below = body.get(key)
+    inner = (
+        []
+        if field is None
+        else [n for n in flat([field.node]) if isinstance(n, Object)]
+    )
+    return {
+        **body,
+        key: _with(
+            inner[0] if len(inner) == 1 else obj,
+            below if is_dict(below) else {},
+            steps[1:],
+            value,
+        ),
+    }
+
+
+def _stated_in(obj: Object, body: dict[str, Json], steps: tuple[str, ...]) -> bool:
+    return not isinstance(held_at(obj, body, steps), Absent)
+
+
+def _choice_draws(
+    scope: Scope, stored: Value, rng: Chooser, *, forced: bool
+) -> dict[str, str | bool]:
+    place = qos_rule_place()
+    held = choices.held(place, scope, stored)
+    drawn: dict[str, str | bool] = {}
+    if forced or chance(rng, 0.7):
+        drawn["network_service"] = rng.choice(("direct", "multipath"))
+    if chance(rng, 0.4):
+        drawn["priority"] = rng.choice(_PRIORITIES)
+    if chance(rng, 0.4):
+        drawn["service_class"] = rng.choice(_CLASSES)
+    if (
+        "network_service" in drawn
+        or held.get("network_service") in {"direct", "multipath"}
+    ) and chance(rng, 0.4):
+        drawn["conditional_backhaul"] = chance(rng, 0.5)
+    return drawn
+
+
+def _spelled(name: str, rng: Chooser) -> str:
+    place = qos_rule_place()
+    spellings = [
+        key
+        for key in choices.declared(place, EDGE_QOS)
+        if choices.canonical(place, EDGE_QOS, key) == name
+    ]
+    return rng.choice(spellings)
+
+
+def _chosen_body(
+    scope: Scope,
+    stored: Value,
+    body: dict[str, Json],
+    rng: Chooser,
+    *,
+    forced: bool = False,
+) -> tuple[dict[str, Json], dict[str, Json]] | None:
+    place = qos_rule_place()
+    obj = QOS_RULE
+    drawn = _choice_draws(scope, stored, rng, forced=forced)
+    if not drawn:
+        return None
+    rows = choices.declared(place, scope)
+    held = choices.held(place, scope, stored)
+    with_choices, expanded = dict(body), dict(body)
+    for name, raw in drawn.items():
+        text = choices.value_text(raw)
+        row = rows[name][text]
+        for steps, _ in _leaf_steps(row.sets):
+            with_choices = _without(obj, with_choices, steps)
+            expanded = _without(obj, expanded, steps)
+        with_choices[_spelled(name, rng)] = raw
+        if held.get(name) == text:
+            continue
+        for steps, value in _leaf_steps(row.sets):
+            expanded = _with(obj, expanded, steps, value)
+        for steps, value in _leaf_steps(row.fills):
+            was = held_at(obj, stored, steps)
+            if not _stated_in(obj, expanded, steps) and (
+                was is None or isinstance(was, Absent)
+            ):
+                expanded = _with(obj, expanded, steps, value)
+    return with_choices, expanded
+
+
+def _leaf_steps(
+    patch: Json, steps: tuple[str, ...] = ()
+) -> Iterator[tuple[tuple[str, ...], Json]]:
+    if is_dict(patch) and patch:
+        for key, below in patch.items():
+            yield from _leaf_steps(below, (*steps, key))
+    elif steps:
+        yield steps, patch
+
+
+def _fresh(rng: Chooser) -> dict[str, Json]:
+    return {"_op": "add", "match": {"appid": rng.randrange(0, 9)}, **_beside(rng)}
+
+
+def _beside(rng: Chooser) -> dict[str, Json]:
+    body: dict[str, Json] = {}
+    if chance(rng, 0.4):
+        body["match"] = {"dscp": rng.randrange(0, 60)}
+    action: dict[str, Json] = {}
+    if chance(rng, 0.3):
+        action["edge2CloudRouteAction"] = {
+            "linkOuterDscpTag": rng.choice(("CS1", "CS5"))
+        }
+    if chance(rng, 0.3):
+        action["QoS"] = {"txScheduler": {"bandwidthCapPct": rng.randrange(1, 90)}}
+    if action:
+        body["action"] = action
+    return body
+
+
+@st.composite
+def choice_cases(draw: st.DrawFn) -> ChoiceCase:
+    rng = draw(st.randoms(use_true_random=False))
+    scope = rng.choice((EDGE_QOS, PROFILE_QOS))
+    names = [f"Stored {index}" for index in range(rng.randrange(0, 4))]
+    rules = [_stored_rule(name, rng) for name in names]
+    stored = qos(*rules)
+    items: dict[str, Json] = {}
+    expanded_items: dict[str, Json] = {}
+    for rule in rules:
+        name = rule["name"]
+        assert isinstance(name, str)
+        found = (
+            _chosen_body(scope, rule, _beside(rng), rng) if chance(rng, 0.3) else None
+        )
+        if found is not None:
+            items[name], expanded_items[name] = found
+    for index in range(rng.randrange(0, 3)):
+        found = (
+            _chosen_body(scope, ABSENT, _fresh(rng), rng) if chance(rng, 0.3) else None
+        )
+        if found is not None:
+            items[f"Fresh {index}"], expanded_items[f"Fresh {index}"] = found
+    if not items:
+        found = _chosen_body(scope, ABSENT, _fresh(rng), rng, forced=True)
+        assert found is not None
+        items["Fresh"], expanded_items["Fresh"] = found
+    segment = "Global Segment"
+    document: Json = {"segments": {segment: {"rules": items}}}
+    expanded: Json = {"segments": {segment: {"rules": expanded_items}}}
+    event(f"rules with choices: {len(items)}")
+    return scope, stored, document, expanded
