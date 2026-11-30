@@ -7,15 +7,38 @@ from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentRule
 from pyvelo.engine.schema import Field, List, Map, Node, Object
+from pyvelo.engine.text import KeyValue, key_text
 
 NEW: Final = "+"
 
 type ItemOp = Literal["merge", "add", "delete"]
 type Edge = Literal["first", "last", "before", "after"]
+type SelectorForm = Literal["new", "position", "key", "text"]
 
 
 def is_new(selector: str) -> bool:
     return selector.startswith(NEW)
+
+
+@dataclass(frozen=True, slots=True)
+class Selector:
+    """A selector as its list reads it; `key` is what its text writes in any form."""
+
+    text: str
+    form: SelectorForm
+    index: int | None
+    key: KeyValue | None
+
+    @property
+    def token(self) -> str:
+        return (
+            key_text(self.key)
+            if self.form == "key" and self.key is not None
+            else self.text
+        )
+
+    def same_item(self, other: "Selector") -> bool:
+        return "new" not in (self.form, other.form) and self.token == other.token
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,27 +101,27 @@ class Exact:
 @dataclass(frozen=True, slots=True)
 class Position:
     edge: Edge
-    anchor: str | None
+    anchor: Selector | None
 
 
 @dataclass(frozen=True, slots=True)
 class ItemStatement:
     path: Path
-    selector: str
+    selector: Selector
     op: ItemOp
     body: "Statement | None"
     position: Position | Refused | None
 
     @property
     def new(self) -> bool:
-        return is_new(self.selector)
+        return self.selector.form == "new"
 
     @property
     def places(self) -> bool:
         return self.op == "add" or self.new or self.position is not None
 
     @property
-    def anchor(self) -> str | None:
+    def anchor(self) -> Selector | None:
         return self.position.anchor if isinstance(self.position, Position) else None
 
 

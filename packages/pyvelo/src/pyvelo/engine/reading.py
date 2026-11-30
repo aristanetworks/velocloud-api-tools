@@ -15,6 +15,7 @@ from pyvelo.engine.grammar import (
     node_variants,
     parse_at,
     parse_value,
+    selector_at,
     selector_step,
     selects_items,
     unparse,
@@ -1172,7 +1173,8 @@ class _Items:
             at = item_place(self.here, step)
             if index not in self.named and self.reader.leads_to_owned(at.path):
                 body = parse_value(at, {}, self.scope)
-                nothing = ItemStatement(at.path, step_text(step), "merge", body, None)
+                selector = selector_at(self.here, step_text(step))
+                nothing = ItemStatement(at.path, selector, "merge", body, None)
                 self.existing(index, nothing, unstable=False)
 
     def deleted(self) -> set[int]:
@@ -1185,7 +1187,7 @@ class _Items:
         if isinstance(statement, Refused):
             step = selector_step(cast("str", statement.key))
             raise DocumentError(self.here.path.child(step), statement.rule)
-        selector = statement.selector
+        selector = statement.selector.text
         where = self.here.path.child(selector_step(selector))
         if self.reader.building and statement.op != "add":
             raise DocumentError(where, "directive")
@@ -1214,7 +1216,7 @@ class _Items:
         if statement.op != "add":
             raise DocumentError(where, "directive")
         self.reader.note(where, "not_idempotent")
-        self.add(where, statement, _body(statement), statement.selector)
+        self.add(where, statement, _body(statement), statement.selector.text)
 
     def existing(self, index: int, statement: ItemStatement, *, unstable: bool) -> None:
         step = item_step(self.here, self.stored, index, self.scope)
@@ -1232,7 +1234,7 @@ class _Items:
         self.entries.append(Entry(where, statement, index, new=False, to=to))
 
     def missing(self, where: Path, statement: ItemStatement) -> None:
-        selector = statement.selector
+        selector = statement.selector.text
         written = written_key(self.here, selector)
         if _names_nothing(self.here, selector, written):
             raise DocumentError(where, "no_item")
@@ -1340,7 +1342,7 @@ class _Items:
             return None
         if position.anchor is None:
             return To(position.edge)
-        return To(position.edge, self.anchor(where, position.anchor, slot))
+        return To(position.edge, self.anchor(where, position.anchor.text, slot))
 
     def anchor(self, where: Path, text: str, slot: int) -> int:
         found = self.find(self.stored, text).positions

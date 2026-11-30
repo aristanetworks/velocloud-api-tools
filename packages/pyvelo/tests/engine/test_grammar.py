@@ -3,8 +3,10 @@ from typing import TYPE_CHECKING, Annotated
 import pytest
 from hypothesis import given
 from pydantic import MISSING
+from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import Secret, VcoModel
+from pyvelo.core.fields import KeyField
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import (
     key_parts,
@@ -29,6 +31,7 @@ from pyvelo.engine.parsed import (
     Pin,
     Position,
     Refused,
+    Selector,
     Stated,
     Statement,
 )
@@ -66,6 +69,23 @@ class _Either(VcoModel):
 
 
 EITHER = schema_of(_Either)
+
+
+class _Slot(VcoModel):
+    number: int = 0
+    size: int = 0
+    name: str = ""
+
+
+class _Slots(VcoModel):
+    slots: Annotated[list[_Slot], KeyField("number")] = ModelField(default_factory=list)
+    pairs: Annotated[list[_Slot], KeyField("number", "size")] = ModelField(
+        default_factory=list
+    )
+    named: Annotated[list[_Slot], KeyField("name")] = ModelField(default_factory=list)
+
+
+SLOTS = schema_of(_Slots)
 
 
 def _field(parsed: Parsed, wire: str) -> Statement:
@@ -198,8 +218,10 @@ def test_item_operations_keep_their_selector_op_body_and_position() -> None:
     assert isinstance(segments, Items)
     a, new, c, d = segments.entries
     assert isinstance(a, ItemStatement)
-    assert (a.selector, a.op, a.position) == ("a", "add", Position("after", "b"))
-    assert (a.places, a.new, a.anchor) == (True, False, "b")
+    assert (a.selector.text, a.op) == ("a", "add")
+    assert a.position == Position("after", a.anchor)
+    assert a.anchor is not None
+    assert (a.places, a.new, a.anchor.text) == (True, False, "b")
     assert a.path == Path((FieldStep("segments"), ItemStep("a")))
     assert isinstance(new, ItemStatement)
     assert (new.new, new.places, new.anchor) == (True, True, None)
@@ -256,7 +278,58 @@ def test_an_anchor_given_as_a_list_is_its_key_text() -> None:
     assert isinstance(segments, Items)
     entry = segments.entries[0]
     assert isinstance(entry, ItemStatement)
-    assert entry.position == Position("before", "x,2")
+    assert isinstance(entry.position, Position)
+    assert entry.position.edge == "before"
+    assert entry.anchor is not None
+    assert entry.anchor.text == "x,2"
+
+
+def _selectors(document: "Json", wire: str) -> list[Selector]:
+    items = _field(parse(SLOTS, document, None), wire)
+    assert isinstance(items, Items)
+    return [e.selector for e in items.entries if isinstance(e, ItemStatement)]
+
+
+def test_a_selector_is_read_once_at_its_list_place() -> None:
+    document: Json = {
+        "slots": {
+            "+": {"_op": "add"},
+            "#1": {},
+            "7": {"_position": {"after": "8"}},
+        },
+        "pairs": {"7,8": {}, "7": {}},
+    }
+    new, position, key = _selectors(document, "slots")
+    assert new == Selector("+", "new", None, "+")
+    assert (position.form, position.index) == ("position", 1)
+    assert key == Selector("7", "key", None, 7)
+    items = _field(parse(SLOTS, document, None), "slots")
+    assert isinstance(items, Items)
+    assert items.entries[2] == ItemStatement(
+        _at("slots").child(ItemStep(7)),
+        key,
+        "merge",
+        Fields(_at("slots").child(ItemStep(7)), ()),
+        Position("after", Selector("8", "key", None, 8)),
+    )
+    pair, text = _selectors(document, "pairs")
+    assert pair == Selector("7,8", "key", None, (7, 8))
+    assert text == Selector("7", "text", None, None)
+
+
+def test_a_selector_names_the_item_its_token_names() -> None:
+    document: Json = {
+        "named": {'"Web"': {}, "Web": {}, "+Web": {"_op": "add"}, "+": {"_op": "add"}},
+        "slots": {'"7"': {}, "7": {}},
+    }
+    quoted, bare, new, again = _selectors(document, "named")
+    assert (quoted.token, bare.token) == ("Web", "Web")
+    assert quoted.same_item(bare)
+    text, number = _selectors(document, "slots")
+    assert (text.key, number.key) == ("7", 7)
+    assert not text.same_item(number)
+    assert not new.same_item(new)
+    assert not new.same_item(again)
 
 
 def test_map_entries_keep_their_key_op_and_body() -> None:

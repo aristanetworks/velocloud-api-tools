@@ -16,6 +16,7 @@ from pyvelo.engine.grammar import (
     node_objects,
     parse,
     parse_at,
+    selector_at,
     selector_step,
     unmodeled,
     unparse,
@@ -47,7 +48,6 @@ from pyvelo.engine.pairing import (
     select,
     selection,
     selector_of,
-    written_key,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -331,11 +331,8 @@ class _Writer:
             if is_owned(here, self.scope):
                 return None
         text = key_text(key)
-        written = written_key(place, text)
         if (
-            not writable_selector(text)
-            or written is None
-            or key_text(written) != text
+            not writable_selector(place, text)
             or select(place, b, text, self.scope) != j
             or selection(place, a, text, self.scope).positions
             or holding(place, a, key, self.scope)
@@ -367,8 +364,15 @@ class _Writer:
             texts[j] = text
         for j, i in paired.items():
             texts[j] = selector_of(place, a, i, self.scope)
+        at = Place(place.path, node, place.field)
         ops: list[ItemStatement | Refused] = [
-            ItemStatement(place.path.child(selector_step(t)), t, "delete", None, None)
+            ItemStatement(
+                place.path.child(selector_step(t)),
+                selector_at(at, t),
+                "delete",
+                None,
+                None,
+            )
             for t in (selector_of(place, a, i, self.scope) for i in matching.only_a)
         ]
         ordered = own_order(place)
@@ -386,13 +390,19 @@ class _Writer:
             where = None
             if not ordered and (i is None or i not in staying):
                 where = (
-                    Position("after", texts[j - 1]) if j else Position("first", None)
+                    Position("after", selector_at(at, texts[j - 1]))
+                    if j
+                    else Position("first", None)
                 )
             if i is None or shown or where is not None:
                 step = selector_step(texts[j])
                 ops.append(
                     ItemStatement(
-                        place.path.child(step), texts[j], "merge", body, where
+                        place.path.child(step),
+                        selector_at(at, texts[j]),
+                        "merge",
+                        body,
+                        where,
                     )
                 )
         return Items(place.path, node, tuple(ops))

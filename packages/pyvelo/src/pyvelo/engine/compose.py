@@ -14,6 +14,7 @@ from pyvelo.engine.grammar import (
     parse_at,
     parse_value,
     salvaged,
+    selector_at,
     selector_step,
     selects_items,
     unparse,
@@ -32,9 +33,7 @@ from pyvelo.engine.pairing import (
     key_fields,
     key_of,
     pair_document,
-    position_of,
     select_all,
-    written_key,
 )
 from pyvelo.engine.parsed import (
     Choice,
@@ -51,9 +50,9 @@ from pyvelo.engine.parsed import (
     Pin,
     Position,
     Refused,
+    Selector,
     Stated,
     Statement,
-    is_new,
 )
 from pyvelo.engine.paths import (
     AtStep,
@@ -127,26 +126,13 @@ def _retagged(tag: Tag | None, p: dict[str, Json], q: dict[str, Json]) -> bool:
     )
 
 
-def _token(at: Place, selector: str) -> str:
-    if is_new(selector) or position_of(selector) is not None:
-        return selector
-    written = written_key(at, selector)
-    return selector if written is None else key_text(written)
-
-
-def _same_item(at: Place, a: str, b: str) -> bool:
-    if is_new(a) or is_new(b):
-        return False
-    return _token(at, a) == _token(at, b)
-
-
-def _renamed(at: Place, selector: str, body: Json) -> str | None:
+def _renamed(at: Place, selector: Selector, body: Json) -> str | None:
     chains = key_fields(at)
-    written = written_key(at, selector)
+    written = selector.key
     if (
         chains is None
         or written is None
-        or position_of(selector) is not None
+        or selector.index is not None
         or not is_dict(body)
     ):
         return None
@@ -224,7 +210,7 @@ def _repath(statement: _Value, path: Path) -> _Value:  # noqa: PLR0911 (a case p
                 tuple(
                     entry
                     if isinstance(entry, Refused)
-                    else _rebody(entry, path.child(selector_step(entry.selector)))
+                    else _rebody(entry, path.child(selector_step(entry.selector.text)))
                     for entry in entries
                 ),
             )
@@ -270,9 +256,9 @@ def _item(exact: Exact, index: int) -> _Value:
 
 
 def _key(entry: ItemStatement | EntryStatement | Refused) -> str:
-    return (
-        entry.selector if isinstance(entry, ItemStatement) else cast("str", entry.key)
-    )
+    if isinstance(entry, ItemStatement):
+        return entry.selector.text
+    return cast("str", entry.key)
 
 
 def _json(statement: Statement | Stated) -> Json:
@@ -359,9 +345,9 @@ def _readings(here: Place, p: _Value, q: _Value) -> tuple[Place, _Value, _Value]
     return at, p, read
 
 
-def _reorders(items: Items) -> bool:
+def _reorders(at: Place, items: Items) -> bool:
     return any(
-        is_new(_key(entry)) or is_dict(entry.source)
+        _read(at, entry).new or is_dict(entry.source)
         if isinstance(entry, Refused)
         else entry.places or entry.op == "delete"
         for entry in items.entries
@@ -414,14 +400,12 @@ def _anchor_slot(
 
 
 def _renamed_anchor(
-    at: Place, entry: ItemStatement, renamed: Mapping[str, str]
+    entry: ItemStatement, renamed: Mapping[str, Selector]
 ) -> ItemStatement:
     anchor = entry.anchor
-    if anchor is None or _token(at, anchor) not in renamed:
+    if anchor is None or anchor.token not in renamed:
         return entry
-    moved = replace(
-        cast("Position", entry.position), anchor=renamed[_token(at, anchor)]
-    )
+    moved = replace(cast("Position", entry.position), anchor=renamed[anchor.token])
     return replace(entry, position=moved)
 
 
@@ -448,18 +432,18 @@ class _Merged:
     p: Items
     entries: dict[str, ItemStatement] = field(default_factory=dict[str, ItemStatement])
     later: dict[str, ItemStatement] = field(default_factory=dict[str, ItemStatement])
-    renamed: dict[str, str] = field(default_factory=dict[str, str])
+    renamed: dict[str, Selector] = field(default_factory=dict[str, Selector])
     away: dict[str, str] = field(default_factory=dict[str, str])
 
     def renames(self, at: Place) -> None:
         for written in self.p.entries:
             where = self.p.path.child(selector_step(_key(written)))
             entry = _stated(written, where)
-            self.entries[entry.selector] = entry
+            self.entries[entry.selector.text] = entry
             new = _new_name(at, entry)
             if new is not None:
                 self.renamed[new] = entry.selector
-                self.away[_token(at, entry.selector)] = entry.selector
+                self.away[entry.selector.token] = entry.selector.text
 
 
 def _kept(obj: Object, first: _Held, *, retagged: bool) -> tuple[_Held, dict[str, str]]:
@@ -478,7 +462,8 @@ def _found_in(
     at: Place, entry: ItemStatement, given: list[Json]
 ) -> tuple[tuple[int, ...], bool]:
     new = _new_name(at, entry)
-    found = select_all(at, given, entry.selector if new is None else new, UNSCOPED)
+    text = entry.selector.text if new is None else new
+    found = select_all(at, given, text, UNSCOPED)
     return found, entry.op == "delete" or new is not None or len(found) > 1
 
 
@@ -678,7 +663,7 @@ class _Composer:
         return Exact(at.path, cast("List", at.node), tuple(out))
 
     def operations_then_list(self, at: Place, p: Items, q: Exact) -> Exact:
-        if _positional(at) and _reorders(p):
+        if _positional(at) and _reorders(at, p):
             raise self.refuse(q.path, p.path)
         given = [unparse(item) for item in q.items]
         out = list(q.items)
@@ -687,7 +672,7 @@ class _Composer:
             entry = _stated(written, where)
             if entry.new:
                 continue
-            if position_of(entry.selector) is not None:
+            if entry.selector.index is not None:
                 raise self.refuse(q.path, where)
             found, missing = _found_in(at, entry, given)
             if missing:
@@ -715,8 +700,8 @@ class _Composer:
 
     def created(self, at: Place, entry: ItemStatement, pp: Path) -> _Value:
         node = cast("List", at.node)
-        written = written_key(at, entry.selector)
-        if written is None or position_of(entry.selector) is not None:
+        written = entry.selector.key
+        if written is None or entry.selector.index is not None:
             raise self.refuse(entry.path, pp)
         if key_fields(at) is not None:
             fold = isinstance(node.identity, Keyed) and node.identity.fold_case
@@ -731,7 +716,7 @@ class _Composer:
 
     def onto_list(self, at: Place, p: Exact, q: Items) -> Exact:
         node = cast("List", at.node)
-        if node_objects(node.item) and _positional(at) and _reorders(q):
+        if node_objects(node.item) and _positional(at) and _reorders(at, q):
             raise self.refuse(q.path, p.path)
         given = [unparse(item) for item in p.items]
         work = _Worked(p, given, dict(enumerate(p.items)))
@@ -744,11 +729,13 @@ class _Composer:
         for slot, position, where in work.moves:
             if isinstance(position, Refused):
                 raise _raised(position, where)
-            text = position.anchor
+            named = position.anchor
             anchor = (
-                None if text is None else _anchor_slot(at, work.values, order, text)
+                None
+                if named is None
+                else _anchor_slot(at, work.values, order, named.text)
             )
-            if text is not None and (anchor is None or anchor == slot):
+            if named is not None and (anchor is None or anchor == slot):
                 raise self.refuse(where, p.path)
             place_slot(order, slot, To(position.edge, anchor))
         return Exact(at.path, node, tuple(work.values[slot] for slot in order))
@@ -758,7 +745,9 @@ class _Composer:
     ) -> None:
         entry = _stated(written, where)
         found = (
-            () if entry.new else select_all(at, work.given, entry.selector, UNSCOPED)
+            ()
+            if entry.new
+            else select_all(at, work.given, entry.selector.text, UNSCOPED)
         )
         if len(found) > 1 or (found and entry.op == "add"):
             raise self.refuse(where, work.p.path)
@@ -786,24 +775,24 @@ class _Composer:
         merged.renames(at)
         for entry in q.entries:
             where = q.path.child(selector_step(_key(entry)))
-            if position_of(_key(entry)) is not None and _reorders(p):
+            if _read(at, entry).selector.index is not None and _reorders(at, p):
                 raise self.refuse(where, p.path)
             self.merge_item(at, merged, entry, where)
         result = merged.entries | merged.later
-        self.check_anchors(at, result, q.path, p.path)
+        self.check_anchors(result, q.path, p.path)
         return Items(at.path, cast("List", at.node), tuple(result.values()))
 
     def merge_item(
         self, at: Place, merged: _Merged, written: ItemStatement | Refused, where: Path
     ) -> None:
         entries, later = merged.entries, merged.later
-        q = _renamed_anchor(at, _stated(written, where), merged.renamed)
-        mine = self.mine(at, merged, q.selector, where)
+        q = _renamed_anchor(_stated(written, where), merged.renamed)
+        mine = self.mine(merged, q.selector, where)
         if mine is None:
-            if q.op == "add" and q.position is None and _reorders(merged.p):
+            if q.op == "add" and q.position is None and _reorders(at, merged.p):
                 q = replace(q, position=Position("last", None))
-            key = _fresh(q.selector, entries | later)
-            later[key] = replace(q, selector=key)
+            key = _fresh(q.selector.text, entries | later)
+            later[key] = replace(q, selector=selector_at(at, key))
             return
         p, first = entries[mine], merged.p.path.child(selector_step(mine))
         found = self.entry(at, (mine, first), p, q)
@@ -818,25 +807,28 @@ class _Composer:
         if found is None:
             return
         if any(
-            (anchor := other.anchor) is not None and _same_item(at, mine, anchor)
+            (anchor := other.anchor) is not None and p.selector.same_item(anchor)
             for other in entries.values()
         ):
             raise self.refuse(where, first)
         later[found[0]] = found[1]
 
-    def mine(
-        self, at: Place, merged: _Merged, selector: str, where: Path
-    ) -> str | None:
-        token = _token(at, selector)
+    def mine(self, merged: _Merged, selector: Selector, where: Path) -> str | None:
+        token = selector.token
         found = merged.renamed.get(token)
-        if found is None and token in merged.away:
+        if found is not None:
+            return found.text
+        if token in merged.away:
             away = merged.p.path.child(selector_step(merged.away[token]))
             raise self.refuse(where, away)
-        if found is None:
-            found = next(
-                (s for s in merged.entries if _same_item(at, s, selector)), None
-            )
-        return found
+        return next(
+            (
+                text
+                for text, entry in merged.entries.items()
+                if entry.selector.same_item(selector)
+            ),
+            None,
+        )
 
     def entry(
         self,
@@ -853,26 +845,27 @@ class _Composer:
         if q.op == "delete":
             if p.op == "add" or p.new:
                 return None
-            return mine, ItemStatement(p.path, mine, "delete", None, None)
+            return mine, ItemStatement(p.path, p.selector, "delete", None, None)
         here = item_place(at, selector_step(mine))
         merge = self.into_built if p.op == "add" or p.new else self.value
         body = merge(here, _body(p), _body(q))
-        new = _renamed(at, mine, unparse(body))
+        selector = p.selector
+        new = _renamed(at, selector, unparse(body))
         if new is not None and _new_name(at, p) is None:
             if p.op != "add":
                 raise self.refuse(q.path, first)
-            mine = new
+            mine, selector = new, selector_at(at, new)
         position = q.position if q.position is not None else p.position
         op = "add" if p.op == "add" else "merge"
-        return mine, ItemStatement(p.path, mine, op, body, position)
+        return mine, ItemStatement(p.path, selector, op, body, position)
 
     def check_anchors(
-        self, at: Place, entries: dict[str, ItemStatement], qp: Path, pp: Path
+        self, entries: dict[str, ItemStatement], qp: Path, pp: Path
     ) -> None:
-        deleted = [s for s, entry in entries.items() if entry.op == "delete"]
+        deleted = [e.selector for e in entries.values() if e.op == "delete"]
         for selector, entry in entries.items():
             anchor = entry.anchor
-            if anchor is not None and any(_same_item(at, d, anchor) for d in deleted):
+            if anchor is not None and any(d.same_item(anchor) for d in deleted):
                 raise self.refuse(qp.child(selector_step(selector)), pp)
 
     def entries(self, at: Place, p: Entries, q: Entries) -> Entries:
@@ -933,13 +926,13 @@ def _stated[E: ItemStatement | EntryStatement](entry: E | Refused, at: Path) -> 
     return entry
 
 
-def _read(entry: ItemStatement | Refused) -> ItemStatement:
-    return salvaged(entry) if isinstance(entry, Refused) else entry
+def _read(at: Place, entry: ItemStatement | Refused) -> ItemStatement:
+    return salvaged(at, entry) if isinstance(entry, Refused) else entry
 
 
 def _names(at: Place, entry: ItemStatement | Refused) -> set[str]:
-    selector = _key(entry)
-    if is_new(selector):
+    selector = _read(at, entry).selector
+    if selector.form == "new":
         return set()
     if isinstance(entry, Refused):
         written, plain = entry.source, not is_dict(entry.source)
@@ -947,7 +940,7 @@ def _names(at: Place, entry: ItemStatement | Refused) -> set[str]:
         written = {} if entry.body is None else unparse(entry.body)
         plain = entry.op == "merge"
     body = written if is_dict(written) else {}
-    found = {_token(at, selector)}
+    found = {selector.token}
     for read in (key_of, alt_of):
         named = read(at, body, UNSCOPED)
         if named is not None:
@@ -1013,23 +1006,24 @@ class _Conflicts:
     def operations(self, at: Place, p: Items, q: Items, path: Path) -> None:
         if (
             not own_order(at)
-            and any(_read(e).places for e in p.entries)
-            and any(_read(e).places for e in q.entries)
+            and any(_read(at, e).places for e in p.entries)
+            and any(_read(at, e).places for e in q.entries)
         ):
             self.found.append(path)
         names_p = {_key(e): _names(at, e) for e in p.entries}
         names_q = {_key(e): _names(at, e) for e in q.entries}
         for mine in p.entries:
+            a = _read(at, mine).selector
             for theirs in q.entries:
-                a, b = _key(mine), _key(theirs)
-                if _same_item(at, a, b):
+                b = _read(at, theirs).selector
+                if a.same_item(b):
                     self.item(at, (mine, theirs), path)
                 elif (
-                    position_of(a) is not None
-                    or position_of(b) is not None
-                    or names_p[a] & names_q[b]
+                    a.index is not None
+                    or b.index is not None
+                    or names_p[a.text] & names_q[b.text]
                 ):
-                    self.found.append(path.child(selector_step(b)))
+                    self.found.append(path.child(selector_step(b.text)))
         self.anchors(at, p, q, path)
         self.anchors(at, q, p, path)
 
@@ -1051,12 +1045,12 @@ class _Conflicts:
             self.value(item_place(at, step), _body(a), _body(b), where)
 
     def anchors(self, at: Place, p: Items, q: Items, path: Path) -> None:
-        anchors = [_read(e).anchor for e in q.entries]
-        for entry in map(_read, p.entries):
+        anchors = [_read(at, e).anchor for e in q.entries]
+        for entry in (_read(at, e) for e in p.entries):
             if entry.op == "delete" and any(
-                a is not None and _same_item(at, entry.selector, a) for a in anchors
+                a is not None and entry.selector.same_item(a) for a in anchors
             ):
-                self.found.append(path.child(selector_step(entry.selector)))
+                self.found.append(path.child(selector_step(entry.selector.text)))
 
     def entries(self, at: Place, p: Entries, q: Entries, path: Path) -> None:
         mine = {_key(entry): entry for entry in p.entries}

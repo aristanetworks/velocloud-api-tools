@@ -15,6 +15,7 @@ from pyvelo.engine.pairing import (
     key_fields,
     parsed_key,
     position_of,
+    written_key,
 )
 from pyvelo.engine.parsed import NEW as NEW  # noqa: PLC0414 (grammar still exports it)
 from pyvelo.engine.parsed import (
@@ -34,6 +35,7 @@ from pyvelo.engine.parsed import (
     Pin,
     Position,
     Refused,
+    Selector,
     Stated,
     Statement,
     is_new,
@@ -121,7 +123,7 @@ def _anchor_text(anchor: Json) -> str | None:
     return None
 
 
-def _wanted(position: Json) -> Position | None:
+def _wanted(at: Place, position: Json) -> Position | None:
     match position:
         case "first" | "last":
             return Position(position, None)
@@ -129,14 +131,24 @@ def _wanted(position: Json) -> Position | None:
             side, anchor = next(iter(position.items()))
             text = _anchor_text(anchor)
             if text is not None and side in ("before", "after"):
-                return Position(cast("Edge", side), text)
+                return Position(cast("Edge", side), selector_at(at, text))
             return None
         case _:
             return None
 
 
-def writable_selector(text: str) -> bool:
-    return not is_new(text)
+def selector_at(at: Place, text: str) -> Selector:
+    index, key = position_of(text), written_key(at, text)
+    if is_new(text):
+        return Selector(text, "new", index, key)
+    if index is not None:
+        return Selector(text, "position", index, key)
+    return Selector(text, "text" if key is None else "key", index, key)
+
+
+def writable_selector(at: Place, text: str) -> bool:
+    found = selector_at(at, text)
+    return found.form != "new" and found.key is not None and key_text(found.key) == text
 
 
 def node_objects(node: Node) -> list[Object]:
@@ -235,18 +247,19 @@ def _refused_entry(selector: str, value: Json) -> Refused:
     return Refused("directive", value, selector)
 
 
-def _position(written: Json | Absent) -> Position | Refused | None:
+def _position(at: Place, written: Json | Absent) -> Position | Refused | None:
     if isinstance(written, Absent):
         return None
-    return _wanted(written) or Refused("directive", written)
+    return _wanted(at, written) or Refused("directive", written)
 
 
-def salvaged(refused: Refused) -> ItemStatement:
+def salvaged(at: Place, refused: Refused) -> ItemStatement:
     source = refused.source
     stated = is_dict(source)
     written = source.get(POSITION, ABSENT) if stated else ABSENT
     op: ItemOp = "delete" if stated and source.get(OP) == "delete" else "merge"
-    return ItemStatement(Path(), cast("str", refused.key), op, None, _position(written))
+    selector = selector_at(at, cast("str", refused.key))
+    return ItemStatement(Path(), selector, op, None, _position(at, written))
 
 
 def _items(
@@ -266,7 +279,13 @@ def _items(
         )
         where = place.path.child(step)
         entries.append(
-            ItemStatement(where, selector, kind, parsed, _position(position))
+            ItemStatement(
+                where,
+                selector_at(at, selector),
+                kind,
+                parsed,
+                _position(at, position),
+            )
         )
     return Items(place.path, node, tuple(entries))
 
@@ -409,8 +428,8 @@ def _mapped(
             return key, source
         case Refused():
             raise TypeError("a refusal in a mapping names its key")
-        case ItemStatement(selector=key, op=op, body=body, position=position):
-            return key, _operation(op, body, position)
+        case ItemStatement(selector=selector, op=op, body=body, position=position):
+            return selector.text, _operation(op, body, position)
         case EntryStatement(key=key, op=op, body=body):
             return key, _operation(op, body, None)
 
@@ -432,7 +451,7 @@ def _operation(
         case Position(edge="first" | "last" as edge):
             printed[POSITION] = edge
         case Position(edge=edge, anchor=anchor):
-            printed[POSITION] = {edge: anchor}
+            printed[POSITION] = {edge: None if anchor is None else anchor.text}
     return printed
 
 
