@@ -843,7 +843,7 @@ def service_pick(
     kind: str,
     services: list[NetworkServiceIdentity],
     used: str,
-    providers: str | None,
+    providers: set[str] | None,
 ) -> Pick | None:
     types = SERVICE_TYPES[kind]
     searched = NSD_TYPES if kind in NSD_KINDS else types
@@ -856,6 +856,29 @@ def service_pick(
     if kind == "nsd_via_edge" and providers is not None:
         options = [p for p in options if p.logical_id.lower() in providers]
     return unused_first(options, used)[0] if options else None
+
+
+def edge_direct_of(config: Config, segment: str) -> dict[str, Any] | None:
+    stored = find_module(config, Name.DEVICE_SETTINGS)
+    if stored is None:
+        return None
+    for entry in cast("dict[str, Any]", stored.raw_data).get("segments") or []:
+        if entry["segment"]["name"] == segment:
+            direct = entry.get("edgeDirect")
+            return cast("dict[str, Any]", direct) if isinstance(direct, dict) else None
+    return None
+
+
+def via_edge_providers(own: Config, profile: Config, segment: str) -> set[str]:
+    direct = edge_direct_of(own, segment)
+    if direct is None or not direct.get("override", True):
+        direct = edge_direct_of(profile, segment)
+    held = (direct or {}).get("providers") or []
+    return {
+        str(entry.get("logicalId", "")).lower()
+        for entry in held
+        if (entry.get("config") or {}).get("enabled")
+    }
 
 
 async def find_world(ops: Ops, segment: str, refs: object) -> World:
@@ -874,23 +897,24 @@ async def find_world(ops: Ops, segment: str, refs: object) -> World:
         skipped["hubs"] = "no hub with a service in the segment"
     else:
         picks["hubs"] = hub
-    providers: str | None = None
-    if ops.target.edge_id is not None:
-        own_settings = find_module(own, Name.DEVICE_SETTINGS)
-        providers = (
-            ""
-            if own_settings is None
-            else json.dumps(
-                [own_settings.raw_data, own_settings.raw_refs], default=str
-            ).lower()
-        )
+    providers = (
+        None
+        if ops.target.edge_id is None
+        else via_edge_providers(own, profile, segment)
+    )
     services = list(registry.identities(NetworkServiceIdentity))
-    for kind in SERVICE_TYPES:
+    for kind, types in SERVICE_TYPES.items():
         found = service_pick(kind, services, used, providers)
         if found is not None:
             picks[kind] = found
         elif kind == "nsd_via_edge" and providers is not None:
-            skipped[kind] = "no via-edge destination among the edge's own providers"
+            via = [s for s in services if s.type_ in types]
+            skipped[kind] = (
+                "no via-edge destination among the enabled providers: "
+                f"{len(via)} via-edge destinations, {len(providers)} enabled "
+                f"providers, {sum(str(s.logical_id) in providers for s in via)} "
+                "in both"
+            )
         else:
             skipped[kind] = f"no {kind.replace('_', ' ')} service in the enterprise"
     return World(held, picks, skipped)
@@ -1049,11 +1073,8 @@ async def kind_exercise(  # noqa: PLR0915 (one linear scenario)
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
     other = differences(sent, rule)
-    answers.append(
-        "stored exactly as sent: yes"
-        if not other
-        else f"stored exactly as sent: no, other at {', '.join(other)}"
-    )
+    check(not other, f"{label}: stored other than sent at {', '.join(other)}")
+    answers.append("stored exactly as sent: yes")
     await second_plan(ops, doc(first), label, "the add")
     after = finding_rules(await plan_of(ops, {}))
     check(
@@ -1238,7 +1259,9 @@ async def probe_exercise(ops: Ops, label: str, world: World, pick: Pick) -> list
     sent = rule_named(planned.plan.data, segment, "rules", name)
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
-    data = getattr(module, "data")  # noqa: B009
+    data = module.data
+    check(isinstance(data, QosData), f"{label}: the module data is not QoS data")
+    assert isinstance(data, QosData)
     entry = next(s for s in data.segments if s.segment.name == segment)
     entry.rules.append(QosRule.model_validate(sent))
     answers: list[str] = []
