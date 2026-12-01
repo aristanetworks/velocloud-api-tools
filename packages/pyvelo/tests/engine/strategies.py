@@ -554,6 +554,8 @@ def expected_refusal(
     last = error.path.steps[-1] if error.path.steps else None
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
+    if error.rule == "deprecated":
+        return True
     if error.rule == "layer":
         return any(
             not layers.writable(named, scope.layer)
