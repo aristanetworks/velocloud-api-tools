@@ -43,7 +43,12 @@ from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine.derive import RowKey
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import document as written_document
+from pyvelo.engine.document import named
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from refs_helpers import CONFIG, QOS_ID
 from segment_helpers import GLOBAL, GUEST, descriptor
 
@@ -297,6 +302,7 @@ DATA_CENTER = "deviceSettings:dataCenter"
 NSD = "deviceSettings:vpn:dataCenter"
 WSS = "deviceSettings:wssIntegration"
 CONFIGURATIONS = {"edge": (EDGE_CONFIG, EDGE_QOS_ID), "profile": (CONFIG, QOS_ID)}
+QOS_ROOT = schema_of(MODULE_ROOTS["QOS"])
 
 
 def hub_row_of(layer: str) -> dict[str, Any]:
@@ -930,12 +936,135 @@ async def test_a_switch_from_a_backhaul_target_to_direct_removes_its_row(
     )
     rule = _fresh_rule(client, layer)
     assert rule["action"][CLOUD]["routePolicy"] == "direct"
-    left = set(rule["action"][CLOUD]["routeCfg"])
-    assert not left & {"type", "name", "logicalId", "backhaulEdges"}
+    assert _reads_as(layer, _sent_data(client), {CLOUD: {}})
     assert len(updates(client)) == 2
-    if kind != "web":
-        assert name not in sent_refs(client)
-        assert stored_keys(client, layer, name) == []
+    if kind == "web":
+        assert sent_refs(client)[name] == _row_of(layer, name, service)
+        return
+    assert name not in sent_refs(client)
+    assert stored_keys(client, layer, name) == []
+
+
+def _sent_data(client: Any) -> dict[str, Any]:
+    return updates(client)[-1]["_update"]["data"]
+
+
+def _reads_as(layer: str, data: dict[str, Any], configs: dict[str, Any]) -> bool:
+    expected = copy.deepcopy(data)
+    rule = next(r for r in global_rules(expected, "rules") if r["name"] == FRESH)
+    for route, config in configs.items():
+        rule["action"][route]["routeCfg"] = copy.deepcopy(config)
+    return diff(QOS_ROOT, data, expected, _scope(layer)) == ()
+
+
+def _scope(layer: str) -> Scope:
+    return Scope(layer=cast("Layer", layer), module="QOS")
+
+
+def _shown(layer: str, data: dict[str, Any]) -> dict[str, Any]:
+    exported = cast("dict[str, Any]", named(QOS_ROOT, data, _scope(layer)))
+    (segment,) = [
+        s for s in exported["segments"] if s["segment"]["name"] == GLOBAL_NAME
+    ]
+    return next(r for r in segment["rules"] if r["name"] == FRESH)
+
+
+def _edits_document(layer: str, before: Any, after: Any) -> dict[str, Any]:
+    edits = diff(QOS_ROOT, before, after, _scope(layer))
+    written: Any = written_document(QOS_ROOT, edits, before, _scope(layer))
+    return written["segments"][f'"{GLOBAL_NAME}"']["rules"][FRESH]
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", ["hubs", "css"])
+async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_choice(
+    layer: str, kind: str
+) -> None:
+    value, name, service = BACKHAUL_TARGETS[kind]
+    client = service_world()
+    await save_module_document(
+        client, TARGETS[layer], "QOS", _choices_document(network_service="direct")
+    )
+    before = stored_data(client, layer, "QOS")
+    later = _later(network_service=copy.deepcopy(value))
+    await save_module_document(client, TARGETS[layer], "QOS", later)
+    sent = _sent_data(client)
+    assert sent == stored_data(client, layer, "QOS")
+    cloud = _fresh_rule(client, layer)["action"][CLOUD]
+    assert cloud["routePolicy"] == "backhaul"
+    assert _reads_as(layer, sent, {ROUTE: {}, DATA_CENTER_ROUTE: {}})
+    if kind == "css":
+        assert _reads_as(
+            layer,
+            sent,
+            {
+                CLOUD: {
+                    "type": service.type_,
+                    "name": service.name,
+                    "logicalId": service.logical_id,
+                    "bypassGateway": False,
+                }
+            },
+        )
+    else:
+        (entry,) = cloud["routeCfg"]["backhaulEdges"]
+        assert entry["logicalId"] == HUB_SERVICE.logical_id
+    assert sent_refs(client)[name] == [_row_of(layer, name, service)]
+    assert stored_keys(client, layer, name) == [(service.logical_id, GLOBAL[3])]
+    assert _shown(layer, sent)["network_service"] == value
+    body = _edits_document(layer, before, sent)
+    assert body["network_service"] == value
+    assert "action" not in body
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", later)
+    assert not replay.row.changed
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", ["gateway", "edge"])
+async def test_a_switch_from_a_css_rule_to_an_nsd_sends_its_row_and_its_choice(
+    layer: str, kind: str
+) -> None:
+    service, policy = NSD_TARGETS[kind]
+    value, css_ref, css = BACKHAUL_TARGETS["css"]
+    client = service_world()
+    await save_module_document(
+        client,
+        TARGETS[layer],
+        "QOS",
+        _choices_document(network_service=copy.deepcopy(value)),
+    )
+    before = stored_data(client, layer, "QOS")
+    later = _later(match={"nsd": service.name})
+    await save_module_document(client, TARGETS[layer], "QOS", later)
+    sent = _sent_data(client)
+    assert sent == stored_data(client, layer, "QOS")
+    rule = _fresh_rule(client, layer)
+    assert rule["match"]["dip"] == f"dc:{service.logical_id}"
+    assert rule["action"]["routeType"] == "edge2DataCenter"
+    assert rule["action"][DATA_CENTER_ROUTE]["routePolicy"] == policy
+    assert rule["action"]["allowConditionalBh"] is False
+    assert rule["action"]["userDisableConditionalBh"] is True
+    center = {
+        "name": service.name,
+        "logicalId": service.logical_id,
+        "bypassGateway": False,
+    }
+    assert _reads_as(layer, sent, {ROUTE: {}, DATA_CENTER_ROUTE: center, CLOUD: {}})
+    assert sent_refs(client)[NSD] == [_row_of(layer, NSD, service)]
+    assert stored_keys(client, layer, NSD) == [(service.logical_id, GLOBAL[3])]
+    assert css_ref not in sent_refs(client)
+    assert stored_keys(client, layer, css_ref) == []
+    assert css.logical_id != service.logical_id
+    assert _shown(layer, sent)["match"]["nsd"] == service.name
+    body = _edits_document(layer, before, sent)
+    assert body["match"]["nsd"] == service.name
+    assert "dip" not in body["match"]
+    assert "network_service" not in body
+    action = body.get("action", {})
+    assert not set(action) - {"allowConditionalBh", "userDisableConditionalBh", CLOUD}
+    assert action.get(CLOUD, {}) == {"routePolicy": "gateway"}
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", later)
+    assert not replay.row.changed
 
 
 @pytest.mark.parametrize("layer", LAYERS)

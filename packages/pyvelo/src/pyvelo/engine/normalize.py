@@ -391,6 +391,11 @@ def normalize_at(place: Place, value: Json, scope: Scope) -> Json:
     return _walk(place, value, scope)
 
 
+def holds_default(place: Place, value: Json, scope: Scope) -> bool:
+    """Whether a present value reads as its absent Default."""
+    return is_normal_default(place, normalize_at(place, value, scope), scope)
+
+
 def normalize(root: Object, value: Json, scope: Scope) -> Json:
     return _walk(root_place(root), value, scope)
 

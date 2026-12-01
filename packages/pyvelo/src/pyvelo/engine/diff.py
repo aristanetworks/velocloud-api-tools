@@ -14,7 +14,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import (
-    is_normal_default,
+    holds_default,
     is_owned,
     is_readded,
     normalize_at,
@@ -399,9 +399,7 @@ class _Differ:
         if not self.vco:
             return False
         present = cast("Json", after if isinstance(before, Absent) else before)
-        if is_normal_default(
-            place, normalize_at(place, present, self.scope), self.scope
-        ):
+        if holds_default(place, present, self.scope):
             return True
         return isinstance(after, Absent) and is_readded(place, self.scope)
 

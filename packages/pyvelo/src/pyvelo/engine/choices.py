@@ -15,7 +15,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of
+from pyvelo.engine.normalize import default_of, holds_default
 from pyvelo.engine.owned import PatternStep
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.parsed import (
@@ -34,6 +34,7 @@ from pyvelo.engine.places import (
     Scope,
     field_place,
     item_place,
+    object_children,
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
@@ -416,49 +417,101 @@ def _gone(value: Value) -> bool:
     return value is None or isinstance(value, Absent)
 
 
-def _holds_leaf(found: Value, wanted: Json) -> bool:
-    if is_dict(wanted) and not wanted:
-        return isinstance(found, Absent) or (is_dict(found) and not found)
-    if wanted is None:
-        return _gone(found)
-    return not isinstance(found, Absent) and same_json(found, wanted)
+def _below(place: Place, field: Field) -> Place:
+    objects = node_objects(field.node)
+    child = field_place(place, field)
+    return replace(child, node=objects[0]) if len(objects) == 1 else child
 
 
-type Lookup = Callable[[Object, Value, Steps], Value]
+@dataclass(frozen=True, slots=True)
+class _Look:
+    place: Place
+    scope: Scope
 
+    @property
+    def obj(self) -> Object:
+        return cast("Object", self.place.node)
 
-def _with_defaults(scope: Scope | None) -> Lookup:
-    def found(obj: Object, body: Value, steps: Steps) -> Value:
-        value, node = body, obj
+    def at(self, body: Value, steps: Steps) -> Value:
+        value, node = body, self.obj
         for depth, step in enumerate(steps):
             named = node.by_key(step)
             if named is None or not is_dict(value):
                 return held_at(node, value, steps[depth:])
             value = named.held_value(value)
             if isinstance(value, Absent):
-                value = default_of(named, scope or Scope())
+                value = default_of(named, self.scope)
             objects = node_objects(named.node)
             if len(objects) == 1:
                 node = objects[0]
         return value
 
-    return found
+    def _bare(self, place: Place | None, value: dict[str, Json]) -> dict[str, Json]:
+        if place is None or not isinstance(place.node, Object):
+            return value
+        return {
+            key: value[key]
+            for key, child in object_children(place, value)
+            if not holds_default(child, value[key], self.scope)
+        }
+
+    def bare(self, body: Value, steps: Steps) -> Value:
+        place: Place | None = self.place
+        value = body
+        for step in steps:
+            if not is_dict(value):
+                return ABSENT
+            named = (
+                place.node.by_key(step)
+                if place is not None and isinstance(place.node, Object)
+                else None
+            )
+            if place is None or named is None:
+                place, value = None, value.get(step, ABSENT)
+            else:
+                place, value = _below(place, named), named.held_value(value)
+        return self._bare(place, value) if is_dict(value) else value
+
+    def _within(
+        self, place: Place | None, found: dict[str, Json], wanted: dict[str, Json]
+    ) -> bool:
+        node = None if place is None else place.node
+        for key, below in wanted.items():
+            named = node.by_key(key) if isinstance(node, Object) else None
+            if named is None:
+                child, value = None, found.get(key, ABSENT)
+            else:
+                child = _below(cast("Place", place), named)
+                value = named.held_value(found)
+            if not self.agrees(child, value, below):
+                return False
+        return True
+
+    def agrees(self, place: Place | None, found: Value, wanted: Json) -> bool:
+        if isinstance(found, Absent):
+            if wanted is None or (is_dict(wanted) and not wanted):
+                return True
+            return place is not None and holds_default(place, wanted, self.scope)
+        if is_dict(wanted) and wanted:
+            return is_dict(found) and self._within(place, found, wanted)
+        if is_dict(wanted):
+            return is_dict(found) and not self._bare(place, found)
+        if wanted is None:
+            return found is None
+        return same_json(found, wanted)
 
 
-def _contains(obj: Object, stored: Value, patch: Json, at: Lookup) -> bool:
-    return is_dict(stored) and all(
-        _holds_leaf((held_at if is_dict(wanted) else at)(obj, stored, steps), wanted)
-        for steps, wanted in _leaves(patch)
-    )
+def _contains(look: _Look, stored: Value, patch: Json) -> bool:
+    return is_dict(stored) and look.agrees(look.place, stored, patch)
 
 
-def _holds(obj: Object, stored: Value, row: Row, at: Lookup, *, older: bool) -> bool:
-    if _contains(obj, stored, row.sets, at) and not any(
-        _gone(at(obj, stored, steps)) for steps, _ in _leaves(row.fills)
+def _holds(look: _Look, stored: Value, row: Row, *, older: bool) -> bool:
+    if _contains(look, stored, row.sets) and not any(
+        _gone(look.at(stored, steps)) for steps, _ in _leaves(row.fills)
     ):
         return True
     return older and any(
-        _contains(obj, stored, _merged(row.sets, over), at) for over in row.holds
+        _contains(look, stored, _merged(row.sets, over)) for over in row.holds
     )
 
 
@@ -484,8 +537,8 @@ def _held_entries(cfg: dict[str, Json]) -> Json | None:
     return cast("Json", [cast("dict[str, Json]", e)["name"] for e in entries])
 
 
-def _held_argument(obj: Object, stored: Value, row: Row, target: Target) -> Json | None:
-    cfg = held_at(obj, stored, row.target_at)
+def _held_argument(look: _Look, stored: Value, row: Row, target: Target) -> Json | None:
+    cfg = look.bare(stored, row.target_at)
     if not is_dict(cfg):
         return None
     allowed = {*cast("dict[str, Json]", target.sets), *ARGUMENT_KEYS[target.argument]}
@@ -497,12 +550,11 @@ def _held_argument(obj: Object, stored: Value, row: Row, target: Target) -> Json
     return _held_entries(cfg)
 
 
-def _held_target(obj: Object, stored: Value, row: Row, at: Lookup) -> Json | None:
+def _held_target(look: _Look, stored: Value, row: Row) -> Json | None:
     for target in row.targets.values():
-        patch = _nested(row.target_at, target.sets)
-        if not _contains(obj, stored, patch, at):
+        if not _contains(look, stored, _nested(row.target_at, target.sets)):
             continue
-        argument = _held_argument(obj, stored, row, target)
+        argument = _held_argument(look, stored, row, target)
         if argument is not None:
             return {target.name: argument}
     return None
@@ -530,10 +582,10 @@ def bound_row(option: Option, bound: Bound) -> Row:
     )
 
 
-def _binding(obj: Object, stored: Value, option: Option) -> dict[str, str] | None:
+def _binding(look: _Look, stored: Value, option: Option) -> dict[str, str] | None:
     found: dict[str, str] = {}
     for steps, template in cast("Row", option.common).whole:
-        held_cfg = held_at(obj, stored, steps)
+        held_cfg = look.bare(stored, steps)
         if not (
             is_dict(held_cfg) and is_dict(template) and set(held_cfg) <= set(template)
         ):
@@ -548,9 +600,9 @@ def _binding(obj: Object, stored: Value, option: Option) -> dict[str, str] | Non
 
 
 def _held_bound(
-    obj: Object, stored: Value, option: Option, at: Lookup, *, older: bool
+    look: _Look, stored: Value, option: Option, *, older: bool
 ) -> str | None:
-    found = _binding(obj, stored, option)
+    found = _binding(look, stored, option)
     if found is None:
         return None
     for kind in option.values:
@@ -558,39 +610,32 @@ def _held_bound(
         sets = functools.reduce(
             lambda patch, put: _merged(patch, _nested(*put)), row.whole, row.sets
         )
-        if _holds(obj, stored, replace(row, sets=sets), at, older=older):
+        if _holds(look, stored, replace(row, sets=sets), older=older):
             return found["name"]
     return None
 
 
 def held(
-    place: Place,
-    scope: Scope | None,
-    stored: Value,
-    *,
-    older: bool = True,
-    defaults: bool = False,
+    place: Place, scope: Scope | None, stored: Value, *, older: bool = True
 ) -> Mapping[str, Json]:
+    """The choices whose rows a stored item holds, by the diff's equality."""
     table = _table(place, scope)
     if table is None or not isinstance(place.node, Object):
         return {}
-    obj = place.node
-    at = _with_defaults(scope) if defaults else held_at
+    look = _Look(place, scope or Scope())
     found: dict[str, Json] = {}
     for option in table.options:
         if option.common is not None:
-            name = _held_bound(obj, stored, option, _with_defaults(scope), older=older)
+            name = _held_bound(look, stored, option, older=older)
             if name is not None:
                 found[option.name] = name
             continue
         for value, row in option.values.items():
-            if not _holds(obj, stored, row, at, older=older):
+            if not _holds(look, stored, row, older=older):
                 continue
             if not row.targets:
                 found[option.name] = value
-            elif (
-                target := _held_target(obj, stored, row, _with_defaults(scope))
-            ) is not None:
+            elif (target := _held_target(look, stored, row)) is not None:
                 found[option.name] = {value: target}
     return found
 
@@ -913,7 +958,7 @@ def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:
         place,
         scope,
         stored,
-        ({}, held(place, scope, stored, defaults=True)),
+        ({}, held(place, scope, stored)),
         lambda steps, fill: _is(held_at(obj, stored, steps), fill),
     )
 

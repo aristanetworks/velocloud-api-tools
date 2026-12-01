@@ -776,7 +776,7 @@ def assert_choices_held(scope: Scope, held: Json) -> int:
     count = 0
     for rule, shown in rule_pairs(held, exported):
         assert is_dict(shown)
-        now = choices.held(place, scope, rule, defaults=True)
+        now = choices.held(place, scope, rule)
         picked = {k: v for k, v in shown.items() if k in CHOICE_NAMES}
         for name, value in picked.items():
             assert isinstance(value, str | bool | dict)

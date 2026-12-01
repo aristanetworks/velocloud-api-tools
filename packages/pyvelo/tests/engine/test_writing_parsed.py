@@ -33,6 +33,8 @@ EXPECTED: dict[str, Expected] = {
                             "edge2CloudRouteAction": {},
                             "QoS": {},
                         },
+                        "priority": "normal",
+                        "service_class": "transactional",
                         "_position": {"after": "Web"},
                     }
                 }
@@ -59,6 +61,8 @@ EXPECTED: dict[str, Expected] = {
                             "QoS": {},
                         },
                         "_vendor": 1,
+                        "priority": "normal",
+                        "service_class": "transactional",
                         "_position": "first",
                     }
                 }
