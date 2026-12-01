@@ -693,7 +693,7 @@ class Reader:
         names = self.ctx.names
         if not isinstance(name, str) or names is None:
             return None
-        loaded(names, SegmentIdentity)
+        loaded(names, SegmentIdentity, tolerate_absent=True)
         try:
             return names.lookup(SegmentIdentity, name).segment_id
         except NamesNotLoaded:

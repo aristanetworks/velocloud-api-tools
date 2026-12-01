@@ -3,7 +3,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from importlib.resources import files
-from typing import Final, Literal, cast
+from typing import Final, Literal, cast, final
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -16,7 +16,8 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.pairing import item_step
+from pyvelo.engine.owned import PatternStep
+from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,
@@ -27,20 +28,18 @@ from pyvelo.engine.parsed import (
     Stated,
     Statement,
 )
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.places import (
     Place,
     Scope,
-    entry_place,
+    field_place,
     item_place,
-    object_children,
     root_place,
-    tuple_place,
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError, Note, NoteRule
-from pyvelo.engine.schema import List, Map, Object, Tuple, node_objects
-from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at
+from pyvelo.engine.schema import List, Object, node_objects
+from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/choices.json"),
@@ -974,31 +973,80 @@ def repairs(place: Place, scope: Scope | None, stored: Value) -> tuple[Note, ...
     return tuple(notes)
 
 
-def _repairs_below(place: Place, value: Json, scope: Scope, notes: list[Note]) -> None:
-    chosen = place_variant(place, value)
-    if chosen is None:
-        return
-    node = chosen.node
-    if isinstance(node, Object) and is_dict(value):
-        notes.extend(repairs(chosen, scope, value))
-        for key, child in object_children(chosen, value):
-            _repairs_below(child, value[key], scope, notes)
-    elif isinstance(node, List) and is_list(value):
-        for index in range(len(value)):
-            step = item_step(chosen, value, index, scope)
-            _repairs_below(item_place(chosen, step), value[index], scope, notes)
-    elif isinstance(node, Tuple) and is_list(value):
-        for index, item in enumerate(value[: len(node.items)]):
-            _repairs_below(tuple_place(chosen, index), item, scope, notes)
-    elif isinstance(node, Map) and is_dict(value):
-        for key, item in value.items():
-            _repairs_below(entry_place(chosen, key), item, scope, notes)
+@final
+class _Keyed:
+    def __init__(self, place: Place, items: list[Json], scope: Scope) -> None:
+        self._place: Place = place
+        self._items: list[Json] = items
+        self._scope: Scope = scope
+        self._keys: ListKeys | None = None
+
+    def step(self, index: int) -> Step:
+        if self._keys is None:
+            self._keys = ListKeys(self._place, self._items, self._scope)
+        return self._keys.step(self._items, index)
+
+
+type _Trail = tuple[Step | Callable[[], Step], ...]
+
+
+@final
+class _StoredRepairs:
+    def __init__(self, scope: Scope) -> None:
+        self.scope: Scope = scope
+        self.notes: list[Note] = []
+
+    def descend(
+        self, place: Place, value: Json, ahead: tuple[PatternStep, ...], trail: _Trail
+    ) -> None:
+        chosen = place_variant(place, value)
+        if chosen is None:
+            return
+        if not ahead:
+            self.rules(chosen, value, trail)
+        elif isinstance(head := ahead[0], FieldStep):
+            self.field(chosen, value, head, (ahead[1:], trail))
+        elif isinstance(chosen.node, List) and is_list(value):
+            keyed = _Keyed(chosen, value, self.scope)
+            for index, item in enumerate(value):
+                at = item_place(chosen, AtStep(index))
+                step = functools.partial(keyed.step, index)
+                self.descend(at, item, ahead[1:], (*trail, step))
+
+    def field(
+        self,
+        place: Place,
+        value: Json,
+        head: FieldStep,
+        onward: tuple[tuple[PatternStep, ...], _Trail],
+    ) -> None:
+        if not (isinstance(place.node, Object) and is_dict(value)):
+            return
+        named = place.node.by_wire_or_key.get(head.wire)
+        held = ABSENT if named is None else named.held_value(value)
+        if named is not None and not isinstance(held, Absent):
+            ahead, trail = onward
+            self.descend(field_place(place, named), held, ahead, (*trail, head))
+
+    def rules(self, place: Place, value: Json, trail: _Trail) -> None:
+        if not (isinstance(place.node, List) and is_list(value)):
+            return
+        keyed = _Keyed(place, value, self.scope)
+        for index, item in enumerate(value):
+            at = item_place(place, AtStep(index))
+            for note in repairs(at, self.scope, item):
+                step = functools.partial(keyed.step, index)
+                path = Path(tuple(s() if callable(s) else s for s in (*trail, step)))
+                self.notes.append(replace(note, path=path))
 
 
 def stored_repairs(root: Object, stored: Json, scope: Scope) -> tuple[Note, ...]:
-    notes: list[Note] = []
-    _repairs_below(root_place(root), stored, scope, notes)
-    return tuple(notes)
+    found = _StoredRepairs(scope)
+    for row in TABLE:
+        if row.module == scope.module and row.layer in {"both", scope.layer}:
+            ahead = pattern(row.module, row.place).steps
+            found.descend(root_place(root), stored, ahead, ())
+    return tuple(found.notes)
 
 
 def hub_object(place: Place, scope: Scope | None) -> Object | None:

@@ -1,11 +1,11 @@
 import uuid
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
-from pyvelo.engine import choices
+from pyvelo.engine import choices, pairing
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
@@ -922,3 +922,33 @@ def test_a_segment_stated_by_name_before_the_names_are_loaded_is_refused_as_name
             _ = read_document(QOS, document_, qos(), ctx=ctx)
         assert caught.value.rule == "names"
         assert caught.value.data["identity"] == identity
+
+
+def counting_keys(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls: list[int] = []
+    original = pairing.key_of
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pairing, "key_of", counted)
+    return calls
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_stored_repairs_of_a_large_module_key_each_list_at_most_once(
+    scope: Scope, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    size = 2000
+    plain = direct(scope)
+    rules = [with_name(copy_json(plain), f"rule{i}") for i in range(size)]
+    held = qos(*rules)
+    calls = counting_keys(monkeypatch)
+    assert choices.stored_repairs(QOS, held, scope) == ()
+    assert calls == []
+    rules[1500] = with_name(auto_rule(scope), "rule1500")
+    (note,) = choices.stored_repairs(QOS, qos(*rules), scope)
+    assert note.rule == "hubs_auto"
+    assert note.path.steps[-1] == ItemStep("rule1500")
+    assert len(calls) <= 2 * size

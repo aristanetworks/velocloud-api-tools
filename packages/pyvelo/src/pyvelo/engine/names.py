@@ -303,8 +303,11 @@ def fill_named(
     return filled
 
 
-def loaded(names: NameLookup, identity_type: type) -> None:
-    if _state(names, identity_type) != "ready":
+def loaded(
+    names: NameLookup, identity_type: type, *, tolerate_absent: bool = False
+) -> None:
+    state = _state(names, identity_type)
+    if state == "unloaded" or (state == "absent" and not tolerate_absent):
         raise NamesNotLoaded(identity_type)
 
 
