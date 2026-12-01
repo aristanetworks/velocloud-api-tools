@@ -747,6 +747,7 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
     now = held(place, scope, stored)
     obj = cast("Object", place.node)
     nsd = _on_nsd(table, place, stated, stored)
+    stored_nsd = _on_nsd_body(table, obj, stored)
     sets: Json = {}
     fills: Json = {}
     entry: Json = {}
@@ -771,7 +772,8 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
         row = row or _bound(option, resolve, pick.stated)
         sets = _merged(sets, row.sets)
         fills = _merged(fills, row.fills)
-        entry = _merged(entry, row.entry)
+        if not stored_nsd:
+            entry = _merged(entry, row.entry)
         whole.extend((*row.whole, *_target_whole(row, pick, resolve)))
     return Expansion(sets, fills, tuple(whole), entry)
 

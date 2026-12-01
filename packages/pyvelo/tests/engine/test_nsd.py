@@ -282,6 +282,92 @@ def test_a_flag_stated_beside_nsd_wins_over_the_entry(scope: Scope) -> None:
     assert flags_of(read_rule(scope, held, body)) == (True, True)
 
 
+CLOUD = "action.edge2CloudRouteAction"
+EDGE = "action.edge2EdgeRouteAction"
+
+
+def with_flags_on(rule: dict[str, Json]) -> dict[str, Json]:
+    cast("dict[str, Json]", rule["action"]).update(
+        {"allowConditionalBh": True, "userDisableConditionalBh": False}
+    )
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stored_nsd_rule_with_no_tags_keeps_its_flags_when_restated(
+    scope: Scope,
+) -> None:
+    held = with_flags_on(stored_nsd(scope, VE, tag=None))
+    read = read_rule(scope, held, to("ve"))
+    assert flags_of(read) == (True, False)
+    assert at(read, f"{CENTER}.linkOuterDscpTag") == "CS0"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route", [EDGE, CLOUD])
+def test_a_stored_nsd_rule_with_a_leftover_target_keeps_its_flags_when_restated(
+    scope: Scope, route: str
+) -> None:
+    held = with_flags_on(stored_nsd(scope, GW))
+    leftover = at(held, route)
+    assert is_dict(leftover)
+    leftover["routeCfg"] = {"type": "edge", "logicalId": "left-over"}
+    read = read_rule(scope, held, to("gw"))
+    assert flags_of(read) == (True, False)
+    assert at(read, f"{route}.routeCfg") == {}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stored_nsd_rule_switched_to_another_nsd_keeps_its_flags_and_policies(
+    scope: Scope,
+) -> None:
+    held = with_flags_on(stored_nsd(scope, GW))
+    cloud = at(held, CLOUD)
+    assert is_dict(cloud)
+    cloud["routePolicy"] = "direct"
+    read = read_rule(scope, held, to("ve"))
+    assert flags_of(read) == (True, False)
+    assert at(read, f"{CLOUD}.routePolicy") == "direct"
+    assert at(read, f"{CENTER}.routeCfg.name") == "ve"
+    assert at(read, f"{CENTER}.routePolicy") == "auto"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_direct_rule_changed_to_an_nsd_gets_the_cloud_gateway(scope: Scope) -> None:
+    held = copy_json(stored(scope, network_service="direct"))
+    assert at(held, f"{CLOUD}.routePolicy") == "direct"
+    read = read_rule(scope, held, to("gw"))
+    assert at(read, f"{CLOUD}.routePolicy") == "gateway"
+    assert at(read, f"{EDGE}.routePolicy") == "auto"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_css_rule_changed_to_an_nsd_gets_the_cloud_gateway_and_no_target(
+    scope: Scope,
+) -> None:
+    held = css_rule(scope)
+    assert at(held, f"{CLOUD}.routePolicy") == "backhaul"
+    read = read_rule(scope, held, to("ve"))
+    assert at(read, f"{CLOUD}.routePolicy") == "gateway"
+    assert at(read, f"{CLOUD}.routeCfg") == {}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("nsd", [GW, VE])
+def test_a_stored_nsd_rule_with_a_direct_cloud_policy_exports_nsd_and_plans_nothing(
+    scope: Scope, nsd: NetworkServiceIdentity
+) -> None:
+    rule = stored_nsd(scope, nsd)
+    cloud = at(rule, CLOUD)
+    assert is_dict(cloud)
+    cloud["routePolicy"] = "direct"
+    held = qos(rule)
+    (shown,) = rules_of(named(QOS, held, scope))
+    assert at(shown, "match.nsd") == nsd.name
+    after = target(QOS, web(to(nsd.name)), held, ctx=ctx_of(scope))
+    assert diff(QOS, held, after, scope) == ()
+
+
 def round_trip_rules(scope: Scope) -> list[tuple[str, dict[str, Json]]]:
     return [
         ("gw", stored_nsd(scope, GW)),
@@ -380,7 +466,7 @@ def test_a_value_that_is_not_a_name_is_invalid(scope: Scope, value: Json) -> Non
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_nsd_of_task_two_table_is_found_by_name(scope: Scope) -> None:
+def test_an_nsd_in_the_backhaul_names_table_is_found_by_name(scope: Scope) -> None:
     read = read_rule(scope, None, to("zs"), ctx_of(scope, NAMES))
     assert at(read, f"{CENTER}.routeCfg.logicalId") == str(NSD.logical_id)
 
@@ -545,15 +631,14 @@ def as_fields(
     if choices.held(qos_rule_place(), scope, rule).get("nsd") == nsd.name:
         return {}
     match, wire = nsd_rule_parts(nsd, None)
-    action: dict[str, Json] = {
-        "routeType": "edge2DataCenter",
-        "allowConditionalBh": False,
-        "userDisableConditionalBh": True,
-    }
+    becomes = not str(at(rule, "match.dip")).startswith("dc:")
+    action: dict[str, Json] = {"routeType": "edge2DataCenter"}
+    if becomes:
+        action |= {"allowConditionalBh": False, "userDisableConditionalBh": True}
     for route in ROUTES:
         found = cast("dict[str, Json]", wire[route])
         given: dict[str, Json] = {"routeCfg": found["routeCfg"]}
-        if route == "edge2DataCenterRouteAction":
+        if route == "edge2DataCenterRouteAction" or becomes:
             given["routePolicy"] = found["routePolicy"]
         if at(rule, f"action.{route}.linkOuterDscpTag") is None:
             given["linkOuterDscpTag"] = "CS0"

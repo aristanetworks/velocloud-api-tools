@@ -186,10 +186,11 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
         "dict[str, Json]",
         _dropped(scope, cast("dict[str, Json]", spelled_canonically(scope, p)), later),
     )
-    if _to_nsd(later):
-        for steps in NSD_STEPS:
-            earlier = _drop(earlier, steps)
-    elif _to_nsd(earlier) and any(_stated(later, steps) for steps in NSD_STEPS):
+    if (
+        not _to_nsd(later)
+        and _to_nsd(earlier)
+        and any(_stated(later, steps) for steps in NSD_STEPS)
+    ):
         return None
     for name in CHOICE_NAMES:
         row = _row(scope, name, earlier.get(name))
@@ -208,6 +209,9 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
         for needing in (n for n, needed in NEEDS.items() if needed == name):
             earlier = _written(scope, earlier, needing)
             later = _written(scope, later, needing)
+    if _to_nsd(later):
+        for steps in NSD_STEPS:
+            earlier = _drop(earlier, steps)
     return _exact_over(earlier, later)
 
 

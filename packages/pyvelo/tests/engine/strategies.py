@@ -1052,6 +1052,9 @@ def _row_field(rng: Chooser, taken: set[str]) -> tuple[tuple[str, ...], Json] | 
 def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
     body = _beside(rng)
     drawn = _choice_draws(scope, stored, rng, forced=False)
+    if "nsd" not in drawn and chance(rng, 0.0625):
+        drawn = {k: v for k, v in drawn.items() if k in {"priority", "service_class"}}
+        drawn["nsd"] = rng.choice((GW.name, VE.name))
     rows = choices.declared(qos_rule_place(), scope)
     for name, raw in drawn.items():
         if name != "nsd":

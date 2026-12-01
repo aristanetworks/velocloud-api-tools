@@ -25,9 +25,25 @@ from pyvelo.engine.schema import List, Map, Object, node_objects
 from pyvelo.engine.text import KeyValue, key_text
 
 from .document_support import over
+from .rows import NSD_STEPS
 from .strategies import fields_at, flat
 
 type Row = tuple[Path, str]
+
+NSD_UNLESS_STATED: tuple[tuple[str, ...], ...] = (
+    ("action", "allowConditionalBh"),
+    ("action", "userDisableConditionalBh"),
+    ("action", "edge2EdgeRouteAction", "routePolicy"),
+    ("action", "edge2CloudRouteAction", "routePolicy"),
+    *(
+        ("action", route, "linkOuterDscpTag")
+        for route in (
+            "edge2EdgeRouteAction",
+            "edge2DataCenterRouteAction",
+            "edge2CloudRouteAction",
+        )
+    ),
+)
 
 
 @dataclass(slots=True)
@@ -225,7 +241,8 @@ class _Walk:
         body = held if is_dict(held) else {}
         named = set[str]()
         picked: list[Chosen] = []
-        for entry in choices.recognized_in(here, self.scope, fields).stated:
+        recognized = choices.recognized_in(here, self.scope, fields)
+        for entry in recognized.stated:
             match entry:
                 case Stated(field=f, value=value):
                     named.add(f.attr)
@@ -236,7 +253,7 @@ class _Walk:
                     picked.append(entry)
                 case Refused(key=key):
                     self.found.places.add(place.path.child(FieldStep(str(key))))
-        for entry in picked:
+        for entry in choices.chosen_of(here, self.scope, recognized) or picked:
             self.chosen(here, obj, entry)
         self.consequences(here, named)
 
@@ -260,13 +277,17 @@ class _Walk:
     def chosen(self, here: Place, obj: Object, entry: Chosen) -> None:
         rows = choices.declared(here, self.scope).get(entry.name, {})
         row = rows.get(choices.value_text(entry.value))
-        if row is None:
+        if entry.name == "nsd":
+            set_steps, fill_steps = NSD_STEPS, NSD_UNLESS_STATED
+        elif row is None:
             self.found.places.add(here.path.child(FieldStep(entry.name)))
             return
-        sets = {_row_path(obj, here.path, steps) for steps in _leaves(row.sets)}
+        else:
+            set_steps, fill_steps = tuple(_leaves(row.sets)), tuple(_leaves(row.fills))
+        sets = {_row_path(obj, here.path, steps) for steps in set_steps}
         fills = {
             path
-            for steps in _leaves(row.fills)
+            for steps in fill_steps
             if not _stated_below(self.found, path := _row_path(obj, here.path, steps))
         }
         self.found.places.update(sets | fills)

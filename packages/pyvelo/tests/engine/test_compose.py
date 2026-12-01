@@ -32,6 +32,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lasting_ids,
 )
 
+from .backhaul_support import NSD_NAMES, Names
 from .chooser import Chooser, chance
 from .document_support import (
     EDGE_FW,
@@ -781,7 +782,9 @@ def _mixes_a_group(obj: Object, doc: Json) -> bool:
 
 
 @st.composite
-def _profiled(draw: st.DrawFn, cases: st.SearchStrategy[Case]) -> Pair:
+def _profiled(
+    draw: st.DrawFn, cases: st.SearchStrategy[Case], names: Names | None = None
+) -> Pair:
     root, scope, s, docs = draw(cases)
     if scope.layer == "edge" and any(_mixes_a_group(root, d) for d in docs):
         event("a group stated half null (a pinned defect)")
@@ -790,12 +793,14 @@ def _profiled(draw: st.DrawFn, cases: st.SearchStrategy[Case]) -> Pair:
     if scope.layer == "edge" and draw(st.booleans()):
         profile = strip_secrets(root, draw(documents(root)))
         event("edge with a profile")
-    return root, Context(scope, profile=profile), s, docs
+    return root, Context(scope, profile=profile, names=names), s, docs
 
 
 def pairs() -> st.SearchStrategy[Pair]:
     return st.one_of(
-        _profiled(successive(2)), _profiled(side_by_side()), _profiled(_choice_pairs(2))
+        _profiled(successive(2)),
+        _profiled(side_by_side()),
+        _profiled(_choice_pairs(2), NSD_NAMES),
     )
 
 

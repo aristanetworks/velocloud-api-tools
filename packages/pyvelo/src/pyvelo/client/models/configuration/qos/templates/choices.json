@@ -180,7 +180,14 @@
           "edge2CloudRouteAction": {"linkOuterDscpTag": "CS0"}
         }
       },
-      "entry": {"action": {"allowConditionalBh": false, "userDisableConditionalBh": true}},
+      "entry": {
+        "action": {
+          "allowConditionalBh": false,
+          "userDisableConditionalBh": true,
+          "edge2EdgeRouteAction": {"routePolicy": "auto"},
+          "edge2CloudRouteAction": {"routePolicy": "gateway"}
+        }
+      },
       "values": {
         "via_edge": {
           "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "auto"}}},
