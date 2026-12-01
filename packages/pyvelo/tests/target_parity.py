@@ -14,6 +14,7 @@ from pyvelo.client.exceptions import DetachedObjectError, UnboundError
 from pyvelo.core import PatchError, VcoModel
 from pyvelo.core.base import IdentityResolver
 from pyvelo.core.fields import ConfigContext
+from pyvelo.core.patch import patch_key
 from pyvelo.engine.annotations import FixedList, NewItemId, RefRow
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, diff
 from pyvelo.engine.document import Context, DocumentError, Reading, read_document
@@ -430,19 +431,23 @@ _OLD_CHECKS: dict[str, _Check] = {
 }
 
 
-def _states_exact(patch: object) -> bool:
-    if isinstance(patch, Mapping):
-        entries = cast("Mapping[object, object]", patch)
+def _states_exact(patch: object, old: BaseException) -> bool:
+    here = patch
+    for part in (*(old.path.parts if isinstance(old, PatchError) else ()), None):
+        if isinstance(here, list) and isinstance(part, int):
+            here = cast("list[object]", here)[part] if part < len(here) else None
+            continue
+        if not isinstance(here, Mapping):
+            return False
+        entries = cast("Mapping[object, object]", here)
         if "_exact" in entries or entries.get("_op") == "replace":
             return True
-        return any(_states_exact(value) for value in entries.values())
-    if isinstance(patch, list):
-        return any(_states_exact(value) for value in cast("list[object]", patch))
+        here = None if part is None else entries.get(patch_key(part))
     return False
 
 
 def _old_refused(old: BaseException, new: Reading, case: _Case) -> Category | None:
-    if _states_exact(case.patch):
+    if _states_exact(case.patch, old):
         return "exact_form"
     kind = _old_kind(old)
     edits = case.edits_to(new.value)

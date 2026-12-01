@@ -415,12 +415,16 @@ def _sequence(place: Place, given: list[Json], scope: Scope | None) -> Statement
     node = picked.node if picked is not None else lists[0]
     node = node if isinstance(node, List) else lists[0]
     at = Place(place.path, node, place.field)
+    items = [
+        parse_value(item_place(at, AtStep(index)), item, scope)
+        for index, item in enumerate(given)
+    ]
     return Exact(
         place.path,
         node,
         tuple(
-            parse_value(item_place(at, AtStep(index)), item, scope)
-            for index, item in enumerate(given)
+            Refused("directive", item) if is_exact(found) else found
+            for found, item in zip(items, given, strict=True)
         ),
     )
 

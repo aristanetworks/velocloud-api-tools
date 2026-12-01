@@ -556,7 +556,7 @@ class _Composer:
         obj = cast("Object", at.node)
         for group in obj.groups:
             stated = _members(obj, group, q)
-            if any(_json(q[key]) is None for key in stated):
+            if _members(obj, group, p) and any(_json(q[key]) is None for key in stated):
                 for key in _members(obj, group, out):
                     named = cast("Field", obj.by_key(key))
                     gone = Null(at.path.child(FieldStep(named.wire)), None)

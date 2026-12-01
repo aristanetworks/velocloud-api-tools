@@ -907,9 +907,13 @@ def test_c8b_the_later_level_holds(case: Pair) -> None:
     if not all(_repeats(root, ctx, q, start) for start in starts):
         event("the later level is not idempotent")
         return
+    assert c8b_changes(root, ctx, q, t) == ()
+
+
+def c8b_changes(root: Object, ctx: Context, q: Json, t: Json) -> tuple[Edit, ...]:
     reading = _reading(root, ctx, q, t)
     assert reading is not None
-    assert diff(root, t, reading.value, ctx.scope) == ()
+    return diff(root, t, reading.value, ctx.scope)
 
 
 @PROPERTY_SETTINGS
@@ -984,6 +988,16 @@ def test_c8c_finds_a_composer_that_drops_the_earlier_levels_added_rule() -> None
         assert bool(found) is dropped, found
 
 
+def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Web": {"match": {"dscp": 5}}})
+    q = nest(RULES, {"Web": {"match": {"dscp": 7}}})
+    for composed, lost in ((compose(QOS, p, q), False), (p, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        found = c8b_changes(QOS, Context(PROFILE_QOS), q, t)
+        assert bool(found) is lost, found
+
+
 def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
     s, p, q = _probe()
     invented = nest(RULES, {"New": body(), "Mail": {"_op": "delete"}})
@@ -1015,11 +1029,6 @@ def test_c8c_a_fill_under_a_replaced_item_is_stated_by_the_document(
     assert c8c_outside(QOS, scope, (p, q), (t, again)) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a group stated half null composes into an answered all-null group",
-)
 def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
     root = schema_of(MODULE_ROOTS["firewall"])
     ctx = Context(Scope("edge", "firewall"))

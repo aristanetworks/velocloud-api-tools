@@ -615,12 +615,17 @@ def test_the_terminal_line_appears_only_when_there_is_something_to_look_at() -> 
 
 
 @pytest.mark.parametrize(
-    "patch",
-    [{"rows": {"a": {"_op": "replace"}}}, {"inner": {"_exact": {}}}],
+    ("patch", "at", "listed"),
+    [
+        ({"rows": {"a": {"_op": "replace"}}}, ("rows", "a"), True),
+        ({"inner": {"_exact": {}}}, ("inner", "_exact"), True),
+        ({"inner": {"_exact": {}}, "rows": {"a": {}}}, ("rows", "a"), False),
+    ],
     ids=str,
 )
 def test_a_form_the_old_reading_lacks_is_listed_as_the_exact_form(
-    patch: dict[str, object],
+    patch: dict[str, object], at: tuple[str, str], *, listed: bool
 ) -> None:
-    old = refusal("operation", "rows", "a")
-    assert classify(old, Reading({}), patch, (), UNSCOPED, root=ROWS) == "exact_form"
+    old = refusal("operation", *at)
+    found = classify(old, Reading({}), patch, (), UNSCOPED, root=ROWS)
+    assert (found == "exact_form") is listed

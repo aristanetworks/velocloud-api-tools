@@ -846,7 +846,7 @@ class Reader:
         local = layers.is_local(slot.named, slot.old)
         if _blank(stmt) and not pinned and not local:
             return _KEEP
-        if _is_mapping(stmt) and not is_exact(stmt):
+        if _is_mapping(stmt):
             base = self.base(slot, whole=whole)
             new = self.plain(slot.here, stmt, base, slot.profile)
         else:
@@ -1028,8 +1028,8 @@ class Reader:
             prof = layers.profile_counterpart(
                 here, profile, step, edge_item, self.scope
             )
-            if is_exact(item):
-                raise DocumentError(at.path, "directive")
+            if isinstance(item, Refused):
+                raise DocumentError(at.path, item.rule)
             if was is None:
                 result.append(self.built(at, item, prof, step_text(step)))
                 self.close(here, at.path, result[-1], stored)

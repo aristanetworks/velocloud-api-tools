@@ -266,7 +266,11 @@ class _Writer:
                     exact=exact,
                 )
             except DocumentError as error:
-                if error.path != child.path or key in b:
+                if (
+                    error.rule != "not_expressible"
+                    or error.path != child.path
+                    or key in b
+                ):
                     raise
                 return self.exactly(place, a, b, error)
             if isinstance(found, Absent):
