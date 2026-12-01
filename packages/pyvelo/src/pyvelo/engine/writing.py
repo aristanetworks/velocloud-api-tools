@@ -93,10 +93,14 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.text import key_text
 
 
+def _refused(path: Path, kind: str) -> DocumentError:
+    return DocumentError(path, "not_expressible", {"kind": kind})
+
+
 def _removal(child: Place, scope: Scope) -> Json:
     named = child.field
     if named is None:
-        raise DocumentError(child.path, "not_expressible")
+        raise _refused(child.path, "a_stored_key_the_model_does_not_know")
     reading = layers.null_reads_as(named, scope)
     if reading == "inherit":
         return None
@@ -104,7 +108,9 @@ def _removal(child: Place, scope: Scope) -> Json:
     if not isinstance(default, Absent):
         return copy_json(default)
     if reading != "remove":
-        raise DocumentError(child.path, "not_expressible")
+        raise _refused(
+            child.path, "a_removed_field_with_no_default_and_no_absent_reading"
+        )
     return None
 
 
@@ -166,7 +172,9 @@ class _Writer:
     def built(self, place: Place, value: Json) -> Statement:
         out = strip_owned(place, value, self.scope)
         if layers.fills(place, out, self.scope.layer):
-            raise DocumentError(place.path, "not_expressible")
+            raise _refused(
+                place.path, "a_built_object_that_lacks_a_default_the_reading_fills"
+            )
         parsed = parse_at(place, out, self.scope)
         if isinstance(parsed, Fields) and place.field is None:
             return self.choosing(place, ABSENT, out, parsed)
@@ -205,7 +213,9 @@ class _Writer:
             out = None if node.tag is None else self.rebuilt(was, now, a, b)
             picked = None if out is None else place_variant(place, {**a, **out})
             if out is None or picked is None or picked.node != now.node:
-                raise DocumentError(place.path, "not_expressible")
+                raise _refused(
+                    place.path, "a_change_of_variant_the_stored_keys_do_not_state"
+                )
             return parse_at(now, out, self.scope)
         replaced = any(
             isinstance(e, Replace) and e.path == place.path
@@ -469,7 +479,10 @@ class _Writer:
                 self.built(item_place(place, AtStep(j)), b[j])
         for _, j in pair_document(place, a, bodies, self.scope).pairs:
             if j not in paired:
-                raise DocumentError(self.at(place, b, j).path, "not_expressible")
+                raise _refused(
+                    self.at(place, b, j).path,
+                    "an_item_that_pairs_differently_once_server_owned_values_are_dropped",
+                )
         for i, j in pairs:
             inner = self.value(self.at(place, a, i), a[i], b[j])
             shown = {} if isinstance(inner, Absent) else unparse(inner)
@@ -501,7 +514,7 @@ class _Writer:
                 entries.append(EntryStatement(at, key, "delete", None))
                 continue
             if b[key] is None:
-                raise DocumentError(child.path, "not_expressible")
+                raise _refused(child.path, "a_map_entry_set_to_null")
             found = (
                 self.built(child, b[key])
                 if key not in a
@@ -521,7 +534,7 @@ def document_parsed(
     if isinstance(written, Absent):
         written = Fields(Path(), ())
     if not isinstance(written, Fields):
-        raise DocumentError(Path(), "not_expressible")
+        raise _refused(Path(), "a_document_that_is_not_an_object")
     return parse(root, unparse(written), scope)
 
 
