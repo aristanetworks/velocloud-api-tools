@@ -1,3 +1,4 @@
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
@@ -136,7 +137,7 @@ from pyvelo.engine.schema import (
     node_variants,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
-from pyvelo.engine.templates import held_at, templated
+from pyvelo.engine.templates import family_changed, held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 
@@ -763,7 +764,10 @@ class Reader:
         choices.deprecated_refused(place, self.scope, fields, stored)
         found = choices.chosen_of(place, self.scope, fields)
         picks = {e.name: e.value for e in found}
-        if not picks and not choices.moves_family(place, self.scope, fields, stored):
+        family = choices.moved_family(place, self.scope, fields, stored)
+        if family is not None and result is not None:
+            result = self.family_changed(place, fields, result, family)
+        if not picks and family is None:
             return result
         resolve = self.resolver(place, found)
         expansion = choices.expand(place, self.scope, picks, fields, stored, resolve)
@@ -773,6 +777,21 @@ class Reader:
             return result
         self.reached.extend(written)
         return after
+
+    def family_changed(
+        self, place: Place, fields: Fields, result: dict[str, Json], family: str
+    ) -> dict[str, Json]:
+        result, changed = family_changed(
+            place,
+            self.scope,
+            result,
+            family,
+            functools.partial(choices.states, fields),
+        )
+        self.reached.extend(
+            Path((*place.path.steps, *map(FieldStep, steps))) for steps in changed
+        )
+        return result
 
     def resolver(
         self, place: Place, found: tuple[Chosen, ...]

@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import cast
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, layers, legacy, templates
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.grammar import entry_step, parse, selector_step, unparse
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
@@ -22,6 +22,7 @@ from pyvelo.engine.parsed import (
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, entry_place, field_place, item_place
 from pyvelo.engine.schema import List, Map, Object, node_objects
+from pyvelo.engine.templates import declaration
 from pyvelo.engine.text import KeyValue, key_text
 
 from .document_support import over
@@ -193,6 +194,21 @@ def _row_path(obj: Object, at: Path, steps: Iterable[str]) -> Path:
     return at
 
 
+def given_at(statement: Statement, steps: tuple[str, ...]) -> Json:
+    if not steps:
+        return unparse(statement)
+    if not isinstance(statement, Fields):
+        return None
+    return next(
+        (
+            given_at(e.value, steps[1:])
+            for e in statement.stated
+            if isinstance(e, Stated) and e.field.wire == steps[0]
+        ),
+        None,
+    )
+
+
 def _leaves(patch: Json, steps: tuple[str, ...] = ()) -> Iterable[tuple[str, ...]]:
     if is_dict(patch) and patch:
         for key, below in patch.items():
@@ -259,6 +275,19 @@ class _Walk:
         for entry in choices.chosen_of(here, self.scope, recognized) or picked:
             self.chosen(here, obj, entry)
         self.consequences(here, named)
+        self.family_change(here, obj, recognized)
+
+    def family_change(self, here: Place, obj: Object, fields: Fields) -> None:
+        row = declaration(templates.TABLE, here, self.scope)
+        change = None if row is None else templates.loaded(row.file).family_change
+        family = given_at(fields, FAMILY)
+        if change is None or not isinstance(family, str):
+            return
+        steps = [
+            *change.drop.get(family, ()),
+            *(s for s, _ in change.reset.get(family, ())),
+        ]
+        self.found.places.update(_row_path(obj, here.path, each) for each in steps)
 
     def consequences(self, here: Place, named: set[str]) -> None:
         obj = cast("Object", here.node)

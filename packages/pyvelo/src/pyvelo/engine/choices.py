@@ -814,8 +814,10 @@ def _pick(option: Option, written: str, raw: Json) -> _Pick:
     return _Pick(written, option, text, row, target, argument, stated)
 
 
-def _refuse_fields(place: Place, pick: _Pick, stated: Fields) -> None:
-    for steps in _set_steps(pick.option, pick.stated):
+def _refuse_fields(
+    place: Place, pick: _Pick, stated: Fields, family: str | None
+) -> None:
+    for steps in _set_steps(pick.option, pick.stated, family):
         if _at(stated, steps) is not None:
             raise _beside(place, pick, ".".join(steps))
 
@@ -904,7 +906,7 @@ class _Expanding:
         out = None if row is None else _outside(self.table, row, self.value_of)
         if out is not None:
             raise self.refused(pick, **{out[0]: list[Json](out[1])})
-        _refuse_fields(self.place, pick, self.stated)
+        _refuse_fields(self.place, pick, self.stated, self.family)
 
     def fitted(self, pick: _Pick, needed: str | None) -> Json:
         """The family fill a target needs, refusing a rule of another family."""
@@ -1029,16 +1031,21 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
     return Expansion(sets, fills, tuple(whole), entry)
 
 
-def moves_family(
+def moved_family(
     place: Place, scope: Scope | None, stated: Fields, stored: Value
-) -> bool:
-    """Whether the fields state a family other than the stored item's."""
+) -> str | None:
+    """The family the fields state, where it is not the stored item's."""
     table = _table(place, scope)
     if table is None or not is_dict(stored):
-        return False
+        return None
     given = _planner(None, stated)(table.family_at)
     look = _Look(place, scope or Scope())
-    return isinstance(given, str) and given != _family(look, table, stored)
+    moved = isinstance(given, str) and given != _family(look, table, stored)
+    return cast("str", given) if moved else None
+
+
+def states(fields: Fields, steps: Steps) -> bool:
+    return _at(fields, steps) is not None
 
 
 def _target_whole(
@@ -1142,6 +1149,7 @@ def _giving(
     obj = cast("Object", place.node)
     refused = table.refused_choices if _on_nsd_body(table, obj, body) else ()
     was, now = held_now
+    family = _family(_Look(place, scope or Scope()), table, body)
     found: dict[str, tuple[Json, list[Steps]]] = {}
     for option in table.options:
         value = now.get(option.name)
@@ -1151,7 +1159,7 @@ def _giving(
             option.needs, _unplanned, obj, body
         ):
             continue
-        omit = _set_steps(option, value)
+        omit = _set_steps(option, value, family)
         fills = _fills(option, value)
         omit.extend(steps for steps, fill in _leaves(fills) if left_out(steps, fill))
         found[option.name] = (_stated_value(value), omit)
@@ -1330,10 +1338,12 @@ def by_name(place: Place, scope: Scope | None, chosen: Chosen) -> bool:
     return is_dict(chosen.value) or (option is not None and option.common is not None)
 
 
-def _set_steps(option: Option, value: Json) -> list[Steps]:
+def _set_steps(option: Option, value: Json, family: str | None = None) -> list[Steps]:
     if option.common is not None:
         patches = (*(r.sets for r in (option.common, *option.values.values())),)
-        patches = (*patches, *option.by_family.values())
+        marked = option.by_family
+        families = list(marked.values()) if family is None else [marked.get(family, {})]
+        patches = (*patches, *families)
         found = [steps for patch in patches for steps, _ in _leaves(patch)]
         found.extend(steps for steps, _ in option.common.whole)
         return list(dict.fromkeys(found))

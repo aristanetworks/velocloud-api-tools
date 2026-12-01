@@ -133,5 +133,17 @@
         "match.dip_prenat_enabled"
       ]
     }
+  },
+  "family_change": {
+    "drop": {
+      "IPv4": ["match.sipV6", "match.dipV6", "action.natV6"],
+      "IPv6": ["match.sip", "match.dip", "action.nat"]
+    },
+    "reset": {
+      "IPv4v6": {
+        "action.nat": {"sourceIp": "no", "destIp": "no"},
+        "action.natV6": {"sourceIp": "no", "destIp": "no"}
+      }
+    }
   }
 }

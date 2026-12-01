@@ -4,12 +4,19 @@ from typing import cast
 import pytest
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.engine.contracts import plan_row
-from pyvelo.engine.document import Context, DocumentError
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    named,
+    plan_edits,
+    read_document,
+)
 from pyvelo.engine.json import Json, copy_json, is_dict
+from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
 
-from .backhaul_support import CSS, GW, NSD_NAMES, VE, Names, context
-from .document_support import qos, rules_of, stored
+from .backhaul_support import CSS, GW, NSD_NAMES, VE, Names, context, nsd_rule_parts
+from .document_support import QOS, qos, rules_of, stored
 from .test_backhaul import CLOUD_SS, SCOPES, WEB_SS, at, reading_of, web
 
 CSS6 = NetworkServiceIdentity(
@@ -230,3 +237,104 @@ def test_a_stated_family_over_a_held_service_target_needs_names(scope: Scope) ->
     with pytest.raises(DocumentError) as caught:
         _ = reading_of(scope, held, {"match": {"ipVersion": "IPv6"}}, Context(scope))
     assert caught.value.rule == "names"
+
+
+def keys_of(rule: Json, part: str) -> set[str]:
+    found = at(rule, part)
+    assert is_dict(found)
+    return set(found)
+
+
+NO_NAT: Json = {"sourceIp": "no", "destIp": "no"}
+
+
+def addressed(scope: Scope) -> dict[str, Json]:
+    held = stored(scope, network_service="direct")
+    match = cast("dict[str, Json]", held["match"])
+    match |= {"sip": "10.0.0.1", "dip": "10.0.0.2"}
+    match |= {"sipV6": "2001:db8::1", "dipV6": "2001:db8::2"}
+    action = cast("dict[str, Json]", held["action"])
+    action["nat"] = {"sourceIp": "10.0.0.9", "destIp": "no"}
+    action["natV6"] = {"sourceIp": "2001:db8::9", "destIp": "no"}
+    return held
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("family", "gone", "kept"),
+    [
+        ("IPv4", {"sipV6", "dipV6", "natV6"}, {"sip", "dip", "nat"}),
+        ("IPv6", {"sip", "dip", "nat"}, {"sipV6", "dipV6", "natV6"}),
+    ],
+)
+def test_a_family_change_drops_the_other_familys_keys(
+    scope: Scope, family: str, gone: set[str], kept: set[str]
+) -> None:
+    held = addressed(scope)
+    plan = plan_row("QOS", qos(held), web({"match": {"ipVersion": family}}), ctx(scope))
+    (rule,) = rules_of(plan.payload)
+    present = keys_of(rule, "match") | keys_of(rule, "action")
+    assert present & gone == set()
+    assert kept <= present
+    assert {"sip_prenat_enabledV6", "sip_prenat_enabled"} <= keys_of(rule, "match")
+    assert {e.path.steps[-1] for e in plan.edits} == {
+        FieldStep(key) for key in ("ipVersion", *gone)
+    }
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_change_to_mixed_resets_both_nat_objects(scope: Scope) -> None:
+    held = stored(scope, network_service="direct", match={"ipVersion": "IPv4"})
+    action = cast("dict[str, Json]", held["action"])
+    action["nat"] = {"sourceIp": "10.0.0.1", "destIp": "no"}
+    rule = sent(scope, held, {"match": {"ipVersion": "IPv4v6"}})
+    assert at(rule, "action.nat") == NO_NAT
+    assert at(rule, "action.natV6") == NO_NAT
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_key_of_the_other_family_stated_beside_the_change_is_kept(
+    scope: Scope,
+) -> None:
+    body: dict[str, Json] = {"match": {"ipVersion": "IPv4", "dipV6": "2001:db8::3"}}
+    rule = sent(scope, addressed(scope), body)
+    assert at(rule, "match.dipV6") == "2001:db8::3"
+    assert "sipV6" not in keys_of(rule, "match")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_restated_family_drops_nothing(scope: Scope) -> None:
+    held = stored(scope, network_service="direct")
+    plan = plan_row(
+        "QOS", qos(held), web({"match": {"ipVersion": "IPv4v6"}}), ctx(scope)
+    )
+    assert not plan.changed
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_mixed_via_gateway_rule_restated_to_an_ipv4_via_edge_sends_no_v6_marker(
+    scope: Scope,
+) -> None:
+    held = read(scope, None, {"match": {"nsd": "gw"}})
+    assert at(held, "match.dipV6") == f"dc:{GW.logical_id}"
+    rule = sent(scope, held, {"match": {"nsd": "ve", "ipVersion": "IPv4"}})
+    assert at(rule, "match.dip") == f"dc:{VE.logical_id}"
+    assert "dipV6" not in keys_of(rule, "match")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stale_marker_of_the_other_family_is_shown_in_the_export(
+    scope: Scope,
+) -> None:
+    match, action = nsd_rule_parts(GW, "CS0", "IPv4")
+    held = stored(scope, network_service="direct")
+    held["match"] = {**cast("dict[str, Json]", held["match"]), **match}
+    held["action"] = {**cast("dict[str, Json]", held["action"]), **action}
+    held["match"]["dipV6"] = f"dc:{VE.logical_id}"
+    (shown,) = rules_of(named(QOS, qos(held), scope))
+    assert at(shown, "match.nsd") == "gw"
+    assert at(shown, "match.destination_ip_v6") == f"dc:{VE.logical_id}"
+    reading = read_document(
+        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+    )
+    assert plan_edits(QOS, qos(held), reading, scope) == ()

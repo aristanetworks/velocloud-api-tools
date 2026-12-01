@@ -1,6 +1,6 @@
 import functools
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast
@@ -37,11 +37,21 @@ TABLE: Final[tuple[Declared, ...]] = (
 )
 
 
+type Steps = tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FamilyChange:
+    drop: Mapping[str, tuple[Steps, ...]]
+    reset: Mapping[str, tuple[tuple[Steps, Json], ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class Template:
     rule: dict[str, Json]
     switch: tuple[str, ...]
     drops: Mapping[str, tuple[tuple[str, ...], ...]]
+    family_change: FamilyChange | None = None
 
 
 def _steps(text: str) -> tuple[str, ...]:
@@ -54,10 +64,27 @@ def loaded(file: str) -> Template:
     data = cast("dict[str, Json]", json.loads(text))
     variants = cast("dict[str, Json]", data["variants"])
     drop = cast("dict[str, list[str]]", variants["drop"])
+    change = cast("dict[str, dict[str, Json]] | None", data.get("family_change"))
     return Template(
         cast("dict[str, Json]", data["template"]),
         _steps(cast("str", variants["at"])),
         {value: tuple(_steps(path) for path in paths) for value, paths in drop.items()},
+        None if change is None else _family_change(change),
+    )
+
+
+def _family_change(data: dict[str, dict[str, Json]]) -> FamilyChange:
+    drop = cast("dict[str, list[str]]", data.get("drop", {}))
+    reset = cast("dict[str, dict[str, Json]]", data.get("reset", {}))
+    return FamilyChange(
+        {
+            family: tuple(_steps(path) for path in paths)
+            for family, paths in drop.items()
+        },
+        {
+            family: tuple((_steps(path), value) for path, value in puts.items())
+            for family, puts in reset.items()
+        },
     )
 
 
@@ -171,3 +198,42 @@ def templated(
         for steps in template.drops.get(switched, ()):
             _pruned(rule, steps)
     return _merged(place, scope, rule, value, stated)
+
+
+def _changed(
+    body: dict[str, Json], steps: Steps, value: Json | Absent
+) -> dict[str, Json]:
+    head, rest = steps[0], steps[1:]
+    below = body.get(head)
+    if rest:
+        if not is_dict(below):
+            return body
+        return {**body, head: _changed(below, rest, value)}
+    if isinstance(value, Absent):
+        return {k: v for k, v in body.items() if k != head}
+    return {**body, head: copy_json(value)}
+
+
+def family_changed(
+    place: Place,
+    scope: Scope,
+    value: dict[str, Json],
+    family: str,
+    stated: Callable[[Steps], bool],
+) -> tuple[dict[str, Json], tuple[Steps, ...]]:
+    """The item with the keys another family holds dropped or reset, unless stated."""
+    row = _declared(place, scope)
+    change = None if row is None else loaded(row.file).family_change
+    if change is None:
+        return value, ()
+    puts = [
+        *((steps, ABSENT) for steps in change.drop.get(family, ())),
+        *change.reset.get(family, ()),
+    ]
+    result, reached = value, list[Steps]()
+    for steps, put in puts:
+        if stated(steps):
+            continue
+        result = _changed(result, steps, put)
+        reached.append(steps)
+    return result, tuple(reached)
