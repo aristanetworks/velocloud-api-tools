@@ -942,12 +942,12 @@ class _Expanding:
         _refuse_fields(self.place, pick, self.stated, self.family)
 
     def leaves_nsd(self, option: Option) -> bool:
-        """Whether a choice that leaves an NSD rule states the new address it needs."""
+        """Whether a choice that leaves an NSD rule has a planned address of no NSD."""
         if option.name not in self.table.left_by:
             return True
         if not _on_nsd_body(self.table, self.look.obj, self.stored):
             return True
-        planned = _planner(None, self.stated)
+        planned = _valuer(self.look, _planner(None, self.stated), self.stored)
         address = self.table.address.get(self.family or ANY_FAMILY, ())
         return all(
             isinstance(given := planned(steps), str)

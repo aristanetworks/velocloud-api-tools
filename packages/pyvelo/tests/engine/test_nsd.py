@@ -916,8 +916,8 @@ def test_a_destination_leaves_an_nsd_rule_with_its_new_address(scope: Scope) -> 
 @pytest.mark.parametrize(
     ("dip", "dip_v6", "match"),
     [
-        ("10.1.1.0", "any", {}),
-        ("10.1.1.0", "any", {"dip": "10.2.0.0"}),
+        (f"dc:{GW.logical_id}", "any", {}),
+        ("10.1.1.0", f"dc:{GW.logical_id}", {"dip": "10.2.0.0"}),
         ("any", f"dc:{GW.logical_id}", {"dip": "any"}),
         ("10.1.1.0", "any", {"dip": f"dc:{VE.logical_id}", "dipV6": "any"}),
     ],
@@ -936,6 +936,27 @@ def test_a_destination_on_an_nsd_rule_needs_a_new_address_for_the_rules_family(
             "address": ["match.dip", "match.dipV6"],
         },
     )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("match", "dip"),
+    [({}, "10.1.1.0"), ({"dip": "10.2.0.0"}, "10.2.0.0")],
+)
+def test_a_destination_leaves_an_nsd_rule_whose_planned_address_is_real(
+    scope: Scope, match: dict[str, Json], dip: str
+) -> None:
+    held = nsd_by_route_type(scope, "10.1.1.0", "any")
+    body: dict[str, Json] = {
+        "match": {"destination": "any", **match},
+        "network_service": "direct",
+    }
+    plan = plan_row("QOS", qos(held), web(body), ctx_of(scope))
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, "action.routeType") == "edge2Any"
+    assert at(sent, "match.dip") == dip
+    assert at(sent, f"{CENTER}.routeCfg") == {"bypassGateway": False}
+    assert not plan_row("QOS", plan.payload, web(body), ctx_of(scope)).changed
 
 
 @pytest.mark.parametrize("scope", SCOPES)
