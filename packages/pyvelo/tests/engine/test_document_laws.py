@@ -5,7 +5,7 @@ import pytest
 from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
-from pyvelo.engine import layers
+from pyvelo.engine import export, layers, legacy
 from pyvelo.engine.diff import apply
 from pyvelo.engine.document import (
     Context,
@@ -46,6 +46,7 @@ from pyvelo.engine.secrets import MASK, is_secret
 
 from .document_support import covered
 from .generate import Gen
+from .stated import stated, states
 from .strategies import PROPERTY_SETTINGS, documents, patches, strip_secrets
 from .test_names import LOOKUP
 
@@ -302,6 +303,60 @@ def test_c3_the_export_plans_nothing(case: OneCase) -> None:
     assert plan_edits(root, s, reading, scope) == ()
 
 
+def _derived_flags(place: Place, value: Json, scope: Scope) -> set[str]:
+    chosen = variant(place, value)
+    node = None if chosen is None else chosen.node
+    if not isinstance(node, Object):
+        return set()
+    flags = {f.wire for f in legacy.flag_fields(node)}
+    key = None if place.field is None else layers.flag_key(place.field)
+    if (
+        place.field is not None
+        and key is not None
+        and layers.inherits_here(place.field, scope)
+    ):
+        flags.add(key)
+    return flags
+
+
+def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
+    flags = _derived_flags(place, value, scope)
+    for child, item in _below(place, value, scope):
+        field = child.field
+        if (
+            is_secret(field)
+            or is_owned(child, scope)
+            or (field is not None and not layers.writable(field, scope.layer))
+            or (field is not None and field.wire in flags)
+        ):
+            continue
+        yield child, item
+        yield from _stateable(child, item, scope)
+
+
+def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[Path]:
+    found: list[Path] = []
+    for place, value in _stateable(root_place(root), s, scope):
+        chosen = variant(place, value)
+        if (
+            place.field is None
+            or chosen is None
+            or not isinstance(chosen.node, Scalar)
+            or (
+                value is None
+                and layers.null_reads_as(place.field, scope) not in {"inherit", "null"}
+            )
+        ):
+            continue
+        found.append(place.path)
+    return found
+
+
+def unstated_leaves(root: Object, scope: Scope, s: Json, exported: Json) -> list[Path]:
+    found = stated(root, exported, s, scope)
+    return [p for p in _stateable_leaves(root, s, scope) if not states(found, p)]
+
+
 @PROPERTY_SETTINGS
 @given(cases_with_place())
 def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
@@ -346,3 +401,32 @@ def test_c3_a_field_stored_under_two_spellings_exports_the_value_read(
     assert exported["asn"] == "65001"
     reading = read_document(root, exported, s, ctx=Context(scope))
     assert plan_edits(root, s, reading, scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one())
+def test_c3_every_stateable_leaf_is_under_a_place_the_export_states(
+    case: OneCase,
+) -> None:
+    root, ctx, s = case
+    exported = named(root, s, ctx.scope)
+    assert unstated_leaves(root, ctx.scope, s, exported) == []
+
+
+def test_c3_completeness_fails_for_an_export_that_leaves_out_a_leaf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = schema_of(MODULE_ROOTS["firewall"])
+    scope = Scope("profile", "firewall")
+    s: Json = {"firewall_enabled": True, "syslog_forwarding": False}
+    assert unstated_leaves(root, scope, s, export.named(root, s, scope)) == []
+    original = export.named
+
+    def forgetful(root: Object, value: Json, scope: Scope) -> Json:
+        found = original(root, value, scope)
+        assert is_dict(found)
+        return {k: v for k, v in found.items() if k != "firewall_enabled"}
+
+    monkeypatch.setattr(export, "named", forgetful)
+    lacking = unstated_leaves(root, scope, s, export.named(root, s, scope))
+    assert lacking == [Path((FieldStep("firewall_enabled"),))]

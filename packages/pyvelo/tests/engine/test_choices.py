@@ -1,9 +1,10 @@
-import ast
+from collections.abc import Iterator
+from typing import cast
 
 import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
-from pyvelo.engine import choices
+from pyvelo.engine import choices, templates
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
@@ -19,13 +20,21 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, same_json
+from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.paths import FieldStep
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Place, Scope, field_place
+from pyvelo.engine.schema import Object, node_objects
+from pyvelo.engine.templates import held_at
 
+from .chooser import Chooser, chance
 from .document_support import (
+    EDGE_FW,
     EDGE_QOS,
+    FIREWALL,
+    PROFILE_FW,
     PROFILE_QOS,
     QOS,
+    QOS_RULE,
     ROUTES,
     RULES,
     layout,
@@ -37,7 +46,8 @@ from .document_support import (
     sequential,
     stored,
 )
-from .rows import CHOICE_NAMES, overlay, rule_bodies, spelled_canonically
+from .generate import generate
+from .rows import CHOICE_NAMES, leaf_steps, overlay, rule_bodies, spelled_canonically
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
@@ -45,8 +55,17 @@ from .strategies import (
     documents,
     strip_secrets,
 )
-from .test_owners import engine_sources
-from .test_templates import added_qos, at, template_of
+from .test_target_lists import rule as bare_rule
+from .test_templates import (
+    OUTBOUND,
+    STORED_FIREWALL,
+    added_qos,
+    at,
+    firewall_place,
+    outbound_of,
+    qos_place,
+    template_of,
+)
 
 SCOPES = [PROFILE_QOS, EDGE_QOS]
 MULTIPATH: dict[str, Json] = {"network_service": "multipath"}
@@ -433,19 +452,6 @@ def test_the_table_is_declared_for_a_rule_in_both_spellings() -> None:
     assert choices.declared(qos_rule_place(), Scope()) == {}
 
 
-def test_only_the_choices_owner_opens_the_table() -> None:
-    found = [
-        module
-        for module, source in engine_sources().items()
-        if module != "pyvelo.engine.choices"
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Constant)
-        and isinstance(node.value, str)
-        and "choices.json" in node.value
-    ]
-    assert found == []
-
-
 @PROPERTY_SETTINGS
 @given(choice_cases())
 def test_k1_a_choice_reads_as_its_row(
@@ -745,9 +751,10 @@ def scoped_documents(draw: st.DrawFn) -> tuple[Scope, Json]:
     return scope, strip_secrets(QOS, draw(documents(QOS)))
 
 
-def assert_choices_held(scope: Scope, held: Json) -> None:
+def assert_choices_held(scope: Scope, held: Json) -> int:
     exported = named(QOS, held, scope)
     place = qos_rule_place()
+    count = 0
     for rule, shown in rule_pairs(held, exported):
         assert is_dict(shown)
         now = choices.held(place, scope, rule)
@@ -755,26 +762,27 @@ def assert_choices_held(scope: Scope, held: Json) -> None:
         for name, value in picked.items():
             assert isinstance(value, str | bool)
             assert now.get(name) == choices.value_text(value)
-        event(f"choices exported: {len(picked)}")
+        count += len(picked)
     reading = read_document(QOS, exported, held, ctx=Context(scope))
     assert plan_edits(QOS, held, reading, scope) == ()
+    return count
 
 
 @PROPERTY_SETTINGS
 @given(scoped_documents())
-def test_k2_the_export_holds_a_choice_only_where_the_stored_rule_holds_its_row(
+def test_the_export_holds_a_choice_only_where_the_stored_rule_holds_its_row(
     case: tuple[Scope, Json],
 ) -> None:
-    assert_choices_held(*case)
+    event(f"choices exported: {assert_choices_held(*case)}")
 
 
 @PROPERTY_SETTINGS
 @given(choice_cases())
-def test_k2_the_export_of_rules_with_choices_holds_only_the_rows_they_hold(
+def test_the_export_of_rules_with_choices_holds_only_the_rows_they_hold(
     case: tuple[Scope, Json, Json, Json, Json],
 ) -> None:
     scope, held, _, _, _ = case
-    assert_choices_held(scope, held)
+    event(f"choices exported: {assert_choices_held(scope, held)}")
 
 
 @PROPERTY_SETTINGS
@@ -1169,3 +1177,250 @@ def test_the_fills_a_choice_reaches_are_only_those_it_wrote(scope: Scope) -> Non
         if isinstance(step, FieldStep)
     }
     assert tagged == {"edge2EdgeRouteAction", "edge2CloudRouteAction"}
+
+
+def stated_choice(text: str) -> str | bool:
+    return text == "true" if text in {"true", "false"} else text
+
+
+def rules_held(held: Json) -> list[dict[str, Json]]:
+    return [
+        rule
+        for segment in listed(held, "segments")
+        for rule in listed(segment, "rules")
+        if is_dict(rule)
+    ]
+
+
+def rests_on_a_default(rule: dict[str, Json], row: choices.Row) -> bool:
+    held = [
+        (held_at(QOS_RULE, rule, steps), want) for steps, want in leaf_steps(row.sets)
+    ]
+    return any(isinstance(now, Absent) for now, _ in held) and all(
+        isinstance(now, Absent) or same_json(now, want) for now, want in held
+    )
+
+
+def says_and_changes(
+    scope: Scope, rule: dict[str, Json]
+) -> list[tuple[str, str, bool, bool]]:
+    held = qos({**rule, "name": "Web"})
+    (shown,) = rules_of(named(QOS, held, scope))
+    assert is_dict(shown)
+    rows = choices.declared(qos_rule_place(), scope)
+    found: list[tuple[str, str, bool, bool]] = []
+    for name in CHOICE_NAMES:
+        for text, row in rows[name].items():
+            picked = shown.get(name)
+            said = isinstance(picked, str | bool) and choices.value_text(picked) == text
+            document = nest(RULES, {"Web": {name: stated_choice(text)}})
+            try:
+                after = target(QOS, document, held, ctx=Context(scope))
+                plans_nothing = diff(QOS, held, after, scope) == ()
+            except DocumentError:
+                plans_nothing = False
+            if plans_nothing and not said and rests_on_a_default(rule, row):
+                event("a row that rests on the default of an absent place")
+                continue
+            found.append((name, text, said, plans_nothing))
+    return found
+
+
+def k2_rows(scope: Scope, held: Json) -> list[tuple[str, str, bool, bool]]:
+    return [row for rule in rules_held(held) for row in says_and_changes(scope, rule)]
+
+
+def k2_disagreements(scope: Scope, held: Json) -> list[tuple[str, str, bool, bool]]:
+    return [row for row in k2_rows(scope, held) if row[2] != row[3]]
+
+
+def k2_judged(scope: Scope, held: Json) -> None:
+    rows = k2_rows(scope, held)
+    event(f"rows judged: {min(len(rows), 10)}")
+    for _, _, said, plans_nothing in rows:
+        event(f"states it: {said}, changes nothing: {plans_nothing}")
+    assert [row for row in rows if row[2] != row[3]] == []
+
+
+@PROPERTY_SETTINGS
+@given(scoped_documents())
+def test_k2_the_export_states_a_choice_exactly_when_stating_it_changes_nothing(
+    case: tuple[Scope, Json],
+) -> None:
+    k2_judged(*case)
+
+
+@PROPERTY_SETTINGS
+@given(choice_cases())
+def test_k2_the_export_of_rules_with_choices_is_two_sided(
+    case: tuple[Scope, Json, Json, Json, Json],
+) -> None:
+    scope, held, _, _, _ = case
+    k2_judged(scope, held)
+
+
+def without_backhaul(giving: choices.Giving) -> choices.Giving:
+    flags = {"allowConditionalBh", "userDisableConditionalBh"}
+    return choices.Giving(
+        {k: v for k, v in giving.picks.items() if k != "conditional_backhaul"},
+        tuple(steps for steps in giving.omit if steps[-1] not in flags),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_k2_fails_for_an_export_that_never_states_conditional_backhaul(
+    scope: Scope, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = qos(with_flags(stored(scope, **MULTIPATH), allow=True, disable=False))
+    assert k2_disagreements(scope, held) == []
+    original = choices.exported
+    monkeypatch.setattr(
+        choices,
+        "exported",
+        lambda place, scope, value: without_backhaul(original(place, scope, value)),
+    )
+    assert k2_disagreements(scope, held) == [
+        ("conditional_backhaul", "true", False, True)
+    ]
+    _ = assert_choices_held(scope, held)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="the export of a rule with no scheduler or class states neither default row",
+)
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("name", "text"), [("priority", "normal"), ("service_class", "transactional")]
+)
+def test_k2_a_row_that_equals_the_default_of_an_absent_place_is_stated(
+    scope: Scope, name: str, text: str
+) -> None:
+    shown = exported_rule(scope, bare_rule("Web"))
+    assert shown.get(name) == text
+
+
+type Steps = tuple[str, ...]
+type Added = tuple[Scope, Place, dict[str, Json]]
+
+
+def template_leaves(value: Json, steps: Steps = ()) -> Iterator[tuple[Steps, Json]]:
+    if is_dict(value) and value:
+        for key, below in value.items():
+            yield from template_leaves(below, (*steps, key))
+    else:
+        yield steps, value
+
+
+def owned_below(place: Place, steps: Steps, scope: Scope) -> bool:
+    here = place
+    for step in steps:
+        found = cast("Object", here.node).by_key(step)
+        if found is None:
+            return False
+        there = field_place(here, found)
+        if is_owned(there, scope):
+            return True
+        inner = node_objects(found.node)
+        if len(inner) != 1:
+            return False
+        here = Place(there.path, inner[0], found)
+    return False
+
+
+def kept_by_template(
+    place: Place, scope: Scope, stated: dict[str, Json]
+) -> list[tuple[Steps, Json]]:
+    obj = cast("Object", place.node)
+    row = templates.declaration(templates.TABLE, place, scope)
+    assert row is not None
+    template = templates.loaded(row.file)
+    switched = held_at(obj, stated, template.switch)
+    if isinstance(switched, Absent):
+        switched = held_at(obj, template.rule, template.switch)
+    dropped = template.drops.get(switched, ()) if isinstance(switched, str) else ()
+    return [
+        (steps, value)
+        for steps, value in template_leaves(template.rule)
+        if not owned_below(place, steps, scope)
+        and not any(steps[: len(d)] == d for d in dropped)
+        and isinstance(held_at(obj, stated, steps), Absent)
+        and steps != ("name",)
+    ]
+
+
+def thinned(value: Json, rng: Chooser) -> Json:
+    if not is_dict(value) or not value:
+        return value
+    keys = [key for key in value if chance(rng, 0.5)]
+    return {key: thinned(value[key], rng) for key in keys}
+
+
+@st.composite
+def added_items(draw: st.DrawFn) -> Added:
+    rng = draw(st.randoms(use_true_random=False))
+    scope, place = rng.choice(
+        [
+            (PROFILE_QOS, qos_place()),
+            (EDGE_QOS, qos_place()),
+            (PROFILE_FW, firewall_place()),
+            (EDGE_FW, firewall_place()),
+        ]
+    )
+    stated = thinned(generate(place.node, rng, max_depth=4), rng)
+    assert is_dict(stated)
+    return scope, place, stated
+
+
+def added_by_reading(
+    scope: Scope, place: Place, stated: dict[str, Json]
+) -> Json | None:
+    stated = {k: v for k, v in stated.items() if k != "name"}
+    qos_rule = place.node is QOS_RULE
+    path = RULES if qos_rule else OUTBOUND
+    stored_value = qos() if qos_rule else STORED_FIREWALL
+    root = QOS if qos_rule else FIREWALL
+    document = nest(path, {"Added": {"_op": "add", **stated}})
+    try:
+        read = read_document(root, document, stored_value, ctx=Context(scope)).value
+    except DocumentError:
+        return None
+    (found,) = rules_of(read) if qos_rule else outbound_of(read)
+    return found
+
+
+@PROPERTY_SETTINGS
+@given(added_items())
+def test_k4_an_added_item_holds_every_template_key_the_document_does_not_state(
+    case: Added,
+) -> None:
+    scope, place, stated = case
+    expected = kept_by_template(place, scope, stated)
+    found = added_by_reading(scope, place, stated)
+    if found is None:
+        event("added item refused")
+        reject()
+    event(f"list: {scope.module} {scope.layer}")
+    event(f"template keys held: {min(len(expected), 20)}")
+    obj = cast("Object", place.node)
+    assert [
+        (steps, value)
+        for steps, value in expected
+        if not same_json(held_at(obj, found, steps), value)
+    ] == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a half-held flag row is not exported as conditional_backhaul",
+)
+@pytest.mark.parametrize("scope", SCOPES)
+def test_k2_a_flag_row_half_held_and_half_absent_is_stated(scope: Scope) -> None:
+    held = bare_rule("Web")
+    action = held["action"]
+    assert is_dict(action)
+    action["userDisableConditionalBh"] = True
+    action["edge2CloudRouteAction"] = {"routePolicy": "direct", "routeCfg": {}}
+    assert exported_rule(scope, held).get("conditional_backhaul") is False

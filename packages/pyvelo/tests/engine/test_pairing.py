@@ -368,7 +368,7 @@ def _check_partition(matching: Matching, size_a: int, size_b: int) -> None:
 
 @given(st.data())
 @PROPERTY_SETTINGS
-def test_pairing_is_a_deterministic_partial_bijection(data: st.DataObject) -> None:
+def test_p1_pairing_is_a_deterministic_partial_bijection(data: st.DataObject) -> None:
     site = data.draw(st.sampled_from(SITES))
     scope = Scope(layer=data.draw(st.sampled_from(LAYERS)), module=site.module)
     base = _as_list(data.draw(values(site.place.node)))
@@ -387,7 +387,7 @@ def test_pairing_is_a_deterministic_partial_bijection(data: st.DataObject) -> No
 
 @given(st.data())
 @PROPERTY_SETTINGS
-def test_unique_keys_pair_exactly_equal_identities(data: st.DataObject) -> None:
+def test_p2_unique_keys_pair_exactly_equal_identities(data: st.DataObject) -> None:
     site = data.draw(st.sampled_from(KEYED_SITES))
     scope = Scope(layer=data.draw(st.sampled_from(LAYERS)), module=site.module)
     place = site.place
@@ -408,7 +408,7 @@ def test_unique_keys_pair_exactly_equal_identities(data: st.DataObject) -> None:
 
 @given(st.data())
 @PROPERTY_SETTINGS
-def test_a_selector_names_its_item(data: st.DataObject) -> None:
+def test_p3_a_selector_names_its_item(data: st.DataObject) -> None:
     site = data.draw(st.sampled_from(SITES))
     scope = Scope(layer=data.draw(st.sampled_from(LAYERS)), module=site.module)
     xs = _as_list(data.draw(values(site.place.node)))
