@@ -194,6 +194,17 @@ def _row_path(obj: Object, at: Path, steps: Iterable[str]) -> Path:
     return at
 
 
+MARKED = {"IPv4": ("dip",), "IPv6": ("dipV6",), "IPv4v6": ("dip", "dipV6")}
+
+
+def family_of(fields: Fields, held: dict[str, Json]) -> str:
+    given = given_at(fields, FAMILY)
+    match = held.get("match")
+    stored = match.get("ipVersion") if is_dict(match) else None
+    found = given if isinstance(given, str) else stored
+    return found if isinstance(found, str) and found in MARKED else "IPv4v6"
+
+
 def given_at(statement: Statement, steps: tuple[str, ...]) -> Json:
     if not steps:
         return unparse(statement)
@@ -273,7 +284,7 @@ class _Walk:
                 case Refused(key=key):
                     self.found.places.add(place.path.child(FieldStep(str(key))))
         for entry in choices.chosen_of(here, self.scope, recognized) or picked:
-            self.chosen(here, obj, entry)
+            self.chosen(here, obj, entry, family_of(recognized, body))
         self.consequences(here, named)
         self.family_change(here, obj, recognized)
 
@@ -306,11 +317,12 @@ class _Walk:
                 inner = here.path.child(FieldStep(obj.field(attr).wire))
                 self.found.places.add(inner.child(FieldStep(flag)))
 
-    def chosen(self, here: Place, obj: Object, entry: Chosen) -> None:
+    def chosen(self, here: Place, obj: Object, entry: Chosen, family: str) -> None:
         rows = choices.declared(here, self.scope).get(entry.name, {})
         row = rows.get(choices.value_text(entry.value))
         if entry.name == "nsd":
-            set_steps, fill_steps = NSD_STEPS, NSD_UNLESS_STATED
+            marked = tuple(("match", key) for key in MARKED[family])
+            set_steps, fill_steps = (*NSD_STEPS, *marked), NSD_UNLESS_STATED
         elif row is None:
             self.found.places.add(here.path.child(FieldStep(entry.name)))
             return

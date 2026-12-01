@@ -47,7 +47,14 @@ from .document_support import (
     stored,
 )
 from .generate import generate
-from .rows import CHOICE_NAMES, overlay, rule_bodies, spelled_canonically
+from .rows import (
+    CHOICE_NAMES,
+    choice_in,
+    overlay,
+    rule_bodies,
+    spelled_canonically,
+    stating,
+)
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
@@ -777,7 +784,11 @@ def assert_choices_held(scope: Scope, held: Json) -> int:
     for rule, shown in rule_pairs(held, exported):
         assert is_dict(shown)
         now = choices.held(place, scope, rule)
-        picked = {k: v for k, v in shown.items() if k in CHOICE_NAMES}
+        picked = {
+            name: value
+            for name in CHOICE_NAMES
+            if (value := choice_in(shown, name)) is not None
+        }
         for name, value in picked.items():
             assert isinstance(value, str | bool | dict)
             assert now.get(name) == (
@@ -1225,9 +1236,9 @@ def says_and_changes(
         for text in rows[name]:
             if rows[name][text].targets:
                 continue
-            picked = shown.get(name)
+            picked = choice_in(shown, name)
             said = isinstance(picked, str | bool) and choices.value_text(picked) == text
-            document = nest(RULES, {"Web": {name: stated_choice(text)}})
+            document = nest(RULES, {"Web": stating(name, stated_choice(text))})
             try:
                 after = target(QOS, document, held, ctx=Context(scope))
                 plans_nothing = diff(QOS, held, after, scope) == ()

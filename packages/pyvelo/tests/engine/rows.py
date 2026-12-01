@@ -14,7 +14,14 @@ from .document_support import PROFILE_QOS, QOS, QOS_RULE, qos_rule_place
 
 type Steps = tuple[str, ...]
 
-CHOICE_NAMES = ("network_service", "priority", "service_class", "conditional_backhaul")
+CHOICE_NAMES = (
+    "network_service",
+    "priority",
+    "service_class",
+    "conditional_backhaul",
+    "destination",
+)
+UNDER = {"destination": "match"}
 NSD_STEPS: tuple[Steps, ...] = (
     ("match", "dip"),
     ("match", "dsm"),
@@ -67,6 +74,29 @@ def with_value(
             value,
         ),
     }
+
+
+def choice_in(body: Json, name: str) -> Json:
+    under = UNDER.get(name)
+    holder = body.get(under) if under is not None and is_dict(body) else body
+    return holder.get(name) if is_dict(holder) else None
+
+
+def stating(name: str, value: Json) -> dict[str, Json]:
+    under = UNDER.get(name)
+    return {under: {name: value}} if under is not None else {name: value}
+
+
+def without_choice(body: dict[str, Json], name: str) -> dict[str, Json]:
+    under = UNDER.get(name)
+    if under is None:
+        return {k: v for k, v in body.items() if k != name}
+    holder = body.get(under)
+    if not is_dict(holder) or name not in holder:
+        return body
+    kept = {k: v for k, v in holder.items() if k != name}
+    rest = {k: v for k, v in body.items() if k != under}
+    return {**rest, under: kept} if kept else rest
 
 
 def stated_in(obj: Object, body: dict[str, Json], steps: Steps) -> bool:
@@ -128,11 +158,19 @@ def _stated(body: dict[str, Json], steps: Steps) -> bool:
 
 
 def _written(scope: Scope, body: dict[str, Json], name: str) -> dict[str, Json]:
-    row = _row(scope, name, body.get(name))
+    row = _row(scope, name, choice_in(body, name))
     if row is None:
         return body
-    out = {key: value for key, value in body.items() if key != name}
+    out = without_choice(body, name)
+    kept = {
+        steps: value
+        for other in CHOICE_NAMES
+        if (found := _row(scope, other, choice_in(out, other))) is not None
+        for steps, value in leaf_steps(found.sets)
+    }
     for steps, value in leaf_steps(row.sets):
+        if steps in kept and kept[steps] == value:
+            continue
         exact: Json = {EXACT: value} if is_dict(value) else value
         out = with_value(QOS_RULE, out, steps, exact)
     return out
@@ -167,10 +205,11 @@ def _drop(body: dict[str, Json], steps: Steps) -> dict[str, Json]:
 
 
 def _dropped(scope: Scope, earlier: dict[str, Json], later: dict[str, Json]) -> Json:
-    for name in (n for n in CHOICE_NAMES if n in later):
-        _ = earlier.pop(name, None)
-        row = _row(scope, name, later[name])
-        for steps in () if row is None else _sets_steps(row, later[name]):
+    for name in (n for n in CHOICE_NAMES if choice_in(later, n) is not None):
+        earlier = without_choice(earlier, name)
+        value = choice_in(later, name)
+        row = _row(scope, name, value)
+        for steps in () if row is None else _sets_steps(row, value):
             earlier = _drop(earlier, steps)
     return earlier
 
@@ -193,12 +232,13 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
     ):
         return None
     for name in CHOICE_NAMES:
-        row = _row(scope, name, earlier.get(name))
-        if name in later or row is None:
+        value = choice_in(earlier, name)
+        row = _row(scope, name, value)
+        if choice_in(later, name) is not None or row is None:
             continue
-        if not any(_stated(later, s) for s in _sets_steps(row, earlier.get(name))):
+        if not any(_stated(later, s) for s in _sets_steps(row, value)):
             continue
-        if is_dict(earlier.get(name)):
+        if is_dict(value):
             return None
         if any(
             not _stated(earlier, steps) and not _stated(later, steps)
@@ -209,6 +249,7 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
         for needing in (n for n, needed in NEEDS.items() if needed == name):
             earlier = _written(scope, earlier, needing)
             later = _written(scope, later, needing)
+    earlier = cast("dict[str, Json]", _dropped(scope, earlier, later))
     if _to_nsd(later):
         for steps in NSD_STEPS:
             earlier = _drop(earlier, steps)
@@ -236,15 +277,21 @@ def _listed(value: Json) -> list[Json]:
 
 
 def _stated_choices(docs: tuple[Json, ...]) -> set[tuple[str, str]]:
-    place = qos_rule_place()
     return {
         (name, choices.value_text(value))
         for doc in docs
         for segment in _listed(doc.get("segments") if is_dict(doc) else None)
         for rule in _listed(segment.get("rules") if is_dict(segment) else None)
-        for key, value in (rule if is_dict(rule) else {}).items()
-        if (name := choices.canonical(place, PROFILE_QOS, key)) is not None
+        for name in CHOICE_NAMES
+        if (value := choice_in(_spelled(rule), name)) is not None
     }
+
+
+def _spelled(rule: Json) -> Json:
+    if not is_dict(rule):
+        return {}
+    place = qos_rule_place()
+    return {choices.canonical(place, PROFILE_QOS, k) or k: v for k, v in rule.items()}
 
 
 def at_stated_choices(

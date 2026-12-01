@@ -904,7 +904,17 @@ def _choice_draws(
     )
     if takes_it and chance(rng, 0.4):
         drawn["conditional_backhaul"] = chance(rng, 0.5)
+    if chance(rng, 0.15):
+        drawn["destination"] = _destination(picked, rng)
     return drawn
+
+
+def _destination(picked: Json, rng: Chooser) -> str:
+    if is_dict(picked):
+        return "internet"
+    if picked == "direct":
+        return rng.choice(("any", "internet"))
+    return rng.choice(("any", "internet", "edge"))
 
 
 def _nsd_draws(held: Mapping[str, Json], rng: Chooser) -> dict[str, Json]:
@@ -917,9 +927,9 @@ def _nsd_draws(held: Mapping[str, Json], rng: Chooser) -> dict[str, Json]:
 
 
 def _stated_choice(body: dict[str, Json], name: str, raw: Json, rng: Chooser) -> None:
-    if name == "nsd":
+    if name in {"nsd", "destination"}:
         match = body.get("match")
-        body["match"] = {**(match if is_dict(match) else {}), "nsd": raw}
+        body["match"] = {**(match if is_dict(match) else {}), name: raw}
     else:
         body[_spelled(name, rng)] = raw
 
