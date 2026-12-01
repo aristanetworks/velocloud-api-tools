@@ -25,6 +25,13 @@
       },
       "reason": "nsd",
       "fix": {"match": {"nsd": "{name}"}}
+    },
+    {
+      "kind": "nsd_kind_layout",
+      "when": {"action": {"routeType": "edge2DataCenter"}},
+      "names": {"held": "nsd", "kind": "other"},
+      "reason": "nsd",
+      "fix": {"match": {"nsd": "{name}"}}
     }
   ]
 }

@@ -1475,6 +1475,7 @@ async def test_stored_backhaul_and_destination_rules_export_and_plan_nothing(
     bad = {k: n for k, n in outcomes.items() if not k.endswith(" unchanged")}
     check(not bad, f"exports that do not plan nothing: {sorted(bad.items())}")
     check(
-        set(notes) <= {"ref_row_disagrees", "hubs_auto", "nsd_via_edge_auto"},
-        f"findings beyond the three counted: {sorted(set(notes))}",
+        set(notes)
+        <= {"ref_row_disagrees", "hubs_auto", "nsd_via_edge_auto", "nsd_kind_layout"},
+        f"findings beyond the four counted: {sorted(set(notes))}",
     )

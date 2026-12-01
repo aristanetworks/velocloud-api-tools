@@ -43,5 +43,5 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     payload = apply(root, edits, raw, ctx.scope)
     rows_read = refs if is_dict(refs) else {}
     rows = plan_rows(root, raw, payload, rows_read, key_of or _no_key)
-    repairs = stored_repairs(root, raw, ctx.scope)
+    repairs = stored_repairs(root, raw, ctx.scope, ctx.names)
     return RowPlan(reading, edits, payload, bool(edits), rows, repairs)

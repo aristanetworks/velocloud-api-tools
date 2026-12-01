@@ -725,6 +725,27 @@ def held(
     return found
 
 
+def held_kind(
+    place: Place, scope: Scope | None, stored: Value, choice: str
+) -> str | None:
+    """The kind of target a stored item holds a bound choice's row for."""
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(choice)
+    if table is None or option is None or option.common is None:
+        return None
+    look = _Look(place, scope or Scope())
+    family = _family(look, table, stored)
+    found = _held_bound(look, stored, option, family, older=True)
+    return None if found is None else found.kind
+
+
+def kinds(place: Place, scope: Scope | None, choice: str) -> Mapping[str, str]:
+    """A bound choice's kinds of target, by the target's type."""
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(choice)
+    return {} if option is None else option.kinds
+
+
 def _at(statement: Statement, steps: Steps) -> Statement | None:
     if not steps:
         return statement

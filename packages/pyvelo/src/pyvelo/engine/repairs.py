@@ -16,20 +16,21 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.names import NameLookup, service_named
 from pyvelo.engine.owned import PatternStep, nest
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError
-from pyvelo.engine.schema import List, Object
+from pyvelo.engine.schema import List, NetworkServiceIdentity, Object
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
 )
 
-type RepairKind = Literal["hubs_auto", "nsd_via_edge_auto"]
+type RepairKind = Literal["hubs_auto", "nsd_via_edge_auto", "nsd_kind_layout"]
 type Steps = tuple[str, ...]
 
 
@@ -50,6 +51,7 @@ class _Declared:
     listed: Steps | None
     held: str | None
     held_with: Json
+    other_kind: bool
     reason: str
     fix: Json
 
@@ -75,6 +77,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         _steps(listed) if isinstance(listed, str) else None,
         cast("str | None", names.get("held")),
         names.get("with", {}),
+        names.get("kind") == "other",
         cast("str", entry["reason"]),
         entry["fix"],
     )
@@ -106,8 +109,28 @@ def _filled(fix: Json, names: list[Json]) -> Json:
     return fix
 
 
+type _Lookup = tuple[str, NameLookup]
+
+
+def _other_kind(
+    choice: str, place: Place, scope: Scope, stored: Json, found: _Lookup
+) -> bool:
+    name, names = found
+    by_type = choices.kinds(place, scope, choice)
+    try:
+        target = service_named(names, NetworkServiceIdentity, name, tuple(by_type))
+    except LookupError:
+        return False
+    kind = by_type.get(cast("NetworkServiceIdentity", target).type_)
+    return kind != choices.held_kind(place, scope, stored, choice)
+
+
 def _names(
-    found: _Declared, place: Place, scope: Scope, stored: dict[str, Json]
+    found: _Declared,
+    place: Place,
+    scope: Scope,
+    stored: dict[str, Json],
+    names: NameLookup | None,
 ) -> list[Json] | None:
     obj = cast("Object", place.node)
     if found.listed is not None:
@@ -119,25 +142,36 @@ def _names(
             else None
             for item in items
         ]
-    held = choices.held(place, scope, _merged(stored, found.held_with))
-    name = held.get(cast("str", found.held))
-    return None if not isinstance(name, str) else [name]
+    choice = cast("str", found.held)
+    body = _merged(stored, found.held_with)
+    name = choices.held(place, scope, body).get(choice)
+    if not isinstance(name, str):
+        return None
+    if found.other_kind and (
+        names is None or not _other_kind(choice, place, scope, body, (name, names))
+    ):
+        return None
+    return [name]
 
 
 def _found(
-    found: _Declared, place: Place, scope: Scope, stored: Json
+    found: _Declared,
+    place: Place,
+    scope: Scope,
+    stored: Json,
+    names: NameLookup | None,
 ) -> tuple[Json, Json | None] | None:
     if not is_dict(stored):
         return None
     obj = cast("Object", place.node)
     if not all(same_json(held_at(obj, stored, s), v) for s, v in found.when):
         return None
-    names = _names(found, place, scope, stored)
-    if names is None:
+    given = _names(found, place, scope, stored, names)
+    if given is None:
         return None
-    reason: Json = names if found.listed is not None else names[0]
-    fixable = bool(names) and all(isinstance(name, str) for name in names)
-    return {found.reason: reason}, _filled(found.fix, names) if fixable else None
+    reason: Json = given if found.listed is not None else given[0]
+    fixable = bool(given) and all(isinstance(name, str) for name in given)
+    return {found.reason: reason}, _filled(found.fix, given) if fixable else None
 
 
 def _table(place: Place, scope: Scope) -> tuple[_Declared, ...]:
@@ -164,8 +198,9 @@ type _Trail = tuple[Step | Callable[[], Step], ...]
 
 @final
 class _Walk:
-    def __init__(self, scope: Scope) -> None:
+    def __init__(self, scope: Scope, names: NameLookup | None) -> None:
         self.scope: Scope = scope
+        self.names: NameLookup | None = names
         self.found: list[Repair] = []
 
     def descend(
@@ -207,7 +242,7 @@ class _Walk:
         for index, item in enumerate(value):
             at = item_place(place, AtStep(index))
             for found in _table(at, self.scope):
-                hit = _found(found, at, self.scope, item)
+                hit = _found(found, at, self.scope, item, self.names)
                 if hit is None:
                     continue
                 step = keyed.step(index)
@@ -217,9 +252,11 @@ class _Walk:
                 self.found.append(Repair(path, found.kind, reason, fixed))
 
 
-def stored_repairs(root: Object, stored: Json, scope: Scope) -> tuple[Repair, ...]:
+def stored_repairs(
+    root: Object, stored: Json, scope: Scope, names: NameLookup | None = None
+) -> tuple[Repair, ...]:
     """The repairs a stored module needs, each with the document that fixes it."""
-    walk = _Walk(scope)
+    walk = _Walk(scope, names)
     for row in TABLE:
         if row.module == scope.module and row.layer in {"both", scope.layer}:
             ahead = pattern(row.module, row.place).steps
