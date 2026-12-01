@@ -149,13 +149,11 @@ def _drop(body: dict[str, Json], steps: Steps) -> dict[str, Json]:
 
 
 def _dropped(scope: Scope, earlier: dict[str, Json], later: dict[str, Json]) -> Json:
-    rows = choices.declared(qos_rule_place(), scope)
     for name in (n for n in CHOICE_NAMES if n in later):
         _ = earlier.pop(name, None)
-        for row in rows[name].values():
-            for patch in (row.sets, row.fills):
-                for steps, _ in leaf_steps(patch):
-                    earlier = _drop(earlier, steps)
+        row = _row(scope, name, later[name])
+        for steps, _ in () if row is None else leaf_steps(row.sets):
+            earlier = _drop(earlier, steps)
     return earlier
 
 
@@ -203,14 +201,14 @@ def _listed(value: Json) -> list[Json]:
     return value if isinstance(value, list) else []
 
 
-def _stated_names(docs: tuple[Json, ...]) -> set[str]:
+def _stated_choices(docs: tuple[Json, ...]) -> set[tuple[str, str]]:
     place = qos_rule_place()
     return {
-        name
+        (name, str(value).lower() if isinstance(value, bool) else str(value))
         for doc in docs
         for segment in _listed(doc.get("segments") if is_dict(doc) else None)
         for rule in _listed(segment.get("rules") if is_dict(segment) else None)
-        for key in (rule if is_dict(rule) else {})
+        for key, value in (rule if is_dict(rule) else {}).items()
         if (name := choices.canonical(place, PROFILE_QOS, key)) is not None
     }
 
@@ -223,8 +221,8 @@ def at_stated_choices(
     rows = choices.declared(qos_rule_place(), PROFILE_QOS)
     paths = {
         steps
-        for name in _stated_names(docs)
-        for row in rows[name].values()
+        for name, value in _stated_choices(docs)
+        if (row := rows[name].get(value)) is not None
         for patch in (row.sets, row.fills)
         for steps, _ in leaf_steps(patch)
     }
@@ -233,56 +231,3 @@ def at_stated_choices(
         for e in edits
     ]
     return bool(paths) and all(tail in paths for tail in tails)
-
-
-def _stated_values(docs: tuple[Json, ...]) -> dict[str, set[tuple[str, str]]]:
-    place = qos_rule_place()
-    found: dict[str, set[tuple[str, str]]] = {}
-    for doc in docs:
-        segments = doc.get("segments") if is_dict(doc) else None
-        for segment in _listed(segments):
-            rules = segment.get("rules") if is_dict(segment) else None
-            for selector, rule in (rules if is_dict(rules) else {}).items():
-                for key, value in (rule if is_dict(rule) else {}).items():
-                    name = choices.canonical(place, PROFILE_QOS, key)
-                    if name is None:
-                        continue
-                    text = str(value).lower() if isinstance(value, bool) else str(value)
-                    found.setdefault(selector, set()).add((name, text))
-    return found
-
-
-def _other_rows(stated: set[tuple[str, str]]) -> set[tuple[str, ...]]:
-    rows = choices.declared(qos_rule_place(), PROFILE_QOS)
-    own = {
-        steps
-        for name, value in stated
-        if (row := rows[name].get(value)) is not None
-        for patch in (row.sets, row.fills)
-        for steps, _ in leaf_steps(patch)
-    }
-    every = {
-        steps
-        for name, _ in stated
-        for row in rows[name].values()
-        for patch in (row.sets, row.fills)
-        for steps, _ in leaf_steps(patch)
-    }
-    return every - own
-
-
-def outside_the_stated_rows(
-    root: Object, docs: tuple[Json, ...], edits: Iterable[Edit]
-) -> bool:
-    if root.cls is not QOS.cls:
-        return False
-    other = {rule: _other_rows(found) for rule, found in _stated_values(docs).items()}
-    found = list(edits)
-
-    def outside(edit: Edit) -> bool:
-        steps = edit.path.steps
-        rule = getattr(steps[3], "key", None) if len(steps) > 3 else None
-        tail = tuple(s.wire if isinstance(s, FieldStep) else None for s in steps[4:])
-        return isinstance(rule, str) and tail in other.get(rule, set())
-
-    return bool(found) and all(outside(edit) for edit in found)

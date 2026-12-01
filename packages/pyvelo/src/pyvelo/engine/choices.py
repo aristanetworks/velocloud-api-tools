@@ -611,30 +611,27 @@ def written_out(
     return out(earlier, own=True), out(later, own=False)
 
 
-def _paths(place: Place, scope: Scope | None, chosen: Chosen) -> list[Steps]:
-    table = _table(place, scope)
-    option = None if table is None else table.spelled(chosen.name)
-    rows = () if option is None else option.values.values()
-    patches = (patch for row in rows for patch in (row.sets, row.fills))
-    return list(dict.fromkeys(steps for p in patches for steps, _ in _leaves(p)))
+def _sets(place: Place, scope: Scope | None, chosen: Chosen) -> list[Steps]:
+    row = _row_of(place, scope, chosen)
+    return [] if row is None else [steps for steps, _ in _leaves(row.sets)]
 
 
 def cleared(
     place: Place, scope: Scope | None, earlier: Fields, later: Fields
 ) -> Fields:
-    """The earlier fields less those at a path a row of a later choice sets or fills."""
+    """The earlier fields less those the row of a later choice sets."""
     chosen = (e for e in later.stated if isinstance(e, Chosen))
-    return without(earlier, [s for e in chosen for s in _paths(place, scope, e)])
+    return without(earlier, [s for e in chosen for s in _sets(place, scope, e)])
 
 
 def contends(
     place: Place, scope: Scope | None, first: Fields, then: Fields
 ) -> tuple[Chosen, ...]:
-    """The choices of either fields the other's fields state a path of the rows of."""
+    """The choices of either fields the other's fields state a field their row sets."""
     return tuple(
         entry
         for mine, theirs in ((first, then), (then, first))
         for entry in mine.stated
         if isinstance(entry, Chosen)
-        and any(_at(theirs, steps) is not None for steps in _paths(place, scope, entry))
+        and any(_at(theirs, steps) is not None for steps in _sets(place, scope, entry))
     )

@@ -19,7 +19,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     blank_new_ids,
 )
 
-from .document_support import PROFILE_QOS, QOS, RULES, covered, qos, stored
+from .document_support import PROFILE_QOS, QOS, RULES, covered, qos
 
 _RULE: Json = {
     "type": "source",
@@ -303,28 +303,3 @@ def test_a_choice_over_a_rule_with_no_schedulers_reaches_the_objects_it_writes()
     reading = read_document(QOS, doc, held, ctx=Context(PROFILE_QOS))
     for edit in plan_edits(QOS, held, reading, PROFILE_QOS):
         assert covered(reading, edit), edit
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault under the direct row without its outer tag: a later choice "
-        "drops an earlier tag, since another row of the choice fills it, but the same "
-        "choice written out as its fields under a third level states no tag, so the "
-        "two bracketings read differently"
-    ),
-)
-def test_a_tag_then_direct_then_a_field_of_its_row_bracket_alike() -> None:
-    scope = Scope("edge", "QOS")
-    held = qos(stored(scope, network_service="direct"))
-    p = nest(
-        RULES,
-        {"Web": {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}}},
-    )
-    q = nest(RULES, {"Web": {"network_service": "direct"}})
-    r = nest(RULES, {"Web": {"action": {"routeType": "edge2Any"}}})
-    ctx = Context(scope)
-    left = target(QOS, compose(QOS, compose(QOS, p, q), r), held, ctx=ctx)
-    right = target(QOS, compose(QOS, p, compose(QOS, q, r)), held, ctx=ctx)
-    assert diff(QOS, left, right, scope) == ()

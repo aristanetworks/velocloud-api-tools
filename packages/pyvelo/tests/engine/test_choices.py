@@ -190,9 +190,12 @@ def test_a_stated_null_tag_beside_multipath_wins_over_the_fill(
 
 
 @pytest.mark.parametrize("tag", [None, {"_pin": None}, "CS1"])
-def test_a_later_multipath_drops_an_earlier_outer_tag(tag: Json) -> None:
-    first = web({"action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": tag}}})
-    assert compose(QOS, first, web(MULTIPATH)) == web(MULTIPATH)
+def test_an_earlier_outer_tag_survives_a_later_multipath(tag: Json) -> None:
+    stated_tag: dict[str, Json] = {
+        "action": {"edge2EdgeRouteAction": {"linkOuterDscpTag": tag}}
+    }
+    first = web(stated_tag)
+    assert compose(QOS, first, web(MULTIPATH)) == web({**stated_tag, **MULTIPATH})
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -967,7 +970,7 @@ def test_a_written_out_choice_clears_a_stored_route_configuration(
     }
 
 
-def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() -> None:
+def test_a_later_choice_drops_only_the_earlier_fields_its_row_sets() -> None:
     first = web(
         {
             "action": {
@@ -983,32 +986,39 @@ def test_composition_lets_a_later_choice_drop_the_earlier_fields_of_its_row() ->
     composed = compose(QOS, first, second)
     assert composed == web(
         {
-            "action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS2"}},
+            "action": {
+                "edge2CloudRouteAction": {
+                    "linkOuterDscpTag": "CS1",
+                    "linkInnerDscpTag": "CS2",
+                }
+            },
             "network_service": "direct",
         }
     )
     held = with_tags(stored(EDGE_QOS, **MULTIPATH), "CS3")
     (found,) = rules_of(target(QOS, composed, qos(held), ctx=Context(EDGE_QOS)))
-    assert tags(found) == ("CS3", "CS3", "CS3")
+    assert tags(found) == ("CS3", "CS3", "CS1")
     assert at(found, "action.edge2CloudRouteAction.linkInnerDscpTag") == "CS2"
     assert policies(found) == ("auto", "auto", "direct")
 
 
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize("tag", [None, "CS1"])
-@pytest.mark.parametrize(
-    "beside",
-    [{}, {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS5"}}}],
-)
-def test_multipath_then_direct_composes_to_direct(
-    scope: Scope, tag: Json, beside: dict[str, Json]
+@pytest.mark.parametrize("beside", [None, "CS5"])
+def test_multipath_then_direct_composes_to_direct_and_keeps_a_stated_tag(
+    scope: Scope, tag: Json, beside: str | None
 ) -> None:
-    first = web({**MULTIPATH, **beside})
+    stated_tag: dict[str, Json] = (
+        {}
+        if beside is None
+        else {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": beside}}}
+    )
+    first = web({**MULTIPATH, **stated_tag})
     composed = compose(QOS, first, web(DIRECT))
-    assert composed == web(DIRECT)
+    assert composed == web({**stated_tag, **DIRECT})
     held = with_tags(stored(scope), tag)
     (found,) = rules_of(sequential(scope, qos(held), composed))
-    assert tags(found) == (tag, tag, tag)
+    assert tags(found) == (tag, tag, tag if beside is None else beside)
     assert policies(found) == ("auto", "auto", "direct")
 
 
@@ -1060,10 +1070,23 @@ def test_two_documents_that_choose_and_set_the_same_place_conflict() -> None:
     assert not conflicts(QOS, choose, web({"priority": "low"}))
     null = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": None}}})
     tagged = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
-    assert conflicts(QOS, web(MULTIPATH), null)
-    assert conflicts(QOS, tagged, web(MULTIPATH))
+    assert not conflicts(QOS, web(MULTIPATH), null)
+    assert not conflicts(QOS, tagged, web(MULTIPATH))
+    assert not conflicts(QOS, tagged, choose)
     inner = web({"action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS1"}}})
     assert not conflicts(QOS, web(MULTIPATH), inner)
+
+
+def test_a_tag_then_direct_then_a_field_of_its_row_bracket_alike() -> None:
+    scope = EDGE_QOS
+    held = qos(stored(scope, network_service="direct"))
+    p = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
+    q = web(DIRECT)
+    r = web({"action": {"routeType": "edge2Any"}})
+    ctx = Context(scope)
+    left = target(QOS, compose(QOS, compose(QOS, p, q), r), held, ctx=ctx)
+    right = target(QOS, compose(QOS, p, compose(QOS, q, r)), held, ctx=ctx)
+    assert diff(QOS, left, right, scope) == ()
 
 
 def composed_or_refused(*docs: Json) -> Json | None:

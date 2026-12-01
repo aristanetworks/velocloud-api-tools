@@ -40,8 +40,7 @@ from .document_support import (
     qos,
     rules_of,
 )
-from .rows import outside_the_stated_rows
-from .stated import beside, stated, under
+from .stated import beside, replaced, stated, under
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_documents,
@@ -519,9 +518,9 @@ def _both_add_to_one_list(
     docs: tuple[Json, Json],
     edits: tuple[Edit, ...],
 ) -> bool:
-    ordered = [stated(root, doc, s, scope).ordered for doc in docs]
+    unplaced = [stated(root, doc, s, scope).unplaced for doc in docs]
     return bool(edits) and all(
-        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in o for o in ordered)
+        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
         for e in edits
     )
 
@@ -723,12 +722,6 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
         _bracketings(scope, "one refused: compose")
         return
     _bracketings(scope, "both answered")
-    first, second = _reading(root, scope, left, s), _reading(root, scope, right, s)
-    if first is not None and second is not None:
-        a, b = blank_new_ids(root, s, first.value), blank_new_ids(root, s, second.value)
-        if outside_the_stated_rows(root, (p, q, r), diff(root, a, b, scope)):
-            _bracketings(scope, "a written-out choice keeps a field its choice drops")
-            return
     _alike(root, scope, s, left, right)
 
 
@@ -813,9 +806,7 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
     if not _idempotent(reading):
         event("the earlier level is not idempotent")
         return
-    later = stated(root, q, t, scope)
-    for edit in diff(root, t, reading.value, scope):
-        assert beside(later, edit), edit
+    assert c8c_outside(root, scope, (p, q), (t, reading.value)) == []
 
 
 @PROPERTY_SETTINGS
@@ -826,9 +817,57 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     t = _composed_target(case)
     if t is None:
         return
-    places = stated(root, p, s, scope) | stated(root, q, s, scope)
     earlier = _reading(root, scope, p, s)
-    if earlier is not None:
-        places |= stated(root, q, earlier.value, scope)
-    for edit in diff(root, s, t, scope):
-        assert under(places, edit), edit
+    between = None if earlier is None else earlier.value
+    assert c8d_outside(root, scope, (p, q), (s, between, t)) == []
+
+
+def c8c_outside(
+    root: Object, scope: Scope, docs: tuple[Json, Json], reads: tuple[Json, Json]
+) -> list[Edit]:
+    (p, q), (t, again) = docs, reads
+    later = replaced(stated(root, p, t, scope), stated(root, q, t, scope))
+    return [e for e in diff(root, t, again, scope) if not beside(later, e)]
+
+
+def c8d_outside(
+    root: Object,
+    scope: Scope,
+    docs: tuple[Json, Json],
+    reads: tuple[Json, Json | None, Json],
+) -> list[Edit]:
+    (p, q), (s, between, t) = docs, reads
+    places = stated(root, p, s, scope) | stated(root, q, s, scope)
+    if between is not None:
+        places |= stated(root, q, between, scope)
+    return [e for e in diff(root, s, t, scope) if not under(places, e)]
+
+
+def _probe() -> tuple[Json, Json, Json]:
+    s = qos(rule("Web"), rule("Mail"))
+    p = nest(RULES, {"New": body()})
+    q = nest(RULES, {"Web": {"match": {"dscp": 5}}})
+    return s, p, q
+
+
+def _read_in(scope: Scope, doc: Json, s: Json) -> Json:
+    return target(QOS, doc, s, ctx=Context(scope))
+
+
+def test_c8c_finds_a_composer_that_drops_the_earlier_levels_added_rule() -> None:
+    s, p, q = _probe()
+    for composed, dropped in ((compose(QOS, p, q), False), (q, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        again = _read_in(PROFILE_QOS, p, t)
+        found = c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again))
+        assert bool(found) is dropped, found
+
+
+def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
+    s, p, q = _probe()
+    invented = nest(RULES, {"New": body(), "Mail": {"_op": "delete"}})
+    for composed, extra in ((compose(QOS, p, q), False), (invented, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        between = _read_in(PROFILE_QOS, p, s)
+        found = c8d_outside(QOS, PROFILE_QOS, (p, q), (s, between, t))
+        assert bool(found) is extra, found
