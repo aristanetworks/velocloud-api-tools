@@ -3,7 +3,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
-from typing import Final, Literal, cast, final
+from typing import Final, Literal, Protocol, cast, final
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -165,7 +165,12 @@ class Expansion:
     entry: Json = field(default_factory=dict[str, Json])
 
 
-type TargetResolver = Callable[[Target, Json], Json]
+class TargetResolver(Protocol):
+    def __call__(
+        self, target: Target, argument: Json, *, held: bool = False
+    ) -> Json | None:
+        """The target a name stands for; with *held*, None where no names are loaded."""
+        ...
 
 
 def _steps(text: str) -> Steps:
@@ -665,7 +670,7 @@ def _binding(look: _Look, stored: Value, option: Option) -> dict[str, str] | Non
 
 def _held_bound(
     look: _Look, stored: Value, option: Option, family: str, *, older: bool
-) -> str | None:
+) -> Bound | None:
     found = _binding(look, stored, option)
     if found is None:
         return None
@@ -676,7 +681,7 @@ def _held_bound(
             lambda patch, put: _merged(patch, _nested(*put)), row.whole, row.sets
         )
         if _holds(look, stored, replace(row, sets=sets), older=older):
-            return found["name"]
+            return bound
     return None
 
 
@@ -692,9 +697,9 @@ def held(
     family = _family(look, table, stored)
     for option in table.options:
         if option.common is not None:
-            name = _held_bound(look, stored, option, family, older=older)
-            if name is not None:
-                found[option.name] = name
+            bound = _held_bound(look, stored, option, family, older=older)
+            if bound is not None:
+                found[option.name] = bound.name
             continue
         for value, row in option.values.items():
             if not _holds(look, stored, row, older=older):
@@ -915,15 +920,55 @@ class _Expanding:
         self, pick: _Pick, resolve: TargetResolver, *, same: bool
     ) -> tuple[Row, Json] | None:
         option = pick.option
-        found = cast("dict[str, str]", resolve(option.target, pick.stated))
+        held = same and not self.family_moves
+        found = cast(
+            "dict[str, str] | None", resolve(option.target, pick.stated, held=held)
+        )
+        if found is None:
+            return None
         kind = option.kinds[found["type"]]
         needed = _needed(option.values[kind].family, found)
         fill = self.fitted(pick, needed)
-        if same:
+        if same and self.holds_bound(option, kind, found["logicalId"]):
             return None
         family = self.family or needed or _family(self.look, self.table, {})
         bound = Bound(found["logicalId"], found["name"], kind, family)
         return bound_row(option, bound), fill
+
+    def picked_row(
+        self, pick: _Pick, resolve: TargetResolver, *, same: bool
+    ) -> tuple[Row, Json, tuple[tuple[Steps, Json], ...]] | None:
+        if pick.option.common is None:
+            if same and not self.family_moves:
+                return None
+            return self.targeted(pick, resolve, same=same)
+        found = self.bound(pick, resolve, same=same)
+        return None if found is None else (*found, ())
+
+    def holds_bound(self, option: Option, kind: str, logical_id: str) -> bool:
+        family = _family(self.look, self.table, self.stored)
+        held = _held_bound(self.look, self.stored, option, family, older=True)
+        return held is not None and (held.kind, held.logical_id) == (kind, logical_id)
+
+    def kept(self, option: Option, value: Json, resolve: TargetResolver) -> None:
+        """Refuse a stated family that the held target of a choice does not take."""
+        pick = _pick(option, option.name, value)
+        if option.common is not None:
+            family = _family(self.look, self.table, self.stored)
+            held = _held_bound(self.look, self.stored, option, family, older=True)
+            row = None if held is None else option.values[held.kind]
+            if row is None or row.family is None:
+                return
+            found = cast("dict[str, str]", resolve(option.target, pick.stated))
+            needed = _needed(option.values[option.kinds[found["type"]]].family, found)
+        elif pick.target is None or pick.target.family is None:
+            return
+        elif pick.target.family == SERVICE_FAMILY:
+            found = cast("dict[str, Json]", resolve(pick.target, pick.argument))
+            needed = _needed(pick.target.family, found)
+        else:
+            needed = pick.target.family
+        _ = self.fitted(pick, needed)
 
     def targeted(
         self, pick: _Pick, resolve: TargetResolver, *, same: bool
@@ -968,24 +1013,32 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
             continue
         expanding.checked(pick)
         same = same_json(now.get(option.name, ABSENT), pick.stated)
-        if same and not expanding.family_moves:
+        found = expanding.picked_row(pick, resolve, same=same)
+        if found is None:
             continue
-        if option.common is not None:
-            found = expanding.bound(pick, resolve, same=same)
-            if found is None:
-                continue
-            (row, fill), extra = found, ()
-        else:
-            targeted = expanding.targeted(pick, resolve, same=same)
-            if targeted is None:
-                continue
-            row, fill, extra = targeted
+        row, fill, extra = found
         sets = _merged(sets, row.sets)
         fills = _merged(_merged(fills, row.fills), fill)
         if not stored_nsd:
             entry = _merged(entry, row.entry)
         whole.extend((*row.whole, *extra))
+    if expanding.family_moves:
+        for option in table.options:
+            if option.name not in picked and option.name in now:
+                expanding.kept(option, now[option.name], resolve)
     return Expansion(sets, fills, tuple(whole), entry)
+
+
+def moves_family(
+    place: Place, scope: Scope | None, stated: Fields, stored: Value
+) -> bool:
+    """Whether the fields state a family other than the stored item's."""
+    table = _table(place, scope)
+    if table is None or not is_dict(stored):
+        return False
+    given = _planner(None, stated)(table.family_at)
+    look = _Look(place, scope or Scope())
+    return isinstance(given, str) and given != _family(look, table, stored)
 
 
 def _target_whole(

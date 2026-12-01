@@ -763,7 +763,7 @@ class Reader:
         choices.deprecated_refused(place, self.scope, fields, stored)
         found = choices.chosen_of(place, self.scope, fields)
         picks = {e.name: e.value for e in found}
-        if not picks:
+        if not picks and not choices.moves_family(place, self.scope, fields, stored):
             return result
         resolve = self.resolver(place, found)
         expansion = choices.expand(place, self.scope, picks, fields, stored, resolve)
@@ -783,7 +783,11 @@ class Reader:
         )
         segment = self.segments[-1] if self.segments else None
 
-        def resolve(target: choices.Target, argument: Json) -> Json:
+        def resolve(
+            target: choices.Target, argument: Json, *, held: bool = False
+        ) -> Json | None:
+            if held and self.ctx.names is None:
+                return None
             shown = (
                 argument
                 if isinstance(argument, str)

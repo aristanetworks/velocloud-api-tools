@@ -179,3 +179,54 @@ def test_a_via_gateway_nsd_takes_any_family(scope: Scope) -> None:
     for family in ("IPv4", "IPv6", "IPv4v6"):
         rule = sent(scope, held, {"match": {"nsd": GW.name, "ipVersion": family}})
         assert at(rule, "match.ipVersion") == family
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("added", "family", "data"),
+    [
+        (
+            {"network_service": WEB_SS},
+            "IPv6",
+            {"choice": "network_service", "value": "backhaul", "family": "IPv4"},
+        ),
+        (
+            {"network_service": CLOUD_SS},
+            "IPv4v6",
+            {"choice": "network_service", "value": "backhaul", "family": "IPv4"},
+        ),
+        (
+            {"match": {"nsd": "ve"}},
+            "IPv6",
+            {"choice": "nsd", "value": "ve", "family": "IPv4"},
+        ),
+    ],
+)
+def test_a_stated_family_is_checked_against_the_held_target(
+    scope: Scope, added: dict[str, Json], family: str, data: dict[str, Json]
+) -> None:
+    held = read(scope, None, added)
+    body: dict[str, Json] = {"match": {"ipVersion": family}}
+    assert refused(scope, held, body) == ("choice_unsupported", data)
+    assert refused(scope, held, {**body, "priority": "low"}) == (
+        "choice_unsupported",
+        data,
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stated_family_the_held_target_takes_is_sent(scope: Scope) -> None:
+    held = with_family(read(scope, None, {"network_service": CLOUD_SS}), "IPv4v6")
+    rule = sent(scope, held, {"match": {"ipVersion": "IPv4"}})
+    assert at(rule, "match.ipVersion") == "IPv4"
+    assert at(rule, "action.edge2CloudRouteAction.routeCfg.logicalId") == str(
+        CSS.logical_id
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stated_family_over_a_held_service_target_needs_names(scope: Scope) -> None:
+    held = read(scope, None, {"network_service": CLOUD_SS})
+    with pytest.raises(DocumentError) as caught:
+        _ = reading_of(scope, held, {"match": {"ipVersion": "IPv6"}}, Context(scope))
+    assert caught.value.rule == "names"

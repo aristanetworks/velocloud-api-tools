@@ -911,3 +911,53 @@ def test_a_destination_leaves_an_nsd_rule_that_has_a_real_address(
     assert at(sent, "action.routeType") == "edge2Any"
     assert at(sent, f"{CENTER}.routeCfg") == {"bypassGateway": False}
     assert at(sent, f"{CLOUD}.routePolicy") == "direct"
+
+
+def in_layout(
+    scope: Scope, nsd: NetworkServiceIdentity, policy: str, *, bypass: bool
+) -> dict[str, Json]:
+    rule = stored_nsd(scope, nsd)
+    center = at(rule, CENTER)
+    assert is_dict(center)
+    center["routePolicy"] = policy
+    center["routeCfg"] = {
+        **cast("dict[str, Json]", center["routeCfg"]),
+        "bypassGateway": bypass,
+    }
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("nsd", "layout", "written"),
+    [
+        (GW, ("direct", True), ("gateway", False)),
+        (VE, ("gateway", False), ("direct", True)),
+    ],
+)
+def test_an_nsd_in_the_other_kinds_layout_is_not_held_by_its_name(
+    scope: Scope,
+    nsd: NetworkServiceIdentity,
+    layout: tuple[str, bool],
+    written: tuple[str, bool],
+) -> None:
+    rule = in_layout(scope, nsd, layout[0], bypass=layout[1])
+    held = qos(rule)
+    (shown,) = rules_of(named(QOS, held, scope))
+    assert at(shown, "match.nsd") == nsd.name
+    offline = read_document(QOS, web(to(nsd.name)), held, ctx=Context(scope))
+    assert plan_edits(QOS, held, offline, scope) == ()
+    plan = plan_row("QOS", held, web(to(nsd.name)), ctx_of(scope))
+    assert plan.changed
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, f"{CENTER}.routePolicy") == written[0]
+    assert at(sent, f"{CENTER}.routeCfg.bypassGateway") is written[1]
+    again = plan_row("QOS", plan.payload, web(to(nsd.name)), ctx_of(scope))
+    assert not again.changed
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_via_gateway_layout_with_bypass_is_held_by_no_kind(scope: Scope) -> None:
+    rule = in_layout(scope, GW, "gateway", bypass=True)
+    (shown,) = rules_of(named(QOS, qos(rule), scope))
+    assert at(shown, "match.nsd") is None
