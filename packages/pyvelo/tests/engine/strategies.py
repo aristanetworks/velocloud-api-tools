@@ -6,6 +6,9 @@ from typing import Literal, cast, get_args
 
 from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.segment import (
+    CssConfigZscalerIpsec,
+)
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import diff, diff_at
 from pyvelo.engine.document import (
@@ -592,10 +595,46 @@ def _newly_deprecated(steps: tuple[Step, ...], s: Json, t: Json) -> bool:
     )
 
 
+def _ike_key_of(variant: Node, key: str) -> bool:
+    if not isinstance(variant, Object) or (ike := variant.by_key("IKEPROP")) is None:
+        return False
+    return isinstance(ike.node, Object) and ike.node.by_key(key) is not None
+
+
+def _generic_ike_key_read_as_zscaler(
+    root: Object, steps: tuple[Step, ...], s: Json
+) -> bool:
+    if len(steps) < 3 or not all(isinstance(x, FieldStep) for x in steps[-3:]):
+        return False
+    config, ike, key = cast("tuple[FieldStep, FieldStep, FieldStep]", steps[-3:])
+    if (config.wire, ike.wire) != ("config", "IKEPROP"):
+        return False
+    at = steps[:-2]
+    for field in fields_at(root, Path(at)):
+        if not isinstance(field.node, Union):
+            continue
+        place = Place(Path(at), field.node, field)
+        for stored in _all_at(s, at):
+            picked = place_variant(place, stored) if is_dict(stored) else None
+            if (
+                picked is not None
+                and isinstance(picked.node, Object)
+                and picked.node.cls is CssConfigZscalerIpsec
+                and not _ike_key_of(picked.node, key.wire)
+                and any(_ike_key_of(v, key.wire) for v in field.node.variants)
+            ):
+                return True
+    return False
+
+
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
+    if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
+        root, error.path.steps, s
+    ):
+        return True
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
     if error.rule == "deprecated":

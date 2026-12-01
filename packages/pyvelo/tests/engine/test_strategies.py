@@ -17,7 +17,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import new_item_id_field
-from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
@@ -428,3 +428,41 @@ def test_a_deprecated_refusal_of_a_rule_stored_with_the_form_is_not_expected() -
     error = DocumentError(_AUTO_AT, "deprecated")
     s, t = _auto_rules("B", "A"), _auto_rules("A", "B")
     assert not expected_refusal(QOS, error, s, t, Scope())
+
+
+def _ike_at(key: str) -> Path:
+    return Path(
+        (
+            FieldStep("segments"),
+            ItemStep("a"),
+            FieldStep("css"),
+            FieldStep("config"),
+            FieldStep("IKEPROP"),
+            FieldStep(key),
+        )
+    )
+
+
+def _css(config: Json) -> Json:
+    return {"segments": [{"segment": {"name": "a"}, "css": {"config": config}}]}
+
+
+def test_a_generic_ike_key_on_a_config_read_as_zscaler_is_outside_the_domain() -> None:
+    error = DocumentError(_ike_at("DHGroup"), "unknown_key")
+    s = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
+    t = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    assert expected_refusal(DEVICE, error, s, t, Scope("edge", "deviceSettings"))
+
+
+def test_an_unknown_ike_key_on_a_generic_config_is_not_expected() -> None:
+    error = DocumentError(_ike_at("DHGroup"), "unknown_key")
+    s = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {}, "IPSECPROP": {}})
+    t = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    assert not expected_refusal(DEVICE, error, s, t, Scope("edge", "deviceSettings"))
+
+
+def test_an_ike_key_no_variant_knows_is_not_expected() -> None:
+    error = DocumentError(_ike_at("bogus"), "unknown_key")
+    s = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
+    t = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {"bogus": 2}})
+    assert not expected_refusal(DEVICE, error, s, t, Scope("edge", "deviceSettings"))
