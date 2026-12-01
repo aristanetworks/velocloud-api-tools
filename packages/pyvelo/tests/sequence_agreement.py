@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from pyvelo.engine import layers, legacy
 from pyvelo.engine.diff import Edit, Move, Set, diff
 from pyvelo.engine.document import Context, DocumentError, compose, target
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Absent, Json
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object
@@ -26,11 +26,11 @@ SEEN: Counter[str] = Counter()
 AGREE = "agree"
 
 
-def _read(root: Object, scope: Scope, s: Json, *docs: Json) -> Json | str:
+def _read(root: Object, ctx: Context, s: Json, *docs: Json) -> Json | str:
     here = s
     try:
         for doc in docs:
-            here = target(root, doc, here, ctx=Context(scope))
+            here = target(root, doc, here, ctx=ctx)
     except DocumentError as error:
         return error.rule
     return blank_new_ids(root, s, here)
@@ -69,18 +69,18 @@ def _cause(root: Object, docs: tuple[Json, Json], edits: tuple[Edit, ...]) -> st
     return "other: " + ", ".join(sorted({type(e).__name__ for e in edits}))
 
 
-def judged(root: Object, scope: Scope, s: Json, p: Json, q: Json) -> str:
+def judged(root: Object, ctx: Context, s: Json, p: Json, q: Json) -> str:
     try:
         composed = compose(root, p, q)
     except DocumentError as error:
         return f"composition refused: {error.rule}"
-    in_turn = _read(root, scope, s, p, q)
-    once = _read(root, scope, s, composed)
+    in_turn = _read(root, ctx, s, p, q)
+    once = _read(root, ctx, s, composed)
     if isinstance(in_turn, str):
         return f"the levels in turn refused: {in_turn}"
     if isinstance(once, str):
         return f"the composition read once refused: {once}"
-    edits = diff(root, in_turn, once, scope)
+    edits = diff(root, in_turn, once, ctx.scope)
     if edits:
         return _cause(root, (p, q), edits)
     if lasting_ids(root, s, in_turn) != lasting_ids(root, s, once):
@@ -88,8 +88,9 @@ def judged(root: Object, scope: Scope, s: Json, p: Json, q: Json) -> str:
     return AGREE
 
 
-def record(root: Object, scope: Scope, s: Json, p: Json, q: Json) -> None:
-    SEEN[f"{scope.module}: {judged(root, scope, s, p, q)}"] += 1
+def record(root: Object, ctx: Context, s: Json, p: Json, q: Json) -> None:
+    profiled = "" if isinstance(ctx.profile, Absent) else " (with a profile)"
+    SEEN[f"{ctx.scope.module}{profiled}: {judged(root, ctx, s, p, q)}"] += 1
 
 
 BRACKETING = "bracketing "

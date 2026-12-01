@@ -39,6 +39,7 @@ class Places:
     named: set[Path] = field(default_factory=set[Path])
     unplaced: set[Path] = field(default_factory=set[Path])
     rows: dict[Row, set[Path]] = field(default_factory=dict[Row, set[Path]])
+    renames: dict[Path, Path] = field(default_factory=dict[Path, Path])
 
     def __or__(self, other: "Places") -> "Places":
         rows = {k: set(v) for k, v in self.rows.items()}
@@ -52,6 +53,7 @@ class Places:
             self.named | other.named,
             self.unplaced | other.unplaced,
             rows,
+            {**self.renames, **other.renames},
         )
 
 
@@ -59,6 +61,15 @@ def replaced(earlier: Places, later: Places) -> Places:
     found = Places(later.root, later.scope)
     for row in later.rows.keys() & earlier.rows.keys():
         found.places.update(earlier.rows[row])
+    return later | found
+
+
+def renamed_back(later: Places, earlier: Places) -> Places:
+    found = Places(later.root, later.scope)
+    for new, old in earlier.renames.items():
+        for place in later.places:
+            if _loose(place)[: len(new.steps)] == _loose(new):
+                found.places.add(Path((*old.steps, *place.steps[len(new.steps) :])))
     return later | found
 
 
@@ -275,7 +286,7 @@ class _Walk:
                 self.found.unplaced.add(at.path)
             self.found.places.add(at.path.child(selector_step(entry.selector.text)))
             if entry.body is not None:
-                self.renamed(at, unparse(entry.body), entry.selector.key)
+                _ = self.renamed(at, unparse(entry.body), entry.selector.key)
             return
         index = found[0]
         step = item_step(at, stored, index, self.scope)
@@ -288,12 +299,17 @@ class _Walk:
             return
         self.statement(here, entry.body, stored[index])
         was = key_of(at, stored[index], self.scope)
-        self.renamed(at, over(stored[index], unparse(entry.body)), was)
+        new = self.renamed(at, over(stored[index], unparse(entry.body)), was)
+        if new is not None:
+            self.found.renames[new] = here.path
 
-    def renamed(self, at: Place, body: Json, was: KeyValue | None) -> None:
+    def renamed(self, at: Place, body: Json, was: KeyValue | None) -> Path | None:
         key = key_of(at, body, self.scope)
-        if key is not None and (was is None or key_text(key) != key_text(was)):
-            self.found.places.add(at.path.child(ItemStep(key)))
+        if key is None or (was is not None and key_text(key) == key_text(was)):
+            return None
+        new = at.path.child(ItemStep(key))
+        self.found.places.add(new)
+        return new
 
     def entries(self, at: Place, entries: Entries, held: Json) -> None:
         node = at.node

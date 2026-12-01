@@ -21,7 +21,7 @@ from pyvelo.engine.document import (
 from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.legacy import flag_fields, is_edge_local
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import Field, Object, schema_of
 
 EDGE_DS = Scope(layer="edge", module="deviceSettings")
@@ -237,7 +237,7 @@ def test_an_object_a_field_builds_holds_the_defaults_its_layer_leaves_out() -> N
     "body", [{"enabled": True}, {"enabled": True, "override": False}], ids=str
 )
 def test_an_exact_object_equal_to_what_is_stored_with_its_flag_is_no_change(
-    layer: str, body: Json
+    layer: Layer, body: Json
 ) -> None:
     root = schema_of(DeviceSettingsData)
     scope = Scope(layer=layer, module="deviceSettings")
@@ -247,7 +247,7 @@ def test_an_exact_object_equal_to_what_is_stored_with_its_flag_is_no_change(
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
-def test_an_exact_object_that_drops_a_governed_field_changes_it(layer: str) -> None:
+def test_an_exact_object_that_drops_a_governed_field_changes_it(layer: Layer) -> None:
     root = schema_of(DeviceSettingsData)
     scope = Scope(layer=layer, module="deviceSettings")
     stored: Json = {"ntp": {"enabled": True, "override": False}}

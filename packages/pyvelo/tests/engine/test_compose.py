@@ -20,7 +20,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
@@ -40,7 +40,7 @@ from .document_support import (
     qos,
     rules_of,
 )
-from .stated import beside, replaced, stated, under
+from .stated import beside, renamed_back, replaced, stated, under
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_documents,
@@ -307,8 +307,10 @@ _PROFILE_SERVICES: Json = {
 }
 
 
-def _edge_fw(doc: Json, s: Json) -> Json:
-    return target(FIREWALL, doc, s, ctx=Context(EDGE_FW, profile=_PROFILE_SERVICES))
+def _edge_fw(doc: Json, s: Json) -> dict[str, Json]:
+    found = target(FIREWALL, doc, s, ctx=Context(EDGE_FW, profile=_PROFILE_SERVICES))
+    assert is_dict(found)
+    return found
 
 
 @pytest.mark.parametrize("s", [{}, {SERVICES: {"ssh": {"enabled": False}}}], ids=str)
@@ -701,26 +703,38 @@ def test_moving_a_stored_item_the_first_places_another_by_is_refused() -> None:
     assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))
 
 
-type Pair = tuple[Object, Scope, Json, tuple[Json, ...]]
+type Pair = tuple[Object, Context, Json, tuple[Json, ...]]
 
 
 @st.composite
-def _choice_pairs(draw: st.DrawFn, count: int) -> Pair:
+def _choice_pairs(draw: st.DrawFn, count: int) -> Case:
     scope, s, docs = draw(choice_documents(count))
     return QOS, scope, s, docs
 
 
+@st.composite
+def _profiled(draw: st.DrawFn, cases: st.SearchStrategy[Case]) -> Pair:
+    root, scope, s, docs = draw(cases)
+    profile: Value = ABSENT
+    if scope.layer == "edge" and draw(st.booleans()):
+        profile = strip_secrets(root, draw(documents(root)))
+        event("edge with a profile")
+    return root, Context(scope, profile=profile), s, docs
+
+
 def pairs() -> st.SearchStrategy[Pair]:
-    return st.one_of(successive(2), side_by_side(), _choice_pairs(2))
+    return st.one_of(
+        _profiled(successive(2)), _profiled(side_by_side()), _profiled(_choice_pairs(2))
+    )
 
 
 def triples() -> st.SearchStrategy[Pair]:
-    return st.one_of(successive(3), _choice_pairs(3))
+    return st.one_of(_profiled(successive(3)), _profiled(_choice_pairs(3)))
 
 
-def _reading(root: Object, scope: Scope, doc: Json, s: Json) -> Reading | None:
+def _reading(root: Object, ctx: Context, doc: Json, s: Json) -> Reading | None:
     try:
-        return read_document(root, doc, s, ctx=Context(scope))
+        return read_document(root, doc, s, ctx=ctx)
     except DocumentError as error:
         event(f"read refused: {error.rule}")
         return None
@@ -730,33 +744,34 @@ def _idempotent(reading: Reading) -> bool:
     return not any(note.rule == "not_idempotent" for note in reading.notes)
 
 
-def _alike(root: Object, scope: Scope, s: Json, one: Json, other: Json) -> None:
-    first, second = _reading(root, scope, one, s), _reading(root, scope, other, s)
+def _alike(root: Object, ctx: Context, s: Json, one: Json, other: Json) -> None:
+    first, second = _reading(root, ctx, one, s), _reading(root, ctx, other, s)
     assert (first is None) == (second is None)
     if first is None or second is None:
         return
     a, b = blank_new_ids(root, s, first.value), blank_new_ids(root, s, second.value)
-    assert diff(root, a, b, scope) == ()
+    assert diff(root, a, b, ctx.scope) == ()
     assert lasting_ids(root, s, a) == lasting_ids(root, s, b)
 
 
 @PROPERTY_SETTINGS
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
-    root, scope, s, (p, q, r) = case
+    root, ctx, s, (p, q, r) = case
     left = _bracketed(lambda: compose(root, compose(root, p, q), r))
     right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
     if isinstance(left, DocumentError) and isinstance(right, DocumentError):
-        _bracketings(scope, "both refused")
+        rules = sorted({left.rule, right.rule})
+        _bracketings(ctx.scope, f"both refused: {' and '.join(rules)}")
         return
     if isinstance(left, DocumentError) or isinstance(right, DocumentError):
         refused = left if isinstance(left, DocumentError) else right
         assert isinstance(refused, DocumentError)
         assert refused.rule == "compose", refused
-        _bracketings(scope, "one refused: compose")
+        _bracketings(ctx.scope, "one refused: compose")
         return
-    _bracketings(scope, "both answered")
-    _alike(root, scope, s, left, right)
+    _bracketings(ctx.scope, "both answered")
+    _alike(root, ctx, s, left, right)
 
 
 def _bracketings(scope: Scope, outcome: str) -> None:
@@ -774,86 +789,86 @@ def _bracketed(composing: Callable[[], Json]) -> Json | DocumentError:
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8a_the_empty_document_is_the_identity(case: Pair) -> None:
-    root, scope, s, (p, _) = case
-    _alike(root, scope, s, compose(root, p, {}), p)
-    _alike(root, scope, s, compose(root, {}, p), p)
+    root, ctx, s, (p, _) = case
+    _alike(root, ctx, s, compose(root, p, {}), p)
+    _alike(root, ctx, s, compose(root, {}, p), p)
 
 
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8a_a_document_composed_with_itself_reads_as_itself(case: Pair) -> None:
-    root, scope, s, (p, _) = case
-    reading = _reading(root, scope, p, s)
+    root, ctx, s, (p, _) = case
+    reading = _reading(root, ctx, p, s)
     if reading is None or not _idempotent(reading):
         return
     composed = _composed(root, p, p)
     assert composed is not None
-    _alike(root, scope, s, composed, p)
+    _alike(root, ctx, s, composed, p)
 
 
-def _repeats(root: Object, scope: Scope, doc: Json, s: Json) -> bool:
-    once = _reading(root, scope, doc, s)
-    twice = None if once is None else _reading(root, scope, doc, once.value)
+def _repeats(root: Object, ctx: Context, doc: Json, s: Json) -> bool:
+    once = _reading(root, ctx, doc, s)
+    twice = None if once is None else _reading(root, ctx, doc, once.value)
     return (
         once is not None
         and twice is not None
         and _idempotent(twice)
-        and diff(root, once.value, twice.value, scope) == ()
+        and diff(root, once.value, twice.value, ctx.scope) == ()
     )
 
 
 def _composed_target(case: Pair) -> Json | None:
-    root, scope, s, (p, q) = case
+    root, ctx, s, (p, q) = case
     composed = _composed(root, p, q)
-    reading = None if composed is None else _reading(root, scope, composed, s)
+    reading = None if composed is None else _reading(root, ctx, composed, s)
     return None if reading is None else reading.value
 
 
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8b_the_later_level_holds(case: Pair) -> None:
-    root, scope, s, (p, q) = case
+    root, ctx, s, (p, q) = case
     t = _composed_target(case)
     if t is None:
         return
-    earlier = _reading(root, scope, p, s)
+    earlier = _reading(root, ctx, p, s)
     starts = (s,) if earlier is None else (s, earlier.value)
-    if not all(_repeats(root, scope, q, start) for start in starts):
+    if not all(_repeats(root, ctx, q, start) for start in starts):
         event("the later level is not idempotent")
         return
-    reading = _reading(root, scope, q, t)
+    reading = _reading(root, ctx, q, t)
     assert reading is not None
-    assert diff(root, t, reading.value, scope) == ()
+    assert diff(root, t, reading.value, ctx.scope) == ()
 
 
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
-    root, scope, _, (p, q) = case
+    root, ctx, _, (p, q) = case
     t = _composed_target(case)
     if t is None:
         return
-    reading = _reading(root, scope, p, t)
+    reading = _reading(root, ctx, p, t)
     if reading is None:
         event("the earlier level refused on the composition")
         return
     if not _idempotent(reading):
         event("the earlier level is not idempotent")
         return
-    assert c8c_outside(root, scope, (p, q), (t, reading.value)) == []
+    assert c8c_outside(root, ctx.scope, (p, q), (t, reading.value)) == []
 
 
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8d_nothing_else_changes(case: Pair) -> None:
-    root, scope, s, (p, q) = case
-    sequence_agreement.record(root, scope, s, p, q)
+    root, ctx, s, (p, q) = case
+    sequence_agreement.record(root, ctx, s, p, q)
     t = _composed_target(case)
     if t is None:
         return
-    earlier = _reading(root, scope, p, s)
+    earlier = _reading(root, ctx, p, s)
     between = None if earlier is None else earlier.value
-    assert c8d_outside(root, scope, (p, q), (s, between, t)) == []
+    assert c8d_outside(root, ctx.scope, (p, q), (s, between, t)) == []
 
 
 def c8c_outside(
@@ -871,9 +886,10 @@ def c8d_outside(
     reads: tuple[Json, Json | None, Json],
 ) -> list[Edit]:
     (p, q), (s, between, t) = docs, reads
-    places = stated(root, p, s, scope) | stated(root, q, s, scope)
+    earlier = stated(root, p, s, scope)
+    places = earlier | stated(root, q, s, scope)
     if between is not None:
-        places |= stated(root, q, between, scope)
+        places |= renamed_back(stated(root, q, between, scope), earlier)
     return [e for e in diff(root, s, t, scope) if not under(places, e)]
 
 
