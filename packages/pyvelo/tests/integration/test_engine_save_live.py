@@ -38,6 +38,7 @@ from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
+from pyvelo.client.schemas.enterprise import GetEnterpriseServices
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.resolvers.network_service import NetworkServiceResolver
@@ -702,7 +703,8 @@ TARGET_TYPES = {
     "web_security": "wssIntegration",
 }
 NSD_TYPES = ("dataCenter", "nvsViaEdgeService")
-NSD_POLICY = {"nsd_via_edge": "auto", "nsd_via_gateway": "gateway"}
+NSD_POLICY = {"nsd_via_edge": "direct", "nsd_via_gateway": "gateway"}
+MARKED = {"IPv4": ("dip",), "IPv6": ("dipV6",), "IPv4v6": ("dip", "dipV6")}
 TARGET_KEYS = {"type", "name", "logicalId", "backhaulEdges"}
 UNSET = object()
 type Config = EdgeConfiguration | EnterpriseConfigurationProfile
@@ -714,6 +716,7 @@ class Pick:
     name: str
     logical_id: str
     object_id: int
+    family: str | None = None
 
 
 @dataclass(frozen=True)
@@ -850,7 +853,7 @@ def service_pick(
     searched = NSD_TYPES if kind in NSD_KINDS else types
     counts = Counter(s.name for s in services if s.type_ in searched)
     options = [
-        Pick(kind, s.name, str(s.logical_id), s.object_id)
+        Pick(kind, s.name, str(s.logical_id), s.object_id, s.address_family)
         for s in services
         if s.type_ in types and counts[s.name] == 1
     ]
@@ -948,13 +951,26 @@ def backhaul_body(pick: Pick) -> Document:
     return {"network_service": {"backhaul": target}}
 
 
+def expected_family(pick: Pick) -> str:
+    if pick.kind in ("cloud_security_service", "nsd_via_edge"):
+        return pick.family or "IPv4"
+    return "IPv4" if pick.kind == "web_security" else "IPv4v6"
+
+
 def check_backhaul_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
     action = action_of(rule)
     config = action[CLOUD].get("routeCfg") or {}
     check(
-        action["routeType"] == "edge2Cloud"
-        and [action[n]["routePolicy"] for n in ROUTES] == ["auto", "auto", "backhaul"],
+        action["routeType"] == "edge2Cloud",
+        f"{label}: the backhaul rule's destination is not the internet",
+    )
+    check(
+        [action[n]["routePolicy"] for n in ROUTES] == ["auto", "auto", "backhaul"],
         f"{label}: the backhaul rule is not stored in the current layout",
+    )
+    check(
+        (rule.get("match") or {}).get("ipVersion") == expected_family(pick),
+        f"{label}: the rule's address family is not the target's",
     )
     check(
         tags_of(action) == ["CS0"] * 3,
@@ -982,9 +998,12 @@ def check_backhaul_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
 
 def check_nsd_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
     centre = "edge2DataCenterRouteAction"
+    family = expected_family(pick)
+    marker = f"dc:{pick.logical_id}"
     stated: Document = {
         "match": {
-            "dip": f"dc:{pick.logical_id}",
+            "ipVersion": family,
+            **dict.fromkeys(MARKED[family], marker),
             "dsm": "255.255.255.255",
             "d_rule_type": "prefix",
         },
@@ -998,7 +1017,7 @@ def check_nsd_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
                 "routeCfg": {
                     "name": pick.name,
                     "logicalId": pick.logical_id,
-                    "bypassGateway": False,
+                    "bypassGateway": pick.kind == "nsd_via_edge",
                 },
             },
             CLOUD: {"routePolicy": "gateway", "routeCfg": {}},
@@ -1008,6 +1027,33 @@ def check_nsd_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
     check(
         tags_of(action_of(rule)) == ["CS0"] * 3,
         f"{label}: the destination rule did not store CS0 on the three route actions",
+    )
+
+
+def scope_of(ops: Ops) -> Scope:
+    return Scope("edge" if ops.target.edge_id is not None else "profile", "QOS")
+
+
+async def check_export(ops: Ops, label: str, name: str, pick: Pick) -> None:
+    raw = cast("dict[str, Any]", (await ops.site.read_present()).raw_data)
+    shown = next(
+        (r for r in exported_rules(raw, scope_of(ops)) if r.get("name") == name), None
+    )
+    check(shown is not None, f"{label}: the export lacks the added rule")
+    assert shown is not None
+    match = shown.get("match") or {}
+    if pick.kind in NSD_KINDS:
+        check(
+            match.get("nsd") == pick.name and "destination" not in match,
+            f"{label}: the export does not state the destination by name",
+        )
+        return
+    service = shown.get("network_service")
+    check(
+        match.get("destination") == "internet"
+        and isinstance(service, dict)
+        and "backhaul" in service,
+        f"{label}: the export does not state the internet destination and backhaul",
     )
 
 
@@ -1076,6 +1122,8 @@ async def kind_exercise(  # noqa: PLR0915 (one linear scenario)
     other = differences(sent, rule)
     check(not other, f"{label}: stored other than sent at {', '.join(other)}")
     answers.append("stored exactly as sent: yes")
+    await check_export(ops, label, name, pick)
+    answers.append("the export states the destination: yes")
     await second_plan(ops, doc(first), label, "the add")
     after = finding_rules(await plan_of(ops, {}))
     check(
@@ -1479,3 +1527,40 @@ async def test_stored_backhaul_and_destination_rules_export_and_plan_nothing(
         <= {"ref_row_disagrees", "hubs_auto", "nsd_via_edge_auto", "nsd_kind_layout"},
         f"findings beyond the four counted: {sorted(set(notes))}",
     )
+
+
+async def test_the_repairs_of_each_marked_module_are_counted_by_kind(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marked = [module for module in await read_only_modules(lab) if module[3]]
+    if not marked:
+        pytest.skip("no marked edge or profile has a QOS module")
+    for number, (layer, target, _, _) in enumerate(marked, 1):
+        what = f"repairs: marked {layer} module {number}"
+        try:
+            planned = await plan_module_document(lab.client, target, "QOS", {})
+        except DocumentError as error:
+            record(capsys, f"{what}: the plan was refused as {error.rule}")
+            continue
+        kinds = Counter(repair.kind for repair in planned.repairs)
+        if not kinds:
+            record(capsys, f"{what}: none")
+        for kind in sorted(kinds):
+            record(capsys, f"{what}: {kinds[kind]} x {kind}")
+
+
+async def test_the_address_family_of_the_enterprise_services_is_counted(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = GetEnterpriseServices()
+    if lab.enterprise_id is not None:
+        request.enterprise_id = lab.enterprise_id
+    summaries = await lab.client.get_enterprise_service_summaries(request)
+    counts: Counter[tuple[str, str]] = Counter()
+    for summary in summaries:
+        data = summary.data
+        held = isinstance(data, dict) and "addressFamily" in data
+        counts[str(summary.type_), "present" if held else "absent"] += 1
+    record(capsys, f"services: {len(summaries)} read")
+    for (kind, state), count in sorted(counts.items()):
+        record(capsys, f"services: {count} of type {kind} with addressFamily {state}")
