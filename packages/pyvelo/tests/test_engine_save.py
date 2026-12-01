@@ -1054,7 +1054,7 @@ async def test_a_switch_from_a_css_rule_to_an_nsd_sends_its_row_and_its_choice(
     center = {
         "name": service.name,
         "logicalId": service.logical_id,
-        "bypassGateway": False,
+        "bypassGateway": kind == "edge",
     }
     assert _reads_as(layer, sent, {ROUTE: {}, DATA_CENTER_ROUTE: center, CLOUD: {}})
     assert sent_refs(client)[NSD] == [_row_of(layer, NSD, service)]
@@ -1099,7 +1099,7 @@ def test_a_row_for_a_segment_the_vco_lacks_says_the_segment_is_missing() -> None
 
 NSD_TARGETS: dict[str, tuple[Service, str]] = {
     "gateway": (NSD_GATEWAY, "gateway"),
-    "edge": (NSD_EDGE, "auto"),
+    "edge": (NSD_EDGE, "direct"),
 }
 
 
@@ -1127,7 +1127,7 @@ async def test_a_rule_given_its_nsd_alone_is_saved_in_one_write_with_its_row(
     assert center["routeCfg"] == {
         "name": service.name,
         "logicalId": service.logical_id,
-        "bypassGateway": False,
+        "bypassGateway": kind == "edge",
     }
     assert rule["action"]["allowConditionalBh"] is False
     assert rule["action"]["userDisableConditionalBh"] is True
