@@ -230,3 +230,29 @@ def test_an_object_a_field_builds_holds_the_defaults_its_layer_leaves_out() -> N
     built = value.value[bgp.wire]
     assert is_dict(built)
     assert built[is_edge.wire] is True
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+@pytest.mark.parametrize(
+    "body", [{"enabled": True}, {"enabled": True, "override": False}], ids=str
+)
+def test_an_exact_object_equal_to_what_is_stored_with_its_flag_is_no_change(
+    layer: str, body: Json
+) -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope(layer=layer, module="deviceSettings")
+    stored: Json = {"ntp": {"enabled": True, "override": False}}
+    reading = read_document(root, {"ntp": {"_exact": body}}, stored, ctx=Context(scope))
+    assert plan_edits(root, stored, reading, scope) == ()
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_an_exact_object_that_drops_a_governed_field_changes_it(layer: str) -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope(layer=layer, module="deviceSettings")
+    stored: Json = {"ntp": {"enabled": True, "override": False}}
+    doc: Json = {"ntp": {"_exact": {"enabled": False}}}
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    at = Path((FieldStep("ntp"), FieldStep("enabled")))
+    assert any(e.path == at for e in edits)

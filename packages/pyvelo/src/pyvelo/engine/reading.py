@@ -638,7 +638,7 @@ class Reader:
         obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
-        stored = self.cleared(place, obj, fields, stored)
+        original, stored = stored, self.cleared(place, obj, fields, stored)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
         stated = self.with_owned(within, _given(place, fields))
         outcomes: dict[str, _Outcome] = {}
@@ -657,7 +657,7 @@ class Reader:
         turned = (
             result
             if self.building
-            else turn_on_flags(obj, stored, result, self.scope, place=place)
+            else turn_on_flags(obj, original, result, self.scope, place=place)
         )
         if turned is not result:
             for flag in legacy.flag_fields(obj):
@@ -675,10 +675,12 @@ class Reader:
         self.reached.append(place.path)
         if not is_dict(stored):
             return stored
+        flags = legacy.flag_fields(obj)
         return {
             key: value
             for key, value in stored.items()
             if (named := obj.by_key(key)) is None
+            or named in flags
             or is_owned(field_place(place, named), self.scope)
         }
 
