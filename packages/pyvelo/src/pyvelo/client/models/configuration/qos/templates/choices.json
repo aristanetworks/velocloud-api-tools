@@ -243,7 +243,10 @@
           ]
         },
         "via_gateway": {
-          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "gateway"}}}
+          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "gateway"}}},
+          "holds": [
+            {"action": {"edge2DataCenterRouteAction": {"routeCfg": {"bypassGateway": true}}}}
+          ]
         }
       }
     },

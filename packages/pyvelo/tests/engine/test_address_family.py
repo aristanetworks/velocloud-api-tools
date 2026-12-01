@@ -409,3 +409,19 @@ def test_a_family_change_beside_a_new_address_leaves_the_marker_to_the_fields(
     held = ipv4_nsd_rule(scope, GW)
     rule = sent(scope, held, {"match": {"ipVersion": "IPv6", "dipV6": "2001:db8::9"}})
     assert at(rule, "match.dipV6") == "2001:db8::9"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    "beside", [{"dsm": "255.255.255.255"}, {"d_rule_type": "prefix"}]
+)
+def test_a_family_change_beside_another_row_field_still_writes_the_marker(
+    scope: Scope, beside: dict[str, Json]
+) -> None:
+    held = ipv4_nsd_rule(scope, GW)
+    document = web({"match": {"ipVersion": "IPv6", **beside}})
+    plan = plan_row("QOS", qos(held), document, ctx(scope))
+    (rule,) = rules_of(plan.payload)
+    assert at(rule, "match.dipV6") == f"dc:{GW.logical_id}"
+    assert "dip" not in keys_of(rule, "match")
+    assert not plan_row("QOS", plan.payload, document, ctx(scope)).changed

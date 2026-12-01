@@ -1020,7 +1020,10 @@ def test_an_nsd_in_the_other_kinds_layout_is_not_held_by_its_name(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_via_gateway_layout_with_bypass_is_held_by_no_kind(scope: Scope) -> None:
+def test_a_via_gateway_layout_with_bypass_is_held_by_its_name(scope: Scope) -> None:
     rule = in_layout(scope, GW, "gateway", bypass=True)
     (shown,) = rules_of(named(QOS, qos(rule), scope))
-    assert at(shown, "match.nsd") is None
+    assert at(shown, "match.nsd") == GW.name
+    plan = plan_row("QOS", qos(rule), web(to(GW.name)), ctx_of(scope))
+    assert not plan.changed
+    assert plan.repairs == ()

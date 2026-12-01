@@ -1020,10 +1020,8 @@ class _Expanding:
         """A held choice judged in a moved family: refused where it does not fit."""
         pick = _pick(option, option.name, value)
         if option.common is not None:
-            if any(
-                states(self.stated, steps)
-                for steps in _set_steps(option, value, self.family)
-            ):
+            address = self.table.address.get(self.planned_family(), ())
+            if any(states(self.stated, steps) for steps in address):
                 return None
             return self.bound(pick, resolve, same=True)
         if pick.target is None or pick.target.family is None:
