@@ -152,6 +152,10 @@ class Table:
     deprecated: tuple[Deprecated, ...]
     refused_choices: tuple[str, ...]
     family_at: Steps
+    left_by: tuple[str, ...] = ()
+    address: Mapping[str, tuple[Steps, ...]] = field(
+        default_factory=dict[str, tuple[Steps, ...]]
+    )
 
     def spelled(self, key: str) -> Option | None:
         return next((o for o in self.options if key in {o.name, o.alias}), None)
@@ -273,6 +277,13 @@ def loaded(file: str) -> Table:
         deprecated,
         tuple(cast("list[str]", nsd_rule["choices"])),
         _steps(cast("str", data["family_at"])),
+        tuple(cast("list[str]", nsd_rule.get("left_by", []))),
+        {
+            family: tuple(_steps(text) for text in keys)
+            for family, keys in cast(
+                "dict[str, list[str]]", nsd_rule.get("address", {})
+            ).items()
+        },
     )
 
 
@@ -603,6 +614,7 @@ def _outside(
             all(
                 _absent_or(value_of(steps), value)
                 for steps, value in _leaves(option.values[each].sets)
+                if not is_dict(value)
             )
             for each in wanted
         ):
@@ -890,11 +902,11 @@ class _Expanding:
         row, option = pick.row, pick.option
         if row is None and option.common is None:
             raise self.refused(pick)
-        nsd = option.name in self.table.refused_choices and _is_nsd(
-            self.table, self.value_of
-        )
-        if nsd:
-            raise self.refused(pick)
+        if option.name in self.table.refused_choices and (
+            _is_nsd(self.table, self.value_of) or not self.leaves_nsd(option)
+        ):
+            address = self.table.address.get(self.family or ANY_FAMILY, ())
+            raise self.refused(pick, address=[".".join(s) for s in address])
         needs = option.needs
         if needs is not None and not _requires(
             needs,
@@ -907,6 +919,20 @@ class _Expanding:
         if out is not None:
             raise self.refused(pick, **{out[0]: list[Json](out[1])})
         _refuse_fields(self.place, pick, self.stated, self.family)
+
+    def leaves_nsd(self, option: Option) -> bool:
+        """Whether a choice that leaves an NSD rule states the new address it needs."""
+        if option.name not in self.table.left_by:
+            return True
+        if not _on_nsd_body(self.table, self.look.obj, self.stored):
+            return True
+        planned = _planner(None, self.stated)
+        address = self.table.address.get(self.family or ANY_FAMILY, ())
+        return all(
+            isinstance(given := planned(steps), str)
+            and not any(marker.marks(given) for marker in self.table.nsd_rule)
+            for steps in address
+        )
 
     def fitted(self, pick: _Pick, needed: str | None) -> Json:
         """The family fill a target needs, refusing a rule of another family."""
@@ -1421,7 +1447,10 @@ def written_out(
             if row is None or not (needs or (own and option.name == chosen.name)):
                 continue
             result = _removed(result, under, key)
+            shared = _set_by_others(table, result)
             for steps, set_value in _leaves(row.sets):
+                if same_json(shared.get(steps, ABSENT), set_value):
+                    continue
                 result = _put(obj, result, steps, set_value)
                 if is_dict(set_value):
                     emptied.append(steps)
@@ -1429,6 +1458,16 @@ def written_out(
 
     earlier, later = bodies
     return out(earlier, own=True), out(later, own=False)
+
+
+def _set_by_others(table: Table, body: dict[str, Json]) -> dict[Steps, Json]:
+    found: dict[Steps, Json] = {}
+    for under, key, value in _choice_keys(table, body):
+        option = table.spelled(key)
+        row = None if option is None else option.values.get(value_text(value))
+        if option is not None and option.under == under and row is not None:
+            found.update(_leaves(row.sets))
+    return found
 
 
 def _choice_keys(

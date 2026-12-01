@@ -103,6 +103,9 @@ def test_an_add_after_a_named_item_writes_its_place() -> None:
     del tx["priority"], rx["priority"], scheduling["type"]
     action["QoS"] = scheduling
     del action["routeType"]
+    center = action["edge2DataCenterRouteAction"]
+    assert isinstance(center, dict)
+    del center["routeCfg"]
     match = body["match"]
     assert isinstance(match, dict)
     match["destination"] = "any"

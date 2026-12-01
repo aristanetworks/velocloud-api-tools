@@ -898,19 +898,61 @@ def test_a_destination_on_a_marked_nsd_rule_is_unsupported(scope: Scope) -> None
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_destination_leaves_an_nsd_rule_that_has_a_real_address(
-    scope: Scope,
-) -> None:
+def test_a_destination_leaves_an_nsd_rule_with_its_new_address(scope: Scope) -> None:
     held = nsd_by_route_type(scope, "10.1.1.0", "any")
     body: dict[str, Json] = {
-        "match": {"destination": "any"},
+        "match": {"destination": "any", "dip": "10.2.0.0", "dipV6": "any"},
         "network_service": "direct",
     }
     plan = plan_row("QOS", qos(held), web(body), ctx_of(scope))
     (sent,) = rules_of(plan.payload)
     assert at(sent, "action.routeType") == "edge2Any"
+    assert at(sent, "match.dip") == "10.2.0.0"
     assert at(sent, f"{CENTER}.routeCfg") == {"bypassGateway": False}
     assert at(sent, f"{CLOUD}.routePolicy") == "direct"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("dip", "dip_v6", "match"),
+    [
+        ("10.1.1.0", "any", {}),
+        ("10.1.1.0", "any", {"dip": "10.2.0.0"}),
+        ("any", f"dc:{GW.logical_id}", {"dip": "any"}),
+        ("10.1.1.0", "any", {"dip": f"dc:{VE.logical_id}", "dipV6": "any"}),
+    ],
+)
+def test_a_destination_on_an_nsd_rule_needs_a_new_address_for_the_rules_family(
+    scope: Scope, dip: str, dip_v6: str, match: dict[str, Json]
+) -> None:
+    held = nsd_by_route_type(scope, dip, dip_v6)
+    body: dict[str, Json] = {"match": {"destination": "internet", **match}}
+    found = refusal(scope, held, body)
+    assert (found.rule, found.data) == (
+        "choice_unsupported",
+        {
+            "choice": "destination",
+            "value": "internet",
+            "address": ["match.dip", "match.dipV6"],
+        },
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_destination_on_an_ipv4_nsd_rule_needs_only_its_ipv4_address(
+    scope: Scope,
+) -> None:
+    held = stored_nsd(scope, GW)
+    match = cast("dict[str, Json]", held["match"])
+    match["ipVersion"] = "IPv4"
+    del match["dipV6"]
+    with_family: dict[str, Json] = {"ipVersion": "IPv4", "destination": "internet"}
+    found = refusal(scope, held, {"match": with_family})
+    assert found.data["address"] == ["match.dip"]
+    body: dict[str, Json] = {"match": {**with_family, "dip": "10.2.0.0"}}
+    (sent,) = rules_of(plan_row("QOS", qos(held), web(body), ctx_of(scope)).payload)
+    assert at(sent, "action.routeType") == "edge2Cloud"
+    assert at(sent, f"{CENTER}.routeCfg") == {"bypassGateway": False}
 
 
 def in_layout(

@@ -5,7 +5,13 @@
       {"at": "match.dip", "starts": "dc:"},
       {"at": "match.dipV6", "starts": "dc:"}
     ],
-    "choices": ["network_service", "conditional_backhaul", "destination"]
+    "choices": ["network_service", "conditional_backhaul", "destination"],
+    "left_by": ["destination"],
+    "address": {
+      "IPv4": ["match.dip"],
+      "IPv6": ["match.dipV6"],
+      "IPv4v6": ["match.dip", "match.dipV6"]
+    }
   },
   "family_at": "match.ipVersion",
   "deprecated": [
@@ -161,9 +167,30 @@
       "name": "destination",
       "under": "match",
       "values": {
-        "any": {"sets": {"action": {"routeType": "edge2Any"}}},
-        "internet": {"sets": {"action": {"routeType": "edge2Cloud"}}},
-        "edge": {"sets": {"action": {"routeType": "edge2Edge"}}}
+        "any": {
+          "sets": {
+            "action": {
+              "routeType": "edge2Any",
+              "edge2DataCenterRouteAction": {"routeCfg": {}}
+            }
+          }
+        },
+        "internet": {
+          "sets": {
+            "action": {
+              "routeType": "edge2Cloud",
+              "edge2DataCenterRouteAction": {"routeCfg": {}}
+            }
+          }
+        },
+        "edge": {
+          "sets": {
+            "action": {
+              "routeType": "edge2Edge",
+              "edge2DataCenterRouteAction": {"routeCfg": {}}
+            }
+          }
+        }
       }
     },
     {

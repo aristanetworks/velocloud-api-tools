@@ -249,7 +249,11 @@ def test_a_destination_on_a_stored_nsd_rule_is_unsupported(scope: Scope) -> None
     found = refusal(scope, held, to("any"), ctx_of(scope))
     assert (found.rule, found.data) == (
         "choice_unsupported",
-        {"choice": "destination", "value": "any"},
+        {
+            "choice": "destination",
+            "value": "any",
+            "address": ["match.dip", "match.dipV6"],
+        },
     )
 
 
