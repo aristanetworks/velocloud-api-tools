@@ -305,6 +305,18 @@ def test_conditional_backhaul_alone_works_on_a_stored_rule_that_holds_a_row(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("policy", ["direct", {"_pin": "direct"}], ids=str)
+def test_conditional_backhaul_takes_a_stated_cloud_route_policy(
+    scope: Scope, policy: Json
+) -> None:
+    held = layout(stored(scope), "auto", "auto", "backhaul")
+    cloud: dict[str, Json] = {"edge2CloudRouteAction": {"routePolicy": policy}}
+    after = read_rule(scope, held, {"conditional_backhaul": True, "action": cloud})
+    assert at(after, "action.allowConditionalBh") is True
+    assert at(after, "action.edge2CloudRouteAction.routePolicy") == "direct"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
 def test_conditional_backhaul_with_no_direct_or_multipath_rule_is_refused(
     scope: Scope,
 ) -> None:

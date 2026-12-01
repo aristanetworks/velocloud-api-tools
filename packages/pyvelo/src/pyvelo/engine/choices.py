@@ -293,6 +293,8 @@ def _planned(
     given = _at(stated, needs.at)
     if not isinstance(found, Absent) or given is None:
         return found
+    if isinstance(given, Pin):
+        given = given.value
     return given.value if isinstance(given, Given) else None
 
 
