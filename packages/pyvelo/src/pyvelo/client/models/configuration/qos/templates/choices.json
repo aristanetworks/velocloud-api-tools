@@ -1,5 +1,9 @@
 {
-  "refused_at": {"at": "match.dip", "starts": "dc:"},
+  "refused_at": {
+    "at": "match.dip",
+    "starts": "dc:",
+    "choices": ["network_service", "conditional_backhaul"]
+  },
   "deprecated": [
     {
       "at": "action.edge2CloudRouteAction.routeCfg.backhaulEdgesAutoSelection",
@@ -146,6 +150,53 @@
               "userDisableConditionalBh": true
             }
           }
+        }
+      }
+    },
+    {
+      "name": "nsd",
+      "under": "match",
+      "excludes": ["network_service", "conditional_backhaul"],
+      "kinds": {"nvsViaEdgeService": "via_edge", "dataCenter": "via_gateway"},
+      "sets": {
+        "match": {"dip": "dc:{logical_id}", "dsm": "255.255.255.255", "d_rule_type": "prefix"},
+        "action": {
+          "routeType": "edge2DataCenter",
+          "edge2EdgeRouteAction": {"routeCfg": {}},
+          "edge2CloudRouteAction": {"routeCfg": {}}
+        }
+      },
+      "whole": {
+        "action.edge2DataCenterRouteAction.routeCfg": {
+          "name": "{name}",
+          "logicalId": "{logical_id}",
+          "bypassGateway": false
+        }
+      },
+      "fills": {
+        "action": {
+          "edge2EdgeRouteAction": {"linkOuterDscpTag": "CS0"},
+          "edge2DataCenterRouteAction": {"linkOuterDscpTag": "CS0"},
+          "edge2CloudRouteAction": {"linkOuterDscpTag": "CS0"}
+        }
+      },
+      "entry": {"action": {"allowConditionalBh": false, "userDisableConditionalBh": true}},
+      "values": {
+        "via_edge": {
+          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "auto"}}},
+          "holds": [
+            {
+              "action": {
+                "edge2DataCenterRouteAction": {
+                  "routePolicy": "direct",
+                  "routeCfg": {"bypassGateway": true}
+                }
+              }
+            }
+          ]
+        },
+        "via_gateway": {
+          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "gateway"}}}
         }
       }
     },

@@ -184,7 +184,7 @@ class _Writer:
         self, place: Place, before: Value, after: Json, fields: Fields
     ) -> Fields:
         giving = choices.written(place, self.scope, before, after)
-        return choices.give(fields, giving) if giving.picks else fields
+        return choices.give(place, fields, giving) if giving.picks else fields
 
     def at(self, place: Place, items: list[Json], index: int) -> Place:
         return item_place(place, item_step(place, items, index, self.scope))

@@ -78,6 +78,13 @@ class Names:
 
 
 NAMES = Names(H1, H2, H3, CSS, NSD, WSS, GLOBAL)
+GW = NetworkServiceIdentity("gw", uuid.UUID(int=0xD2), 24, "dataCenter")
+VE = NetworkServiceIdentity("ve", uuid.UUID(int=0xD3), 25, "nvsViaEdgeService")
+TWINS = (
+    NetworkServiceIdentity("twin", uuid.UUID(int=0xD4), 26, "dataCenter"),
+    NetworkServiceIdentity("twin", uuid.UUID(int=0xD5), 27, "nvsViaEdgeService"),
+)
+NSD_NAMES = Names(*NAMES.known, GW, VE, *TWINS)
 
 
 class Services:
@@ -98,8 +105,36 @@ class Services:
 SERVICES = Services(SERVED)
 
 
-def context(scope: Scope) -> Context:
-    return Context(scope, names=NAMES, route_services=SERVICES)
+def context(scope: Scope, names: Names = NAMES) -> Context:
+    return Context(scope, names=names, route_services=SERVICES)
+
+
+def nsd_rule_parts(
+    nsd: NetworkServiceIdentity, tag: Json
+) -> tuple[dict[str, Json], dict[str, Json]]:
+    logical_id = str(nsd.logical_id)
+    via_edge = nsd.type_ == "nvsViaEdgeService"
+    routes = (
+        "edge2EdgeRouteAction",
+        "edge2DataCenterRouteAction",
+        "edge2CloudRouteAction",
+    )
+    policies = ("auto", "auto" if via_edge else "gateway", "gateway")
+    action: dict[str, Json] = {"routeType": "edge2DataCenter"}
+    for route, policy in zip(routes, policies, strict=True):
+        action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
+    data_center = cast("dict[str, Json]", action["edge2DataCenterRouteAction"])
+    data_center["routeCfg"] = {
+        "name": nsd.name,
+        "logicalId": logical_id,
+        "bypassGateway": False,
+    }
+    match: dict[str, Json] = {
+        "dip": f"dc:{logical_id}",
+        "dsm": "255.255.255.255",
+        "d_rule_type": "prefix",
+    }
+    return match, action
 
 
 def hub_entry(hub: HubIdentity) -> dict[str, Json]:

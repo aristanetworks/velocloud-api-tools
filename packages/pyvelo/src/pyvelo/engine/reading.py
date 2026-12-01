@@ -761,10 +761,11 @@ class Reader:
         result: dict[str, Json] | None,
     ) -> dict[str, Json] | None:
         choices.deprecated_refused(place, self.scope, fields, stored)
-        picks = {e.name: e.value for e in fields.stated if isinstance(e, Chosen)}
+        found = choices.chosen_of(place, self.scope, fields)
+        picks = {e.name: e.value for e in found}
         if not picks:
             return result
-        resolve = self.resolver(place, fields)
+        resolve = self.resolver(place, found)
         expansion = choices.expand(place, self.scope, picks, fields, stored, resolve)
         base = result if result is not None else stored if is_dict(stored) else {}
         after, written = choices.applied(place, base, expansion, fields)
@@ -773,13 +774,11 @@ class Reader:
         self.reached.extend(written)
         return after
 
-    def resolver(self, place: Place, fields: Fields) -> choices.TargetResolver:
+    def resolver(
+        self, place: Place, found: tuple[Chosen, ...]
+    ) -> choices.TargetResolver:
         where = next(
-            (
-                e.path
-                for e in fields.stated
-                if isinstance(e, Chosen) and is_dict(e.value)
-            ),
+            (e.path for e in found if choices.by_name(place, self.scope, e)),
             place.path,
         )
         segment = self.segments[-1] if self.segments else None
@@ -824,7 +823,11 @@ class Reader:
                     names, NetworkServiceIdentity, cast("str", argument), target.types
                 ),
             )
-            return {"logicalId": str(found.logical_id), "name": found.name}
+            return {
+                "logicalId": str(found.logical_id),
+                "name": found.name,
+                "type": found.type_,
+            }
         entry = choices.hub_object(place, self.scope)
         if names is None or entry is None:
             raise NamesNotLoaded(HubIdentity)

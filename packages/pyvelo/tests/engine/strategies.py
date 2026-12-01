@@ -1,6 +1,6 @@
 import dataclasses
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from itertools import count
 from typing import Literal, cast, get_args
 
@@ -73,7 +73,7 @@ from pyvelo.engine.secrets import is_secret
 from pyvelo.engine.templates import held_at, templated
 from pyvelo.engine.text import KeyScalar
 
-from .backhaul_support import route_config
+from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
 from .conform import conforms
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS_RULE, qos, qos_rule_place
@@ -859,11 +859,12 @@ def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
         }
     if chance(rng, 0.125):
         action = _backhauled(action, rng)
-    return templated(
-        rule,
-        EDGE_QOS,
-        {"name": name, "match": {"appid": rng.randrange(0, 9)}, "action": action},
-    )
+    match: dict[str, Json] = {"appid": rng.randrange(0, 9)}
+    if chance(rng, 0.0625):
+        to, wire = nsd_rule_parts(rng.choice((GW, VE)), rng.choice(("CS0", "CS1")))
+        match |= to
+        action |= wire
+    return templated(rule, EDGE_QOS, {"name": name, "match": match, "action": action})
 
 
 def _backhauled(action: dict[str, Json], rng: Chooser) -> dict[str, Json]:
@@ -884,6 +885,9 @@ def _choice_draws(
     place = qos_rule_place()
     held = choices.held(place, scope, stored)
     drawn: dict[str, Json] = {}
+    if "nsd" in held:
+        drawn.update(_nsd_draws(held, rng))
+        return drawn
     if forced or chance(rng, 0.7):
         drawn["network_service"] = rng.choice(("direct", "multipath"))
     if chance(rng, 0.4):
@@ -901,6 +905,23 @@ def _choice_draws(
     if takes_it and chance(rng, 0.4):
         drawn["conditional_backhaul"] = chance(rng, 0.5)
     return drawn
+
+
+def _nsd_draws(held: Mapping[str, Json], rng: Chooser) -> dict[str, Json]:
+    drawn: dict[str, Json] = {}
+    if chance(rng, 0.5):
+        drawn["nsd"] = held["nsd"]
+    if chance(rng, 0.4):
+        drawn["priority"] = rng.choice(_PRIORITIES)
+    return drawn
+
+
+def _stated_choice(body: dict[str, Json], name: str, raw: Json, rng: Chooser) -> None:
+    if name == "nsd":
+        match = body.get("match")
+        body["match"] = {**(match if is_dict(match) else {}), "nsd": raw}
+    else:
+        body[_spelled(name, rng)] = raw
 
 
 def _spelled(name: str, rng: Chooser) -> str:
@@ -930,12 +951,15 @@ def _chosen_body(
     held = choices.held(place, scope, stored)
     with_choices, expanded = dict(body), dict(body)
     for name, raw in drawn.items():
+        if name == "nsd":
+            _stated_choice(with_choices, name, raw, rng)
+            continue
         text = choices.value_text(raw)
         row = rows[name][text]
         for steps, _ in leaf_steps(row.sets):
             with_choices = without(obj, with_choices, steps)
             expanded = without(obj, expanded, steps)
-        with_choices[_spelled(name, rng)] = raw
+        _stated_choice(with_choices, name, raw, rng)
         if held.get(name) == (raw if is_dict(raw) else text):
             continue
         for steps, value in leaf_steps(row.sets):
@@ -1030,9 +1054,10 @@ def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
     drawn = _choice_draws(scope, stored, rng, forced=False)
     rows = choices.declared(qos_rule_place(), scope)
     for name, raw in drawn.items():
-        for steps, _ in leaf_steps(rows[name][choices.value_text(raw)].sets):
-            body = without(QOS_RULE, body, steps)
-        body[_spelled(name, rng)] = raw
+        if name != "nsd":
+            for steps, _ in leaf_steps(rows[name][choices.value_text(raw)].sets):
+                body = without(QOS_RULE, body, steps)
+        _stated_choice(body, name, raw, rng)
     if chance(rng, 0.25):
         found = _row_field(rng, set(drawn))
         if found is not None:

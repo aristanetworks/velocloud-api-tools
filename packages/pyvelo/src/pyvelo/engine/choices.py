@@ -1,7 +1,7 @@
 import functools
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from typing import Final, Literal, cast, final
 
@@ -38,7 +38,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError, Note, NoteRule
-from pyvelo.engine.schema import List, Object, node_objects
+from pyvelo.engine.schema import Field, List, Object, node_objects
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
 
 TABLE: Final[tuple[Declared, ...]] = (
@@ -68,6 +68,8 @@ class Row:
     holds: tuple[Json, ...]
     targets: Mapping[str, Target]
     target_at: Steps
+    whole: tuple[tuple[Steps, Json], ...] = ()
+    entry: Json = field(default_factory=dict[str, Json])
 
     def target_named(self, key: str) -> Target | None:
         return next(
@@ -93,6 +95,21 @@ class Option:
     alias: str
     values: Mapping[str, Row]
     needs: Needs | None
+    under: Steps = ()
+    excludes: tuple[str, ...] = ()
+    kinds: Mapping[str, str] = field(default_factory=dict[str, str])
+    common: Row | None = None
+
+    @property
+    def target(self) -> Target:
+        return Target(self.name, self.alias, {}, "service", tuple(self.kinds))
+
+
+@dataclass(frozen=True, slots=True)
+class Bound:
+    logical_id: str
+    name: str
+    kind: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +132,7 @@ class Table:
     refused_at: Steps
     refused_prefix: str
     deprecated: tuple[Deprecated, ...]
+    refused_choices: tuple[str, ...]
 
     def spelled(self, key: str) -> Option | None:
         return next((o for o in self.options if key in {o.name, o.alias}), None)
@@ -125,6 +143,7 @@ class Expansion:
     sets: Json
     fills: Json
     whole: tuple[tuple[Steps, Json], ...] = ()
+    entry: Json = field(default_factory=dict[str, Json])
 
 
 type TargetResolver = Callable[[Target, Json], Json]
@@ -146,12 +165,15 @@ def _target(name: str, entry: dict[str, Json]) -> Target:
 
 def _row(row: dict[str, Json]) -> Row:
     targets = cast("dict[str, dict[str, Json]]", row.get("targets", {}))
+    whole = cast("dict[str, Json]", row.get("whole", {}))
     return Row(
         row["sets"],
         row.get("fills", {}),
         tuple(cast("list[Json]", row.get("holds", []))),
         {name: _target(name, entry) for name, entry in targets.items()},
         _steps(cast("str", row["target_at"])) if "target_at" in row else (),
+        tuple((_steps(at), value) for at, value in whole.items()),
+        row.get("entry", {}),
     )
 
 
@@ -187,25 +209,36 @@ def _deprecated(entry: dict[str, Json]) -> Deprecated:
 def loaded(file: str) -> Table:
     text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
     data = cast("dict[str, Json]", json.loads(text))
-    refused = cast("dict[str, str]", data["refused_at"])
+    refused = cast("dict[str, Json]", data["refused_at"])
     options: list[Option] = []
     for entry in cast("list[dict[str, Json]]", data["choices"]):
         name = cast("str", entry["name"])
         needs = cast("dict[str, Json] | None", entry.get("needs"))
         rows = cast("dict[str, dict[str, Json]]", entry["values"])
+        under = cast("str | None", entry.get("under"))
         options.append(
             Option(
                 name,
                 cast("str", entry.get("alias", name)),
                 {value: _row(row) for value, row in rows.items()},
                 None if needs is None else _needs(needs),
+                () if under is None else _steps(under),
+                tuple(cast("list[str]", entry.get("excludes", []))),
+                cast("dict[str, str]", entry.get("kinds", {})),
+                _row(entry) if "kinds" in entry else None,
             )
         )
     deprecated = tuple(
         _deprecated(entry)
         for entry in cast("list[dict[str, Json]]", data.get("deprecated", []))
     )
-    return Table(tuple(options), _steps(refused["at"]), refused["starts"], deprecated)
+    return Table(
+        tuple(options),
+        _steps(cast("str", refused["at"])),
+        cast("str", refused["starts"]),
+        deprecated,
+        tuple(cast("list[str]", refused["choices"])),
+    )
 
 
 def _table(place: Place, scope: Scope | None) -> Table | None:
@@ -213,6 +246,31 @@ def _table(place: Place, scope: Scope | None) -> Table | None:
     if found is None or not isinstance(place.node, Object):
         return None
     return loaded(found.file)
+
+
+def _within(place: Place, scope: Scope | None) -> tuple[Table, Steps] | None:
+    steps = place.path.steps
+    for depth in range(1, len(steps)):
+        tail = steps[-depth:]
+        if not all(isinstance(step, FieldStep) for step in tail):
+            return None
+        found = declaration(TABLE, Place(Path(steps[:-depth]), place.node, None), scope)
+        if found is not None:
+            return loaded(found.file), tuple(cast("FieldStep", s).wire for s in tail)
+    return None
+
+
+def _option_at(
+    place: Place, scope: Scope | None, key: str
+) -> tuple[Table, Option] | None:
+    table, under = _table(place, scope), ()
+    if table is None:
+        found = _within(place, scope)
+        if found is None:
+            return None
+        table, under = found
+    option = table.spelled(key)
+    return None if option is None or option.under != under else (table, option)
 
 
 def declared(place: Place, scope: Scope | None) -> Mapping[str, Mapping[str, Row]]:
@@ -227,9 +285,8 @@ def declared(place: Place, scope: Scope | None) -> Mapping[str, Mapping[str, Row
 
 
 def canonical(place: Place, scope: Scope | None, key: str) -> str | None:
-    table = _table(place, scope)
-    option = None if table is None else table.spelled(key)
-    return None if option is None else option.name
+    found = _option_at(place, scope, key)
+    return None if found is None else found[1].name
 
 
 def _hubs_refusal(
@@ -270,6 +327,8 @@ def _mapping_refusal(
 
 
 def _refusal(table: Table, option: Option, key: str, value: Json) -> Refused | None:
+    if option.common is not None:
+        return None if _text(value) else Refused("invalid", value, key)
     if is_dict(value):
         return _mapping_refusal(table, option, key, value)
     if not isinstance(value, str | bool):
@@ -282,10 +341,10 @@ def recognized(
     place: Place, scope: Scope | None, key: str, value: Json
 ) -> tuple[str, Chosen | Refused] | None:
     """The canonical name of the choice a key states there, and its statement."""
-    table = _table(place, scope)
-    option = None if table is None else table.spelled(key)
-    if table is None or option is None:
+    found = _option_at(place, scope, key)
+    if found is None:
         return None
+    table, option = found
     refused = _refusal(table, option, key, value)
     if refused is not None:
         return option.name, refused
@@ -304,6 +363,8 @@ def recognized_in(place: Place, scope: Scope | None, fields: Fields) -> Fields:
     """The fields of an offline parse with each choice stated once as its choice."""
     found = [_unknown(place, scope, entry) for entry in fields.stated]
     names = [hit[0] for hit in found if hit is not None]
+    table = _table(place, scope)
+    heads = {o.under[0] for o in table.options if o.under} if table else set[str]()
     return replace(
         fields,
         stated=tuple(
@@ -311,10 +372,21 @@ def recognized_in(place: Place, scope: Scope | None, fields: Fields) -> Fields:
             if hit is not None
             and isinstance(hit[1], Chosen)
             and names.count(hit[0]) == 1
-            else entry
+            else _recognized_below(place, scope, entry, heads)
             for entry, hit in zip(fields.stated, found, strict=True)
         ),
     )
+
+
+def _recognized_below(
+    place: Place, scope: Scope | None, entry: Stated | Chosen | Refused, heads: set[str]
+) -> Stated | Chosen | Refused:
+    if not (isinstance(entry, Stated) and entry.field.wire in heads):
+        return entry
+    if not isinstance(entry.value, Fields):
+        return entry
+    below = recognized_in(field_place(place, entry.field), scope, entry.value)
+    return replace(entry, value=below)
 
 
 def value_text(value: Json) -> str:
@@ -436,6 +508,61 @@ def _held_target(obj: Object, stored: Value, row: Row, at: Lookup) -> Json | Non
     return None
 
 
+def _formatted(value: Json, bound: Bound) -> Json:
+    if is_dict(value):
+        return {key: _formatted(below, bound) for key, below in value.items()}
+    if isinstance(value, str) and "{" in value:
+        return value.format_map({"logical_id": bound.logical_id, "name": bound.name})
+    return value
+
+
+def bound_row(option: Option, bound: Bound) -> Row:
+    """The row of a choice bound to the target it names."""
+    common, kind = cast("Row", option.common), option.values[bound.kind]
+    return Row(
+        _formatted(_merged(common.sets, kind.sets), bound),
+        _merged(common.fills, kind.fills),
+        tuple(_formatted(over, bound) for over in kind.holds),
+        {},
+        (),
+        tuple((steps, _formatted(value, bound)) for steps, value in common.whole),
+        common.entry,
+    )
+
+
+def _binding(obj: Object, stored: Value, option: Option) -> dict[str, str] | None:
+    found: dict[str, str] = {}
+    for steps, template in cast("Row", option.common).whole:
+        held_cfg = held_at(obj, stored, steps)
+        if not (
+            is_dict(held_cfg) and is_dict(template) and set(held_cfg) <= set(template)
+        ):
+            return None
+        for key, text in template.items():
+            if isinstance(text, str) and text.startswith("{"):
+                value = held_cfg.get(key)
+                if not isinstance(value, str) or not value:
+                    return None
+                found[text.strip("{}")] = value
+    return found
+
+
+def _held_bound(
+    obj: Object, stored: Value, option: Option, at: Lookup, *, older: bool
+) -> str | None:
+    found = _binding(obj, stored, option)
+    if found is None:
+        return None
+    for kind in option.values:
+        row = bound_row(option, Bound(found["logical_id"], found["name"], kind))
+        sets = functools.reduce(
+            lambda patch, put: _merged(patch, _nested(*put)), row.whole, row.sets
+        )
+        if _holds(obj, stored, replace(row, sets=sets), at, older=older):
+            return found["name"]
+    return None
+
+
 def held(
     place: Place,
     scope: Scope | None,
@@ -451,6 +578,11 @@ def held(
     at = _with_defaults(scope) if defaults else held_at
     found: dict[str, Json] = {}
     for option in table.options:
+        if option.common is not None:
+            name = _held_bound(obj, stored, option, _with_defaults(scope), older=older)
+            if name is not None:
+                found[option.name] = name
+            continue
         for value, row in option.values.items():
             if not _holds(obj, stored, row, at, older=older):
                 continue
@@ -483,9 +615,13 @@ def _at(statement: Statement, steps: Steps) -> Statement | None:
             return statement
 
 
+def _where(place: Place, option: Option, written: str) -> Path:
+    return _path(place, (*option.under, written))
+
+
 def _refuse(place: Place, written: str, option: Option, value: str) -> DocumentError:
     return DocumentError(
-        place.path.child(FieldStep(written)),
+        _where(place, option, written),
         "choice_unsupported",
         {"choice": option.name, "value": value},
     )
@@ -552,7 +688,7 @@ class _Pick:
 
 def _pick(option: Option, written: str, raw: Json) -> _Pick:
     text = value_text(raw)
-    row = option.values.get(text)
+    row = None if option.common is not None else option.values.get(text)
     target: Target | None = None
     argument: Json = None
     inner = raw[text] if row is not None and is_dict(raw) else None
@@ -565,17 +701,31 @@ def _pick(option: Option, written: str, raw: Json) -> _Pick:
     return _Pick(written, option, text, row, target, argument, stated)
 
 
-def _refuse_fields(place: Place, pick: _Pick, row: Row, stated: Fields) -> None:
-    fields = [steps for steps, _ in _leaves(row.sets)]
-    if pick.target is not None:
-        fields.append(row.target_at)
-    for steps in fields:
+def _refuse_fields(place: Place, pick: _Pick, stated: Fields) -> None:
+    for steps in _set_steps(pick.option, pick.stated):
         if _at(stated, steps) is not None:
-            raise DocumentError(
-                place.path.child(FieldStep(pick.written)),
-                "choice_and_field",
-                {"choice": pick.option.name, "field": ".".join(steps)},
-            )
+            raise _beside(place, pick, ".".join(steps))
+
+
+def _beside(place: Place, pick: _Pick, field: str) -> DocumentError:
+    return DocumentError(
+        _where(place, pick.option, pick.written),
+        "choice_and_field",
+        {"choice": pick.option.name, "field": field},
+    )
+
+
+def _refuse_excluded(place: Place, picked: Mapping[str, _Pick]) -> None:
+    for pick in picked.values():
+        other = next((x for x in pick.option.excludes if x in picked), None)
+        if other is not None:
+            raise _beside(place, pick, other)
+
+
+def _bound(option: Option, resolve: TargetResolver, text: Json) -> Row:
+    found = cast("dict[str, str]", resolve(option.target, text))
+    kind = option.kinds[found["type"]]
+    return bound_row(option, Bound(found["logicalId"], found["name"], kind))
 
 
 def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, what is stored)
@@ -593,33 +743,48 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
     for written, raw in chosen.items():
         option = cast("Option", table.spelled(written))
         picked[option.name] = _pick(option, written, raw)
+    _refuse_excluded(place, picked)
     now = held(place, scope, stored)
     obj = cast("Object", place.node)
     nsd = _on_nsd(table, place, stated, stored)
     sets: Json = {}
     fills: Json = {}
+    entry: Json = {}
     whole: list[tuple[Steps, Json]] = []
     for option in table.options:
         pick = picked.get(option.name)
         if pick is None:
             continue
         row = pick.row
-        if row is None or nsd:
+        if option.common is None and (
+            row is None or (nsd and option.name in table.refused_choices)
+        ):
             raise _refuse(place, pick.written, option, pick.text)
         needs = option.needs
         if needs is not None and not _requires(
             needs, _planner(_sets_of(picked, needs.choice), stated), obj, stored
         ):
             raise _refuse(place, pick.written, option, pick.text)
-        _refuse_fields(place, pick, row, stated)
+        _refuse_fields(place, pick, stated)
         if same_json(now.get(option.name, ABSENT), pick.stated):
             continue
+        row = row or _bound(option, resolve, pick.stated)
         sets = _merged(sets, row.sets)
         fills = _merged(fills, row.fills)
-        if pick.target is not None:
-            argument = resolve(pick.target, pick.argument)
-            whole.append((row.target_at, _merged(pick.target.sets, argument)))
-    return Expansion(sets, fills, tuple(whole))
+        entry = _merged(entry, row.entry)
+        whole.extend((*row.whole, *_target_whole(row, pick, resolve)))
+    return Expansion(sets, fills, tuple(whole), entry)
+
+
+def _target_whole(
+    row: Row, pick: _Pick, resolve: TargetResolver
+) -> tuple[tuple[Steps, Json], ...]:
+    if pick.target is None:
+        return ()
+    argument = cast("dict[str, Json]", resolve(pick.target, pick.argument))
+    keys = ARGUMENT_KEYS[pick.target.argument]
+    kept = {key: value for key, value in argument.items() if key in keys}
+    return ((row.target_at, _merged(pick.target.sets, kept)),)
 
 
 def _sets_of(picked: Mapping[str, _Pick], choice: str) -> Json | None:
@@ -663,6 +828,10 @@ def applied(
         if _at(stated, steps) is None and _gone(held_at(obj, result, steps)):
             result = _put(obj, result, steps, value)
             reached.append(_path(place, steps))
+    for steps, value in _leaves(expansion.entry):
+        if _at(stated, steps) is None:
+            result = _put(obj, result, steps, value)
+            reached.append(_path(place, steps))
     return result, tuple(reached)
 
 
@@ -674,6 +843,7 @@ def _path(place: Place, steps: Steps) -> Path:
 class Giving:
     picks: Mapping[str, Json]
     omit: tuple[Steps, ...]
+    under: Mapping[str, Steps] = field(default_factory=dict[str, Steps])
 
 
 NOTHING: Final = Giving({}, ())
@@ -709,28 +879,30 @@ def _giving(
     if table is None or not is_dict(body):
         return NOTHING
     obj = cast("Object", place.node)
-    if _on_nsd_body(table, obj, body):
-        return NOTHING
+    refused = table.refused_choices if _on_nsd_body(table, obj, body) else ()
     was, now = held_now
-    picks: dict[str, Json] = {}
-    omit: list[Steps] = []
+    found: dict[str, tuple[Json, list[Steps]]] = {}
     for option in table.options:
         value = now.get(option.name)
-        if value is None or was.get(option.name) == value:
+        if value is None or was.get(option.name) == value or option.name in refused:
             continue
         if option.needs is not None and not _requires(
             option.needs, _unplanned, obj, body
         ):
             continue
-        picks[option.name] = _stated_value(value)
-        row = option.values[value_text(value)]
-        omit.extend(steps for steps, _ in _leaves(row.sets))
-        if is_dict(value):
-            omit.append(row.target_at)
-        omit.extend(
-            steps for steps, fill in _leaves(row.fills) if left_out(steps, fill)
-        )
-    return Giving(picks, tuple(omit))
+        omit = _set_steps(option, value)
+        fills = _fills(option, value)
+        omit.extend(steps for steps, fill in _leaves(fills) if left_out(steps, fill))
+        found[option.name] = (_stated_value(value), omit)
+    excluded = {
+        x for name in found for x in cast("Option", table.spelled(name)).excludes
+    }
+    given = {name: hit for name, hit in found.items() if name not in excluded}
+    return Giving(
+        {name: value for name, (value, _) in given.items()},
+        tuple(steps for _, omit in given.values() for steps in omit),
+        {n: o.under for n in given if (o := cast("Option", table.spelled(n))).under},
+    )
 
 
 def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:
@@ -827,13 +999,94 @@ def without(fields: Fields, omit: Sequence[Steps]) -> Fields:
     return result
 
 
-def give(fields: Fields, giving: Giving) -> Fields:
-    kept = without(fields, giving.omit)
-    picked = tuple(
-        Chosen(fields.path.child(FieldStep(name)), name, value)
-        for name, value in giving.picks.items()
+def give(place: Place, fields: Fields, giving: Giving) -> Fields:
+    result = without(fields, giving.omit)
+    for name, value in giving.picks.items():
+        under = giving.under.get(name, ())
+        result = _given_in(cast("Object", place.node), result, under, (name, value))
+    return result
+
+
+def _given_in(
+    obj: Object, fields: Fields, under: Steps, pick: tuple[str, Json]
+) -> Fields:
+    if not under:
+        name, value = pick
+        chosen = Chosen(fields.path.child(FieldStep(name)), name, value)
+        return replace(fields, stated=(*fields.stated, chosen))
+    named = cast("Field", obj.by_key(under[0]))
+    at = next((e for e in fields.stated if _named_by(e, named.wire)), None)
+    below = (
+        cast("Fields", cast("Stated", at).value)
+        if at is not None
+        else Fields(fields.path.child(FieldStep(named.wire)), ())
     )
-    return replace(kept, stated=(*kept.stated, *picked))
+    inner = _given_in(node_objects(named.node)[0], below, under[1:], pick)
+    new = Stated(named.wire, named, inner)
+    if at is None:
+        return replace(fields, stated=(*fields.stated, new))
+    return replace(fields, stated=tuple(new if e is at else e for e in fields.stated))
+
+
+def shown_with(obj: Object, shown: dict[str, Json], giving: Giving) -> dict[str, Json]:
+    """The export of an object with each given choice under the object it sits in."""
+    for name, value in giving.picks.items():
+        shown = _shown_in(obj, shown, giving.under.get(name, ()), (name, value))
+    return shown
+
+
+def _shown_in(
+    obj: Object, shown: dict[str, Json], under: Steps, pick: tuple[str, Json]
+) -> dict[str, Json]:
+    if not under:
+        return {**shown, pick[0]: pick[1]}
+    named = cast("Field", obj.by_key(under[0]))
+    below = shown.get(named.attr)
+    inner = node_objects(named.node)[0]
+    below = _shown_in(inner, below if is_dict(below) else {}, under[1:], pick)
+    return {**shown, named.attr: below}
+
+
+def chosen_of(place: Place, scope: Scope | None, fields: Fields) -> tuple[Chosen, ...]:
+    """The choices of an item: its own, and those inside the objects they sit under."""
+    table = _table(place, scope)
+    if table is None:
+        return ()
+    found = [e for e in fields.stated if isinstance(e, Chosen)]
+    for under in dict.fromkeys(o.under for o in table.options if o.under):
+        inner = _at(fields, under)
+        if isinstance(inner, Pin):
+            inner = inner.value
+        if isinstance(inner, Fields):
+            found.extend(e for e in inner.stated if isinstance(e, Chosen))
+    return tuple(found)
+
+
+def by_name(place: Place, scope: Scope | None, chosen: Chosen) -> bool:
+    """Whether the choice states a target by name, which only a names table resolves."""
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(chosen.name)
+    return is_dict(chosen.value) or (option is not None and option.common is not None)
+
+
+def _set_steps(option: Option, value: Json) -> list[Steps]:
+    if option.common is not None:
+        rows = (option.common, *option.values.values())
+        found = [steps for row in rows for steps, _ in _leaves(row.sets)]
+        found.extend(steps for steps, _ in option.common.whole)
+        return list(dict.fromkeys(found))
+    row = option.values.get(value_text(value))
+    if row is None:
+        return []
+    found = [steps for steps, _ in _leaves(row.sets)]
+    return [*found, row.target_at] if is_dict(value) else found
+
+
+def _fills(option: Option, value: Json) -> Json:
+    if option.common is not None:
+        return option.common.fills
+    row = option.values.get(value_text(value))
+    return {} if row is None else row.fills
 
 
 def _row_of(place: Place, scope: Scope | None, chosen: Chosen) -> Row | None:
@@ -846,9 +1099,9 @@ def overrun(
     place: Place, scope: Scope | None, earlier: Fields, later: Fields
 ) -> tuple[Chosen, Steps] | None:
     """An earlier choice whose row the later fields set a field of, not restating it."""
-    restated = {e.name for e in later.stated if isinstance(e, Chosen)}
-    for entry in earlier.stated:
-        if not isinstance(entry, Chosen) or entry.name in restated:
+    restated = {e.name for e in chosen_of(place, scope, later)}
+    for entry in chosen_of(place, scope, earlier):
+        if entry.name in restated:
             continue
         for steps in _sets(place, scope, entry):
             if _at(later, steps) is not None:
@@ -904,18 +1157,16 @@ def written_out(
 
 
 def _sets(place: Place, scope: Scope | None, chosen: Chosen) -> list[Steps]:
-    row = _row_of(place, scope, chosen)
-    if row is None:
-        return []
-    found = [steps for steps, _ in _leaves(row.sets)]
-    return [*found, row.target_at] if is_dict(chosen.value) else found
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(chosen.name)
+    return [] if option is None else _set_steps(option, chosen.value)
 
 
 def cleared(
     place: Place, scope: Scope | None, earlier: Fields, later: Fields
 ) -> Fields:
     """The earlier fields less those the row of a later choice sets."""
-    chosen = (e for e in later.stated if isinstance(e, Chosen))
+    chosen = chosen_of(place, scope, later)
     return without(earlier, [s for e in chosen for s in _sets(place, scope, e)])
 
 
@@ -926,9 +1177,8 @@ def contends(
     return tuple(
         entry
         for mine, theirs in ((first, then), (then, first))
-        for entry in mine.stated
-        if isinstance(entry, Chosen)
-        and any(_at(theirs, steps) is not None for steps in _sets(place, scope, entry))
+        for entry in chosen_of(place, scope, mine)
+        if any(_at(theirs, steps) is not None for steps in _sets(place, scope, entry))
     )
 
 

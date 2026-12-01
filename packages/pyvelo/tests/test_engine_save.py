@@ -959,3 +959,72 @@ def test_a_row_for_a_segment_the_vco_lacks_says_the_segment_is_missing() -> None
     error = _unknown_segment(RowKey(BACKHAUL_REF, str(SERVICE), 77))
     assert "no segment" in str(error)
     assert "77" in str(error)
+
+
+NSD_TARGETS: dict[str, tuple[Service, str]] = {
+    "gateway": (NSD_GATEWAY, "gateway"),
+    "edge": (NSD_EDGE, "auto"),
+}
+
+
+def _nsd_document(service: Service) -> Document:
+    return in_global("rules", {FRESH: {"match": {"nsd": service.name}}})
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", list(NSD_TARGETS))
+async def test_a_rule_given_its_nsd_alone_is_saved_in_one_write_with_its_row(
+    layer: str, kind: str
+) -> None:
+    service, policy = NSD_TARGETS[kind]
+    client = service_world()
+    write = await save_module_document(
+        client, TARGETS[layer], "QOS", _nsd_document(service)
+    )
+    (sent,) = updates(client)
+    rule = _fresh_rule(client, layer)
+    assert sent["_update"]["data"] == stored_data(client, layer, "QOS")
+    assert rule["match"]["dip"] == f"dc:{service.logical_id}"
+    assert rule["action"]["routeType"] == "edge2DataCenter"
+    center = rule["action"][DATA_CENTER_ROUTE]
+    assert center["routePolicy"] == policy
+    assert center["routeCfg"] == {
+        "name": service.name,
+        "logicalId": service.logical_id,
+        "bypassGateway": False,
+    }
+    assert rule["action"]["allowConditionalBh"] is False
+    assert rule["action"]["userDisableConditionalBh"] is True
+    assert sent_refs(client)[NSD] == [_row_of(layer, NSD, service)]
+    assert stored_keys(client, layer, NSD) == [(service.logical_id, GLOBAL[3])]
+    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", list(NSD_TARGETS))
+async def test_the_second_plan_of_an_nsd_rule_changes_nothing(
+    layer: str, kind: str
+) -> None:
+    service, _ = NSD_TARGETS[kind]
+    client = service_world()
+    document = _nsd_document(service)
+    await save_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    assert not replay.row.changed
+    assert replay.plan.operation == "none"
+    assert replay.findings == ()
+    assert len(updates(client)) == 1
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", list(NSD_TARGETS))
+async def test_deleting_an_nsd_rule_removes_its_row(layer: str, kind: str) -> None:
+    service, _ = NSD_TARGETS[kind]
+    client = service_world()
+    await save_module_document(client, TARGETS[layer], "QOS", _nsd_document(service))
+    await save_module_document(
+        client, TARGETS[layer], "QOS", in_global("rules", {FRESH: {"_op": "delete"}})
+    )
+    assert len(updates(client)) == 2
+    assert NSD not in sent_refs(client)
+    assert stored_keys(client, layer, NSD) == []

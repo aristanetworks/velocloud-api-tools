@@ -15,6 +15,16 @@ from .document_support import PROFILE_QOS, QOS, QOS_RULE, qos_rule_place
 type Steps = tuple[str, ...]
 
 CHOICE_NAMES = ("network_service", "priority", "service_class", "conditional_backhaul")
+NSD_STEPS: tuple[Steps, ...] = (
+    ("match", "dip"),
+    ("match", "dsm"),
+    ("match", "d_rule_type"),
+    ("action", "routeType"),
+    ("action", "edge2EdgeRouteAction", "routeCfg"),
+    ("action", "edge2CloudRouteAction", "routeCfg"),
+    ("action", "edge2DataCenterRouteAction", "routePolicy"),
+    ("action", "edge2DataCenterRouteAction", "routeCfg"),
+)
 
 
 def leaf_steps(patch: Json, steps: Steps = ()) -> Iterator[tuple[Steps, Json]]:
@@ -165,12 +175,22 @@ def _dropped(scope: Scope, earlier: dict[str, Json], later: dict[str, Json]) -> 
     return earlier
 
 
+def _to_nsd(body: dict[str, Json]) -> bool:
+    match = body.get("match")
+    return is_dict(match) and "nsd" in match
+
+
 def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
     later = cast("dict[str, Json]", spelled_canonically(scope, q))
     earlier = cast(
         "dict[str, Json]",
         _dropped(scope, cast("dict[str, Json]", spelled_canonically(scope, p)), later),
     )
+    if _to_nsd(later):
+        for steps in NSD_STEPS:
+            earlier = _drop(earlier, steps)
+    elif _to_nsd(earlier) and any(_stated(later, steps) for steps in NSD_STEPS):
+        return None
     for name in CHOICE_NAMES:
         row = _row(scope, name, earlier.get(name))
         if name in later or row is None:

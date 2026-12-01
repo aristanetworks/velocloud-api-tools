@@ -350,7 +350,7 @@ def test_conditional_backhaul_with_no_direct_or_multipath_rule_is_refused(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_choice_on_a_rule_to_a_non_sd_wan_destination_is_refused(
+def test_a_path_choice_on_a_rule_to_a_non_sd_wan_destination_is_refused(
     scope: Scope,
 ) -> None:
     body: dict[str, Json] = {"match": {"dip": "dc:5"}, **DIRECT}
@@ -359,7 +359,14 @@ def test_a_choice_on_a_rule_to_a_non_sd_wan_destination_is_refused(
     match = at(held, "match")
     assert is_dict(match)
     match["dip"] = "dc:5"
-    assert refusal(scope, held, {"priority": "high"}).rule == "choice_unsupported"
+    paths: list[dict[str, Json]] = [
+        {"network_service": "multipath"},
+        {"conditional_backhaul": True},
+    ]
+    for path in paths:
+        assert refusal(scope, held, path).rule == "choice_unsupported"
+    found = read_rule(scope, held, {"priority": "high"})
+    assert at(found, "action.QoS.txScheduler.priority") == "high"
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -723,13 +730,14 @@ def test_conditional_backhaul_needs_a_held_direct_or_multipath_choice(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_rule_to_a_network_service_exports_no_choice(scope: Scope) -> None:
+def test_a_rule_to_a_network_service_exports_no_path_choice(scope: Scope) -> None:
     held = stored(scope, **MULTIPATH, priority="high")
     match = at(held, "match")
     assert is_dict(match)
     match["dip"] = "dc:1"
     shown = exported_rule(scope, held)
-    assert not {"network_service", "priority"} & set(shown)
+    assert "network_service" not in shown
+    assert shown["priority"] == "high"
     assert at(shown, CLOUD_POLICY) == "gateway"
 
 

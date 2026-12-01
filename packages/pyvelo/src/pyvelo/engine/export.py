@@ -127,8 +127,7 @@ def _named(
                 if child.path in above and shown == {}:
                     continue
                 out[child.field.attr] = shown
-        out.update(giving.picks)
-        return out
+        return choices.shown_with(node, out, giving)
     if isinstance(node, List) and is_list(value):
         return [
             _named_item(chosen, index, item, scope, (kept, outside))
