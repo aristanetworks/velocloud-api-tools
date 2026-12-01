@@ -6,6 +6,7 @@ from pyvelo.engine.document import (
     DocumentError,
     compose,
     conflicts,
+    document,
     nest,
     plan_edits,
     read_document,
@@ -374,3 +375,25 @@ def test_conditional_backhaul_then_a_field_then_hubs_reads_in_both_bracketings()
     left = _refusal(compose(QOS, compose(QOS, p, q), r), held)
     right = _refusal(compose(QOS, p, compose(QOS, q, r)), held)
     assert left == right
+
+
+def _css_config(config: Json) -> Json:
+    css: Json = {"override": True, "config": config}
+    return {"segments": [{"segment": {"name": "a"}, "css": css}]}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a variant fault, atypical: an IPsec cloud security config that holds no "
+        "key of the generic kind alone is read as the Zscaler kind, so the document "
+        "of an edit that states a generic-only IKE key is refused as unknown"
+    ),
+)
+def test_a_generic_ike_key_added_to_an_ipsec_config_reads_back() -> None:
+    scope = Scope("edge", "deviceSettings")
+    s = _css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
+    t = _css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
