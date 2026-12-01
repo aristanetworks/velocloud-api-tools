@@ -19,6 +19,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     blank_new_ids,
 )
 
+from .backhaul_support import context
 from .document_support import PROFILE_QOS, QOS, RULES, covered, qos
 
 _RULE: Json = {
@@ -331,3 +332,45 @@ def test_a_choice_over_a_rule_with_no_schedulers_reaches_the_objects_it_writes()
     reading = read_document(QOS, doc, held, ctx=Context(PROFILE_QOS))
     for edit in plan_edits(QOS, held, reading, PROFILE_QOS):
         assert covered(reading, edit), edit
+
+
+def _refusal(doc: Json, held: Json) -> str | None:
+    try:
+        _ = read_document(QOS, doc, held, ctx=context(PROFILE_QOS))
+    except DocumentError as error:
+        return error.rule
+    return None
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault, atypical: over three levels, where the middle one states "
+        "a field of the first level's network service, one bracketing writes the "
+        "first level's conditional backhaul out as fields, which hub backhaul "
+        "takes, and the other keeps it as a choice, which hub backhaul refuses"
+    ),
+)
+def test_conditional_backhaul_then_a_field_then_hubs_reads_in_both_bracketings() -> (
+    None
+):
+    added = nest(
+        RULES,
+        {
+            "1": {
+                "_op": "add",
+                "match": {"appid": 5, "destination": "internet"},
+                "network_service": "direct",
+            }
+        },
+    )
+    held = read_document(QOS, added, qos(), ctx=Context(PROFILE_QOS)).value
+    p = nest(RULES, {"1": {"network_service": "direct", "conditional_backhaul": False}})
+    q = nest(
+        RULES, {"1": {"action": {"edge2CloudRouteAction": {"routePolicy": "direct"}}}}
+    )
+    r = nest(RULES, {"1": {"network_service": {"backhaul": {"hubs": ["h1"]}}}})
+    left = _refusal(compose(QOS, compose(QOS, p, q), r), held)
+    right = _refusal(compose(QOS, p, compose(QOS, q, r)), held)
+    assert left == right
