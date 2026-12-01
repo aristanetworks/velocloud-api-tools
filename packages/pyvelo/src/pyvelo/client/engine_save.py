@@ -184,11 +184,33 @@ class _Basis:
     stored: AnyStoredModule
     refs: Mapping[str, Json]
     segments: _Segments
+    hubs: HubServiceTable
 
 
-async def _basis(registry: ResolverRegistry, stored: AnyStoredModule) -> _Basis:
+@dataclass(frozen=True, slots=True)
+class _HubServices:
+    table: HubServiceTable
+    segments: _Segments
+
+    def hub_service(self, segment_id: int, hub_logical_id: str) -> str | None:
+        segment = self.segments.by_id.get(segment_id)
+        try:
+            hub = uuid.UUID(hub_logical_id)
+        except ValueError:
+            return None
+        found = (
+            None if segment is None else self.table.find_for_hub(segment.object_id, hub)
+        )
+        return None if found is None else str(found.logical_id)
+
+
+async def _basis(
+    registry: ResolverRegistry, stored: AnyStoredModule, profile: _Configuration
+) -> _Basis:
     await _load(registry, SegmentIdentity)
-    return _Basis(registry, stored, _refs_read(stored), _segments(registry))
+    settings = _module(profile, "deviceSettings")
+    hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
+    return _Basis(registry, stored, _refs_read(stored), _segments(registry), hubs)
 
 
 async def _row(basis: _Basis, module: str, document: Json, ctx: Context) -> RowPlan:
@@ -224,25 +246,52 @@ def _unknown_service(key: RowKey) -> ResolutionError:
     )
 
 
+def _unknown_segment(key: RowKey) -> ResolutionError:
+    return ResolutionError(
+        name=str(key.segment_id),
+        identity_type=SegmentIdentity,
+        candidates=[],
+        message=(
+            f"The VCO has no segment with segment ID {key.segment_id}, "
+            f"so the {key.ref} row it goes with cannot be added."
+        ),
+    )
+
+
+def _hub_named(value: Json, logical_id: str) -> str | None:
+    if is_dict(value):
+        held, name = value.get("logicalId"), value.get("name")
+        if isinstance(held, str) and held.lower() == logical_id:
+            return name if isinstance(name, str) and name else None
+        return next(
+            (n for below in value.values() if (n := _hub_named(below, logical_id))),
+            None,
+        )
+    if is_list(value):
+        return next(
+            (n for below in value if (n := _hub_named(below, logical_id))), None
+        )
+    return None
+
+
 def _object_id_of(
-    key: RowKey,
-    registry: ResolverRegistry,
-    hubs: HubServiceTable,
-    segment: SegmentIdentity,
+    key: RowKey, basis: _Basis, payload: Json, segment: SegmentIdentity
 ) -> int:
     try:
         logical_id = uuid.UUID(key.logical_id)
     except ValueError as error:
         raise _unknown_service(key) from error
     if key.ref == BACKHAUL_REF:
-        service = hubs.find(segment.object_id, logical_id)
+        service = basis.hubs.find(segment.object_id, logical_id)
         if service is None:
             raise HubServiceNotFoundError(
-                hub=key.logical_id, segment=segment.name, path=PlanPath(())
+                hub=_hub_named(payload, key.logical_id) or key.logical_id,
+                segment=segment.name,
+                path=PlanPath(()),
             )
         return service.object_id
     try:
-        found = registry.lookup_by(
+        found = basis.registry.lookup_by(
             NetworkServiceIdentity, lambda i: i.logical_id, logical_id
         )
     except ResolutionError as error:
@@ -250,15 +299,15 @@ def _object_id_of(
     return found.object_id
 
 
-def _new_row(key: RowKey, basis: _Basis, hubs: HubServiceTable) -> Json:
+def _new_row(key: RowKey, basis: _Basis, payload: Json) -> Json:
     segment = basis.segments.by_id.get(key.segment_id)
     if segment is None:
-        raise _unknown_service(key)
+        raise _unknown_segment(key)
     stored = basis.stored
     row: dict[str, Json] = {"configurationId": cast("Json", stored.configuration_id)}
     if not stored.is_new:
         row["moduleId"] = cast("Json", stored.id_)
-    row["enterpriseObjectId"] = _object_id_of(key, basis.registry, hubs, segment)
+    row["enterpriseObjectId"] = _object_id_of(key, basis, payload, segment)
     row["ref"] = key.ref
     row["segmentObjectId"] = segment.object_id
     return row
@@ -277,31 +326,34 @@ def _change(row: Json, key: RowKey, segments: _Segments, *, added: bool) -> RefC
     )
 
 
-async def _with_rows(
-    basis: _Basis, profile: _Configuration, row: RowPlan, plan: ModulePlan
-) -> ModulePlan:
+def _removed(basis: _Basis, sent: Mapping[str, Json]) -> list[RefChange]:
+    gone: list[RefChange] = []
+    for name, held in basis.refs.items():
+        kept = sent.get(name)
+        for read in held if is_list(held) else [held]:
+            if any(read is row for row in (kept if is_list(kept) else [kept])):
+                continue
+            key = basis.segments.key_of(name, read)
+            if key is not None:
+                gone.append(_change(read, key, basis.segments, added=False))
+    return gone
+
+
+async def _with_rows(basis: _Basis, row: RowPlan, plan: ModulePlan) -> ModulePlan:
     planned, segments = row.rows, basis.segments
     if plan.operation == "none" or not (planned.added or planned.removed):
         return plan
     if any(key.ref != BACKHAUL_REF for key in planned.added):
         await _load(basis.registry, NetworkServiceIdentity)
-    settings = _module(profile, "deviceSettings")
-    hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
     built: list[RefChange] = []
 
     def build(key: RowKey) -> Json:
-        new = _new_row(key, basis, hubs)
+        new = _new_row(key, basis, row.payload)
         built.append(_change(new, key, segments, added=True))
         return new
 
-    gone: list[RefChange] = []
-    for name, held in basis.refs.items():
-        for read in held if is_list(held) else [held]:
-            key = segments.key_of(name, read)
-            if key is not None and key in planned.removed:
-                gone.append(_change(read, key, segments, added=False))
     sent = rows_sent(basis.refs, planned, segments.key_of, build)
-    return replace(plan, refs=sent, ref_changes=(*gone, *built))
+    return replace(plan, refs=sent, ref_changes=(*_removed(basis, sent), *built))
 
 
 async def plan_module_document(
@@ -317,18 +369,22 @@ async def plan_module_document(
     held: Value = ABSENT if inherited is None else cast("Json", inherited.raw_data)
     registry = _registry(client, target, own)
     layer = "edge" if edge else "profile"
-    ctx = Context(scope=Scope(layer, module), profile=held, names=registry)
-    basis = await _basis(registry, stored)
+    basis = await _basis(registry, stored, profile)
+    ctx = Context(
+        scope=Scope(layer, module),
+        profile=held,
+        names=registry,
+        route_services=_HubServices(basis.hubs, basis.segments),
+    )
     row = await _row(basis, module, document, ctx)
     plan = plan_module(
         stored,
         data=cast("dict[str, Json]", row.payload),
         level=stored.config_context,
         profile=inherited,
-        profile_device_settings=_module(profile, "deviceSettings"),
         resolvers=registry,
     )
-    plan = await _with_rows(basis, profile, row, plan)
+    plan = await _with_rows(basis, row, plan)
     return SlicePlan(row, plan, stored)
 
 

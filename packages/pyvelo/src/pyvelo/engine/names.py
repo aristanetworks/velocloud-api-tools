@@ -1,12 +1,12 @@
 import enum
 import re
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from typing import ClassVar, Literal, Protocol, get_args, get_origin
 
 from pyvelo.engine.annotations import Names
 from pyvelo.engine.json import Json, copy_json, is_dict
-from pyvelo.engine.schema import Field, Object, Scalar
+from pyvelo.engine.schema import Field, HubIdentity, Object, Scalar
 
 _INTEGER = re.compile(r"\s*[+-]?[0-9]+(?:_[0-9]+)*(?:\.0*)?\s*")
 
@@ -33,11 +33,22 @@ class NameLookup(Protocol):
 class NameNotFound(LookupError):  # noqa: N818 (named by its callers)
     identity: type
     text: str
+    types: tuple[str, ...]
 
-    def __init__(self, identity: type, text: str) -> None:
-        super().__init__(f"no {identity.__name__} named {text!r}")
+    def __init__(self, identity: type, text: str, types: tuple[str, ...] = ()) -> None:
+        kind = f" of type {' or '.join(types)}" if types else ""
+        super().__init__(f"no {identity.__name__}{kind} named {text!r}")
         self.identity = identity
         self.text = text
+        self.types = types
+
+
+class HubNotServed(LookupError):  # noqa: N818 (named by its callers)
+    hub: str
+
+    def __init__(self, hub: str) -> None:
+        super().__init__(f"hub {hub!r} has no service in the segment")
+        self.hub = hub
 
 
 class NamesNotLoaded(LookupError):  # noqa: N818 (named by its callers)
@@ -280,3 +291,62 @@ def fill_named(
             if is_dict(inner):
                 filled[key] = fill_named(field.node, inner, names, record=True)
     return filled
+
+
+def _named_among(found: list[object], text: str) -> object | None:
+    for same in (
+        lambda name: name == text,
+        lambda name: name.casefold() == text.casefold(),
+    ):
+        hits = [
+            i
+            for i in found
+            if isinstance(n := getattr(i, "name", None), str) and same(n)
+        ]
+        if hits:
+            return hits[0]
+    return None
+
+
+def service_named(
+    names: NameLookup, identity: type, text: str, types: tuple[str, ...]
+) -> object:
+    if _state(names, identity) != "ready":
+        raise NamesNotLoaded(identity)
+    found = [
+        i for i in names.identities(identity) if getattr(i, "type_", None) in types
+    ]
+    hit = _named_among(found, text)
+    if hit is None:
+        hit = next(
+            (
+                i
+                for i in found
+                if str(getattr(i, "logical_id", "")).lower() == text.lower()
+            ),
+            None,
+        )
+    if hit is None:
+        raise NameNotFound(identity, text, types)
+    return hit
+
+
+def hub_entries(
+    obj: Object,
+    names: NameLookup,
+    texts: Sequence[str],
+    service: Callable[[str], str | None],
+) -> list[Json]:
+    if _state(names, HubIdentity) != "ready":
+        raise NamesNotLoaded(HubIdentity)
+    entries: list[Json] = []
+    for text in texts:
+        entry = fill_named(obj, {"name": text}, names, record=True)
+        hub = entry.get("edgeLogicalId")
+        if not isinstance(hub, str):
+            raise NameNotFound(HubIdentity, text)
+        logical_id = service(hub)
+        if logical_id is None:
+            raise HubNotServed(str(entry["name"]))
+        entries.append({**entry, "logicalId": logical_id})
+    return entries

@@ -526,7 +526,9 @@ class _Composer:
         qf = choices.recognized_in(at, self.scope, qf)
         while (found := choices.overrun(at, self.scope, pf, qf)) is not None:
             chosen, steps = found
-            if choices.unfilled(at, self.scope, chosen, (pf, qf)):
+            if is_dict(chosen.value) or choices.unfilled(
+                at, self.scope, chosen, (pf, qf)
+            ):
                 where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
                 raise self.refuse(where, chosen.path)
             bodies = (

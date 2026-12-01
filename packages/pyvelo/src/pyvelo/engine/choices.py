@@ -3,7 +3,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from importlib.resources import files
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -12,6 +12,7 @@ from pyvelo.engine.json import (
     Value,
     copy_json,
     is_dict,
+    is_list,
     same_json,
 )
 from pyvelo.engine.normalize import default_of
@@ -27,15 +28,26 @@ from pyvelo.engine.parsed import (
 )
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Place, Scope
-from pyvelo.engine.records import DocumentError
-from pyvelo.engine.schema import Object, node_objects
+from pyvelo.engine.records import DocumentError, Note, NoteRule
+from pyvelo.engine.schema import List, Object, node_objects
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/choices.json"),
 )
 
+HUBS_KEY: Final = "backhaulEdges"
+
 type Steps = tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    name: str
+    alias: str
+    sets: Json
+    argument: Literal["hubs", "service"]
+    types: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,13 +55,25 @@ class Row:
     sets: Json
     fills: Json
     holds: tuple[Json, ...]
+    targets: Mapping[str, Target]
+    target_at: Steps
+
+    def target_named(self, key: str) -> Target | None:
+        return next(
+            (t for t in self.targets.values() if key in {t.name, t.alias}), None
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Condition:
+    at: "Steps"
+    values: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class Needs:
     choice: str
-    at: "Steps"
-    values: tuple[str, ...]
+    alternatives: tuple[tuple[Condition, ...], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +82,20 @@ class Option:
     alias: str
     values: Mapping[str, Row]
     needs: Needs | None
-    unsupported: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Deprecated:
+    at: "Steps"
+    value: Json
+    form: str
+    instead: str
+    note: NoteRule
+    names: "Steps"
+
+    @property
+    def data(self) -> dict[str, Json]:
+        return {"form": self.form, "instead": self.instead}
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +103,7 @@ class Table:
     options: tuple[Option, ...]
     refused_at: Steps
     refused_prefix: str
+    deprecated: tuple[Deprecated, ...]
 
     def spelled(self, key: str) -> Option | None:
         return next((o for o in self.options if key in {o.name, o.alias}), None)
@@ -75,10 +113,63 @@ class Table:
 class Expansion:
     sets: Json
     fills: Json
+    whole: tuple[tuple[Steps, Json], ...] = ()
+
+
+type TargetResolver = Callable[[Target, Json], Json]
 
 
 def _steps(text: str) -> Steps:
     return tuple(text.split("."))
+
+
+def _target(name: str, entry: dict[str, Json]) -> Target:
+    return Target(
+        name,
+        cast("str", entry.get("alias", name)),
+        entry["sets"],
+        cast("Literal['hubs', 'service']", entry["argument"]),
+        tuple(cast("list[str]", entry.get("types", []))),
+    )
+
+
+def _row(row: dict[str, Json]) -> Row:
+    targets = cast("dict[str, dict[str, Json]]", row.get("targets", {}))
+    return Row(
+        row["sets"],
+        row.get("fills", {}),
+        tuple(cast("list[Json]", row.get("holds", []))),
+        {name: _target(name, entry) for name, entry in targets.items()},
+        _steps(cast("str", row["target_at"])) if "target_at" in row else (),
+    )
+
+
+def _needs(needs: dict[str, Json]) -> Needs:
+    alternatives = cast("list[list[dict[str, Json]]]", needs["any"])
+    return Needs(
+        cast("str", needs["choice"]),
+        tuple(
+            tuple(
+                Condition(
+                    _steps(cast("str", found["at"])),
+                    tuple(cast("list[str]", found["values"])),
+                )
+                for found in alternative
+            )
+            for alternative in alternatives
+        ),
+    )
+
+
+def _deprecated(entry: dict[str, Json]) -> Deprecated:
+    return Deprecated(
+        _steps(cast("str", entry["at"])),
+        entry["value"],
+        cast("str", entry["form"]),
+        cast("str", entry["instead"]),
+        cast("NoteRule", entry["note"]),
+        _steps(cast("str", entry["names"])),
+    )
 
 
 @functools.cache
@@ -95,25 +186,15 @@ def loaded(file: str) -> Table:
             Option(
                 name,
                 cast("str", entry.get("alias", name)),
-                {
-                    value: Row(
-                        row["sets"],
-                        row.get("fills", {}),
-                        tuple(cast("list[Json]", row.get("holds", []))),
-                    )
-                    for value, row in rows.items()
-                },
-                None
-                if needs is None
-                else Needs(
-                    cast("str", needs["choice"]),
-                    _steps(cast("str", needs["at"])),
-                    tuple(cast("list[str]", needs["values"])),
-                ),
-                tuple(cast("list[str]", entry.get("unsupported", []))),
+                {value: _row(row) for value, row in rows.items()},
+                None if needs is None else _needs(needs),
             )
         )
-    return Table(tuple(options), _steps(refused["at"]), refused["starts"])
+    deprecated = tuple(
+        _deprecated(entry)
+        for entry in cast("list[dict[str, Json]]", data.get("deprecated", []))
+    )
+    return Table(tuple(options), _steps(refused["at"]), refused["starts"], deprecated)
 
 
 def _table(place: Place, scope: Scope | None) -> Table | None:
@@ -140,20 +221,62 @@ def canonical(place: Place, scope: Scope | None, key: str) -> str | None:
     return None if option is None else option.name
 
 
+def _hubs_refusal(
+    table: Table, key: str, target: Target, value: Json, argument: Json
+) -> Refused | None:
+    if argument == "auto":
+        form = f"{target.name}: auto"
+        found = next((d for d in table.deprecated if d.form == form), None)
+        if found is not None:
+            return Refused("deprecated", value, key, tuple(found.data.items()))
+    ok = (
+        isinstance(argument, list)
+        and bool(argument)
+        and all(isinstance(text, str) for text in argument)
+    )
+    return None if ok else Refused("invalid", value, key)
+
+
+def _mapping_refusal(
+    table: Table, option: Option, key: str, value: Json
+) -> Refused | None:
+    if not is_dict(value) or len(value) != 1:
+        return Refused("invalid", value, key)
+    ((text, inner),) = value.items()
+    row = option.values.get(text)
+    if row is None or not row.targets:
+        return Refused("invalid", value, key)
+    if not is_dict(inner) or len(inner) != 1:
+        return Refused("invalid", value, key)
+    ((spelled, argument),) = inner.items()
+    target = row.target_named(spelled)
+    if target is None:
+        return Refused("invalid", value, key)
+    if target.argument == "hubs":
+        return _hubs_refusal(table, key, target, value, argument)
+    return None if isinstance(argument, str) else Refused("invalid", value, key)
+
+
+def _refusal(table: Table, option: Option, key: str, value: Json) -> Refused | None:
+    if is_dict(value):
+        return _mapping_refusal(table, option, key, value)
+    if not isinstance(value, str | bool):
+        return Refused("invalid", value, key)
+    row = option.values.get(value) if isinstance(value, str) else None
+    return Refused("invalid", value, key) if row is not None and row.targets else None
+
+
 def recognized(
     place: Place, scope: Scope | None, key: str, value: Json
 ) -> tuple[str, Chosen | Refused] | None:
     """The canonical name of the choice a key states there, and its statement."""
     table = _table(place, scope)
     option = None if table is None else table.spelled(key)
-    if option is None:
+    if table is None or option is None:
         return None
-    form = next((f for f in option.unsupported if is_dict(value) and f in value), None)
-    if form is not None:
-        shown = (("choice", option.name), ("value", form))
-        return option.name, Refused("choice_unsupported", value, key, shown)
-    if not isinstance(value, str | bool):
-        return option.name, Refused("invalid", value, key)
+    refused = _refusal(table, option, key, value)
+    if refused is not None:
+        return option.name, refused
     return option.name, Chosen(place.path.child(FieldStep(key)), key, value)
 
 
@@ -182,8 +305,10 @@ def recognized_in(place: Place, scope: Scope | None, fields: Fields) -> Fields:
     )
 
 
-def value_text(value: str | bool) -> str:  # noqa: FBT001 (a stated value, not a flag)
-    return str(value).lower() if isinstance(value, bool) else value
+def value_text(value: Json) -> str:
+    if is_dict(value):
+        return next(iter(value))
+    return str(value).lower() if isinstance(value, bool) else cast("str", value)
 
 
 def _leaves(patch: Json, steps: Steps = ()) -> Iterator[tuple[Steps, Json]]:
@@ -253,6 +378,34 @@ def _holds(obj: Object, stored: Value, row: Row, at: Lookup, *, older: bool) -> 
     )
 
 
+def _nested(steps: Steps, value: Json) -> Json:
+    for step in reversed(steps):
+        value = {step: value}
+    return value
+
+
+def _held_argument(obj: Object, stored: Value, row: Row, target: Target) -> Json | None:
+    if target.argument == "service":
+        name = held_at(obj, stored, (*row.target_at, "name"))
+        return name if isinstance(name, str) and name else None
+    entries = held_at(obj, stored, (*row.target_at, HUBS_KEY))
+    if not is_list(entries) or not entries:
+        return None
+    texts = [entry.get("name") if is_dict(entry) else None for entry in entries]
+    return cast("Json", texts) if all(isinstance(t, str) and t for t in texts) else None
+
+
+def _held_target(obj: Object, stored: Value, row: Row, at: Lookup) -> Json | None:
+    for target in row.targets.values():
+        patch = _nested(row.target_at, target.sets)
+        if not _contains(obj, stored, patch, at):
+            continue
+        argument = _held_argument(obj, stored, row, target)
+        if argument is not None:
+            return {target.name: argument}
+    return None
+
+
 def held(
     place: Place,
     scope: Scope | None,
@@ -260,18 +413,24 @@ def held(
     *,
     older: bool = True,
     defaults: bool = False,
-) -> Mapping[str, str]:
+) -> Mapping[str, Json]:
     table = _table(place, scope)
     if table is None or not isinstance(place.node, Object):
         return {}
     obj = place.node
     at = _with_defaults(scope) if defaults else held_at
-    return {
-        option.name: value
-        for option in table.options
-        for value, row in option.values.items()
-        if _holds(obj, stored, row, at, older=older)
-    }
+    found: dict[str, Json] = {}
+    for option in table.options:
+        for value, row in option.values.items():
+            if not _holds(obj, stored, row, at, older=older):
+                continue
+            if not row.targets:
+                found[option.name] = value
+            elif (
+                target := _held_target(obj, stored, row, _with_defaults(scope))
+            ) is not None:
+                found[option.name] = {value: target}
+    return found
 
 
 def _at(statement: Statement, steps: Steps) -> Statement | None:
@@ -309,72 +468,133 @@ def _on_nsd(table: Table, place: Place, stated: Fields, stored: Value) -> bool:
     return _on_nsd_body(table, cast("Object", place.node), stored)
 
 
-def _planned(
-    table: Table, needs: Needs, picked: Mapping[str, str], stated: Fields
-) -> Value:
-    """The value a picked row or the document gives the required field, if any."""
-    option = table.spelled(needs.choice)
-    text = picked.get(needs.choice)
-    row = None if option is None or text is None else option.values.get(text)
-    sets = () if row is None else _leaves(row.sets)
-    found: Value = next((v for steps, v in sets if steps == needs.at), ABSENT)
-    given = _at(stated, needs.at)
-    if not isinstance(found, Absent) or given is None:
-        return found
-    if isinstance(given, Pin):
-        given = given.value
-    return given.value if isinstance(given, Given) else None
+type Planner = Callable[[Steps], Value]
 
 
-def _requires(needs: Needs, planned: Value, obj: Object, body: Value) -> bool:
-    found = held_at(obj, body, needs.at) if isinstance(planned, Absent) else planned
-    return isinstance(found, str) and found in needs.values
+def _planner(patch: Json | None, stated: Fields) -> Planner:
+    """What a picked row or the document gives a field, if either does."""
+    leaves = [] if patch is None else list(_leaves(patch))
+
+    def planned(steps: Steps) -> Value:
+        for found, value in leaves:
+            if found == steps:
+                return value
+            if steps[: len(found)] == found and value == {}:
+                return None
+        given = _at(stated, steps)
+        if given is None:
+            return ABSENT
+        if isinstance(given, Pin):
+            given = given.value
+        return given.value if isinstance(given, Given) else None
+
+    return planned
 
 
-def expand(
+def _requires(needs: Needs, planned: Planner, obj: Object, body: Value) -> bool:
+    def holds(condition: Condition) -> bool:
+        found = planned(condition.at)
+        if isinstance(found, Absent):
+            found = held_at(obj, body, condition.at)
+        return isinstance(found, str) and found in condition.values
+
+    return any(all(holds(c) for c in each) for each in needs.alternatives)
+
+
+@dataclass(frozen=True, slots=True)
+class _Pick:
+    written: str
+    option: Option
+    text: str
+    row: Row | None
+    target: Target | None
+    argument: Json
+    stated: Json
+
+    @property
+    def sets(self) -> Json | None:
+        if self.row is None:
+            return None
+        if self.target is None:
+            return self.row.sets
+        return _merged(self.row.sets, _nested(self.row.target_at, self.target.sets))
+
+
+def _pick(option: Option, written: str, raw: Json) -> _Pick:
+    text = value_text(raw)
+    row = option.values.get(text)
+    target: Target | None = None
+    argument: Json = None
+    inner = raw[text] if row is not None and is_dict(raw) else None
+    if is_dict(inner):
+        ((spelled, argument),) = inner.items()
+        target = None if row is None else row.target_named(spelled)
+    stated: Json = text
+    if target is not None:
+        stated = {text: {target.name: argument}}
+    return _Pick(written, option, text, row, target, argument, stated)
+
+
+def _refuse_fields(place: Place, pick: _Pick, row: Row, stated: Fields) -> None:
+    fields = [steps for steps, _ in _leaves(row.sets)]
+    if pick.target is not None:
+        fields.append(row.target_at)
+    for steps in fields:
+        if _at(stated, steps) is not None:
+            raise DocumentError(
+                place.path.child(FieldStep(pick.written)),
+                "choice_and_field",
+                {"choice": pick.option.name, "field": ".".join(steps)},
+            )
+
+
+def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, what is stored)
     place: Place,
     scope: Scope | None,
-    chosen: Mapping[str, str | bool],
+    chosen: Mapping[str, Json],
     stated: Fields,
     stored: Value,
+    resolve: TargetResolver,
 ) -> Expansion:
     table = _table(place, scope)
     if table is None:
         raise TypeError("choices are stated where none are declared")
-    picked: dict[str, tuple[str, str]] = {}
+    picked: dict[str, _Pick] = {}
     for written, raw in chosen.items():
         option = cast("Option", table.spelled(written))
-        picked[option.name] = (written, value_text(raw))
+        picked[option.name] = _pick(option, written, raw)
     now = held(place, scope, stored)
     obj = cast("Object", place.node)
-    texts = {name: text for name, (_, text) in picked.items()}
     nsd = _on_nsd(table, place, stated, stored)
     sets: Json = {}
     fills: Json = {}
+    whole: list[tuple[Steps, Json]] = []
     for option in table.options:
-        if option.name not in picked:
+        pick = picked.get(option.name)
+        if pick is None:
             continue
-        written, text = picked[option.name]
-        row = option.values.get(text)
+        row = pick.row
         if row is None or nsd:
-            raise _refuse(place, written, option, text)
+            raise _refuse(place, pick.written, option, pick.text)
         needs = option.needs
         if needs is not None and not _requires(
-            needs, _planned(table, needs, texts, stated), obj, stored
+            needs, _planner(_sets_of(picked, needs.choice), stated), obj, stored
         ):
-            raise _refuse(place, written, option, text)
-        for steps, _ in _leaves(row.sets):
-            if _at(stated, steps) is not None:
-                raise DocumentError(
-                    place.path.child(FieldStep(written)),
-                    "choice_and_field",
-                    {"choice": option.name, "field": ".".join(steps)},
-                )
-        if now.get(option.name) == text:
+            raise _refuse(place, pick.written, option, pick.text)
+        _refuse_fields(place, pick, row, stated)
+        if same_json(now.get(option.name, ABSENT), pick.stated):
             continue
         sets = _merged(sets, row.sets)
         fills = _merged(fills, row.fills)
-    return Expansion(sets, fills)
+        if pick.target is not None:
+            argument = resolve(pick.target, pick.argument)
+            whole.append((row.target_at, _merged(pick.target.sets, argument)))
+    return Expansion(sets, fills, tuple(whole))
+
+
+def _sets_of(picked: Mapping[str, _Pick], choice: str) -> Json | None:
+    pick = picked.get(choice)
+    return None if pick is None else pick.sets
 
 
 def _put(
@@ -406,6 +626,9 @@ def applied(
     reached = [_path(place, steps) for steps, _ in _leaves(expansion.sets)]
     for steps, value in _leaves(expansion.sets):
         result = _put(obj, result, steps, value)
+    for steps, value in expansion.whole:
+        result = _put(obj, result, steps, value)
+        reached.append(_path(place, steps))
     for steps, value in _leaves(expansion.fills):
         if _at(stated, steps) is None and _gone(held_at(obj, result, steps)):
             result = _put(obj, result, steps, value)
@@ -419,20 +642,26 @@ def _path(place: Place, steps: Steps) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class Giving:
-    picks: Mapping[str, str | bool]
+    picks: Mapping[str, Json]
     omit: tuple[Steps, ...]
 
 
 NOTHING: Final = Giving({}, ())
 
 
-def _stated_value(text: str) -> str | bool:
-    return text == "true" if text in {"true", "false"} else text
+def _stated_value(value: Json) -> Json:
+    if isinstance(value, str) and value in {"true", "false"}:
+        return value == "true"
+    return value
 
 
 def _on_nsd_body(table: Table, obj: Object, body: Value) -> bool:
     dip = held_at(obj, body, table.refused_at)
     return isinstance(dip, str) and dip.startswith(table.refused_prefix)
+
+
+def _unplanned(_: Steps) -> Value:
+    return ABSENT
 
 
 def _is(value: Value, wanted: Json) -> bool:
@@ -443,7 +672,7 @@ def _giving(
     place: Place,
     scope: Scope | None,
     body: Value,
-    held_now: tuple[Mapping[str, str], Mapping[str, str]],
+    held_now: tuple[Mapping[str, Json], Mapping[str, Json]],
     left_out: Callable[[Steps, Json], bool],
 ) -> Giving:
     table = _table(place, scope)
@@ -453,17 +682,21 @@ def _giving(
     if _on_nsd_body(table, obj, body):
         return NOTHING
     was, now = held_now
-    picks: dict[str, str | bool] = {}
+    picks: dict[str, Json] = {}
     omit: list[Steps] = []
     for option in table.options:
-        text = now.get(option.name)
-        if text is None or was.get(option.name) == text:
+        value = now.get(option.name)
+        if value is None or was.get(option.name) == value:
             continue
-        if option.needs is not None and not _requires(option.needs, ABSENT, obj, body):
+        if option.needs is not None and not _requires(
+            option.needs, _unplanned, obj, body
+        ):
             continue
-        picks[option.name] = _stated_value(text)
-        row = option.values[text]
+        picks[option.name] = _stated_value(value)
+        row = option.values[value_text(value)]
         omit.extend(steps for steps, _ in _leaves(row.sets))
+        if is_dict(value):
+            omit.append(row.target_at)
         omit.extend(
             steps for steps, fill in _leaves(row.fills) if left_out(steps, fill)
         )
@@ -587,8 +820,7 @@ def overrun(
     for entry in earlier.stated:
         if not isinstance(entry, Chosen) or entry.name in restated:
             continue
-        row = _row_of(place, scope, entry)
-        for steps, _ in () if row is None else _leaves(row.sets):
+        for steps in _sets(place, scope, entry):
             if _at(later, steps) is not None:
                 return entry, steps
     return None
@@ -643,7 +875,10 @@ def written_out(
 
 def _sets(place: Place, scope: Scope | None, chosen: Chosen) -> list[Steps]:
     row = _row_of(place, scope, chosen)
-    return [] if row is None else [steps for steps, _ in _leaves(row.sets)]
+    if row is None:
+        return []
+    found = [steps for steps, _ in _leaves(row.sets)]
+    return [*found, row.target_at] if is_dict(chosen.value) else found
 
 
 def cleared(
@@ -665,3 +900,66 @@ def contends(
         if isinstance(entry, Chosen)
         and any(_at(theirs, steps) is not None for steps in _sets(place, scope, entry))
     )
+
+
+def deprecated_refused(
+    place: Place, scope: Scope | None, stated: Fields, stored: Value
+) -> None:
+    table = _table(place, scope)
+    if table is None:
+        return
+    obj = cast("Object", place.node)
+    for entry in table.deprecated:
+        given = _at(stated, entry.at)
+        if isinstance(given, Pin):
+            given = given.value
+        if (
+            isinstance(given, Given)
+            and same_json(given.value, entry.value)
+            and not _is(held_at(obj, stored, entry.at), entry.value)
+        ):
+            raise DocumentError(given.path, "deprecated", entry.data)
+
+
+def repairs(place: Place, scope: Scope | None, stored: Value) -> tuple[Note, ...]:
+    table = _table(place, scope)
+    if table is None:
+        return ()
+    obj = cast("Object", place.node)
+    notes: list[Note] = []
+    for entry in table.deprecated:
+        if not _is(held_at(obj, stored, entry.at), entry.value):
+            continue
+        listed = held_at(obj, stored, entry.names)
+        names = tuple(
+            name
+            for item in (listed if is_list(listed) else [])
+            if is_dict(item) and isinstance(name := item.get("name"), str)
+        )
+        notes.append(Note(place.path, entry.note, names))
+    return tuple(notes)
+
+
+def hub_object(place: Place, scope: Scope | None) -> Object | None:
+    """The object of the entries a hubs target lists, below the rule of *place*."""
+    table = _table(place, scope)
+    rows = (
+        [] if table is None else [r for o in table.options for r in o.values.values()]
+    )
+    row = next((r for r in rows if r.targets), None)
+    if row is None:
+        return None
+    node = place.node
+    for step in row.target_at:
+        named = cast("Object", node).by_key(step)
+        below = [] if named is None else node_objects(named.node)
+        if len(below) != 1:
+            return None
+        node = below[0]
+    listed = cast("Object", node).by_key(HUBS_KEY)
+    items = (
+        []
+        if listed is None or not isinstance(listed.node, List)
+        else node_objects(listed.node.item)
+    )
+    return items[0] if len(items) == 1 else None

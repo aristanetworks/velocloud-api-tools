@@ -31,12 +31,15 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import (
+    HubNotServed,
     NameNotFound,
     NamesNotLoaded,
     canonical_key,
     fill_named,
+    hub_entries,
     is_name,
     resolve_text,
+    service_named,
 )
 from pyvelo.engine.normalize import (
     canon,
@@ -112,14 +115,17 @@ from pyvelo.engine.records import (
 from pyvelo.engine.schema import (
     Field,
     Group,
+    HubIdentity,
     Keyed,
     List,
     Map,
+    NetworkServiceIdentity,
     Node,
     Object,
     Opaque,
     Positional,
     Scalar,
+    SegmentIdentity,
     Tuple,
     Union,
     Whole,
@@ -128,7 +134,7 @@ from pyvelo.engine.schema import (
     node_variants,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
-from pyvelo.engine.templates import templated
+from pyvelo.engine.templates import held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 
@@ -464,9 +470,16 @@ def _refuse_selector_entry(
 def _names_refused(
     path: Path, error: NameNotFound | NamesNotLoaded, text: str
 ) -> DocumentError:
-    return DocumentError(
-        path, "names", {"identity": error.identity.__name__, "text": text}
-    )
+    data: dict[str, Json] = {"identity": error.identity.__name__, "text": text}
+    if isinstance(error, NameNotFound) and error.types:
+        data["types"] = list(error.types)
+    return DocumentError(path, "names", data)
+
+
+def _has_segment_id(obj: Object) -> bool:
+    named = obj.by_key("segment")
+    inner = [] if named is None else node_objects(named.node)
+    return len(inner) == 1 and inner[0].by_key("segmentId") is not None
 
 
 def _names_nothing(place: Place, selector: Selector) -> bool:
@@ -566,6 +579,7 @@ class Reader:
     reached: list[Path] = field(default_factory=list[Path])
     ordered: list[Path] = field(default_factory=list[Path])
     notes: list[Note] = field(default_factory=list[Note])
+    segments: list[int | None] = field(default_factory=list[int | None])
     building: int = 0
 
     @property
@@ -636,6 +650,41 @@ class Reader:
         self, place: Place, fields: Fields, stored: Value, profile: Value
     ) -> Json:
         obj = place.node
+        entry = isinstance(obj, Object) and _has_segment_id(obj)
+        if entry:
+            self.segments.append(self.segment_id(cast("Object", obj), fields, stored))
+        try:
+            return self.read_object(place, fields, stored, profile)
+        finally:
+            if entry:
+                self.segments.pop()
+
+    def segment_id(self, obj: Object, fields: Fields, stored: Value) -> int | None:
+        held = held_at(obj, stored, ("segment", "segmentId"))
+        if isinstance(held, int) and not isinstance(held, bool):
+            return held
+        for entry in fields.stated:
+            if isinstance(entry, Stated) and entry.field.wire == "segment":
+                stated = unparse(entry.value)
+                return self.stated_segment(stated) if is_dict(stated) else None
+        return None
+
+    def stated_segment(self, stated: dict[str, Json]) -> int | None:
+        found = stated.get("segmentId")
+        if isinstance(found, int) and not isinstance(found, bool):
+            return found
+        name = stated.get("name")
+        if not isinstance(name, str) or self.ctx.names is None:
+            return None
+        try:
+            return self.ctx.names.lookup(SegmentIdentity, name).segment_id
+        except LookupError:
+            return None
+
+    def read_object(
+        self, place: Place, fields: Fields, stored: Value, profile: Value
+    ) -> Json:
+        obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
         original, stored = stored, self.cleared(place, obj, fields, stored)
@@ -691,16 +740,80 @@ class Reader:
         stored: Value,
         result: dict[str, Json] | None,
     ) -> dict[str, Json] | None:
+        choices.deprecated_refused(place, self.scope, fields, stored)
+        for repair in choices.repairs(place, self.scope, stored):
+            if repair not in self.notes:
+                self.notes.append(repair)
         picks = {e.name: e.value for e in fields.stated if isinstance(e, Chosen)}
         if not picks:
             return result
-        expansion = choices.expand(place, self.scope, picks, fields, stored)
+        resolve = self.resolver(place, fields)
+        expansion = choices.expand(place, self.scope, picks, fields, stored, resolve)
         base = result if result is not None else stored if is_dict(stored) else {}
         after, written = choices.applied(place, base, expansion, fields)
         if after is base:
             return result
         self.reached.extend(written)
         return after
+
+    def resolver(self, place: Place, fields: Fields) -> choices.TargetResolver:
+        where = next(
+            (
+                e.path
+                for e in fields.stated
+                if isinstance(e, Chosen) and is_dict(e.value)
+            ),
+            place.path,
+        )
+        segment = self.segments[-1] if self.segments else None
+
+        def resolve(target: choices.Target, argument: Json) -> Json:
+            shown = (
+                argument
+                if isinstance(argument, str)
+                else ", ".join(cast("list[str]", argument))
+            )
+            try:
+                return self.target_argument(place, target, argument, segment)
+            except (NameNotFound, NamesNotLoaded) as error:
+                text = error.text if isinstance(error, NameNotFound) else shown
+                raise _names_refused(where, error, text) from None
+            except HubNotServed as error:
+                data: dict[str, Json] = {"identity": "HubService", "name": error.hub}
+                raise DocumentError(where, "names", data) from None
+
+        return resolve
+
+    def target_argument(
+        self,
+        place: Place,
+        target: choices.Target,
+        argument: Json,
+        segment: int | None,
+    ) -> Json:
+        names = self.ctx.names
+        if target.argument == "service":
+            if names is None:
+                raise NamesNotLoaded(NetworkServiceIdentity)
+            found = cast(
+                "NetworkServiceIdentity",
+                service_named(
+                    names, NetworkServiceIdentity, cast("str", argument), target.types
+                ),
+            )
+            return {"logicalId": str(found.logical_id), "name": found.name}
+        entry = choices.hub_object(place, self.scope)
+        if names is None or entry is None:
+            raise NamesNotLoaded(HubIdentity)
+        services = self.ctx.route_services
+
+        def served(hub: str) -> str | None:
+            if services is None or segment is None:
+                return None
+            return services.hub_service(segment, hub)
+
+        texts = cast("list[str]", argument)
+        return {choices.HUBS_KEY: hub_entries(entry, names, texts, served)}
 
     def assembled(
         self,

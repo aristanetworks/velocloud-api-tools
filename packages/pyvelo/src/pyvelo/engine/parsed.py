@@ -83,7 +83,7 @@ class Stated:
 class Chosen:
     path: Path
     name: str
-    value: str | bool
+    value: Json
 
 
 @dataclass(frozen=True, slots=True)

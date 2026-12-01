@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, Protocol
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -43,11 +43,12 @@ type DocumentRule = Literal[
     "flag_contradicts",
     "choice_and_field",
     "choice_unsupported",
+    "deprecated",
 ]
 
 
 type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]
-type NoteRule = ReadingNote | Literal["ref_row_disagrees"]
+type NoteRule = ReadingNote | Literal["ref_row_disagrees", "hubs_auto"]
 
 
 class DocumentError(ValueError):
@@ -78,11 +79,16 @@ def new_uuid() -> Json:
 UNSCOPED = Scope()
 
 
+class RouteServices(Protocol):
+    def hub_service(self, segment_id: int, hub_logical_id: str) -> str | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     scope: Scope = UNSCOPED
     profile: Value = ABSENT
     names: NameLookup | None = None
+    route_services: RouteServices | None = None
     new_id: Callable[[], Json] = field(default=new_uuid, compare=False)
 
 

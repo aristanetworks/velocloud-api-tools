@@ -257,10 +257,8 @@ def test_a_choice_beside_a_field_it_sets_is_refused_by_either_spelling(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_backhaul_is_refused_as_unsupported(scope: Scope) -> None:
-    error = refusal(scope, None, {"network_service": "backhaul"})
-    assert error.rule == "choice_unsupported"
-    assert error.data == {"choice": "network_service", "value": "backhaul"}
+def test_backhaul_without_its_target_is_invalid(scope: Scope) -> None:
+    assert refusal(scope, None, {"network_service": "backhaul"}).rule == "invalid"
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -416,10 +414,23 @@ def test_a_backhaul_mapping_for_another_choice_is_invalid(name: str) -> None:
     assert refusal(EDGE_QOS, None, body).rule == "invalid"
 
 
-def test_a_backhaul_target_is_unsupported_naming_the_choice_and_value() -> None:
-    error = refusal(EDGE_QOS, None, {"network_service": {"backhaul": {"hubs": []}}})
-    assert error.rule == "choice_unsupported"
-    assert error.data == {"choice": "network_service", "value": "backhaul"}
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"backhaul": {"hubs": []}},
+        {"backhaul": {"hubs": "Hub"}},
+        {"backhaul": {"hubs": [3]}},
+        {"backhaul": {"cloud_security_service": ["zs"]}},
+        {"backhaul": {"hubs": ["Hub"], "web_security": "wss"}},
+        {"backhaul": {"nowhere": "x"}},
+        {"backhaul": "hubs"},
+        {"direct": {"hubs": ["Hub"]}},
+    ],
+)
+def test_a_backhaul_value_that_is_not_one_target_with_its_argument_is_invalid(
+    value: Json,
+) -> None:
+    assert refusal(EDGE_QOS, None, {"network_service": value}).rule == "invalid"
 
 
 def test_a_choice_name_is_unknown_where_none_is_declared() -> None:
@@ -760,8 +771,10 @@ def assert_choices_held(scope: Scope, held: Json) -> int:
         now = choices.held(place, scope, rule, defaults=True)
         picked = {k: v for k, v in shown.items() if k in CHOICE_NAMES}
         for name, value in picked.items():
-            assert isinstance(value, str | bool)
-            assert now.get(name) == choices.value_text(value)
+            assert isinstance(value, str | bool | dict)
+            assert now.get(name) == (
+                value if is_dict(value) else choices.value_text(value)
+            )
         count += len(picked)
     reading = read_document(QOS, exported, held, ctx=Context(scope))
     assert plan_edits(QOS, held, reading, scope) == ()
@@ -1202,6 +1215,8 @@ def says_and_changes(
     found: list[tuple[str, str, bool, bool]] = []
     for name in CHOICE_NAMES:
         for text in rows[name]:
+            if rows[name][text].targets:
+                continue
             picked = shown.get(name)
             said = isinstance(picked, str | bool) and choices.value_text(picked) == text
             document = nest(RULES, {"Web": {name: stated_choice(text)}})

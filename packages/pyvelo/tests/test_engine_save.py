@@ -34,12 +34,15 @@ from pyvelo.client.engine_save import (
     IDENTITIES,
     SlicePlan,
     _identity_named,  # pyright: ignore[reportPrivateUsage]
+    _unknown_segment,  # pyright: ignore[reportPrivateUsage]
     plan_module_document,
     save_module_document,
 )
 from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.config.pipeline import ConfigPipeline
+from pyvelo.core.identity import HubServiceNotFoundError
+from pyvelo.engine.derive import RowKey
 from pyvelo.engine.records import DocumentError
 from refs_helpers import CONFIG, QOS_ID
 from segment_helpers import GLOBAL, GUEST, descriptor
@@ -843,3 +846,116 @@ async def test_a_choice_on_a_rule_to_a_data_center_service_is_refused(
         await save_module_document(client, TARGETS[layer], "QOS", document)
     assert raised.value.rule == "choice_unsupported"
     assert updates(client) == []
+
+
+BACKHAUL_TARGETS: dict[str, tuple[Document, str, Service]] = {
+    "hubs": ({"backhaul": {"hubs": [HUB_A.name]}}, BACKHAUL_REF, HUB_SERVICE),
+    "css": ({"backhaul": {"cloud_security_service": CSS.name}}, DATA_CENTER, CSS),
+    "web": ({"backhaul": {"web_security": WEB.name}}, WSS, WEB),
+}
+
+
+def _row_of(layer: str, name: str, service: Service) -> dict[str, Any]:
+    configuration_id, module_id = CONFIGURATIONS[layer]
+    return {
+        "configurationId": configuration_id,
+        "moduleId": module_id,
+        "enterpriseObjectId": service.object_id,
+        "ref": name,
+        "segmentObjectId": GLOBAL[3],
+    }
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", list(BACKHAUL_TARGETS))
+async def test_a_rule_given_a_backhaul_choice_alone_is_saved_in_one_write_with_its_row(
+    layer: str, kind: str
+) -> None:
+    value, name, service = BACKHAUL_TARGETS[kind]
+    client = service_world()
+    document = _choices_document(network_service=copy.deepcopy(value))
+    write = await save_module_document(client, TARGETS[layer], "QOS", document)
+    (sent,) = updates(client)
+    rule = _fresh_rule(client, layer)
+    assert sent["_update"]["data"] == stored_data(client, layer, "QOS")
+    assert rule["action"][CLOUD]["routePolicy"] == "backhaul"
+    assert rule["action"]["routeType"] == "edge2Cloud"
+    for route in (*ROUTE_ACTIONS, CLOUD):
+        assert rule["action"][route]["linkOuterDscpTag"] == "CS0"
+    if kind == "web":
+        assert name not in sent_refs(client)
+        return
+    assert sent_refs(client)[name] == [_row_of(layer, name, service)]
+    assert stored_keys(client, layer, name) == [(service.logical_id, GLOBAL[3])]
+    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+    if kind == "hubs":
+        (entry,) = rule["action"][CLOUD]["routeCfg"]["backhaulEdges"]
+        assert entry["logicalId"] == HUB_SERVICE.logical_id
+        assert entry["name"] == HUB_A.name
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", list(BACKHAUL_TARGETS))
+async def test_the_second_plan_of_a_backhaul_choice_changes_nothing(
+    layer: str, kind: str
+) -> None:
+    value, name, service = BACKHAUL_TARGETS[kind]
+    client = service_world()
+    document = _choices_document(network_service=copy.deepcopy(value))
+    await save_module_document(client, TARGETS[layer], "QOS", document)
+    if kind == "web":
+        stored = client.store.rows[MODULE_IDS[layer, "QOS"]]
+        stored.setdefault("refs", {})[name] = _row_of(layer, name, service)
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    assert not replay.row.changed
+    assert replay.plan.operation == "none"
+    assert replay.findings == ()
+    assert len(updates(client)) == 1
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+@pytest.mark.parametrize("kind", list(BACKHAUL_TARGETS))
+async def test_a_switch_from_a_backhaul_target_to_direct_removes_its_row(
+    layer: str, kind: str
+) -> None:
+    value, name, service = BACKHAUL_TARGETS[kind]
+    client = service_world()
+    first = _choices_document(network_service=copy.deepcopy(value))
+    await save_module_document(client, TARGETS[layer], "QOS", first)
+    if kind == "web":
+        stored = client.store.rows[MODULE_IDS[layer, "QOS"]]
+        stored.setdefault("refs", {})[name] = _row_of(layer, name, service)
+    await save_module_document(
+        client, TARGETS[layer], "QOS", _later(network_service="direct")
+    )
+    rule = _fresh_rule(client, layer)
+    assert rule["action"][CLOUD]["routePolicy"] == "direct"
+    left = set(rule["action"][CLOUD]["routeCfg"])
+    assert not left & {"type", "name", "logicalId", "backhaulEdges"}
+    assert len(updates(client)) == 2
+    if kind != "web":
+        assert name not in sent_refs(client)
+        assert stored_keys(client, layer, name) == []
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_hub_entry_with_no_service_is_refused_naming_the_hub_by_its_name(
+    layer: str,
+) -> None:
+    client = service_world()
+    entry = backhaul_entry(HUB_A, str(uuid.UUID(int=99)))
+    rule = _new_qos_rule()
+    rule["action"][ROUTE]["routeCfg"] = {
+        "type": "edge",
+        "backhaulEdges": {HUB_A.logical_id: entry},
+    }
+    document = in_global("rules", {FRESH: rule})
+    with pytest.raises(HubServiceNotFoundError) as raised:
+        _ = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    assert raised.value.hub == HUB_A.name
+
+
+def test_a_row_for_a_segment_the_vco_lacks_says_the_segment_is_missing() -> None:
+    error = _unknown_segment(RowKey(BACKHAUL_REF, str(SERVICE), 77))
+    assert "no segment" in str(error)
+    assert "77" in str(error)

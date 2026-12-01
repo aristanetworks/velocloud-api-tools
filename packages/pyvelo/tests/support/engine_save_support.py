@@ -237,6 +237,7 @@ def service_world(
         ]
 
     client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
+    client.store.add_edge(HUB_A.id, logical_id=HUB_A.logical_id, name=HUB_A.name)
     for service in (*SERVICES, HUB_SERVICE):
         client.store.add_object(
             service.object_id,

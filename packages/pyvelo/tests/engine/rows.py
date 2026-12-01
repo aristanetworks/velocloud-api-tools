@@ -99,10 +99,18 @@ def spelled_canonically(scope: Scope, body: Json) -> Json:
 
 
 def _row(scope: Scope, name: str, value: Json) -> choices.Row | None:
-    text = str(value).lower() if isinstance(value, bool) else value
+    if is_dict(value):
+        text: Json = choices.value_text(value)
+    else:
+        text = str(value).lower() if isinstance(value, bool) else value
     if not isinstance(text, str):
         return None
     return choices.declared(qos_rule_place(), scope)[name].get(text)
+
+
+def _sets_steps(row: choices.Row, value: Json) -> list[Steps]:
+    found = [steps for steps, _ in leaf_steps(row.sets)]
+    return [*found, row.target_at] if is_dict(value) else found
 
 
 def _stated(body: dict[str, Json], steps: Steps) -> bool:
@@ -152,7 +160,7 @@ def _dropped(scope: Scope, earlier: dict[str, Json], later: dict[str, Json]) -> 
     for name in (n for n in CHOICE_NAMES if n in later):
         _ = earlier.pop(name, None)
         row = _row(scope, name, later[name])
-        for steps, _ in () if row is None else leaf_steps(row.sets):
+        for steps in () if row is None else _sets_steps(row, later[name]):
             earlier = _drop(earlier, steps)
     return earlier
 
@@ -167,8 +175,10 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
         row = _row(scope, name, earlier.get(name))
         if name in later or row is None:
             continue
-        if not any(_stated(later, steps) for steps, _ in leaf_steps(row.sets)):
+        if not any(_stated(later, s) for s in _sets_steps(row, earlier.get(name))):
             continue
+        if is_dict(earlier.get(name)):
+            return None
         if any(
             not _stated(earlier, steps) and not _stated(later, steps)
             for steps, _ in leaf_steps(row.fills)
@@ -204,7 +214,7 @@ def _listed(value: Json) -> list[Json]:
 def _stated_choices(docs: tuple[Json, ...]) -> set[tuple[str, str]]:
     place = qos_rule_place()
     return {
-        (name, str(value).lower() if isinstance(value, bool) else str(value))
+        (name, choices.value_text(value))
         for doc in docs
         for segment in _listed(doc.get("segments") if is_dict(doc) else None)
         for rule in _listed(segment.get("rules") if is_dict(segment) else None)
@@ -226,8 +236,15 @@ def at_stated_choices(
         for patch in (row.sets, row.fills)
         for steps, _ in leaf_steps(patch)
     }
+    wholes = {
+        row.target_at
+        for name, value in _stated_choices(docs)
+        if (row := rows[name].get(value)) is not None and row.targets
+    }
     tails = [
         tuple(s.wire if isinstance(s, FieldStep) else None for s in e.path.steps[4:])
         for e in edits
     ]
-    return bool(paths) and all(tail in paths for tail in tails)
+    return bool(paths) and all(
+        tail in paths or any(tail[: len(w)] == w for w in wholes) for tail in tails
+    )

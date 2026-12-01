@@ -1,0 +1,726 @@
+from typing import cast
+
+import pytest
+from hypothesis import event, given
+from hypothesis import strategies as st
+from pyvelo.engine import choices
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    Reading,
+    compose,
+    document,
+    named,
+    nest,
+    plan_edits,
+    read_document,
+    target,
+)
+from pyvelo.engine.grammar import parse, unparse
+from pyvelo.engine.json import Json, copy_json, is_dict, same_json
+from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.places import Scope
+
+from .backhaul_support import (
+    CSS,
+    H1,
+    H2,
+    NAMES,
+    SERVED,
+    SERVICES,
+    WSS,
+    Names,
+    Services,
+    context,
+    route_config,
+)
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    ROUTES,
+    RULES,
+    over,
+    qos,
+    qos_rule_place,
+    rules_of,
+)
+from .strategies import PROPERTY_SETTINGS
+from .test_choices import with_tags
+from .test_templates import template_of
+
+SCOPES = [PROFILE_QOS, EDGE_QOS]
+HUBS: Json = {"backhaul": {"hubs": ["h1", "h2"]}}
+CLOUD_SS: Json = {"backhaul": {"cloud_security_service": "zs"}}
+WEB_SS: Json = {"backhaul": {"web_security": "wss"}}
+TARGETS = [HUBS, CLOUD_SS, WEB_SS]
+CLOUD = "action.edge2CloudRouteAction"
+AUTO = f"{CLOUD}.routeCfg.backhaulEdgesAutoSelection"
+
+
+def at(value: Json, dotted: str) -> Json:
+    found: Json = value
+    for step in dotted.split("."):
+        found = found.get(step) if is_dict(found) else None
+    return found
+
+
+def web(body: Json) -> Json:
+    return nest(RULES, {"Web": body})
+
+
+def reading_of(
+    scope: Scope,
+    held: dict[str, Json] | None,
+    body: dict[str, Json],
+    ctx: Context | None = None,
+) -> Reading:
+    operation = {} if held is not None else {"_op": "add"}
+    found = qos(*([] if held is None else [held]))
+    return read_document(
+        QOS, web({**operation, **body}), found, ctx=ctx or context(scope)
+    )
+
+
+def read_rule(
+    scope: Scope, held: dict[str, Json] | None, body: dict[str, Json]
+) -> dict[str, Json]:
+    (found,) = rules_of(reading_of(scope, held, body).value)
+    assert is_dict(found)
+    return found
+
+
+def refusal(
+    scope: Scope,
+    held: dict[str, Json] | None,
+    body: dict[str, Json],
+    ctx: Context | None = None,
+) -> DocumentError:
+    with pytest.raises(DocumentError) as caught:
+        _ = reading_of(scope, held, body, ctx)
+    return caught.value
+
+
+def backhauled(scope: Scope, value: Json, **more: Json) -> dict[str, Json]:
+    body: dict[str, Json] = {"match": {"appid": 5}, "network_service": value, **more}
+    return read_rule(scope, None, body)
+
+
+def direct(scope: Scope) -> dict[str, Json]:
+    return read_rule(scope, None, {"match": {"appid": 5}, "network_service": "direct"})
+
+
+def routes(rule: Json) -> tuple[Json, ...]:
+    return tuple(at(rule, f"action.{route}.routePolicy") for route in ROUTES)
+
+
+def tags(rule: Json) -> tuple[Json, ...]:
+    return tuple(at(rule, f"action.{route}.linkOuterDscpTag") for route in ROUTES)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_k4_a_new_hub_backhaul_rule_holds_the_template_and_its_row(
+    scope: Scope,
+) -> None:
+    document_ = web({"_op": "add", "network_service": HUBS})
+    value = read_document(QOS, document_, qos(), ctx=context(scope)).value
+    (added,) = rules_of(value)
+    expected = over(
+        template_of(qos_rule_place(), scope),
+        {
+            "name": "Web",
+            "action": {
+                "routeType": "edge2Cloud",
+                "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+                "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+                "edge2CloudRouteAction": {
+                    "routePolicy": "backhaul",
+                    "routeCfg": route_config(HUBS),
+                },
+            },
+        },
+    )
+    for route in ROUTES:
+        found = at(expected, f"action.{route}")
+        assert is_dict(found)
+        found["linkOuterDscpTag"] = "CS0"
+    assert added == expected
+    assert at(added, f"{CLOUD}.routeCfg") == {
+        "type": "edge",
+        "bypassGateway": False,
+        "backhaulEdgesAutoSelection": False,
+        "backhaulEdges": [
+            {
+                "type": "edgeHub",
+                "logicalId": str(SERVED[hub.logical_id]),
+                "edgeLogicalId": str(hub.logical_id),
+                "edgeId": hub.edge_id,
+                "name": hub.name,
+            }
+            for hub in (H1, H2)
+        ],
+    }
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_cloud_security_service_target_writes_its_id_and_name(scope: Scope) -> None:
+    added = backhauled(scope, CLOUD_SS)
+    assert at(added, f"{CLOUD}.routeCfg") == {
+        "type": "cloudSecurityService",
+        "logicalId": str(CSS.logical_id),
+        "name": "zs",
+        "bypassGateway": False,
+    }
+    assert routes(added) == ("auto", "auto", "backhaul")
+    assert tags(added) == ("CS0", "CS0", "CS0")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_web_security_target_writes_its_type(scope: Scope) -> None:
+    added = backhauled(scope, WEB_SS)
+    assert at(added, f"{CLOUD}.routeCfg") == {
+        "type": "wssIntegration",
+        "logicalId": str(WSS.logical_id),
+        "name": "wss",
+        "bypassGateway": False,
+    }
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_alias_of_a_target_is_the_target(scope: Scope) -> None:
+    alias: Json = {"backhaul": {"cloudSecurityService": "zs"}}
+    assert backhauled(scope, alias) == backhauled(scope, CLOUD_SS)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("first", TARGETS)
+@pytest.mark.parametrize("then", ["direct", "multipath", *TARGETS])
+def test_a_switch_leaves_nothing_of_the_old_target(
+    scope: Scope, first: Json, then: Json
+) -> None:
+    held = backhauled(scope, first)
+    after = read_rule(scope, held, {"network_service": then})
+    fresh = {} if isinstance(then, str) else route_config(then)
+    assert at(after, f"{CLOUD}.routeCfg") == fresh
+    assert at(after, "action.edge2EdgeRouteAction.routeCfg") == {}
+    assert at(after, "action.edge2DataCenterRouteAction.routeCfg") == {}
+    assert routes(after) == (
+        "auto",
+        "auto",
+        {"direct": "direct", "multipath": "gateway"}.get(str(then), "backhaul"),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_hub_backhaul_rule_switched_to_direct_has_an_empty_route_config(
+    scope: Scope,
+) -> None:
+    held = backhauled(scope, HUBS)
+    after = read_rule(scope, held, {"network_service": "direct"})
+    assert at(after, f"{CLOUD}.routeCfg") == {}
+    assert tags(after) == tags(held)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_direct_keeps_a_stored_tag(scope: Scope) -> None:
+    held = with_tags(backhauled(scope, HUBS), "CS1")
+    after = read_rule(scope, held, {"network_service": "direct"})
+    assert tags(after) == ("CS1", "CS1", "CS1")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_switch_from_direct_to_a_target_fills_the_tags(scope: Scope) -> None:
+    after = read_rule(scope, direct(scope), {"network_service": HUBS})
+    assert tags(after) == ("CS0", "CS0", "CS0")
+    assert at(after, "action.routeType") == "edge2Cloud"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stated_tag_beside_a_target_wins_over_the_fill(scope: Scope) -> None:
+    body: dict[str, Json] = {
+        "network_service": CLOUD_SS,
+        "action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}},
+    }
+    assert tags(read_rule(scope, None, body)) == ("CS0", "CS0", "CS1")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_conditional_backhaul_beside_a_cloud_security_service_sets_both_flags(
+    scope: Scope,
+) -> None:
+    body: dict[str, Json] = {
+        "network_service": CLOUD_SS,
+        "conditional_backhaul": True,
+    }
+    added = read_rule(scope, None, body)
+    assert at(added, "action.allowConditionalBh") is True
+    assert at(added, "action.userDisableConditionalBh") is False
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_conditional_backhaul_alone_over_a_stored_cloud_security_rule_is_accepted(
+    scope: Scope,
+) -> None:
+    held = backhauled(scope, CLOUD_SS)
+    after = read_rule(scope, held, {"conditional_backhaul": False})
+    assert at(after, "action.allowConditionalBh") is False
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("value", [HUBS, WEB_SS])
+def test_conditional_backhaul_beside_hubs_or_web_security_is_unsupported(
+    scope: Scope, value: Json
+) -> None:
+    body: dict[str, Json] = {"network_service": value, "conditional_backhaul": True}
+    error = refusal(scope, None, body)
+    assert error.rule == "choice_unsupported"
+    assert error.data["choice"] == "conditional_backhaul"
+    held = backhauled(scope, value)
+    assert (
+        refusal(scope, held, {"conditional_backhaul": True}).rule
+        == "choice_unsupported"
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ({"routeType": "edge2Any"}, "action.routeType"),
+        ({"edge2CloudRouteAction": {"routePolicy": "direct"}}, f"{CLOUD}.routePolicy"),
+        ({"edge2CloudRouteAction": {"routeCfg": {"name": "x"}}}, f"{CLOUD}.routeCfg"),
+        (
+            {"edge2EdgeRouteAction": {"routeCfg": {"name": "x"}}},
+            "action.edge2EdgeRouteAction.routeCfg",
+        ),
+    ],
+)
+def test_a_target_beside_a_field_its_row_sets_is_refused(
+    scope: Scope, field: Json, value: str
+) -> None:
+    body: dict[str, Json] = {"network_service": HUBS, "action": field}
+    error = refusal(scope, None, body)
+    assert error.rule == "choice_and_field"
+    assert error.data == {"choice": "network_service", "field": value}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_hubs_auto_is_deprecated(scope: Scope) -> None:
+    error = refusal(scope, None, {"network_service": {"backhaul": {"hubs": "auto"}}})
+    assert error.rule == "deprecated"
+    assert error.data == {"form": "hubs: auto", "instead": "hubs: [names]"}
+
+
+def with_auto(rule: dict[str, Json], *, value: bool) -> dict[str, Json]:
+    held = copy_json(rule)
+    cfg = at(held, f"{CLOUD}.routeCfg")
+    assert is_dict(cfg)
+    cfg["backhaulEdgesAutoSelection"] = value
+    return held
+
+
+AUTO_FIELD: dict[str, Json] = {
+    "action": {
+        "edge2CloudRouteAction": {"routeCfg": {"backhaulEdgesAutoSelection": True}}
+    }
+}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_stating_auto_selection_over_a_stored_false_is_deprecated(scope: Scope) -> None:
+    held = backhauled(scope, HUBS)
+    error = refusal(scope, held, AUTO_FIELD)
+    assert error.rule == "deprecated"
+    assert error.data == {"form": "hubs: auto", "instead": "hubs: [names]"}
+    assert refusal(scope, None, AUTO_FIELD).rule == "deprecated"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_stating_auto_selection_over_a_stored_true_is_no_change(scope: Scope) -> None:
+    held = with_auto(backhauled(scope, HUBS), value=True)
+    reading = reading_of(scope, held, AUTO_FIELD)
+    assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stored_rule_with_auto_selection_is_reported_for_repair(
+    scope: Scope,
+) -> None:
+    held = with_auto(backhauled(scope, HUBS), value=True)
+    reading = reading_of(scope, held, {"priority": "high"})
+    (note,) = [n for n in reading.notes if n.rule == "hubs_auto"]
+    assert note.names == ("h1", "h2")
+    fix: dict[str, Json] = {"network_service": HUBS}
+    fixed = reading_of(scope, held, fix)
+    edits = plan_edits(QOS, qos(held), fixed, scope)
+    assert [e.path.steps[-1] for e in edits] == [
+        FieldStep("backhaulEdgesAutoSelection")
+    ]
+    (after,) = rules_of(fixed.value)
+    assert at(after, AUTO) is False
+    assert at(after, f"{CLOUD}.routeCfg.backhaulEdges") == at(
+        held, f"{CLOUD}.routeCfg.backhaulEdges"
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_with_auto_selection_is_not_held_as_the_choice(scope: Scope) -> None:
+    held = with_auto(backhauled(scope, HUBS), value=True)
+    place = qos_rule_place()
+    assert "network_service" not in choices.held(place, scope, held)
+    (shown,) = rules_of(named(QOS, qos(held), scope))
+    assert "network_service" not in cast("dict[str, Json]", shown)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_hub_with_no_service_in_the_segment_is_refused(scope: Scope) -> None:
+    ctx = Context(scope, names=NAMES, route_services=Services({}))
+    error = refusal(scope, None, {"network_service": HUBS}, ctx)
+    assert error.rule == "names"
+    assert error.data == {"identity": "HubService", "name": "h1"}
+    elsewhere = Context(scope, names=NAMES, route_services=Services(SERVED, 7))
+    assert refusal(scope, None, {"network_service": HUBS}, elsewhere).rule == "names"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_unknown_hub_is_refused_naming_the_identity(scope: Scope) -> None:
+    body: dict[str, Json] = {"network_service": {"backhaul": {"hubs": ["h1", "nope"]}}}
+    error = refusal(scope, None, body)
+    assert error.rule == "names"
+    assert error.data["identity"] == "HubIdentity"
+    assert error.data["text"] == "nope"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"backhaul": {"cloud_security_service": "wss"}},
+        {"backhaul": {"web_security": "zs"}},
+        {"backhaul": {"cloud_security_service": "missing"}},
+    ],
+)
+def test_a_name_held_only_by_another_type_is_refused(scope: Scope, value: Json) -> None:
+    error = refusal(scope, None, {"network_service": value})
+    assert error.rule == "names"
+    assert error.data["identity"] == "NetworkServiceIdentity"
+    wanted = next(iter(cast("dict[str, dict[str, str]]", value)["backhaul"]))
+    assert error.data["types"] == [
+        "cloudSecurityService"
+        if wanted == "cloud_security_service"
+        else "wssIntegration"
+    ]
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_name_is_matched_exactly_then_folded_and_an_id_is_accepted(
+    scope: Scope,
+) -> None:
+    for text in ("ZS", "zs", str(CSS.logical_id)):
+        found = backhauled(scope, {"backhaul": {"cloud_security_service": text}})
+        assert at(found, f"{CLOUD}.routeCfg.name") == "zs"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_with_no_names_a_target_is_refused_as_names(scope: Scope) -> None:
+    for value in TARGETS:
+        error = refusal(scope, None, {"network_service": value}, Context(scope))
+        assert error.rule == "names"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("value", TARGETS)
+def test_stating_the_held_target_offline_changes_nothing(
+    scope: Scope, value: Json
+) -> None:
+    held = backhauled(scope, value)
+    reading = read_document(
+        QOS, web({"network_service": value}), qos(held), ctx=Context(scope)
+    )
+    assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("value", TARGETS)
+def test_the_export_of_a_stored_target_rule_is_the_choice_by_stored_names(
+    scope: Scope, value: Json
+) -> None:
+    held = backhauled(scope, value)
+    (shown,) = rules_of(named(QOS, qos(held), scope))
+    assert is_dict(shown)
+    assert shown["network_service"] == value
+    assert "action" not in shown or CLOUD.rpartition(".")[2] not in cast(
+        "dict[str, Json]", shown["action"]
+    )
+    reading = read_document(
+        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+    )
+    assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("value", TARGETS)
+def test_a_rule_in_another_layout_is_exported_as_fields(
+    scope: Scope, value: Json
+) -> None:
+    held = backhauled(scope, value)
+    cloud = at(held, CLOUD)
+    assert is_dict(cloud)
+    cloud["routePolicy"] = "gateway"
+    held["action"] = {
+        **cast("dict[str, Json]", held["action"]),
+        "routeType": "edge2Any",
+    }
+    (shown,) = rules_of(named(QOS, qos(held), scope))
+    assert is_dict(shown)
+    assert "network_service" not in shown
+    assert at(shown, f"{CLOUD}.routeCfg") != {}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_without_a_tag_is_not_held_as_a_target(scope: Scope) -> None:
+    held = with_tags(backhauled(scope, HUBS), None)
+    (shown,) = rules_of(named(QOS, qos(held), scope))
+    assert is_dict(shown)
+    assert "network_service" not in shown
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("value", TARGETS)
+def test_the_document_of_a_direct_to_target_edit_is_the_choice(
+    scope: Scope, value: Json
+) -> None:
+    before, after = direct(scope), backhauled(scope, value)
+    edits = diff(QOS, qos(before), qos(after), scope)
+    (body,) = nested_rules(document(QOS, edits, qos(before), scope)).values()
+    assert body == {"network_service": value}
+
+
+def nested_rules(doc: Json) -> dict[str, Json]:
+    segments = cast("dict[str, Json]", cast("dict[str, Json]", doc)["segments"])
+    (segment,) = segments.values()
+    return cast("dict[str, Json]", cast("dict[str, Json]", segment)["rules"])
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("value", TARGETS)
+def test_a_written_target_choice_reads_back_to_the_same_rule(
+    scope: Scope, value: Json
+) -> None:
+    before, after = direct(scope), backhauled(scope, value)
+    edits = diff(QOS, qos(before), qos(after), scope)
+    written = document(QOS, edits, qos(before), scope)
+    again = target(QOS, written, qos(before), ctx=context(scope))
+    assert diff(QOS, qos(after), again, scope) == ()
+
+
+def test_a_later_target_over_an_earlier_direct_is_the_later_choice() -> None:
+    composed = compose(
+        QOS, web({"network_service": "direct"}), web({"network_service": HUBS})
+    )
+    assert composed == web({"network_service": HUBS})
+
+
+def test_a_later_target_over_earlier_fields_of_its_row_clears_them() -> None:
+    first = web(
+        {"action": {"routeType": "edge2Any", "edge2CloudRouteAction": {"routeCfg": {}}}}
+    )
+    composed = compose(QOS, first, web({"network_service": HUBS}))
+    assert composed == web({"network_service": HUBS})
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        {"action": {"routeType": "edge2Any"}},
+        {"action": {"edge2CloudRouteAction": {"routePolicy": "direct"}}},
+        {"action": {"edge2CloudRouteAction": {"routeCfg": {"name": "x"}}}},
+    ],
+)
+def test_a_later_field_of_an_earlier_target_row_is_refused(later: Json) -> None:
+    with pytest.raises(DocumentError) as caught:
+        _ = compose(QOS, web({"network_service": HUBS}), web(later))
+    assert caught.value.rule == "compose"
+
+
+def test_a_later_field_beside_an_earlier_held_choice_is_not_refused() -> None:
+    later: Json = {"action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS1"}}}
+    composed = compose(QOS, web({"network_service": HUBS}), web(later))
+    assert is_dict(composed)
+
+
+LAYOUTS = ("direct", "multipath", "hubs", "css", "web", "fields")
+
+
+@st.composite
+def stored_rules(draw: st.DrawFn, scope: Scope) -> dict[str, Json]:
+    kind = draw(st.sampled_from(LAYOUTS))
+    base = direct(scope)
+    if kind == "hubs":
+        listed = draw(
+            st.lists(st.sampled_from(("h1", "h2")), min_size=1, max_size=2, unique=True)
+        )
+        held = backhauled(scope, {"backhaul": {"hubs": cast("list[Json]", listed)}})
+    elif kind == "css":
+        held = backhauled(scope, CLOUD_SS)
+    elif kind == "web":
+        held = backhauled(scope, WEB_SS)
+    elif kind == "multipath":
+        held = read_rule(
+            scope, None, {"match": {"appid": 5}, "network_service": "multipath"}
+        )
+    else:
+        held = base
+    if kind == "fields":
+        cloud = at(held, CLOUD)
+        assert is_dict(cloud)
+        cloud["routePolicy"] = draw(st.sampled_from(("gateway", "backhaul")))
+    if draw(st.booleans()):
+        held = with_tags(held, draw(st.sampled_from((None, "CS0", "CS1"))))
+    return held
+
+
+@st.composite
+def stated_targets(draw: st.DrawFn) -> Json:
+    return draw(
+        st.sampled_from(
+            (
+                HUBS,
+                {"backhaul": {"hubs": ["h2"]}},
+                {"backhaul": {"hubs": ["h2", "h1"]}},
+                CLOUD_SS,
+                WEB_SS,
+                "direct",
+                "multipath",
+            )
+        )
+    )
+
+
+def attempt(doc: Json, held: Json, ctx: Context) -> Json | None:
+    try:
+        return read_document(QOS, doc, held, ctx=ctx).value
+    except DocumentError:
+        return None
+
+
+def expanded_row(scope: Scope, held: dict[str, Json], value: Json) -> dict[str, Json]:
+    row = choices.declared(qos_rule_place(), scope)["network_service"][
+        choices.value_text(value)
+    ]
+    expanded: dict[str, Json] = {}
+    for steps, found in leaves(row.sets):
+        expanded = put(expanded, steps, found)
+    if not isinstance(value, str):
+        expanded = put(expanded, row.target_at, route_config(value))
+    for steps, found in leaves(row.fills):
+        if not stated(held, steps):
+            expanded = put(expanded, steps, found)
+    return expanded
+
+
+@PROPERTY_SETTINGS
+@given(st.sampled_from(SCOPES), st.data())
+def test_k1_a_target_choice_reads_as_its_row(scope: Scope, data: st.DataObject) -> None:
+    held = data.draw(stored_rules(scope))
+    value = data.draw(stated_targets())
+    cleared = copy_json(held)
+    cloud = at(cleared, CLOUD)
+    assert is_dict(cloud)
+    cloud["routeCfg"] = (
+        {} if isinstance(value, str) else with_flags_only(route_config(value))
+    )
+    first = attempt(web({"network_service": value}), qos(held), context(scope))
+    second = attempt(
+        web(expanded_row(scope, held, value)), qos(cleared), Context(scope)
+    )
+    event(f"stated: {choices.value_text(value)}, refused: {first is None}")
+    assert (first is None) == (second is None)
+    assert first is None or same_json(first, second)
+
+
+def with_flags_only(cfg: dict[str, Json]) -> dict[str, Json]:
+    keep = ("type", "bypassGateway", "backhaulEdgesAutoSelection")
+    return {k: v for k, v in cfg.items() if k in keep}
+
+
+def leaves(
+    patch: Json, steps: tuple[str, ...] = ()
+) -> list[tuple[tuple[str, ...], Json]]:
+    if is_dict(patch) and patch:
+        return [x for k, v in patch.items() for x in leaves(v, (*steps, k))]
+    return [(steps, patch)] if steps else []
+
+
+def put(body: dict[str, Json], steps: tuple[str, ...], value: Json) -> dict[str, Json]:
+    if len(steps) == 1:
+        return {**body, steps[0]: copy_json(value)}
+    below = body.get(steps[0])
+    return {
+        **body,
+        steps[0]: put(below if is_dict(below) else {}, steps[1:], value),
+    }
+
+
+def stated(held: dict[str, Json], steps: tuple[str, ...]) -> bool:
+    found: Json = held
+    for step in steps:
+        if not is_dict(found) or step not in found:
+            return False
+        found = found[step]
+    return found is not None
+
+
+def says_and_changes(
+    scope: Scope, rule: dict[str, Json], value: Json
+) -> tuple[bool, bool]:
+    held = qos({**rule, "name": "Web"})
+    (shown,) = rules_of(named(QOS, held, scope))
+    assert is_dict(shown)
+    said = shown.get("network_service") == value
+    try:
+        after = target(QOS, web({"network_service": value}), held, ctx=context(scope))
+        return said, diff(QOS, held, after, scope) == ()
+    except DocumentError:
+        return said, False
+
+
+@PROPERTY_SETTINGS
+@given(st.sampled_from(SCOPES), st.data())
+def test_k2_the_export_states_a_target_exactly_when_stating_it_changes_nothing(
+    scope: Scope, data: st.DataObject
+) -> None:
+    held = data.draw(stored_rules(scope))
+    value = data.draw(stated_targets())
+    said, nothing = says_and_changes(scope, held, value)
+    event(f"states it: {said}, changes nothing: {nothing}")
+    assert said == nothing
+
+
+@PROPERTY_SETTINGS
+@given(st.sampled_from(SCOPES), st.data())
+def test_k2_the_export_of_a_target_rule_reads_back_offline_as_no_change(
+    scope: Scope, data: st.DataObject
+) -> None:
+    held = qos(data.draw(stored_rules(scope)))
+    exported = named(QOS, held, scope)
+    reading = read_document(QOS, exported, held, ctx=Context(scope))
+    assert plan_edits(QOS, held, reading, scope) == ()
+
+
+def test_the_declared_names_table_serves_both_hubs() -> None:
+    assert Names().identities(type(H1)) == []
+    assert SERVICES.hub_service(0, str(H1.logical_id)) == str(SERVED[H1.logical_id])
+    assert SERVICES.hub_service(1, str(H1.logical_id)) is None
+    assert SERVICES.hub_service(0, str(H2.logical_id)) is not None
+
+
+def test_a_target_choice_prints_as_it_was_stated() -> None:
+    document_ = web(
+        {
+            "_op": "add",
+            "networkService": {"backhaul": {"cloudSecurityService": "zs"}},
+        }
+    )
+    assert unparse(parse(QOS, document_, EDGE_QOS)) == document_

@@ -1,17 +1,26 @@
 {
   "refused_at": {"at": "match.dip", "starts": "dc:"},
+  "deprecated": [
+    {
+      "at": "action.edge2CloudRouteAction.routeCfg.backhaulEdgesAutoSelection",
+      "value": true,
+      "form": "hubs: auto",
+      "instead": "hubs: [names]",
+      "note": "hubs_auto",
+      "names": "action.edge2CloudRouteAction.routeCfg.backhaulEdges"
+    }
+  ],
   "choices": [
     {
       "name": "network_service",
       "alias": "networkService",
-      "unsupported": ["backhaul"],
       "values": {
         "direct": {
           "sets": {
             "action": {
               "routeType": "edge2Any",
-              "edge2EdgeRouteAction": {"routePolicy": "auto"},
-              "edge2DataCenterRouteAction": {"routePolicy": "auto"},
+              "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+              "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2CloudRouteAction": {"routePolicy": "direct", "routeCfg": {}}
             }
           },
@@ -33,8 +42,8 @@
           "sets": {
             "action": {
               "routeType": "edge2Any",
-              "edge2EdgeRouteAction": {"routePolicy": "auto"},
-              "edge2DataCenterRouteAction": {"routePolicy": "auto"},
+              "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+              "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2CloudRouteAction": {"routePolicy": "gateway", "routeCfg": {}}
             }
           },
@@ -58,6 +67,42 @@
               }
             }
           ]
+        },
+        "backhaul": {
+          "sets": {
+            "action": {
+              "routeType": "edge2Cloud",
+              "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+              "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+              "edge2CloudRouteAction": {"routePolicy": "backhaul"}
+            }
+          },
+          "fills": {
+            "action": {
+              "edge2EdgeRouteAction": {"linkOuterDscpTag": "CS0"},
+              "edge2DataCenterRouteAction": {"linkOuterDscpTag": "CS0"},
+              "edge2CloudRouteAction": {"linkOuterDscpTag": "CS0"}
+            }
+          },
+          "target_at": "action.edge2CloudRouteAction.routeCfg",
+          "targets": {
+            "hubs": {
+              "sets": {"type": "edge", "bypassGateway": false, "backhaulEdgesAutoSelection": false},
+              "argument": "hubs"
+            },
+            "cloud_security_service": {
+              "alias": "cloudSecurityService",
+              "sets": {"type": "cloudSecurityService", "bypassGateway": false},
+              "argument": "service",
+              "types": ["cloudSecurityService"]
+            },
+            "web_security": {
+              "alias": "webSecurity",
+              "sets": {"type": "wssIntegration", "bypassGateway": false},
+              "argument": "service",
+              "types": ["wssIntegration"]
+            }
+          }
         }
       }
     },
@@ -66,8 +111,24 @@
       "alias": "conditionalBackhaul",
       "needs": {
         "choice": "network_service",
-        "at": "action.edge2CloudRouteAction.routePolicy",
-        "values": ["direct", "gateway"]
+        "any": [
+          [
+            {
+              "at": "action.edge2CloudRouteAction.routePolicy",
+              "values": ["direct", "gateway"]
+            }
+          ],
+          [
+            {
+              "at": "action.edge2CloudRouteAction.routePolicy",
+              "values": ["backhaul"]
+            },
+            {
+              "at": "action.edge2CloudRouteAction.routeCfg.type",
+              "values": ["cloudSecurityService"]
+            }
+          ]
+        ]
       },
       "values": {
         "true": {

@@ -21,6 +21,7 @@ from pyvelo.engine.json import (
     Absent,
     Json,
     Value,
+    copy_json,
     is_dict,
     is_list,
     same_json,
@@ -72,6 +73,7 @@ from pyvelo.engine.secrets import is_secret
 from pyvelo.engine.templates import held_at, templated
 from pyvelo.engine.text import KeyScalar
 
+from .backhaul_support import route_config
 from .chooser import Chooser, chance
 from .conform import conforms
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS_RULE, qos, qos_rule_place
@@ -812,6 +814,12 @@ _LAYOUTS = (
     ("gateway", "gateway", "backhaul"),
 )
 _TAGS = (None, "CS1", "CS3")
+_BACKHAULS: tuple[Json, ...] = (
+    {"backhaul": {"hubs": ["h1", "h2"]}},
+    {"backhaul": {"hubs": ["h2"]}},
+    {"backhaul": {"cloud_security_service": "zs"}},
+    {"backhaul": {"web_security": "wss"}},
+)
 _PRIORITIES = ("high", "normal", "low")
 _CLASSES = ("realtime", "transactional", "bulk")
 
@@ -819,10 +827,12 @@ _CLASSES = ("realtime", "transactional", "bulk")
 _CLOUD_CFG = ("action", "edge2CloudRouteAction", "routeCfg")
 
 
-def _switches(scope: Scope, body: dict[str, Json]) -> bool:
+def _switches(scope: Scope, held_rule: Value, body: dict[str, Json]) -> bool:
     place = qos_rule_place()
+    now = choices.held(place, scope, held_rule).get("network_service")
     return any(
-        choices.canonical(place, scope, key) == "network_service" for key in body
+        choices.canonical(place, scope, key) == "network_service" and value != now
+        for key, value in body.items()
     )
 
 
@@ -847,6 +857,8 @@ def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
             **cast("dict[str, Json]", action["edge2CloudRouteAction"]),
             "routeCfg": {"type": "edge", "name": "hub", "bypassGateway": False},
         }
+    if chance(rng, 0.125):
+        action = _backhauled(action, rng)
     return templated(
         rule,
         EDGE_QOS,
@@ -854,22 +866,39 @@ def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
     )
 
 
+def _backhauled(action: dict[str, Json], rng: Chooser) -> dict[str, Json]:
+    value = rng.choice(_BACKHAULS)
+    tag = rng.choice(("CS0", "CS1", "CS3"))
+    held = copy_json(action)
+    held["routeType"] = "edge2Cloud"
+    for route, policy in zip(_ROUTES, ("auto", "auto", "backhaul"), strict=True):
+        held[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
+    cloud = cast("dict[str, Json]", held["edge2CloudRouteAction"])
+    cloud["routeCfg"] = route_config(value)
+    return held
+
+
 def _choice_draws(
     scope: Scope, stored: Value, rng: Chooser, *, forced: bool
-) -> dict[str, str | bool]:
+) -> dict[str, Json]:
     place = qos_rule_place()
     held = choices.held(place, scope, stored)
-    drawn: dict[str, str | bool] = {}
+    drawn: dict[str, Json] = {}
     if forced or chance(rng, 0.7):
         drawn["network_service"] = rng.choice(("direct", "multipath"))
     if chance(rng, 0.4):
         drawn["priority"] = rng.choice(_PRIORITIES)
     if chance(rng, 0.4):
         drawn["service_class"] = rng.choice(_CLASSES)
-    if (
-        "network_service" in drawn
-        or held.get("network_service") in {"direct", "multipath"}
-    ) and chance(rng, 0.4):
+    now = held.get("network_service")
+    if isinstance(now, dict) and chance(rng, 0.4):
+        drawn["network_service"] = now
+    picked = drawn.get("network_service", now)
+    takes_it = (isinstance(picked, str) and picked in {"direct", "multipath"}) or (
+        is_dict(picked)
+        and "cloud_security_service" in cast("dict[str, Json]", picked["backhaul"])
+    )
+    if takes_it and chance(rng, 0.4):
         drawn["conditional_backhaul"] = chance(rng, 0.5)
     return drawn
 
@@ -907,7 +936,7 @@ def _chosen_body(
             with_choices = without(obj, with_choices, steps)
             expanded = without(obj, expanded, steps)
         with_choices[_spelled(name, rng)] = raw
-        if held.get(name) == text:
+        if held.get(name) == (raw if is_dict(raw) else text):
             continue
         for steps, value in leaf_steps(row.sets):
             expanded = with_value(obj, expanded, steps, value)
@@ -961,7 +990,7 @@ def choice_cases(draw: st.DrawFn) -> ChoiceCase:
         )
         cleared_rules.append(
             with_value(QOS_RULE, rule, _CLOUD_CFG, {})
-            if found is not None and _switches(scope, found[0])
+            if found is not None and _switches(scope, rule, found[0])
             else rule
         )
         if found is not None:
