@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections import Counter
 from dataclasses import dataclass
@@ -16,17 +17,32 @@ from live_support import (
     read_profile,
     read_stack,
     record,
+    refusal_form,
     restoring,
     synthetic_name,
 )
+from pydantic import MISSING
 from pyvelo.client import ModuleWriteError, VcoError
+from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAMES
 from pyvelo.client.engine_save import (
     ModuleTarget,
+    SlicePlan,
     plan_module_document,
     save_module_document,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
+from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
+from pyvelo.client.models.configuration.qos.rule import QosRule
+from pyvelo.client.schemas.configuration import (
+    EdgeConfiguration,
+    EnterpriseConfigurationProfile,
+)
+from pyvelo.config.resolver import ResolverContext, ResolverRegistry
+from pyvelo.config.resolvers.hub import HubResolver
+from pyvelo.config.resolvers.network_service import NetworkServiceResolver
+from pyvelo.config.resolvers.segment import SegmentResolver
+from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.document import named
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
@@ -299,17 +315,25 @@ class Ops:
         return cast("dict[str, Any]", stored.raw_data)
 
     async def save(self, document: Document) -> None:
+        _ = await self.write(document)
+
+    async def write(self, document: Document) -> SlicePlan:
         message: str
         try:
-            _ = await save_module_document(
+            planned = await plan_module_document(
                 self.lab.client, self.target, self.module, cast("Json", document)
+            )
+            _ = await self.lab.client.write_module(
+                planned.module,
+                planned.plan,
+                enterprise_id=self.target.enterprise_id,
             )
         except ModuleWriteError as error:
             message = outcome(error)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
-            return
+            return planned
         pytest.fail(message, pytrace=False)
 
     async def attempt(self, document: Document) -> str | None:
@@ -523,8 +547,8 @@ async def choices_exercise(  # noqa: PLR0915 (one linear scenario)
         f"{label}: direct is not stored on the cloud route action",
     )
     check(
-        tags_of(action) == [None, None, None],
-        f"{label}: direct did not store null outer tags",
+        tags_of(action) == ["CS0"] * 3,
+        f"{label}: direct changed the outer tags the multipath rule held",
     )
     answers.append(
         "direct stored as: " + ", ".join(str(action[n]["routePolicy"]) for n in ROUTES)
@@ -654,3 +678,779 @@ async def test_the_export_of_the_marked_business_policy_modules_counts_by_choice
     record(capsys, f"export: {len(modules)} marked modules, {rules} stored rules")
     for key in sorted(counts):
         record(capsys, f"export: {counts[key]} rules with {key}")
+
+
+NSD_KINDS = ("nsd_via_edge", "nsd_via_gateway")
+BACKHAUL_KINDS = ("hubs", "cloud_security_service", "web_security")
+KINDS = (*BACKHAUL_KINDS, *NSD_KINDS)
+SERVICE_TYPES = {
+    "cloud_security_service": ("cloudSecurityService",),
+    "web_security": ("wssIntegration",),
+    "nsd_via_edge": ("nvsViaEdgeService",),
+    "nsd_via_gateway": ("dataCenter",),
+}
+ROW_NAMES = {
+    "hubs": BACKHAUL_REF,
+    "cloud_security_service": "deviceSettings:dataCenter",
+    "web_security": "deviceSettings:wssIntegration",
+    "nsd_via_edge": "deviceSettings:vpn:dataCenter",
+    "nsd_via_gateway": "deviceSettings:vpn:dataCenter",
+}
+TARGET_TYPES = {
+    "hubs": "edge",
+    "cloud_security_service": "cloudSecurityService",
+    "web_security": "wssIntegration",
+}
+NSD_TYPES = ("dataCenter", "nvsViaEdgeService")
+NSD_POLICY = {"nsd_via_edge": "auto", "nsd_via_gateway": "gateway"}
+TARGET_KEYS = {"type", "name", "logicalId", "backhaulEdges"}
+UNSET = object()
+type Config = EdgeConfiguration | EnterpriseConfigurationProfile
+
+
+@dataclass(frozen=True)
+class Pick:
+    kind: str
+    name: str
+    logical_id: str
+    object_id: int
+
+
+@dataclass(frozen=True)
+class World:
+    segment: SegmentIdentity
+    picks: dict[str, Pick]
+    skipped: dict[str, str]
+
+
+def rows_of(refs: object, name: str) -> list[dict[str, Any]]:
+    if not isinstance(refs, dict):
+        return []
+    held = cast("dict[str, Any]", refs).get(name)
+    listed = held if isinstance(held, list) else [] if held is None else [held]
+    return [cast("dict[str, Any]", row) for row in listed if isinstance(row, dict)]
+
+
+def rows_for(refs: object, pick: Pick, segment: SegmentIdentity) -> int:
+    return sum(
+        1
+        for row in rows_of(refs, ROW_NAMES[pick.kind])
+        if row.get("segmentObjectId") == segment.object_id
+        and (
+            str(row.get("logicalId", "")).lower() == pick.logical_id.lower()
+            or row.get("enterpriseObjectId") == pick.object_id
+        )
+    )
+
+
+def identity_rows(refs: object) -> Counter[tuple[str, str, object, object]]:
+    found: Counter[tuple[str, str, object, object]] = Counter()
+    if isinstance(refs, dict):
+        for name in cast("dict[str, Any]", refs):
+            if name in PROCESSOR_REF_NAMES or name in APPEND_ONLY_REF_NAMES:
+                continue
+            for row in rows_of(refs, name):
+                key = (
+                    str(name),
+                    str(row.get("logicalId", "")).lower(),
+                    row.get("segmentObjectId"),
+                    row.get("enterpriseObjectId"),
+                )
+                found[key] += 1
+    return found
+
+
+def settled(planned: SlicePlan) -> bool:
+    rows = planned.row.rows
+    return (
+        not planned.row.changed
+        and planned.plan.operation == "none"
+        and not rows.added
+        and not rows.removed
+    )
+
+
+def finding_rules(planned: SlicePlan) -> Counter[str]:
+    return Counter(note.rule for note in planned.findings)
+
+
+def differences(sent: dict[str, Any], stored: dict[str, Any]) -> list[str]:
+    a, b = leaves(sent), leaves(stored)
+    return sorted(
+        ".".join(steps)
+        for steps in a.keys() | b.keys()
+        if a.get(steps, UNSET) != b.get(steps, UNSET)
+        and (steps != ("ruleLogicalId",) or "ruleLogicalId" in sent)
+    )
+
+
+async def configurations(ops: Ops) -> tuple[Config, Config]:
+    if ops.target.edge_id is not None:
+        return await read_stack(
+            ops.lab.client, ops.target.edge_id, ops.lab.enterprise_id
+        )
+    assert ops.target.profile_id is not None
+    config = await read_profile(
+        ops.lab.client, ops.target.profile_id, ops.lab.enterprise_id
+    )
+    return config, config
+
+
+async def loaded_registry(ops: Ops, own: Config) -> ResolverRegistry:
+    client = ops.lab.client
+    registry = ResolverRegistry()
+    registry.register(SegmentResolver(client))
+    registry.register(HubResolver(client))
+    registry.register(NetworkServiceResolver(client))
+    registry.set_context(
+        ResolverContext(
+            enterprise_id=ops.lab.enterprise_id,
+            edge_id=ops.target.edge_id,
+            configuration_id=None if own.id_ is MISSING else own.id_,
+        )
+    )
+    context = registry.current_context
+    assert context is not None
+    for identity in (SegmentIdentity, HubIdentity, NetworkServiceIdentity):
+        resolver = registry.resolver_for(identity)
+        assert resolver is not None
+        await resolver.load(context)
+    return registry
+
+
+def unused_first(found: list[Pick], used: str) -> list[Pick]:
+    return sorted(found, key=lambda p: p.logical_id.lower() in used)
+
+
+def hub_pick(
+    registry: ResolverRegistry, profile: Config, segment: SegmentIdentity, used: str
+) -> Pick | None:
+    settings = find_module(profile, Name.DEVICE_SETTINGS)
+    table = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
+    hubs = list(registry.identities(HubIdentity))
+    counts = Counter(h.name for h in hubs)
+    served: list[Pick] = []
+    for hub in hubs:
+        service = table.find_for_hub(segment.object_id, hub.logical_id)
+        if service is not None and counts[hub.name] == 1:
+            served.append(
+                Pick("hubs", hub.name, str(service.logical_id), service.object_id)
+            )
+    return unused_first(served, used)[0] if served else None
+
+
+def service_pick(
+    kind: str,
+    services: list[NetworkServiceIdentity],
+    used: str,
+    providers: str | None,
+) -> Pick | None:
+    types = SERVICE_TYPES[kind]
+    searched = NSD_TYPES if kind in NSD_KINDS else types
+    counts = Counter(s.name for s in services if s.type_ in searched)
+    options = [
+        Pick(kind, s.name, str(s.logical_id), s.object_id)
+        for s in services
+        if s.type_ in types and counts[s.name] == 1
+    ]
+    if kind == "nsd_via_edge" and providers is not None:
+        options = [p for p in options if p.logical_id.lower() in providers]
+    return unused_first(options, used)[0] if options else None
+
+
+async def find_world(ops: Ops, segment: str, refs: object) -> World:
+    own, profile = await configurations(ops)
+    registry = await loaded_registry(ops, own)
+    held = next(
+        (s for s in registry.identities(SegmentIdentity) if s.name == segment), None
+    )
+    if held is None:
+        pytest.skip("the segment of the rules is not among the enterprise's segments")
+    used = json.dumps(refs, default=str).lower()
+    picks: dict[str, Pick] = {}
+    skipped: dict[str, str] = {}
+    hub = hub_pick(registry, profile, held, used)
+    if hub is None:
+        skipped["hubs"] = "no hub with a service in the segment"
+    else:
+        picks["hubs"] = hub
+    providers: str | None = None
+    if ops.target.edge_id is not None:
+        own_settings = find_module(own, Name.DEVICE_SETTINGS)
+        providers = (
+            ""
+            if own_settings is None
+            else json.dumps(
+                [own_settings.raw_data, own_settings.raw_refs], default=str
+            ).lower()
+        )
+    services = list(registry.identities(NetworkServiceIdentity))
+    for kind in SERVICE_TYPES:
+        found = service_pick(kind, services, used, providers)
+        if found is not None:
+            picks[kind] = found
+        elif kind == "nsd_via_edge" and providers is not None:
+            skipped[kind] = "no via-edge destination among the edge's own providers"
+        else:
+            skipped[kind] = f"no {kind.replace('_', ' ')} service in the enterprise"
+    return World(held, picks, skipped)
+
+
+async def plan_of(ops: Ops, document: Document) -> SlicePlan:
+    try:
+        return await plan_module_document(
+            ops.lab.client, ops.target, ops.module, cast("Json", document)
+        )
+    except DocumentError as error:
+        pytest.fail(f"a plan was refused as {error.rule}", pytrace=False)
+
+
+async def second_plan(ops: Ops, document: Document, label: str, what: str) -> None:
+    planned = await plan_of(ops, document)
+    rows = planned.row.rows
+    check(
+        settled(planned),
+        f"{label}: the second plan of {what} is not empty: "
+        f"changed {yes(planned.row.changed)}, operation {planned.plan.operation}, "
+        f"rows added {len(rows.added)}, removed {len(rows.removed)}",
+    )
+
+
+def backhaul_body(pick: Pick) -> Document:
+    target: Document = (
+        {"hubs": [pick.name]} if pick.kind == "hubs" else {pick.kind: pick.name}
+    )
+    return {"network_service": {"backhaul": target}}
+
+
+def check_backhaul_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
+    action = action_of(rule)
+    config = action[CLOUD].get("routeCfg") or {}
+    check(
+        action["routeType"] == "edge2Cloud"
+        and [action[n]["routePolicy"] for n in ROUTES] == ["auto", "auto", "backhaul"],
+        f"{label}: the backhaul rule is not stored in the current layout",
+    )
+    check(
+        tags_of(action) == ["CS0"] * 3,
+        f"{label}: backhaul did not store CS0 on the three route actions",
+    )
+    check(
+        config.get("type") == TARGET_TYPES[pick.kind]
+        and config.get("bypassGateway") is False,
+        f"{label}: the route config does not hold the target type",
+    )
+    if pick.kind == "hubs":
+        entries = config.get("backhaulEdges") or []
+        check(
+            len(entries) == 1
+            and str(entries[0].get("logicalId", "")).lower() == pick.logical_id.lower()
+            and config.get("backhaulEdgesAutoSelection") is False,
+            f"{label}: the hub entry is not stored as one entry with its service",
+        )
+    else:
+        check(
+            str(config.get("logicalId", "")).lower() == pick.logical_id.lower(),
+            f"{label}: the route config does not hold the service's logical ID",
+        )
+
+
+def check_nsd_rule(label: str, rule: dict[str, Any], pick: Pick) -> None:
+    centre = "edge2DataCenterRouteAction"
+    stated: Document = {
+        "match": {
+            "dip": f"dc:{pick.logical_id}",
+            "dsm": "255.255.255.255",
+            "d_rule_type": "prefix",
+        },
+        "action": {
+            "routeType": "edge2DataCenter",
+            "allowConditionalBh": False,
+            "userDisableConditionalBh": True,
+            "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
+            centre: {
+                "routePolicy": NSD_POLICY[pick.kind],
+                "routeCfg": {
+                    "name": pick.name,
+                    "logicalId": pick.logical_id,
+                    "bypassGateway": False,
+                },
+            },
+            CLOUD: {"routePolicy": "gateway", "routeCfg": {}},
+        },
+    }
+    check_stated(label, rule, stated)
+    check(
+        tags_of(action_of(rule)) == ["CS0"] * 3,
+        f"{label}: the destination rule did not store CS0 on the three route actions",
+    )
+
+
+def row_kind(pick: Pick) -> str:
+    return "backhaul hub" if pick.kind == "hubs" else ROW_NAMES[pick.kind]
+
+
+def check_refs_back(
+    label: str, original: Counter[tuple[str, str, object, object]], refs: object
+) -> None:
+    now = identity_rows(refs)
+    lost, extra = original - now, now - original
+    check(
+        not lost and not extra,
+        f"{label}: the refs differ from the original by identity: "
+        f"lost {sorted(Counter(k[0] for k in lost.elements()).items())}, "
+        f"extra {sorted(Counter(k[0] for k in extra.elements()).items())}",
+    )
+
+
+async def kind_exercise(  # noqa: PLR0915 (one linear scenario)
+    ops: Ops, label: str, world: World, pick: Pick
+) -> list[str]:
+    segment = world.segment.name
+    module = await ops.site.read_present()
+    original = identity_rows(module.raw_refs)
+    rows_before = rows_for(module.raw_refs, pick, world.segment)
+    existing = rules_of(cast("dict[str, Any]", module.raw_data), segment, "rules")
+    where: object = {"after": str(existing[0]["name"])} if existing else "first"
+    name = synthetic_name()
+    match: Document = {"proto": 6, "dport_low": 65031, "dport_high": 65031}
+    answers: list[str] = []
+    nsd = pick.kind in NSD_KINDS
+
+    def doc(body: Document) -> Document:
+        return items(segment, "rules", {name: body})
+
+    async def stored() -> tuple[dict[str, Any] | None, object]:
+        read = await ops.site.read_present()
+        raw = cast("dict[str, Any]", read.raw_data)
+        return rule_named(raw, segment, "rules", name), read.raw_refs
+
+    baseline = finding_rules(await plan_of(ops, {}))
+    first: Document = (
+        {"_position": where, "match": {**match, "nsd": pick.name}}
+        if nsd
+        else {"_position": where, "match": match, **backhaul_body(pick)}
+    )
+    planned = await ops.write(doc(first))
+    answers.append(f"rows planned for the add: {len(planned.row.rows.added)}")
+    rule, refs = await stored()
+    check(rule is not None, f"{label}: the added rule is not stored")
+    assert rule is not None
+    absent = missing_template_keys("QOS", rule)
+    check(not absent, f"{label}: the added rule lacks template keys {absent}")
+    if nsd:
+        check_nsd_rule(label, rule, pick)
+    else:
+        check_backhaul_rule(label, rule, pick)
+    after_add = rows_for(refs, pick, world.segment)
+    check(after_add >= 1, f"{label}: the {row_kind(pick)} row is not stored")
+    answers.append(f"rows by identity: before {rows_before}, after the add {after_add}")
+    sent = rule_named(planned.plan.data, segment, "rules", name)
+    check(sent is not None, f"{label}: the planned data lacks the rule")
+    assert sent is not None
+    other = differences(sent, rule)
+    answers.append(
+        "stored exactly as sent: yes"
+        if not other
+        else f"stored exactly as sent: no, other at {', '.join(other)}"
+    )
+    await second_plan(ops, doc(first), label, "the add")
+    after = finding_rules(await plan_of(ops, {}))
+    check(
+        after["ref_row_disagrees"] <= baseline["ref_row_disagrees"],
+        f"{label}: the add made rows disagree",
+    )
+
+    if not nsd:
+        direct = {"network_service": "direct"}
+        await ops.save(doc(direct))
+        rule, refs = await stored()
+        check(rule is not None, f"{label}: the switched rule is gone")
+        assert rule is not None
+        action = action_of(rule)
+        check(
+            action[CLOUD]["routePolicy"] == "direct"
+            and not TARGET_KEYS & set(action[CLOUD].get("routeCfg") or {}),
+            f"{label}: the switch to direct left the target on the rule",
+        )
+        check(
+            rows_for(refs, pick, world.segment) == rows_before,
+            f"{label}: the switch to direct left the row, or removed another",
+        )
+        await second_plan(ops, doc(direct), label, "the switch to direct")
+
+    await ops.save(doc({"_op": "delete"}))
+    rule, refs = await stored()
+    check(rule is None, f"{label}: the delete is not stored")
+    check(
+        rows_for(refs, pick, world.segment) == rows_before,
+        f"{label}: the delete left the row, or removed another",
+    )
+    check_refs_back(label, original, refs)
+    return answers
+
+
+async def run_world(
+    lab: Lab, layer: str, *, capable: bool = False
+) -> tuple[Ops, World]:
+    if layer == "edge":
+        layout = await lab.pick_writable_edge(Name.QOS)
+        target = ModuleTarget(edge_id=layout.edge_id, enterprise_id=lab.enterprise_id)
+        site = lab.edge_site(layout, Name.QOS)
+    else:
+        profile_id = await lab.pick_writable_profile(Name.QOS)
+        target = ModuleTarget(profile_id=profile_id, enterprise_id=lab.enterprise_id)
+        site = lab.profile_site(profile_id, Name.QOS)
+    ops = Ops(lab, target, "QOS", site)
+    raw = await ops.read()
+    segment = segment_name(raw, "rules") or await ops.inherited_segment()
+    if segment is None:
+        pytest.skip("no segment of the QOS module holds a rules list")
+    if capable:
+        for entry in raw.get("segments") or []:
+            held = str(entry["segment"]["name"])
+            if (
+                isinstance(entry.get("rules"), list)
+                and await conditional_backhaul_allowed(ops, held) is True
+            ):
+                segment = held
+                break
+    module = await site.read_present()
+    world = await find_world(ops, segment, module.raw_refs)
+    return ops, world
+
+
+def pick_of(
+    world: World, kind: str, label: str, capsys: pytest.CaptureFixture[str]
+) -> Pick:
+    if kind not in world.picks:
+        record(capsys, f"skipped, {label}: {world.skipped[kind]}")
+        pytest.skip(world.skipped[kind])
+    return world.picks[kind]
+
+
+async def run_kind(
+    lab: Lab, capsys: pytest.CaptureFixture[str], layer: str, kind: str
+) -> None:
+    ops, world = await run_world(lab, layer)
+    label = f"{kind.replace('_', ' ')} on a {layer}"
+    pick = pick_of(world, kind, label, capsys)
+    async with restoring(ops.site):
+        answers = await kind_exercise(ops, label, world, pick)
+    for answer in answers:
+        record(capsys, f"probe, {label}: {answer}")
+
+
+@pytest.mark.live_write
+@pytest.mark.parametrize("kind", KINDS)
+async def test_each_backhaul_and_destination_kind_is_written_on_a_profile(
+    lab: Lab, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    await run_kind(lab, capsys, "profile", kind)
+
+
+@pytest.mark.live_write
+@pytest.mark.parametrize("kind", KINDS)
+async def test_each_backhaul_and_destination_kind_is_written_on_an_edge(
+    lab: Lab, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    await run_kind(lab, capsys, "edge", kind)
+
+
+async def conditional_exercise(
+    ops: Ops, label: str, world: World, pick: Pick
+) -> list[str]:
+    segment = world.segment.name
+    module = await ops.site.read_present()
+    original = identity_rows(module.raw_refs)
+    existing = rules_of(cast("dict[str, Any]", module.raw_data), segment, "rules")
+    where: object = {"after": str(existing[0]["name"])} if existing else "first"
+    name = synthetic_name()
+    match: Document = {"proto": 6, "dport_low": 65032, "dport_high": 65032}
+    answers: list[str] = []
+
+    def doc(body: Document) -> Document:
+        return items(segment, "rules", {name: body})
+
+    async def stored() -> dict[str, Any]:
+        read = await ops.site.read_present()
+        rule = rule_named(cast("dict[str, Any]", read.raw_data), segment, "rules", name)
+        check(rule is not None, f"{label}: the rule is not stored")
+        assert rule is not None
+        return rule
+
+    await ops.save(doc({"_position": where, "match": match, **backhaul_body(pick)}))
+    check_backhaul_rule(label, await stored(), pick)
+    allowed = await conditional_backhaul_allowed(ops, segment)
+    answers.append(
+        "the segment's device settings allow conditional backhaul: "
+        + ("unknown" if allowed is None else yes(allowed))
+    )
+    for flag in (True, False):
+        body: Document = {**backhaul_body(pick), "conditional_backhaul": flag}
+        what = f"conditional backhaul {flag}"
+        if flag and allowed is False:
+            before = await stored()
+            refusal = await ops.attempt(doc(body))
+            check(refusal is not None, f"{label}: {what} was not refused")
+            check(
+                await stored() == before,
+                f"{label}: a refused {what} changed the stored rule",
+            )
+            answers.append(f"conditional backhaul true refused: {refusal}")
+            continue
+        await ops.save(doc(body))
+        action = action_of(await stored())
+        check(
+            action["allowConditionalBh"] is flag
+            and action["userDisableConditionalBh"] is (not flag),
+            f"{label}: the two conditional backhaul flags are not stored as set",
+        )
+        check_backhaul_rule(label, await stored(), pick)
+        await second_plan(ops, doc(body), label, what)
+        answers.append(f"{what} stored and the second plan is empty")
+    await ops.save(doc({"_op": "delete"}))
+    refs = (await ops.site.read_present()).raw_refs
+    check_refs_back(label, original, refs)
+    return answers
+
+
+async def probe_exercise(ops: Ops, label: str, world: World, pick: Pick) -> list[str]:
+    segment = world.segment.name
+    module = await ops.site.read_present()
+    original = identity_rows(module.raw_refs)
+    rows_before = rows_for(module.raw_refs, pick, world.segment)
+    existing = rules_of(cast("dict[str, Any]", module.raw_data), segment, "rules")
+    where: object = {"after": str(existing[0]["name"])} if existing else "first"
+    name = synthetic_name()
+    document = items(
+        segment,
+        "rules",
+        {
+            name: {
+                "_position": where,
+                "match": {"proto": 6, "dport_low": 65033, "dport_high": 65033},
+                **backhaul_body(pick),
+            }
+        },
+    )
+    planned = await plan_of(ops, document)
+    sent = rule_named(planned.plan.data, segment, "rules", name)
+    check(sent is not None, f"{label}: the planned data lacks the rule")
+    assert sent is not None
+    data = getattr(module, "data")  # noqa: B009
+    entry = next(s for s in data.segments if s.segment.name == segment)
+    entry.rules.append(QosRule.model_validate(sent))
+    answers: list[str] = []
+    refused: str | None = None
+    try:
+        _ = await ops.lab.client.update_module(
+            module, data, enterprise_id=ops.lab.enterprise_id
+        )
+    except ModuleWriteError as error:
+        refused = f"{type(error).__name__} {refusal_form(error)}"
+    except VcoError as error:
+        refused = failure_text(error) or type(error).__name__
+    read = await ops.site.read_present()
+    rule = rule_named(cast("dict[str, Any]", read.raw_data), segment, "rules", name)
+    answers.append(
+        "write with the refs as read, without the new row: "
+        + ("accepted" if refused is None else f"refused ({refused})")
+    )
+    answers.append(f"the rule is stored: {yes(rule is not None)}")
+    answers.append(
+        f"rows by identity: before {rows_before}, "
+        f"after the write {rows_for(read.raw_refs, pick, world.segment)}"
+    )
+    if rule is not None:
+        after = await plan_of(ops, {})
+        answers.append(
+            f"a plan of nothing then: rows added {len(after.row.rows.added)}, "
+            f"removed {len(after.row.rows.removed)}, "
+            f"findings {sorted(finding_rules(after).items())}"
+        )
+        await ops.save(
+            items(segment, "rules", {name: {"_op": "delete"}}),
+        )
+    check_refs_back(label, original, (await ops.site.read_present()).raw_refs)
+    return answers
+
+
+@pytest.mark.live_write
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+async def test_conditional_backhaul_beside_a_cloud_security_service(
+    lab: Lab, capsys: pytest.CaptureFixture[str], layer: str
+) -> None:
+    ops, world = await run_world(lab, layer, capable=True)
+    label = f"conditional backhaul on a cloud security service on a {layer}"
+    pick = pick_of(world, "cloud_security_service", label, capsys)
+    async with restoring(ops.site):
+        answers = await conditional_exercise(ops, label, world, pick)
+    for answer in answers:
+        record(capsys, f"probe, {label}: {answer}")
+
+
+@pytest.mark.live_write
+async def test_a_cloud_security_rule_written_without_its_row_is_recorded(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ops, world = await run_world(lab, "profile")
+    label = "a cloud security rule written with the refs as read on a profile"
+    pick = pick_of(world, "cloud_security_service", label, capsys)
+    async with restoring(ops.site):
+        answers = await probe_exercise(ops, label, world, pick)
+    for answer in answers:
+        record(capsys, f"probe, {label}: {answer}")
+
+
+def kind_of_rule(rule: dict[str, Any]) -> tuple[str, str] | None:
+    match = rule.get("match") or {}
+    action = rule.get("action") or {}
+    edge, centre, cloud = (action.get(n) or {} for n in ROUTES)
+    layout = (
+        f"{edge.get('routePolicy')}/{centre.get('routePolicy')}/"
+        f"{cloud.get('routePolicy')} {action.get('routeType')}"
+    )
+    dip = match.get("dip")
+    if isinstance(dip, str) and dip.startswith("dc:"):
+        bypass = (centre.get("routeCfg") or {}).get("bypassGateway")
+        flags = (
+            f"allow {action.get('allowConditionalBh', 'absent')}, "
+            f"disable {action.get('userDisableConditionalBh', 'absent')}"
+        )
+        return "destination", f"{layout}, bypass {bypass}, {flags}"
+    config = cloud.get("routeCfg") or {}
+    if cloud.get("routePolicy") == "backhaul":
+        auto = " auto-selected" if config.get("backhaulEdgesAutoSelection") else ""
+        return f"backhaul to {config.get('type')}{auto}", layout
+    if config.get("type") is not None:
+        return (
+            f"cloud target {config.get('type')} beside {cloud.get('routePolicy')}",
+            layout,
+        )
+    return None
+
+
+type Module = tuple[Layer, ModuleTarget, dict[str, Any], bool]
+
+
+async def read_only_modules(lab: Lab) -> list[Module]:
+    found: list[Module] = []
+    for layout in lab.layouts:
+        stored = find_module(layout.edge, Name.QOS)
+        if stored is not None:
+            target = ModuleTarget(
+                edge_id=layout.edge_id, enterprise_id=lab.enterprise_id
+            )
+            raw = cast("dict[str, Any]", stored.raw_data)
+            found.append(("edge", target, raw, layout.target))
+    for entry in lab.profiles:
+        config = await read_profile(lab.client, entry.profile_id, lab.enterprise_id)
+        stored = find_module(config, Name.QOS)
+        if stored is not None:
+            target = ModuleTarget(
+                profile_id=entry.profile_id, enterprise_id=lab.enterprise_id
+            )
+            raw = cast("dict[str, Any]", stored.raw_data)
+            found.append(("profile", target, raw, entry.target))
+    return found
+
+
+def one_rule_documents(shown: Document, raw: dict[str, Any]) -> list[Document | None]:
+    documents: list[Document | None] = []
+    raw_segments = raw.get("segments") or []
+    shown_segments = shown.get("segments") or []
+    if len(raw_segments) != len(shown_segments):
+        return [None]
+    for held, entry in zip(raw_segments, shown_segments, strict=True):
+        held_rules = held.get("rules") or []
+        entry_rules = entry.get("rules") or []
+        if len(held_rules) != len(entry_rules):
+            documents.append(None)
+            continue
+        for rule, exported in zip(held_rules, entry_rules, strict=True):
+            kind = kind_of_rule(rule)
+            if kind is None or not (
+                kind[0] == "destination" or kind[0].startswith("backhaul")
+            ):
+                continue
+            body = {key: value for key, value in exported.items() if key != "name"}
+            segment = str(entry["segment"]["name"])
+            documents.append(items(segment, "rules", {str(exported["name"]): body}))
+    return documents
+
+
+async def export_outcome(
+    lab: Lab, target: ModuleTarget, document: Document | None, what: str
+) -> tuple[str, Counter[str]]:
+    if document is None:
+        return f"{what} not matched to the stored rule", Counter()
+    try:
+        planned = await plan_module_document(
+            lab.client, target, "QOS", cast("Json", document)
+        )
+    except DocumentError as error:
+        return f"{what} refused as {error.rule}", Counter()
+    state = "unchanged" if settled(planned) else "changes something"
+    return f"{what} {state}", finding_rules(planned)
+
+
+def count_rules(
+    raw: dict[str, Any], kinds: Counter[str], layouts: Counter[str]
+) -> bool:
+    found = False
+    for entry in raw.get("segments") or []:
+        for rule in entry.get("rules") or []:
+            pair = kind_of_rule(rule)
+            if pair is not None:
+                found = True
+                kinds[pair[0]] += 1
+                layouts[f"{pair[0]}: {pair[1]}"] += 1
+    return found
+
+
+async def test_stored_backhaul_and_destination_rules_export_and_plan_nothing(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    modules = await read_only_modules(lab)
+    if not modules:
+        pytest.skip("no edge or profile of the lab has a QOS module")
+    kinds: Counter[str] = Counter()
+    layouts: Counter[str] = Counter()
+    outcomes: Counter[str] = Counter()
+    notes: Counter[str] = Counter()
+    planned_modules = 0
+    for layer, target, raw, marked in modules:
+        found = count_rules(raw, kinds, layouts)
+        if not marked and not found:
+            continue
+        planned_modules += 1
+        shown = cast(
+            "Document",
+            named(schema_of(QosData), cast("Json", raw), Scope(layer, "QOS")),
+        )
+        documents = [
+            (shown, "module export"),
+            *((one, "rule export") for one in one_rule_documents(shown, raw)),
+        ]
+        for document, what in documents:
+            outcome_text, found_notes = await export_outcome(
+                lab, target, document, what
+            )
+            outcomes[outcome_text] += 1
+            notes.update(found_notes)
+    record(capsys, f"read: {len(modules)} QOS modules, {planned_modules} planned")
+    for key in sorted(kinds):
+        record(capsys, f"read: {kinds[key]} rules, {key}")
+    for key in sorted(layouts):
+        record(capsys, f"read: {layouts[key]} rules, layout {key}")
+    for key in sorted(outcomes):
+        record(capsys, f"read: {outcomes[key]} x {key}")
+    for key in sorted(notes):
+        record(capsys, f"read: {notes[key]} findings {key}")
+    bad = {k: n for k, n in outcomes.items() if not k.endswith(" unchanged")}
+    check(not bad, f"exports that do not plan nothing: {sorted(bad.items())}")
+    check(
+        set(notes) <= {"ref_row_disagrees", "hubs_auto"},
+        f"findings beyond the two counted: {sorted(set(notes))}",
+    )
