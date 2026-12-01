@@ -187,6 +187,34 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
     )
 
 
+_SEGMENT: dict[str, Json] = {"segmentId": 0, "name": "70", "type": "REGULAR"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault: the composer pairs the first document's statement on a "
+        "segment against the second document's list value by name, while the "
+        "reading pairs by segment ID, so a rename by the list value drops the "
+        "first document's null"
+    ),
+)
+def test_a_null_beside_a_list_value_that_renames_its_item_by_id_is_kept() -> None:
+    scope = Scope("edge", "deviceSettings")
+    stored: Json = {
+        "segments": [{"segment": _SEGMENT, "hubInterconnect": {"enabled": False}}]
+    }
+    p: Json = {"segments": {'"70"': {"hubInterconnect": None}}}
+    q: Json = {"segments": [{"segment": {**_SEGMENT, "name": "WLAN0"}}]}
+    t = target(DS, compose(DS, p, q), stored, ctx=Context(scope))
+    segments = t["segments"] if isinstance(t, dict) else None
+    assert isinstance(segments, list)
+    assert all(
+        isinstance(item, dict) and "hubInterconnect" not in item for item in segments
+    )
+
+
 _HUB = "00000000-0000-0000-0000-000000000000"
 
 
