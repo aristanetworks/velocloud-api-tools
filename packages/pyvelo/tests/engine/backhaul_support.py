@@ -34,7 +34,7 @@ SERVED = {H1.logical_id: uuid.UUID(int=0x201), H2.logical_id: uuid.UUID(int=0x20
 
 
 class _Table:
-    requires_load: ClassVar[bool] = False
+    requires_load: ClassVar[bool] = True
     loaded: bool = True
 
 

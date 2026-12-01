@@ -43,6 +43,16 @@ class NameNotFound(LookupError):  # noqa: N818 (named by its callers)
         self.types = types
 
 
+class NameAmbiguous(LookupError):  # noqa: N818 (named by its callers)
+    identity: type
+    text: str
+
+    def __init__(self, identity: type, text: str) -> None:
+        super().__init__(f"more than one {identity.__name__} is named {text!r}")
+        self.identity = identity
+        self.text = text
+
+
 class HubNotServed(LookupError):  # noqa: N818 (named by its callers)
     hub: str
 
@@ -293,7 +303,12 @@ def fill_named(
     return filled
 
 
-def _named_among(found: list[object], text: str) -> object | None:
+def loaded(names: NameLookup, identity_type: type) -> None:
+    if _state(names, identity_type) != "ready":
+        raise NamesNotLoaded(identity_type)
+
+
+def _named_among(identity: type, found: list[object], text: str) -> object | None:
     for same in (
         lambda name: name == text,
         lambda name: name.casefold() == text.casefold(),
@@ -303,6 +318,8 @@ def _named_among(found: list[object], text: str) -> object | None:
             for i in found
             if isinstance(n := getattr(i, "name", None), str) and same(n)
         ]
+        if len(hits) > 1:
+            raise NameAmbiguous(identity, text)
         if hits:
             return hits[0]
     return None
@@ -311,12 +328,11 @@ def _named_among(found: list[object], text: str) -> object | None:
 def service_named(
     names: NameLookup, identity: type, text: str, types: tuple[str, ...]
 ) -> object:
-    if _state(names, identity) != "ready":
-        raise NamesNotLoaded(identity)
+    loaded(names, identity)
     found = [
         i for i in names.identities(identity) if getattr(i, "type_", None) in types
     ]
-    hit = _named_among(found, text)
+    hit = _named_among(identity, found, text)
     if hit is None:
         hit = next(
             (
@@ -337,8 +353,7 @@ def hub_entries(
     texts: Sequence[str],
     service: Callable[[str], str | None],
 ) -> list[Json]:
-    if _state(names, HubIdentity) != "ready":
-        raise NamesNotLoaded(HubIdentity)
+    loaded(names, HubIdentity)
     entries: list[Json] = []
     for text in texts:
         entry = fill_named(obj, {"name": text}, names, record=True)

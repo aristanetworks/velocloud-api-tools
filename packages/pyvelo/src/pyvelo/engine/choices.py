@@ -16,6 +16,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of
+from pyvelo.engine.pairing import item_step
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,
@@ -27,9 +28,18 @@ from pyvelo.engine.parsed import (
     Statement,
 )
 from pyvelo.engine.paths import FieldStep, Path
-from pyvelo.engine.places import Place, Scope
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+)
+from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError, Note, NoteRule
-from pyvelo.engine.schema import List, Object, node_objects
+from pyvelo.engine.schema import List, Map, Object, Tuple, node_objects
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at
 
 TABLE: Final[tuple[Declared, ...]] = (
@@ -37,6 +47,8 @@ TABLE: Final[tuple[Declared, ...]] = (
 )
 
 HUBS_KEY: Final = "backhaulEdges"
+HUB_ENTRY_KEYS: Final = ("name", "logicalId", "edgeLogicalId")
+ARGUMENT_KEYS: Final = {"hubs": (HUBS_KEY,), "service": ("name", "logicalId")}
 
 type Steps = tuple[str, ...]
 
@@ -233,6 +245,7 @@ def _hubs_refusal(
         isinstance(argument, list)
         and bool(argument)
         and all(isinstance(text, str) for text in argument)
+        and len(set(argument)) == len(argument)
     )
     return None if ok else Refused("invalid", value, key)
 
@@ -384,15 +397,33 @@ def _nested(steps: Steps, value: Json) -> Json:
     return value
 
 
-def _held_argument(obj: Object, stored: Value, row: Row, target: Target) -> Json | None:
-    if target.argument == "service":
-        name = held_at(obj, stored, (*row.target_at, "name"))
-        return name if isinstance(name, str) and name else None
-    entries = held_at(obj, stored, (*row.target_at, HUBS_KEY))
+def _text(value: Json | None) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _held_entries(cfg: dict[str, Json]) -> Json | None:
+    entries = cfg.get(HUBS_KEY)
     if not is_list(entries) or not entries:
         return None
-    texts = [entry.get("name") if is_dict(entry) else None for entry in entries]
-    return cast("Json", texts) if all(isinstance(t, str) and t for t in texts) else None
+    ok = all(
+        is_dict(e) and all(_text(e.get(key)) for key in HUB_ENTRY_KEYS) for e in entries
+    )
+    if not ok:
+        return None
+    return cast("Json", [cast("dict[str, Json]", e)["name"] for e in entries])
+
+
+def _held_argument(obj: Object, stored: Value, row: Row, target: Target) -> Json | None:
+    cfg = held_at(obj, stored, row.target_at)
+    if not is_dict(cfg):
+        return None
+    allowed = {*cast("dict[str, Json]", target.sets), *ARGUMENT_KEYS[target.argument]}
+    if not set(cfg) <= allowed:
+        return None
+    if target.argument == "service":
+        named = cfg.get("name")
+        return named if _text(named) and _text(cfg.get("logicalId")) else None
+    return _held_entries(cfg)
 
 
 def _held_target(obj: Object, stored: Value, row: Row, at: Lookup) -> Json | None:
@@ -931,12 +962,42 @@ def repairs(place: Place, scope: Scope | None, stored: Value) -> tuple[Note, ...
         if not _is(held_at(obj, stored, entry.at), entry.value):
             continue
         listed = held_at(obj, stored, entry.names)
+        items = listed if is_list(listed) else []
         names = tuple(
             name
-            for item in (listed if is_list(listed) else [])
+            for item in items
             if is_dict(item) and isinstance(name := item.get("name"), str)
         )
-        notes.append(Note(place.path, entry.note, names))
+        notes.append(
+            Note(place.path, entry.note, names if len(names) == len(items) else ())
+        )
+    return tuple(notes)
+
+
+def _repairs_below(place: Place, value: Json, scope: Scope, notes: list[Note]) -> None:
+    chosen = place_variant(place, value)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        notes.extend(repairs(chosen, scope, value))
+        for key, child in object_children(chosen, value):
+            _repairs_below(child, value[key], scope, notes)
+    elif isinstance(node, List) and is_list(value):
+        for index in range(len(value)):
+            step = item_step(chosen, value, index, scope)
+            _repairs_below(item_place(chosen, step), value[index], scope, notes)
+    elif isinstance(node, Tuple) and is_list(value):
+        for index, item in enumerate(value[: len(node.items)]):
+            _repairs_below(tuple_place(chosen, index), item, scope, notes)
+    elif isinstance(node, Map) and is_dict(value):
+        for key, item in value.items():
+            _repairs_below(entry_place(chosen, key), item, scope, notes)
+
+
+def stored_repairs(root: Object, stored: Json, scope: Scope) -> tuple[Note, ...]:
+    notes: list[Note] = []
+    _repairs_below(root_place(root), stored, scope, notes)
     return tuple(notes)
 
 

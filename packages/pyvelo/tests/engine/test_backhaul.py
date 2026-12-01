@@ -1,9 +1,12 @@
+import uuid
 from typing import cast
 
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine import choices
+from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
@@ -19,13 +22,15 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import Json, copy_json, is_dict, same_json
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
 
 from .backhaul_support import (
     CSS,
+    GLOBAL,
     H1,
     H2,
+    H3,
     NAMES,
     SERVED,
     SERVICES,
@@ -724,3 +729,196 @@ def test_a_target_choice_prints_as_it_was_stated() -> None:
         }
     )
     assert unparse(parse(QOS, document_, EDGE_QOS)) == document_
+
+
+def with_name(rule: dict[str, Json], name: str) -> dict[str, Json]:
+    return {**rule, "name": name}
+
+
+def auto_rule(scope: Scope) -> dict[str, Json]:
+    return with_name(with_auto(backhauled(scope, HUBS), value=True), "Auto")
+
+
+def other_rule(scope: Scope) -> dict[str, Json]:
+    return with_name(direct(scope), "Other")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stored_auto_rule_is_reported_when_the_document_names_another_rule(
+    scope: Scope,
+) -> None:
+    held = qos(auto_rule(scope), other_rule(scope))
+    document_ = nest(RULES, {"Other": {"priority": "high"}})
+    plan = plan_row("QOS", held, document_, context(scope))
+    assert plan.changed
+    (note,) = [n for n in plan.reading.notes if n.rule == "hubs_auto"]
+    assert note.names == ("h1", "h2")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stored_auto_rule_is_reported_with_no_document(scope: Scope) -> None:
+    held = qos(auto_rule(scope), other_rule(scope), with_name(direct(scope), "Third"))
+    plan = plan_row("QOS", held, {}, context(scope))
+    assert not plan.changed
+    (note,) = [n for n in plan.reading.notes if n.rule == "hubs_auto"]
+    assert note.names == ("h1", "h2")
+    assert note.path.steps[-1] == ItemStep("Auto")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_every_stored_auto_rule_is_reported_once(scope: Scope) -> None:
+    second = with_name(auto_rule(scope), "Again")
+    held = qos(auto_rule(scope), second)
+    plan = plan_row(
+        "QOS", held, nest(RULES, {"Auto": {"priority": "low"}}), context(scope)
+    )
+    assert [n.rule for n in plan.reading.notes].count("hubs_auto") == 2
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_that_does_not_hold_auto_selection_is_not_reported(scope: Scope) -> None:
+    held = qos(with_name(backhauled(scope, HUBS), "Hubs"), other_rule(scope))
+    plan = plan_row("QOS", held, {}, context(scope))
+    assert [n for n in plan.reading.notes if n.rule == "hubs_auto"] == []
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_auto_entry_with_no_name_is_reported_with_no_names_to_fix_by(
+    scope: Scope,
+) -> None:
+    held = auto_rule(scope)
+    entries = at(held, f"{CLOUD}.routeCfg.backhaulEdges")
+    assert isinstance(entries, list)
+    first = entries[0]
+    assert is_dict(first)
+    del first["name"]
+    plan = plan_row("QOS", qos(held), {}, context(scope))
+    (note,) = [n for n in plan.reading.notes if n.rule == "hubs_auto"]
+    assert note.names == ()
+
+
+def broken(
+    scope: Scope, value: Json, damage: dict[str, Json | None]
+) -> dict[str, Json]:
+    held = backhauled(scope, value)
+    cfg = at(held, f"{CLOUD}.routeCfg")
+    assert is_dict(cfg)
+    for key, found in damage.items():
+        if found is None:
+            del cfg[key]
+        else:
+            cfg[key] = found
+    return held
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("value", "damage"),
+    [
+        (CLOUD_SS, {"logicalId": None}),
+        (WEB_SS, {"logicalId": None}),
+        (CLOUD_SS, {"backhaulEdges": []}),
+        (CLOUD_SS, {"extra": 1}),
+        (HUBS, {"logicalId": "x"}),
+        (HUBS, {"backhaulEdges": []}),
+    ],
+)
+def test_a_target_whose_route_config_is_not_exact_is_exported_as_fields(
+    scope: Scope, value: Json, damage: dict[str, Json | None]
+) -> None:
+    held = broken(scope, value, damage)
+    said, nothing = says_and_changes(scope, held, value)
+    assert not said
+    assert not nothing
+    (shown,) = rules_of(named(QOS, qos(with_name(held, "Web")), scope))
+    assert is_dict(shown)
+    assert "network_service" not in shown
+    assert at(shown, "action.edge_to_cloud_route_action.route_cfg")
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_hub_entry_without_its_edge_is_exported_as_fields(scope: Scope) -> None:
+    held = backhauled(scope, HUBS)
+    entries = at(held, f"{CLOUD}.routeCfg.backhaulEdges")
+    assert isinstance(entries, list)
+    first = entries[0]
+    assert is_dict(first)
+    del first["edgeLogicalId"]
+    said, nothing = says_and_changes(scope, held, HUBS)
+    assert not said
+    assert not nothing
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_restating_a_target_over_a_damaged_route_config_repairs_it(
+    scope: Scope,
+) -> None:
+    held = broken(scope, CLOUD_SS, {"logicalId": None, "backhaulEdges": []})
+    after = read_rule(scope, held, {"network_service": CLOUD_SS})
+    assert at(after, f"{CLOUD}.routeCfg") == route_config(CLOUD_SS)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_repeated_hub_is_invalid(scope: Scope) -> None:
+    error = refusal(
+        scope, None, {"network_service": {"backhaul": {"hubs": ["h1", "h2", "h1"]}}}
+    )
+    assert error.rule == "invalid"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("known", "text"),
+    [
+        ((CSS, NetworkServiceIdentity("zs", uuid.UUID(int=0xC2), 24, CSS.type_)), "zs"),
+        (
+            (
+                NetworkServiceIdentity("Zs", uuid.UUID(int=0xC3), 25, CSS.type_),
+                NetworkServiceIdentity("ZS", uuid.UUID(int=0xC4), 26, CSS.type_),
+            ),
+            "zs",
+        ),
+    ],
+)
+def test_two_services_of_the_wanted_type_with_one_name_are_ambiguous(
+    scope: Scope, known: tuple[NetworkServiceIdentity, ...], text: str
+) -> None:
+    ctx = Context(scope, names=Names(H1, *known), route_services=SERVICES)
+    value: Json = {"backhaul": {"cloud_security_service": text}}
+    error = refusal(scope, None, {"network_service": value}, ctx)
+    assert error.rule == "names"
+    assert error.data == {"identity": "NetworkServiceIdentity", "ambiguous": text}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_service_of_another_type_with_the_same_name_is_not_ambiguous(
+    scope: Scope,
+) -> None:
+    found = backhauled(scope, CLOUD_SS)
+    assert at(found, f"{CLOUD}.routeCfg.logicalId") == str(CSS.logical_id)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_segment_stated_by_name_before_the_names_are_loaded_is_refused_as_names(
+    scope: Scope,
+) -> None:
+    east = SegmentIdentity("East", 3, 11, uuid.UUID(int=0xA2))
+    document_: Json = {
+        "segments": {
+            "East": {
+                "_op": "add",
+                "segment": {"name": "East"},
+                "rules": {"Web": {"_op": "add", "network_service": HUBS}},
+            }
+        }
+    }
+    for loaded, identity in ((False, "SegmentIdentity"), (True, "HubService")):
+        ctx = Context(
+            scope,
+            names=Names(H1, H2, H3, GLOBAL, east, loaded=loaded),
+            route_services=SERVICES,
+        )
+        with pytest.raises(DocumentError) as caught:
+            _ = read_document(QOS, document_, qos(), ctx=ctx)
+        assert caught.value.rule == "names"
+        assert caught.value.data["identity"] == identity

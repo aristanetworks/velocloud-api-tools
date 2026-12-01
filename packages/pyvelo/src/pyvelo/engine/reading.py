@@ -32,12 +32,14 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.names import (
     HubNotServed,
+    NameAmbiguous,
     NameNotFound,
     NamesNotLoaded,
     canonical_key,
     fill_named,
     hub_entries,
     is_name,
+    loaded,
     resolve_text,
     service_named,
 )
@@ -476,6 +478,15 @@ def _names_refused(
     return DocumentError(path, "names", data)
 
 
+def _stated_name(fields: Fields) -> str:
+    for entry in fields.stated:
+        if isinstance(entry, Stated) and entry.field.wire == "segment":
+            stated = unparse(entry.value)
+            name = stated.get("name") if is_dict(stated) else None
+            return name if isinstance(name, str) else ""
+    return ""
+
+
 def _has_segment_id(obj: Object) -> bool:
     named = obj.by_key("segment")
     inner = [] if named is None else node_objects(named.node)
@@ -652,7 +663,12 @@ class Reader:
         obj = place.node
         entry = isinstance(obj, Object) and _has_segment_id(obj)
         if entry:
-            self.segments.append(self.segment_id(cast("Object", obj), fields, stored))
+            try:
+                found = self.segment_id(cast("Object", obj), fields, stored)
+            except NamesNotLoaded as error:
+                text = _stated_name(fields)
+                raise _names_refused(place.path, error, text) from None
+            self.segments.append(found)
         try:
             return self.read_object(place, fields, stored, profile)
         finally:
@@ -674,10 +690,14 @@ class Reader:
         if isinstance(found, int) and not isinstance(found, bool):
             return found
         name = stated.get("name")
-        if not isinstance(name, str) or self.ctx.names is None:
+        names = self.ctx.names
+        if not isinstance(name, str) or names is None:
             return None
+        loaded(names, SegmentIdentity)
         try:
-            return self.ctx.names.lookup(SegmentIdentity, name).segment_id
+            return names.lookup(SegmentIdentity, name).segment_id
+        except NamesNotLoaded:
+            raise
         except LookupError:
             return None
 
@@ -741,9 +761,6 @@ class Reader:
         result: dict[str, Json] | None,
     ) -> dict[str, Json] | None:
         choices.deprecated_refused(place, self.scope, fields, stored)
-        for repair in choices.repairs(place, self.scope, stored):
-            if repair not in self.notes:
-                self.notes.append(repair)
         picks = {e.name: e.value for e in fields.stated if isinstance(e, Chosen)}
         if not picks:
             return result
@@ -778,6 +795,12 @@ class Reader:
             except (NameNotFound, NamesNotLoaded) as error:
                 text = error.text if isinstance(error, NameNotFound) else shown
                 raise _names_refused(where, error, text) from None
+            except NameAmbiguous as error:
+                ambiguous: dict[str, Json] = {
+                    "identity": error.identity.__name__,
+                    "ambiguous": error.text,
+                }
+                raise DocumentError(where, "names", ambiguous) from None
             except HubNotServed as error:
                 data: dict[str, Json] = {"identity": "HubService", "name": error.hub}
                 raise DocumentError(where, "names", data) from None
@@ -1752,7 +1775,7 @@ def read_parsed(
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
     return Reading(
         value,
-        notes=tuple(reader.notes),
+        notes=(*reader.notes, *choices.stored_repairs(parsed.root, stored, ctx.scope)),
         pins=tuple(reader.pins),
         reached=tuple(dict.fromkeys(reader.reached)),
         ordered=tuple(dict.fromkeys(reader.ordered)),
