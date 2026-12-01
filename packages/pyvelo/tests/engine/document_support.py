@@ -129,3 +129,11 @@ def sequential(scope: Scope, held: Json, *docs: Json) -> Json:
     for doc in docs:
         here = target(QOS, doc, here, ctx=ctx)
     return here
+
+
+def css_config(*configs: Json) -> Json:
+    segments: list[Json] = [
+        {"segment": {"name": name}, "css": {"override": True, "config": config}}
+        for name, config in zip("abcdefgh", configs, strict=False)
+    ]
+    return {"segments": segments}

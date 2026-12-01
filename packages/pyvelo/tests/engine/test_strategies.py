@@ -3,9 +3,12 @@ import random
 from collections.abc import Iterator, Sequence
 from typing import cast
 
+import pytest
 from hypothesis import find, given
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -32,6 +35,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+from .document_support import css_config
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
@@ -430,11 +434,17 @@ def test_a_deprecated_refusal_of_a_rule_stored_with_the_form_is_not_expected() -
     assert not expected_refusal(QOS, error, s, t, Scope())
 
 
-def _ike_at(key: str) -> Path:
+_EDGE_DS = Scope("edge", "deviceSettings")
+_ZSCALER_READ: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {}}
+_GENERIC: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {}, "IPSECPROP": {}}
+_DH_ADDED: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}}
+
+
+def _ike_at(key: str, segment: str = "a") -> Path:
     return Path(
         (
             FieldStep("segments"),
-            ItemStep("a"),
+            ItemStep(segment),
             FieldStep("css"),
             FieldStep("config"),
             FieldStep("IKEPROP"),
@@ -443,26 +453,55 @@ def _ike_at(key: str) -> Path:
     )
 
 
-def _css(config: Json) -> Json:
-    return {"segments": [{"segment": {"name": "a"}, "css": {"config": config}}]}
+def _excused(error: DocumentError, s: Json, t: Json) -> bool:
+    return expected_refusal(DEVICE, error, s, t, _EDGE_DS)
+
+
+def test_the_pinned_variant_defect_is_refused_and_excused() -> None:
+    s, t = css_config(_ZSCALER_READ), css_config(_DH_ADDED)
+    doc = document(DEVICE, diff(DEVICE, s, t, _EDGE_DS), s, _EDGE_DS)
+    with pytest.raises(DocumentError) as raised:
+        _ = target(DEVICE, doc, s, ctx=Context(_EDGE_DS))
+    assert raised.value.rule == "unknown_key"
+    assert raised.value.path == _ike_at("DHGroup")
+    assert _excused(raised.value, s, t)
 
 
 def test_a_generic_ike_key_on_a_config_read_as_zscaler_is_outside_the_domain() -> None:
     error = DocumentError(_ike_at("DHGroup"), "unknown_key")
-    s = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
-    t = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
-    assert expected_refusal(DEVICE, error, s, t, Scope("edge", "deviceSettings"))
+    assert _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
 
 
 def test_an_unknown_ike_key_on_a_generic_config_is_not_expected() -> None:
     error = DocumentError(_ike_at("DHGroup"), "unknown_key")
-    s = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {}, "IPSECPROP": {}})
-    t = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
-    assert not expected_refusal(DEVICE, error, s, t, Scope("edge", "deviceSettings"))
+    assert not _excused(error, css_config(_GENERIC), css_config(_DH_ADDED))
+
+
+def test_a_zscaler_config_on_another_segment_does_not_excuse_a_generic_one() -> None:
+    error = DocumentError(_ike_at("DHGroup", "b"), "unknown_key")
+    s = css_config(_ZSCALER_READ, _GENERIC)
+    t = css_config(_ZSCALER_READ, _DH_ADDED)
+    assert not _excused(error, s, t)
+
+
+def test_an_ike_key_the_zscaler_kind_knows_is_not_expected() -> None:
+    error = DocumentError(_ike_at("protocolVersion"), "unknown_key")
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"protocolVersion": 2}})
+    assert not _excused(error, css_config(_ZSCALER_READ), t)
+
+
+def test_another_rule_at_the_defect_path_is_not_expected() -> None:
+    error = DocumentError(_ike_at("DHGroup"), "directive")
+    assert not _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
+
+
+def test_a_path_not_ending_in_an_ike_key_is_not_expected() -> None:
+    at = (*_ike_at("DHGroup").steps[:-2], FieldStep("IPSECPROP"), FieldStep("x"))
+    error = DocumentError(Path(at), "unknown_key")
+    assert not _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
 
 
 def test_an_ike_key_no_variant_knows_is_not_expected() -> None:
     error = DocumentError(_ike_at("bogus"), "unknown_key")
-    s = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
-    t = _css({"tunnelingProtocol": "IPSEC", "IKEPROP": {"bogus": 2}})
-    assert not expected_refusal(DEVICE, error, s, t, Scope("edge", "deviceSettings"))
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"bogus": 2}})
+    assert not _excused(error, css_config(_ZSCALER_READ), t)

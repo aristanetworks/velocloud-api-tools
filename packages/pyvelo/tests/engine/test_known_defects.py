@@ -22,7 +22,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 )
 
 from .backhaul_support import context
-from .document_support import PROFILE_QOS, QOS, RULES, covered, qos
+from .document_support import PROFILE_QOS, QOS, RULES, covered, css_config, qos
 
 _RULE: Json = {
     "type": "source",
@@ -378,11 +378,6 @@ def test_conditional_backhaul_then_a_field_then_hubs_reads_in_both_bracketings()
     assert left == right
 
 
-def _css_config(config: Json) -> Json:
-    css: Json = {"override": True, "config": config}
-    return {"segments": [{"segment": {"name": "a"}, "css": css}]}
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=DocumentError,
@@ -394,8 +389,8 @@ def _css_config(config: Json) -> Json:
 )
 def test_a_generic_ike_key_added_to_an_ipsec_config_reads_back() -> None:
     scope = Scope("edge", "deviceSettings")
-    s = _css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
-    t = _css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    s = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
     doc = document(DS, diff(DS, s, t, scope), s, scope)
     assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
 
