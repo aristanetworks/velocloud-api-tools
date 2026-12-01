@@ -1059,11 +1059,7 @@ class Reader:
         at = Place(here.path, stmt.node, here.field)
         match stmt:
             case Exact():
-                was = place_variant(here, old) if is_list(old) and old else None
-                given = [unparse(item) for item in stmt.items]
-                if was is not None and fits_better(stmt.node, was.node, given):
-                    old = []
-                return self.list_value(at, stmt, old, profile)
+                return self.list_value(at, stmt, old, profile, kinds=here)
             case Items():
                 held = old if is_list(old) else []
                 return _Items(self, at, held, profile).read(stmt, old)
@@ -1173,7 +1169,9 @@ class Reader:
                     raise DocumentError(where, "duplicate")
                 seen.add(key_text(found))
 
-    def list_value(self, here: Place, exact: Exact, old: Value, profile: Value) -> Json:
+    def list_value(
+        self, here: Place, exact: Exact, old: Value, profile: Value, *, kinds: Place
+    ) -> Json:
         node = exact.node
         given = [unparse(item) for item in exact.items]
         if isinstance(node.identity, Whole) or not node_objects(node.item):
@@ -1183,6 +1181,9 @@ class Reader:
             ]
         self.reached.append(here.path)
         stored = old if is_list(old) else []
+        kind = place_variant(kinds, stored) if stored else None
+        if kind is not None and fits_better(node, kind.node, given):
+            stored = []
         matching = pair_document(here, stored, given, self.scope)
         paired = {j: i for i, j in matching.pairs}
         self.refuse_repeats(here, given, paired)
