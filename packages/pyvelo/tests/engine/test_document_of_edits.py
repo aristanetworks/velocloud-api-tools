@@ -262,6 +262,37 @@ def test_a_built_object_lacking_a_default_the_reading_fills() -> None:
     assert refusal(root, s, t, PROFILE_DS).path == SEGMENT_AT.child(FieldStep("css"))
 
 
+_NIL = "00000000-0000-0000-0000-000000000000"
+_GRE_ADDRESSING: Json = {
+    "internalRouterIp": "",
+    "internalRouterMask": "",
+    "internalZenIp": "",
+    "internalZenMask": "",
+}
+_GRE_SITE: Json = {
+    "data": {
+        "linkInternalLogicalId": _NIL,
+        "primaryAddressing": _GRE_ADDRESSING,
+        "secondaryAddressing": _GRE_ADDRESSING,
+    }
+}
+
+
+def _sites(sites: list[Json]) -> Json:
+    css: Json = {"override": True, "sites": sites}
+    return {"segments": [{"segment": {"name": "a"}, "css": css}]}
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_a_list_value_of_another_kind_of_site_keeps_nothing_of_the_stored_sites(
+    layer: Layer,
+) -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    s = _sites([{"logicalId": _NIL, "data": {"ikeId": "a"}}])
+    t = _sites([_GRE_SITE])
+    _ = written(root, s, t, Scope(layer, "deviceSettings"))
+
+
 NOT_EXPRESSIBLE = (
     "a_stored_key_the_model_does_not_know",
     "a_map_entry_set_to_null",

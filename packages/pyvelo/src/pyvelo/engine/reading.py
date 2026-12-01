@@ -1058,6 +1058,9 @@ class Reader:
         at = Place(here.path, stmt.node, here.field)
         match stmt:
             case Exact():
+                was = place_variant(here, old) if is_list(old) and old else None
+                if was is not None and was.node is not stmt.node:
+                    old = []
                 return self.list_value(at, stmt, old, profile)
             case Items():
                 held = old if is_list(old) else []
