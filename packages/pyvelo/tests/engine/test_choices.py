@@ -1284,6 +1284,35 @@ def test_k2_a_row_that_equals_the_default_of_an_absent_place_is_stated(
     assert shown.get(name) == text
 
 
+def _missing(key: str, **action: Json) -> dict[str, Json]:
+    rule = bare_rule("Web")
+    held = rule["action"]
+    assert is_dict(held)
+    del held[key]
+    held.update(action)
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    "rule",
+    [
+        _missing("QoS"),
+        _missing(
+            "edge2EdgeRouteAction",
+            edge2CloudRouteAction={"routePolicy": "direct", "routeCfg": {}},
+        ),
+    ],
+    ids=["no QoS", "no edge route action"],
+)
+def test_the_export_of_a_rule_missing_an_object_reads_back_as_no_change(
+    scope: Scope, rule: dict[str, Json]
+) -> None:
+    held = qos(rule)
+    after = target(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    assert diff(QOS, held, after, scope) == ()
+
+
 type Steps = tuple[str, ...]
 type Added = tuple[Scope, Place, dict[str, Json]]
 

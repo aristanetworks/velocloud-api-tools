@@ -228,8 +228,6 @@ def _with_defaults(scope: Scope | None) -> Lookup:
             value = named.held_value(value)
             if isinstance(value, Absent):
                 value = default_of(named, scope or Scope())
-            if isinstance(value, Absent) and depth < len(steps) - 1:
-                value = {}
             objects = node_objects(named.node)
             if len(objects) == 1:
                 node = objects[0]
