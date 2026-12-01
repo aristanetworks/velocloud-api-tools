@@ -100,6 +100,10 @@ def _covered(found: Places, path: Path) -> bool:
     return any(_under(p, path) for p in found.places)
 
 
+def _stated_below(found: Places, path: Path) -> bool:
+    return any(_under(path, p) for p in found.places)
+
+
 def _loose(path: Path) -> tuple[str, ...]:
     return tuple(
         step.wire if isinstance(step, FieldStep) else str(getattr(step, "key", step))
@@ -118,6 +122,10 @@ def _holds(found: Places, path: Path, value: Json) -> bool:
     if value == {}:
         return any(p[: len(leaf)] == leaf for p in places)
     return any(leaf[: len(p)] == p for p in places)
+
+
+def states(found: Places, path: Path) -> bool:
+    return _loosely_covered(found, path)
 
 
 def under(found: Places, edit: Edit) -> bool:
@@ -259,7 +267,7 @@ class _Walk:
         fills = {
             path
             for steps in _leaves(row.fills)
-            if not _covered(self.found, path := _row_path(obj, here.path, steps))
+            if not _stated_below(self.found, path := _row_path(obj, here.path, steps))
         }
         self.found.places.update(sets | fills)
         self.found.rows.setdefault((here.path, entry.name), set()).update(sets | fills)

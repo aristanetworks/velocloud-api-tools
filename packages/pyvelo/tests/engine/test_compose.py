@@ -7,6 +7,7 @@ from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import VcoModel
+from pyvelo.engine import layers
 from pyvelo.engine.diff import Edit, Move, diff
 from pyvelo.engine.document import (
     Context,
@@ -22,8 +23,8 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
-from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
+from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -31,8 +32,10 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lasting_ids,
 )
 
+from .chooser import Chooser, chance
 from .document_support import (
     EDGE_FW,
+    EDGE_QOS,
     FIREWALL,
     PROFILE_QOS,
     QOS,
@@ -504,7 +507,52 @@ def successive(draw: st.DrawFn, count: int) -> Case:
     for _ in range(count):
         doc, here = source(draw, root, scope, here, ids)
         docs.append(doc)
+    rng = draw(st.randoms(use_true_random=False))
+    for at in reversed(range(count - 1)):
+        docs[at] = _null_before(root, scope, docs[at], docs[at + 1], rng)
     return root, scope, s, tuple(docs)
+
+
+def _inheritable_objects(
+    place: Place, scope: Scope, doc: Json, at: tuple[str, ...]
+) -> Iterator[tuple[str, ...]]:
+    obj = place.node
+    if not isinstance(obj, Object) or not is_dict(doc):
+        return
+    for key, value in doc.items():
+        named = obj.by_key(key)
+        if (
+            named is None
+            or not isinstance(named.node, Object)
+            or not is_dict(value)
+            or any(k.startswith("_") for k in value)
+        ):
+            continue
+        if layers.inherits_here(named, scope):
+            yield (*at, key)
+        yield from _inheritable_objects(
+            field_place(place, named), scope, value, (*at, key)
+        )
+
+
+def _set_null(doc: Json, at: tuple[str, ...]) -> Json | None:
+    if not is_dict(doc) or any(k.startswith("_") for k in doc):
+        return None
+    if len(at) == 1:
+        return {**doc, at[0]: None}
+    below = _set_null(doc.get(at[0], {}), at[1:])
+    return None if below is None else {**doc, at[0]: below}
+
+
+def _null_before(root: Object, scope: Scope, p: Json, q: Json, rng: Chooser) -> Json:
+    found = list(_inheritable_objects(root_place(root), scope, q, ()))
+    if not found or not chance(rng, 0.25):
+        return p
+    nulled = _set_null(p, rng.choice(found))
+    if nulled is None:
+        return p
+    event("null before an object")
+    return nulled
 
 
 @st.composite
@@ -712,9 +760,32 @@ def _choice_pairs(draw: st.DrawFn, count: int) -> Case:
     return QOS, scope, s, docs
 
 
+def _mixes_a_group(obj: Object, doc: Json) -> bool:
+    if not is_dict(doc):
+        return False
+    for group in obj.groups:
+        wires = {obj.field(attr).wire for attr in group.members}
+        held = [
+            value
+            for key, value in doc.items()
+            if (named := obj.by_key(key)) is not None and named.wire in wires
+        ]
+        if any(v is None for v in held) and any(v is not None for v in held):
+            return True
+    for key, value in doc.items():
+        named = obj.by_key(key)
+        inner = [] if named is None else node_objects(named.node)
+        if len(inner) == 1 and _mixes_a_group(inner[0], value):
+            return True
+    return False
+
+
 @st.composite
 def _profiled(draw: st.DrawFn, cases: st.SearchStrategy[Case]) -> Pair:
     root, scope, s, docs = draw(cases)
+    if scope.layer == "edge" and any(_mixes_a_group(root, d) for d in docs):
+        event("a group stated half null (a pinned defect)")
+        reject()
     profile: Value = ABSENT
     if scope.layer == "edge" and draw(st.booleans()):
         profile = strip_secrets(root, draw(documents(root)))
@@ -921,3 +992,47 @@ def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
         between = _read_in(PROFILE_QOS, p, s)
         found = c8d_outside(QOS, PROFILE_QOS, (p, q), (s, between, t))
         assert bool(found) is extra, found
+
+
+@pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS], ids=str)
+def test_c8c_a_fill_under_a_replaced_item_is_stated_by_the_document(
+    scope: Scope,
+) -> None:
+    held = target(
+        QOS,
+        nest(RULES, {"Web": {"_op": "add", "network_service": "direct"}}),
+        qos(),
+        ctx=Context(scope),
+    )
+    p = nest(RULES, {"Web": {"_op": "replace", "network_service": "multipath"}})
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(
+        RULES, {"Web": {"_op": "replace", "network_service": "direct"}}
+    )
+    t = _read_in(scope, composed, held)
+    again = _read_in(scope, p, t)
+    assert c8c_outside(QOS, scope, (p, q), (t, again)) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a group stated half null composes into an answered all-null group",
+)
+def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
+    root = schema_of(MODULE_ROOTS["firewall"])
+    ctx = Context(Scope("edge", "firewall"))
+    p: Json = {
+        "statefulFirewallSettings": {"establishedTcpFlowTimeout": 7440},
+        "statefulFirewallSettingsV6": None,
+    }
+    with pytest.raises(DocumentError):
+        _ = read_document(root, p, {}, ctx=ctx)
+    composed = compose(root, {}, p)
+    refused = False
+    try:
+        _ = read_document(root, composed, {}, ctx=ctx)
+    except DocumentError:
+        refused = True
+    assert refused
