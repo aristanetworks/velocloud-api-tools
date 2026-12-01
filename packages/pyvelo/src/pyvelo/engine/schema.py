@@ -32,6 +32,7 @@ from pyvelo.client.models.configuration import (
     QosData,
     WanData,
 )
+from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.core import (
     Layered,
     VcoModel,
@@ -329,7 +330,17 @@ def _dump(cls: type[VcoModel], attr: str, value: object) -> Json:
     )
 
 
+ENGINE_DEFAULTS: Mapping[tuple[type[BaseModel], str], Json] = MappingProxyType(
+    {
+        # Edge: an absent allowConditionalBh reads as true
+        (QosRuleAction, "allow_conditional_bh"): True,
+    }
+)
+
+
 def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
+    if (cls, attr) in ENGINE_DEFAULTS:
+        return Default(ENGINE_DEFAULTS[cls, attr])
     found = field_kind(fi)
     value: object
     if found.kind is core_layers.Kind.INHERITABLE:

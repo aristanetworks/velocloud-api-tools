@@ -14,6 +14,7 @@ from pyvelo.engine.json import (
     is_dict,
     same_json,
 )
+from pyvelo.engine.normalize import default_of
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,
@@ -214,35 +215,64 @@ def _holds_leaf(found: Value, wanted: Json) -> bool:
     return not isinstance(found, Absent) and same_json(found, wanted)
 
 
-def _contains(obj: Object, stored: Value, patch: Json) -> bool:
+type Lookup = Callable[[Object, Value, Steps], Value]
+
+
+def _with_defaults(scope: Scope | None) -> Lookup:
+    def found(obj: Object, body: Value, steps: Steps) -> Value:
+        value, node = body, obj
+        for depth, step in enumerate(steps):
+            named = node.by_key(step)
+            if named is None or not is_dict(value):
+                return held_at(node, value, steps[depth:])
+            value = named.held_value(value)
+            if isinstance(value, Absent):
+                value = default_of(named, scope or Scope())
+            if isinstance(value, Absent) and depth < len(steps) - 1:
+                value = {}
+            objects = node_objects(named.node)
+            if len(objects) == 1:
+                node = objects[0]
+        return value
+
+    return found
+
+
+def _contains(obj: Object, stored: Value, patch: Json, at: Lookup) -> bool:
     return is_dict(stored) and all(
-        _holds_leaf(held_at(obj, stored, steps), wanted)
+        _holds_leaf((held_at if is_dict(wanted) else at)(obj, stored, steps), wanted)
         for steps, wanted in _leaves(patch)
     )
 
 
-def _holds(obj: Object, stored: Value, row: Row, *, older: bool) -> bool:
-    if _contains(obj, stored, row.sets) and not any(
-        _gone(held_at(obj, stored, steps)) for steps, _ in _leaves(row.fills)
+def _holds(obj: Object, stored: Value, row: Row, at: Lookup, *, older: bool) -> bool:
+    if _contains(obj, stored, row.sets, at) and not any(
+        _gone(at(obj, stored, steps)) for steps, _ in _leaves(row.fills)
     ):
         return True
     return older and any(
-        _contains(obj, stored, _merged(row.sets, over)) for over in row.holds
+        _contains(obj, stored, _merged(row.sets, over), at) for over in row.holds
     )
 
 
 def held(
-    place: Place, scope: Scope | None, stored: Value, *, older: bool = True
+    place: Place,
+    scope: Scope | None,
+    stored: Value,
+    *,
+    older: bool = True,
+    defaults: bool = False,
 ) -> Mapping[str, str]:
     table = _table(place, scope)
     if table is None or not isinstance(place.node, Object):
         return {}
     obj = place.node
+    at = _with_defaults(scope) if defaults else held_at
     return {
         option.name: value
         for option in table.options
         for value, row in option.values.items()
-        if _holds(obj, stored, row, older=older)
+        if _holds(obj, stored, row, at, older=older)
     }
 
 
@@ -448,7 +478,7 @@ def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:
         place,
         scope,
         stored,
-        ({}, held(place, scope, stored)),
+        ({}, held(place, scope, stored, defaults=True)),
         lambda steps, fill: _is(held_at(obj, stored, steps), fill),
     )
 

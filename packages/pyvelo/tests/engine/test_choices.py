@@ -47,7 +47,7 @@ from .document_support import (
     stored,
 )
 from .generate import generate
-from .rows import CHOICE_NAMES, leaf_steps, overlay, rule_bodies, spelled_canonically
+from .rows import CHOICE_NAMES, overlay, rule_bodies, spelled_canonically
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
@@ -757,7 +757,7 @@ def assert_choices_held(scope: Scope, held: Json) -> int:
     count = 0
     for rule, shown in rule_pairs(held, exported):
         assert is_dict(shown)
-        now = choices.held(place, scope, rule)
+        now = choices.held(place, scope, rule, defaults=True)
         picked = {k: v for k, v in shown.items() if k in CHOICE_NAMES}
         for name, value in picked.items():
             assert isinstance(value, str | bool)
@@ -1192,15 +1192,6 @@ def rules_held(held: Json) -> list[dict[str, Json]]:
     ]
 
 
-def rests_on_a_default(rule: dict[str, Json], row: choices.Row) -> bool:
-    held = [
-        (held_at(QOS_RULE, rule, steps), want) for steps, want in leaf_steps(row.sets)
-    ]
-    return any(isinstance(now, Absent) for now, _ in held) and all(
-        isinstance(now, Absent) or same_json(now, want) for now, want in held
-    )
-
-
 def says_and_changes(
     scope: Scope, rule: dict[str, Json]
 ) -> list[tuple[str, str, bool, bool]]:
@@ -1210,7 +1201,7 @@ def says_and_changes(
     rows = choices.declared(qos_rule_place(), scope)
     found: list[tuple[str, str, bool, bool]] = []
     for name in CHOICE_NAMES:
-        for text, row in rows[name].items():
+        for text in rows[name]:
             picked = shown.get(name)
             said = isinstance(picked, str | bool) and choices.value_text(picked) == text
             document = nest(RULES, {"Web": {name: stated_choice(text)}})
@@ -1219,9 +1210,6 @@ def says_and_changes(
                 plans_nothing = diff(QOS, held, after, scope) == ()
             except DocumentError:
                 plans_nothing = False
-            if plans_nothing and not said and rests_on_a_default(rule, row):
-                event("a row that rests on the default of an absent place")
-                continue
             found.append((name, text, said, plans_nothing))
     return found
 
@@ -1285,11 +1273,6 @@ def test_k2_fails_for_an_export_that_never_states_conditional_backhaul(
     _ = assert_choices_held(scope, held)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the export of a rule with no scheduler or class states neither default row",
-)
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize(
     ("name", "text"), [("priority", "normal"), ("service_class", "transactional")]
@@ -1403,24 +1386,42 @@ def test_k4_an_added_item_holds_every_template_key_the_document_does_not_state(
         reject()
     event(f"list: {scope.module} {scope.layer}")
     event(f"template keys held: {min(len(expected), 20)}")
+    assert k4_missing(place, expected, found) == []
+
+
+def k4_missing(
+    place: Place, expected: list[tuple[Steps, Json]], found: Json
+) -> list[tuple[Steps, Json]]:
     obj = cast("Object", place.node)
-    assert [
+    return [
         (steps, value)
         for steps, value in expected
         if not same_json(held_at(obj, found, steps), value)
-    ] == []
+    ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a half-held flag row is not exported as conditional_backhaul",
-)
+def test_k4_finds_a_reading_that_drops_a_template_key() -> None:
+    place = qos_place()
+    stated: dict[str, Json] = {"match": {"dscp": 5}}
+    expected = kept_by_template(place, PROFILE_QOS, stated)
+    found = added_by_reading(PROFILE_QOS, place, stated)
+    assert is_dict(found)
+    assert k4_missing(place, expected, found) == []
+    action = found["action"]
+    assert is_dict(action)
+    del action["routeType"]
+    assert k4_missing(place, expected, found) == [(("action", "routeType"), "edge2Any")]
+
+
 @pytest.mark.parametrize("scope", SCOPES)
-def test_k2_a_flag_row_half_held_and_half_absent_is_stated(scope: Scope) -> None:
+def test_k2_a_flag_row_half_held_and_half_absent_is_not_stated(scope: Scope) -> None:
     held = bare_rule("Web")
     action = held["action"]
     assert is_dict(action)
     action["userDisableConditionalBh"] = True
     action["edge2CloudRouteAction"] = {"routePolicy": "direct", "routeCfg": {}}
-    assert exported_rule(scope, held).get("conditional_backhaul") is False
+    assert "conditional_backhaul" not in exported_rule(scope, held)
+    document = nest(RULES, {"Web": {"conditional_backhaul": False}})
+    after = target(QOS, document, qos(held), ctx=Context(scope))
+    (found,) = rules_of(after)
+    assert held_at(QOS_RULE, found, ("action", "allowConditionalBh")) is False
