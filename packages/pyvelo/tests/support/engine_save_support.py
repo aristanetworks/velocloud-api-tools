@@ -1,14 +1,20 @@
 import copy
-from typing import Any, Final
+import uuid
+from collections.abc import Sequence
+from typing import Any, Final, NamedTuple
 
+import hub_helpers
+from hub_helpers import HUB_A
+from pydantic import MISSING
 from pyvelo.client.engine_save import ModuleTarget
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
-from pyvelo.testing import MockVcoClient, make_module_json
-from refs_helpers import CONFIG, QOS_ID
+from pyvelo.client.schemas.enterprise import NetworkSegment
+from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
+from refs_helpers import CONFIG, QOS_ID, segment_row
 from segment_helpers import (
     FW_ID,
     GLOBAL,
@@ -70,24 +76,31 @@ def qos_global(*more: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def world(
+def world(  # noqa: PLR0913 (what a test varies of the profile and the edge)
     *,
     conditional_check: bool = False,
     issue_rule_ids: bool = False,
     qos_rules: tuple[dict[str, Any], ...] = (),
     edge_firewall: list[dict[str, Any]] | None = None,
+    ds_entries: list[dict[str, Any]] | None = None,
+    ds_refs: dict[str, Any] | None = None,
+    qos_refs: dict[str, Any] | MISSING = MISSING,
+    edge_qos_refs: dict[str, Any] | None = None,
 ) -> MockVcoClient:
+    more: dict[str, Any] = {} if ds_refs is None else {"ds_refs": ds_refs}
     profile = EnterpriseConfigurationProfile.model_validate(
         {
             "name": "P",
             "id": CONFIG,
             "modules": profile_rows(
-                [ds_entry(GLOBAL), ds_entry(GUEST)],
+                ds_entries or [ds_entry(GLOBAL), ds_entry(GUEST)],
                 [qos_global(*qos_rules), qos_entry(GUEST)],
                 [
                     firewall_global(),
                     firewall_entry(GUEST, rule_logical_id=rule_id("f")),
                 ],
+                qos_refs=qos_refs,
+                **more,
             ),
         }
     )
@@ -113,7 +126,7 @@ def world(
                     module_id=EDGE_QOS_ID,
                     configuration_id=EDGE_CONFIG,
                     version="e2",
-                    refs={},
+                    refs={} if edge_qos_refs is None else edge_qos_refs,
                 ),
             ],
         }
@@ -151,3 +164,84 @@ def global_rules(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
 
 def in_global(key: str, items: dict[str, Any]) -> dict[str, Any]:
     return {"segments": {GLOBAL_NAME: {key: items}}}
+
+
+class Service(NamedTuple):
+    name: str
+    logical_id: str
+    object_id: int
+    type_: str
+
+
+CSS: Final = Service(
+    "css-one", "dddddddd-dddd-4ddd-8ddd-dddddddddd01", 701, "cloudSecurityService"
+)
+WEB: Final = Service(
+    "web-one", "dddddddd-dddd-4ddd-8ddd-dddddddddd02", 702, "wssIntegration"
+)
+NSD_GATEWAY: Final = Service(
+    "nsd-gw", "dddddddd-dddd-4ddd-8ddd-dddddddddd03", 703, "dataCenter"
+)
+NSD_EDGE: Final = Service(
+    "nsd-edge", "dddddddd-dddd-4ddd-8ddd-dddddddddd04", 704, "nvsViaEdgeService"
+)
+HUB_SERVICE: Final = Service(
+    "Hub-A", "a6a6a6a6-a6a6-4a6a-8a6a-a6a6a6a6a6a6", 601, "edgeHub"
+)
+SERVICES: Final = (CSS, WEB, NSD_GATEWAY, NSD_EDGE)
+
+
+def service_world(
+    *,
+    qos_rules: tuple[dict[str, Any], ...] = (),
+    qos_refs: dict[str, Any] | MISSING = MISSING,
+    edge_qos_refs: dict[str, Any] | None = None,
+) -> MockVcoClient:
+    hub_row = hub_helpers.hub_row(
+        HUB_A,
+        service_id=HUB_SERVICE.object_id,
+        service_logical_id=HUB_SERVICE.logical_id,
+        segment=GLOBAL,
+        roles=("hub", "backhaul"),
+    )
+    entries = [
+        hub_helpers.ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,)),
+        ds_entry(GUEST),
+    ]
+    refs = {
+        "deviceSettings:segment": [
+            segment_row(segment_id, object_id, logical_id)
+            for segment_id, _, logical_id, object_id in (GLOBAL, GUEST)
+        ],
+        "deviceSettings:vpn:edgeHub": hub_row,
+    }
+    client = world(
+        qos_rules=qos_rules,
+        ds_entries=entries,
+        ds_refs=refs,
+        qos_refs=qos_refs,
+        edge_qos_refs=edge_qos_refs,
+    )
+
+    async def segments(_request: object) -> Sequence[NetworkSegment]:
+        return [
+            NetworkSegment.model_validate(
+                network_segment_wire(
+                    name,
+                    segment_id,
+                    object_id=object_id,
+                    logical_id=uuid.UUID(logical_id),
+                )
+            )
+            for segment_id, name, logical_id, object_id in (GLOBAL, GUEST)
+        ]
+
+    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
+    for service in (*SERVICES, HUB_SERVICE):
+        client.store.add_object(
+            service.object_id,
+            logical_id=service.logical_id,
+            name=service.name,
+            type_=service.type_,
+        )
+    return client

@@ -48,6 +48,7 @@ from pyvelo.core import (
 from pyvelo.core import fields as markers
 from pyvelo.core import layers as core_layers
 from pyvelo.core import owned as core_owned
+from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.engine.annotations import (
     OWNERS,
@@ -338,6 +339,31 @@ ENGINE_DEFAULTS: Mapping[tuple[type[BaseModel], str], Json] = MappingProxyType(
 )
 
 
+ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
+    {
+        (QosRuleAction, "edge_to_data_center_route_action"): RefRow(
+            "deviceSettings:vpn:dataCenter",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            value="routeCfg.logicalId",
+            scope="segment",
+        ),
+        (QosRuleAction, "edge_to_cloud_route_action"): RefRow(
+            "deviceSettings:dataCenter",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            value="routeCfg.logicalId",
+            scope="segment",
+            types=("cloudSecurityService", "cloudWebSecurityPolicy", "dataCenter"),
+        ),
+    }
+)
+
+
 def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
     if (cls, attr) in ENGINE_DEFAULTS:
         return Default(ENGINE_DEFAULTS[cls, attr])
@@ -525,6 +551,8 @@ def _annotations(
         out.extend(_legacy_annotations(cls, attr, fi, own))
     if own is not None:
         out.append(own)
+    if (cls, attr) in ENGINE_REF_ROWS:
+        out.append(ENGINE_REF_ROWS[cls, attr])
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(_written_annotations(fi, where, node))
     return tuple(out)

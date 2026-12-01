@@ -1,38 +1,180 @@
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+
 from pyvelo.engine.annotations import RefRow
-from pyvelo.engine.owned import AnyItem, OwnedPattern, PatternStep
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.paths import Path
+from pyvelo.engine.records import Note
 from pyvelo.engine.schema import List, Map, Node, Object, Tuple, Union
 
+SEGMENTS = "segments"
+SEGMENT_ID_AT = "segment.segmentId"
 
-def _owners(
-    node: Node,
-    here: tuple[PatternStep, ...],
-    anchor: tuple[PatternStep, ...] | None,
-    seen: frozenset[type],
-) -> list[tuple[PatternStep, ...]]:
+
+@dataclass(frozen=True, slots=True, order=True)
+class RowKey:
+    ref: str
+    logical_id: str
+    segment_id: int
+
+
+type KeyOf = Callable[[str, Json], RowKey | None]
+type RowBuilder = Callable[[RowKey], Json]
+
+
+@dataclass(frozen=True, slots=True)
+class RowsPlanned:
+    added: frozenset[RowKey]
+    removed: frozenset[RowKey]
+    findings: tuple[Note, ...]
+
+
+def _declared(node: Node, seen: frozenset[type]) -> frozenset[str]:
     match node:
         case Object(cls) as obj if cls not in seen:
-            found: list[tuple[PatternStep, ...]] = []
+            found: set[str] = set()
             for field in obj.fields:
-                below = (*here, FieldStep(field.wire))
-                if field.annotation(RefRow) is not None:
-                    found.append(below if anchor is None else anchor)
-                found.extend(_owners(field.node, below, anchor, seen | {cls}))
-            return found
-        case List(item):
-            return _owners(item, (*here, AnyItem()), here, seen)
-        case Map(_, item):
-            return [here] if _owners(item, (), None, seen) else []
+                row = field.annotation(RefRow)
+                if row is not None and not row.row_only and row.name is not None:
+                    found.add(row.name)
+                found |= _declared(field.node, seen | {cls})
+            return frozenset(found)
+        case List(item) | Map(_, item):
+            return _declared(item, seen)
         case Tuple(items):
-            return [here] if any(_owners(i, (), None, seen) for i in items) else []
+            return frozenset().union(*(_declared(i, seen) for i in items))
         case Union(variants):
-            return [
-                o for choice in variants for o in _owners(choice, here, anchor, seen)
-            ]
+            return frozenset().union(*(_declared(v, seen) for v in variants))
+        case _:
+            return frozenset()
+
+
+def client_refs(root: Object) -> frozenset[str]:
+    return _declared(root, frozenset())
+
+
+def _at(value: Value, dotted: str) -> Value:
+    for step in dotted.split("."):
+        if not is_dict(value):
+            return ABSENT
+        value = value.get(step, ABSENT)
+    return value
+
+
+def _logical_id(row: RefRow, held: Value) -> str | None:
+    holder: Value = ABSENT
+    found = held
+    if row.value is not None:
+        head, _, leaf = row.value.rpartition(".")
+        holder = _at(held, head) if head else held
+        found = holder.get(leaf, ABSENT) if is_dict(holder) else ABSENT
+    if not isinstance(found, str) or not found:
+        return None
+    if row.types is not None and (
+        not is_dict(holder) or holder.get("type") not in row.types
+    ):
+        return None
+    return found.lower()
+
+
+def _below(node: Node, value: Value) -> list[tuple[Node, Value]]:
+    match node:
+        case List(item) if is_list(value):
+            return [(item, entry) for entry in value]
+        case Map(_, item) if is_dict(value):
+            return [(item, entry) for entry in value.values()]
+        case Tuple(items) if is_list(value):
+            return list(zip(items, value, strict=False))
+        case Union(variants):
+            return [(variant, value) for variant in variants]
         case _:
             return []
 
 
-def ref_row_owners(root: Object) -> tuple[OwnedPattern, ...]:
-    found = _owners(root, (), None, frozenset())
-    return tuple(OwnedPattern(steps) for steps in dict.fromkeys(found))
+def _keys_of(node: Node, value: Value, segment: int, out: set[RowKey]) -> None:
+    if not isinstance(node, Object) or not is_dict(value):
+        for child, held in _below(node, value):
+            _keys_of(child, held, segment, out)
+        return
+    for field in node.fields:
+        held = field.held_value(value)
+        if isinstance(held, Absent):
+            continue
+        row = field.annotation(RefRow)
+        if row is not None and not row.row_only and row.name is not None:
+            logical_id = _logical_id(row, held)
+            if logical_id is not None:
+                out.add(RowKey(row.name, logical_id, segment))
+        _keys_of(field.node, held, segment, out)
+
+
+def derive(root: Object, value: Json) -> frozenset[RowKey]:
+    field = root.by_wire_or_key.get(SEGMENTS)
+    if field is None or not isinstance(field.node, List) or not is_dict(value):
+        return frozenset()
+    entries = field.held_value(value)
+    if not is_list(entries):
+        return frozenset()
+    found: set[RowKey] = set()
+    for entry in entries:
+        segment = _at(entry, SEGMENT_ID_AT)
+        if isinstance(segment, int) and not isinstance(segment, bool):
+            _keys_of(field.node.item, entry, segment, found)
+    return frozenset(found)
+
+
+def _rows(held: Json | None) -> list[Json]:
+    if held is None:
+        return []
+    return list(held) if is_list(held) else [held]
+
+
+def _held_keys(
+    rows_read: Mapping[str, Json], names: frozenset[str], key_of: KeyOf
+) -> frozenset[RowKey]:
+    keys = (key_of(name, row) for name in names for row in _rows(rows_read.get(name)))
+    return frozenset(key for key in keys if key is not None)
+
+
+def plan_rows(
+    root: Object,
+    read: Json,
+    payload: Json,
+    rows_read: Mapping[str, Json],
+    key_of: KeyOf,
+) -> RowsPlanned:
+    before = derive(root, read)
+    after = derive(root, payload)
+    added, removed = after - before, before - after
+    held = _held_keys(rows_read, client_refs(root), key_of)
+    findings = tuple(
+        Note(Path(()), "ref_row_disagrees", (key.ref, key.logical_id))
+        for key in sorted((before ^ held) - added - removed)
+    )
+    return RowsPlanned(added, removed, findings)
+
+
+def rows_sent(
+    rows_read: Mapping[str, Json],
+    planned: RowsPlanned,
+    key_of: KeyOf,
+    build: RowBuilder,
+) -> dict[str, Json]:
+    changed = {key.ref for key in planned.added | planned.removed}
+    sent: dict[str, Json] = {}
+    for name, held in rows_read.items():
+        if name not in changed:
+            sent[name] = held
+            continue
+        kept = [
+            row
+            for row in _rows(held)
+            if (key := key_of(name, row)) is None or key not in planned.removed
+        ]
+        if kept:
+            sent[name] = kept
+    for key in sorted(planned.added):
+        rows = _rows(sent.get(key.ref))
+        if not any(key_of(key.ref, row) == key for row in rows):
+            sent[key.ref] = [*rows, build(key)]
+    return sent

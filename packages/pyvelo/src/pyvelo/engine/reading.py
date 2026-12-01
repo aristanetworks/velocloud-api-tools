@@ -106,8 +106,8 @@ from pyvelo.engine.records import (
     DocumentError,
     DocumentRule,
     Note,
-    NoteRule,
     Reading,
+    ReadingNote,
 )
 from pyvelo.engine.schema import (
     Field,
@@ -902,7 +902,7 @@ class Reader:
             case Entries():
                 return self.map_value(at, stmt, old, profile)
 
-    def note(self, where: Path, rule: NoteRule, names: tuple[str, ...] = ()) -> None:
+    def note(self, where: Path, rule: ReadingNote, names: tuple[str, ...] = ()) -> None:
         if self.strict_names and rule != "not_idempotent":
             raise DocumentError(where, rule, {"names": list(names)})
         self.notes.append(Note(where, rule, names))

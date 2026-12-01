@@ -1,4 +1,4 @@
-# engine_save_parity: 17 lines: old_accident 1, ref_row_unowned 0, slice_defect 0, template 16
+# engine_save_parity: 17 lines: old_accident 1, slice_defect 0, template 16
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-edge]	firewall	edge	data.segments[Global Segment].outbound[new]	template	a225955f
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-profile]	firewall	profile	data.segments[Global Segment].outbound[new]	template	a225955f
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_edge_rules_add_delete_reorder	firewall	edge	data.segments[Global Segment].outbound[c]	template	1ed5f575

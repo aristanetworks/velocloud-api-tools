@@ -41,13 +41,13 @@ type DocumentRule = Literal[
     "compose",
     "not_expressible",
     "flag_contradicts",
-    "ref_row_unowned",
     "choice_and_field",
     "choice_unsupported",
 ]
 
 
-type NoteRule = Literal["nothing_to_delete", "close_name", "not_idempotent"]
+type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]
+type NoteRule = ReadingNote | Literal["ref_row_disagrees"]
 
 
 class DocumentError(ValueError):

@@ -110,6 +110,7 @@ class RefRow:
     value: str | None = None
     scope: str | None = None
     level: str | None = None
+    types: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

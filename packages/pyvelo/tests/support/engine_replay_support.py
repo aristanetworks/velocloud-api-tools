@@ -16,7 +16,7 @@ from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json
 from pyvelo.engine.json import is_dict, same_json
 from pyvelo.engine.pairing import pair_items
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep
+from pyvelo.engine.paths import AtStep
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -517,7 +517,6 @@ def touches(sets: Sequence[Steps], difference: Difference) -> bool:
 REASONS: Final[tuple[str, ...]] = (
     "not_replayable",
     "old_accident",
-    "ref_row_unowned",
     "slice_defect",
     "template",
 )
@@ -726,16 +725,6 @@ def _moved(capture: Capture) -> str | None:
     return None
 
 
-def _refused_at(error: DocumentError) -> str:
-    return render(
-        tuple(
-            _item(str(step.key)) if isinstance(step, ItemStep) else str(step.wire)
-            for step in error.path.steps
-            if isinstance(step, FieldStep | ItemStep)
-        )
-    )
-
-
 async def replay_lines(capture: Capture) -> list[Line]:
     reason, kept = unreplayable(capture)
     module = cast("str", capture.first_module)
@@ -760,8 +749,6 @@ async def replay_lines(capture: Capture) -> list[Line]:
             client, target_of(capture, client), module, documents[0]
         )
     except DocumentError as error:
-        if error.rule == "ref_row_unowned":
-            return [line(_refused_at(error), "ref_row_unowned", "-")]
         return [line("-", "slice_defect", f"refused: {error.rule}")]
     except Exception as error:  # noqa: BLE001 (any failure of the slice is a row)
         return [line("-", "slice_defect", f"raised {type(error).__name__}")]

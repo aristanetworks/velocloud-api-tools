@@ -9,13 +9,14 @@ from engine_save_support import (
     qos_rule,
 )
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
-from pyvelo.engine.contracts import MODULES, RowPlan, plan_row, ref_row_patterns
+from pyvelo.engine.contracts import MODULES, RowPlan, plan_row
+from pyvelo.engine.derive import RowKey, RowsPlanned, client_refs
 from pyvelo.engine.diff import Add, Set
 from pyvelo.engine.json import Json, copy_json, same_json
-from pyvelo.engine.owned import AnyItem
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.records import Context, Note
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 ROUTE = "edge2EdgeRouteAction"
 SERVICE = "a6a6a6a6-a6a6-4a6a-8a6a-a6a6a6a6a6a6"
@@ -91,95 +92,104 @@ def test_a_module_with_no_contract_is_refused() -> None:
         _ = plan_row("deviceSettings", {}, {}, ctx("deviceSettings"))
 
 
-REFUSED: dict[str, dict[str, Any]] = {
-    "an_entry_deleted": {"hubbed": route({HUB_A.name: {"_op": "delete"}})},
-    "an_entry_changed": {"hubbed": route({HUB_A.name: {"edgeId": 99}})},
-    "a_rule_with_entries_deleted": {"hubbed": {"_op": "delete"}},
-    "a_rule_with_entries_added": {"more": hub_rule()},
+OTHER_SERVICE = "b7b7b7b7-b7b7-4b7b-8b7b-b7b7b7b7b7b7"
+HUB_KEY = RowKey("deviceSettings:backHaulEdge", SERVICE, 0)
+OTHER_KEY = RowKey("deviceSettings:backHaulEdge", OTHER_SERVICE, 0)
+HUB_ROW: Json = {"ref": HUB_KEY.ref, "logicalId": SERVICE, "segmentObjectId": 501}
+REFS: Json = {HUB_KEY.ref: [HUB_ROW]}
+
+
+def key_of(name: str, row: Json) -> RowKey | None:
+    assert isinstance(row, dict)
+    return RowKey(name, str(row["logicalId"]), 0)
+
+
+def rows(document: Json, layer: Layer = "profile") -> RowsPlanned:
+    plan = plan_row("QOS", QOS, document, ctx("QOS", layer), refs=REFS, key_of=key_of)
+    return plan.rows
+
+
+CHANGES: dict[str, tuple[dict[str, Any], set[RowKey], set[RowKey]]] = {
+    "an_entry_deleted": (
+        {"hubbed": route({HUB_A.name: {"_op": "delete"}})},
+        set(),
+        {HUB_KEY},
+    ),
+    "a_rule_with_entries_deleted": ({"hubbed": {"_op": "delete"}}, set(), {HUB_KEY}),
+    "an_entry_changed_to_another_service": (
+        {
+            "hubbed": route(
+                {HUB_A.name: {"logicalId": OTHER_SERVICE}},
+            )
+        },
+        {OTHER_KEY},
+        {HUB_KEY},
+    ),
+    "a_rule_with_entries_added": ({"more": hub_rule()}, set(), set()),
+    "an_entry_of_another_field": (
+        {"hubbed": route({HUB_A.name: {"edgeId": 99}})},
+        set(),
+        set(),
+    ),
+    "another_field_of_the_rule": ({"hubbed": {"match": {"dscp": 7}}}, set(), set()),
+    "a_rule_without_entries_added": ({"plain": plain_rule()}, set(), set()),
+    "a_rule_without_entries_deleted": ({"web": {"_op": "delete"}}, set(), set()),
 }
 
-ALLOWED: dict[str, dict[str, Any]] = {
-    "another_field_of_the_rule": {"hubbed": {"match": {"dscp": 7}}},
-    "a_rule_without_entries_added": {"plain": plain_rule()},
-    "a_rule_without_entries_deleted": {"web": {"_op": "delete"}},
-}
 
-
-@pytest.mark.parametrize("case", list(REFUSED))
+@pytest.mark.parametrize("case", list(CHANGES))
 @pytest.mark.parametrize("layer", ["edge", "profile"])
-def test_an_edit_of_a_backhaul_list_is_refused_as_an_unowned_ref_row(
+def test_an_edit_plans_the_rows_the_data_difference_gives(
     case: str, layer: Layer
 ) -> None:
-    document = in_global("rules", REFUSED[case])
-    with pytest.raises(DocumentError) as raised:
-        _ = plan_row("QOS", QOS, document, ctx("QOS", layer))
-    assert raised.value.rule == "ref_row_unowned"
+    document, added, removed = CHANGES[case]
+    planned = rows(in_global("rules", document), layer)
+    assert (set(planned.added), set(planned.removed)) == (added, removed)
 
 
-@pytest.mark.parametrize("case", list(ALLOWED))
-def test_an_edit_that_leaves_every_backhaul_list_alone_is_planned(case: str) -> None:
-    plan = plan_row("QOS", QOS, in_global("rules", ALLOWED[case]), ctx("QOS"))
-    assert plan.changed
-
-
-def test_the_refusal_names_the_edit_it_is_about() -> None:
-    document = in_global("rules", REFUSED["an_entry_deleted"])
-    with pytest.raises(DocumentError) as raised:
-        _ = plan_row("QOS", QOS, document, ctx("QOS"))
-    assert raised.value.path.steps[-2] == FieldStep("backhaulEdges")
+@pytest.mark.parametrize("case", list(CHANGES))
+def test_an_edit_that_touches_a_backhaul_list_is_planned(case: str) -> None:
+    document = in_global("rules", CHANGES[case][0])
+    assert plan_row("QOS", QOS, document, ctx("QOS"), refs=REFS, key_of=key_of).changed
 
 
 DEFAULT = "Default-Internet-UDP"
 
-DEFAULTS_REFUSED: dict[str, dict[str, Any]] = {
-    "an_entry_added": {
-        DEFAULT: route({HUB_A.logical_id: backhaul_entry(HUB_A, SERVICE)})
-    },
-    "the_whole_route_config_set": {
-        DEFAULT: {
-            "action": {
-                ROUTE: {
-                    "routeCfg": {
-                        "type": "edge",
-                        "backhaulEdges": {
-                            HUB_A.logical_id: backhaul_entry(HUB_A, SERVICE)
-                        },
-                    }
-                }
-            }
-        }
-    },
-}
+
+def test_an_entry_added_to_a_default_rule_is_an_added_key() -> None:
+    entry = backhaul_entry(HUB_A, OTHER_SERVICE)
+    planned = rows(in_global("defaults", {DEFAULT: route({HUB_A.logical_id: entry})}))
+    assert (planned.added, planned.removed) == (frozenset({OTHER_KEY}), frozenset())
 
 
-@pytest.mark.parametrize("case", list(DEFAULTS_REFUSED))
-def test_an_edit_of_a_default_rules_backhaul_list_is_refused(case: str) -> None:
-    document = in_global("defaults", DEFAULTS_REFUSED[case])
-    with pytest.raises(DocumentError) as raised:
-        _ = plan_row("QOS", QOS, document, ctx("QOS"))
-    assert raised.value.rule == "ref_row_unowned"
+def test_the_route_config_of_a_default_rule_set_whole_adds_its_keys() -> None:
+    config = {
+        "type": "edge",
+        "backhaulEdges": {
+            HUB_A.logical_id: backhaul_entry(HUB_A, OTHER_SERVICE),
+        },
+    }
+    document = in_global(
+        "defaults", {DEFAULT: {"action": {ROUTE: {"routeCfg": config}}}}
+    )
+    assert rows(document).added == frozenset({OTHER_KEY})
 
 
 def test_an_edit_of_a_default_rule_beside_the_backhaul_list_is_planned() -> None:
     document = in_global("defaults", {DEFAULT: {"action": {ROUTE: {"vlanId": 5}}}})
-    assert plan_row("QOS", QOS, document, ctx("QOS")).changed
+    plan = plan_row("QOS", QOS, document, ctx("QOS"))
+    assert plan.changed
+    assert plan.rows.added == plan.rows.removed == frozenset()
 
 
-def test_the_refused_lists_are_found_from_the_models() -> None:
-    found = {
-        "/".join(
-            "*" if isinstance(step, AnyItem) else cast("FieldStep", step).wire
-            for step in pattern.steps
-        )
-        for pattern in ref_row_patterns("QOS")
-    }
-    assert {
-        f"segments/*/{list_}/*/action/{action}/routeCfg/backhaulEdges"
-        for list_ in ("rules", "defaults")
-        for action in (
-            "edge2EdgeRouteAction",
-            "edge2DataCenterRouteAction",
-            "edge2CloudRouteAction",
-        )
-    } == found
-    assert ref_row_patterns("firewall") == ()
+def test_a_plan_with_no_rows_read_plans_the_rows_against_an_empty_set() -> None:
+    plan = plan_row(
+        "QOS", QOS, in_global("rules", {"web": {"match": {"dscp": 7}}}), ctx("QOS")
+    )
+    assert plan.rows.findings == (
+        Note(Path(()), "ref_row_disagrees", (HUB_KEY.ref, SERVICE)),
+    )
+
+
+def test_a_firewall_module_has_no_client_refs() -> None:
+    assert client_refs(schema_of(MODULE_ROOTS["firewall"])) == frozenset()
