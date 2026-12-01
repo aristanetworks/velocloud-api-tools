@@ -771,7 +771,8 @@ def settled(planned: SlicePlan) -> bool:
 
 
 def finding_rules(planned: SlicePlan) -> Counter[str]:
-    return Counter(note.rule for note in planned.findings)
+    found = [note.rule for note in planned.findings]
+    return Counter([*found, *(repair.kind for repair in planned.repairs)])
 
 
 def differences(sent: dict[str, Any], stored: dict[str, Any]) -> list[str]:
@@ -1474,6 +1475,6 @@ async def test_stored_backhaul_and_destination_rules_export_and_plan_nothing(
     bad = {k: n for k, n in outcomes.items() if not k.endswith(" unchanged")}
     check(not bad, f"exports that do not plan nothing: {sorted(bad.items())}")
     check(
-        set(notes) <= {"ref_row_disagrees", "hubs_auto"},
-        f"findings beyond the two counted: {sorted(set(notes))}",
+        set(notes) <= {"ref_row_disagrees", "hubs_auto", "nsd_via_edge_auto"},
+        f"findings beyond the three counted: {sorted(set(notes))}",
     )

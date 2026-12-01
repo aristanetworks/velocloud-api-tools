@@ -6,6 +6,7 @@ from pyvelo.engine.diff import Edit, apply
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.records import Context, Reading
+from pyvelo.engine.repairs import Repair, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 MODULES: Final = ("firewall", "QOS")
@@ -18,6 +19,7 @@ class RowPlan:
     payload: Json
     changed: bool
     rows: RowsPlanned
+    repairs: tuple[Repair, ...]
 
 
 def _no_key(_name: str, _row: Json) -> None:
@@ -41,4 +43,5 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     payload = apply(root, edits, raw, ctx.scope)
     rows_read = refs if is_dict(refs) else {}
     rows = plan_rows(root, raw, payload, rows_read, key_of or _no_key)
-    return RowPlan(reading, edits, payload, bool(edits), rows)
+    repairs = stored_repairs(root, raw, ctx.scope)
+    return RowPlan(reading, edits, payload, bool(edits), rows, repairs)

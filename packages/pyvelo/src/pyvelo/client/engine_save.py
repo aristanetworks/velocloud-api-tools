@@ -45,6 +45,7 @@ from pyvelo.engine.derive import RowKey, rows_sent
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError, Note
+from pyvelo.engine.repairs import Repair
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
 
@@ -92,6 +93,11 @@ class SlicePlan:
     def findings(self) -> tuple[Note, ...]:
         """The reading's notes and what disagrees in the rows read."""
         return (*self.row.reading.notes, *self.row.rows.findings)
+
+    @property
+    def repairs(self) -> tuple[Repair, ...]:
+        """The stored items to repair, each with the document that fixes it."""
+        return self.row.repairs
 
 
 async def _read(

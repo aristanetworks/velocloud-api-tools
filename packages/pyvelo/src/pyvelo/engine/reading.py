@@ -1779,7 +1779,7 @@ def read_parsed(
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
     return Reading(
         value,
-        notes=(*reader.notes, *choices.stored_repairs(parsed.root, stored, ctx.scope)),
+        notes=tuple(reader.notes),
         pins=tuple(reader.pins),
         reached=tuple(dict.fromkeys(reader.reached)),
         ordered=tuple(dict.fromkeys(reader.ordered)),

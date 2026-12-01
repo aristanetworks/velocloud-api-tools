@@ -136,7 +136,7 @@ def nsd_rule_parts(
         "edge2DataCenterRouteAction",
         "edge2CloudRouteAction",
     )
-    policies = ("auto", "auto" if via_edge else "gateway", "gateway")
+    policies = ("auto", "direct" if via_edge else "gateway", "gateway")
     action: dict[str, Json] = {"routeType": "edge2DataCenter"}
     for route, policy in zip(routes, policies, strict=True):
         action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
@@ -144,7 +144,7 @@ def nsd_rule_parts(
     data_center["routeCfg"] = {
         "name": nsd.name,
         "logicalId": logical_id,
-        "bypassGateway": False,
+        "bypassGateway": via_edge,
     }
     match: dict[str, Json] = {
         "ipVersion": family,

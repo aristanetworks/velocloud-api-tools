@@ -48,7 +48,7 @@ type DocumentRule = Literal[
 
 
 type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]
-type NoteRule = ReadingNote | Literal["ref_row_disagrees", "hubs_auto"]
+type NoteRule = ReadingNote | Literal["ref_row_disagrees"]
 
 
 class DocumentError(ValueError):

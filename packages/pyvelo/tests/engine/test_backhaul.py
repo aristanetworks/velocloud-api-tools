@@ -5,7 +5,7 @@ import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
-from pyvelo.engine import choices, pairing
+from pyvelo.engine import choices, pairing, repairs
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
@@ -361,10 +361,12 @@ def test_a_stored_rule_with_auto_selection_is_reported_for_repair(
     scope: Scope,
 ) -> None:
     held = with_auto(backhauled(scope, HUBS), value=True)
-    reading = reading_of(scope, held, {"priority": "high"})
-    (note,) = [n for n in reading.notes if n.rule == "hubs_auto"]
-    assert note.names == ("h1", "h2")
+    plan = plan_row("QOS", qos(held), web({"priority": "high"}), context(scope))
+    (repair,) = plan.repairs
+    assert repair.kind == "hubs_auto"
+    assert repair.reason == {"hubs": ["h1", "h2"]}
     fix: dict[str, Json] = {"network_service": HUBS}
+    assert repair.fix == web(fix)
     fixed = reading_of(scope, held, fix)
     edits = plan_edits(QOS, qos(held), fixed, scope)
     assert [e.path.steps[-1] for e in edits] == [
@@ -777,8 +779,9 @@ def test_a_stored_auto_rule_is_reported_when_the_document_names_another_rule(
     document_ = nest(RULES, {"Other": {"priority": "high"}})
     plan = plan_row("QOS", held, document_, context(scope))
     assert plan.changed
-    (note,) = [n for n in plan.reading.notes if n.rule == "hubs_auto"]
-    assert note.names == ("h1", "h2")
+    (repair,) = plan.repairs
+    assert repair.kind == "hubs_auto"
+    assert repair.reason == {"hubs": ["h1", "h2"]}
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -786,9 +789,9 @@ def test_a_stored_auto_rule_is_reported_with_no_document(scope: Scope) -> None:
     held = qos(auto_rule(scope), other_rule(scope), with_name(direct(scope), "Third"))
     plan = plan_row("QOS", held, {}, context(scope))
     assert not plan.changed
-    (note,) = [n for n in plan.reading.notes if n.rule == "hubs_auto"]
-    assert note.names == ("h1", "h2")
-    assert note.path.steps[-1] == ItemStep("Auto")
+    (repair,) = plan.repairs
+    assert repair.reason == {"hubs": ["h1", "h2"]}
+    assert repair.path.steps[-1] == ItemStep("Auto")
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -798,14 +801,14 @@ def test_every_stored_auto_rule_is_reported_once(scope: Scope) -> None:
     plan = plan_row(
         "QOS", held, nest(RULES, {"Auto": {"priority": "low"}}), context(scope)
     )
-    assert [n.rule for n in plan.reading.notes].count("hubs_auto") == 2
+    assert [r.kind for r in plan.repairs] == ["hubs_auto", "hubs_auto"]
 
 
 @pytest.mark.parametrize("scope", SCOPES)
 def test_a_rule_that_does_not_hold_auto_selection_is_not_reported(scope: Scope) -> None:
     held = qos(with_name(backhauled(scope, HUBS), "Hubs"), other_rule(scope))
     plan = plan_row("QOS", held, {}, context(scope))
-    assert [n for n in plan.reading.notes if n.rule == "hubs_auto"] == []
+    assert plan.repairs == ()
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -819,8 +822,9 @@ def test_an_auto_entry_with_no_name_is_reported_with_no_names_to_fix_by(
     assert is_dict(first)
     del first["name"]
     plan = plan_row("QOS", qos(held), {}, context(scope))
-    (note,) = [n for n in plan.reading.notes if n.rule == "hubs_auto"]
-    assert note.names == ()
+    (repair,) = plan.repairs
+    assert repair.reason == {"hubs": [None, "h2"]}
+    assert repair.fix is None
 
 
 def broken(
@@ -971,12 +975,12 @@ def test_the_stored_repairs_of_a_large_module_key_each_list_at_most_once(
     rules = [with_name(copy_json(plain), f"rule{i}") for i in range(size)]
     held = qos(*rules)
     calls = counting_keys(monkeypatch)
-    assert choices.stored_repairs(QOS, held, scope) == ()
+    assert repairs.stored_repairs(QOS, held, scope) == ()
     assert calls == []
     rules[1500] = with_name(auto_rule(scope), "rule1500")
-    (note,) = choices.stored_repairs(QOS, qos(*rules), scope)
-    assert note.rule == "hubs_auto"
-    assert note.path.steps[-1] == ItemStep("rule1500")
+    (repair,) = repairs.stored_repairs(QOS, qos(*rules), scope)
+    assert repair.kind == "hubs_auto"
+    assert repair.path.steps[-1] == ItemStep("rule1500")
     assert len(calls) <= 2 * size
 
 

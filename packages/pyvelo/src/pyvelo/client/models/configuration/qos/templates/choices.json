@@ -13,9 +13,7 @@
       "at": "action.edge2CloudRouteAction.routeCfg.backhaulEdgesAutoSelection",
       "value": true,
       "form": "hubs: auto",
-      "instead": "hubs: [names]",
-      "note": "hubs_auto",
-      "names": "action.edge2CloudRouteAction.routeCfg.backhaulEdges"
+      "instead": "hubs: [names]"
     }
   ],
   "choices": [
@@ -210,19 +208,11 @@
       },
       "values": {
         "via_edge": {
-          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "auto"}}},
+          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "direct"}}},
+          "whole": {"action.edge2DataCenterRouteAction.routeCfg": {"bypassGateway": true}},
           "family": "service",
           "holds": [
-            {"action": {"edge2DataCenterRouteAction": {"routeCfg": {"bypassGateway": true}}}},
-            {"action": {"edge2DataCenterRouteAction": {"routePolicy": "direct"}}},
-            {
-              "action": {
-                "edge2DataCenterRouteAction": {
-                  "routePolicy": "direct",
-                  "routeCfg": {"bypassGateway": true}
-                }
-              }
-            }
+            {"action": {"edge2DataCenterRouteAction": {"routeCfg": {"bypassGateway": false}}}}
           ]
         },
         "via_gateway": {

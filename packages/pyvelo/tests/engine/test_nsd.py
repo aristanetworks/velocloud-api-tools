@@ -108,7 +108,7 @@ def to(name: str, **more: Json) -> dict[str, Json]:
 
 def wire_rule(scope: Scope, nsd: NetworkServiceIdentity) -> Json:
     logical_id = str(nsd.logical_id)
-    center = "auto" if nsd is VE else "gateway"
+    center = "direct" if nsd is VE else "gateway"
     template = template_of(qos_rule_place(), scope)
     held_match = cast("dict[str, Json]", template["match"])
     match, _ = nsd_rule_parts(nsd, "CS0")
@@ -131,7 +131,7 @@ def wire_rule(scope: Scope, nsd: NetworkServiceIdentity) -> Json:
                     "routeCfg": {
                         "name": nsd.name,
                         "logicalId": logical_id,
-                        "bypassGateway": False,
+                        "bypassGateway": nsd is VE,
                     },
                     "linkOuterDscpTag": "CS0",
                 },
@@ -164,10 +164,9 @@ def older_via_edge(scope: Scope) -> dict[str, Json]:
     rule = stored_nsd(scope, VE)
     center = at(rule, CENTER)
     assert is_dict(center)
-    center["routePolicy"] = "direct"
     center["routeCfg"] = {
         **cast("dict[str, Json]", center["routeCfg"]),
-        "bypassGateway": True,
+        "bypassGateway": False,
     }
     return rule
 
@@ -204,17 +203,33 @@ def test_a_rule_stating_only_its_destination_via_edge_is_the_wire_rule(
     scope: Scope,
 ) -> None:
     read = read_rule(scope, None, to("ve"))
+    assert read == wire_rule(scope, VE)
     captured = over(
         wire_rule(scope, VE),
-        {"action": {"allowConditionalBh": False, "userDisableConditionalBh": False}},
+        {
+            "action": {
+                "allowConditionalBh": False,
+                "userDisableConditionalBh": False,
+                "edge2DataCenterRouteAction": {
+                    "routePolicy": "auto",
+                    "routeCfg": {"bypassGateway": False},
+                },
+            }
+        },
     )
     differ = {
         path
         for path, leaf in leaf_paths(read).items()
         if leaf_paths(captured).get(path) != leaf
     }
-    assert differ == {FLAGS[1]}
+    assert differ == {
+        FLAGS[1],
+        f"{CENTER}.routePolicy",
+        f"{CENTER}.routeCfg.bypassGateway",
+    }
     assert flags_of(read) == (False, True)
+    assert at(read, f"{CENTER}.routePolicy") == "direct"
+    assert at(read, f"{CENTER}.routeCfg.bypassGateway") is True
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -226,6 +241,7 @@ def test_the_two_kinds_differ_only_in_policy_and_target(scope: Scope) -> None:
     assert {path for path in ve if gw[path] != ve[path]} == {
         "match.ipVersion",
         "match.dip",
+        f"{CENTER}.routeCfg.bypassGateway",
         f"{CENTER}.routeCfg.logicalId",
         f"{CENTER}.routeCfg.name",
         f"{CENTER}.routePolicy",
@@ -591,7 +607,7 @@ def test_a_later_field_beside_an_earlier_nsd_composes() -> None:
     assert composed == web(to("gw", match={"dport_low": 80}, priority="low"))
 
 
-LAYOUTS = ("direct", "css", "gw", "ve", "older", "gw_cs1", "ve_bare")
+LAYOUTS = ("direct", "css", "gw", "ve", "older", "ve_auto", "gw_cs1", "ve_bare")
 
 
 @st.composite
@@ -612,6 +628,8 @@ def stored_rules(draw: st.DrawFn, scope: Scope) -> dict[str, Json]:
         rule = css_rule(scope)
     elif kind == "older":
         rule = older_via_edge(scope)
+    elif kind == "ve_auto":
+        rule = via_edge_layout(scope, "auto", bypass=draw(st.booleans()))
     elif kind == "gw_cs1":
         rule = stored_nsd(scope, GW, tag="CS1")
     elif kind == "ve_bare":
@@ -732,18 +750,41 @@ def via_edge_layout(scope: Scope, policy: str, *, bypass: bool) -> dict[str, Jso
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-@pytest.mark.parametrize("policy", ["auto", "direct"])
 @pytest.mark.parametrize("bypass", [False, True])
-def test_every_via_edge_layout_exports_nsd_and_restating_it_sends_nothing(
-    scope: Scope, policy: str, *, bypass: bool
+def test_a_direct_via_edge_layout_exports_nsd_and_restating_it_sends_nothing(
+    scope: Scope, *, bypass: bool
 ) -> None:
-    rule = via_edge_layout(scope, policy, bypass=bypass)
+    rule = via_edge_layout(scope, "direct", bypass=bypass)
     assert says_and_changes(scope, rule, VE) == (True, True)
     held = qos(rule)
     plan = plan_row("QOS", held, web(to("ve")), ctx_of(scope))
     assert not plan.changed
+    assert plan.repairs == ()
     reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
     assert plan_edits(QOS, held, reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("bypass", [False, True])
+def test_an_auto_via_edge_layout_exports_fields_and_restating_it_writes_direct(
+    scope: Scope, *, bypass: bool
+) -> None:
+    rule = via_edge_layout(scope, "auto", bypass=bypass)
+    assert says_and_changes(scope, rule, VE) == (False, False)
+    held = qos(rule)
+    (shown,) = rules_of(named(QOS, held, scope))
+    assert at(shown, "match.nsd") is None
+    reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    assert plan_edits(QOS, held, reading, scope) == ()
+    plan = plan_row("QOS", held, web(to("ve")), ctx_of(scope))
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, f"{CENTER}.routePolicy") == "direct"
+    assert at(sent, f"{CENTER}.routeCfg.bypassGateway") is True
+    assert [e.path.steps[-1] for e in plan.edits] == (
+        [FieldStep("routePolicy")]
+        if bypass
+        else [FieldStep("routePolicy"), FieldStep("bypassGateway")]
+    )
 
 
 @pytest.mark.parametrize("scope", SCOPES)
