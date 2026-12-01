@@ -326,19 +326,6 @@ def _change(row: Json, key: RowKey, segments: _Segments, *, added: bool) -> RefC
     )
 
 
-def _removed(basis: _Basis, sent: Mapping[str, Json]) -> list[RefChange]:
-    gone: list[RefChange] = []
-    for name, held in basis.refs.items():
-        kept = sent.get(name)
-        for read in held if is_list(held) else [held]:
-            if any(read is row for row in (kept if is_list(kept) else [kept])):
-                continue
-            key = basis.segments.key_of(name, read)
-            if key is not None:
-                gone.append(_change(read, key, basis.segments, added=False))
-    return gone
-
-
 async def _with_rows(basis: _Basis, row: RowPlan, plan: ModulePlan) -> ModulePlan:
     planned, segments = row.rows, basis.segments
     if plan.operation == "none" or not (planned.added or planned.removed):
@@ -353,7 +340,8 @@ async def _with_rows(basis: _Basis, row: RowPlan, plan: ModulePlan) -> ModulePla
         return new
 
     sent = rows_sent(basis.refs, planned, segments.key_of, build)
-    return replace(plan, refs=sent, ref_changes=(*_removed(basis, sent), *built))
+    removed = [_change(row, key, segments, added=False) for key, row in sent.dropped]
+    return replace(plan, refs=sent.rows, ref_changes=(*removed, *built))
 
 
 async def plan_module_document(

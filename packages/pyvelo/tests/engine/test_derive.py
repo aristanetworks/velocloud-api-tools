@@ -1,4 +1,4 @@
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from hypothesis import event, given
@@ -214,7 +214,8 @@ def test_e2_rows_sent_are_the_rows_read_with_the_derived_difference_applied(
         built.append(key)
         return {**row_of(key, -1), "built": True}
 
-    sent = rows_sent(rows_read, planned, key_of, build)
+    result = rows_sent(rows_read, planned, key_of, build)
+    sent = result.rows
     held = set(_keys_held(rows_read))
     assert set(_keys_held(sent)) == (held - planned.removed) | planned.added
     assert built == sorted(planned.added - held)
@@ -233,6 +234,13 @@ def test_e2_rows_sent_are_the_rows_read_with_the_derived_difference_applied(
         if not (is_dict(each) and each.get("built"))
     ]
     assert sorted(map(str, kept)) == sorted(map(str, sent_old))
+    dropped = [
+        (key, each)
+        for name, rows in rows_read.items()
+        for each in (rows if is_list(rows) else [rows])
+        if (key := key_of(name, each)) in planned.removed
+    ]
+    assert result.dropped == tuple(dropped)
     disagreeing = (derive(ROOT, read) ^ held) - planned.added - planned.removed
     assert sorted(planned.findings, key=lambda n: n.names) == sorted(
         (
@@ -318,7 +326,7 @@ def test_a_target_changed_from_a_to_b_is_a_remove_of_a_and_an_add_of_b() -> None
     found = planned(read, payload, rows)
     assert found.added == {RowKey(DATA_CENTER, CLOUD[1], 0)}
     assert found.removed == {RowKey(DATA_CENTER, CLOUD[0], 0)}
-    sent = rows_sent(rows, found, key_of, lambda key: row_of(key, 9))
+    sent = rows_sent(rows, found, key_of, lambda key: row_of(key, 9)).rows
     assert sent == {DATA_CENTER: [row_of(RowKey(DATA_CENTER, CLOUD[1], 0), 9)]}
 
 
@@ -329,7 +337,9 @@ def test_the_row_of_a_target_another_rule_holds_stays() -> None:
     old = row_of(RowKey(DATA_CENTER, CLOUD[0], 0))
     found = planned(read, payload, {DATA_CENTER: [old]})
     assert found.removed == frozenset()
-    sent = rows_sent({DATA_CENTER: [old]}, found, key_of, lambda key: row_of(key, 9))
+    sent = rows_sent(
+        {DATA_CENTER: [old]}, found, key_of, lambda key: row_of(key, 9)
+    ).rows
     assert sent[DATA_CENTER] == [old, row_of(RowKey(DATA_CENTER, CLOUD[1], 0), 9)]
 
 
@@ -341,10 +351,10 @@ def test_removing_the_last_rule_of_a_key_read_twice_removes_both_rows() -> None:
     }
     read = module(entry(0, [rule("a", **css(CLOUD[0])), rule("b", **css(CLOUD[0]))]))
     both_gone = planned(read, module(entry(0, [])), rows)
-    sent = rows_sent(rows, both_gone, key_of, lambda _: {})
+    sent = rows_sent(rows, both_gone, key_of, lambda _: {}).rows
     assert sent == {WSS: [{"logicalId": "w"}]}
     one_gone = planned(read, module(entry(0, [rule("b", **css(CLOUD[0]))])), rows)
-    assert rows_sent(rows, one_gone, key_of, lambda _: {}) == rows
+    assert rows_sent(rows, one_gone, key_of, lambda _: {}).rows == rows
 
 
 def test_a_row_held_alone_as_an_object_is_removed_and_listed_when_added() -> None:
@@ -352,9 +362,9 @@ def test_a_row_held_alone_as_an_object_is_removed_and_listed_when_added() -> Non
     rows: dict[str, Json] = {HUB_REF: row_of(key, 1)}
     read = module(entry(0, [rule("a", **hub(HUBS[0]))]))
     gone = planned(read, module(entry(0, [])), rows)
-    assert rows_sent(rows, gone, key_of, lambda _: {}) == {}
+    assert rows_sent(rows, gone, key_of, lambda _: {}).rows == {}
     again = planned(module(entry(0, [])), read, {})
-    sent = rows_sent({}, again, key_of, lambda k: row_of(k, 3))
+    sent = rows_sent({}, again, key_of, lambda k: row_of(k, 3)).rows
     assert sent == {HUB_REF: [row_of(key, 3)]}
 
 
@@ -365,7 +375,7 @@ def test_an_orphan_row_of_an_added_key_is_not_built_again() -> None:
         module(entry(2, [])), module(entry(2, [rule("a", **nsd(NSDS[0]))])), rows
     )
     assert found.added == {key}
-    assert rows_sent(rows, found, key_of, lambda _: {"built": True}) == rows
+    assert rows_sent(rows, found, key_of, lambda _: {"built": True}).rows == rows
 
 
 def test_a_disagreeing_module_edited_elsewhere_keeps_its_rows_and_is_listed() -> None:
@@ -382,7 +392,7 @@ def test_a_disagreeing_module_edited_elsewhere_keeps_its_rows_and_is_listed() ->
         (orphan.ref, orphan.logical_id),
     }
     assert len(found.findings) == 3
-    assert rows_sent(rows, found, key_of, lambda _: {"built": True}) == rows
+    assert rows_sent(rows, found, key_of, lambda _: {"built": True}).rows == rows
 
 
 def test_a_disagreement_the_edit_touches_is_not_listed() -> None:
@@ -398,10 +408,33 @@ def test_a_row_of_a_name_no_one_declares_is_sent_as_read() -> None:
     found = planned(
         module(entry(0, [])), module(entry(0, [rule("a", **css(CLOUD[0]))])), rows
     )
-    sent = rows_sent(rows, found, key_of, lambda key: row_of(key, 1))
+    sent = rows_sent(rows, found, key_of, lambda key: row_of(key, 1)).rows
     assert sent[WSS] == rows[WSS]
     assert sent[OTHER] == rows[OTHER]
     assert set(sent) == {WSS, OTHER, DATA_CENTER}
+
+
+def test_rows_sent_reads_each_row_once_and_names_the_dropped_rows() -> None:
+    count = 5000
+    keys = [RowKey(DATA_CENTER, f"{n:032x}", 0) for n in range(count)]
+    rows: dict[str, Json] = {
+        DATA_CENTER: [row_of(key, n) for n, key in enumerate(keys)]
+    }
+    removed = frozenset(keys[::2])
+    added = frozenset(RowKey(DATA_CENTER, f"a{n:031x}", 0) for n in range(count))
+    calls: list[str] = []
+
+    def counted(name: str, row: Json) -> RowKey | None:
+        calls.append(name)
+        return key_of(name, row)
+
+    result = rows_sent(rows, RowsPlanned(added, removed, ()), counted, row_of)
+    assert len(calls) == count
+    assert [key for key, _ in result.dropped] == keys[::2]
+    held = rows[DATA_CENTER]
+    assert isinstance(held, list)
+    assert [row for _, row in result.dropped] == held[::2]
+    assert len(cast("list[Json]", result.rows[DATA_CENTER])) == count // 2 + count
 
 
 def test_the_client_refs_are_the_three_names_of_the_qos_module() -> None:

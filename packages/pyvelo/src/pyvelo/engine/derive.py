@@ -29,6 +29,12 @@ class RowsPlanned:
     findings: tuple[Note, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class RowsSent:
+    rows: dict[str, Json]
+    dropped: tuple[tuple[RowKey, Json], ...]
+
+
 def _declared(node: Node, seen: frozenset[type]) -> frozenset[str]:
     match node:
         case Object(cls) as obj if cls not in seen:
@@ -159,22 +165,29 @@ def rows_sent(
     planned: RowsPlanned,
     key_of: KeyOf,
     build: RowBuilder,
-) -> dict[str, Json]:
+) -> RowsSent:
+    """The rows read less those of removed keys, plus one row per added key."""
     changed = {key.ref for key in planned.added | planned.removed}
     sent: dict[str, Json] = {}
+    dropped: list[tuple[RowKey, Json]] = []
+    present: set[RowKey] = set()
     for name, held in rows_read.items():
         if name not in changed:
             sent[name] = held
             continue
-        kept = [
-            row
-            for row in _rows(held)
-            if (key := key_of(name, row)) is None or key not in planned.removed
-        ]
+        kept: list[Json] = []
+        for row in _rows(held):
+            key = key_of(name, row)
+            if key is not None and key in planned.removed:
+                dropped.append((key, row))
+                continue
+            kept.append(row)
+            if key is not None:
+                present.add(key)
         if kept:
             sent[name] = kept
     for key in sorted(planned.added):
-        rows = _rows(sent.get(key.ref))
-        if not any(key_of(key.ref, row) == key for row in rows):
-            sent[key.ref] = [*rows, build(key)]
-    return sent
+        if key not in present:
+            sent[key.ref] = [*_rows(sent.get(key.ref)), build(key)]
+            present.add(key)
+    return RowsSent(sent, tuple(dropped))
