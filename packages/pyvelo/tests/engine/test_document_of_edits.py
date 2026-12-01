@@ -293,6 +293,17 @@ def test_a_list_value_of_another_kind_of_site_keeps_nothing_of_the_stored_sites(
     _ = written(root, s, t, Scope(layer, "deviceSettings"))
 
 
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_a_removed_site_keeps_the_stored_sites_the_list_value_leaves_unstated(
+    layer: Layer,
+) -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    other: Json = {"logicalId": _NIL, **cast("dict[str, Json]", _GRE_SITE)}
+    s = _sites([_GRE_SITE, other])
+    t = _sites([_GRE_SITE])
+    _ = written(root, s, t, Scope(layer, "deviceSettings"))
+
+
 NOT_EXPRESSIBLE = (
     "a_stored_key_the_model_does_not_know",
     "a_map_entry_set_to_null",

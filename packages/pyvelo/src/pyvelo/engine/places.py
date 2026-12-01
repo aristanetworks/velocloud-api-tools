@@ -99,6 +99,11 @@ def _best_list(candidates: list[Node], value: list[Json]) -> Node:
     return max(candidates, key=lambda node: _score(node, value))
 
 
+def fits_better(node: Node, other: Node, value: Json) -> bool:
+    """Whether *value* holds more keys known to *node* than to *other*."""
+    return _score(node, value) > _score(other, value)
+
+
 def _pick(node: Union, value: Json) -> Node | None:
     if node.tag is not None:
         index = node.tag.read(value)

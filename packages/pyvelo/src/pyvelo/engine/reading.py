@@ -103,6 +103,7 @@ from pyvelo.engine.places import (
     Scope,
     entry_place,
     field_place,
+    fits_better,
     item_place,
     root_place,
 )
@@ -1059,7 +1060,8 @@ class Reader:
         match stmt:
             case Exact():
                 was = place_variant(here, old) if is_list(old) and old else None
-                if was is not None and was.node is not stmt.node:
+                given = [unparse(item) for item in stmt.items]
+                if was is not None and fits_better(stmt.node, was.node, given):
                     old = []
                 return self.list_value(at, stmt, old, profile)
             case Items():
