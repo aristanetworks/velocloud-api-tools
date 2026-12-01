@@ -151,9 +151,15 @@ def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
     composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: later})
     assert composed == {SERVICES: {"_exact": later}}
     held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
-    found = target(FIREWALL, composed, held, ctx=Context(EDGE_FW))
-    assert isinstance(found, dict)
-    assert found[SERVICES] == later
+    ctx = Context(EDGE_FW)
+    found = target(FIREWALL, composed, held, ctx=ctx)
+    in_turn = target(
+        FIREWALL,
+        {SERVICES: later},
+        target(FIREWALL, {SERVICES: None}, held, ctx=ctx),
+        ctx=ctx,
+    )
+    assert diff(FIREWALL, in_turn, found, EDGE_FW) == ()
 
 
 def test_an_exact_object_absorbs_what_composes_after_it() -> None:
@@ -294,6 +300,34 @@ def test_a_changed_value_inside_an_inheritable_field_is_the_later_value() -> Non
     p: Json = {SERVICES: {"loggingEnabled": True}}
     q: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
     assert compose(FIREWALL, p, q) == q
+
+
+_PROFILE_SERVICES: Json = {
+    SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}
+}
+
+
+def _edge_fw(doc: Json, s: Json) -> Json:
+    return target(FIREWALL, doc, s, ctx=Context(EDGE_FW, profile=_PROFILE_SERVICES))
+
+
+@pytest.mark.parametrize("s", [{}, {SERVICES: {"ssh": {"enabled": False}}}], ids=str)
+def test_an_object_after_an_inherited_null_reads_over_the_profile(s: Json) -> None:
+    p: Json = {SERVICES: None}
+    q: Json = {SERVICES: {"loggingEnabled": True}}
+    composed = compose(FIREWALL, p, q)
+    assert composed == {SERVICES: {"_exact": {"loggingEnabled": True}}}
+    t = _edge_fw(composed, s)
+    assert t[SERVICES] == {"loggingEnabled": True, "ssh": {"enabled": True}}
+    assert diff(FIREWALL, _edge_fw(q, _edge_fw(p, s)), t, EDGE_FW) == ()
+
+
+def test_an_empty_object_after_an_inherited_null_inherits() -> None:
+    s: Json = {SERVICES: {"loggingEnabled": True, "ssh": {"enabled": False}}}
+    composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: {}})
+    assert composed == {SERVICES: {"_exact": {}}}
+    assert SERVICES not in _edge_fw(composed, s)
+    assert SERVICES not in _edge_fw({SERVICES: {}}, _edge_fw({SERVICES: None}, s))
 
 
 @pytest.mark.parametrize("later", [True, {"_pin": True}], ids=str)

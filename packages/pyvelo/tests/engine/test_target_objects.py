@@ -513,15 +513,25 @@ def test_an_exact_object_equal_to_the_stored_one_plans_nothing() -> None:
     assert plan_edits(HOLDER, stored, reading, UNSCOPED) == ()
 
 
-def test_an_exact_object_on_an_inherited_edge_field_takes_nothing_of_the_profile() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "stored", [{}, {"services": {"ssh": {"enabled": False}, "loggingEnabled": True}}]
+)
+def test_an_exact_object_on_an_inheritable_edge_field_inherits_then_reads_its_body(
+    stored: Json,
+) -> None:
     profile: Json = {"services": {"loggingEnabled": True, "ssh": {"enabled": True}}}
     doc: Json = {"services": {"_exact": {"loggingEnabled": False}}}
     ctx = Context(EDGE_FW, profile=profile)
-    found = read_document(FIREWALL, doc, {}, ctx=ctx).value
+    found = read_document(FIREWALL, doc, stored, ctx=ctx).value
     assert is_dict(found)
-    services = found["services"]
-    assert is_dict(services)
-    assert "ssh" not in services
-    assert services["loggingEnabled"] is False
+    assert found["services"] == {"loggingEnabled": False, "ssh": {"enabled": True}}
+
+
+def test_an_empty_exact_object_on_an_inheritable_edge_field_inherits() -> None:
+    profile: Json = {"services": {"loggingEnabled": True}}
+    stored: Json = {"services": {"loggingEnabled": False}}
+    doc: Json = {"services": {"_exact": {}}}
+    ctx = Context(EDGE_FW, profile=profile)
+    found = read_document(FIREWALL, doc, stored, ctx=ctx).value
+    assert is_dict(found)
+    assert "services" not in found

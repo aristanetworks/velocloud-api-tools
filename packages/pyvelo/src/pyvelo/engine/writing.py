@@ -277,8 +277,10 @@ class _Writer:
         """The object stated exactly, where a key it drops has no other form."""
         obj = cast("Object", place.node)
         kept = {k: v for k, v in a.items() if obj.by_key(k) is None}
-        if place.field is None or any(
-            k not in b or not same_json(b[k], v) for k, v in kept.items()
+        if (
+            place.field is None
+            or layers.inherits_here(place.field, self.scope)
+            or any(k not in b or not same_json(b[k], v) for k, v in kept.items())
         ):
             raise error
         found = exactly(parse_at(place, strip_owned(place, b, self.scope), self.scope))

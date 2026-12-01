@@ -8,6 +8,7 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.grammar import (
     NEW,
+    exactly,
     is_exact,
     key_parts,
     key_shown,
@@ -763,6 +764,8 @@ class Reader:
         if isinstance(stmt, Null):
             return self.null(slot, stmt, pinned=pinned)
         inherits = layers.inherits_here(named, self.scope)
+        if inherits and is_exact(stmt):
+            return self.returned(slot, stmt, pinned=pinned, whole=whole)
         if inherits and (whole or not layers.is_local(named, slot.old)):
             return self.inherited(slot, stmt, pinned=pinned, whole=whole)
         new = self.plain(slot.here, stmt, slot.old, slot.profile)
@@ -817,6 +820,23 @@ class Reader:
     def base(self, slot: _Slot, *, whole: bool) -> Value:
         edge = ABSENT if whole else slot.old
         return layers.localize_base(slot.here, edge, slot.profile, self.scope)
+
+    def returned(
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
+    ) -> _Outcome:
+        """An exact object on an inheritable field: inherit, then read the body."""
+        back = (
+            layers.inherit(slot.named, slot.old)
+            if layers.runs_local(slot.named, slot.old)
+            else slot.old
+        )
+        body = cast("Statement", exactly(stmt, exact=False))
+        there = replace(slot, old=back)
+        outcome = self.inherited(there, body, pinned=pinned, whole=whole)
+        if isinstance(outcome, _Keep) and back is not slot.old:
+            self.reached.append(slot.here.path)
+            return back
+        return outcome
 
     def inherited(
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
