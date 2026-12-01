@@ -548,6 +548,50 @@ def _invalid_in(root: Object, s: Json, t: Json, scope: Scope) -> set[str]:
     }
 
 
+def _all_at(value: Json, steps: tuple[Step, ...]) -> list[Json]:
+    found = [value]
+    for step in steps:
+        reached: list[Json] = []
+        for here in found:
+            if isinstance(step, FieldStep) and is_dict(here) and step.wire in here:
+                reached.append(here[step.wire])
+            elif isinstance(step, AtStep | ItemStep) and is_list(here):
+                reached.extend(here)
+        found = reached
+    return found
+
+
+def _named(items: list[Json], name: Json) -> list[dict[str, Json]]:
+    return [item for item in items if is_dict(item) and item.get("name") == name]
+
+
+def _held_under(stored: list[Json], name: Json, rest: tuple[Step, ...]) -> list[Json]:
+    return [held for other in _named(stored, name) for held in _all_at(other, rest)]
+
+
+def _newly_deprecated(steps: tuple[Step, ...], s: Json, t: Json) -> bool:
+    cut = max(
+        (i for i, step in enumerate(steps) if isinstance(step, AtStep | ItemStep)),
+        default=None,
+    )
+    if cut is None:
+        return False
+    last, rest = steps[cut], steps[cut + 1 :]
+    lists = [x for x in _all_at(t, steps[:cut]) if is_list(x)]
+    items: list[Json] = []
+    if isinstance(last, AtStep):
+        items = [x[last.index] for x in lists if last.index < len(x)]
+    elif isinstance(last, ItemStep):
+        items = list(_named([i for x in lists for i in x], cast("Json", last.key)))
+    stored = _all_at(s, steps[: cut + 1])
+    return any(
+        value not in _held_under(stored, item.get("name"), rest)
+        for item in items
+        if is_dict(item)
+        for value in _all_at(item, rest)
+    )
+
+
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
@@ -555,7 +599,7 @@ def expected_refusal(
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
     if error.rule == "deprecated":
-        return True
+        return _newly_deprecated(error.path.steps, s, t)
     if error.rule == "layer":
         return any(
             not layers.writable(named, scope.layer)

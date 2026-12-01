@@ -17,7 +17,9 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import new_item_id_field
+from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Keyed,
@@ -38,6 +40,7 @@ from .strategies import (
     documents,
     documents_and_edits,
     edited,
+    expected_refusal,
     opaque_json,
     reachable,
     values,
@@ -391,3 +394,37 @@ class _FirstChoice:
 def test_a_named_text_is_drawn_from_the_non_empty_words_at_once() -> None:
     assert text(_FirstChoice(), named=True) == "a"
     assert not text(_FirstChoice())
+
+
+_AUTO_AT = Path(
+    (
+        FieldStep("segments"),
+        AtStep(0),
+        FieldStep("rules"),
+        AtStep(0),
+        FieldStep("action"),
+        FieldStep("edge2CloudRouteAction"),
+        FieldStep("routeCfg"),
+        FieldStep("backhaulEdgesAutoSelection"),
+    )
+)
+
+
+def _auto_rules(*names: str) -> Json:
+    config: Json = {"backhaulEdgesAutoSelection": True}
+    rules: list[Json] = [
+        {"name": name, "action": {"edge2CloudRouteAction": {"routeCfg": config}}}
+        for name in names
+    ]
+    return {"segments": [{"rules": rules}]}
+
+
+def test_a_deprecated_form_a_rule_newly_states_is_outside_the_domain() -> None:
+    error = DocumentError(_AUTO_AT, "deprecated")
+    assert expected_refusal(QOS, error, _auto_rules(), _auto_rules("A"), Scope())
+
+
+def test_a_deprecated_refusal_of_a_rule_stored_with_the_form_is_not_expected() -> None:
+    error = DocumentError(_AUTO_AT, "deprecated")
+    s, t = _auto_rules("B", "A"), _auto_rules("A", "B")
+    assert not expected_refusal(QOS, error, s, t, Scope())
