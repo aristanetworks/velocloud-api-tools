@@ -338,3 +338,74 @@ def test_a_stale_marker_of_the_other_family_is_shown_in_the_export(
         QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+def ipv4_nsd_rule(scope: Scope, nsd: NetworkServiceIdentity) -> dict[str, Json]:
+    match, action = nsd_rule_parts(nsd, "CS0", "IPv4")
+    held = stored(scope, network_service="direct")
+    held["match"] = {**cast("dict[str, Json]", held["match"]), **match}
+    held["action"] = {**cast("dict[str, Json]", held["action"]), **action}
+    return held
+
+
+MARKERS = {"IPv6": {"dipV6"}, "IPv4v6": {"dip", "dipV6"}}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("family", ["IPv6", "IPv4v6"])
+@pytest.mark.parametrize("stating", [False, True])
+@pytest.mark.parametrize("loaded", [True, False])
+def test_a_family_change_on_an_nsd_rule_keeps_its_destination(
+    scope: Scope, family: str, *, stating: bool, loaded: bool
+) -> None:
+    held = ipv4_nsd_rule(scope, GW)
+    match: dict[str, Json] = {"ipVersion": family}
+    if stating:
+        match["nsd"] = GW.name
+    document = web({"match": match})
+    used = ctx(scope) if loaded else Context(scope)
+    plan = plan_row("QOS", qos(held), document, used)
+    assert plan.changed
+    (rule,) = rules_of(plan.payload)
+    marker = f"dc:{GW.logical_id}"
+    assert {k for k in ("dip", "dipV6") if at(rule, f"match.{k}") == marker} == (
+        MARKERS[family]
+    )
+    if family == "IPv6":
+        assert "dip" not in keys_of(rule, "match")
+    assert at(rule, "action.routeType") == "edge2DataCenter"
+    assert at(rule, "action.edge2DataCenterRouteAction.routePolicy") == "gateway"
+    again = plan_row("QOS", plan.payload, document, used)
+    assert not again.changed
+    (shown,) = rules_of(named(QOS, plan.payload, scope))
+    assert at(shown, "match.nsd") == GW.name
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("stating", [False, True])
+def test_a_family_change_on_a_via_edge_nsd_rule_writes_the_marker_where_it_fits(
+    scope: Scope, *, stating: bool
+) -> None:
+    held = ipv4_nsd_rule(scope, VE6)
+    match: dict[str, Json] = {"ipVersion": "IPv6"}
+    if stating:
+        match["nsd"] = VE6.name
+    document = web({"match": match})
+    plan = plan_row("QOS", qos(held), document, ctx(scope))
+    (rule,) = rules_of(plan.payload)
+    assert at(rule, "match.dipV6") == f"dc:{VE6.logical_id}"
+    assert "dip" not in keys_of(rule, "match")
+    assert at(rule, "action.edge2DataCenterRouteAction.routePolicy") == "direct"
+    assert not plan_row("QOS", plan.payload, document, ctx(scope)).changed
+    with pytest.raises(DocumentError) as caught:
+        _ = plan_row("QOS", qos(held), document, Context(scope))
+    assert caught.value.rule == "names"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_family_change_beside_a_new_address_leaves_the_marker_to_the_fields(
+    scope: Scope,
+) -> None:
+    held = ipv4_nsd_rule(scope, GW)
+    rule = sent(scope, held, {"match": {"ipVersion": "IPv6", "dipV6": "2001:db8::9"}})
+    assert at(rule, "match.dipV6") == "2001:db8::9"

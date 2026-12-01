@@ -948,12 +948,11 @@ class _Expanding:
         self, pick: _Pick, resolve: TargetResolver, *, same: bool
     ) -> tuple[Row, Json] | None:
         option = pick.option
-        held = same and not self.family_moves
         found = cast(
-            "dict[str, str] | None", resolve(option.target, pick.stated, held=held)
+            "dict[str, str] | None", resolve(option.target, pick.stated, held=same)
         )
         if found is None:
-            return None
+            return self.moved(pick, resolve) if same and self.family_moves else None
         kind = option.kinds[found["type"]]
         needed = _needed(option.values[kind].family, found)
         fill = self.fitted(pick, needed)
@@ -973,30 +972,60 @@ class _Expanding:
         found = self.bound(pick, resolve, same=same)
         return None if found is None else (*found, ())
 
+    def planned_family(self) -> str:
+        return self.family or _family(self.look, self.table, self.stored)
+
     def holds_bound(self, option: Option, kind: str, logical_id: str) -> bool:
-        family = _family(self.look, self.table, self.stored)
+        family = self.planned_family()
         held = _held_bound(self.look, self.stored, option, family, older=True)
         return held is not None and (held.kind, held.logical_id) == (kind, logical_id)
 
-    def kept(self, option: Option, value: Json, resolve: TargetResolver) -> None:
-        """Refuse a stated family that the held target of a choice does not take."""
+    def moved(self, pick: _Pick, resolve: TargetResolver) -> tuple[Row, Json] | None:
+        """The held target's row in a moved family, where no names are loaded."""
+        option = pick.option
+        family = _family(self.look, self.table, self.stored)
+        held = _held_bound(self.look, self.stored, option, family, older=True)
+        if held is None:
+            return None
+        if option.values[held.kind].family is not None:
+            _ = resolve(option.target, pick.stated)
+        if self.holds_bound(option, held.kind, held.logical_id):
+            return None
+        return bound_row(option, replace(held, family=self.planned_family())), {}
+
+    def kept(
+        self, option: Option, value: Json, resolve: TargetResolver
+    ) -> tuple[Row, Json] | None:
+        """A held choice judged in a moved family: refused where it does not fit."""
         pick = _pick(option, option.name, value)
         if option.common is not None:
-            family = _family(self.look, self.table, self.stored)
-            held = _held_bound(self.look, self.stored, option, family, older=True)
-            row = None if held is None else option.values[held.kind]
-            if row is None or row.family is None:
-                return
-            found = cast("dict[str, str]", resolve(option.target, pick.stated))
-            needed = _needed(option.values[option.kinds[found["type"]]].family, found)
-        elif pick.target is None or pick.target.family is None:
-            return
-        elif pick.target.family == SERVICE_FAMILY:
+            if any(
+                states(self.stated, steps)
+                for steps in _set_steps(option, value, self.family)
+            ):
+                return None
+            return self.bound(pick, resolve, same=True)
+        if pick.target is None or pick.target.family is None:
+            return None
+        if pick.target.family == SERVICE_FAMILY:
             found = cast("dict[str, Json]", resolve(pick.target, pick.argument))
             needed = _needed(pick.target.family, found)
         else:
             needed = pick.target.family
         _ = self.fitted(pick, needed)
+        return None
+
+    def moved_rows(
+        self, now: Mapping[str, Json], resolve: TargetResolver
+    ) -> Iterator[Row]:
+        """The rows of the held choices the document leaves, in a moved family."""
+        if not self.family_moves:
+            return
+        for option in self.table.options:
+            if option.name not in self.picked and option.name in now:
+                kept = self.kept(option, now[option.name], resolve)
+                if kept is not None:
+                    yield kept[0]
 
     def targeted(
         self, pick: _Pick, resolve: TargetResolver, *, same: bool
@@ -1050,10 +1079,9 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
         if not stored_nsd:
             entry = _merged(entry, row.entry)
         whole.extend((*row.whole, *extra))
-    if expanding.family_moves:
-        for option in table.options:
-            if option.name not in picked and option.name in now:
-                expanding.kept(option, now[option.name], resolve)
+    for row in expanding.moved_rows(now, resolve):
+        sets = _merged(sets, row.sets)
+        whole.extend(row.whole)
     return Expansion(sets, fills, tuple(whole), entry)
 
 
