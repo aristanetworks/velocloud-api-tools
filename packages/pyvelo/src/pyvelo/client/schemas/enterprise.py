@@ -158,7 +158,7 @@ class GetEnterpriseServices(VcoModel):
 
 
 class EnterpriseServiceSummary(VcoModel):
-    """The four fields of any enterprise service that a lookup by name or ID needs.
+    """The fields of any enterprise service that a lookup by name or ID needs.
 
     ``type_`` is the type text as the VCO answers it, so a service of a type
     ``AnyEnterpriseService`` does not know still parses. Other keys are ignored.
@@ -168,6 +168,7 @@ class EnterpriseServiceSummary(VcoModel):
     logical_id: uuid.UUID
     name: str
     type_: Annotated[str, Alias("type")]
+    data: dict[str, Any] | None | MISSING = MISSING
 
 
 class InsertEnterpriseService(VcoModel):

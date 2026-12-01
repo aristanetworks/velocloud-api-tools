@@ -102,6 +102,10 @@ def test_an_add_after_a_named_item_writes_its_place() -> None:
     assert isinstance(rx, dict)
     del tx["priority"], rx["priority"], scheduling["type"]
     action["QoS"] = scheduling
+    del action["routeType"]
+    match = body["match"]
+    assert isinstance(match, dict)
+    match["destination"] = "any"
     expected: Json = {
         **body,
         "priority": "low",

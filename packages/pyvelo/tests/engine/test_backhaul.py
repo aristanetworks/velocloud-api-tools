@@ -32,8 +32,10 @@ from .backhaul_support import (
     H2,
     H3,
     NAMES,
+    NSD_NAMES,
     SERVED,
     SERVICES,
+    VE,
     WSS,
     Names,
     Services,
@@ -205,7 +207,10 @@ def test_a_switch_leaves_nothing_of_the_old_target(
     scope: Scope, first: Json, then: Json
 ) -> None:
     held = backhauled(scope, first)
-    after = read_rule(scope, held, {"network_service": then})
+    body: dict[str, Json] = {"network_service": then}
+    if then in (CLOUD_SS, WEB_SS):
+        body["match"] = {"ipVersion": "IPv4"}
+    after = read_rule(scope, held, body)
     fresh = {} if isinstance(then, str) else route_config(then)
     assert at(after, f"{CLOUD}.routeCfg") == fresh
     assert at(after, "action.edge2EdgeRouteAction.routeCfg") == {}
@@ -236,7 +241,11 @@ def test_direct_keeps_a_stored_tag(scope: Scope) -> None:
 
 @pytest.mark.parametrize("scope", SCOPES)
 def test_a_switch_from_direct_to_a_target_fills_the_tags(scope: Scope) -> None:
-    after = read_rule(scope, direct(scope), {"network_service": HUBS})
+    body: dict[str, Json] = {
+        "match": {"destination": "internet"},
+        "network_service": HUBS,
+    }
+    after = read_rule(scope, direct(scope), body)
     assert tags(after) == ("CS0", "CS0", "CS0")
     assert at(after, "action.routeType") == "edge2Cloud"
 
@@ -292,7 +301,6 @@ def test_conditional_backhaul_beside_hubs_or_web_security_is_unsupported(
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ({"routeType": "edge2Any"}, "action.routeType"),
         ({"edge2CloudRouteAction": {"routePolicy": "direct"}}, f"{CLOUD}.routePolicy"),
         ({"edge2CloudRouteAction": {"routeCfg": {"name": "x"}}}, f"{CLOUD}.routeCfg"),
         (
@@ -411,11 +419,11 @@ def test_a_name_held_only_by_another_type_is_refused(scope: Scope, value: Json) 
     assert error.rule == "names"
     assert error.data["identity"] == "NetworkServiceIdentity"
     wanted = next(iter(cast("dict[str, dict[str, str]]", value)["backhaul"]))
-    assert error.data["types"] == [
-        "cloudSecurityService"
+    assert error.data["types"] == (
+        ["cloudSecurityService", "nvsViaEdgeService"]
         if wanted == "cloud_security_service"
-        else "wssIntegration"
-    ]
+        else ["wssIntegration"]
+    )
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -499,7 +507,10 @@ def test_the_document_of_a_direct_to_target_edit_is_the_choice(
     before, after = direct(scope), backhauled(scope, value)
     edits = diff(QOS, qos(before), qos(after), scope)
     (body,) = nested_rules(document(QOS, edits, qos(before), scope)).values()
-    assert body == {"network_service": value}
+    match: dict[str, Json] = {"destination": "internet"}
+    if value in (CLOUD_SS, WEB_SS):
+        match["ipVersion"] = "IPv4"
+    assert body == {"match": match, "network_service": value}
 
 
 def nested_rules(doc: Json) -> dict[str, Json]:
@@ -528,17 +539,20 @@ def test_a_later_target_over_an_earlier_direct_is_the_later_choice() -> None:
 
 
 def test_a_later_target_over_earlier_fields_of_its_row_clears_them() -> None:
-    first = web(
-        {"action": {"routeType": "edge2Any", "edge2CloudRouteAction": {"routeCfg": {}}}}
-    )
+    first = web({"action": {"edge2CloudRouteAction": {"routeCfg": {}}}})
     composed = compose(QOS, first, web({"network_service": HUBS}))
     assert composed == web({"network_service": HUBS})
+
+
+def test_a_later_route_type_beside_an_earlier_target_composes_to_both() -> None:
+    later: Json = {"action": {"routeType": "edge2Cloud"}}
+    composed = compose(QOS, web({"network_service": HUBS}), web(later))
+    assert composed == web({"network_service": HUBS, **cast("dict[str, Json]", later)})
 
 
 @pytest.mark.parametrize(
     "later",
     [
-        {"action": {"routeType": "edge2Any"}},
         {"action": {"edge2CloudRouteAction": {"routePolicy": "direct"}}},
         {"action": {"edge2CloudRouteAction": {"routeCfg": {"name": "x"}}}},
     ],
@@ -637,12 +651,24 @@ def test_k1_a_target_choice_reads_as_its_row(scope: Scope, data: st.DataObject) 
         {} if isinstance(value, str) else with_flags_only(route_config(value))
     )
     first = attempt(web({"network_service": value}), qos(held), context(scope))
+    event(f"stated: {choices.value_text(value)}, refused: {first is None}")
+    if outside(held, value):
+        assert first is None
+        return
     second = attempt(
         web(expanded_row(scope, held, value)), qos(cleared), Context(scope)
     )
-    event(f"stated: {choices.value_text(value)}, refused: {first is None}")
     assert (first is None) == (second is None)
     assert first is None or same_json(first, second)
+
+
+def outside(held: dict[str, Json], value: Json) -> bool:
+    if isinstance(value, str):
+        return False
+    if at(held, "action.routeType") != "edge2Cloud":
+        return True
+    needs_ipv4 = value in (CLOUD_SS, WEB_SS)
+    return needs_ipv4 and at(held, "match.ipVersion") != "IPv4"
 
 
 def with_flags_only(cfg: dict[str, Json]) -> dict[str, Json]:
@@ -952,3 +978,55 @@ def test_the_stored_repairs_of_a_large_module_key_each_list_at_most_once(
     assert note.rule == "hubs_auto"
     assert note.path.steps[-1] == ItemStep("rule1500")
     assert len(calls) <= 2 * size
+
+
+VIA_EDGE_SS: Json = {"backhaul": {"cloud_security_service": "ve"}}
+
+
+def via_edge_ctx(scope: Scope, *more: object) -> Context:
+    return context(scope, Names(*NSD_NAMES.known, *more))
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_cloud_security_service_target_finds_an_nsd_via_edge(scope: Scope) -> None:
+    body: dict[str, Json] = {"network_service": VIA_EDGE_SS}
+    (rule,) = rules_of(reading_of(scope, None, body, via_edge_ctx(scope)).value)
+    assert at(rule, f"{CLOUD}.routeCfg") == {
+        "type": "cloudSecurityService",
+        "bypassGateway": False,
+        "logicalId": str(VE.logical_id),
+        "name": "ve",
+    }
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_name_a_cloud_security_service_and_an_nsd_via_edge_share_is_ambiguous(
+    scope: Scope,
+) -> None:
+    twin = NetworkServiceIdentity("zs", uuid.UUID(int=0xD9), 41, "nvsViaEdgeService")
+    error = refusal(
+        scope, None, {"network_service": CLOUD_SS}, via_edge_ctx(scope, twin)
+    )
+    assert (error.rule, error.data) == (
+        "names",
+        {"identity": "NetworkServiceIdentity", "ambiguous": "zs"},
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_stored_rule_to_an_nsd_via_edge_exports_its_name_which_reads_back(
+    scope: Scope,
+) -> None:
+    body: dict[str, Json] = {"network_service": VIA_EDGE_SS}
+    (rule,) = rules_of(reading_of(scope, None, body, via_edge_ctx(scope)).value)
+    held = qos({**cast("dict[str, Json]", rule), "name": "Web"})
+    (shown,) = rules_of(named(QOS, held, scope))
+    assert is_dict(shown)
+    assert shown["network_service"] == VIA_EDGE_SS
+    for ctx in (Context(scope), via_edge_ctx(scope)):
+        reading = read_document(QOS, named(QOS, held, scope), held, ctx=ctx)
+        assert plan_edits(QOS, held, reading, scope) == ()
+    again = target(
+        QOS, web({"network_service": VIA_EDGE_SS}), held, ctx=via_edge_ctx(scope)
+    )
+    assert diff(QOS, held, again, scope) == ()

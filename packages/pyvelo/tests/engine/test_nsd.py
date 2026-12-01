@@ -5,6 +5,7 @@ from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.engine import choices
+from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
@@ -28,10 +29,13 @@ from .backhaul_support import (
     NAMES,
     NSD,
     NSD_NAMES,
+    V6_KEYS,
     VE,
     WSS,
     Names,
     context,
+    family_of,
+    in_family,
     nsd_rule_parts,
 )
 from .document_support import (
@@ -105,15 +109,14 @@ def to(name: str, **more: Json) -> dict[str, Json]:
 def wire_rule(scope: Scope, nsd: NetworkServiceIdentity) -> Json:
     logical_id = str(nsd.logical_id)
     center = "auto" if nsd is VE else "gateway"
+    template = template_of(qos_rule_place(), scope)
+    held_match = cast("dict[str, Json]", template["match"])
+    match, _ = nsd_rule_parts(nsd, "CS0")
+    marked = in_family({**held_match, **match}, family_of(nsd))
     return over(
-        template_of(qos_rule_place(), scope),
+        {**template, "match": marked},
         {
             "name": "Web",
-            "match": {
-                "dip": f"dc:{logical_id}",
-                "dsm": "255.255.255.255",
-                "d_rule_type": "prefix",
-            },
             "action": {
                 "routeType": "edge2DataCenter",
                 "allowConditionalBh": False,
@@ -149,7 +152,7 @@ def stored_nsd(
     match, action = nsd_rule_parts(nsd, tag)
     held_match = cast("dict[str, Json]", rule["match"])
     held_action = cast("dict[str, Json]", rule["action"])
-    rule["match"] = {**held_match, **match}
+    rule["match"] = in_family({**held_match, **match}, family_of(nsd))
     rule["action"] = {**held_action, **action}
     for key in ("allowConditionalBh", "userDisableConditionalBh"):
         cast("dict[str, Json]", rule["action"]).pop(key, None)
@@ -218,8 +221,10 @@ def test_a_rule_stating_only_its_destination_via_edge_is_the_wire_rule(
 def test_the_two_kinds_differ_only_in_policy_and_target(scope: Scope) -> None:
     gw = leaf_paths(read_rule(scope, None, to("gw")))
     ve = leaf_paths(read_rule(scope, None, to("ve")))
-    assert set(gw) == set(ve)
-    assert {path for path in gw if gw[path] != ve[path]} == {
+    assert set(gw) - set(ve) == {f"match.{key}" for key in V6_KEYS}
+    assert set(ve) <= set(gw)
+    assert {path for path in ve if gw[path] != ve[path]} == {
+        "match.ipVersion",
         "match.dip",
         f"{CENTER}.routeCfg.logicalId",
         f"{CENTER}.routeCfg.name",
@@ -321,15 +326,17 @@ def test_a_stored_nsd_rule_with_a_leftover_target_keeps_its_flags_when_restated(
 def test_a_stored_nsd_rule_switched_to_another_nsd_keeps_its_flags_and_policies(
     scope: Scope,
 ) -> None:
-    held = with_flags_on(stored_nsd(scope, GW))
+    held = with_flags_on(stored_nsd(scope, VE))
     cloud = at(held, CLOUD)
     assert is_dict(cloud)
     cloud["routePolicy"] = "direct"
-    read = read_rule(scope, held, to("ve"))
+    read = read_rule(scope, held, to("gw"))
     assert flags_of(read) == (True, False)
     assert at(read, f"{CLOUD}.routePolicy") == "direct"
-    assert at(read, f"{CENTER}.routeCfg.name") == "ve"
-    assert at(read, f"{CENTER}.routePolicy") == "auto"
+    assert at(read, f"{CENTER}.routeCfg.name") == "gw"
+    assert at(read, f"{CENTER}.routePolicy") == "gateway"
+    assert at(read, "match.dip") == f"dc:{GW.logical_id}"
+    assert at(read, "match.dipV6") is None
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -498,10 +505,10 @@ def test_priority_class_and_match_fields_are_accepted_beside_nsd(scope: Scope) -
 @pytest.mark.parametrize("scope", SCOPES)
 def test_leaving_an_nsd_empties_every_route_config(scope: Scope) -> None:
     held = stored_nsd(scope, GW)
-    read = read_rule(
-        scope, held, {"match": {"dip": "any"}, "network_service": "direct"}
-    )
+    leaving: dict[str, Json] = {"dip": "any", "dipV6": "any", "destination": "any"}
+    read = read_rule(scope, held, {"match": leaving, "network_service": "direct"})
     assert at(read, "match.dip") == "any"
+    assert at(read, "action.routeType") == "edge2Any"
     assert all(at(read, f"action.{route}.routeCfg") == {} for route in ROUTES)
 
 
@@ -523,7 +530,8 @@ def test_the_document_of_a_change_to_an_nsd_is_the_name_and_the_flags(
     cast("dict[str, Json]", before["action"]).update(
         {"allowConditionalBh": True, "userDisableConditionalBh": False}
     )
-    after = read_rule(scope, before, to(nsd.name))
+    family: dict[str, Json] = {"ipVersion": family_of(nsd)} if nsd is VE else {}
+    after = read_rule(scope, before, to(nsd.name, match=family))
     edits = diff(QOS, qos(before), qos(after), scope)
     written = document(QOS, edits, qos(before), scope)
     (body,) = rules_of_document(written)
@@ -630,8 +638,8 @@ def as_fields(
 ) -> dict[str, Json]:
     if choices.held(qos_rule_place(), scope, rule).get("nsd") == nsd.name:
         return {}
-    match, wire = nsd_rule_parts(nsd, None)
-    becomes = not str(at(rule, "match.dip")).startswith("dc:")
+    match, wire = nsd_rule_parts(nsd, None, cast("str", at(rule, "match.ipVersion")))
+    becomes = at(rule, "action.routeType") != "edge2DataCenter"
     action: dict[str, Json] = {"routeType": "edge2DataCenter"}
     if becomes:
         action |= {"allowConditionalBh": False, "userDisableConditionalBh": True}
@@ -660,6 +668,9 @@ def test_k1_an_nsd_choice_reads_as_its_row(scope: Scope, data: st.DataObject) ->
     assert is_dict(center)
     center["routeCfg"] = {"bypassGateway": False}
     first = attempt(web(to(nsd.name)), qos(held), ctx_of(scope))
+    if nsd is VE and at(held, "match.ipVersion") != family_of(VE):
+        assert first is None
+        return
     fields = as_fields(scope, held, nsd)
     second = attempt(web(fields), qos(cleared if fields else held), ctx_of(scope))
     event(f"stated: {nsd.name}, refused: {first is None}")
@@ -673,7 +684,10 @@ def says_and_changes(
     held = qos(rule)
     (shown,) = rules_of(named(QOS, held, scope))
     said = at(shown, "match.nsd") == nsd.name
-    after = target(QOS, web(to(nsd.name)), held, ctx=ctx_of(scope))
+    try:
+        after = target(QOS, web(to(nsd.name)), held, ctx=ctx_of(scope))
+    except DocumentError:
+        return said, False
     return said, diff(QOS, held, after, scope) == ()
 
 
@@ -703,3 +717,156 @@ def test_k2_the_export_of_an_nsd_rule_reads_back_offline_as_no_change(
 def test_an_nsd_choice_prints_as_it_was_stated(scope: Scope) -> None:
     doc = web(to("gw", priority="high"))
     assert unparse(parse(QOS, doc, scope)) == doc
+
+
+def via_edge_layout(scope: Scope, policy: str, *, bypass: bool) -> dict[str, Json]:
+    rule = stored_nsd(scope, VE)
+    center = at(rule, CENTER)
+    assert is_dict(center)
+    center["routePolicy"] = policy
+    center["routeCfg"] = {
+        **cast("dict[str, Json]", center["routeCfg"]),
+        "bypassGateway": bypass,
+    }
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("policy", ["auto", "direct"])
+@pytest.mark.parametrize("bypass", [False, True])
+def test_every_via_edge_layout_exports_nsd_and_restating_it_sends_nothing(
+    scope: Scope, policy: str, *, bypass: bool
+) -> None:
+    rule = via_edge_layout(scope, policy, bypass=bypass)
+    assert says_and_changes(scope, rule, VE) == (True, True)
+    held = qos(rule)
+    plan = plan_row("QOS", held, web(to("ve")), ctx_of(scope))
+    assert not plan.changed
+    reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    assert plan_edits(QOS, held, reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("family", "marked", "absent"),
+    [
+        ("IPv4", ("dip",), "dipV6"),
+        ("IPv6", ("dipV6",), "dip"),
+        ("IPv4v6", ("dip", "dipV6"), None),
+    ],
+)
+def test_the_marker_goes_on_the_keys_of_the_rules_family(
+    scope: Scope, family: str, marked: tuple[str, ...], absent: str | None
+) -> None:
+    rule = read_rule(scope, None, to("gw", match={"ipVersion": family}))
+    for key in marked:
+        assert at(rule, f"match.{key}") == f"dc:{GW.logical_id}"
+    if absent is not None:
+        assert absent not in cast("dict[str, Json]", rule["match"])
+
+
+def marked_only_on(scope: Scope, key: str, family: str) -> dict[str, Json]:
+    rule = stored_nsd(scope, GW)
+    match = cast("dict[str, Json]", rule["match"])
+    match["ipVersion"] = family
+    other = "dipV6" if key == "dip" else "dip"
+    match[other] = "any"
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(("key", "family"), [("dip", "IPv4"), ("dipV6", "IPv6")])
+def test_a_single_family_rule_marked_on_its_key_is_held(
+    scope: Scope, key: str, family: str
+) -> None:
+    rule = marked_only_on(scope, key, family)
+    assert says_and_changes(scope, rule, GW) == (True, True)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("key", ["dip", "dipV6"])
+def test_a_mixed_rule_marked_on_one_key_is_not_held_and_restating_marks_both(
+    scope: Scope, key: str
+) -> None:
+    rule = marked_only_on(scope, key, "IPv4v6")
+    assert says_and_changes(scope, rule, GW) == (False, False)
+    plan = plan_row("QOS", qos(rule), web(to("gw")), ctx_of(scope))
+    (sent,) = rules_of(plan.payload)
+    marker = f"dc:{GW.logical_id}"
+    assert (at(sent, "match.dip"), at(sent, "match.dipV6")) == (marker, marker)
+
+
+def nsd_by_route_type(scope: Scope, dip: str, dip_v6: str) -> dict[str, Json]:
+    rule = with_flags_on(stored_nsd(scope, GW))
+    match = cast("dict[str, Json]", rule["match"])
+    match["dip"], match["dipV6"] = dip, dip_v6
+    return rule
+
+
+NSD_SHAPES = [
+    ("any", f"dc:{GW.logical_id}"),
+    ("10.1.1.0", "any"),
+]
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(("dip", "dip_v6"), NSD_SHAPES)
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"network_service": "direct"},
+        {"network_service": "multipath"},
+        {"conditional_backhaul": True},
+    ],
+)
+def test_a_path_choice_on_any_nsd_rule_is_unsupported(
+    scope: Scope, dip: str, dip_v6: str, body: dict[str, Json]
+) -> None:
+    held = nsd_by_route_type(scope, dip, dip_v6)
+    assert refusal(scope, held, body).rule == "choice_unsupported"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(("dip", "dip_v6"), NSD_SHAPES)
+def test_restating_nsd_on_any_nsd_rule_keeps_its_flags(
+    scope: Scope, dip: str, dip_v6: str
+) -> None:
+    held = nsd_by_route_type(scope, dip, dip_v6)
+    plan = plan_row("QOS", qos(held), web(to("gw")), ctx_of(scope))
+    (sent,) = rules_of(plan.payload)
+    assert flags_of(sent) == (True, False)
+    assert at(sent, "match.dip") == f"dc:{GW.logical_id}"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_marked_only_on_its_ipv6_key_is_an_nsd_rule_without_its_route_type(
+    scope: Scope,
+) -> None:
+    held = nsd_by_route_type(scope, "any", f"dc:{GW.logical_id}")
+    cast("dict[str, Json]", held["action"])["routeType"] = "edge2Any"
+    assert refusal(scope, held, {"network_service": "direct"}).rule == (
+        "choice_unsupported"
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_destination_on_a_marked_nsd_rule_is_unsupported(scope: Scope) -> None:
+    held = nsd_by_route_type(scope, "any", f"dc:{GW.logical_id}")
+    found = refusal(scope, held, {"match": {"destination": "any"}})
+    assert found.rule == "choice_unsupported"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_destination_leaves_an_nsd_rule_that_has_a_real_address(
+    scope: Scope,
+) -> None:
+    held = nsd_by_route_type(scope, "10.1.1.0", "any")
+    body: dict[str, Json] = {
+        "match": {"destination": "any"},
+        "network_service": "direct",
+    }
+    plan = plan_row("QOS", qos(held), web(body), ctx_of(scope))
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, "action.routeType") == "edge2Any"
+    assert at(sent, f"{CENTER}.routeCfg") == {"bypassGateway": False}
+    assert at(sent, f"{CLOUD}.routePolicy") == "direct"

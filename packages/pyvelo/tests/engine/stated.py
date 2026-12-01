@@ -30,7 +30,10 @@ from .strategies import fields_at, flat
 
 type Row = tuple[Path, str]
 
+FAMILY: tuple[str, ...] = ("match", "ipVersion")
+FAMILY_TARGETS = ("cloud_security_service", "web_security")
 NSD_UNLESS_STATED: tuple[tuple[str, ...], ...] = (
+    FAMILY,
     ("action", "allowConditionalBh"),
     ("action", "userDisableConditionalBh"),
     ("action", "edge2EdgeRouteAction", "routePolicy"),
@@ -284,6 +287,9 @@ class _Walk:
             return
         else:
             set_steps, fill_steps = tuple(_leaves(row.sets)), tuple(_leaves(row.fills))
+            inner = entry.value.get("backhaul") if is_dict(entry.value) else None
+            if is_dict(inner) and any(t in inner for t in FAMILY_TARGETS):
+                fill_steps = (*fill_steps, FAMILY)
         sets = {_row_path(obj, here.path, steps) for steps in set_steps}
         fills = {
             path

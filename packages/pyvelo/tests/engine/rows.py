@@ -17,6 +17,7 @@ type Steps = tuple[str, ...]
 CHOICE_NAMES = ("network_service", "priority", "service_class", "conditional_backhaul")
 NSD_STEPS: tuple[Steps, ...] = (
     ("match", "dip"),
+    ("match", "dipV6"),
     ("match", "dsm"),
     ("match", "d_rule_type"),
     ("action", "routeType"),

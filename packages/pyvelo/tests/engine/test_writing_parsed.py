@@ -26,7 +26,7 @@ EXPECTED: dict[str, Expected] = {
                 "rules": {
                     "Voice": {
                         "name": "Voice",
-                        "match": {},
+                        "match": {"destination": "any"},
                         "action": {
                             "edge2EdgeRouteAction": {},
                             "edge2DataCenterRouteAction": {},
@@ -53,7 +53,7 @@ EXPECTED: dict[str, Expected] = {
                 "rules": {
                     "Voice": {
                         "name": "Voice",
-                        "match": {},
+                        "match": {"destination": "any"},
                         "action": {
                             "edge2EdgeRouteAction": {},
                             "edge2DataCenterRouteAction": {},

@@ -1,9 +1,13 @@
 {
-  "refused_at": {
-    "at": "match.dip",
-    "starts": "dc:",
-    "choices": ["network_service", "conditional_backhaul"]
+  "nsd_rule": {
+    "any": [
+      {"at": "action.routeType", "values": ["edge2DataCenter"]},
+      {"at": "match.dip", "starts": "dc:"},
+      {"at": "match.dipV6", "starts": "dc:"}
+    ],
+    "choices": ["network_service", "conditional_backhaul", "destination"]
   },
+  "family_at": "match.ipVersion",
   "deprecated": [
     {
       "at": "action.edge2CloudRouteAction.routeCfg.backhaulEdgesAutoSelection",
@@ -22,12 +26,12 @@
         "direct": {
           "sets": {
             "action": {
-              "routeType": "edge2Any",
               "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2CloudRouteAction": {"routePolicy": "direct", "routeCfg": {}}
             }
           },
+          "within": {"destination": ["any", "internet"]},
           "holds": [
             {
               "action": {
@@ -45,7 +49,6 @@
         "multipath": {
           "sets": {
             "action": {
-              "routeType": "edge2Any",
               "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2CloudRouteAction": {"routePolicy": "gateway", "routeCfg": {}}
@@ -75,14 +78,15 @@
         "backhaul": {
           "sets": {
             "action": {
-              "routeType": "edge2Cloud",
               "edge2EdgeRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2DataCenterRouteAction": {"routePolicy": "auto", "routeCfg": {}},
               "edge2CloudRouteAction": {"routePolicy": "backhaul"}
             }
           },
+          "within": {"destination": ["internet"]},
           "fills": {
             "action": {
+              "routeType": "edge2Cloud",
               "edge2EdgeRouteAction": {"linkOuterDscpTag": "CS0"},
               "edge2DataCenterRouteAction": {"linkOuterDscpTag": "CS0"},
               "edge2CloudRouteAction": {"linkOuterDscpTag": "CS0"}
@@ -98,13 +102,15 @@
               "alias": "cloudSecurityService",
               "sets": {"type": "cloudSecurityService", "bypassGateway": false},
               "argument": "service",
-              "types": ["cloudSecurityService"]
+              "types": ["cloudSecurityService", "nvsViaEdgeService"],
+              "family": "service"
             },
             "web_security": {
               "alias": "webSecurity",
               "sets": {"type": "wssIntegration", "bypassGateway": false},
               "argument": "service",
-              "types": ["wssIntegration"]
+              "types": ["wssIntegration"],
+              "family": "IPv4"
             }
           }
         }
@@ -154,17 +160,31 @@
       }
     },
     {
+      "name": "destination",
+      "under": "match",
+      "values": {
+        "any": {"sets": {"action": {"routeType": "edge2Any"}}},
+        "internet": {"sets": {"action": {"routeType": "edge2Cloud"}}},
+        "edge": {"sets": {"action": {"routeType": "edge2Edge"}}}
+      }
+    },
+    {
       "name": "nsd",
       "under": "match",
-      "excludes": ["network_service", "conditional_backhaul"],
+      "excludes": ["network_service", "conditional_backhaul", "destination"],
       "kinds": {"nvsViaEdgeService": "via_edge", "dataCenter": "via_gateway"},
       "sets": {
-        "match": {"dip": "dc:{logical_id}", "dsm": "255.255.255.255", "d_rule_type": "prefix"},
+        "match": {"dsm": "255.255.255.255", "d_rule_type": "prefix"},
         "action": {
           "routeType": "edge2DataCenter",
           "edge2EdgeRouteAction": {"routeCfg": {}},
           "edge2CloudRouteAction": {"routeCfg": {}}
         }
+      },
+      "by_family": {
+        "IPv4": {"match": {"dip": "dc:{logical_id}"}},
+        "IPv6": {"match": {"dipV6": "dc:{logical_id}"}},
+        "IPv4v6": {"match": {"dip": "dc:{logical_id}", "dipV6": "dc:{logical_id}"}}
       },
       "whole": {
         "action.edge2DataCenterRouteAction.routeCfg": {
@@ -191,7 +211,10 @@
       "values": {
         "via_edge": {
           "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "auto"}}},
+          "family": "service",
           "holds": [
+            {"action": {"edge2DataCenterRouteAction": {"routeCfg": {"bypassGateway": true}}}},
+            {"action": {"edge2DataCenterRouteAction": {"routePolicy": "direct"}}},
             {
               "action": {
                 "edge2DataCenterRouteAction": {

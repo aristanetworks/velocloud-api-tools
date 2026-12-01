@@ -35,10 +35,20 @@ def ctx(scope: Scope) -> Context:
 
 def body_of(choice: Json, *, leaving_nsd: bool) -> dict[str, Json]:
     if isinstance(choice, str) and choice in NSDS:
-        return {"match": {"nsd": choice}}
+        family = {"ipVersion": "IPv4"} if choice == "ve" else {}
+        return {"match": {"nsd": choice, **family}}
+    match: dict[str, Json] = {}
+    if not isinstance(choice, str):
+        match["destination"] = "internet"
+    if choice in (CLOUD_SS, WEB_SS):
+        match["ipVersion"] = "IPv4"
     if leaving_nsd:
-        return {"match": {"dip": "any"}, "network_service": choice}
-    return {"network_service": choice}
+        match = {"dip": "any", "dipV6": "any", "destination": "any", **match}
+    return (
+        {"match": match, "network_service": choice}
+        if match
+        else {"network_service": choice}
+    )
 
 
 def added(scope: Scope, choice: Json) -> dict[str, Json]:

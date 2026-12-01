@@ -96,6 +96,7 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
                 logical_id=summary.logical_id,
                 object_id=summary.id_,
                 type_=summary.type_,
+                address_family=_address_family(summary.data),
             )
             self._services.append(identity)
             self._register(
@@ -135,3 +136,9 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
             candidates=[],
             message=f"No {self._entity_label} has {attribute} {value}.",
         )
+
+
+def _address_family(data: object) -> str | None:
+    """The ``addressFamily`` text of a service's data, if it holds one."""
+    found: object = data.get("addressFamily") if isinstance(data, dict) else None
+    return found if isinstance(found, str) else None

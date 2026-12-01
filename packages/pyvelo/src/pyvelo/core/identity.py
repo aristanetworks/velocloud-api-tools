@@ -629,6 +629,7 @@ class NetworkServiceIdentity:
     logical_id: uuid.UUID
     object_id: int
     type_: str
+    address_family: str | None = None
 
 
 SERVICE_TYPES: Final[Mapping[str, str]] = {

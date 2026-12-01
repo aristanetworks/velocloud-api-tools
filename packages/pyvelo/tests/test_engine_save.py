@@ -986,11 +986,17 @@ async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_c
         client, TARGETS[layer], "QOS", _choices_document(network_service="direct")
     )
     before = stored_data(client, layer, "QOS")
-    later = _later(network_service=copy.deepcopy(value))
+    match = {"destination": "internet"}
+    if kind == "css":
+        match["ipVersion"] = "IPv4"
+    later = _later(match=match, network_service=copy.deepcopy(value))
     await save_module_document(client, TARGETS[layer], "QOS", later)
     sent = _sent_data(client)
     assert sent == stored_data(client, layer, "QOS")
-    cloud = _fresh_rule(client, layer)["action"][CLOUD]
+    fresh = _fresh_rule(client, layer)
+    assert fresh["action"]["routeType"] == "edge2Cloud"
+    assert fresh["match"]["ipVersion"] == match.get("ipVersion", "IPv4v6")
+    cloud = fresh["action"][CLOUD]
     assert cloud["routePolicy"] == "backhaul"
     assert _reads_as(layer, sent, {ROUTE: {}, DATA_CENTER_ROUTE: {}})
     if kind == "css":
@@ -1014,6 +1020,7 @@ async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_c
     assert _shown(layer, sent)["network_service"] == value
     body = _edits_document(layer, before, sent)
     assert body["network_service"] == value
+    assert body["match"] == match
     assert "action" not in body
     replay = await plan_module_document(client, TARGETS[layer], "QOS", later)
     assert not replay.row.changed

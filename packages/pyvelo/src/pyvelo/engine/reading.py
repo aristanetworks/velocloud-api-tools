@@ -827,6 +827,7 @@ class Reader:
                 "logicalId": str(found.logical_id),
                 "name": found.name,
                 "type": found.type_,
+                choices.FAMILY_KEY: found.address_family,
             }
         entry = choices.hub_object(place, self.scope)
         if names is None or entry is None:

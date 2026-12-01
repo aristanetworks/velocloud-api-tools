@@ -1275,6 +1275,7 @@ def without_backhaul(giving: choices.Giving) -> choices.Giving:
     return choices.Giving(
         {k: v for k, v in giving.picks.items() if k != "conditional_backhaul"},
         tuple(steps for steps in giving.omit if steps[-1] not in flags),
+        giving.under,
     )
 
 

@@ -109,11 +109,28 @@ def context(scope: Scope, names: Names = NAMES) -> Context:
     return Context(scope, names=names, route_services=SERVICES)
 
 
+MARKED = {"IPv4": ("dip",), "IPv6": ("dipV6",), "IPv4v6": ("dip", "dipV6")}
+V6_KEYS = ("sipV6", "sip_prenat_enabledV6", "dipV6", "dip_prenat_enabledV6")
+
+
+def in_family(match: dict[str, Json], family: str) -> dict[str, Json]:
+    if family != "IPv4":
+        return match
+    return {key: value for key, value in match.items() if key not in V6_KEYS}
+
+
+def family_of(nsd: NetworkServiceIdentity) -> str:
+    if nsd.type_ != "nvsViaEdgeService":
+        return "IPv4v6"
+    return nsd.address_family or "IPv4"
+
+
 def nsd_rule_parts(
-    nsd: NetworkServiceIdentity, tag: Json
+    nsd: NetworkServiceIdentity, tag: Json, family: str | None = None
 ) -> tuple[dict[str, Json], dict[str, Json]]:
     logical_id = str(nsd.logical_id)
     via_edge = nsd.type_ == "nvsViaEdgeService"
+    family = family or family_of(nsd)
     routes = (
         "edge2EdgeRouteAction",
         "edge2DataCenterRouteAction",
@@ -130,7 +147,8 @@ def nsd_rule_parts(
         "bypassGateway": False,
     }
     match: dict[str, Json] = {
-        "dip": f"dc:{logical_id}",
+        "ipVersion": family,
+        **dict.fromkeys(MARKED[family], f"dc:{logical_id}"),
         "dsm": "255.255.255.255",
         "d_rule_type": "prefix",
     }

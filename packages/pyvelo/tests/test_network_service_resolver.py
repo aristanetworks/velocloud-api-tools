@@ -300,3 +300,20 @@ async def test_the_fixture_resolver_is_loaded_with_the_services_given() -> None:
     assert resolver.loaded
     assert sorted(resolver.identities(), key=lambda i: i.object_id) == services
     assert registry.lookup(NetworkServiceObjectId(704)).type_ == "tacacs"
+
+
+async def test_a_service_carries_the_address_family_of_its_data(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = store_with_services()
+    store.add_object(
+        704,
+        logical_id=TACACS,
+        name="zs-6",
+        type_="cloudSecurityService",
+        data={"addressFamily": "IPv6"},
+    )
+    registry = await loaded_registry(mock_vco_client, store)
+    found = registry.lookup(NetworkServiceIdentity, "zs-6")
+    assert found.address_family == "IPv6"
+    assert registry.lookup(NetworkServiceIdentity, "zs-a").address_family is None
