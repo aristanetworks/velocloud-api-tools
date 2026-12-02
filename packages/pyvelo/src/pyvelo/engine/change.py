@@ -111,7 +111,7 @@ def _key_sets(
     removed = {e.path for e in intent if isinstance(e, Remove)}
     added = [e for e in intent if isinstance(e, Add)]
     sets: list[Set] = []
-    for new, old in after.renames:
+    for new, old in (*after.renames, *after.formerly):
         at, was, now = Path(old.steps[:-1]), old.steps[-1], new.steps[-1]
         if old not in removed or Path(new.steps[:-1]) != at:
             continue

@@ -1771,7 +1771,9 @@ class _Items:
                 rule: DocumentRule = "duplicate" if deleted & set(held) else "exists"
                 raise DocumentError(entry.where, rule)
             if entry.to is not None and entry.to.anchor in deleted:
-                raise DocumentError(entry.where, "anchor")
+                position = cast("Position", entry.statement.position)
+                anchor = cast("Selector", position.anchor).text
+                raise DocumentError(entry.where, "anchor", {"anchor": anchor})
 
     def change(self, entry: Entry) -> Json:
         item = self.stored[entry.slot]

@@ -629,7 +629,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         ),
         qos(_rule("Web")),
         NO_OWNS,
-        ("anchor", _at(*RULES_AT, ItemStep("A")), {}),
+        ("anchor", _at(*RULES_AT, ItemStep("A")), {"anchor": "Web"}),
     ),
     (
         QOS,

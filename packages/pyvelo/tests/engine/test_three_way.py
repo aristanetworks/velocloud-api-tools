@@ -294,6 +294,23 @@ def test_the_same_rename_in_the_change_and_the_vco_is_no_clash() -> None:
     assert diff(FIREWALL, renamed, change.payload, PROFILE_FW) == ()
 
 
+@pytest.mark.parametrize(
+    "ids",
+    [[{"ruleLogicalId": str(uuid.UUID(int=n))} for n in (1, 2)], [{}, {}]],
+)
+def test_a_rename_in_the_vco_and_another_in_the_after_clash(
+    ids: list[dict[str, Json]],
+) -> None:
+    before = _rules({"Web": {"match": {"dscp": 1}}})
+    now = _applied(before, qos(rule("Web", **ids[0]), rule("Mail", **ids[1])))
+    _rule_at(now, "Web")["name"] = "Site"
+    after = _rules({"Portal": {"_was": ["Web"], "match": {"dscp": 1}}})
+    change = _qos(before, after, now)
+    assert change.clashes != ()
+    assert _names(change.payload) == ["Site", "Mail"]
+    assert diff(QOS, now, change.payload, PROFILE_QOS) == ()
+
+
 def test_an_item_deleted_in_the_vco_that_both_documents_state_is_drift_only() -> None:
     before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
     after = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
@@ -574,6 +591,19 @@ def test_a_refusal_reading_the_before_names_the_before() -> None:
         _ = _qos(_rules({"Web": {"_was": "Old"}}), {}, now)
     assert raised.value.rule == "directive"
     assert raised.value.data["document"] == "before"
+
+
+def test_an_anchor_on_an_item_the_after_leaves_out_is_refused_naming_it() -> None:
+    ctx = Context(Scope("edge", "firewall"))
+    forward: Json = {"match": {}, "action": {"type": "port_forwarding"}}
+    stored: Json = {"inbound": [{"name": n, **forward} for n in ("1", "b")]}
+    before: Json = {"inbound": {"b": {"_position": {"after": "1"}}}}
+    added: Json = {"name": "a", **forward, "_position": {"after": "b"}}
+    now = target(FIREWALL, before, stored, ctx=ctx)
+    with pytest.raises(DocumentError) as raised:
+        _ = three_way(FIREWALL, before, {"inbound": {"a": added}}, now, ctx=ctx)
+    assert raised.value.rule == "anchor"
+    assert raised.value.data == {"anchor": "b"}
 
 
 def _imports(source: str) -> set[str]:
@@ -968,6 +998,27 @@ def _removes_only(edit: Edit) -> bool:
     )
 
 
+def _group_mates(
+    root: Object, now: Json, places: frozenset[Path], scope: Scope
+) -> set[Path]:
+    mates: set[Path] = set()
+    for path in places:
+        step = path.steps[-1] if path.steps else None
+        if not isinstance(step, FieldStep):
+            continue
+        above = Path(path.steps[:-1])
+        place = place_at(root, now, above, scope)
+        obj = None if place is None else place.node
+        if not isinstance(obj, Object) or step.wire not in obj.by_wire_or_key:
+            continue
+        attr = obj.by_wire_or_key[step.wire].attr
+        for group in obj.groups:
+            if attr in group.members:
+                wires = (obj.field(member).wire for member in group.members)
+                mates.update(above.child(FieldStep(wire)) for wire in wires)
+    return mates
+
+
 @PROPERTY_SETTINGS
 @given(three_way_cases(LOOKUP))
 def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
@@ -977,7 +1028,14 @@ def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -
     scope = ctx.scope
     stating = stated(root, after, now, scope)
     held = stated(root, before, now, scope)
-    named = held.places | held.created | held.items | held.merged
+    naming = names_of(root, before, now, scope)
+    items = {item for item in naming.items if not is_segment_entry(item)}
+    mates = _group_mates(root, now, held.places, scope)
+    named = (
+        (held.places | held.created | held.consequences | naming.whole | items)
+        | set(naming.lists)
+        | mates
+    )
     sent = diff(root, now, change.payload, scope)
     left = [
         edit

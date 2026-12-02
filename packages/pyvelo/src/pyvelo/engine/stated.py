@@ -97,6 +97,7 @@ class StatedPlaces:
     selectors: frozenset[Path] = frozenset()
     unpositioned: frozenset[Path] = frozenset()
     list_values: frozenset[Path] = frozenset()
+    formerly: tuple[tuple[Path, Path], ...] = ()
 
     @property
     def owned(self) -> frozenset[Path]:
@@ -131,6 +132,7 @@ class StatedPlaces:
             self.selectors | other.selectors,
             self.unpositioned | other.unpositioned,
             self.list_values | other.list_values,
+            tuple(dict.fromkeys((*self.formerly, *other.formerly))),
         )
 
     def says(self, path: Path) -> bool:
@@ -478,6 +480,7 @@ class _Walk:
     selectors: set[Path] = field(default_factory=set[Path])
     unpositioned: set[Path] = field(default_factory=set[Path])
     list_values: set[Path] = field(default_factory=set[Path])
+    formerly: list[tuple[Path, Path]] = field(default_factory=list[tuple[Path, Path]])
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
@@ -506,6 +509,7 @@ class _Walk:
             frozenset(self.selectors),
             frozenset(self.unpositioned),
             frozenset(self.list_values),
+            tuple(dict.fromkeys(self.formerly)),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -683,6 +687,7 @@ class _Walk:
         self.new_items.add(path)
         if entry.position is None:
             self.unpositioned.add(path)
+        self.formerly.extend((path, at.path.child(ItemStep(was))) for was in entry.was)
         self.removed.add(path)
         self.keyed.setdefault(at.path, at)
         if key is None:

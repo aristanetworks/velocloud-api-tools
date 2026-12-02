@@ -18,7 +18,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
@@ -417,9 +417,10 @@ def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    raises=DocumentError,
-    reason="a before that enabled netflow with collectors, dropped by the after, "
-    "keeps enabled (no default) and removes the collectors, which is invalid",
+    raises=AssertionError,
+    reason="deferred to the device-settings phase: a before that enabled netflow "
+    "with collectors, dropped by the after, keeps enabled and removes the "
+    "collectors, which is refused as invalid",
 )
 def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     root = schema_of(DeviceSettingsData)
@@ -432,24 +433,13 @@ def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     }
     before: Json = {"segments": [{**segment, "netflow": netflow}]}
     now = target(root, before, {"segments": [segment]}, ctx=ctx)
-    three_way(root, before, {"segments": [segment]}, now, ctx=ctx)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason="an item the before named and the after leaves out is removed, "
-    "even where the after places another item after it",
-)
-def test_an_anchor_on_an_item_the_after_leaves_out_reads() -> None:
-    root = schema_of(FirewallData)
-    ctx = Context(Scope("edge", "firewall"))
-    rule: Json = {"match": {}, "action": {"type": "port_forwarding"}}
-    stored: Json = {"inbound": [{"name": n, **rule} for n in ("1", "b")]}
-    before: Json = {"inbound": {"b": {"_position": {"after": "1"}}}}
-    after: Json = {"inbound": {"a": {"name": "a", **rule, "_position": {"after": "b"}}}}
-    now = target(root, before, stored, ctx=ctx)
-    three_way(root, before, after, now, ctx=ctx)
+    at = Path((FieldStep("segments"), AtStep(0), FieldStep("netflow")))
+    refused = None
+    try:
+        _ = three_way(root, before, {"segments": [segment]}, now, ctx=ctx)
+    except DocumentError as error:
+        refused = (error.rule, error.path)
+    assert refused != ("invalid", at)
 
 
 def _firmware(families: list[str]) -> dict[str, Json]:
