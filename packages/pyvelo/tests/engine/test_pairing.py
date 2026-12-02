@@ -593,14 +593,20 @@ def test_a_key_in_numeric_text_selects_what_a_scan_selects() -> None:
 
 
 _NAME_PARTS = st.sampled_from(["a", "b", "A", "B", "ab", "1", "-", " ", "_", "x"])
-_NEAR_NAMES = st.lists(_NAME_PARTS, max_size=7).map("".join)
+_NEAR_NAMES = st.lists(_NAME_PARTS, max_size=12).map("".join)
 
 
-@given(st.lists(_NEAR_NAMES, max_size=12), _NEAR_NAMES)
+@pytest.mark.parametrize(
+    ("limit", "scan"), [(10**9, 0), (-1, 0), (10**9, 10**9)], ids=str
+)
+@given(names=st.lists(_NEAR_NAMES, max_size=12), name=_NEAR_NAMES)
 @PROPERTY_SETTINGS
 def test_close_names_prepared_once_name_what_a_scan_names(
-    names: list[str], name: str
+    limit: int, scan: int, names: list[str], name: str
 ) -> None:
-    view = CloseNames(names)
-    for wanted in (name, *names, ""):
-        assert view.near(wanted) == close_names(wanted, names)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pairing, "_CLOSE_INDEX_LIMIT", limit)
+        patch.setattr(pairing, "_CLOSE_SCAN_PER_DELETION", scan)
+        view = CloseNames(names)
+        for wanted in (name, *names, ""):
+            assert view.near(wanted) == close_names(wanted, names)

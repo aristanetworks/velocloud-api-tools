@@ -47,6 +47,8 @@ _POSITION = re.compile(r"#([0-9]+)")
 _UNSCOPED = Scope()
 _CLOSE_LENGTH = 4
 _CLOSE_DISTANCE = 2
+_CLOSE_INDEX_LIMIT = 400_000
+_CLOSE_SCAN_PER_DELETION = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,34 +491,91 @@ def _deletions(text: str, depth: int) -> set[str]:
     return found
 
 
+def _deletion_count(length: int) -> int:
+    return 1 + length + length * (length - 1) // 2
+
+
+def _segments(length: int) -> Iterator[tuple[int, int]]:
+    parts = _CLOSE_DISTANCE + 1
+    start = 0
+    for index in range(parts):
+        size = length // parts + (index >= parts - length % parts)
+        yield start, size
+        start += size
+
+
 @final
 class CloseNames:
     """A list's names prepared once, answering as `close_names` does."""
 
-    __slots__ = ("_by_fold", "_near")
+    __slots__ = ("_by_fold", "_cost", "_near", "_parts", "_scanned", "_short")
 
     def __init__(self, names: Iterable[str]) -> None:
         self._by_fold: dict[str, set[str]] = {}
         for name in names:
             self._by_fold.setdefault(_fold(name), set()).add(name)
-        self._near: dict[str, set[str]] | None = None
+        self._short: dict[int, list[str]] = {}
+        self._parts: dict[tuple[int, int, str], list[str]] = {}
+        for folded in self._by_fold:
+            size = len(folded)
+            if size <= _CLOSE_DISTANCE:
+                self._short.setdefault(size, []).append(folded)
+                continue
+            for index, (start, part) in enumerate(_segments(size)):
+                key = (size, index, folded[start : start + part])
+                self._parts.setdefault(key, []).append(folded)
+        self._cost: int = sum(_deletion_count(len(f)) for f in self._by_fold)
+        self._near: dict[str, list[str]] | None = None
+        self._scanned: int = 0
 
-    def _folds_near(self, wanted: str) -> set[str]:
-        if self._near is None:
+    def _indexed(self) -> dict[str, list[str]] | None:
+        if (
+            self._near is None
+            and self._cost <= _CLOSE_INDEX_LIMIT
+            and self._scanned >= _CLOSE_SCAN_PER_DELETION * self._cost
+        ):
             self._near = {}
             for folded in self._by_fold:
                 for part in _deletions(folded, _CLOSE_DISTANCE):
-                    self._near.setdefault(part, set()).add(folded)
+                    self._near.setdefault(part, []).append(folded)
+        return self._near
+
+    def _by_parts(self, wanted: str) -> set[str]:
         found: set[str] = set()
-        for part in _deletions(wanted, _CLOSE_DISTANCE):
-            found |= self._near.get(part, set())
-        return {f for f in found if _distance(wanted, f) <= _CLOSE_DISTANCE}
+        width = len(wanted)
+        for size in range(width - _CLOSE_DISTANCE, width + _CLOSE_DISTANCE + 1):
+            if size <= _CLOSE_DISTANCE:
+                found.update(self._short.get(size, ()))
+                continue
+            for index, (start, part) in enumerate(_segments(size)):
+                low = max(0, start - _CLOSE_DISTANCE)
+                high = min(width - part, start + _CLOSE_DISTANCE)
+                for at in range(low, high + 1):
+                    key = (size, index, wanted[at : at + part])
+                    found.update(self._parts.get(key, ()))
+        return found
+
+    def _candidates(self, wanted: str) -> set[str]:
+        near = self._indexed()
+        if near is not None:
+            return {
+                f
+                for part in _deletions(wanted, _CLOSE_DISTANCE)
+                for f in near.get(part, ())
+            }
+        found = self._by_parts(wanted)
+        self._scanned += sum(len(wanted) * len(f) for f in found) + len(found)
+        return found
 
     def near(self, name: str) -> tuple[str, ...]:
         wanted = _fold(name)
         folds = {wanted} & self._by_fold.keys()
         if len(wanted) >= _CLOSE_LENGTH:
-            folds |= self._folds_near(wanted)
+            folds |= {
+                f
+                for f in self._candidates(wanted)
+                if _distance(wanted, f) <= _CLOSE_DISTANCE
+            }
         return tuple(
             sorted(
                 {other for f in folds for other in self._by_fold[f] if other != name}
