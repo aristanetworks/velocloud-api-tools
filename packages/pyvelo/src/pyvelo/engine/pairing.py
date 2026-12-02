@@ -1031,7 +1031,7 @@ class ListKeys:
             found = self._scalars[read] = {}
             for index in range(len(items)):
                 self._add_scalar(found, read, items, index)
-        return found.get(_scalar_token(wanted), [])
+        return tuple(found.get(_scalar_token(wanted), ()))
 
     def _add_scalar(
         self,

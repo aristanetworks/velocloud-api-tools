@@ -943,17 +943,17 @@ def test_a_reading_keys_each_stored_rule_a_fixed_number_of_times(
     assert large / small <= 10.5
 
 
-def _keyed_adding(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+def _called_adding(monkeypatch: pytest.MonkeyPatch, n: int, name: str) -> int:
     calls = [0]
-    key_of = pairing.key_of
+    called = getattr(pairing, name)
 
     def counted(*args: Any) -> Any:
         calls[0] += 1
-        return key_of(*args)
+        return called(*args)
 
     with monkeypatch.context() as patch:
-        patch.setattr(pairing, "key_of", counted)
-        patch.setattr(reading, "key_of", counted)
+        patch.setattr(pairing, name, counted)
+        patch.setattr(reading, name, counted)
         added: Json = {f"new{i}": {"_op": "add"} for i in range(n)}
         read_document(
             QOS, nest(RULES, added), qos(*_rules(n)), ctx=Context(PROFILE_QOS)
@@ -964,6 +964,14 @@ def _keyed_adding(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
 def test_adding_many_rules_keys_the_stored_list_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    small = _keyed_adding(monkeypatch, 500)
-    large = _keyed_adding(monkeypatch, 2000)
+    small = _called_adding(monkeypatch, 500, "key_of")
+    large = _called_adding(monkeypatch, 2000, "key_of")
+    assert large / small <= 4.5
+
+
+def test_adding_many_rules_reads_each_alt_id_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _called_adding(monkeypatch, 500, "alt_of")
+    large = _called_adding(monkeypatch, 2000, "alt_of")
     assert large / small <= 4.5
