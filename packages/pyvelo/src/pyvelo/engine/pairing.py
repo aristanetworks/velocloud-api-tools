@@ -240,18 +240,14 @@ _NORMALS: dict[
     tuple[int, int, tuple[str | None, ...], Scope, str],
     tuple[Node, Field | None, Hashable],
 ] = {}
-_NORMALS_HELD = 200_000
+_NORMALS_TEXT = [0]
+_NORMALS_HELD = 24_000_000
 
 
 def _normal(place: Place, item: Json, scope: Scope) -> Hashable:
     at = _item(place)
-    key = (
-        id(at.node),
-        id(at.field),
-        field_names(at.path),
-        scope,
-        json.dumps(item, sort_keys=True),
-    )
+    text = json.dumps(item, sort_keys=True)
+    key = (id(at.node), id(at.field), field_names(at.path), scope, text)
     found = _NORMALS.get(key)
     if found is not None:
         return found[2]
@@ -260,9 +256,11 @@ def _normal(place: Place, item: Json, scope: Scope) -> Hashable:
         token = _json_token(normalize(chosen.node, item, scope))
     else:
         token = _json_token(canon(at, item, scope))
-    if len(_NORMALS) >= _NORMALS_HELD:
+    if _NORMALS_TEXT[0] + len(text) > _NORMALS_HELD:
         _NORMALS.clear()
+        _NORMALS_TEXT[0] = 0
     _NORMALS[key] = (at.node, at.field, token)
+    _NORMALS_TEXT[0] += len(text)
     return token
 
 
