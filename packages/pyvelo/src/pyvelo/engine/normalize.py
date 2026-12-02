@@ -117,9 +117,13 @@ def _matches(parts: tuple[str | None, ...], pattern: Pattern) -> bool:
     return _matches(parts[1:], rest)
 
 
-def _matches_any(path: Path, patterns: tuple[Pattern, ...]) -> bool:
-    names = _names(path)
+@functools.cache
+def _owned_at(names: tuple[str | None, ...], patterns: tuple[Pattern, ...]) -> bool:
     return any(_matches(names, pattern) for pattern in patterns)
+
+
+def _matches_any(path: Path, patterns: tuple[Pattern, ...]) -> bool:
+    return _owned_at(_names(path), patterns)
 
 
 def default_of(field: Field, scope: Scope) -> Value:

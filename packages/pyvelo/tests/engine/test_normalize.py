@@ -10,12 +10,14 @@ from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.engine import normalize as normalize_module
 from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.legacy import context_default
 from pyvelo.engine.normalize import (
     MODULE_RULES,
     NO_REWRITE_FACTS,
+    ModuleRules,
     canon,
     default_of,
     is_owned,
@@ -29,6 +31,7 @@ from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Scalar, schema_of
 
+from .document_support import PROFILE_QOS, QOS, qos
 from .schema_support import stated_defaults
 from .strategies import (
     LAW_MODULES,
@@ -297,3 +300,31 @@ def test_normalize_drops_a_stated_default(layer: Layer) -> None:
         if normalize(obj, {wire: default}, scope) != {}
     ]
     assert kept == []
+
+
+def _rules(n: int) -> list[dict[str, Json]]:
+    return [{"name": f"r{i}", "ruleLogicalId": f"id{i}"} for i in range(n)]
+
+
+def test_server_owned_matching_does_not_grow_with_rule_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = ModuleRules(server_owned=(("**", "nowhere"),))
+    monkeypatch.setattr(normalize_module, "MODULE_RULES", {"QOS": rules})
+    calls = [0]
+    matches = normalize_module._matches  # pyright: ignore[reportPrivateUsage]
+
+    def counted(parts: tuple[str | None, ...], pattern: tuple[str, ...]) -> bool:
+        calls[0] += 1
+        return matches(parts, pattern)
+
+    monkeypatch.setattr(normalize_module, "_matches", counted)
+    normalize_module._owned_at.cache_clear()  # pyright: ignore[reportPrivateUsage]
+    normalize(QOS, qos(*_rules(10)), PROFILE_QOS)
+    c10, calls[0] = calls[0], 0
+    normalize(QOS, qos(*_rules(500)), PROFILE_QOS)
+    assert c10 > 0
+    assert calls[0] == 0
+    normalize_module._owned_at.cache_clear()  # pyright: ignore[reportPrivateUsage]
+    normalize(QOS, qos(*_rules(500)), PROFILE_QOS)
+    assert calls[0] == c10
