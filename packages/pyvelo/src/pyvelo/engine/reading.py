@@ -1483,10 +1483,17 @@ class _Items:
     keys: dict[str, Path] = field(default_factory=dict[str, Path])
     added: list[int] = field(default_factory=list[int])
     left: set[int] = field(default_factory=set[int])
+    built: ListKeys | None = None
 
     @property
     def scope(self) -> Scope:
         return self.reader.scope
+
+    @property
+    def index(self) -> ListKeys:
+        if self.built is None:
+            self.built = ListKeys(self.here, self.stored, self.scope)
+        return self.built
 
     def read(self, items: Items, old: Value) -> Json:
         for statement in items.entries:
@@ -1512,11 +1519,10 @@ class _Items:
     def reach_owned(self) -> None:
         if not self.reader.owns or self.whole:
             return
-        keys = ListKeys(self.here, self.stored, self.scope)
         for index in range(len(self.stored)):
             if index in self.named:
                 continue
-            step = keys.step(self.stored, index)
+            step = self.index.step(self.stored, index)
             at = item_place(self.here, step)
             if self.reader.place_owned(at.path):
                 self.left.add(index)
@@ -1607,7 +1613,7 @@ class _Items:
         key = key_of(self.here, wire_json(statement.body), self.scope)
         if key is None:
             return ()
-        return holding(self.here, self.stored, key, self.scope, by_alt=False)
+        return self.index.holding(self.stored, key)
 
     def existing(
         self,
@@ -1617,7 +1623,7 @@ class _Items:
         unstable: bool,
         kept: bool = False,
     ) -> None:
-        step = item_step(self.here, self.stored, index, self.scope)
+        step = self.index.step(self.stored, index)
         where = self.here.path.child(step)
         if statement.op in {"add", "merge"} and self.exact:
             statement = replace(statement, op="replace")
@@ -1732,13 +1738,18 @@ class _Items:
             raise _names_refused(self.here.path, error, selector.text) from None
 
     def find(self, items: list[Json], selector: Selector) -> Selection:
-        found = selection(self.here, items, selector.text, self.scope)
+        found = self.select(items, selector.text)
         if found.positions:
             return found
         name = self.canonical(selector)
         if name is None:
             return found
-        return selection(self.here, items, key_text(name), self.scope)
+        return self.select(items, key_text(name))
+
+    def select(self, items: list[Json], text: str) -> Selection:
+        if items is self.stored:
+            return self.index.selection(items, text)
+        return selection(self.here, items, text, self.scope)
 
     def to(
         self, where: Path, position: Position | Refused | None, slot: int

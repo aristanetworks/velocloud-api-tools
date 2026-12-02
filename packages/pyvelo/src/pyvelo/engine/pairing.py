@@ -1,5 +1,6 @@
 import json
 import re
+from bisect import insort
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -579,17 +580,22 @@ class Selection:
 
 
 def _readings(
-    place: Place, items: Sequence[Json], selector: str, scope: Scope
-) -> Iterator[tuple[MatchedBy, list[int]]]:
+    place: Place,
+    items: Sequence[Json],
+    selector: str,
+    scope: Scope,
+    keyed: Callable[[KeyValue], Sequence[int]] | None = None,
+) -> Iterator[tuple[MatchedBy, Sequence[int]]]:
+    holders = keyed or (lambda key: _matches(place, items, key, scope))
     wanted = parsed_key(selector)
     scalar = selector if wanted is None else wanted
     if wanted is not None:
-        yield "key", _matches(place, items, wanted, scope)
+        yield "key", holders(wanted)
     written = (
         None if position_of(selector) is not None else written_key(place, selector)
     )
     if written is not None and _key_token(written) != _key_token(wanted):
-        yield "key", _matches(place, items, written, scope)
+        yield "key", holders(written)
     yield "position", _by_position(items, selector)
     yield "alt", _by_scalar(place, items, scalar, alt_of, scope)
     yield "label", _by_scalar(place, items, scalar, _label, scope)
@@ -642,9 +648,13 @@ def by_former_name(
 
 
 def selection(
-    place: Place, items: Sequence[Json], selector: str, scope: Scope
+    place: Place,
+    items: Sequence[Json],
+    selector: str,
+    scope: Scope,
+    keyed: Callable[[KeyValue], Sequence[int]] | None = None,
 ) -> Selection:
-    for by, found in _readings(place, items, selector, scope):
+    for by, found in _readings(place, items, selector, scope, keyed):
         if found:
             return Selection(tuple(found), by)
     return Selection(())
@@ -777,9 +787,18 @@ def _key_places(place: Place) -> tuple[Place, ...] | None:
     return tuple(found)
 
 
+def _numeric_text(key: KeyValue) -> bool:
+    parts = key if isinstance(key, tuple) else (key,)
+    return any(
+        isinstance(part, str) and isinstance(parsed_key(part), int | float)
+        for part in parts
+    )
+
+
 @final
 class ListKeys:
     __slots__ = (
+        "_at",
         "_counts",
         "_fold",
         "_keys",
@@ -800,6 +819,10 @@ class ListKeys:
         self._counts: Counter[Hashable] = Counter(
             t for t in self._tokens if t is not None
         )
+        self._at: dict[Hashable, list[int]] | None = {}
+        for index, token in enumerate(self._tokens):
+            if token is not None:
+                self._at.setdefault(token, []).append(index)
 
     def _probe(self, places: tuple[Place, ...], key: KeyValue) -> Hashable | None:
         parts = key if isinstance(key, tuple) else (key,)
@@ -814,31 +837,51 @@ class ListKeys:
             )
         )
 
+    def _token(self, key: KeyValue) -> Hashable | None:
+        return None if self._places is None else self._probe(self._places, key)
+
+    def _scanned(self, key: KeyValue) -> bool:
+        return self._places is None or _numeric_text(key)
+
     def find(self, items: Sequence[Json], key: KeyValue) -> int | None:
-        if self._places is None:
+        if self._scanned(key):
             return index_of(self._place, items, key, self._scope)
-        token = self._probe(self._places, key)
+        token = self._token(key)
         if token is None or self._counts[token] != 1:
             return None
+        if self._at is not None:
+            return self._at[token][0]
         return self._tokens.index(token)
 
+    def holding(self, items: Sequence[Json], key: KeyValue) -> tuple[int, ...]:
+        """The items that hold a key, as a scan of the list finds them."""
+        if self._scanned(key):
+            return tuple(_matches(self._place, items, key, self._scope))
+        token = self._token(key)
+        if token is None:
+            return ()
+        if self._at is not None:
+            return tuple(self._at.get(token, ()))
+        return tuple(i for i, held in enumerate(self._tokens) if held == token)
+
     def selection(self, items: Sequence[Json], selector: str) -> Selection:
-        """The items a selector names, found by this index where it is one key."""
-        wanted = parsed_key(selector)
-        if wanted is not None and self._places is not None:
-            found = self.find(items, wanted)
-            if found is not None:
-                return Selection((found,), "key")
-        return selection(self._place, items, selector, self._scope)
+        """The items a selector names, as a scan of the list finds them."""
+        return selection(
+            self._place,
+            items,
+            selector,
+            self._scope,
+            lambda key: self.holding(items, key),
+        )
 
     def step(self, items: Sequence[Json], index: int) -> ItemStep | AtStep:
         key = self._keys[index]
         if key is None:
             return AtStep(index)
-        if self._places is None:
+        if self._scanned(key):
             found = index_of(self._place, items, key, self._scope)
             return ItemStep(key) if found == index else AtStep(index)
-        token = self._probe(self._places, key)
+        token = self._token(key)
         if (
             token is not None
             and token == self._tokens[index]
@@ -851,6 +894,8 @@ class ListKeys:
         token = self._tokens[index]
         if token is not None:
             self._counts[token] -= 1
+            if self._at is not None:
+                self._at[token].remove(index)
 
     def refresh(self, items: Sequence[Json], index: int) -> None:
         self._forget(index)
@@ -858,18 +903,23 @@ class ListKeys:
         token = self._tokens[index] = _key_token(self._keys[index])
         if token is not None:
             self._counts[token] += 1
+            if self._at is not None:
+                insort(self._at.setdefault(token, []), index)
 
     def insert(self, items: Sequence[Json], index: int) -> None:
+        self._at = None
         self._keys.insert(index, None)
         self._tokens.insert(index, None)
         self.refresh(items, index)
 
     def pop(self, index: int) -> None:
         self._forget(index)
+        self._at = None
         del self._keys[index]
         del self._tokens[index]
 
     def move(self, source: int, target: int) -> None:
+        self._at = None
         self._keys.insert(target, self._keys.pop(source))
         self._tokens.insert(target, self._tokens.pop(source))
 

@@ -9,7 +9,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import KeyField, Positional, VcoModel
-from pyvelo.engine import legacy
+from pyvelo.engine import legacy, pairing
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -911,3 +911,33 @@ def test_an_exact_item_of_a_list_value_is_refused() -> None:
     doc = nest(RULES, [{"_exact": rule("Web")}])
     error = refused(QOS, doc, qos(rule("Web")), ctx=Context(PROFILE_QOS))
     assert error.rule == "directive"
+
+
+def _rules(n: int) -> list[dict[str, Json]]:
+    return [{"name": f"r{i}", "ruleLogicalId": f"id{i}"} for i in range(n)]
+
+
+def _keyed_in_a_reading(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+    key_of = pairing.key_of
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return key_of(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pairing, "key_of", counted)
+        renamed: Json = {f"r{i}": {"name": f"s{i}"} for i in range(n)}
+        read_document(
+            QOS, nest(RULES, renamed), qos(*_rules(n)), ctx=Context(PROFILE_QOS)
+        )
+    return calls[0]
+
+
+def test_a_reading_keys_each_stored_rule_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _keyed_in_a_reading(monkeypatch, 500)
+    large = _keyed_in_a_reading(monkeypatch, 5000)
+    assert large <= 10 * 5000
+    assert large / small <= 10.5

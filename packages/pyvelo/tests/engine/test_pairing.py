@@ -17,11 +17,13 @@ from pyvelo.engine.pairing import (
     ListKeys,
     Matching,
     alt_of,
+    holding,
     index_of,
     item_step,
     key_of,
     pair_items,
     select,
+    selection,
     selector_of,
 )
 from pyvelo.engine.paths import AtStep, ItemStep
@@ -441,8 +443,18 @@ def _agrees(keys: ListKeys, place: Place, items: list[Json], scope: Scope) -> No
     for i, item in enumerate(items):
         assert keys.step(items, i) == item_step(place, items, i, scope)
         key = key_of(place, item, scope)
+        texts = [selector_of(place, items, i, scope), f"#{i}"]
         if key is not None:
             assert keys.find(items, key) == index_of(place, items, key, scope)
+            assert keys.holding(items, key) == holding(
+                place, items, key, scope, by_alt=False
+            )
+            texts.append(key_text(key))
+        alt = alt_of(place, item, scope)
+        if alt is not None:
+            texts.append(key_text(alt))
+        for text in texts:
+            assert keys.selection(items, text) == selection(place, items, text, scope)
 
 
 @given(st.data())
@@ -540,3 +552,13 @@ def test_an_equal_item_at_another_place_is_normalised_again(
     pair_items(RULES, [item], [], SCOPE)
     pair_items(OUTBOUND, [item], [], FIREWALL)
     assert calls[0] == 2
+
+
+def test_a_key_in_numeric_text_selects_what_a_scan_selects() -> None:
+    items: list[Json] = [{"name": "5"}, {"name": 5}, {"name": "6"}]
+    keys = ListKeys(RULES, items, SCOPE)
+    for text in (key_text("5"), "5", key_text("6")):
+        assert keys.selection(items, text) == selection(RULES, items, text, SCOPE)
+    assert keys.holding(items, "5") == holding(RULES, items, "5", SCOPE, by_alt=False)
+    assert keys.find(items, "5") == index_of(RULES, items, "5", SCOPE)
+    assert keys.step(items, 0) == item_step(RULES, items, 0, SCOPE)
