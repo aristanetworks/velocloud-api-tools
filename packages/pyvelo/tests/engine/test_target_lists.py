@@ -1025,6 +1025,14 @@ def _compared_in_a_reading(
     return calls[0]
 
 
+def test_a_reading_that_keeps_every_stored_value_compares_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _compared_in_a_reading(monkeypatch, 20, adding=False)
+    large = _compared_in_a_reading(monkeypatch, 200, adding=False)
+    assert small == large
+
+
 def test_a_reading_that_adds_rules_stops_comparing_at_the_first_difference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

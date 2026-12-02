@@ -926,7 +926,7 @@ class Reader:
         return outcome
 
     def same(self, place: Place, slot: _Slot, new: _Outcome) -> bool:
-        if isinstance(new, _Keep):
+        if isinstance(new, _Keep) or new is slot.old:
             return True
         wire = slot.named.wire
         was = {} if isinstance(slot.old, Absent) else {wire: slot.old}
