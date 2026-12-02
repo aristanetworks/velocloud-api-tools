@@ -9,7 +9,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import KeyField, Positional, VcoModel
-from pyvelo.engine import legacy, pairing
+from pyvelo.engine import legacy, pairing, reading
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -941,3 +941,29 @@ def test_a_reading_keys_each_stored_rule_a_fixed_number_of_times(
     large = _keyed_in_a_reading(monkeypatch, 5000)
     assert large <= 10 * 5000
     assert large / small <= 10.5
+
+
+def _keyed_adding(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+    key_of = pairing.key_of
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return key_of(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pairing, "key_of", counted)
+        patch.setattr(reading, "key_of", counted)
+        added: Json = {f"new{i}": {"_op": "add"} for i in range(n)}
+        read_document(
+            QOS, nest(RULES, added), qos(*_rules(n)), ctx=Context(PROFILE_QOS)
+        )
+    return calls[0]
+
+
+def test_adding_many_rules_keys_the_stored_list_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _keyed_adding(monkeypatch, 500)
+    large = _keyed_adding(monkeypatch, 2000)
+    assert large / small <= 4.5

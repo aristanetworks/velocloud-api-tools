@@ -61,14 +61,13 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.owned import OwnedIndex, Owns, owned_index
 from pyvelo.engine.pairing import (
+    CloseNames,
     ListKeys,
     Selection,
     alt_fields,
     alt_of,
     by_former_name,
     by_lasting_id,
-    close_names,
-    holding,
     in_id_form,
     item_step,
     key_fields,
@@ -1161,16 +1160,22 @@ class Reader:
             shown = error.text if isinstance(error, NameNotFound) else text
             raise _names_refused(here.path, error, shown) from None
 
-    def close(self, here: Place, where: Path, value: Json, stored: list[Json]) -> None:
+    def close(
+        self, here: Place, where: Path, value: Json, view: Callable[[], CloseNames]
+    ) -> None:
         key = key_of(here, value, self.scope)
         if key is None:
             return
-        keys = [
-            k for item in stored if (k := key_of(here, item, self.scope)) is not None
-        ]
-        names = close_names(key_shown(key), [key_shown(k) for k in keys])
+        names = view().near(key_shown(key))
         if names:
             self.note(where, "close_name", names)
+
+    def shown_names(self, here: Place, stored: list[Json]) -> CloseNames:
+        return CloseNames(
+            key_shown(key)
+            for item in stored
+            if (key := key_of(here, item, self.scope)) is not None
+        )
 
     def refuse_repeats(
         self, here: Place, given: list[Json], paired: Mapping[int, int]
@@ -1212,6 +1217,7 @@ class Reader:
         self.refuse_repeats(here, given, paired)
         result: list[Json] = []
         keys = ListKeys(here, given, self.scope)
+        view = functools.cache(lambda: self.shown_names(here, stored))
         for index, item in enumerate(exact.items):
             was = paired.get(index)
             step = (
@@ -1229,7 +1235,7 @@ class Reader:
             if was is None:
                 result.append(self.built(at, item, prof, step_text(step)))
                 self.refuse_unrecorded(here, at.path, result[-1])
-                self.close(here, at.path, result[-1], stored)
+                self.close(here, at.path, result[-1], view)
                 if _unkeyed(node, here, result[-1], self.scope):
                     self.note(at.path, "not_idempotent")
             elif here.path in self.exact_lists:
@@ -1275,6 +1281,7 @@ class Reader:
     ) -> Json:
         stored = old if is_dict(old) else {}
         result = dict(stored)
+        entry_names = functools.cache(lambda: CloseNames(stored))
         named = {entry.key for entry in entries.entries}
         held = ((key, entry_place(here, key)) for key in stored if key not in named)
         owned = [
@@ -1295,7 +1302,7 @@ class Reader:
             )
             if entry.op == "delete":
                 if result.pop(key, ABSENT) is ABSENT:
-                    self.note(at.path, "nothing_to_delete", close_names(key, stored))
+                    self.note(at.path, "nothing_to_delete", entry_names().near(key))
             elif key in stored:
                 if entry.op == "add":
                     raise DocumentError(at.path, "exists")
@@ -1484,6 +1491,9 @@ class _Items:
     added: list[int] = field(default_factory=list[int])
     left: set[int] = field(default_factory=set[int])
     built: ListKeys | None = None
+    shown: CloseNames | None = None
+    fresh_values: list[Json] = field(default_factory=list[Json])
+    fresh_keys: ListKeys | None = None
 
     @property
     def scope(self) -> Scope:
@@ -1658,7 +1668,7 @@ class _Items:
         if _names_nothing(self.here, selector):
             raise DocumentError(where, "no_item")
         if statement.op == "delete":
-            names = close_names(selector.text, self.stored_names())
+            names = self.close_view().near(selector.text)
             self.reader.note(where, "nothing_to_delete", names)
             return
         if selector.key is None or selector.index is not None:
@@ -1710,21 +1720,22 @@ class _Items:
             if key_text(key) in self.keys:
                 raise DocumentError(where, "duplicate")
             self.keys[key_text(key)] = where
-            self.reader.close(self.here, where, value, self.stored)
+            self.reader.close(self.here, where, value, self.close_view)
         _refuse_position(where, statement)
         self.values[slot] = value
         self.added.append(slot)
+        self.fresh_values.append(value)
+        if self.fresh_keys is not None:
+            self.fresh_keys.insert(self.fresh_values, len(self.fresh_values) - 1)
         self.entries.append(Entry(where, statement, slot, new=True, key=key))
 
     def added_values(self) -> list[Json]:
-        return [self.values[slot] for slot in self.added]
+        return self.fresh_values
 
-    def stored_names(self) -> list[str]:
-        return [
-            key_shown(key)
-            for item in self.stored
-            if (key := key_of(self.here, item, self.scope)) is not None
-        ]
+    def close_view(self) -> CloseNames:
+        if self.shown is None:
+            self.shown = self.reader.shown_names(self.here, self.stored)
+        return self.shown
 
     def canonical(self, selector: Selector) -> str | None:
         chains = key_fields(self.here)
@@ -1749,6 +1760,10 @@ class _Items:
     def select(self, items: list[Json], text: str) -> Selection:
         if items is self.stored:
             return self.index.selection(items, text)
+        if items is self.fresh_values:
+            if self.fresh_keys is None:
+                self.fresh_keys = ListKeys(self.here, items, self.scope)
+            return self.fresh_keys.selection(items, text)
         return selection(self.here, items, text, self.scope)
 
     def to(
@@ -1807,11 +1822,7 @@ class _Items:
         deleted = self.deleted()
         for entry in self.entries:
             held = (
-                ()
-                if entry.key is None
-                else holding(
-                    self.here, self.stored, entry.key, self.scope, by_alt=False
-                )
+                () if entry.key is None else self.index.holding(self.stored, entry.key)
             )
             if entry.new and held:
                 rule: DocumentRule = "duplicate" if deleted & set(held) else "exists"
@@ -1857,6 +1868,11 @@ class _Items:
 
     def refuse_taken(self, values: Mapping[int, Json]) -> None:
         ids = {slot: self.ids(value) for slot, value in values.items()}
+        holders: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
+        for slot, held in ids.items():
+            for part in (0, 1):
+                if (text := held[part]) is not None:
+                    holders[part].setdefault(text, []).append(slot)
         deleted = self.deleted()
         for entry in self.entries:
             if entry.statement.op == "delete":
@@ -1868,10 +1884,9 @@ class _Items:
                 if found is None or found == was[part]:
                     continue
                 if any(
-                    other[part] == found
-                    for slot, other in ids.items()
-                    if slot != entry.slot
+                    slot != entry.slot
                     and not (slot in deleted and (entry.new or part == 0))
+                    for slot in holders[part][found]
                 ):
                     raise DocumentError(entry.where, "exists")
 

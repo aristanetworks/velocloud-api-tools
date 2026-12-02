@@ -14,9 +14,11 @@ from pyvelo.client.models.configuration import (
 from pyvelo.engine import pairing
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import (
+    CloseNames,
     ListKeys,
     Matching,
     alt_of,
+    close_names,
     holding,
     index_of,
     item_step,
@@ -483,6 +485,25 @@ def test_list_keys_agree_with_item_step_as_the_list_changes(
     _agrees(keys, site.place, items, scope)
 
 
+@given(st.data())
+@PROPERTY_SETTINGS
+def test_list_keys_agree_with_a_scan_as_items_are_added_at_the_end(
+    data: st.DataObject,
+) -> None:
+    site = data.draw(st.sampled_from(SITES))
+    scope = Scope(layer=data.draw(st.sampled_from(LAYERS)), module=site.module)
+    xs = _as_list(data.draw(values(site.place.node)))
+    added = _as_list(data.draw(values(site.place.node)))
+    repeats = data.draw(st.lists(st.sampled_from(xs), max_size=3)) if xs else []
+    items = list(xs)
+    keys = ListKeys(site.place, items, scope)
+    _agrees(keys, site.place, items, scope)
+    for item in (*added, *repeats):
+        items.append(item)
+        keys.insert(items, len(items) - 1)
+        _agrees(keys, site.place, items, scope)
+
+
 def test_equal_items_that_share_an_id_pair_in_order() -> None:
     xs: list[Json] = [
         {"id": "A", "name": "z"},
@@ -563,3 +584,17 @@ def test_a_key_in_numeric_text_selects_what_a_scan_selects() -> None:
     assert keys.holding(items, "5") == holding(RULES, items, "5", SCOPE, by_alt=False)
     assert keys.find(items, "5") == index_of(RULES, items, "5", SCOPE)
     assert keys.step(items, 0) == item_step(RULES, items, 0, SCOPE)
+
+
+_NAME_PARTS = st.sampled_from(["a", "b", "A", "B", "ab", "1", "-", " ", "_", "x"])
+_NEAR_NAMES = st.lists(_NAME_PARTS, max_size=7).map("".join)
+
+
+@given(st.lists(_NEAR_NAMES, max_size=12), _NEAR_NAMES)
+@PROPERTY_SETTINGS
+def test_close_names_prepared_once_name_what_a_scan_names(
+    names: list[str], name: str
+) -> None:
+    view = CloseNames(names)
+    for wanted in (name, *names, ""):
+        assert view.near(wanted) == close_names(wanted, names)

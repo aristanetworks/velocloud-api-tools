@@ -480,6 +480,50 @@ def close_names(name: str, names: Iterable[str]) -> tuple[str, ...]:
     )
 
 
+def _deletions(text: str, depth: int) -> set[str]:
+    found = {text}
+    edge = {text}
+    for _ in range(depth):
+        edge = {word[:i] + word[i + 1 :] for word in edge for i in range(len(word))}
+        found |= edge
+    return found
+
+
+@final
+class CloseNames:
+    """A list's names prepared once, answering as `close_names` does."""
+
+    __slots__ = ("_by_fold", "_near")
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self._by_fold: dict[str, set[str]] = {}
+        for name in names:
+            self._by_fold.setdefault(_fold(name), set()).add(name)
+        self._near: dict[str, set[str]] | None = None
+
+    def _folds_near(self, wanted: str) -> set[str]:
+        if self._near is None:
+            self._near = {}
+            for folded in self._by_fold:
+                for part in _deletions(folded, _CLOSE_DISTANCE):
+                    self._near.setdefault(part, set()).add(folded)
+        found: set[str] = set()
+        for part in _deletions(wanted, _CLOSE_DISTANCE):
+            found |= self._near.get(part, set())
+        return {f for f in found if _distance(wanted, f) <= _CLOSE_DISTANCE}
+
+    def near(self, name: str) -> tuple[str, ...]:
+        wanted = _fold(name)
+        folds = {wanted} & self._by_fold.keys()
+        if len(wanted) >= _CLOSE_LENGTH:
+            folds |= self._folds_near(wanted)
+        return tuple(
+            sorted(
+                {other for f in folds for other in self._by_fold[f] if other != name}
+            )
+        )
+
+
 def _label(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
     identity = _identity(place)
     if not isinstance(identity, Keyed) or identity.label is None:
@@ -577,14 +621,27 @@ class Selection:
     by: MatchedBy | None = None
 
 
+type _Read = Callable[[Place, Json, Scope], KeyScalar | None]
+
+
+@dataclass(frozen=True, slots=True)
+class _Held:
+    keyed: Callable[[KeyValue], Sequence[int]]
+    scalars: Callable[[KeyValue | None, _Read], Sequence[int]]
+
+
 def _readings(
     place: Place,
     items: Sequence[Json],
     selector: str,
     scope: Scope,
-    keyed: Callable[[KeyValue], Sequence[int]] | None = None,
+    held: _Held | None = None,
 ) -> Iterator[tuple[MatchedBy, Sequence[int]]]:
-    holders = keyed or (lambda key: _matches(place, items, key, scope))
+    held = held or _Held(
+        lambda key: _matches(place, items, key, scope),
+        lambda wanted, read: _by_scalar(place, items, wanted, read, scope),
+    )
+    holders, by = held.keyed, held.scalars
     wanted = parsed_key(selector)
     scalar = selector if wanted is None else wanted
     if wanted is not None:
@@ -595,10 +652,10 @@ def _readings(
     if written is not None and _key_token(written) != _key_token(wanted):
         yield "key", holders(written)
     yield "position", _by_position(items, selector)
-    yield "alt", _by_scalar(place, items, scalar, alt_of, scope)
-    yield "label", _by_scalar(place, items, scalar, _label, scope)
+    yield "alt", by(scalar, alt_of)
+    yield "label", by(scalar, _label)
     if scalar != selector:
-        yield "label", _by_scalar(place, items, selector, _label, scope)
+        yield "label", by(selector, _label)
 
 
 def lasting(place: Place) -> bool:
@@ -650,9 +707,9 @@ def selection(
     items: Sequence[Json],
     selector: str,
     scope: Scope,
-    keyed: Callable[[KeyValue], Sequence[int]] | None = None,
+    held: _Held | None = None,
 ) -> Selection:
-    for by, found in _readings(place, items, selector, scope, keyed):
+    for by, found in _readings(place, items, selector, scope, held):
         if found:
             return Selection(tuple(found), by)
     return Selection(())
@@ -831,6 +888,7 @@ class ListKeys:
         "_numeric",
         "_place",
         "_places",
+        "_scalars",
         "_scope",
         "_tokens",
     )
@@ -852,6 +910,7 @@ class ListKeys:
         for index, token in enumerate(self._tokens):
             if token is not None:
                 self._at.setdefault(token, []).append(index)
+        self._scalars: dict[_Read, dict[Hashable, list[int]]] | None = {}
 
     def _probe(self, places: tuple[Place, ...], key: KeyValue) -> Hashable | None:
         parts = key if isinstance(key, tuple) else (key,)
@@ -893,6 +952,30 @@ class ListKeys:
             return tuple(self._at.get(token, ()))
         return tuple(i for i, held in enumerate(self._tokens) if held == token)
 
+    def _held_scalars(
+        self, items: Sequence[Json], wanted: KeyValue | None, read: _Read
+    ) -> Sequence[int]:
+        if self._scalars is None:
+            return _by_scalar(self._place, items, wanted, read, self._scope)
+        if wanted is None or isinstance(wanted, tuple):
+            return []
+        found = self._scalars.get(read)
+        if found is None:
+            found = self._scalars[read] = {}
+            for index in range(len(items)):
+                self._add_scalar(found, read, items, index)
+        return found.get(_scalar_token(wanted), [])
+
+    def _add_scalar(
+        self,
+        found: dict[Hashable, list[int]],
+        read: _Read,
+        items: Sequence[Json],
+        index: int,
+    ) -> None:
+        if (held := read(self._place, items[index], self._scope)) is not None:
+            found.setdefault(_scalar_token(held), []).append(index)
+
     def selection(self, items: Sequence[Json], selector: str) -> Selection:
         """The items a selector names, as a scan of the list finds them."""
         return selection(
@@ -900,7 +983,10 @@ class ListKeys:
             items,
             selector,
             self._scope,
-            lambda key: self.holding(items, key),
+            _Held(
+                lambda key: self.holding(items, key),
+                lambda wanted, read: self._held_scalars(items, wanted, read),
+            ),
         )
 
     def selector(self, items: Sequence[Json], index: int) -> str:
@@ -938,6 +1024,7 @@ class ListKeys:
                 self._at[token].remove(index)
 
     def refresh(self, items: Sequence[Json], index: int) -> None:
+        self._scalars = None
         self._forget(index)
         self._keys[index] = key_of(self._place, items[index], self._scope)
         token = self._tokens[index] = _key_token(self._keys[index])
@@ -949,21 +1036,31 @@ class ListKeys:
                 insort(self._at.setdefault(token, []), index)
 
     def insert(self, items: Sequence[Json], index: int) -> None:
-        self._at = None
+        """Take in a new item; one added at the end keeps every index."""
+        end = index == len(self._keys)
+        scalars = self._scalars if end else None
+        if not end:
+            self._at = None
         self._keys.insert(index, None)
         self._tokens.insert(index, None)
         self._numeric.insert(index, False)
         self.refresh(items, index)
+        if scalars is not None:
+            for read, found in scalars.items():
+                self._add_scalar(found, read, items, index)
+        self._scalars = scalars
 
     def pop(self, index: int) -> None:
         self._forget(index)
         self._at = None
+        self._scalars = None
         del self._keys[index]
         del self._tokens[index]
         del self._numeric[index]
 
     def move(self, source: int, target: int) -> None:
         self._at = None
+        self._scalars = None
         self._keys.insert(target, self._keys.pop(source))
         self._tokens.insert(target, self._tokens.pop(source))
         self._numeric.insert(target, self._numeric.pop(source))
