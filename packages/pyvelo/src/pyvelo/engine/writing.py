@@ -7,7 +7,7 @@ from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Edit,
     Replace,
-    apply,
+    apply_shared,
     diff_at,
     differs,
     longest_run,
@@ -554,8 +554,9 @@ class _Writer:
 def document_parsed(
     root: Object, edits: Sequence[Edit], stored: Json, scope: Scope
 ) -> Parsed:
-    after = apply(root, edits, stored, scope)
-    written = _Writer(scope).value(root_place(root), stored, after)
+    base = copy_json(stored)
+    after = apply_shared(root, edits, base, scope)
+    written = _Writer(scope).value(root_place(root), base, after)
     if isinstance(written, Absent):
         written = Fields(Path(), ())
     if not isinstance(written, Fields):

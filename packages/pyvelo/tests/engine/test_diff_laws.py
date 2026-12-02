@@ -11,6 +11,7 @@ from pyvelo.engine.diff import (
     Rules,
     Set,
     apply,
+    apply_shared,
     diff,
     diff_at,
     differs,
@@ -225,3 +226,20 @@ def test_a_value_differs_where_its_difference_has_an_edit(
         assert differs(place, x, y, scope, rules) == bool(
             diff_at(place, x, y, scope, rules)
         )
+
+
+@pytest.mark.parametrize(("module", "layer"), ALL_SCOPES)
+@pytest.mark.parametrize("rules", get_args(Rules.__value__))
+@PROPERTY_SETTINGS
+@given(data=st.data())
+def test_applying_with_sharing_gives_the_same_value_and_leaves_the_value_alone(
+    module: str, layer: Layer, rules: Rules, data: st.DataObject
+) -> None:
+    root, scope = _setup(module, layer)
+    a = data.draw(documents(root))
+    b = data.draw(edited(root, a))
+    edits = diff(root, a, b, scope, rules)
+    kept = copy_json(a)
+    shared = apply_shared(root, edits, a, scope)
+    assert same_json(a, kept)
+    assert same_json(shared, apply(root, edits, a, scope))

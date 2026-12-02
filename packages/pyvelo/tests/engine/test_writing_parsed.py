@@ -3,11 +3,13 @@ from typing import Any
 
 import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 from pyvelo.engine import choices, normalize, pairing, writing
-from pyvelo.engine.diff import diff
+from pyvelo.engine import diff as differ
+from pyvelo.engine.diff import apply, diff
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import parse, refusals, unparse
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, same_json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
@@ -15,7 +17,13 @@ from pyvelo.engine.writing import document, document_parsed
 
 from .document_support import PROFILE_QOS, QOS, qos
 from .laws import judged
-from .strategies import PROPERTY_SETTINGS, cases_of_two, strip_secrets
+from .strategies import (
+    PROPERTY_SETTINGS,
+    cases_of_two,
+    documents,
+    edited,
+    strip_secrets,
+)
 from .writer_samples import DOC, SAMPLES
 
 type Expected = Json | tuple[str, Path]
@@ -310,4 +318,63 @@ def test_writing_many_added_rules_reads_each_row_default_once(
 ) -> None:
     small = _defaults_read_in_a_write(monkeypatch, 20)
     large = _defaults_read_in_a_write(monkeypatch, 200)
+    assert 0 < small == large
+
+
+def _written(
+    root: Object, stored: Json, after: Json, scope: Scope
+) -> Json | tuple[str, Path]:
+    try:
+        return document(root, diff(root, stored, after, scope), stored, scope)
+    except DocumentError as error:
+        return error.rule, error.path
+
+
+@pytest.mark.parametrize("module", MODULE_ROOTS)
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+@PROPERTY_SETTINGS
+@given(data=st.data())
+def test_a_write_from_a_shared_value_is_the_write_from_a_copied_one(
+    module: str, layer: Layer, data: st.DataObject
+) -> None:
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    stored = data.draw(documents(root))
+    after = data.draw(edited(root, stored))
+    shared = _written(root, stored, after, scope)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(writing, "apply_shared", apply)
+        copied = _written(root, stored, after, scope)
+    if isinstance(copied, tuple):
+        assert shared == copied
+    else:
+        assert not isinstance(shared, tuple)
+        assert json.dumps(shared, sort_keys=True) == json.dumps(copied, sort_keys=True)
+
+
+def _compared_in_a_write(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+
+    def counted(a: Json, b: Json) -> bool:
+        calls[0] += a is not b
+        return same_json(a, b)
+
+    rules: list[dict[str, Json]] = [
+        {"name": f"r{i}", "ruleLogicalId": f"id{i}", "match": {"dscp": i}}
+        for i in range(n)
+    ]
+    last: dict[str, Json] = {**rules[-1], "match": {"dscp": -1}}
+    changed = [*rules[:-1], last]
+    stored = qos(*rules)
+    edits = diff(QOS, stored, qos(*changed), PROFILE_QOS)
+    with monkeypatch.context() as patch:
+        patch.setattr(differ, "same_json", counted)
+        document(QOS, edits, stored, PROFILE_QOS)
+    return calls[0]
+
+
+def test_a_write_compares_the_rules_its_edits_leave_alone_by_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _compared_in_a_write(monkeypatch, 20)
+    large = _compared_in_a_write(monkeypatch, 200)
     assert 0 < small == large

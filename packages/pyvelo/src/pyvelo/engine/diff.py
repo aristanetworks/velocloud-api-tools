@@ -126,6 +126,29 @@ type _Trail = list[tuple[list[Json], int]]
 class _Applier:
     scope: Scope
     cache: dict[int, tuple[list[Json], ListKeys]] = field(default_factory=dict)
+    owned: dict[int, Json] | None = None
+
+    def own(self, value: Json) -> Json:
+        if self.owned is None or self.owned.get(id(value)) is value:
+            return value
+        if is_dict(value):
+            made: Json = dict(value)
+        elif is_list(value):
+            made = list(value)
+        else:
+            return value
+        self.owned[id(made)] = made
+        return made
+
+    def field_of(self, holder: dict[str, Json], key: str) -> Json:
+        if self.owned is not None:
+            holder[key] = self.own(holder[key])
+        return holder[key]
+
+    def item_of(self, holder: list[Json], index: int) -> Json:
+        if self.owned is not None:
+            holder[index] = self.own(holder[index])
+        return holder[index]
 
     def keys(self, place: Place, items: list[Json]) -> ListKeys:
         found = self.cache.get(id(items))
@@ -164,7 +187,7 @@ class _Applier:
             case FieldStep(key):
                 if not is_dict(value) or key not in value:
                     raise EditError(edit, f"no key {key!r}")
-                return _children(place, (key,))[0][1], value[key]
+                return _children(place, (key,))[0][1], self.field_of(value, key)
             case EntryStep(key):
                 if not is_dict(value) or str(key) not in value:
                     raise EditError(edit, f"no entry {key!r}")
@@ -173,14 +196,14 @@ class _Applier:
                     if isinstance(place.node, Map)
                     else opaque_place(place, step)
                 )
-                return child, value[str(key)]
+                return child, self.field_of(value, str(key))
             case AtStep() | ItemStep():
                 if not is_list(value):
                     raise EditError(edit, "not a list")
                 index = self.index(place, value, step, edit)
                 if isinstance(place.node, List):
                     trail.append((value, index))
-                return _item_child(place, step, index), value[index]
+                return _item_child(place, step, index), self.item_of(value, index)
 
     def walk(
         self, place: Place, value: Json, steps: Sequence[Step], edit: Edit
@@ -246,6 +269,7 @@ class _Applier:
             keys.insert(holder, at + 1)
 
     def run(self, place: Place, value: Json, steps: Sequence[Step], edit: Edit) -> Json:
+        value = self.own(value)
         if isinstance(edit, Add):
             holder_place, holder, trail = self.walk(place, value, steps, edit)
             self.add(holder_place, holder, edit)
@@ -274,6 +298,15 @@ class _Applier:
 def apply(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -> Json:
     applier = _Applier(scope)
     work = copy_json(doc)
+    for edit in edits:
+        work = applier.run(root_place(root), work, edit.path.steps, edit)
+    return work
+
+
+def apply_shared(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -> Json:
+    """Apply the edits to a new value that shares with doc what they leave alone."""
+    applier = _Applier(scope, owned={})
+    work = doc
     for edit in edits:
         work = applier.run(root_place(root), work, edit.path.steps, edit)
     return work
