@@ -47,11 +47,12 @@ type DocumentRule = Literal[
     "substance",
     "both_names",
     "record",
+    "both_changed",
 ]
 
 
 type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]
-type NoteRule = ReadingNote | Literal["ref_row_disagrees"]
+type NoteRule = ReadingNote | Literal["ref_row_disagrees", "likely_rename"]
 
 
 class DocumentError(ValueError):

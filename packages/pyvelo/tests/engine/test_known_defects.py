@@ -1,6 +1,6 @@
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Add, apply, apply_checked, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -11,6 +11,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import Json
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
@@ -385,3 +386,23 @@ def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> 
     assert lasting_ids(root, stored, blank_new_ids(root, stored, left)) == lasting_ids(
         root, stored, blank_new_ids(root, stored, right)
     )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a checked apply fault, atypical: an add of a second copy of a value a "
+        "by-value list already holds once is read as already done, so the checked "
+        "apply keeps one copy where the plain apply makes two"
+    ),
+)
+def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
+    root = schema_of(FirewallData)
+    scope = Scope("edge", "firewall")
+    held: Json = {"services": {"ssh": {"allowSelectedIp": ["70", "", ""]}}}
+    at = Path((FieldStep("services"), FieldStep("ssh"), FieldStep("allowSelectedIp")))
+    edits = (Add(at, "70", ItemStep("70")),)
+    checked, clashes = apply_checked(root, edits, held, scope)
+    assert clashes == ()
+    assert diff(root, apply(root, edits, held, scope), checked, scope) == ()

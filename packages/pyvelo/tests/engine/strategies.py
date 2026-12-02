@@ -14,6 +14,7 @@ from pyvelo.engine.diff import diff, diff_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
+    compose,
     document,
     named,
     target,
@@ -29,6 +30,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import (
     is_owned,
     is_readded,
@@ -106,6 +108,7 @@ __all__ = [
     "reachable",
     "strip_extras",
     "strip_secrets",
+    "three_way_cases",
     "values",
 ]
 
@@ -1213,3 +1216,37 @@ def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
             items[cast("str", rules[0]["name"])] = _stating(rng, scope, rules[0])
         documents_.append({"segments": {"Global Segment": {"rules": items}}})
     return scope, stored, tuple(documents_)
+
+
+type ThreeWayCase = tuple[Object, Context, Json, Json, Json, bool]
+
+
+def _drifted(root: Object, now: Json, rng: Chooser) -> Json | None:
+    if chance(rng, 0.3):
+        return None
+    for _ in range(_ATTEMPTS):
+        changed = rng.choice(MUTATIONS)(root, now, rng)
+        if not isinstance(changed, Absent):
+            return strip_secrets(root, changed)
+    return None
+
+
+@st.composite
+def three_way_cases(draw: st.DrawFn, names: NameLookup | None = None) -> ThreeWayCase:
+    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    ctx = Context(scope, names=names)
+    s = strip_secrets(root, draw(documents(root)))
+    try:
+        before = draw(patches(root, s, scope))
+        applied = target(root, before, s, ctx=ctx)
+        patch = draw(patches(root, applied, scope))
+        after = compose(root, before, patch)
+    except DocumentError as error:
+        event(f"case refused: {error.rule}")
+        return reject()
+    rng = draw(st.randoms(use_true_random=False))
+    now = _drifted(root, applied, rng)
+    event("drift" if now is not None else "no drift")
+    return root, ctx, before, after, applied if now is None else now, now is not None

@@ -20,7 +20,7 @@ from pyvelo.engine.normalize import (
     normalize_at,
     own_order,
 )
-from pyvelo.engine.pairing import ListKeys, pair_items
+from pyvelo.engine.pairing import ListKeys, key_of, pair_items
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Place,
@@ -277,6 +277,258 @@ def apply(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -> Json:
     for edit in edits:
         work = applier.run(root_place(root), work, edit.path.steps, edit)
     return work
+
+
+def place_at(root: Object, value: Json, path: Path, scope: Scope) -> Place | None:
+    """The place a path names in a value, or None where the value lacks it."""
+    edit = Move(path, None)
+    try:
+        return _Applier(scope).walk(root_place(root), value, path.steps, edit)[0]
+    except EditError:
+        return None
+
+
+_ITEM_FIELD = 2
+
+
+@dataclass(frozen=True, slots=True)
+class Clash:
+    path: Path
+    before: Value
+    after: Value
+    stored: Value
+
+
+def _list_of(edit: Edit) -> Path | None:
+    match edit:
+        case Add():
+            return edit.path
+        case Move() | Remove():
+            return Path(edit.path.steps[:-1])
+        case _:
+            return None
+
+
+def _within(path: Path, outer: frozenset[Path]) -> bool:
+    return any(Path(path.steps[:end]) in outer for end in range(len(path.steps) + 1))
+
+
+@dataclass(slots=True)
+class _Checked:
+    root: Object
+    scope: Scope
+    drifted: frozenset[Path]
+    exact: frozenset[Path]
+    applier: _Applier
+    clashes: list[Clash] = field(default_factory=list[Clash])
+
+    def alike(self, place: Place, step: Step | None, a: Value, b: Value) -> bool:
+        if isinstance(a, Absent) or isinstance(b, Absent):
+            if not isinstance(step, FieldStep | EntryStep):
+                return isinstance(a, Absent) and isinstance(b, Absent)
+            key = step.wire if isinstance(step, FieldStep) else str(step.key)
+            was = {} if isinstance(a, Absent) else {key: a}
+            now = {} if isinstance(b, Absent) else {key: b}
+            return not diff_at(place, was, now, self.scope)
+        below = place if step is None else self.below(place, step)
+        return not diff_at(below, a, b, self.scope)
+
+    @staticmethod
+    def below(place: Place, step: Step) -> Place:
+        match step:
+            case FieldStep(key):
+                return _children(place, (key,))[0][1]
+            case EntryStep(key) if isinstance(place.node, Map):
+                return entry_place(place, key)
+            case EntryStep():
+                return opaque_place(place, step)
+            case AtStep(index):
+                return _item_child(place, step, index)
+            case ItemStep():
+                return _item_child(place, step, 0)
+
+    def held(self, place: Place, holder: Json, step: Step, edit: Edit) -> Value:
+        match step:
+            case FieldStep(key) | EntryStep(key):
+                name = str(key)
+                return holder[name] if is_dict(holder) and name in holder else ABSENT
+            case AtStep() | ItemStep():
+                if not is_list(holder):
+                    return ABSENT
+                try:
+                    return holder[self.applier.index(place, holder, step, edit)]
+                except EditError:
+                    return ABSENT
+
+    def reach(
+        self, work: Json, steps: Sequence[Step], edit: Edit
+    ) -> tuple[Place, Json] | None:
+        try:
+            place, holder, _ = self.applier.walk(
+                root_place(self.root), work, steps, edit
+            )
+        except EditError:
+            return None
+        return place, holder
+
+    def clash(self, path: Path, before: Value, after: Value, stored: Value) -> None:
+        self.clashes.append(Clash(path, before, after, stored))
+
+    def judge(self, work: Json, edit: Edit) -> Edit | None:
+        match edit:
+            case Set(before=before, after=after) | Replace(before=before, after=after):
+                return self.value(work, edit, before, after)
+            case Remove():
+                return self.removed(work, edit)
+            case Add():
+                return self.added(work, edit)
+            case Move():
+                return self.moved(work, edit)
+
+    def value(
+        self, work: Json, edit: Set | Replace, before: Value, after: Value
+    ) -> Edit | None:
+        steps = edit.path.steps
+        if not steps:
+            place, step, stored = root_place(self.root), None, cast("Value", work)
+        else:
+            found = self.reach(work, steps[:-1], edit)
+            if found is None:
+                if not isinstance(after, Absent) and not self.renamed(work, edit):
+                    self.clash(edit.path, before, after, ABSENT)
+                return None
+            place, step = found[0], steps[-1]
+            stored = self.held(place, found[1], step, edit)
+        if self.alike(place, step, stored, after):
+            return None
+        if self.alike(place, step, stored, before):
+            return edit
+        self.clash(edit.path, before, after, stored)
+        return None
+
+    def renamed(self, work: Json, edit: Set | Replace) -> bool:
+        steps, after = edit.path.steps, edit.after
+        if len(steps) < _ITEM_FIELD or not isinstance(steps[-2], ItemStep):
+            return False
+        if not isinstance(after, str | int) or isinstance(after, bool):
+            return False
+        found = self.reach(work, (*steps[:-2], ItemStep(after)), edit)
+        if found is None:
+            return False
+        held = self.held(found[0], found[1], steps[-1], edit)
+        return self.alike(found[0], steps[-1], held, after)
+
+    def removed(self, work: Json, edit: Remove) -> Edit | None:
+        steps = edit.path.steps
+        found = self.reach(work, steps[:-1], edit)
+        if found is None:
+            return None
+        place, holder = found
+        stored = self.held(place, holder, steps[-1], edit)
+        if isinstance(stored, Absent):
+            return None
+        if self.alike(place, steps[-1], stored, edit.item):
+            return edit
+        self.clash(edit.path, edit.item, ABSENT, stored)
+        return None
+
+    def judged(self, place: Place, edit: Add | Move) -> bool:
+        return not own_order(place) and not _within(edit.path, self.exact)
+
+    def anchored(self, place: Place, holder: Json, edit: Add | Move) -> bool:
+        if edit.after is None:
+            return True
+        return not isinstance(self.held(place, holder, edit.after, edit), Absent)
+
+    def added(self, work: Json, edit: Add) -> Edit | None:
+        found = self.reach(work, edit.path.steps, edit)
+        holder = None if found is None else found[1]
+        if found is None or not is_list(holder):
+            self.clash(edit.path, ABSENT, edit.item, ABSENT)
+            return None
+        place = found[0]
+        listed = isinstance(place.node, List)
+        key = key_of(place, edit.item, self.scope) if listed else None
+        at = edit.path if key is None else edit.path.child(ItemStep(key))
+        index = (
+            None if key is None else self.applier.keys(place, holder).find(holder, key)
+        )
+        if index is not None:
+            if not self.alike(place, AtStep(index), holder[index], edit.item):
+                self.clash(at, ABSENT, edit.item, holder[index])
+            return None
+        if self.anchored(place, holder, edit):
+            placed = edit.after is not None and edit.path in self.drifted
+            if not (placed and self.judged(place, edit)):
+                return edit
+        elif not self.judged(place, edit):
+            return replace(edit, after=_last(place, holder, self.applier))
+        self.clash(at, ABSENT, edit.item, ABSENT)
+        return None
+
+    def moved(self, work: Json, edit: Move) -> Edit | None:
+        steps = edit.path.steps
+        found = self.reach(work, steps[:-1], edit)
+        if found is None:
+            return None
+        place, holder = found
+        stored = self.held(place, holder, steps[-1], edit)
+        if isinstance(stored, Absent):
+            return None
+        anchored = self.anchored(place, holder, edit)
+        if not self.judged(place, edit):
+            return edit if anchored else None
+        if anchored and Path(steps[:-1]) not in self.drifted:
+            return edit
+        self.clash(edit.path, ABSENT, _step_json(edit.after), stored)
+        return None
+
+
+def _last(
+    place: Place, holder: list[Json], applier: _Applier
+) -> ItemStep | AtStep | None:
+    if not holder:
+        return None
+    if isinstance(place.node, List):
+        return applier.keys(place, holder).step(holder, len(holder) - 1)
+    return AtStep(len(holder) - 1)
+
+
+def _step_json(step: ItemStep | AtStep | None) -> Json:
+    match step:
+        case None:
+            return None
+        case AtStep(index):
+            return f"#{index}"
+        case ItemStep(key):
+            return key_text(key)
+
+
+def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they are judged)
+    root: Object,
+    edits: Sequence[Edit],
+    stored: Json,
+    scope: Scope,
+    *,
+    drift: Sequence[Edit] = (),
+    exact: Sequence[Path] = (),
+) -> tuple[Json, tuple[Clash, ...]]:
+    """Apply the edits where each before is stored, or none, with each clash."""
+    drifted = frozenset(
+        at
+        for edit in drift
+        if isinstance(edit, Add | Move | Remove) and (at := _list_of(edit)) is not None
+    )
+    applier = _Applier(scope)
+    checked = _Checked(root, scope, drifted, frozenset(exact), applier)
+    work = copy_json(stored)
+    for edit in edits:
+        sent = checked.judge(work, edit)
+        if sent is not None:
+            work = applier.run(root_place(root), work, sent.path.steps, sent)
+    if checked.clashes:
+        return stored, tuple(checked.clashes)
+    return work, ()
 
 
 def longest_run(seq: Sequence[int]) -> set[int]:

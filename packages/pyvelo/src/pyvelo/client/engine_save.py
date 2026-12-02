@@ -42,6 +42,7 @@ from pyvelo.core.identity import (
 from pyvelo.core.rebase import Path as PlanPath
 from pyvelo.engine.contracts import RowPlan, plan_row
 from pyvelo.engine.derive import RowKey, rows_sent
+from pyvelo.engine.diff import Edit
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError, Note
@@ -98,6 +99,11 @@ class SlicePlan:
     def repairs(self) -> tuple[Repair, ...]:
         """The stored items to repair, each with the document that fixes it."""
         return self.row.repairs
+
+    @property
+    def drift(self) -> tuple[Edit, ...]:
+        """What the VCO changed where the document applied before stated it."""
+        return () if self.row.change is None else self.row.change.drift
 
 
 async def _read(
@@ -219,7 +225,9 @@ async def _basis(
     return _Basis(registry, stored, _refs_read(stored), _segments(registry), hubs)
 
 
-async def _row(basis: _Basis, module: str, document: Json, ctx: Context) -> RowPlan:
+async def _row(
+    basis: _Basis, module: str, document: Json, ctx: Context, before: Json | None
+) -> RowPlan:
     loaded = {SegmentIdentity}
     raw = cast("Json", basis.stored.raw_data)
     while True:
@@ -231,6 +239,7 @@ async def _row(basis: _Basis, module: str, document: Json, ctx: Context) -> RowP
                 ctx,
                 refs=cast("Json", basis.refs),
                 key_of=basis.segments.key_of,
+                before=before,
             )
         except DocumentError as error:
             identity = _identity_named(error.data.get("identity"))
@@ -351,7 +360,12 @@ async def _with_rows(basis: _Basis, row: RowPlan, plan: ModulePlan) -> ModulePla
 
 
 async def plan_module_document(
-    client: VcoClientProtocol, target: ModuleTarget, module: str, document: Json
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    module: str,
+    document: Json,
+    *,
+    before: Json | None = None,
 ) -> SlicePlan:
     """Read, plan the document against what is stored and plan the module write."""
     own, profile = await _read(client, target)
@@ -370,7 +384,7 @@ async def plan_module_document(
         names=registry,
         route_services=_HubServices(basis.hubs, basis.segments),
     )
-    row = await _row(basis, module, document, ctx)
+    row = await _row(basis, module, document, ctx, before)
     plan = plan_module(
         stored,
         data=cast("dict[str, Json]", row.payload),
@@ -383,10 +397,17 @@ async def plan_module_document(
 
 
 async def save_module_document(
-    client: VcoClientProtocol, target: ModuleTarget, module: str, document: Json
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    module: str,
+    document: Json,
+    *,
+    before: Json | None = None,
 ) -> ModuleWrite[AnyStoredModule]:
     """Plan the document and write the module when it changes; return what is stored."""
-    planned = await plan_module_document(client, target, module, document)
+    planned = await plan_module_document(
+        client, target, module, document, before=before
+    )
     return await client.write_module(
         planned.module, planned.plan, enterprise_id=target.enterprise_id
     )

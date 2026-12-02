@@ -43,9 +43,10 @@ from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine.derive import RowKey
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named
+from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -1216,3 +1217,35 @@ async def test_a_module_never_renames_its_segment_entry_away_from_the_record(
         s["segment"]["name"] for s in stored_data(client, "profile", "QOS")["segments"]
     ]
     assert "Guest" in names
+
+
+def _dscp_in(data: dict[str, Any], name: str) -> Any:
+    (found,) = [r for r in global_rules(data, "rules") if r["name"] == name]
+    return found["match"]["dscp"]
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_three_way_save_sends_the_intent_and_keeps_the_drift(
+    layer: str,
+) -> None:
+    client = world()
+    target = TARGETS[layer]
+    nine = {"match": {"dscp": 9}}
+    first = in_global("rules", {"web": nine, "voice": copy.deepcopy(nine)})
+    await save_module_document(client, target, "QOS", first)
+    held = client.store.rows[MODULE_IDS[layer, "QOS"]]["data"]
+    (voice,) = [r for r in global_rules(held, "rules") if r["name"] == "voice"]
+    voice["match"]["dscp"] = 30
+    second = copy.deepcopy(first)
+    second["segments"][GLOBAL_NAME]["rules"]["web"] = {"match": {"dscp": 12}}
+    planned = await plan_module_document(client, target, "QOS", second, before=first)
+    assert [(e.path.steps[-1], e) for e in planned.drift] == [
+        (FieldStep("dscp"), Set(planned.drift[0].path, 9, 30))
+    ]
+    await save_module_document(client, target, "QOS", second, before=first)
+    _, sent = updates(client)
+    data = sent["_update"]["data"]
+    assert (_dscp_in(data, "web"), _dscp_in(data, "voice")) == (12, 30)
+    replay = await plan_module_document(client, target, "QOS", second, before=second)
+    assert replay.row.changed is False
+    assert replay.drift == planned.drift

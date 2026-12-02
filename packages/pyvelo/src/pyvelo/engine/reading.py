@@ -54,7 +54,7 @@ from pyvelo.engine.normalize import (
     own_order,
     strip_owned,
 )
-from pyvelo.engine.owned import Owns, matches, under
+from pyvelo.engine.owned import OwnedIndex, Owns, owned_index
 from pyvelo.engine.pairing import (
     ListKeys,
     Selection,
@@ -562,16 +562,26 @@ class Reader:
     notes: list[Note] = field(default_factory=list[Note])
     segments: list[int | None] = field(default_factory=list[int | None])
     building: int = 0
+    index: OwnedIndex | None = None
 
     @property
     def scope(self) -> Scope:
         return self.ctx.scope
 
+    @property
+    def owned_at(self) -> OwnedIndex:
+        if self.index is None:
+            self.index = owned_index(self.owns)
+        return self.index
+
     def owns_place(self, path: Path) -> bool:
-        return any(matches(pattern, path) for pattern in self.owns)
+        return bool(self.owns) and self.owned_at.pattern(path)
+
+    def place_owned(self, path: Path) -> bool:
+        return bool(self.owns) and self.owned_at.place(path)
 
     def leads_to_owned(self, path: Path) -> bool:
-        return any(under(path, pattern) for pattern in self.owns)
+        return bool(self.owns) and self.owned_at.leads(path)
 
     def whole(self, within: _Within, named: Field) -> bool:
         if self.owns_place(within.place.path.child(FieldStep(named.wire))):
@@ -597,11 +607,40 @@ class Reader:
             path = within.place.path.child(FieldStep(named.wire))
             if named.wire in stated or not self.leads_to_owned(path):
                 continue
+            there = field_place(within.place, named)
+            if self.place_owned(path):
+                found = self.left_out(within, named, there, stated)
+                if found is not None:
+                    result[named.wire] = (named, found)
+                continue
             value = self.unstated(within, named, path, stated)
             if not isinstance(value, Absent):
-                there = field_place(within.place, named)
                 result[named.wire] = (named, parse_at(there, value, self.scope))
         return result
+
+    def left_out(
+        self, within: _Within, named: Field, there: Place, stated: _Given
+    ) -> Statement | None:
+        """What a stored field the before stated and the after leaves out reads as."""
+        if isinstance(named.held_value(within.held), Absent):
+            return None
+        if is_owned(there, self.scope) or (
+            layers.kind(named) != "unconverted"
+            and not layers.writable(named, self.scope.layer)
+        ):
+            return None
+        if self.scope.layer == "edge" and (
+            layers.group_of(within.obj, named) is not None
+            or layers.kind(named) == "inheritable"
+        ):
+            value = self.unstated(within, named, there.path, stated, owned=True)
+            if isinstance(value, Absent):
+                return None
+            return parse_at(there, value, self.scope)
+        default = default_of(named, self.scope)
+        if isinstance(default, Absent):
+            return Null(there.path, "remove")
+        return parse_at(there, default, self.scope)
 
     def unstated(
         self,
@@ -609,9 +648,11 @@ class Reader:
         named: Field,
         path: Path,
         stated: _Given,
+        *,
+        owned: bool = False,
     ) -> Value:
         old = named.held_value(within.held)
-        if not self.owns_place(path):
+        if not owned and not self.owns_place(path):
             return {} if is_dict(old) or is_list(old) else ABSENT
         if self.scope.layer == "edge":
             group = layers.group_of(within.obj, named)
@@ -1177,7 +1218,9 @@ class Reader:
         named = {entry.key for entry in entries.entries}
         held = ((key, entry_place(here, key)) for key in stored if key not in named)
         owned = [
-            EntryStatement(at.path, key, "merge", parse_value(at, {}, self.scope))
+            EntryStatement(at.path, key, "delete", None)
+            if self.place_owned(at.path)
+            else EntryStatement(at.path, key, "merge", parse_value(at, {}, self.scope))
             for key, at in held
             if self.leads_to_owned(at.path)
         ]
@@ -1218,7 +1261,9 @@ class Reader:
         if is_secret(then) and is_mask(item):
             return True
         held = old[then.wire]
-        trial = Reader(self.ctx, owns=self.owns, building=self.building)
+        trial = Reader(
+            self.ctx, owns=self.owns, building=self.building, index=self.index
+        )
         there = field_place(was, then)
         try:
             read = trial.plain(
@@ -1377,6 +1422,7 @@ class _Items:
     by: dict[int, str] = field(default_factory=dict[int, str])
     keys: dict[str, Path] = field(default_factory=dict[str, Path])
     added: list[int] = field(default_factory=list[int])
+    left: set[int] = field(default_factory=set[int])
 
     @property
     def scope(self) -> Scope:
@@ -1402,10 +1448,15 @@ class _Items:
     def reach_owned(self) -> None:
         if not self.reader.owns or self.whole:
             return
+        keys = ListKeys(self.here, self.stored, self.scope)
         for index in range(len(self.stored)):
-            step = item_step(self.here, self.stored, index, self.scope)
+            if index in self.named:
+                continue
+            step = keys.step(self.stored, index)
             at = item_place(self.here, step)
-            if index not in self.named and self.reader.leads_to_owned(at.path):
+            if self.reader.place_owned(at.path):
+                self.left.add(index)
+            elif self.reader.leads_to_owned(at.path):
                 body = parse_value(at, {}, self.scope)
                 selector = selector_at(self.here, step_text(step))
                 nothing = ItemStatement(at.path, selector, "merge", body, None)
@@ -1413,6 +1464,7 @@ class _Items:
 
     def deleted(self) -> set[int]:
         deleted = {e.slot for e in self.entries if e.statement.op == "delete"}
+        deleted.update(self.left)
         if self.whole:
             deleted.update(i for i in range(len(self.stored)) if i not in self.named)
         return deleted

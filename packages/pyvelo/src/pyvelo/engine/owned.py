@@ -45,7 +45,39 @@ class OwnedPattern:
     steps: tuple[PatternStep, ...]
 
 
-type Owns = tuple[OwnedPattern, ...]
+@dataclass(frozen=True, slots=True)
+class OwnedPlace:
+    path: Path
+
+
+type Owned = OwnedPattern | OwnedPlace
+type Owns = tuple[Owned, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedIndex:
+    patterns: tuple[OwnedPattern, ...]
+    places: frozenset[Path]
+    leading: frozenset[Path]
+
+    def pattern(self, path: Path) -> bool:
+        return any(matches(p, path) for p in self.patterns)
+
+    def place(self, path: Path) -> bool:
+        return path in self.places
+
+    def leads(self, path: Path) -> bool:
+        return path in self.leading or any(under(path, p) for p in self.patterns)
+
+
+def owned_index(owns: Owns) -> OwnedIndex:
+    """The owned patterns and places, with every path that leads to a place."""
+    places = frozenset(o.path for o in owns if isinstance(o, OwnedPlace))
+    leading = frozenset(
+        Path(path.steps[:end]) for path in places for end in range(len(path.steps) + 1)
+    )
+    patterns = tuple(o for o in owns if isinstance(o, OwnedPattern))
+    return OwnedIndex(patterns, places, leading)
 
 
 def _step_name(step: Step) -> str:
@@ -216,6 +248,8 @@ def check_owns(root: Object, owns: Owns, layer: Layer | None) -> None:
     if layer != "edge":
         return
     for pattern in owns:
+        if isinstance(pattern, OwnedPlace):
+            continue
         path = _pattern_path(pattern)
         if _below_inheritable(root, path):
             raise DocumentError(path, "owns_place")
@@ -233,13 +267,23 @@ def _agree(pattern: OwnedPattern, path: Path) -> bool:
     )
 
 
-def matches(pattern: OwnedPattern, path: Path) -> bool:
+def _prefix(above: Path, path: Path) -> bool:
+    return path.steps[: len(above.steps)] == above.steps
+
+
+def matches(pattern: Owned, path: Path) -> bool:
+    if isinstance(pattern, OwnedPlace):
+        return pattern.path == path
     return len(pattern.steps) == len(path.steps) and _agree(pattern, path)
 
 
-def covers(pattern: OwnedPattern, path: Path) -> bool:
+def covers(pattern: Owned, path: Path) -> bool:
+    if isinstance(pattern, OwnedPlace):
+        return _prefix(pattern.path, path)
     return len(pattern.steps) <= len(path.steps) and _agree(pattern, path)
 
 
-def under(path: Path, pattern: OwnedPattern) -> bool:
+def under(path: Path, pattern: Owned) -> bool:
+    if isinstance(pattern, OwnedPlace):
+        return _prefix(path, pattern.path)
     return len(path.steps) <= len(pattern.steps) and _agree(pattern, path)

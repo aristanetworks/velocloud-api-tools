@@ -1,0 +1,146 @@
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+
+from pyvelo.engine.diff import (
+    Add,
+    Clash,
+    Edit,
+    Remove,
+    apply,
+    apply_checked,
+    diff,
+    place_at,
+)
+from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.json import Json
+from pyvelo.engine.owned import OwnedPattern, OwnedPlace, Owns, covers
+from pyvelo.engine.pairing import key_of
+from pyvelo.engine.paths import ItemStep, Path
+from pyvelo.engine.reading import NO_CONTEXT
+from pyvelo.engine.records import Context, Note
+from pyvelo.engine.schema import Keyed, List, Object
+from pyvelo.engine.stated import StatedPlaces, stated
+from pyvelo.engine.text import key_text
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    intent: tuple[Edit, ...]
+    drift: tuple[Edit, ...]
+    reverting: tuple[Edit, ...]
+    clashes: tuple[Clash, ...]
+    payload: Json
+    notes: tuple[Note, ...]
+    two_way: bool
+
+
+@dataclass(slots=True)
+class _Ids:
+    ctx: Context
+    made: list[Json] = field(default_factory=list[Json])
+    given: int = 0
+
+    def record(self) -> Json:
+        made = self.ctx.new_id()
+        self.made.append(made)
+        return made
+
+    def replay(self) -> Json:
+        if self.given < len(self.made):
+            self.given += 1
+            return self.made[self.given - 1]
+        return self.ctx.new_id()
+
+
+def _at_or_under(path: Path, above: Path) -> bool:
+    return path.steps[: len(above.steps)] == above.steps
+
+
+def _exact(
+    patterns: tuple[OwnedPattern, ...], lists: frozenset[Path], edits: tuple[Edit, ...]
+) -> tuple[Path, ...]:
+    found: dict[Path, None] = {}
+    for edit in edits:
+        for pattern in patterns:
+            if covers(pattern, edit.path):
+                found[Path(edit.path.steps[: len(pattern.steps)])] = None
+        for end in range(len(edit.path.steps) + 1):
+            above = Path(edit.path.steps[:end])
+            if above in lists:
+                found[above] = None
+    return tuple(found)
+
+
+def _renames(place: object) -> bool:
+    return (
+        isinstance(place, List) and isinstance(place.identity, Keyed)
+    ) and place.identity.renames
+
+
+def _likely_renames(
+    root: Object, base: Json, intent: tuple[Edit, ...], before: StatedPlaces
+) -> list[Note]:
+    gone: dict[Path, list[Path]] = defaultdict(list)
+    new: dict[Path, list[Add]] = defaultdict(list)
+    for edit in intent:
+        if isinstance(edit, Remove) and edit.path in before.items:
+            gone[Path(edit.path.steps[:-1])].append(edit.path)
+        elif isinstance(edit, Add):
+            new[edit.path].append(edit)
+    notes: list[Note] = []
+    for at, removed in gone.items():
+        added = new.get(at, [])
+        if len(removed) != 1 or len(added) != 1:
+            continue
+        place = place_at(root, base, at, before.scope)
+        if place is None or not _renames(place.node):
+            continue
+        key = key_of(place, added[0].item, before.scope)
+        if key is None or at.child(ItemStep(key)) in before.items:
+            continue
+        step = removed[0].steps[-1]
+        was = key_text(step.key) if isinstance(step, ItemStep) else None
+        if was is not None:
+            notes.append(Note(removed[0], "likely_rename", (was, key_text(key))))
+    return notes
+
+
+def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context)
+    root: Object,
+    before: Json | None,
+    after: Json,
+    now: Json,
+    *,
+    owns: Owns = (),
+    ctx: Context = NO_CONTEXT,
+) -> Change:
+    """Read a document against the one applied before it and what is stored now."""
+    scope = ctx.scope
+    was = {} if before is None else before
+    ids = _Ids(ctx)
+    base = read_document(root, was, now, ctx=replace(ctx, new_id=ids.record)).value
+    held = stated(root, was, now, scope)
+    places = (*owns, *(OwnedPlace(p) for p in held.places | held.items))
+    goal = read_document(
+        root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
+    )
+    intent = plan_edits(root, base, goal, scope)
+    drift = diff(root, base, now, scope)
+    patterns = tuple(o for o in owns if isinstance(o, OwnedPattern))
+    lists = stated(root, after, now, scope).lists
+    exact = _exact(patterns, lists, intent)
+    partial, clashes = apply_checked(root, intent, now, scope, drift=drift, exact=exact)
+    reverting: tuple[Edit, ...] = ()
+    payload = now
+    if not clashes:
+        reverting = tuple(
+            edit
+            for edit in diff(root, partial, goal.value, scope)
+            if any(covers(p, edit.path) for p in patterns)
+            or any(_at_or_under(edit.path, at) for at in exact)
+        )
+        payload = apply(root, reverting, partial, scope)
+    notes = (*goal.notes, *_likely_renames(root, base, intent, held))
+    return Change(
+        intent, drift, reverting, clashes, payload, notes, two_way=before is None
+    )
