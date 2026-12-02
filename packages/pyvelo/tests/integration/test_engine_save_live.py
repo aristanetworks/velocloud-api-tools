@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from live_support import (
+    SYNTHETIC_PREFIX,
     Lab,
     Site,
     check,
@@ -19,6 +21,7 @@ from live_support import (
     record,
     refusal_form,
     restoring,
+    run_of,
     synthetic_name,
 )
 from pydantic import MISSING
@@ -44,13 +47,17 @@ from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.resolvers.network_service import NetworkServiceResolver
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.document import named
+from pyvelo.engine.paths import ItemStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.templates import TABLE, loaded
+from pyvelo.engine.text import key_text
 
 if TYPE_CHECKING:
+    from pyvelo.engine.change import Change
     from pyvelo.engine.json import Json
     from pyvelo.engine.templates import Template
 
@@ -315,14 +322,20 @@ class Ops:
         stored = await self.site.read_present()
         return cast("dict[str, Any]", stored.raw_data)
 
-    async def save(self, document: Document) -> None:
-        _ = await self.write(document)
+    async def save(self, document: Document, before: Document | None = None) -> None:
+        _ = await self.write(document, before)
 
-    async def write(self, document: Document) -> SlicePlan:
+    async def write(
+        self, document: Document, before: Document | None = None
+    ) -> SlicePlan:
         message: str
         try:
             planned = await plan_module_document(
-                self.lab.client, self.target, self.module, cast("Json", document)
+                self.lab.client,
+                self.target,
+                self.module,
+                cast("Json", document),
+                before=cast("Json | None", before),
             )
             _ = await self.lab.client.write_module(
                 planned.module,
@@ -337,11 +350,17 @@ class Ops:
             return planned
         pytest.fail(message, pytrace=False)
 
-    async def attempt(self, document: Document) -> str | None:
+    async def attempt(
+        self, document: Document, before: Document | None = None
+    ) -> str | None:
         refused: str
         try:
             _ = await save_module_document(
-                self.lab.client, self.target, self.module, cast("Json", document)
+                self.lab.client,
+                self.target,
+                self.module,
+                cast("Json", document),
+                before=cast("Json | None", before),
             )
         except DocumentError as error:
             refused = f"DocumentError {error.rule}"
@@ -1564,3 +1583,502 @@ async def test_the_address_family_of_the_enterprise_services_is_counted(
     record(capsys, f"services: {len(summaries)} read")
     for (kind, state), count in sorted(counts.items()):
         record(capsys, f"services: {count} of type {kind} with addressFamily {state}")
+
+
+ATTR = {"firewall": "outbound", "QOS": "rules"}
+VALUES = {
+    "firewall": ("allow", "deny", "reject", "drop"),
+    "QOS": ("normal", "high", "low", "low"),
+}
+BASE, DRIFTED, EDITED, THIRD = range(4)
+
+
+def tag(key: str) -> str:
+    return f"{SYNTHETIC_PREFIX}3w-{key}"
+
+
+def varying(module: str, rule: dict[str, Any] | None) -> object:
+    assert rule is not None
+    action = rule["action"]
+    if module == "firewall":
+        return action["allow_or_deny"]
+    return action["QoS"]["txScheduler"]["priority"]
+
+
+def vary(module: str, rule: Any, value: str) -> None:
+    if module == "firewall":
+        rule.action.allow_or_deny = value
+    else:
+        rule.action.qos.tx_scheduler.priority = value
+
+
+def spec(module: str, port: int, after: str | None, value: str) -> Document:
+    body = add_body(module, port, after)
+    if module == "firewall":
+        body["action"]["allow_or_deny"] = value
+    else:
+        body["action"]["QoS"]["txScheduler"]["priority"] = value
+    return body
+
+
+async def open_site(lab: Lab, module: str, layer: str) -> tuple[ModuleTarget, Site]:
+    name = Name.FIREWALL if module == "firewall" else Name.QOS
+    if layer == "edge":
+        layout = await lab.pick_writable_edge(name)
+        target = ModuleTarget(edge_id=layout.edge_id, enterprise_id=lab.enterprise_id)
+        return target, lab.edge_site(layout, name)
+    profile_id = await lab.pick_writable_profile(name)
+    target = ModuleTarget(profile_id=profile_id, enterprise_id=lab.enterprise_id)
+    return target, lab.profile_site(profile_id, name)
+
+
+@dataclass(frozen=True)
+class Scenario:
+    ops: Ops
+    module: str
+    segment: str
+    existing: tuple[str, ...]
+    anchor: str | None
+
+    @property
+    def key(self) -> str:
+        return LISTS[self.module]
+
+    def doc(self, rules: dict[str, Document]) -> Document:
+        return items(self.segment, self.key, rules)
+
+    def three(
+        self, *, renamed: bool, edit: str | None = None, b_value: str | None = None
+    ) -> Document:
+        values = VALUES[self.module]
+        first = tag("a2") if renamed else tag("a")
+        a_body = spec(self.module, 65041, tag("b"), values[BASE])
+        if renamed:
+            a_body = {**a_body, "_was": [tag("a")]}
+        return self.doc(
+            {
+                tag("c"): spec(self.module, 65043, self.anchor, edit or values[BASE]),
+                tag("b"): spec(self.module, 65042, tag("c"), b_value or values[BASE]),
+                first: a_body,
+            }
+        )
+
+    async def stored(self, name: str) -> dict[str, Any] | None:
+        return rule_named(await self.ops.read(), self.segment, self.key, name)
+
+    async def names(self) -> list[str]:
+        raw = await self.ops.read()
+        return [str(r["name"]) for r in rules_of(raw, self.segment, self.key)]
+
+    async def vco_edit(
+        self, *, change_b: str | None, add_ui: bool, move_c: bool
+    ) -> None:
+        stored = await self.ops.site.read_present()
+        data = getattr(stored, "data")  # noqa: B009
+        entry = next(s for s in data.segments if s.segment.name == self.segment)
+        rules = getattr(entry, ATTR[self.module])
+        if change_b is not None:
+            vary(self.module, next(r for r in rules if r.name == tag("b")), change_b)
+        if add_ui:
+            made = next(r for r in rules if r.name == tag("a")).model_copy(deep=True)
+            made.name = tag("ui")
+            made.rule_logical_id = MISSING
+            at = next(i for i, r in enumerate(rules) if r.name == tag("a"))
+            rules.insert(at + 1, made)
+        if move_c:
+            at = next(i for i, r in enumerate(rules) if r.name == tag("c"))
+            moved = rules.pop(at)
+            rules.insert(
+                0
+                if at
+                else next(i for i, r in enumerate(rules) if r.name == tag("b")) + 1,
+                moved,
+            )
+        message: str
+        try:
+            _ = await self.ops.lab.client.update_module(
+                stored, data, enterprise_id=self.ops.lab.enterprise_id
+            )
+        except (ModuleWriteError, VcoError) as error:
+            message = failure_text(error) or type(error).__name__
+        else:
+            return
+        pytest.fail(
+            f"the change made through the client was refused: {message}", pytrace=False
+        )
+
+
+async def scenario_of(ops: Ops, module: str) -> Scenario:
+    raw = await ops.read()
+    key = LISTS[module]
+    segment = segment_name(raw, key) or await ops.inherited_segment()
+    if segment is None:
+        pytest.skip(f"no segment of the {module} module holds a {key} list")
+    existing = tuple(str(r["name"]) for r in rules_of(raw, segment, key))
+    anchor = existing[0] if existing and module == "QOS" else None
+    return Scenario(ops, module, segment, existing, anchor)
+
+
+def rules_touched(edits: tuple[Edit, ...]) -> set[str]:
+    found: set[str] = set()
+    for edit in edits:
+        found.update(
+            key_text(step.key) for step in edit.path.steps if isinstance(step, ItemStep)
+        )
+        if isinstance(edit, Add | Remove) and isinstance(edit.item, dict):
+            name = edit.item.get("name")
+            if isinstance(name, str):
+                found.add(name)
+    return found
+
+
+def shape(edits: tuple[Edit, ...]) -> str:
+    kinds = Counter(type(edit).__name__ for edit in edits)
+    return (
+        ", ".join(f"{count} {kind}" for kind, count in sorted(kinds.items())) or "none"
+    )
+
+
+def of_kind(edits: tuple[Edit, ...], kind: type, name: str) -> list[Edit]:
+    return [e for e in edits if isinstance(e, kind) and name in rules_touched((e,))]
+
+
+def change_of(planned: SlicePlan) -> Change:
+    check(
+        planned.row.change is not None,
+        "the plan with a document before it holds no change",
+    )
+    assert planned.row.change is not None
+    return planned.row.change
+
+
+def clash_paths(error: DocumentError) -> str:
+    places = error.data.get("places")
+    if not isinstance(places, list):
+        return ""
+    shown = [
+        re.sub(
+            r"\[([^\]]*)\]",
+            lambda m: m.group(0) if m.group(1).startswith(SYNTHETIC_PREFIX) else "[*]",
+            str(place["path"]),
+        )
+        for place in places
+        if isinstance(place, dict)
+    ]
+    return " at " + "; ".join(shown)
+
+
+async def plan_against(ops: Ops, document: Document, before: Document) -> SlicePlan:
+    refused: str
+    try:
+        return await plan_module_document(
+            ops.lab.client,
+            ops.target,
+            ops.module,
+            cast("Json", document),
+            before=cast("Json", before),
+        )
+    except DocumentError as error:
+        refused = f"DocumentError {error.rule}{clash_paths(error)}"
+    pytest.fail(
+        f"the plan against the document before was refused: {refused}", pytrace=False
+    )
+
+
+async def three_way_exercise(
+    ops: Ops, module: str, label: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scene = await scenario_of(ops, module)
+    values = VALUES[module]
+    after_a = scene.three(renamed=False)
+    await ops.save(after_a)
+    check(
+        all([await scene.stored(tag(n)) for n in ("a", "b", "c")]),
+        f"{label}: the three rules are not stored",
+    )
+
+    await scene.vco_edit(change_b=values[DRIFTED], add_ui=True, move_c=True)
+
+    after_b = scene.three(renamed=True, edit=values[EDITED])
+    change = change_of(await plan_against(ops, after_b, after_a))
+    intent, drift = change.intent, change.drift
+    record(
+        capsys,
+        f"probe, {label}: the change holds {shape(intent)}"
+        f" and the drift {shape(drift)}",
+    )
+    seen = rules_touched(intent)
+    check(
+        tag("c") in seen
+        and bool(seen & {tag("a"), tag("a2")})
+        and not seen & {tag("b"), tag("ui")},
+        f"{label}: the intent does not hold exactly the rename and the edit of c;"
+        f" it holds {shape(intent)}",
+    )
+    check(len(intent) == 2, f"{label}: the intent holds {len(intent)} edits, not 2")
+    check(
+        bool(of_kind(drift, Set, tag("b"))),
+        f"{label}: the drift lacks the field of b; it holds {shape(drift)}",
+    )
+    check(
+        module == "firewall" or any(isinstance(e, Move) for e in drift),
+        f"{label}: the drift lacks the move; it holds {shape(drift)}",
+    )
+    check(
+        not of_kind(drift, Add, tag("ui")),
+        f"{label}: the drift holds the rule the document never named",
+    )
+    before_names = [tag("a2") if n == tag("a") else n for n in await scene.names()]
+    check(change.clashes == (), f"{label}: the plan holds clashes")
+
+    await ops.save(after_b, after_a)
+    raw = await ops.read()
+    check(
+        await scene.stored(tag("a")) is None
+        and await scene.stored(tag("a2")) is not None,
+        f"{label}: the rename is not stored",
+    )
+    check(
+        varying(module, rule_named(raw, scene.segment, scene.key, tag("b")))
+        == values[DRIFTED],
+        f"{label}: b lost the value the VCO holds",
+    )
+    check(
+        varying(module, rule_named(raw, scene.segment, scene.key, tag("c")))
+        == values[EDITED],
+        f"{label}: the edit of c is not stored",
+    )
+    check(
+        rule_named(raw, scene.segment, scene.key, tag("ui")) is not None,
+        f"{label}: the rule added in the VCO is gone",
+    )
+    check(
+        await scene.names() == before_names,
+        f"{label}: the order the VCO holds was not kept",
+    )
+
+    again = await plan_against(ops, after_b, after_b)
+    check(again.row.changed is False, f"{label}: a second plan still changes")
+    check(len(again.drift) > 0, f"{label}: the second plan no longer reports the drift")
+    record(
+        capsys,
+        f"probe, {label}: the second plan changes nothing and reports"
+        f" {len(again.drift)} drift edits",
+    )
+
+
+async def run_three_way(
+    lab: Lab, capsys: pytest.CaptureFixture[str], module: str, layer: str
+) -> None:
+    target, site = await open_site(lab, module, layer)
+    label = f"three-way {module} on a {layer}"
+    async with restoring(site):
+        await three_way_exercise(Ops(lab, target, module, site), module, label, capsys)
+
+
+@pytest.mark.live_write
+@pytest.mark.parametrize("module", ["firewall", "QOS"])
+async def test_the_three_way_reading_sends_the_intent_and_keeps_drift_on_a_profile(
+    lab: Lab, capsys: pytest.CaptureFixture[str], module: str
+) -> None:
+    await run_three_way(lab, capsys, module, "profile")
+
+
+@pytest.mark.live_write
+@pytest.mark.parametrize("module", ["firewall", "QOS"])
+async def test_the_three_way_reading_sends_the_intent_and_keeps_drift_on_an_edge(
+    lab: Lab, capsys: pytest.CaptureFixture[str], module: str
+) -> None:
+    await run_three_way(lab, capsys, module, "edge")
+
+
+@pytest.mark.live_write
+async def test_a_place_the_change_and_the_vco_both_moved_is_refused_on_a_profile(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, site = await open_site(lab, "firewall", "profile")
+    label = "both moved, firewall on a profile"
+    async with restoring(site):
+        ops = Ops(lab, target, "firewall", site)
+        scene = await scenario_of(ops, "firewall")
+        values = VALUES["firewall"]
+        after_a = scene.three(renamed=False)
+        await ops.save(after_a)
+        await scene.vco_edit(change_b=values[DRIFTED], add_ui=False, move_c=False)
+        version = (await site.read_present()).version
+        both = scene.three(renamed=False, b_value=values[THIRD])
+        refusal = await ops.attempt(both, after_a)
+        check(
+            refusal == "DocumentError both_changed",
+            f"{label}: the save was not refused as both_changed",
+        )
+        check(
+            (await site.read_present()).version == version,
+            f"{label}: the refused save changed the stored module",
+        )
+        check(
+            varying("firewall", await scene.stored(tag("b"))) == values[DRIFTED],
+            f"{label}: the refused save changed b",
+        )
+        record(capsys, f"probe, {label}: refused as both_changed, nothing stored")
+
+
+@pytest.mark.live_write
+async def test_a_list_value_the_change_edits_reverts_drift_on_a_profile(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, site = await open_site(lab, "firewall", "profile")
+    label = "list value, firewall on a profile"
+    async with restoring(site):
+        ops = Ops(lab, target, "firewall", site)
+        scene = await scenario_of(ops, "firewall")
+        values = VALUES["firewall"]
+        kept: list[Document] = [{"name": name} for name in scene.existing]
+
+        def listed(edit: str | None) -> Document:
+            stated = scene.three(renamed=False, edit=edit)
+            rules = stated["segments"][scene.segment][scene.key]
+            named_rules = [{"name": n, **body} for n, body in rules.items()]
+            return {"segments": {scene.segment: {scene.key: [*kept, *named_rules]}}}
+
+        after_a = listed(None)
+        await ops.save(after_a)
+        await scene.vco_edit(change_b=None, add_ui=True, move_c=False)
+        check(await scene.stored(tag("ui")) is not None, f"{label}: no drift made")
+        after_c = listed(values[EDITED])
+        change = change_of(await plan_against(ops, after_c, after_a))
+        record(
+            capsys,
+            f"probe, {label}: the change holds {shape(change.intent)},"
+            f" the drift {shape(change.drift)} and it reverts"
+            f" {shape(change.reverting)}",
+        )
+        check(
+            bool(of_kind(change.reverting, Remove, tag("ui"))),
+            f"{label}: the plan does not remove the rule added in the VCO;"
+            f" it reverts {shape(change.reverting)}, drift {shape(change.drift)},"
+            f" intent {shape(change.intent)}",
+        )
+        await ops.save(after_c, after_a)
+        check(
+            await scene.stored(tag("ui")) is None,
+            f"{label}: the rule added in the VCO is still stored",
+        )
+        check(
+            varying("firewall", await scene.stored(tag("c"))) == values[EDITED],
+            f"{label}: the edit of c is not stored",
+        )
+        now = await scene.names()
+        check(
+            all(name in now for name in scene.existing),
+            f"{label}: a rule the list names was lost",
+        )
+
+
+async def swap_in_one_update(
+    lab: Lab, site: Site, segment: str, first: str, second: str
+) -> str | None:
+    stored = await site.read_present()
+    data = getattr(stored, "data")  # noqa: B009
+    entry = next(s for s in data.segments if s.segment.name == segment)
+    by_name = {r.name: r for r in entry.rules}
+    by_name[first].name, by_name[second].name = second, first
+    refused: str
+    try:
+        _ = await lab.client.update_module(
+            stored, data, enterprise_id=lab.enterprise_id
+        )
+    except (ModuleWriteError, VcoError) as error:
+        refused = failure_text(error) or type(error).__name__
+    else:
+        return None
+    return refused
+
+
+@pytest.mark.live_write
+async def test_policy_rule_ids_and_a_swap_of_names_are_recorded_on_a_profile(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, site = await open_site(lab, "QOS", "profile")
+    label = "ids and swap, QOS on a profile"
+    async with restoring(site):
+        ops = Ops(lab, target, "QOS", site)
+        scene = await scenario_of(ops, "QOS")
+        values = VALUES["QOS"]
+        one, two, renamed = tag("a"), tag("b"), tag("a2")
+        await ops.save(
+            scene.doc(
+                {
+                    one: spec("QOS", 65041, scene.anchor, values[BASE]),
+                    two: spec("QOS", 65042, one, values[BASE]),
+                }
+            )
+        )
+        first = await scene.stored(one)
+        second = await scene.stored(two)
+        check(
+            first is not None and second is not None,
+            f"{label}: the two rules are not stored",
+        )
+        id_one, id_two = str(rule_id(first)), str(rule_id(second))
+        check(
+            rule_id(first) is not None and id_one != id_two,
+            f"{label}: the rules have no distinct IDs",
+        )
+
+        await ops.save(scene.doc({one: edit_body("QOS")}))
+        kept_on_edit = rule_id(await scene.stored(one)) == id_one
+        record(capsys, f"probe, {label}: id kept on content edit: {yes(kept_on_edit)}")
+
+        await ops.save(scene.doc({renamed: {"_was": [one]}}))
+        check(
+            await scene.stored(renamed) is not None and await scene.stored(one) is None,
+            f"{label}: the rename is not stored",
+        )
+        kept_on_rename = rule_id(await scene.stored(renamed)) == id_one
+        record(capsys, f"probe, {label}: id kept on rename: {yes(kept_on_rename)}")
+
+        refusal = await swap_in_one_update(lab, site, scene.segment, renamed, two)
+        if refusal is not None:
+            record(
+                capsys, f"probe, {label}: swap of two names in one update accepted: no"
+            )
+            record(capsys, f"probe, {label}: the refusal: {refusal}")
+            return
+        swapped_one = await scene.stored(renamed)
+        swapped_two = await scene.stored(two)
+        check(
+            swapped_one is not None and swapped_two is not None,
+            f"{label}: the swap left a name unstored",
+        )
+        record(capsys, f"probe, {label}: swap of two names in one update accepted: yes")
+        follows = rule_id(swapped_one) == id_two and rule_id(swapped_two) == id_one
+        record(
+            capsys,
+            f"probe, {label}: ids stay with the rules through a swap: {yes(follows)}",
+        )
+
+        swap = scene.doc({id_one: {"name": renamed}, id_two: {"name": two}})
+        run = run_of(lab.client)
+        sent = run.sent
+        refusal = await ops.attempt(swap)
+        writes = run.sent - sent
+        if refusal is not None:
+            record(capsys, f"probe, {label}: swap by ID selectors refused: {refusal}")
+            return
+        back_one = await scene.stored(renamed)
+        back_two = await scene.stored(two)
+        check(
+            back_one is not None and back_two is not None,
+            f"{label}: the swap by IDs left a name unstored",
+        )
+        follows = rule_id(back_one) == id_one and rule_id(back_two) == id_two
+        record(
+            capsys,
+            f"probe, {label}: swap by ID selectors written in {writes} write(s);"
+            f" names follow the selectors: {yes(follows)}",
+        )
+        record(
+            capsys,
+            f"probe, {label}: second plan of the swap by IDs: {await ops.replay(swap)}",
+        )
