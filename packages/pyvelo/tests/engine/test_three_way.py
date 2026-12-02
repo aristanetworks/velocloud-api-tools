@@ -637,6 +637,17 @@ def _idempotent(case: ThreeWayCase, document: Json, stored: Json) -> bool:
     return not any(n.rule == "not_idempotent" for n in reading.notes)
 
 
+def _without_drift(case: ThreeWayCase) -> bool:
+    root, ctx, before, _, now, _ = case
+    if not _idempotent(case, before, now):
+        return False
+    reading = read_document(root, before, now, ctx=ctx)
+    if plan_edits(root, now, reading, ctx.scope):
+        event("the before reads again to a change")
+        return False
+    return True
+
+
 def _goal(case: ThreeWayCase) -> Json:
     root, ctx, before, after, now, _ = case
     held = stated(root, before, now, ctx.scope)
@@ -659,6 +670,7 @@ def _left_out(case: ThreeWayCase) -> tuple[list[Path], list[Path]]:
         for path in named.items - later.items - named.deleted
         if isinstance(path.steps[-1], ItemStep)
         and Path(path.steps[:-1]) not in later.lists
+        and not any(_under(path, whole) for whole in named.whole)
         and not isinstance(value_at(root, now, path, scope=ctx.scope), Absent)
     ]
     return (
@@ -691,7 +703,7 @@ def test_t1_with_no_drift_the_intent_is_the_two_way_reading_owning_the_before(
     case: ThreeWayCase,
 ) -> None:
     root, ctx, before, after, now, drifted = case
-    assume(not drifted and _idempotent(case, before, now))
+    assume(not drifted and _without_drift(case))
     change = _three_way(case)
     owned = stated(root, before, now, ctx.scope)
     places = tuple(OwnedPlace(p) for p in owned.owned)
@@ -712,7 +724,7 @@ def test_t1_a_place_the_before_stated_and_the_after_leaves_out_is_owned(
     case: ThreeWayCase,
 ) -> None:
     root, ctx, before, after, now, _ = case
-    assume(_idempotent(case, before, now))
+    assume(_without_drift(case))
     change = _three_way(case)
     owned = stated(root, before, now, ctx.scope)
     places = tuple(OwnedPlace(p) for p in owned.owned)
@@ -965,7 +977,7 @@ def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -
     scope = ctx.scope
     stating = stated(root, after, now, scope)
     held = stated(root, before, now, scope)
-    named = held.places | held.created | held.items
+    named = held.places | held.created | held.items | held.merged
     sent = diff(root, now, change.payload, scope)
     left = [
         edit

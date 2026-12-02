@@ -40,6 +40,7 @@ class Names:
     lists: dict[Path, Keys] = field(default_factory=dict[Path, Keys])
     unplaced: set[Path] = field(default_factory=set[Path])
     deleted: set[Path] = field(default_factory=set[Path])
+    whole: set[Path] = field(default_factory=set[Path])
 
 
 def is_segment_entry(path: Path) -> bool:
@@ -87,6 +88,8 @@ class _Walk:
                 pass
 
     def fields(self, place: Place, fields: Fields, held: Value, keys: Keys) -> None:
+        if fields.exact:
+            self.found.whole.add(place.path)
         body = held if is_dict(held) else {}
         for entry in fields.stated:
             if isinstance(entry, Stated):
