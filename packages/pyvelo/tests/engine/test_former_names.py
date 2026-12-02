@@ -1,3 +1,4 @@
+import itertools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import cast
@@ -17,7 +18,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list
-from pyvelo.engine.pairing import alt_of, item_step, key_of
+from pyvelo.engine.pairing import alt_of, item_step, key_of, selector_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -75,6 +76,27 @@ def test_a_former_name_renames_the_stored_item() -> None:
 def test_a_former_name_is_read_only_when_the_name_finds_nothing() -> None:
     stored = qos(rule("Voice-HD"))
     assert _plan({"Voice-HD": {"_was": ["Voice"]}}, stored) == ()
+
+
+@pytest.mark.parametrize(
+    ("statement", "idempotent"),
+    [
+        ({"Web2": {"_was": ["Web"]}, "Mail": {"_position": {"before": "Web2"}}}, True),
+        ({"Web2": {"_was": ["Web"]}, "Mail": {"_position": {"before": "Web"}}}, True),
+        ({"Web": {"name": "Web2"}, "Mail": {"_position": {"before": "Web2"}}}, False),
+    ],
+    ids=["new name", "former name", "body rename"],
+)
+def test_an_anchor_names_an_item_this_document_renames(
+    statement: Json, *, idempotent: bool
+) -> None:
+    stored = qos(rule("Web"), rule("Mail"))
+    document = nest(RULES, statement)
+    first = target(QOS, document, stored, ctx=CTX)
+    assert diff(QOS, qos(rule("Mail"), rule("Web2")), first, PROFILE_QOS) == ()
+    if idempotent:
+        again = read_document(QOS, document, first, ctx=CTX)
+        assert plan_edits(QOS, first, again, PROFILE_QOS) == ()
 
 
 def test_a_name_and_a_former_name_both_stored_is_refused() -> None:
@@ -416,15 +438,37 @@ def test_r1_a_rename_keeps_the_item(case: RuleCase) -> None:
         assert diff(case.root, case.renamed(), reading.value, case.scope) == ()
 
 
+def _others(case: RuleCase) -> list[str]:
+    items = case.found(case.s)[1]
+    return [
+        selector_of(case.place, items, index, case.scope)
+        for index in range(len(items))
+        if index != case.index
+        and isinstance(item_step(case.place, items, index, case.scope), ItemStep)
+    ]
+
+
 @PROPERTY_SETTINGS
 @given(rule_cases())
 def test_r2_a_former_name_is_idempotent_from_each_state(case: RuleCase) -> None:
     body = {k: v for k, v in case.stored.items() if k not in {"name", "ruleLogicalId"}}
-    document = case.document({case.fresh: {"_was": [case.old], **body}})
-    for state in (case.s, case.renamed(), case.removed()):
+    statement: dict[str, Json] = {case.fresh: {"_was": [case.old], **body}}
+    documents = [case.document(statement)]
+    others = _others(case)
+    if others:
+        anchored: dict[str, Json] = {
+            **statement,
+            others[0]: {"_position": {"after": case.fresh}},
+        }
+        documents.append(case.document(anchored))
+    for document, state in itertools.product(
+        documents, (case.s, case.renamed(), case.removed())
+    ):
         try:
             first = case.read(document, state)
         except DocumentError as error:
+            if error.rule == "anchor":
+                pytest.fail(f"anchor refused from {state}")
             event(f"refused: {error.rule}")
             continue
         assert not any(n.rule == "not_idempotent" for n in first.notes)

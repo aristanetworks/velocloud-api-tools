@@ -1665,6 +1665,8 @@ class _Items:
         if not found:
             added = self.find(self.added_values(), anchor).positions
             found = tuple(self.added[k] for k in added)
+        if not found:
+            found = self.renamed_to(anchor)
         if (
             not found
             and self.scope.layer == "edge"
@@ -1675,6 +1677,23 @@ class _Items:
         if len(found) != 1 or found[0] == slot:
             raise DocumentError(where, "anchor", {"anchor": anchor.text})
         return found[0]
+
+    def renamed_to(self, anchor: Selector) -> tuple[int, ...]:
+        """The stored items this document renames to, or from, the anchor's name."""
+        slots: list[int] = []
+        bodies: list[Json] = []
+        for entry in self.entries:
+            body = entry.statement.body
+            wire = None if entry.new or body is None else wire_json(body)
+            if is_dict(wire):
+                slots.append(entry.slot)
+                bodies.append(wire)
+        found = self.find(bodies, anchor)
+        if found.by == "key":
+            return tuple(slots[k] for k in found.positions)
+        return tuple(
+            e.slot for e in self.entries if not e.new and anchor.text in e.statement.was
+        )
 
     def check(self) -> None:
         deleted = self.deleted()
