@@ -5,12 +5,31 @@ from typing import get_args
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.engine.diff import Remove, Replace, Rules, Set, apply, diff
+from pyvelo.engine.diff import (
+    Remove,
+    Replace,
+    Rules,
+    Set,
+    apply,
+    diff,
+    diff_at,
+    differs,
+)
 from pyvelo.engine.json import Json, Value, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import normalize
-from pyvelo.engine.pairing import value_at
-from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.pairing import pair_items, value_at
+from pyvelo.engine.paths import AtStep
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    variant,
+)
+from pyvelo.engine.schema import MODULE_ROOTS, List, Map, Object, schema_of
 
 from .laws import judged
 from .schema_support import stated_defaults
@@ -19,6 +38,7 @@ from .strategies import (
     PROPERTY_SETTINGS,
     documents,
     documents_and_edits,
+    edited,
     raw_and_edits,
     strip_extras,
 )
@@ -159,3 +179,49 @@ def test_stating_a_default_is_no_difference(layer: Layer) -> None:
         or diff(obj, {}, {wire: default}, scope)
     ]
     assert changed == []
+
+
+ALL_SCOPES = [
+    pytest.param(module, layer, id=f"{module}-{layer}")
+    for module in MODULE_ROOTS
+    for layer in get_args(Layer.__value__)
+]
+
+
+def _pairs_below(
+    place: Place, a: Json, b: Json, scope: Scope
+) -> Iterator[tuple[Place, Json, Json]]:
+    yield place, a, b
+    chosen = variant(place, a)
+    if chosen is None or chosen != variant(place, b):
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(a) and is_dict(b):
+        shared = {key: a[key] for key in a if key in b}
+        for key, child in object_children(chosen, shared):
+            yield from _pairs_below(child, a[key], b[key], scope)
+    elif isinstance(node, Map) and is_dict(a) and is_dict(b):
+        for key in (key for key in a if key in b):
+            yield from _pairs_below(entry_place(chosen, key), a[key], b[key], scope)
+    elif isinstance(node, List) and is_list(a) and is_list(b):
+        matching = pair_items(chosen, a, b, scope)
+        if not matching.whole:
+            for i, j in matching.pairs:
+                at = item_place(chosen, AtStep(i))
+                yield from _pairs_below(at, a[i], b[j], scope)
+
+
+@pytest.mark.parametrize(("module", "layer"), ALL_SCOPES)
+@pytest.mark.parametrize("rules", get_args(Rules.__value__))
+@PROPERTY_SETTINGS
+@given(data=st.data())
+def test_a_value_differs_where_its_difference_has_an_edit(
+    module: str, layer: Layer, rules: Rules, data: st.DataObject
+) -> None:
+    root, scope = _setup(module, layer)
+    a = data.draw(documents(root))
+    b = data.draw(edited(root, a))
+    for place, x, y in _pairs_below(root_place(root), a, b, scope):
+        assert differs(place, x, y, scope, rules) == bool(
+            diff_at(place, x, y, scope, rules)
+        )

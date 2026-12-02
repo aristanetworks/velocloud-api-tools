@@ -9,6 +9,7 @@ from pyvelo.engine.diff import (
     Replace,
     apply,
     diff_at,
+    differs,
     longest_run,
 )
 from pyvelo.engine.grammar import (
@@ -166,7 +167,7 @@ class _Writer:
     scope: Scope
 
     def changed(self, place: Place, a: Json, b: Json, *, exact: bool) -> bool:
-        return bool(diff_at(place, a, b, self.scope, "exact" if exact else "vco"))
+        return differs(place, a, b, self.scope, "exact" if exact else "vco")
 
     def whole(self, place: Place, value: Json) -> Statement:
         return parse_at(place, strip_owned(place, value, self.scope), self.scope)

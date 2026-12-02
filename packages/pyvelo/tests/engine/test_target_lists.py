@@ -9,11 +9,13 @@ from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import KeyField, Positional, VcoModel
+from pyvelo.engine import diff as differ
 from pyvelo.engine import legacy, pairing, reading
 from pyvelo.engine.document import (
     Context,
     DocumentError,
     Reading,
+    named,
     nest,
     plan_edits,
     read_document,
@@ -1000,3 +1002,32 @@ def test_a_list_value_keys_each_stored_rule_a_fixed_number_of_times(
     small = _keyed_in_a_list_value(monkeypatch, 200)
     large = _keyed_in_a_list_value(monkeypatch, 800)
     assert large / small <= 4.5
+
+
+def _compared_in_a_reading(
+    monkeypatch: pytest.MonkeyPatch, n: int, *, adding: bool
+) -> int:
+    calls = [0]
+
+    def counted(a: Json, b: Json) -> bool:
+        calls[0] += 1
+        return same_json(a, b)
+
+    stored = qos(*_rules(n))
+    given = (
+        nest(RULES, {f"new{i}": {"_op": "add"} for i in range(n)})
+        if adding
+        else named(QOS, stored, PROFILE_QOS)
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(differ, "same_json", counted)
+        read_document(QOS, given, stored, ctx=Context(PROFILE_QOS))
+    return calls[0]
+
+
+def test_a_reading_that_adds_rules_stops_comparing_at_the_first_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _compared_in_a_reading(monkeypatch, 20, adding=True)
+    large = _compared_in_a_reading(monkeypatch, 200, adding=True)
+    assert small == large

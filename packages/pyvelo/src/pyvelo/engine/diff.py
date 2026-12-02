@@ -331,9 +331,9 @@ class _Checked:
             key = step.wire if isinstance(step, FieldStep) else str(step.key)
             was = {} if isinstance(a, Absent) else {key: a}
             now = {} if isinstance(b, Absent) else {key: b}
-            return not diff_at(place, was, now, self.scope)
+            return not differs(place, was, now, self.scope)
         below = place if step is None else self.below(place, step)
-        return not diff_at(below, a, b, self.scope)
+        return not differs(below, a, b, self.scope)
 
     @staticmethod
     def below(place: Place, step: Step) -> Place:
@@ -635,6 +635,7 @@ class _ListRun:
 class _Differ:
     scope: Scope
     vco: bool
+    first: bool = False
 
     def same(self, place: Place, a: Json, b: Json) -> bool:
         if same_json(a, b):
@@ -651,7 +652,9 @@ class _Differ:
             if chosen_a is None or chosen_b is None or chosen_a.node != chosen_b.node:
                 return [] if self.same(place, a, b) else [Replace(place.path, a, b)]
             edits = self.within(chosen_a, a, b)
-            if self.vco and edits and not self.keeps(place, chosen_b, a, edits):
+            if self.first or not (self.vco and edits):
+                return edits
+            if not self.keeps(place, chosen_b, a, edits):
                 return [Replace(place.path, a, b)]
             return edits
         return self.within(place, a, b)
@@ -700,6 +703,8 @@ class _Differ:
                     edits.append(Set(child.path, before, after))
             else:
                 edits.extend(self.value(child, before, after))
+            if self.first and edits:
+                return edits
         return edits
 
     def in_map(
@@ -714,6 +719,8 @@ class _Differ:
                 before: Value = a.get(key, ABSENT)
                 after: Value = b.get(key, ABSENT)
                 edits.append(Set(child.path, before, after))
+            if self.first and edits:
+                return edits
         return edits
 
     def in_tuple(
@@ -729,6 +736,8 @@ class _Differ:
                 else opaque_place(place, AtStep(index))
             )
             edits.extend(self.value(child, x, y))
+            if self.first and edits:
+                return edits
         return edits
 
     def in_list(
@@ -737,11 +746,15 @@ class _Differ:
         matching = pair_items(place, a, b, self.scope)
         if matching.whole:
             return [] if self.same(place, a, b) else [Replace(place.path, a, b)]
+        if self.first and (matching.only_a or matching.only_b):
+            return [Replace(place.path, a, b)]
         run = _ListRun(place, list(a), self.scope, list(range(len(a))))
         tracked = isinstance(node.identity, Keyed | ByValue)
         edits: list[Edit] = []
         for i, j in matching.pairs:
             edits.extend(self.paired(run, i, b[j], tracked=tracked))
+            if self.first and edits:
+                return edits
         for i in reversed(matching.only_a):
             position = run.position(i)
             edits.append(Remove(place.path.child(run.step(position)), a[i]))
@@ -752,7 +765,7 @@ class _Differ:
     def paired(self, run: _ListRun, i: int, b: Json, *, tracked: bool) -> list[Edit]:
         a = run.items[i]
         inner = self.value(item_place(run.place, AtStep(i)), a, b)
-        if not inner or not tracked:
+        if not inner or not tracked or self.first:
             return inner
         step = run.step(i)
         depth = len(run.place.path.steps)
@@ -813,6 +826,11 @@ def diff_at(
     place: Place, a: Json, b: Json, scope: Scope, rules: Rules = "vco"
 ) -> tuple[Edit, ...]:
     return tuple(_Differ(scope, vco=rules == "vco").value(place, a, b))
+
+
+def differs(place: Place, a: Json, b: Json, scope: Scope, rules: Rules = "vco") -> bool:
+    """Whether diff_at finds any edit, found by stopping at the first."""
+    return bool(_Differ(scope, vco=rules == "vco", first=True).value(place, a, b))
 
 
 def diff(

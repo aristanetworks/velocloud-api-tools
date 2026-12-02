@@ -6,7 +6,7 @@ from typing import Literal, cast, get_args, get_origin
 from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.annotations import MostItems
 from pyvelo.engine.diff import (
-    diff_at,
+    differs,
 )
 from pyvelo.engine.grammar import (
     NEW,
@@ -179,7 +179,7 @@ def field_changed(
             return changed(inner[1], old, new, scope, place=inner[0])
     was = {} if isinstance(old, Absent) else {field.wire: old}
     now = {} if isinstance(new, Absent) else {field.wire: new}
-    return bool(diff_at(place, was, now, scope))
+    return differs(place, was, now, scope)
 
 
 def changed(
@@ -931,7 +931,7 @@ class Reader:
         wire = slot.named.wire
         was = {} if isinstance(slot.old, Absent) else {wire: slot.old}
         now = {} if isinstance(new, Absent) else {wire: new}
-        return not diff_at(place, was, now, self.scope)
+        return not differs(place, was, now, self.scope)
 
     def value(
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
@@ -1045,7 +1045,7 @@ class Reader:
             return False
         was = layers.make_local(slot.named, runs)
         now = layers.make_local(slot.named, new)
-        return not diff_at(slot.here, was, now, self.scope)
+        return not differs(slot.here, was, now, self.scope)
 
     def plain(self, here: Place, stmt: Statement, old: Value, profile: Value) -> Json:
         if _is_mapping(stmt):
