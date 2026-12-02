@@ -1,64 +1,92 @@
 # pyvelo-examples
 
-Five read-only examples for the `pyvelo` SDK. They query enterprise analytics,
+Six read-only examples for the `pyvelo` SDK. They query enterprise analytics,
 inventory, configuration, and diagnostic data from a VeloCloud Orchestrator
 (VCO). They do not write configuration to the VCO.
 
-## Install and configure
+Each example is a single Python file that runs on its own: download it and run
+it with [uv](https://docs.astral.sh/uv/), with no project or virtual
+environment to set up. Each also runs as a module from a clone of this
+repository.
 
-From the repository root, install the examples and their `pyvelo` dependency:
+## Examples
+
+| Script | What it does |
+|---|---|
+| `analytics_coverage.py` | Show which analytics queries return data for an enterprise, which come back empty, and which fail. Run it before building a report on VCO analytics. |
+| `analytics_overview.py` | Print flow, health, link, and firewall analytics for connected edges as tables. |
+| `analytics_report.py` | Write a self-contained HTML report with analytics charts. |
+| `get_bgp_neighbors.py` | Print the BGP neighbors configured on every edge as a table, CSV, or JSON. |
+| `interface_status_csv.py` | Write each edge's interfaces, addressing (DHCP or static), IP and netmask to a CSV, from the INTERFACE_STATUS diagnostic. |
+| `run_arp_dump.py` | Run the ARP diagnostic on connected edges and print each edge's ARP table. |
+
+Every script takes `--help`. Most read the enterprise from the API token when
+`--enterprise-id` is left out; `get_bgp_neighbors.py` requires it.
+
+## Credentials
+
+The scripts read `VCO_HOST` and `VCO_TOKEN` from the environment, or from a
+`.env` file passed with `--env`:
 
 ```bash
-uv sync --package pyvelo-examples
-```
-
-Set credentials in the environment or in a local `.env` file. The
-`.credentials/` directory is ignored by Git:
-
-```bash
-mkdir -p .credentials
-cat > .credentials/lab.env <<'EOF'
+cat > lab.env <<'EOF'
 VCO_HOST=vco.example.com
 VCO_TOKEN=replace-with-your-token
 EOF
 ```
 
-Pass `--env .credentials/lab.env` to scripts that accept `--env`, or export
-`VCO_HOST` and `VCO_TOKEN` in the process environment. Environment variables
-already set take precedence over values from the file.
+Variables already set in the environment take precedence over the file. Keep
+the file out of version control; in a clone of this repository,
+`.credentials/` is ignored by Git.
 
-## Examples
+## Run a script on its own
 
-Run modules from the repository root with `uv run --package pyvelo-examples
-python -m pyvelo_examples.<module>`.
-
-| Module | Purpose |
-|---|---|
-| `analytics_overview` | Print flow, health, link, and firewall analytics for connected edges. |
-| `analytics_report` | Write a local HTML report with analytics charts. |
-| `analytics_smoke_test` | Call analytics endpoints and print a pass/fail summary. |
-| `get_bgp_neighbors` | Print BGP neighbors as a table, CSV, or JSON. |
-| `run_arp_dump` | Run the read-only ARP diagnostic on connected edges. |
-
-For example:
+Download a script and run it with uv:
 
 ```bash
-uv run --package pyvelo-examples python -m pyvelo_examples.analytics_overview \
-  --env .credentials/lab.env --enterprise-id 123
-uv run --package pyvelo-examples python -m pyvelo_examples.get_bgp_neighbors \
-  --env .credentials/lab.env --enterprise-id 123 --format csv
-uv run --package pyvelo-examples python -m pyvelo_examples.analytics_report \
-  --env .credentials/lab.env --hours 24
+curl -O https://raw.githubusercontent.com/aristanetworks/velocloud-api-tools/main/packages/pyvelo-examples/src/pyvelo_examples/interface_status_csv.py
+uv run interface_status_csv.py --env lab.env --output interfaces.csv
 ```
 
-The enterprise ID `123` above is illustrative; provide an ID from your own
-VCO. Scripts that support automatic discovery can omit it.
+The header at the top of each script lists the Python version and packages it
+needs ([PEP 723](https://peps.python.org/pep-0723/) inline script metadata).
+On first run uv installs them, including `pyvelo` from this repository's `main`
+branch, into a cached environment, fetching Python 3.13 if it is not installed.
+
+Each script is executable, so `./interface_status_csv.py --env lab.env` works
+too. Run with `python3`, a script re-runs itself under uv when `pyvelo` is not
+installed. Without uv, install the packages the script's header lists, then run
+it with Python 3.13 or later:
+
+```bash
+pip install "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo"
+python3 interface_status_csv.py --env lab.env
+```
+
+The analytics scripts need `pyvelo[analytics,dotenv]`, and some need `polars`,
+`matplotlib`, `pydantic` or `rich` as well; the header of each lists them.
+
+## Run from the repository
+
+From the repository root, install the examples and their `pyvelo` dependency,
+then run a script as a module:
+
+```bash
+uv sync --package pyvelo-examples
+uv run --package pyvelo-examples python -m pyvelo_examples.analytics_coverage \
+  --env .credentials/lab.env --hours 24
+uv run --package pyvelo-examples python -m pyvelo_examples.get_bgp_neighbors \
+  --env .credentials/lab.env --enterprise-id 123 --format csv
+```
+
+The enterprise ID `123` is illustrative; use an ID from your own VCO.
 
 ## Handling VCO data
 
-Reports, terminal output, and optional exchange dumps contain live topology,
-configuration, or analytics data. Treat them as sensitive and do not commit or
-share them publicly. Git ignores the default `analytics_report.html` report path and the `vco_dump/`
-directory. The `analytics_smoke_test --dump-dir` option is opt-in and writes raw
-request and response bodies to the selected directory. If you use a different
-path, keep those sensitive files out of version control.
+Reports, terminal output, CSV files, and optional exchange dumps contain live
+topology, configuration, or analytics data. Treat them as sensitive and do not
+commit or share them publicly. In this repository, Git ignores the default
+`analytics_report.html` report path and the `vco_dump/` directory. The
+`analytics_coverage.py --dump-dir` option is opt-in and writes raw request and
+response bodies to the selected directory. If you use a different path, keep
+those files out of version control.

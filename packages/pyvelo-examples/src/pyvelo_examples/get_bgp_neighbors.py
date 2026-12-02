@@ -1,6 +1,19 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#     "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pydantic>=2.14.1",
+#     "rich>=13.7",
+# ]
+# ///
 r"""Get all BGP neighbors configured across edges in an enterprise.
 
-Usage:
+Standalone usage (uv installs the dependencies listed above):
+    uv run get_bgp_neighbors.py --enterprise-id 123
+    python3 get_bgp_neighbors.py --enterprise-id 123
+
+Usage from the repository:
     uv run --package pyvelo-examples python -m pyvelo_examples.get_bgp_neighbors \
         --enterprise-id 123
     uv run --package pyvelo-examples python -m pyvelo_examples.get_bgp_neighbors \
@@ -15,18 +28,32 @@ import csv
 import io
 import json
 import logging
+import os
+import shutil
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
-from pydantic import MISSING
-from pyvelo.client import VcoClient, get_vco_credentials
-from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
-from rich.console import Console
-from rich.table import Table
-from rich.text import Text
+_RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
+
+try:
+    from pydantic import MISSING
+    from pyvelo.client import VcoClient, get_vco_credentials
+    from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+    from pyvelo.client.schemas.enterprise import (
+        GetEnterpriseEdges,
+        GetEnterpriseEdgesItem,
+    )
+    from rich.console import Console
+    from rich.table import Table
+    from rich.text import Text
+except ModuleNotFoundError:
+    _uv = shutil.which("uv")
+    if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
+        raise
+    os.environ[_RERUN_FLAG] = "1"
+    os.execv(_uv, [_uv, "run", "--script", __file__, *sys.argv[1:]])  # noqa: S606 (re-runs this file under uv, with the same arguments)
 
 logger = logging.getLogger(__name__)
 

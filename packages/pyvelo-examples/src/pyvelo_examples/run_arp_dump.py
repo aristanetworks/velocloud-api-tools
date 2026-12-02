@@ -1,6 +1,18 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#     "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "rich>=13.7",
+# ]
+# ///
 r"""Run ARP_DUMP on all connected edges and display results in a table.
 
-Usage:
+Standalone usage (uv installs the dependencies listed above):
+    uv run run_arp_dump.py --env .credentials/lab.env
+    python3 run_arp_dump.py --env .credentials/lab.env
+
+Usage from the repository:
     uv run --package pyvelo-examples python -m pyvelo_examples.run_arp_dump \
         --env .credentials/lab.env
     uv run --package pyvelo-examples python -m pyvelo_examples.run_arp_dump \
@@ -13,26 +25,38 @@ import argparse
 import asyncio
 import json
 import logging
+import os
+import shutil
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 from uuid import UUID
 
-from pyvelo.client import (
-    VcoClient,
-    VcoWebSocket,
-    VcoWebSocketError,
-    get_vco_credentials,
-)
-from pyvelo.client.enums import EdgeState
-from pyvelo.client.schemas.enterprise import (
-    GetEnterprise,
-    GetEnterpriseEdges,
-    GetEnterpriseEdgesItem,
-)
-from rich.console import Console
-from rich.table import Table
-from rich.text import Text
+_RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
+
+try:
+    from pyvelo.client import (
+        VcoClient,
+        VcoWebSocket,
+        VcoWebSocketError,
+        get_vco_credentials,
+    )
+    from pyvelo.client.enums import EdgeState
+    from pyvelo.client.schemas.enterprise import (
+        GetEnterprise,
+        GetEnterpriseEdges,
+        GetEnterpriseEdgesItem,
+    )
+    from rich.console import Console
+    from rich.table import Table
+    from rich.text import Text
+except ModuleNotFoundError:
+    _uv = shutil.which("uv")
+    if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
+        raise
+    os.environ[_RERUN_FLAG] = "1"
+    os.execv(_uv, [_uv, "run", "--script", __file__, *sys.argv[1:]])  # noqa: S606 (re-runs this file under uv, with the same arguments)
 
 logger = logging.getLogger(__name__)
 

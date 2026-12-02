@@ -13,7 +13,7 @@
 | Package | What it does |
 |---|---|
 | [**`pyvelo`**](packages/pyvelo/) | Async JSON-RPC client with Pydantic models for every request, response, and configuration module. It handles pagination, rate limiting, and retries. Analytics come back as Polars frames. `pyvelo.config` is a load → patch → diff → save pipeline for edge and profile configuration, with addressed, strict patches and validators. |
-| [**`pyvelo-examples`**](packages/pyvelo-examples/) | Read-only CLI scripts for BGP neighbors, ARP dumps, and analytics reports. |
+| [**`pyvelo-examples`**](packages/pyvelo-examples/) | Read-only scripts for BGP neighbors, ARP and interface diagnostics, and analytics; each runs on its own with `uv run`. |
 
 ## Install
 
