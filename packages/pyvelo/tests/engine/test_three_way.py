@@ -1,6 +1,7 @@
 import ast
 import itertools
 import uuid
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -34,10 +35,10 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
-from pyvelo.engine.normalize import own_order
+from pyvelo.engine.normalize import default_of, own_order
 from pyvelo.engine.owned import OwnedPlace
 from pyvelo.engine.pairing import value_at
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
@@ -998,6 +999,31 @@ def _removes_only(edit: Edit) -> bool:
     )
 
 
+def _resets_to_default(root: Object, payload: Json, edit: Add, scope: Scope) -> bool:
+    place = place_at(root, payload, edit.path, scope)
+    if place is None or place.field is None:
+        return False
+    default = default_of(place.field, scope)
+    held = value_at(root, payload, edit.path, scope=scope)
+    return not isinstance(default, Absent) and held == default
+
+
+def _excused(
+    case: ThreeWayCase,
+    payload: Json,
+    edit: Edit,
+    named: AbstractSet[Path],
+    lists: AbstractSet[Path],
+) -> bool:
+    root, scope = case[0], case[1].scope
+    under = any(_under(edit.path, place) for place in named)
+    if isinstance(edit, Add):
+        return under and _resets_to_default(root, payload, edit, scope)
+    if isinstance(edit, Move):
+        return False
+    return under or (edit.path in lists and _removes_only(edit))
+
+
 def _group_mates(
     root: Object, now: Json, places: frozenset[Path], scope: Scope
 ) -> set[Path]:
@@ -1019,12 +1045,8 @@ def _group_mates(
     return mates
 
 
-@PROPERTY_SETTINGS
-@given(three_way_cases(LOOKUP))
-def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
+def _unheld_and_unnamed(case: ThreeWayCase, payload: Json) -> tuple[list[Edit], bool]:
     root, ctx, before, after, now, _ = case
-    change = _three_way(case)
-    assume(not change.clashes)
     scope = ctx.scope
     stating = stated(root, after, now, scope)
     held = stated(root, before, now, scope)
@@ -1036,21 +1058,95 @@ def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -
         | set(naming.lists)
         | mates
     )
-    sent = diff(root, now, change.payload, scope)
+    sent = diff(root, now, payload, scope)
     left = [
         edit
         for edit in stating.unheld(sent)
-        if isinstance(edit, Add | Move)
-        or not (
-            any(_under(edit.path, place) for place in named)
-            or (edit.path in held.lists and _removes_only(edit))
-        )
+        if not _excused(case, payload, edit, named, held.lists)
     ]
-    if any(not stating.holds(edit) for edit in sent):
+    return left, any(not stating.holds(edit) for edit in sent)
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
+    change = _three_way(case)
+    assume(not change.clashes)
+    left, unheld = _unheld_and_unnamed(case, change.payload)
+    if unheld:
         event("an edit held by what the before stated")
     judged()
     assert left == []
     _assert_left_out(case, change.payload)
+
+
+OSPF_AREA = Path(
+    (
+        FieldStep("models"),
+        EntryStep("edge5X0"),
+        FieldStep("routedInterfaces"),
+        ItemStep("2"),
+        FieldStep("ospf"),
+        FieldStep("area"),
+    )
+)
+
+
+def _ospf_area_case() -> ThreeWayCase:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    stored: Json = {
+        "models": {
+            "edge5X0": {
+                "routedInterfaces": [
+                    {"name": "2", "type": "ge", "ospf": {"enabled": True, "area": [7]}}
+                ],
+                "lan": {"interfaces": []},
+            }
+        }
+    }
+
+    def doc(interface: Json) -> Json:
+        return {"models": {"edge5X0": {"routedInterfaces": [interface]}}}
+
+    before = doc({"name": "2", "ospf": {"area": [3, 1]}})
+    after = doc({"name": "2"})
+    now = target(DEVICE, before, stored, ctx=ctx)
+    return DEVICE, ctx, before, after, now, False
+
+
+def test_an_area_the_after_leaves_out_resets_to_its_default_and_is_excused() -> None:
+    case = _ospf_area_case()
+    root, ctx, before, after, now, _ = case
+    change = three_way(root, before, after, now, ctx=ctx)
+    assert change.clashes == ()
+    sent = diff(root, now, change.payload, ctx.scope)
+    assert [type(e) for e in sent] == [Remove, Remove, Add]
+    assert all(e.path.steps[:6] == OSPF_AREA.steps for e in sent)
+    assert value_at(root, change.payload, OSPF_AREA, scope=ctx.scope) == [0]
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    assert left == []
+
+
+def test_a_reset_that_writes_a_value_other_than_the_default_is_not_excused() -> None:
+    case = _ospf_area_case()
+    root, ctx, before, after, now, _ = case
+    change = three_way(root, before, after, now, ctx=ctx)
+    payload = copy_json(change.payload)
+    interface = cast("Any", payload)["models"]["edge5X0"]["routedInterfaces"][0]
+    interface["ospf"]["area"] = [5]
+    left, _ = _unheld_and_unnamed(case, payload)
+    assert [type(e) for e in left] == [Add]
+
+
+def test_an_add_under_a_place_the_before_never_named_is_not_excused() -> None:
+    case = _ospf_area_case()
+    root, ctx, before, after, now, _ = case
+    change = three_way(root, before, after, now, ctx=ctx)
+    payload = copy_json(change.payload)
+    model = cast("Any", payload)["models"]["edge5X0"]
+    model["lan"]["interfaces"].append({"name": "GE3"})
+    left, _ = _unheld_and_unnamed(case, payload)
+    assert [type(e) for e in left] == [Add]
 
 
 def _calls(monkeypatch: pytest.MonkeyPatch, count: int) -> int:
