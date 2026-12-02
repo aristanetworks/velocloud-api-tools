@@ -15,7 +15,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, holds_default
+from pyvelo.engine.normalize import default_of, field_names, holds_default
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,
@@ -34,7 +34,7 @@ from pyvelo.engine.places import (
     object_children,
 )
 from pyvelo.engine.records import DocumentError
-from pyvelo.engine.schema import Field, List, Object, node_objects
+from pyvelo.engine.schema import Field, List, Node, Object, node_objects
 from pyvelo.engine.templates import (
     PACKAGE,
     Declared,
@@ -542,7 +542,7 @@ class _Look:
         if isinstance(found, Absent):
             if wanted is None or (is_dict(wanted) and not wanted):
                 return True
-            return place is not None and holds_default(place, wanted, self.scope)
+            return place is not None and _wanted_default(place, wanted, self.scope)
         if is_dict(wanted) and wanted:
             return is_dict(found) and self._within(place, found, wanted)
         if is_dict(wanted):
@@ -550,6 +550,31 @@ class _Look:
         if wanted is None:
             return found is None
         return same_json(found, wanted)
+
+
+_WANTED_DEFAULTS: dict[
+    tuple[int, int, tuple[str | None, ...], Scope, str], tuple[Node, Field | None, bool]
+] = {}
+_WANTED_TEXT = [0]
+_WANTED_HELD = 8_000_000
+_WANTED_ENTRY = 800
+
+
+def _wanted_default(place: Place, wanted: Json, scope: Scope) -> bool:
+    """Whether a row's value reads as the absent Default, once per place and value."""
+    text = json.dumps(wanted, sort_keys=True)
+    key = (id(place.node), id(place.field), field_names(place.path), scope, text)
+    found = _WANTED_DEFAULTS.get(key)
+    if found is not None:
+        return found[2]
+    charge = len(text) + _WANTED_ENTRY
+    if _WANTED_TEXT[0] + charge > _WANTED_HELD:
+        _WANTED_DEFAULTS.clear()
+        _WANTED_TEXT[0] = 0
+    answer = holds_default(place, wanted, scope)
+    _WANTED_DEFAULTS[key] = (place.node, place.field, answer)
+    _WANTED_TEXT[0] += charge
+    return answer
 
 
 def _contains(look: _Look, stored: Value, patch: Json) -> bool:

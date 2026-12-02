@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 from hypothesis import given
-from pyvelo.engine import pairing, writing
+from pyvelo.engine import choices, normalize, pairing, writing
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import parse, refusals, unparse
@@ -281,3 +281,33 @@ def test_writing_many_added_rules_keys_each_list_a_fixed_number_of_times(
     small = _keyed_adding_in_a_write(monkeypatch, 500)
     large = _keyed_adding_in_a_write(monkeypatch, 2000)
     assert large / small <= 4.5
+
+
+def _defaults_read_in_a_write(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+    holds_default = normalize.holds_default
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return holds_default(*args)
+
+    rules: list[dict[str, Json]] = [
+        {"name": f"r{i}", "ruleLogicalId": f"id{i}"} for i in range(n)
+    ]
+    added: list[dict[str, Json]] = [{"name": f"new{i}"} for i in range(n)]
+    stored = qos(*rules)
+    edits = diff(QOS, stored, qos(*rules, *added), PROFILE_QOS)
+    with monkeypatch.context() as patch:
+        patch.setattr(choices, "holds_default", counted)
+        patch.setattr(choices, "_WANTED_DEFAULTS", {}, raising=False)
+        patch.setattr(choices, "_WANTED_TEXT", [0], raising=False)
+        document(QOS, edits, stored, PROFILE_QOS)
+    return calls[0]
+
+
+def test_writing_many_added_rules_reads_each_row_default_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _defaults_read_in_a_write(monkeypatch, 20)
+    large = _defaults_read_in_a_write(monkeypatch, 200)
+    assert 0 < small == large
