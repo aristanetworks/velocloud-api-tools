@@ -444,6 +444,33 @@ def test_a_scalar_list_value_the_change_edits_is_sent_whole() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "after",
+    [
+        {"atp_enabled": True},
+        {"services": {"snmp": {"enabled": True}}},
+        {"services": {"ssh": {"enabled": False}}},
+    ],
+)
+def test_a_scalar_list_value_the_change_leaves_alone_keeps_its_drift(
+    after: dict[str, Any],
+) -> None:
+    ssh: dict[str, Json] = {"enabled": True, "allow_selected_ip": ["1"]}
+    before: Json = {"services": {"ssh": ssh}}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    cast("Any", now)["services"]["ssh"]["allowSelectedIp"].append("2")
+    services = {**after.get("services", {})}
+    services["ssh"] = {**ssh, **services.get("ssh", {})}
+    change = three_way(
+        FIREWALL, before, {**after, "services": services}, now, ctx=FW_CTX
+    )
+    assert change.clashes == ()
+    assert change.reverting == ()
+    assert len(change.intent) == 1
+    payload = cast("Any", change.payload)["services"]["ssh"]
+    assert payload["allowSelectedIp"] == ["1", "2"]
+
+
 def test_a_list_value_the_change_edits_reverts_an_item_added_in_the_vco() -> None:
     before = _rules([rule("Web"), rule("Mail")])
     after = _rules([rule("Web", match={"dscp": 12}), rule("Mail")])

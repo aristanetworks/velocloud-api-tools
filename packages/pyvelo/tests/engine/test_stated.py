@@ -1,7 +1,7 @@
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine import choices, layers, pairing
-from pyvelo.engine.diff import Add, Remove, Set
+from pyvelo.engine.diff import Add, Move, Remove, Set
 from pyvelo.engine.document import Context, nest, plan_edits, read_document
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
@@ -176,7 +176,7 @@ def test_only_an_unpositioned_new_item_leaves_its_list_unplaced() -> None:
     placed = stated(QOS, nest(RULES, {"X": {"_position": "first"}}), s, PROFILE_QOS)
     assert RULES in unplaced.unplaced
     assert RULES not in placed.unplaced
-    assert RULES in placed.ordered
+    assert RULES in placed.orders
 
 
 def test_a_later_choice_replaces_the_row_of_the_earlier_value_alone() -> None:
@@ -263,3 +263,64 @@ def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
     assert isinstance(add, Add)
     assert not found.holds(Add(add.path, _secondary("6.6.6.6"), None))
     assert found.unheld([add, add]) == [add]
+
+
+def test_a_fill_holds_only_writing_its_value_where_nothing_is_held() -> None:
+    held = rule("Web")
+    held["action"]["edge2CloudRouteAction"]["linkOuterDscpTag"] = "CS5"
+    doc = nest(RULES, {"Web": {"network_service": "multipath"}})
+    found = stated(QOS, doc, qos(held), PROFILE_QOS)
+    tag = _cs0("edge2CloudRouteAction")
+    assert tag in found.fills
+    assert not found.holds(Set(tag, "CS5", "CS0"))
+    assert not found.holds(Set(tag, "CS5", "CS7"))
+    assert not found.holds(Set(tag, "CS5", ABSENT))
+    assert found.holds(Set(tag, ABSENT, "CS0"))
+    assert not found.holds(Set(tag, ABSENT, "CS7"))
+
+
+def _abc() -> Json:
+    return qos(rule("A"), rule("B"), rule("C"))
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"X": {"match": {"dscp": 1}}},
+        {"A": {"name": "A2"}},
+        {"A": {"match": {"dscp": 5}}},
+    ],
+)
+def test_an_add_or_a_rename_holds_no_move_in_its_list(document: Json) -> None:
+    found = stated(QOS, nest(RULES, document), _abc(), PROFILE_QOS)
+    first = Move(_at(ItemStep("B")), None)
+    after_a = Move(_at(ItemStep("C")), ItemStep("A"))
+    assert not found.holds(first)
+    assert not found.holds(after_a)
+    assert found.unheld([first]) == [first]
+    assert found.unheld([after_a]) == [after_a]
+
+
+def test_a_positioned_item_holds_its_move_and_no_other_reorder() -> None:
+    doc = nest(RULES, {"B": {"_position": {"after": "C"}}})
+    found = stated(QOS, doc, _abc(), PROFILE_QOS)
+    itself = Move(_at(ItemStep("B")), ItemStep("C"))
+    other = Move(_at(ItemStep("C")), ItemStep("A"))
+    assert found.holds(itself)
+    assert found.unheld([other]) == []
+    swap = [Move(_at(ItemStep("C")), None)]
+    assert found.unheld(swap) == swap
+    reading = read_document(QOS, doc, _abc(), ctx=Context(PROFILE_QOS))
+    assert found.unheld(plan_edits(QOS, _abc(), reading, PROFILE_QOS)) == []
+
+
+def test_an_object_the_document_creates_holds_only_what_it_states() -> None:
+    s = qos(rule("Web"))
+    doc = nest(RULES, {"Web": {"action": {"QoS": {"rxScheduler": {"bandwidth": 5}}}}})
+    found = stated(QOS, doc, s, PROFILE_QOS)
+    scheduler = _at(ItemStep("Web"), "action", "QoS", "rxScheduler")
+    assert found.holds(Set(scheduler, ABSENT, {"bandwidth": 5}))
+    assert not found.holds(Set(scheduler, ABSENT, {"bandwidth": 5, "burst": 99}))
+    assert not found.holds(Set(scheduler.child(FieldStep("burst")), ABSENT, 99))
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    assert found.unheld(plan_edits(QOS, s, reading, PROFILE_QOS)) == []

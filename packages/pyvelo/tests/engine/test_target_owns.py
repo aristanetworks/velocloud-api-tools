@@ -15,7 +15,7 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.owned import Owns
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, Map, Object, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
@@ -302,11 +302,13 @@ def test_an_owned_group_member_covers_its_group() -> None:
     assert reading.value[enabled] is True
 
 
-def test_a_map_created_whole_is_stated_whole() -> None:
+def test_a_map_the_document_creates_states_its_entries_whole() -> None:
     root, field = _object_map()
     stored: Json = {}
     document: Json = {field.wire: {"d": {"cidrIp": "10.0.0.1"}}}
-    assert stated(root, document, stored, Scope()).states(at(field.wire))
+    found = stated(root, document, stored, Scope())
+    assert found.states(at(field.wire).child(EntryStep("d")))
+    assert not found.states(at(field.wire).child(EntryStep("e")))
     _held(root, Context(), document, stored)
 
 

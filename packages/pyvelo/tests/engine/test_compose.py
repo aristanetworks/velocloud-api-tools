@@ -1160,7 +1160,13 @@ def renamed_back(later: StatedPlaces, earlier: StatedPlaces) -> StatedPlaces:
             places=_moved(later.places, new, old),
             items=_moved(later.items, new, old),
             lists=_moved(later.lists, new, old),
-            ordered=_moved(later.ordered, new, old),
+            orders={
+                path: later.orders[stored]
+                for stored in later.orders
+                for path in _moved(frozenset({stored}), new, old)
+            },
+            positioned=_moved(later.positioned, new, old),
+            created=_moved(later.created, new, old),
             consequences=_moved(later.consequences, new, old),
             removed=_moved(later.removed, new, old),
             fills={
