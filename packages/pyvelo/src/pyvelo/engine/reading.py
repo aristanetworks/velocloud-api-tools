@@ -1213,9 +1213,13 @@ class Reader:
         result: list[Json] = []
         keys = ListKeys(here, given, self.scope)
         for index, item in enumerate(exact.items):
-            step = keys.step(given, index)
-            at = item_place(here, step)
             was = paired.get(index)
+            step = (
+                keys.step(given, index)
+                if was is None
+                else item_step(here, stored, was, self.scope)
+            )
+            at = item_place(here, step)
             edge_item = given[index] if was is None else stored[was]
             prof = layers.profile_counterpart(
                 here, profile, step, edge_item, self.scope

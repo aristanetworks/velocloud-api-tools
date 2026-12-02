@@ -195,6 +195,25 @@ def test_a_rule_the_before_created_and_the_after_drops_is_removed() -> None:
     assert _names(change.payload) == ["Mail"]
 
 
+@pytest.mark.parametrize(
+    "selector",
+    [{"segmentId": 0}, {"segmentId": 0, "name": "Global Segment"}],
+)
+def test_rules_the_before_stated_go_when_the_after_lists_their_segment_without_them(
+    selector: Json,
+) -> None:
+    rules: Json = [{"name": "1", **_allowed()}, {"name": "2", **_allowed()}]
+    before: Json = {"segments": [{**GLOBAL, "outbound": rules}]}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    after: Json = {"segments": [{"segment": selector}]}
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert {(type(e), e.path) for e in change.intent} == {
+        (Remove, OUTBOUND.child(ItemStep("1"))),
+        (Remove, OUTBOUND.child(ItemStep("2"))),
+    }
+    assert _fw_names(change.payload) == []
+
+
 @pytest.mark.parametrize("after", [{}, {"atp_enabled": True}])
 def test_leaving_a_segment_out_keeps_its_entry_and_what_the_vco_added(
     after: Json,
