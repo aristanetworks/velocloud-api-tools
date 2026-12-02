@@ -1,4 +1,5 @@
 import functools
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -337,6 +338,19 @@ def without_row_values(root: Object, value: Json, layer: str | None = None) -> J
         if key is not None:
             del site.holder[key]
     return copied
+
+
+def repeated_keys(
+    rows_read: Mapping[str, Json], names: frozenset[str], key_of: KeyOf
+) -> tuple[RowKey, ...]:
+    """The keys that more than one row as read holds, in key order."""
+    counts = Counter(
+        key
+        for name in names
+        for row in _rows(rows_read.get(name))
+        if (key := key_of(name, row)) is not None
+    )
+    return tuple(sorted(key for key, count in counts.items() if count > 1))
 
 
 def _held_keys(

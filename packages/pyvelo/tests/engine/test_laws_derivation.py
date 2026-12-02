@@ -117,9 +117,15 @@ def test_e2_rows_sent_are_the_rows_read_less_removed_plus_added(
         for row in (each if is_list(each) else [each])
         if (key := key_of(name, row)) is not None
     }
+    dropped = [
+        (key, row)
+        for name, each in rows.items()
+        for row in (each if is_list(each) else [each])
+        if (key := key_of(name, row)) is not None and key in planned.removed
+    ]
+    assert sent.dropped == tuple(dropped)
     expected = _sent_rows(rows)
-    for key, row in sent.dropped:
-        assert key in planned.removed
+    for key, row in dropped:
         expected[repr((key.ref, row))] -= 1
     for key in sorted(planned.added - held):
         expected[repr((key.ref, build(key)))] += 1

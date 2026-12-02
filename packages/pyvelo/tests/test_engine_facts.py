@@ -1,6 +1,6 @@
 from typing import Final
 
-from pyvelo.client.engine_save import hub_service_facts
+from pyvelo.client.engine_save import hub_service_facts, hub_services_by_id
 from pyvelo.client.hub_services import HubServiceTable
 from pyvelo.engine.derive import RowKey, new_row
 from pyvelo.engine.facts import Facts, HubServiceFact, SegmentFact
@@ -69,3 +69,21 @@ def test_a_backhaul_row_names_the_service_the_entry_holds() -> None:
         "hub_service_missing",
         {"hub": EDGE, "segment": "Global Segment"},
     )
+
+
+def test_an_edge_hub_row_with_no_data_still_serves_a_backhaul_rule() -> None:
+    refs = {
+        "deviceSettings:vpn:edgeHub": [
+            {"logicalId": WRAPPER, "enterpriseObjectId": 803, "segmentObjectId": 501},
+            {"logicalId": WRAPPER, "enterpriseObjectId": 804, "segmentObjectId": 501},
+        ]
+    }
+    table = HubServiceTable.from_refs(refs)
+    found = Facts(
+        segments={0: SegmentFact(501, "Global Segment")},
+        hub_services=hub_service_facts(table),
+        hub_services_by_id=hub_services_by_id(table),
+    )
+    row = new_row(RowKey(BACKHAUL, WRAPPER, 0), 100, 10, found)
+    assert isinstance(row, dict)
+    assert row["enterpriseObjectId"] == 803

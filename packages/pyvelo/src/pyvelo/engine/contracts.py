@@ -6,9 +6,11 @@ from pyvelo.engine.derive import (
     KeyOf,
     RowKey,
     RowsPlanned,
+    client_refs,
     key_of_facts,
     new_row,
     plan_rows,
+    repeated_keys,
     rows_sent,
     with_row_values,
     without_row_values,
@@ -111,6 +113,11 @@ def _sent_rows(  # noqa: PLR0913 (what was planned, what was read, how a row is 
     return _Rows(sent.rows, (), sent.dropped, sent.built)
 
 
+def _repeated(key: RowKey) -> Finding:
+    data: dict[str, Json] = {"ref": key.ref, "logical_id": key.logical_id}
+    return Finding(UNIT, UNIT, "rows_repeated", "warning", data)
+
+
 def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows read)
     module: str,
     raw: Json,
@@ -148,6 +155,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         payload = change.payload
         edits = diff(root, raw, payload, ctx.scope)
     rows = plan_rows(root, raw, payload, rows_read, keyed, layer=layer)
+    repeated = repeated_keys(rows_read, client_refs(root, layer), keyed)
     repairs = stored_repairs(root, raw, ctx.scope, ctx.names)
     payload = without_row_values(root, payload, layer)
     sent = _Rows(None, (), (), ())
@@ -156,6 +164,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         sent = _sent_rows(rows, rows_read, keyed, facts, ids, send=send)
     findings = (
         *(of_note(UNIT, note) for note in (*reading.notes, *rows.findings)),
+        *(_repeated(key) for key in repeated),
         *sent.refused,
     )
     return RowPlan(

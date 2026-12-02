@@ -55,6 +55,10 @@ class Facts:
     clusters: Mapping[str, ClusterFact] = field(default_factory=dict)
     hub_services: Mapping[tuple[int, str], HubServiceFact] = field(default_factory=dict)
     """Keyed by segment object ID and hub: an Edge by its own ID, a cluster by its."""
+    hub_services_by_id: Mapping[tuple[int, str], HubServiceFact] = field(
+        default_factory=dict
+    )
+    """Every hub service, keyed by segment object ID and the service's own ID."""
     _by_object: Mapping[int, int] = field(init=False, repr=False, compare=False)
     _by_logical: Mapping[str, int] = field(init=False, repr=False, compare=False)
     _by_service: Mapping[tuple[int, str], HubServiceFact] = field(
@@ -84,8 +88,14 @@ class Facts:
             ),
             "_by_service": MappingProxyType(
                 {
-                    (seg, fact.logical_id.lower()): fact
-                    for (seg, _), fact in hubs.items()
+                    **{
+                        (seg, fact.logical_id.lower()): fact
+                        for (seg, _), fact in hubs.items()
+                    },
+                    **{
+                        (seg, service.lower()): fact
+                        for (seg, service), fact in self.hub_services_by_id.items()
+                    },
                 }
             ),
         }

@@ -593,6 +593,13 @@ def test_rows_that_disagree_as_read_are_warned_and_kept() -> None:
             "warning",
             {"names": [CSS, DNS_SERVICE]},
         ),
+        Finding(
+            Path(()),
+            Path(()),
+            "rows_repeated",
+            "warning",
+            {"ref": PRIMARY, "logical_id": DNS_SERVICE},
+        ),
     )
     assert plan.refs == refs
 

@@ -181,6 +181,18 @@ def hub_service_facts(
     return found
 
 
+def hub_services_by_id(
+    table: HubServiceTable,
+) -> dict[tuple[int, str], HubServiceFact]:
+    """Every service of *table* by segment object ID and its own logical ID."""
+    found: dict[tuple[int, str], HubServiceFact] = {}
+    for service in table.services():
+        if service.segment_object_id is not None:
+            key = (service.segment_object_id, str(service.logical_id))
+            _ = found.setdefault(key, _hub_fact(service))
+    return found
+
+
 def _hub_fact(service: HubService) -> HubServiceFact:
     return HubServiceFact(
         service.object_id, str(service.logical_id), service.kind, service.name
@@ -210,6 +222,7 @@ def facts_of(registry: ResolverRegistry, hubs: HubServiceTable) -> Facts:
             if h.kind == "cluster" and h.cluster_id is not None
         },
         hub_services=hub_service_facts(hubs),
+        hub_services_by_id=hub_services_by_id(hubs),
     )
 
 
