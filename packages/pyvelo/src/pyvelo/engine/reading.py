@@ -105,6 +105,7 @@ from pyvelo.engine.places import (
     field_place,
     fits_better,
     item_place,
+    kind_change,
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
@@ -138,7 +139,7 @@ from pyvelo.engine.schema import (
     node_variants,
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret
-from pyvelo.engine.stated import stated_at
+from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
@@ -380,56 +381,8 @@ def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, boo
         if is_list(old) and selects_items(node, picked, value):
             return None, False
         return picked, False
-    if node.tag is not None:
-        picked = place_variant(here, {**old, **_wired(node, value)})
-        if picked is not None and picked.node != stored.node:
-            return picked, True
-    other = _other_kind(node, stored.node, value, old)
-    if other is None:
-        return stored, False
-    return Place(here.path, other, here.field), True
-
-
-def _wired(node: Union, value: dict[str, Json]) -> dict[str, Json]:
-    wired: dict[str, Json] = {}
-    for key, item in value.items():
-        found = next(
-            (f for v in node_objects(node) if (f := v.by_key(key)) is not None),
-            None,
-        )
-        wired[key if found is None else found.wire] = item
-    return wired
-
-
-def _shared(held: Object, other: Object, old: dict[str, Json]) -> dict[str, Json]:
-    return {
-        key: item
-        for key, item in old.items()
-        if (field := held.by_key(key)) is not None
-        and (found := other.by_key(field.wire)) is not None
-        and found.attr == field.attr
-    }
-
-
-def _other_kind(
-    node: Union, held: Object, value: dict[str, Json], old: dict[str, Json]
-) -> Object | None:
-    objects = node_objects(node)
-    known = [key for key in value if any(v.by_key(key) for v in objects)]
-    if all(held.by_key(key) is not None for key in known):
-        return None
-    found = [
-        v
-        for v in objects
-        if v != held
-        and all(v.by_key(key) is not None for key in known)
-        and (
-            node.tag is None
-            or node.tag.read({**_shared(held, v, old), **_wired(node, value)})
-            == node.variants.index(v)
-        )
-    ]
-    return found[0] if len(found) == 1 else None
+    moved = kind_change(here, value, old)
+    return (stored, False) if moved is None else (moved, True)
 
 
 def _refused_literal(node: Node, value: Json) -> bool:
@@ -1100,7 +1053,7 @@ class Reader:
         chosen = place_variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return value
-        places = stated_at(here, given, ABSENT, self.scope).places
+        places = places_at(here, given, ABSENT, self.scope)
         value = templated(chosen, self.scope, value, _Reached(places, self.owns_place))
         defaulted = self.defaulted(chosen.node, value)
         filled = self.filled(here, chosen.node, defaulted, text)

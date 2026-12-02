@@ -22,6 +22,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 
 from .backhaul_support import context
 from .document_support import PROFILE_QOS, QOS, RULES, css_config, qos
+from .test_target_lists import rule
 
 _RULE: Json = {
     "type": "source",
@@ -399,30 +400,25 @@ def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> 
     strict=True,
     raises=AssertionError,
     reason=(
-        "a composer fault, atypical: a rename, then an empty replace of the new "
-        "name, then an item placed after the new name; the replace drops the rename, "
-        "so one bracketing refuses the anchor and the other reads"
+        "a composer fault, atypical: a choice, then a raw field over its row beside "
+        "another choice, then that other choice again; one bracketing keeps the raw "
+        "field beside the restated choice and the reading refuses it"
     ),
 )
-def test_a_rename_then_an_empty_replace_then_an_anchor_on_the_name_reads_alike() -> (
-    None
-):
-    root = schema_of(FirewallData)
-    held: Json = {"segments": [{"segment": {"segmentId": 0, "name": "A"}}]}
-    p: Json = {"segments": {"A": {"segment": {"name": "a"}}}}
-    q: Json = {"segments": {"a": {"_op": "replace"}}}
-    r: Json = {
-        "segments": {"b": {"segment": {"name": "b"}, "_position": {"after": "a"}}}
-    }
-    ctx = Context(Scope("profile", "firewall"))
+def test_a_choice_then_a_raw_row_field_then_a_choice_again_reads_alike() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Web": {"network_service": "direct"}})
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "backhaul"}}
+    q = nest(RULES, {"Web": {"conditional_backhaul": False, "action": route}})
+    r = nest(RULES, {"Web": {"conditional_backhaul": False}})
 
     def outcome(doc: Json) -> str:
         try:
-            _ = read_document(root, doc, held, ctx=ctx)
+            _ = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
         except DocumentError as error:
             return error.rule
         return "read"
 
-    left = outcome(compose(root, compose(root, p, q), r))
-    right = outcome(compose(root, p, compose(root, q, r)))
+    left = outcome(compose(QOS, compose(QOS, p, q), r))
+    right = outcome(compose(QOS, p, compose(QOS, q, r)))
     assert left == right

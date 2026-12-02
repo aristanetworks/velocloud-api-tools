@@ -727,6 +727,15 @@ class ListKeys:
             return None
         return self._tokens.index(token)
 
+    def selection(self, items: Sequence[Json], selector: str) -> Selection:
+        """The items a selector names, found by this index where it is one key."""
+        wanted = parsed_key(selector)
+        if wanted is not None and self._places is not None:
+            found = self.find(items, wanted)
+            if found is not None:
+                return Selection((found,), "key")
+        return selection(self._place, items, selector, self._scope)
+
     def step(self, items: Sequence[Json], index: int) -> ItemStep | AtStep:
         key = self._keys[index]
         if key is None:

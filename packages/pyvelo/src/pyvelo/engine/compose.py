@@ -70,6 +70,7 @@ from pyvelo.engine.places import (
     entry_place,
     field_place,
     item_place,
+    kind_change,
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
@@ -150,6 +151,16 @@ def _renamed(at: Place, selector: Selector, body: Json) -> str | None:
     if new is None or key_text(new) == key_text(written):
         return None
     return key_text(new)
+
+
+def _carried(at: Place, p: ItemStatement, body: Json) -> Json:
+    """A later replace body with the key an earlier rename gave the item."""
+    new = _new_name(at, p)
+    chains = key_fields(at)
+    key = None if new is None else selector_at(at, new).key
+    if key is None or chains is None or not is_dict(body):
+        return body
+    return keyed_body(at.path, body, chains, key_parts(key), fold=False, keep=True)
 
 
 def _fresh(selector: str, taken: Mapping[str, object]) -> str:
@@ -492,7 +503,7 @@ class _Composer:
         if isinstance(here.node, Union):
             pj = cast("dict[str, Json]", shown(p))
             qj = cast("dict[str, Json]", shown(q))
-            if _kind_change(here.node.tag, pj, qj):
+            if _kind_change(here.node.tag, pj, qj) or kind_change(here, qj, pj):
                 raise self.refuse(q.path, p.path)
             chosen = _object_at(here, pj, qj)
             retagged = _retagged(here.node.tag, pj, qj)
@@ -778,6 +789,8 @@ class _Composer:
         here = item_place(at, selector_step(mine))
         later = _body(q) if q.op == "replace" else self.value(here, _body(p), _body(q))
         merged = unparse(later)
+        if q.op == "replace":
+            merged = _carried(at, p, merged)
         body = parse_value(Place(p.path, here.node, here.field), merged, None)
         selector = p.selector
         new = _renamed(at, selector, merged)

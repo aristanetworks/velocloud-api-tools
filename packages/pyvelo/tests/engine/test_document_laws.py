@@ -16,7 +16,15 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.normalize import default_of, is_owned
 from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
@@ -331,8 +339,8 @@ def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place,
         yield from _stateable(child, item, scope)
 
 
-def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[Path]:
-    found: list[Path] = []
+def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
+    found: list[tuple[Path, Json]] = []
     for place, value in _stateable(root_place(root), s, scope):
         chosen = variant(place, value)
         if (
@@ -345,13 +353,18 @@ def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[Path]:
             )
         ):
             continue
-        found.append(place.path)
+        found.append((place.path, value))
     return found
 
 
 def unstated_leaves(root: Object, scope: Scope, s: Json, exported: Json) -> list[Path]:
     found = stated(root, exported, s, scope)
-    return [p for p in _stateable_leaves(root, s, scope) if not found.states(p)]
+    return [
+        path
+        for path, value in _stateable_leaves(root, s, scope)
+        if not found.says(path)
+        and not (path in found.fills and same_json(found.fills[path], value))
+    ]
 
 
 @PROPERTY_SETTINGS

@@ -1,4 +1,6 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import cast
 
 from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
@@ -7,10 +9,10 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, 
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
-    item_step,
+    alt_of,
     key_of,
     pair_document,
-    selection,
+    pair_items,
 )
 from pyvelo.engine.parsed import (
     Choice,
@@ -24,17 +26,35 @@ from pyvelo.engine.parsed import (
     Stated,
     Statement,
 )
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
     field_place,
     item_place,
+    kind_change,
     root_place,
+    variant,
 )
-from pyvelo.engine.schema import Keyed, Object, node_objects
+from pyvelo.engine.schema import (
+    ByValue,
+    Keyed,
+    List,
+    Node,
+    Object,
+    Positional,
+    Union,
+    node_objects,
+)
 from pyvelo.engine.text import key_text
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceStated:
+    place: Place
+    fields: Fields
+    held: Value
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +65,15 @@ class StatedPlaces:
     ordered: frozenset[Path] = frozenset()
     consequences: frozenset[Path] = frozenset()
     renames: tuple[tuple[Path, Path], ...] = ()
+    fills: Mapping[Path, Json] = field(default_factory=dict[Path, Json])
+    removed: frozenset[Path] = frozenset()
+    emptied: frozenset[Path] = frozenset()
+    unplaced: frozenset[Path] = frozenset()
+    keyed: Mapping[Path, Place] = field(default_factory=dict[Path, Place])
+    unkeyed: frozenset[Path] = frozenset()
+    merged: frozenset[Path] = frozenset()
+    chosen: tuple[ChoiceStated, ...] = ()
+    scope: Scope = field(default_factory=Scope)
 
     def __or__(self, other: "StatedPlaces") -> "StatedPlaces":
         return StatedPlaces(
@@ -54,13 +83,28 @@ class StatedPlaces:
             self.ordered | other.ordered,
             self.consequences | other.consequences,
             tuple(dict.fromkeys((*self.renames, *other.renames))),
+            {**self.fills, **other.fills},
+            self.removed | other.removed,
+            self.emptied | other.emptied,
+            self.unplaced | other.unplaced,
+            {**self.keyed, **other.keyed},
+            self.unkeyed | other.unkeyed,
+            self.merged | other.merged,
+            (*self.chosen, *other.chosen),
+            self.scope,
+        )
+
+    def says(self, path: Path) -> bool:
+        """Whether the path is at or under a place or a consequence, fills aside."""
+        return any(
+            (at := _prefix(path, end)) in self.places or at in self.consequences
+            for end in _ends(path)
         )
 
     def states(self, path: Path) -> bool:
-        """Whether the path is at or under a place or a consequence."""
-        return any(
-            (at := Path(path.steps[:end])) in self.places or at in self.consequences
-            for end in range(len(path.steps) + 1)
+        """Whether the path is at or under a place, a consequence or a fill."""
+        return self.says(path) or any(
+            _prefix(path, end) in self.fills for end in _ends(path)
         )
 
     def holds(self, edit: Edit, owns: Owns = ()) -> bool:
@@ -80,17 +124,38 @@ class StatedPlaces:
         return found
 
     def _holds(self, edit: Edit) -> bool:
-        if self.states(edit.path):
+        if self.states(edit.path) or self._empties(edit):
             return True
         match edit:
-            case Add(path=path):
-                return path in self.lists or path in self.ordered
+            case Add(path=path, item=item):
+                return path in self.lists or self._added(path, item)
             case Move(path=path) | Remove(path=path):
                 return self._in_list(edit, path)
-            case Replace():
-                return False
+            case Replace(path=path, before=before, after=after):
+                return all(self.states(p) for p in _changed(path, before, after))
             case Set(path=path, before=before, after=after):
                 return self._set(path, before, after)
+
+    def _empties(self, edit: Edit) -> bool:
+        for path in self.emptied:
+            if not _under(path, edit.path):
+                continue
+            match edit:
+                case Remove():
+                    return True
+                case Set(after=after) | Replace(after=after):
+                    if isinstance(after, Absent) or (edit.path == path and after == {}):
+                        return True
+                case _:
+                    pass
+        return False
+
+    def _added(self, path: Path, item: Json) -> bool:
+        place = self.keyed.get(path)
+        key = None if place is None else key_of(place, item, self.scope)
+        if key is None:
+            return path in self.unkeyed
+        return path.child(ItemStep(key)) in self.items
 
     def _in_list(self, edit: Move | Remove, path: Path) -> bool:
         above = _parent(path)
@@ -98,11 +163,11 @@ class StatedPlaces:
             return True
         if isinstance(edit, Move):
             return above in self.ordered
-        return path in self.items
+        return path in self.removed
 
     def _set(self, path: Path, before: Value, after: Value) -> bool:
         gone = isinstance(before, Absent) or isinstance(after, Absent)
-        if gone and path in self.items:
+        if gone and path in self.removed:
             return True
         if is_dict(before) or not is_dict(after):
             return False
@@ -112,6 +177,14 @@ class StatedPlaces:
         if self.states(path):
             return True
         return value == {} and any(_under(path, p) for p in self.places)
+
+
+def _ends(path: Path) -> range:
+    return range(len(path.steps) + 1)
+
+
+def _prefix(path: Path, end: int) -> Path:
+    return Path(path.steps[:end])
 
 
 def _parent(path: Path) -> Path:
@@ -130,6 +203,32 @@ def _leaves(path: Path, value: Json) -> list[tuple[Path, Json]]:
             for leaf in _leaves(path.child(FieldStep(key)), below)
         ]
     return [(path, value)]
+
+
+def _changed(path: Path, before: Value, after: Value) -> list[Path]:
+    if not (is_dict(before) and is_dict(after)):
+        return [] if before == after else [path]
+    return [
+        changed
+        for key in dict.fromkeys((*before, *after))
+        for changed in _changed(
+            path.child(FieldStep(key)), before.get(key, ABSENT), after.get(key, ABSENT)
+        )
+    ]
+
+
+def _wire_json(statement: Statement) -> Json:
+    match statement:
+        case Fields(stated=entries):
+            return {
+                e.field.wire: _wire_json(e.value)
+                for e in entries
+                if isinstance(e, Stated)
+            }
+        case Exact(items=items):
+            return [_wire_json(item) for item in items]
+        case _:
+            return unparse(statement)
 
 
 def _over(held: Json, given: Json) -> Json:
@@ -151,6 +250,29 @@ def _created(statement: Statement, held: Value) -> bool:
             return False
 
 
+def _kind(place: Place, statement: Statement, held: Value) -> Node | None:
+    if not isinstance(place.node, Union) or not is_dict(held):
+        return None
+    value = unparse(statement)
+    moved = kind_change(place, value, held) if is_dict(value) else None
+    found = variant(place, held) if moved is None else moved
+    return None if found is None else found.node
+
+
+def _list_kind_moves(place: Place, node: Node, held: Value) -> bool:
+    if not isinstance(place.node, Union) or not is_list(held):
+        return False
+    found = variant(place, held)
+    return found is None or found.node != node
+
+
+def _rekinded(place: Place, statement: Statement, held: Value) -> bool:
+    if not isinstance(statement, Fields | Choice) or not is_dict(held):
+        return False
+    value = unparse(statement)
+    return is_dict(value) and kind_change(place, value, held) is not None
+
+
 def _object(place: Place, fields: Fields) -> Object | None:
     objects = node_objects(place.node)
     if not objects:
@@ -159,15 +281,55 @@ def _object(place: Place, fields: Fields) -> Object | None:
     return max(objects, key=lambda o: sum(k in o.by_wire_or_key for k in keys))
 
 
+def _by_index(at: Place, stored: list[Json], given: list[Json], scope: Scope) -> bool:
+    if not isinstance(at.node, List) or not node_objects(at.node.item):
+        return False
+    identity = at.node.identity
+    if isinstance(identity, Keyed):
+        return True
+    return isinstance(identity, Positional | ByValue) and not any(
+        alt_of(at, item, scope) is not None for item in (*stored, *given)
+    )
+
+
+def _diffed_alike(
+    at: Place,
+    lists: tuple[list[Json], list[Json]],
+    paired: dict[int, int],
+    scope: Scope,
+) -> bool:
+    stored, given = lists
+    if isinstance(cast("List", at.node).identity, Keyed):
+        return True
+    after = [
+        given[j] if (i := paired.get(j)) is None else _over(stored[i], given[j])
+        for j in range(len(given))
+    ]
+    matching = pair_items(at, stored, after, scope)
+    return not matching.whole and all(paired.get(j) == i for i, j in matching.pairs)
+
+
 @dataclass(slots=True)
 class _Walk:
     scope: Scope
+    following: bool = True
     places: set[Path] = field(default_factory=set[Path])
     items: set[Path] = field(default_factory=set[Path])
     lists: set[Path] = field(default_factory=set[Path])
     ordered: set[Path] = field(default_factory=set[Path])
     consequences: set[Path] = field(default_factory=set[Path])
     renames: list[tuple[Path, Path]] = field(default_factory=list[tuple[Path, Path]])
+    fills: dict[Path, Json] = field(default_factory=dict[Path, Json])
+    removed: set[Path] = field(default_factory=set[Path])
+    emptied: set[Path] = field(default_factory=set[Path])
+    unplaced: set[Path] = field(default_factory=set[Path])
+    keyed: dict[Path, Place] = field(default_factory=dict[Path, Place])
+    unkeyed: set[Path] = field(default_factory=set[Path])
+    merged: set[Path] = field(default_factory=set[Path])
+    chosen: list[ChoiceStated] = field(default_factory=list[ChoiceStated])
+    indexes: dict[Path, tuple[int, ListKeys]] = field(
+        default_factory=dict[Path, tuple[int, ListKeys]]
+    )
 
     def found(self) -> StatedPlaces:
         return StatedPlaces(
@@ -177,29 +339,59 @@ class _Walk:
             frozenset(self.ordered),
             frozenset(self.consequences),
             tuple(dict.fromkeys(self.renames)),
+            dict(self.fills),
+            frozenset(self.removed),
+            frozenset(self.emptied),
+            frozenset(self.unplaced),
+            dict(self.keyed),
+            frozenset(self.unkeyed),
+            frozenset(self.merged),
+            tuple(self.chosen),
+            self.scope,
         )
 
+    def index(self, at: Place, stored: list[Json]) -> ListKeys:
+        known = self.indexes.get(at.path)
+        if known is not None and known[0] == id(stored):
+            return known[1]
+        keys = ListKeys(at, stored, self.scope)
+        self.indexes[at.path] = (id(stored), keys)
+        return keys
+
+    def step(self, at: Place, stored: list[Json], index: int) -> ItemStep | AtStep:
+        return self.index(at, stored).step(stored, index)
+
+    def select(self, at: Place, stored: list[Json], text: str) -> tuple[int, ...]:
+        return self.index(at, stored).selection(stored, text).positions
+
     def statement(self, place: Place, statement: Statement, held: Value) -> None:
-        if _created(statement, held):
+        if _created(statement, held) or _rekinded(place, statement, held):
             self.places.add(place.path)
         match statement:
             case Fields(exact=True):
                 self.places.add(place.path)
                 self.fields(place, statement, held)
             case Fields():
-                self.items.add(place.path)
+                self.merged.add(place.path)
                 self.fields(place, statement, held)
             case Items(node=node):
                 self.list_items(Place(place.path, node, place.field), statement, held)
             case Entries(node=node):
                 self.entries(Place(place.path, node, place.field), statement, held)
             case Choice():
-                for node, read in statement.readings:
-                    self.statement(Place(place.path, node, place.field), read, held)
-            case Exact(node=node):
+                self.choice(place, statement, held)
+            case Exact(node=node) if not _list_kind_moves(place, node, held):
                 self.list_value(Place(place.path, node, place.field), statement, held)
             case _:
                 self.places.add(place.path)
+
+    def choice(self, place: Place, choice: Choice, held: Value) -> None:
+        kind = _kind(place, choice, held)
+        if kind not in {node for node, _ in choice.readings}:
+            kind = None
+        for node, read in choice.readings:
+            if kind is None or node == kind:
+                self.statement(Place(place.path, node, place.field), read, held)
 
     def fields(self, place: Place, fields: Fields, held: Value) -> None:
         obj = _object(place, fields)
@@ -219,19 +411,29 @@ class _Walk:
                     self.places.add(place.path.child(FieldStep(str(key))))
                 case Chosen():
                     pass
-        self.consequences.update(choices.reach(here, self.scope, recognized, held))
+        if not self.following:
+            return
+        if choices.chosen_of(here, self.scope, recognized):
+            self.chosen.append(ChoiceStated(here, recognized, held))
+        reach = choices.reach(here, self.scope, recognized, held)
+        self.consequences.update(reach.places)
+        self.fills.update(reach.fills)
+        self.emptied.update(reach.emptied)
         self.consequences.update(_following(here, obj, named))
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
-        node = exact.node
-        if not isinstance(node.identity, Keyed) or not node_objects(node.item):
+        stored = held if is_list(held) else []
+        given = [unparse(item) for item in exact.items]
+        if not _by_index(at, stored, given, self.scope):
+            self.places.add(at.path)
+            return
+        matching = pair_document(at, stored, given, self.scope)
+        paired = {j: i for i, j in matching.pairs}
+        wired = [_wire_json(item) for item in exact.items]
+        if not _diffed_alike(at, (stored, wired), paired, self.scope):
             self.places.add(at.path)
             return
         self.lists.add(at.path)
-        stored = held if is_list(held) else []
-        given = [unparse(item) for item in exact.items]
-        matching = pair_document(at, stored, given, self.scope)
-        paired = {j: i for i, j in matching.pairs}
         keys = ListKeys(at, given, self.scope)
         for index, item in enumerate(exact.items):
             was = paired.get(index)
@@ -240,7 +442,7 @@ class _Walk:
                 self.places.add(path)
                 self.items.add(path)
                 continue
-            here = item_place(at, item_step(at, stored, was, self.scope))
+            here = item_place(at, self.step(at, stored, was))
             self.items.add(here.path)
             self.statement(here, item, stored[was])
             self.renamed(at, here, stored[was], given[index])
@@ -256,17 +458,15 @@ class _Walk:
     def item(self, at: Place, entry: ItemStatement, stored: list[Json]) -> None:
         if entry.position is not None:
             self.ordered.add(at.path)
-        found = (
-            ()
-            if entry.new
-            else selection(at, stored, entry.selector.text, self.scope).positions
-        )
+        found = () if entry.new else self.select(at, stored, entry.selector.text)
         if entry.op == "add" or len(found) != 1:
             self.added(at, entry)
             return
         index = found[0]
-        here = item_place(at, item_step(at, stored, index, self.scope))
+        here = item_place(at, self.step(at, stored, index))
         self.items.add(here.path)
+        if entry.op == "delete":
+            self.removed.add(here.path)
         if entry.op == "delete" or entry.body is None:
             return
         if entry.op == "replace":
@@ -276,12 +476,18 @@ class _Walk:
 
     def added(self, at: Place, entry: ItemStatement) -> None:
         self.ordered.add(at.path)
+        if not entry.places:
+            self.unplaced.add(at.path)
         body = {} if entry.body is None else unparse(entry.body)
         key = key_of(at, body, self.scope) or entry.selector.key
         step = selector_step(entry.selector.text) if key is None else ItemStep(key)
         path = at.path.child(step)
         self.places.add(path)
         self.items.add(path)
+        self.removed.add(path)
+        self.keyed.setdefault(at.path, at)
+        if key is None:
+            self.unkeyed.add(at.path)
 
     def renamed(self, at: Place, here: Place, stored: Json, given: Json) -> None:
         was = key_of(at, stored, self.scope)
@@ -290,7 +496,9 @@ class _Walk:
             return
         new = at.path.child(ItemStep(key))
         self.items.add(new)
+        self.removed.add(here.path)
         self.ordered.add(at.path)
+        self.keyed.setdefault(at.path, at)
         self.renames.append((new, here.path))
 
     def entries(self, at: Place, entries: Entries, held: Value) -> None:
@@ -302,6 +510,8 @@ class _Walk:
                 continue
             here = entry_place(at, entry_step(node, entry.key).key)
             self.items.add(here.path)
+            if entry.op == "delete":
+                self.removed.add(here.path)
             if entry.op == "replace" or entry.key not in body:
                 self.places.add(here.path)
             if entry.body is not None and entry.op != "delete":
@@ -341,3 +551,12 @@ def stated_at(
     walk = _Walk(scope)
     walk.statement(place, statement, held)
     return walk.found()
+
+
+def places_at(
+    place: Place, statement: Statement, held: Value, scope: Scope
+) -> frozenset[Path]:
+    """The places alone that a statement at a place states, with no consequences."""
+    walk = _Walk(scope, following=False)
+    walk.statement(place, statement, held)
+    return frozenset(walk.places)

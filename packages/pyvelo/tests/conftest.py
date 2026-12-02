@@ -246,6 +246,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         )
         if line is not None:
             _SUMMARY.append(line)
+    _write_agreement(cache)
     _write_counts(cache)
 
 
@@ -253,6 +254,9 @@ def _write_counts(cache: FilePath) -> None:
     if laws.COUNTS:
         target_parity.write_report(cache / "law-counts.json", dict(laws.COUNTS))
         _SUMMARY.append(laws.summary_line(laws.COUNTS))
+
+
+def _write_agreement(cache: FilePath) -> None:
     if sequence_agreement.SEEN:
         report = sequence_agreement.report_of(sequence_agreement.SEEN)
         target_parity.write_report(cache / "sequence-agreement-report.json", report)

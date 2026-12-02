@@ -236,6 +236,8 @@ def test_stated_leaves_out_an_untouched_sibling() -> None:
             "Global Segment": {"rules": {"Web": {"match": {"dip": "192.0.2.1"}}}}
         }
     }
+    reading = read_document(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, stored, reading, PROFILE_QOS)
     found = stated(QOS, document, stored, PROFILE_QOS)
     mail = RULES.child(ItemStep("Mail"))
     web = RULES.child(ItemStep("Web")).child(FieldStep("match"))

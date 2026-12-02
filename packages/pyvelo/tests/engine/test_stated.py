@@ -1,17 +1,17 @@
-from typing import TYPE_CHECKING
-
-from pyvelo.engine import layers
-from pyvelo.engine.diff import Remove, Set
+import pytest
+from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine import choices, layers, pairing
+from pyvelo.engine.diff import Add, Remove, Set
 from pyvelo.engine.document import Context, nest, plan_edits, read_document
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.json import ABSENT, Json
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import StatedPlaces, stated
 
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS, RULES, qos
 from .test_legacy_flags import EDGE_DS, routed_interface_fields
 from .test_target_lists import rule
-
-if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
 
 
 def _at(*steps: str | ItemStep) -> Path:
@@ -103,3 +103,129 @@ def test_a_choice_over_a_rule_with_no_schedulers_holds_the_objects_it_writes() -
     assert edits
     found = stated(QOS, doc, held, PROFILE_QOS)
     assert all(found.holds(edit) for edit in edits)
+
+
+def _cs0(*route: str) -> Path:
+    return _at(ItemStep("Web"), "action", *route, "linkOuterDscpTag")
+
+
+def test_c2_a_stated_direct_does_not_hold_a_written_cs0() -> None:
+    s = qos(rule("Web"))
+    doc = nest(RULES, {"Web": {"network_service": "direct"}})
+    found = stated(QOS, doc, s, PROFILE_QOS)
+    edits = plan_edits(
+        QOS, s, read_document(QOS, doc, s, ctx=Context(PROFILE_QOS)), PROFILE_QOS
+    )
+    assert all(found.holds(e) for e in edits)
+    invented = Set(_cs0("edge2CloudRouteAction"), None, "CS0")
+    assert not found.holds(invented)
+    assert not found.holds(Set(_cs0("edge2CloudRouteAction"), "CS1", "CS0"))
+    multipath = nest(RULES, {"Web": {"network_service": "multipath"}})
+    assert stated(QOS, multipath, s, PROFILE_QOS).holds(invented)
+
+
+def test_c2_an_emptied_row_value_holds_no_set_beneath_it() -> None:
+    s = qos(rule("Web"))
+    doc = nest(RULES, {"Web": {"network_service": "direct"}})
+    found = stated(QOS, doc, s, PROFILE_QOS)
+    cfg = _at(ItemStep("Web"), "action", "edge2CloudRouteAction", "routeCfg")
+    assert not found.holds(Set(cfg.child(FieldStep("type")), None, "wssIntegration"))
+    assert found.holds(Set(cfg.child(FieldStep("type")), "wssIntegration", ABSENT))
+    assert found.holds(Set(cfg, None, {}))
+
+
+def test_c2_a_merge_holds_no_delete_of_what_it_merges_into() -> None:
+    s = qos(rule("A"), rule("B"))
+    found = stated(QOS, nest(RULES, {"A": {"match": {"dscp": 5}}}), s, PROFILE_QOS)
+    a = _at(ItemStep("A"))
+    assert found.holds(Set(a.child(FieldStep("match")).child(FieldStep("dscp")), 1, 5))
+    assert not found.holds(Remove(a, rule("A")))
+    assert not found.holds(Set(a.child(FieldStep("match")), {}, ABSENT))
+    deleted = stated(QOS, nest(RULES, {"A": {"_op": "delete"}}), s, PROFILE_QOS)
+    assert deleted.holds(Remove(a, rule("A")))
+
+
+def test_c2_a_rename_an_add_or_a_position_holds_no_invented_add() -> None:
+    s = qos(rule("A"), rule("B"))
+    for doc in (
+        nest(RULES, {"A": {"name": "A2"}}),
+        nest(RULES, {"X": {"_op": "add"}}),
+        nest(RULES, {"A": {"_position": "last"}}),
+    ):
+        found = stated(QOS, doc, s, PROFILE_QOS)
+        assert not found.holds(Add(RULES, rule("Evil"), None)), doc
+        assert not found.holds(Remove(_at(ItemStep("B")), rule("B"))), doc
+    added = stated(QOS, nest(RULES, {"X": {"_op": "add"}}), s, PROFILE_QOS)
+    assert added.holds(Add(RULES, rule("X"), None))
+    renamed = stated(QOS, nest(RULES, {"A": {"name": "A2"}}), s, PROFILE_QOS)
+    assert renamed.holds(Add(RULES, rule("A2"), None))
+    assert renamed.holds(Remove(_at(ItemStep("A")), rule("A")))
+
+
+def test_only_an_unpositioned_new_item_leaves_its_list_unplaced() -> None:
+    s = qos(rule("A"))
+    unplaced = stated(QOS, nest(RULES, {"X": {}}), s, PROFILE_QOS)
+    placed = stated(QOS, nest(RULES, {"X": {"_position": "first"}}), s, PROFILE_QOS)
+    assert RULES in unplaced.unplaced
+    assert RULES not in placed.unplaced
+    assert RULES in placed.ordered
+
+
+def test_a_later_choice_replaces_the_row_of_the_earlier_value_alone() -> None:
+    s = qos(rule("Web"))
+    scope = PROFILE_QOS
+    earlier = stated(
+        QOS, nest(RULES, {"Web": {"network_service": "multipath"}}), s, scope
+    )
+    later = stated(QOS, nest(RULES, {"Web": {"network_service": "direct"}}), s, scope)
+    (was,), (now,) = earlier.chosen, later.chosen
+    found = choices.replaced(now.place, scope, was.fields, now.fields, now.held)
+    assert _cs0("edge2CloudRouteAction") in found
+    assert not choices.replaced(now.place, scope, now.fields, now.fields, now.held)
+    assert not choices.replaced(was.place, scope, was.fields, was.fields, was.held)
+
+
+def _addressing(**more: Json) -> Json:
+    return {"addressing": {"cidrIp": "", "cidrPrefix": 0, "netmask": "", **more}}
+
+
+def test_a_list_value_over_a_positional_list_states_each_item_by_index() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    networks = Path((FieldStep("lan"), FieldStep("networks")))
+    at = networks.child(ItemStep(0)).child(FieldStep("secondaryIp"))
+    s: Json = {"lan": {"networks": [{"vlanId": 0, "secondaryIp": [_addressing()]}]}}
+    doc: Json = {
+        "lan": {
+            "networks": [
+                {"vlan_id": 0, "secondary_ips": [{"addressing": {"cidr_ip": "1"}}]}
+            ]
+        }
+    }
+    found = stated(root, doc, s, scope)
+    item = at.child(AtStep(0)).child(FieldStep("addressing"))
+    assert at in found.lists
+    assert found.holds(Set(item.child(FieldStep("cidrIp")), "", "1"))
+    assert not found.holds(Set(item.child(FieldStep("netmask")), "", "8"))
+    assert not found.holds(
+        Set(at.child(AtStep(0)).child(FieldStep("override")), ABSENT, after=True)
+    )
+
+
+def test_stated_keys_each_list_once() -> None:
+    size = 2000
+    s = qos(*(rule(f"R{i}") for i in range(size)))
+    doc = nest(RULES, {f"R{i}": {"match": {"dscp": 5}} for i in range(size)})
+    calls = 0
+    original = pairing.key_of
+
+    def counted(*args: object) -> object:
+        nonlocal calls
+        calls += 1
+        return original(*args)  # pyright: ignore[reportArgumentType]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pairing, "key_of", counted)
+        found = stated(QOS, doc, s, PROFILE_QOS)
+    assert _at(ItemStep(f"R{size - 1}"), "match", "dscp") in found.places
+    assert calls < 4 * size

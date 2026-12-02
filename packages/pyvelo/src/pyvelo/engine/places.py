@@ -3,7 +3,17 @@ from typing import Literal
 
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.schema import Field, List, Map, Node, Object, Opaque, Tuple, Union
+from pyvelo.engine.schema import (
+    Field,
+    List,
+    Map,
+    Node,
+    Object,
+    Opaque,
+    Tuple,
+    Union,
+    node_objects,
+)
 
 type Layer = Literal["edge", "profile"]
 
@@ -144,3 +154,64 @@ def tuple_place(place: Place, index: int) -> Place:
     if not isinstance(place.node, Tuple):
         raise TypeError(f"{type(place.node).__name__} has no positions")
     return Place(place.path.child(AtStep(index)), place.node.items[index], None)
+
+
+def kind_change(here: Place, value: dict[str, Json], old: Json) -> Place | None:
+    """The other kind a value stated over a held object moves it to, if any."""
+    node = here.node
+    stored = variant(here, old) if is_dict(old) else None
+    if (
+        not isinstance(node, Union)
+        or stored is None
+        or not isinstance(stored.node, Object)
+        or not is_dict(old)
+    ):
+        return None
+    if node.tag is not None:
+        picked = variant(here, {**old, **_wired(node, value)})
+        if picked is not None and picked.node != stored.node:
+            return picked
+    other = _other_kind(node, stored.node, value, old)
+    return None if other is None else Place(here.path, other, here.field)
+
+
+def _wired(node: Union, value: dict[str, Json]) -> dict[str, Json]:
+    wired: dict[str, Json] = {}
+    for key, item in value.items():
+        found = next(
+            (f for v in node_objects(node) if (f := v.by_key(key)) is not None),
+            None,
+        )
+        wired[key if found is None else found.wire] = item
+    return wired
+
+
+def _shared(held: Object, other: Object, old: dict[str, Json]) -> dict[str, Json]:
+    return {
+        key: item
+        for key, item in old.items()
+        if (field := held.by_key(key)) is not None
+        and (found := other.by_key(field.wire)) is not None
+        and found.attr == field.attr
+    }
+
+
+def _other_kind(
+    node: Union, held: Object, value: dict[str, Json], old: dict[str, Json]
+) -> Object | None:
+    objects = node_objects(node)
+    known = [key for key in value if any(v.by_key(key) for v in objects)]
+    if all(held.by_key(key) is not None for key in known):
+        return None
+    found = [
+        v
+        for v in objects
+        if v != held
+        and all(v.by_key(key) is not None for key in known)
+        and (
+            node.tag is None
+            or node.tag.read({**_shared(held, v, old), **_wired(node, value)})
+            == node.variants.index(v)
+        )
+    ]
+    return found[0] if len(found) == 1 else None

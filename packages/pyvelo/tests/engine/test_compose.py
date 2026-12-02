@@ -5,10 +5,10 @@ import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pydantic import Field as ModelField
-from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import VcoModel
-from pyvelo.engine import layers
-from pyvelo.engine.diff import Edit, Move, diff
+from pyvelo.engine import choices, layers
+from pyvelo.engine.diff import Add, Edit, Move, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -589,11 +589,11 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
     if pq is None or qp is None:
         return
     one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
-    judged()
     edits = diff(root, one, other, scope)
     if _both_add_to_one_list(root, scope, s, (p, q), edits):
         event("two additions with no position to one list (a pinned defect)")
         return
+    judged()
     assert edits == ()
     assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
 
@@ -605,9 +605,9 @@ def _both_add_to_one_list(
     docs: tuple[Json, Json],
     edits: tuple[Edit, ...],
 ) -> bool:
-    ordered = [stated(root, doc, s, scope).ordered for doc in docs]
+    unplaced = [stated(root, doc, s, scope).unplaced for doc in docs]
     return bool(edits) and all(
-        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in o for o in ordered)
+        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
         for e in edits
     )
 
@@ -961,9 +961,34 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
 def c8c_outside(
     root: Object, scope: Scope, docs: tuple[Json, Json], reads: tuple[Json, Json]
 ) -> list[Edit]:
-    (_, q), (t, again) = docs, reads
+    (p, q), (t, again) = docs, reads
     later = stated(root, q, t, scope)
-    return [e for e in diff(root, t, again, scope) if not later.holds(e)]
+    held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
+    return [
+        e
+        for e in diff(root, t, again, scope)
+        if not held.holds(e)
+        and not _above(e, later.places | later.items | later.merged)
+    ]
+
+
+def _above(edit: Edit, places: frozenset[Path]) -> bool:
+    size = len(edit.path.steps)
+    return not isinstance(edit, Add) and any(
+        place.steps[:size] == edit.path.steps for place in places
+    )
+
+
+def replaced_rows(earlier: StatedPlaces, later: StatedPlaces) -> frozenset[Path]:
+    before = {c.place.path: c for c in earlier.chosen}
+    return frozenset(
+        path
+        for now in later.chosen
+        if (was := before.get(now.place.path)) is not None
+        for path in choices.replaced(
+            now.place, later.scope, was.fields, now.fields, now.held
+        )
+    )
 
 
 def c8d_outside(
@@ -991,13 +1016,21 @@ def _moved(paths: frozenset[Path], new: Path, old: Path) -> frozenset[Path]:
 
 def renamed_back(later: StatedPlaces, earlier: StatedPlaces) -> StatedPlaces:
     found = StatedPlaces()
-    for new, old in earlier.renames:
+    moves = [*earlier.renames, *((gone, gone) for gone in earlier.removed)]
+    for new, old in moves:
         found |= StatedPlaces(
-            _moved(later.places, new, old),
-            _moved(later.items, new, old),
-            _moved(later.lists, new, old),
-            _moved(later.ordered, new, old),
-            _moved(later.consequences, new, old),
+            places=_moved(later.places, new, old),
+            items=_moved(later.items, new, old),
+            lists=_moved(later.lists, new, old),
+            ordered=_moved(later.ordered, new, old),
+            consequences=_moved(later.consequences, new, old),
+            removed=_moved(later.removed, new, old),
+            fills={
+                path: later.fills[stored]
+                for stored in later.fills
+                for path in _moved(frozenset({stored}), new, old)
+            },
+            emptied=_moved(later.emptied, new, old),
         )
     return found
 
@@ -1097,3 +1130,45 @@ def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
     except DocumentError:
         refused = True
     assert refused
+
+
+def test_a_rename_then_an_empty_replace_then_an_anchor_on_the_name_reads_alike() -> (
+    None
+):
+    root = schema_of(FirewallData)
+    held: Json = {"segments": [{"segment": {"segmentId": 0, "name": "A"}}]}
+    p: Json = {"segments": {"A": {"segment": {"name": "a"}}}}
+    q: Json = {"segments": {"a": {"_op": "replace"}}}
+    r: Json = {
+        "segments": {"b": {"segment": {"name": "b"}, "_position": {"after": "a"}}}
+    }
+    ctx = Context(Scope("profile", "firewall"))
+
+    def outcome(doc: Json) -> str:
+        try:
+            _ = read_document(root, doc, held, ctx=ctx)
+        except DocumentError as error:
+            return error.rule
+        return "read"
+
+    left = outcome(compose(root, compose(root, p, q), r))
+    right = outcome(compose(root, p, compose(root, q, r)))
+    assert left == right
+
+
+def test_a_later_item_of_another_untagged_kind_is_a_composition_refusal() -> None:
+    root = schema_of(DeviceSettingsData)
+    route: Json = {
+        "cidrIp": "10.0.0.0",
+        "cidrPrefix": "24",
+        "netMask": "255.255.255.0",
+        "destination": "d",
+        "nsdLogicalId": "00000000-0000-0000-0000-000000000060",
+        "cost": 4,
+    }
+    p: Json = {"segments": {'"70"': {"routes": {"nsdV6": [{**route, "nextHop": []}]}}}}
+    q: Json = {"segments": {'"70"': {"routes": {"nsdV6": [{**route, "metric": 4}]}}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(root, p, q)
+    assert raised.value.rule == "compose"
+    assert compose(root, p, p) == p

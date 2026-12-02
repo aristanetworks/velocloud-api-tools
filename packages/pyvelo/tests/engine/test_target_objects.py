@@ -370,6 +370,15 @@ def test_a_key_only_another_kind_has_changes_the_kind() -> None:
     }
 
 
+def test_a_field_that_goes_with_the_old_kind_is_not_a_place_of_its_own() -> None:
+    stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
+    document: Json = {"port": {"kind_": "w", "pass_word": "x"}}
+    found = stated(schema_of(_Port), document, stored, Scope())
+    port = Path((FieldStep("port"),))
+    assert found.says(port)
+    assert port.child(FieldStep("passWord")) not in found.places | found.consequences
+
+
 def test_a_field_only_the_old_kind_has_given_as_held_goes_with_it() -> None:
     stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
     root = schema_of(_Port)
