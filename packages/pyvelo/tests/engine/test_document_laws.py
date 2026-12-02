@@ -5,7 +5,7 @@ import pytest
 from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
-from pyvelo.engine import export, layers, legacy
+from pyvelo.engine import export, layers
 from pyvelo.engine.diff import apply
 from pyvelo.engine.document import (
     Context,
@@ -43,12 +43,14 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import MASK, is_secret
+from pyvelo.engine.stated import stated
 
-from .document_support import covered
+from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
-from .stated import stated, states
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS, documents, patches, strip_secrets
 from .test_names import LOOKUP
+from .test_target_lists import rule
 
 _ATTEMPTS = 6
 
@@ -281,17 +283,20 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     scope = ctx.scope
     first = read_document(root, d, s, ctx=ctx)
     assume(not any(n.rule == "not_idempotent" for n in first.notes))
+    judged()
     t = apply(root, plan_edits(root, s, first, scope), s, scope)
     assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()
 
 
 @PROPERTY_SETTINGS
 @given(cases_with_patch())
-def test_c2_every_edit_is_under_a_place_the_document_reaches(case: Case) -> None:
+def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
     reading = read_document(root, d, s, ctx=ctx)
+    found = stated(root, d, s, ctx.scope)
+    judged()
     for edit in plan_edits(root, s, reading, ctx.scope):
-        assert covered(reading, edit), edit
+        assert found.holds(edit), edit
 
 
 @PROPERTY_SETTINGS
@@ -300,23 +305,15 @@ def test_c3_the_export_plans_nothing(case: OneCase) -> None:
     root, ctx, s = case
     scope = ctx.scope
     reading = read_document(root, named(root, s, scope), s, ctx=ctx)
+    judged()
     assert plan_edits(root, s, reading, scope) == ()
 
 
-def _derived_flags(place: Place, value: Json, scope: Scope) -> set[str]:
+def _derived_flags(place: Place, value: Json, scope: Scope) -> frozenset[str]:
     chosen = variant(place, value)
-    node = None if chosen is None else chosen.node
-    if not isinstance(node, Object):
-        return set()
-    flags = {f.wire for f in legacy.flag_fields(node)}
-    key = None if place.field is None else layers.flag_key(place.field)
-    if (
-        place.field is not None
-        and key is not None
-        and layers.inherits_here(place.field, scope)
-    ):
-        flags.add(key)
-    return flags
+    if chosen is None or not isinstance(chosen.node, Object):
+        return frozenset()
+    return export.derived_flags(chosen, chosen.node, scope)
 
 
 def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
@@ -354,7 +351,7 @@ def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[Path]:
 
 def unstated_leaves(root: Object, scope: Scope, s: Json, exported: Json) -> list[Path]:
     found = stated(root, exported, s, scope)
-    return [p for p in _stateable_leaves(root, s, scope) if not states(found, p)]
+    return [p for p in _stateable_leaves(root, s, scope) if not found.states(p)]
 
 
 @PROPERTY_SETTINGS
@@ -362,6 +359,7 @@ def unstated_leaves(root: Object, scope: Scope, s: Json, exported: Json) -> list
 def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
     root, ctx, s, path, held = case
     reading = read_document(root, nest(path, held), s, ctx=ctx)
+    judged()
     assert plan_edits(root, s, reading, ctx.scope) == ()
 
 
@@ -371,6 +369,7 @@ def test_c4_pin_writes_the_held_value(case: PlaceCase) -> None:
     root, ctx, s, path, held = case
     reading = read_document(root, nest(path, {"_pin": held}), s, ctx=ctx)
     edits = plan_edits(root, s, reading, ctx.scope)
+    judged()
     assert any(is_prefix(path, e.path) for e in edits)
 
 
@@ -410,6 +409,7 @@ def test_c3_every_stateable_leaf_is_under_a_place_the_export_states(
 ) -> None:
     root, ctx, s = case
     exported = named(root, s, ctx.scope)
+    judged()
     assert unstated_leaves(root, ctx.scope, s, exported) == []
 
 
@@ -430,3 +430,30 @@ def test_c3_completeness_fails_for_an_export_that_leaves_out_a_leaf(
     monkeypatch.setattr(export, "named", forgetful)
     lacking = unstated_leaves(root, scope, s, export.named(root, s, scope))
     assert lacking == [Path((FieldStep("firewall_enabled"),))]
+
+
+def test_c3_completeness_finds_an_export_that_drops_a_leaf_inside_a_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s = qos(rule("Web", match={"dport_low": 80}), rule("Mail", match={"dport_low": 25}))
+    assert unstated_leaves(QOS, PROFILE_QOS, s, export.named(QOS, s, PROFILE_QOS)) == []
+    original = export.named
+
+    def forgetful(root: Object, value: Json, scope: Scope) -> Json:
+        found = original(root, value, scope)
+        assert is_dict(found)
+        segments = found["segments"]
+        assert is_list(segments)
+        segment = segments[0]
+        assert is_dict(segment)
+        rules = segment["rules"]
+        assert is_list(rules)
+        match = rules[1]["match"] if is_dict(rules[1]) else None
+        assert is_dict(match)
+        del match["destination_port_low"]
+        return found
+
+    monkeypatch.setattr(export, "named", forgetful)
+    lacking = unstated_leaves(QOS, PROFILE_QOS, s, export.named(QOS, s, PROFILE_QOS))
+    mail = RULES.child(ItemStep("Mail"))
+    assert lacking == [mail.child(FieldStep("match")).child(FieldStep("dport_low"))]

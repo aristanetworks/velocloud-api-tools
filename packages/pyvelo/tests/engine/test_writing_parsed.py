@@ -11,6 +11,7 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.writing import document, document_parsed
 
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS, cases_of_two, strip_secrets
 from .writer_samples import DOC, SAMPLES
 
@@ -204,4 +205,5 @@ def test_c7_a_generated_document_of_edits_parses_to_itself(
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     s, t = strip_secrets(root, s), strip_secrets(root, t)
     written = document_parsed(root, diff(root, s, t, scope), s, scope)
+    judged()
     assert parse(root, unparse(written), scope) == written

@@ -40,6 +40,7 @@ from .document_support import (
     built_rule,
     qos,
 )
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 from .test_document_laws import Case, cases_with_patch
 
@@ -89,7 +90,6 @@ RULES_AT = (*GLOBAL, FieldStep("rules"))
 PORT_STORED: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
 PORT_READ = Reading(
     {"port": {"kind": "w", "shared": 5}},
-    reached=(_at(FieldStep("port")), _at(FieldStep("port"), FieldStep("kind"))),
 )
 
 SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
@@ -98,28 +98,28 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
         Context(PROFILE_FW),
         {SYSLOG: {"_pin": True}},
         {},
-        Reading({SYSLOG: True}, pins=_wires(SYSLOG), reached=_wires(SYSLOG)),
+        Reading({SYSLOG: True}, pins=_wires(SYSLOG)),
     ),
     (
         FIREWALL,
         Context(EDGE_FW, profile=PROFILE),
         {SYSLOG: {"_pin": True}},
         {},
-        Reading({SYSLOG: True}, pins=_wires(SYSLOG), reached=_wires(SYSLOG)),
+        Reading({SYSLOG: True}, pins=_wires(SYSLOG)),
     ),
     (
         FIREWALL,
         Context(EDGE_FW, profile=PROFILE),
         {SYSLOG: None},
         {SYSLOG: False},
-        Reading({}, reached=_wires(SYSLOG)),
+        Reading({}),
     ),
     (
         FIREWALL,
         Context(EDGE_FW, profile=PROFILE),
         {SYSLOG: None},
         {},
-        Reading({}, reached=_wires(SYSLOG)),
+        Reading({}),
     ),
     (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SERVICES: {}}, {}, Reading({})),
     (
@@ -129,10 +129,6 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
         {},
         Reading(
             {SERVICES: {"ssh": {"enabled": True}, "loggingEnabled": True}},
-            reached=(
-                _at(FieldStep(SERVICES), FieldStep("loggingEnabled")),
-                _at(FieldStep(SERVICES)),
-            ),
         ),
     ),
     (
@@ -146,9 +142,6 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
                 "statefulFirewallSettings": TIMEOUTS,
                 "statefulFirewallSettingsV6": TIMEOUTS,
             },
-            reached=_wires(
-                ENABLED, "statefulFirewallSettings", "statefulFirewallSettingsV6"
-            ),
         ),
     ),
     (
@@ -158,9 +151,6 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
         {ENABLED: True},
         Reading(
             {},
-            reached=_wires(
-                ENABLED, "statefulFirewallSettings", "statefulFirewallSettingsV6"
-            ),
         ),
     ),
     (
@@ -178,11 +168,6 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
         Reading(
             qos({"name": "Web2"}),
             notes=(Note(_at(*RULES_AT, ItemStep("Web")), "not_idempotent"),),
-            reached=(
-                _at(*RULES_AT, ItemStep("Web"), FieldStep("name")),
-                _at(*RULES_AT, ItemStep("Web2")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -297,33 +282,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             qos(_rule("Web"), built_rule(_rule("Mail"))),
-            reached=(
-                _at(*RULES_AT),
-                _at(*RULES_AT, ItemStep("Web"), FieldStep("name")),
-                _at(*RULES_AT, ItemStep("Mail")),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("name")),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Mail"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Mail"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Mail"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("action"), FieldStep("QoS")),
-            ),
         ),
     ),
     (
@@ -334,10 +292,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             qos(_rule("Web", ruleLogicalId="a", __x=1)),
-            reached=(
-                _at(*RULES_AT),
-                _at(*RULES_AT, ItemStep("Web"), FieldStep("name")),
-            ),
         ),
     ),
     (
@@ -354,32 +308,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             qos(_rule("C"), _rule("A"), built_rule(_rule("D")), _rule("B")),
-            reached=(
-                _at(*RULES_AT, ItemStep("D")),
-                _at(*RULES_AT, ItemStep("D"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("D"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("D"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("D"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("D"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("D"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("D"), FieldStep("name")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -393,32 +321,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             qos(_rule("B"), built_rule(_rule("C")), _rule("A")),
-            reached=(
-                _at(*RULES_AT, ItemStep("C")),
-                _at(*RULES_AT, ItemStep("C"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("C"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("C"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("C"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("C"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("C"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("C"), FieldStep("name")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -435,55 +337,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             qos(_rule("Web"), built_rule(_rule("A")), built_rule(_rule("B"))),
-            reached=(
-                _at(*RULES_AT, ItemStep("A")),
-                _at(*RULES_AT, ItemStep("A"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("A"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("A"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("A"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("A"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("A"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("A"), FieldStep("name")),
-                _at(*RULES_AT, ItemStep("B")),
-                _at(*RULES_AT, ItemStep("B"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("B"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("B"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("B"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("B"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("B"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("B"), FieldStep("name")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -497,32 +350,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             qos(_rule("Mail"), built_rule(_rule("New")), _rule("Web")),
-            reached=(
-                _at(*RULES_AT, ItemStep("New")),
-                _at(*RULES_AT, ItemStep("New"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("New"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("New"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("New"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("New"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("New"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("New"), FieldStep("name")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -544,7 +371,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         nest(RULES, {"Web": {"_op": "delete"}}),
         qos(_rule("Web"), _rule("Mail")),
         NO_OWNS,
-        Reading(qos(_rule("Mail")), reached=(_at(*RULES_AT, ItemStep("Web")),)),
+        Reading(qos(_rule("Mail"))),
     ),
     (
         QOS,
@@ -555,32 +382,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         Reading(
             qos(_rule("Web"), built_rule(_rule("New"))),
             notes=(Note(_at(*RULES_AT, ItemStep("+")), "not_idempotent"),),
-            reached=(
-                _at(*RULES_AT, ItemStep("+")),
-                _at(*RULES_AT, ItemStep("+"), FieldStep("name")),
-                _at(*RULES_AT, ItemStep("+"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("+"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("+"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("+"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("+"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("+"), FieldStep("action"), FieldStep("QoS")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -592,55 +393,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         Reading(
             qos(_rule("Web"), built_rule(_rule("Mail")), built_rule(_rule("Webb"))),
             notes=(Note(_at(*RULES_AT, ItemStep("Webb")), "close_name", ("Web",)),),
-            reached=(
-                _at(*RULES_AT, ItemStep("Mail")),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Mail"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Mail"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Mail"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("Mail"), FieldStep("name")),
-                _at(*RULES_AT, ItemStep("Webb")),
-                _at(*RULES_AT, ItemStep("Webb"), FieldStep("match")),
-                _at(*RULES_AT, ItemStep("Webb"), FieldStep("action")),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Webb"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Webb"),
-                    FieldStep("action"),
-                    FieldStep("edge2DataCenterRouteAction"),
-                ),
-                _at(
-                    *RULES_AT,
-                    ItemStep("Webb"),
-                    FieldStep("action"),
-                    FieldStep("edge2CloudRouteAction"),
-                ),
-                _at(*RULES_AT, ItemStep("Webb"), FieldStep("action"), FieldStep("QoS")),
-                _at(*RULES_AT, ItemStep("Webb"), FieldStep("name")),
-            ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -655,7 +407,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
                 Note(_at(*RULES_AT, ItemStep("Web")), "not_idempotent"),
                 Note(_at(*RULES_AT, ItemStep("Mail")), "not_idempotent"),
             ),
-            ordered=(_at(*RULES_AT),),
         ),
     ),
     (
@@ -669,7 +420,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
             notes=(
                 Note(_at(FieldStep("backupProvider"), AtStep(0)), "not_idempotent"),
             ),
-            reached=(_at(FieldStep("backupProvider"), AtStep(0), FieldStep("ref")),),
         ),
     ),
     (
@@ -680,11 +430,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             {"backupProvider": [{"ref": "x"}, {"ref": "z"}]},
-            reached=(
-                _at(FieldStep("backupProvider")),
-                _at(FieldStep("backupProvider"), AtStep(0), FieldStep("ref")),
-                _at(FieldStep("backupProvider"), AtStep(1), FieldStep("ref")),
-            ),
         ),
     ),
     (
@@ -706,13 +451,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
                     "b": {"dest": "d", "prefix": 2},
                 }
             },
-            reached=(
-                _at(FieldStep("byName"), EntryStep("b")),
-                _at(FieldStep("byName"), EntryStep("b"), FieldStep("dest")),
-                _at(FieldStep("byName"), EntryStep("b"), FieldStep("prefix")),
-                _at(FieldStep("byName"), EntryStep("a")),
-                _at(FieldStep("byName"), EntryStep("c"), FieldStep("cost")),
-            ),
         ),
     ),
     (
@@ -741,12 +479,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
                     "b": {"dest": "e", "prefix": 3},
                 }
             },
-            reached=(
-                _at(FieldStep("byName"), EntryStep("a"), FieldStep("cost")),
-                _at(FieldStep("byName"), EntryStep("b")),
-                _at(FieldStep("byName"), EntryStep("b"), FieldStep("dest")),
-                _at(FieldStep("byName"), EntryStep("b"), FieldStep("prefix")),
-            ),
         ),
     ),
     (
@@ -755,7 +487,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         {},
         qos(_rule("Web")),
         (OWNED_RULES,),
-        Reading(qos(), reached=(_at(*RULES_AT),)),
+        Reading(qos()),
     ),
     (
         QOS,
@@ -763,7 +495,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         {"segments": {"Global Segment": {"rules": {"Mail": {}}}}},
         qos(_rule("Web"), _rule("Mail")),
         (OWNED_RULES,),
-        Reading(qos(_rule("Mail")), reached=(_at(*RULES_AT),)),
+        Reading(qos(_rule("Mail"))),
     ),
     (
         HOPS,
@@ -773,12 +505,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             {"hops": [{"dest": "d", "prefix": 24}]},
-            reached=(
-                _at(FieldStep("hops"), ItemStep(("d", 24))),
-                _at(FieldStep("hops"), ItemStep(("d", 24)), FieldStep("dest")),
-                _at(FieldStep("hops"), ItemStep(("d", 24)), FieldStep("prefix")),
-            ),
-            ordered=(_at(FieldStep("hops")),),
         ),
     ),
     (
@@ -792,7 +518,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
             notes=(
                 Note(_at(FieldStep("hops"), ItemStep(("e", 1))), "nothing_to_delete"),
             ),
-            reached=(_at(FieldStep("hops"), ItemStep(("d", 24)), FieldStep("cost")),),
         ),
     ),
     (
@@ -801,7 +526,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         {"names": ["a", "b"]},
         {"names": ["a"]},
         NO_OWNS,
-        Reading({"names": ["a", "b"]}, reached=(_at(FieldStep("names")),)),
+        Reading({"names": ["a", "b"]}),
     ),
     (
         NAMES,
@@ -809,7 +534,7 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         {"names": {"b": {"_position": "first"}}},
         {"names": ["a", "b"]},
         NO_OWNS,
-        Reading({"names": ["b", "a"]}, ordered=(_at(FieldStep("names")),)),
+        Reading({"names": ["b", "a"]}),
     ),
     (
         NAMES,
@@ -819,7 +544,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
         NO_OWNS,
         Reading(
             {"names": [{"_op": "move", "x": {"_pin": 1}}, 5]},
-            reached=(_at(FieldStep("names")),),
         ),
     ),
     (
@@ -835,7 +559,6 @@ LIST_SAMPLES: list[tuple[Object, Context, Json, Json, Owns, Expected | None]] = 
                     {"k": {"_op": "move"}, "_pin": 2},
                 ]
             },
-            reached=(_at(FieldStep("rows")),),
         ),
     ),
     (
@@ -1048,4 +771,5 @@ def test_c7_a_printed_parse_reads_as_the_parse(case: Case) -> None:
     root, ctx, stored, document = case
     parsed = parse(root, document, ctx.scope)
     printed = parse(root, unparse(parsed), ctx.scope)
+    judged()
     assert _outcome(printed, stored, ctx) == _outcome(parsed, stored, ctx)

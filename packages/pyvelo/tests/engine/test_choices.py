@@ -21,7 +21,6 @@ from pyvelo.engine.document import (
 from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import is_owned
-from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Place, Scope, field_place
 from pyvelo.engine.schema import Object, node_objects
 from pyvelo.engine.templates import held_at
@@ -47,6 +46,7 @@ from .document_support import (
     stored,
 )
 from .generate import generate
+from .laws import judged
 from .rows import (
     CHOICE_NAMES,
     choice_in,
@@ -486,6 +486,7 @@ def test_k1_a_choice_reads_as_its_row(
     ctx = Context(scope)
     first = attempt(document, held, ctx)
     second = attempt(expanded, cleared, ctx)
+    judged()
     assert (first is None) == (second is None)
     assert first is None or same_json(first, second)
 
@@ -1190,25 +1191,23 @@ def test_c5_side_by_side_choices_commute_or_conflict(
         event("refused")
         return
     event("no conflict")
+    judged()
     assert diff(QOS, one, other, scope) == ()
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_fills_a_choice_reaches_are_only_those_it_wrote(scope: Scope) -> None:
+def test_a_choice_fills_only_what_is_not_held(scope: Scope) -> None:
     held = stored(scope, **DIRECT)
     dc = at(held, "action.edge2DataCenterRouteAction")
     assert is_dict(dc)
     dc["linkOuterDscpTag"] = "CS1"
-    document_ = web(MULTIPATH)
-    reading = read_document(QOS, document_, qos(held), ctx=Context(scope))
-    tagged = {
-        step.wire
-        for path in reading.reached
-        if path.steps[-1] == FieldStep("linkOuterDscpTag")
-        for step in path.steps[-2:-1]
-        if isinstance(step, FieldStep)
+    reading = read_document(QOS, web(MULTIPATH), qos(held), ctx=Context(scope))
+    (rule,) = rules_of(reading.value)
+    tags = {
+        route: at(rule, f"action.{route}.linkOuterDscpTag")
+        for route in ("edge2EdgeRouteAction", "edge2DataCenterRouteAction")
     }
-    assert tagged == {"edge2EdgeRouteAction", "edge2CloudRouteAction"}
+    assert tags == {"edge2EdgeRouteAction": "CS0", "edge2DataCenterRouteAction": "CS1"}
 
 
 def stated_choice(text: str) -> str | bool:
@@ -1261,6 +1260,7 @@ def k2_judged(scope: Scope, held: Json) -> None:
     event(f"rows judged: {min(len(rows), 10)}")
     for _, _, said, plans_nothing in rows:
         event(f"states it: {said}, changes nothing: {plans_nothing}")
+    judged()
     assert [row for row in rows if row[2] != row[3]] == []
 
 
@@ -1450,6 +1450,7 @@ def test_k4_an_added_item_holds_every_template_key_the_document_does_not_state(
         reject()
     event(f"list: {scope.module} {scope.layer}")
     event(f"template keys held: {min(len(expected), 20)}")
+    judged()
     assert k4_missing(place, expected, found) == []
 
 

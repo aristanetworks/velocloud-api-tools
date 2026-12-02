@@ -46,6 +46,7 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS, edited, values
 
 
@@ -377,6 +378,7 @@ def test_p1_pairing_is_a_deterministic_partial_bijection(data: st.DataObject) ->
     order = data.draw(st.permutations(range(len(xs))))
     ys = [xs[i] for i in order]
     matching = pair_items(site.place, xs, ys, scope)
+    judged()
     assert matching == pair_items(site.place, xs, ys, scope)
     _check_partition(matching, len(xs), len(ys))
     identity = cast("List", site.place.node).identity
@@ -397,6 +399,7 @@ def test_p2_unique_keys_pair_exactly_equal_identities(data: st.DataObject) -> No
         place, _as_list(doc.get(site.field.wire) if is_dict(doc) else []), scope
     )
     matching = pair_items(place, xs, ys, scope)
+    judged()
     _check_partition(matching, len(xs), len(ys))
     assert not matching.whole
     for i, j in matching.pairs:
@@ -416,6 +419,7 @@ def test_p3_a_selector_names_its_item(data: st.DataObject) -> None:
     items = [*xs, *repeats]
     keyed = isinstance(cast("List", site.place.node).identity, Keyed)
     by_key = keyed and _unique_keys(site.place, items, scope)
+    judged()
     for i in range(len(items)):
         selector = selector_of(site.place, items, i, scope)
         assert select(site.place, items, selector, scope) == i

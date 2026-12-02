@@ -16,6 +16,7 @@ from pyvelo.engine.paths import Path
 from pyvelo.engine.records import Note
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 
 ROOT: Final = schema_of(MODULE_ROOTS["QOS"])
@@ -136,6 +137,7 @@ def qos_values(draw: st.DrawFn) -> Json:
 @PROPERTY_SETTINGS
 @given(qos_values())
 def test_e1_derive_reads_the_value_alone(value: Json) -> None:
+    judged()
     before = copy_json(value)
     keys = derive(ROOT, value)
     assert keys == derive(ROOT, copy_json(value))
@@ -205,6 +207,7 @@ def test_e2_rows_sent_are_the_rows_read_with_the_derived_difference_applied(
     case: tuple[Json, Json, dict[str, Json]],
 ) -> None:
     read, payload, rows_read = case
+    judged()
     planned = plan_rows(ROOT, read, payload, rows_read, key_of)
     assert planned.added == derive(ROOT, payload) - derive(ROOT, read)
     assert planned.removed == derive(ROOT, read) - derive(ROOT, payload)

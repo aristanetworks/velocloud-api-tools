@@ -12,6 +12,7 @@ from pyvelo.engine.pairing import value_at
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
+from .laws import judged
 from .schema_support import stated_defaults
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -64,6 +65,7 @@ def test_w1_no_edit_changes_nothing(
     root, scope = _setup(module, layer)
     r = data.draw(documents(root))
     kept = copy_json(r)
+    judged()
     assert same_json(apply(root, (), r, scope), r)
     assert same_json(r, kept)
 
@@ -77,6 +79,7 @@ def test_d1_a_value_has_no_difference_with_itself(
 ) -> None:
     root, scope = _setup(module, layer)
     a = data.draw(documents(root))
+    judged()
     assert diff(root, a, a, scope, rules) == ()
 
 
@@ -88,6 +91,7 @@ def test_d2_exact_applying_the_difference_gives_the_other_value(
 ) -> None:
     root, scope = _setup(module, layer)
     a, b = data.draw(documents_and_edits(root))
+    judged()
     assert same_json(apply(root, diff(root, a, b, scope, "exact"), a, scope), b)
 
 
@@ -100,6 +104,7 @@ def test_d2_vco_applying_the_difference_leaves_no_difference(
     root, scope = _setup(module, layer)
     a, b = data.draw(documents_and_edits(root))
     applied = apply(root, diff(root, a, b, scope), a, scope)
+    judged()
     assert diff(root, applied, b, scope) == ()
 
 
@@ -115,6 +120,7 @@ def test_d3_applying_to_the_raw_value_touches_only_the_edits(
     a = strip_extras(r)
     edits = diff(root, a, b, scope, "exact")
     result = apply(root, edits, r, scope)
+    judged()
     assert same_json(strip_extras(result), b)
     if not edits:
         assert same_json(result, r)
@@ -139,6 +145,7 @@ def test_d4_a_value_and_its_normal_form_do_not_differ(
 ) -> None:
     root, scope = _setup(module, layer)
     a = data.draw(documents(root))
+    judged()
     assert diff(root, a, normalize(root, a, scope), scope) == ()
 
 

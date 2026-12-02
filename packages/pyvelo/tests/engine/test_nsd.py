@@ -50,6 +50,7 @@ from .document_support import (
     rules_of,
     stored,
 )
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 from .test_templates import template_of
 
@@ -686,6 +687,7 @@ def test_k1_an_nsd_choice_reads_as_its_row(scope: Scope, data: st.DataObject) ->
     assert is_dict(center)
     center["routeCfg"] = {"bypassGateway": False}
     first = attempt(web(to(nsd.name)), qos(held), ctx_of(scope))
+    judged()
     if nsd is VE and at(held, "match.ipVersion") != family_of(VE):
         assert first is None
         return
@@ -718,6 +720,7 @@ def test_k2_the_export_states_nsd_exactly_when_stating_it_changes_nothing(
     nsd = data.draw(st.sampled_from((GW, VE)))
     said, nothing = says_and_changes(scope, held, nsd)
     event(f"states it: {said}, changes nothing: {nothing}")
+    judged()
     assert said == nothing
 
 
@@ -728,6 +731,7 @@ def test_k2_the_export_of_an_nsd_rule_reads_back_offline_as_no_change(
 ) -> None:
     held = qos(data.draw(stored_rules(scope)))
     reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    judged()
     assert plan_edits(QOS, held, reading, scope) == ()
 
 

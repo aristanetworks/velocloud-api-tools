@@ -53,6 +53,7 @@ from .document_support import (
     qos_rule_place,
     rules_of,
 )
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 from .test_choices import with_tags
 from .test_templates import template_of
@@ -654,6 +655,7 @@ def test_k1_a_target_choice_reads_as_its_row(scope: Scope, data: st.DataObject) 
     )
     first = attempt(web({"network_service": value}), qos(held), context(scope))
     event(f"stated: {choices.value_text(value)}, refused: {first is None}")
+    judged()
     if outside(held, value):
         assert first is None
         return
@@ -728,6 +730,7 @@ def test_k2_the_export_states_a_target_exactly_when_stating_it_changes_nothing(
     value = data.draw(stated_targets())
     said, nothing = says_and_changes(scope, held, value)
     event(f"states it: {said}, changes nothing: {nothing}")
+    judged()
     assert said == nothing
 
 
@@ -739,6 +742,7 @@ def test_k2_the_export_of_a_target_rule_reads_back_offline_as_no_change(
     held = qos(data.draw(stored_rules(scope)))
     exported = named(QOS, held, scope)
     reading = read_document(QOS, exported, held, ctx=Context(scope))
+    judged()
     assert plan_edits(QOS, held, reading, scope) == ()
 
 

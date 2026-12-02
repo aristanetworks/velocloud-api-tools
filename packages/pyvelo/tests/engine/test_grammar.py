@@ -41,6 +41,7 @@ from pyvelo.engine.places import Place, field_place, item_place, root_place
 from pyvelo.engine.schema import List, Map, Object, schema_of
 
 from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, QOS
+from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 from .test_document_laws import Case, cases_with_patch
 
@@ -553,6 +554,7 @@ def test_keyed_fills_the_key_fields_from_its_parts() -> None:
 def test_c7_a_printed_parse_parses_to_itself(case: Case) -> None:
     root, ctx, _, d = case
     p = parse(root, d, ctx.scope)
+    judged()
     assert parse(root, unparse(p), ctx.scope) == p
 
 

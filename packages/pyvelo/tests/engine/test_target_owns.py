@@ -14,10 +14,12 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, Map, Object, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
+from pyvelo.engine.stated import stated
 
 from .document_support import (
     EDGE_FW,
@@ -25,7 +27,6 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
-    covered,
     qos,
     rules_of,
 )
@@ -95,7 +96,7 @@ def test_an_owned_list_unstated_is_emptied() -> None:
     stored = qos(rule("Web"))
     reading = read(QOS, {}, stored, owns=OWNED_RULES, ctx=Context(PROFILE_QOS))
     assert rules_of(reading.value) == []
-    assert RULES in reading.reached
+    _held(QOS, Context(PROFILE_QOS), {}, stored, owns=OWNED_RULES)
 
 
 def test_an_owned_list_keeps_only_what_is_named() -> None:
@@ -116,7 +117,8 @@ def test_an_owned_inheritable_unstated_inherits() -> None:
     owns = (parse_owned(SYSLOG, FIREWALL),)
     reading = read(FIREWALL, {}, {SYSLOG: True}, owns=owns, ctx=edge({}))
     assert reading.value == {}
-    assert reading.reached == (at(SYSLOG),)
+    _held(FIREWALL, edge({}), {}, {SYSLOG: True}, owns=owns)
+    assert not stated(FIREWALL, {}, {SYSLOG: True}, EDGE_FW).states(at(SYSLOG))
 
 
 def test_an_owned_inheritable_stated_with_the_profile_values_stays_inherited() -> None:
@@ -142,14 +144,18 @@ def test_an_owned_inheritable_stated_merges_into_the_profile_values() -> None:
     assert services["loggingEnabled"] is True
 
 
-def _covered(reading: Reading, root: Object, stored: Json, scope: Scope) -> None:
-    edits = plan_edits(root, stored, reading, scope)
+def _held(
+    root: Object, ctx: Context, document: Json, stored: Json, owns: Owns = ()
+) -> None:
+    reading = read(root, document, stored, owns=owns, ctx=ctx)
+    edits = plan_edits(root, stored, reading, ctx.scope)
     assert edits
+    found = stated(root, document, stored, ctx.scope)
     for edit in edits:
-        assert covered(reading, edit), edit
+        assert found.holds(edit, owns), edit
 
 
-def test_reached_covers_every_edit() -> None:
+def test_stated_holds_every_edit() -> None:
     stored = qos(rule("Web"), rule("Mail"), rule("Old"))
     ctx = Context(PROFILE_QOS)
     items: Json = {
@@ -164,30 +170,21 @@ def test_reached_covers_every_edit() -> None:
             }
         }
     }
-    _covered(read(QOS, items, stored, ctx=ctx), QOS, stored, PROFILE_QOS)
-    owned = read(
-        QOS,
-        {"segments": {"Global Segment": {"rules": {"Mail": {}}}}},
-        stored,
-        owns=OWNED_RULES,
-        ctx=ctx,
-    )
-    assert RULES in owned.reached
-    _covered(owned, QOS, stored, PROFILE_QOS)
+    _held(QOS, ctx, items, stored)
+    mail: Json = {"segments": {"Global Segment": {"rules": {"Mail": {}}}}}
+    _held(QOS, ctx, mail, stored, owns=OWNED_RULES)
     listed: Json = {
         "segments": [
             {"segment": {"name": "Global Segment"}, "rules": [rule("Mail"), rule("X")]}
         ]
     }
-    _covered(read(QOS, listed, stored, ctx=ctx), QOS, stored, PROFILE_QOS)
+    _held(QOS, ctx, listed, stored)
     enabled = FIREWALL.field("stateful_firewall_enabled").wire
     settings = FIREWALL.field("stateful_firewall_settings").wire
     settings_v6 = FIREWALL.field("stateful_firewall_settings_v6").wire
     profile: Json = {enabled: False, settings: {}, settings_v6: {}}
-    local: Json = {SYSLOG: True}
     owns = (parse_owned(SYSLOG, FIREWALL),)
-    reading = read(FIREWALL, {enabled: True}, local, owns=owns, ctx=edge(profile))
-    _covered(reading, FIREWALL, local, EDGE_FW)
+    _held(FIREWALL, edge(profile), {enabled: True}, {SYSLOG: True}, owns=owns)
 
 
 def test_named_leaves_out_a_null_its_field_cannot_take() -> None:
@@ -232,17 +229,19 @@ def test_the_export_of_unknown_keys_plans_nothing() -> None:
     assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
 
 
-def test_reached_leaves_out_an_untouched_sibling() -> None:
+def test_stated_leaves_out_an_untouched_sibling() -> None:
     stored = qos(rule("Web"), rule("Mail"))
     document: Json = {
         "segments": {
             "Global Segment": {"rules": {"Web": {"match": {"dip": "192.0.2.1"}}}}
         }
     }
-    reading = read(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    found = stated(QOS, document, stored, PROFILE_QOS)
     mail = RULES.child(ItemStep("Mail"))
-    assert plan_edits(QOS, stored, reading, PROFILE_QOS)
-    assert not any(mail.steps[: len(p.steps)] == p.steps for p in reading.reached)
+    web = RULES.child(ItemStep("Web")).child(FieldStep("match"))
+    assert found.states(web.child(FieldStep("dip")))
+    assert not found.states(mail)
+    assert mail not in found.items
 
 
 def test_an_owned_place_below_an_inheritable_is_refused_on_an_edge() -> None:
@@ -302,15 +301,15 @@ def test_an_owned_group_member_covers_its_group() -> None:
     assert reading.value[enabled] is True
 
 
-def test_a_map_created_whole_is_reached() -> None:
+def test_a_map_created_whole_is_stated_whole() -> None:
     root, field = _object_map()
     stored: Json = {}
-    reading = read(root, {field.wire: {"d": {"cidrIp": "10.0.0.1"}}}, stored)
-    assert at(field.wire) in reading.reached
-    _covered(reading, root, stored, Scope())
+    document: Json = {field.wire: {"d": {"cidrIp": "10.0.0.1"}}}
+    assert stated(root, document, stored, Scope()).states(at(field.wire))
+    _held(root, Context(), document, stored)
 
 
-def test_a_map_of_plain_values_is_reached() -> None:
+def test_a_map_of_plain_values_states_only_its_entries() -> None:
     link_id = str(uuid.UUID(int=7))
     link: Json = {
         "internalId": link_id,
@@ -321,10 +320,9 @@ def test_a_map_of_plain_values_is_reached() -> None:
     }
     stored: Json = {"links": [link]}
     document: Json = {"links": {f"{link_id},IPv4": {"privateNetwork": {"b": 2}}}}
-    reading = read(WAN, document, stored, ctx=Context(EDGE_WAN))
     links = WAN.field("links").wire
-    assert at(links) not in reading.reached
-    _covered(reading, WAN, stored, EDGE_WAN)
+    assert not stated(WAN, document, stored, EDGE_WAN).states(at(links))
+    _held(WAN, Context(EDGE_WAN), document, stored)
 
 
 def test_an_owned_place_below_an_inheritable_is_refused_in_an_edge_reading() -> None:
@@ -352,14 +350,12 @@ def _rules_doc(rules: Json) -> Json:
         {"#1": {"match": {"dip": "203.0.113.3"}}},
     ],
 )
-def test_every_edit_lies_under_a_reached_path(rules: Json) -> None:
+def test_every_edit_is_held_by_what_the_document_states(rules: Json) -> None:
     stored = qos(rule("Web"), rule("Mail"), rule("Old"))
-    reading = read(QOS, _rules_doc(rules), stored, ctx=Context(PROFILE_QOS))
-    _covered(reading, QOS, stored, PROFILE_QOS)
+    _held(QOS, Context(PROFILE_QOS), _rules_doc(rules), stored)
 
 
-def test_a_position_in_a_list_of_two_reaches_the_list() -> None:
+def test_a_position_in_a_list_of_two_states_the_list_order() -> None:
     stored = qos(rule("Web"), rule("Mail"))
     document = _rules_doc({"Web": {"_position": "last"}})
-    reading = read(QOS, document, stored, ctx=Context(PROFILE_QOS))
-    _covered(reading, QOS, stored, PROFILE_QOS)
+    _held(QOS, Context(PROFILE_QOS), document, stored)

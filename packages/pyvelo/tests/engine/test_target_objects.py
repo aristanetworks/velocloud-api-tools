@@ -34,6 +34,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, Scalar, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
+from pyvelo.engine.stated import stated
 
 from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, qos
 from .schema_support import reachable_classes
@@ -393,7 +394,8 @@ def test_a_value_on_a_group_member_localizes_the_group() -> None:
     profile: Json = {enabled: False, settings: timeouts, settings_v6: timeouts}
     reading = read(FIREWALL, {enabled: True}, {}, ctx=edge(profile))
     assert reading.value == {enabled: True, settings: timeouts, settings_v6: timeouts}
-    assert set(reading.reached) == {at(enabled), at(settings), at(settings_v6)}
+    found = stated(FIREWALL, {enabled: True}, {}, EDGE_FW)
+    assert all(found.states(at(w)) for w in (enabled, settings, settings_v6))
 
 
 def test_the_profile_s_values_keep_a_group_inherited() -> None:
@@ -408,7 +410,8 @@ def test_null_on_a_group_member_inherits_the_group() -> None:
     stored: Json = {enabled: True, settings: {}, settings_v6: {}}
     reading = read(FIREWALL, {settings_v6: None}, stored, ctx=edge({}))
     assert reading.value == {}
-    assert set(reading.reached) == {at(enabled), at(settings), at(settings_v6)}
+    found = stated(FIREWALL, {settings_v6: None}, stored, EDGE_FW)
+    assert all(found.states(at(w)) for w in (enabled, settings, settings_v6))
 
 
 def test_an_unconverted_field_reads_as_a_plain_field_on_both_layers() -> None:
@@ -482,14 +485,6 @@ def test_null_sets_null_in_every_stored_state_of_a_field_with_no_default() -> No
     assert target(root, {"both": None}, {}) == {"both": None}
     built = target(schema_of(_LooseHolder), {"sub": {"both": None}}, {})
     assert built == {"sub": {"both": None}}
-
-
-def test_a_field_that_goes_with_the_old_kind_leaves_nothing_reached() -> None:
-    stored: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
-    document: Json = {"port": {"kind_": "w", "pass_word": "x"}}
-    reading = read(schema_of(_Port), document, stored)
-    gone = Path((FieldStep("port"), FieldStep("passWord")))
-    assert gone not in reading.reached
 
 
 class _Holder(VcoModel):

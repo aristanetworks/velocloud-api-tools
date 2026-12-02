@@ -8,7 +8,6 @@ from pyvelo.engine.document import (
     conflicts,
     document,
     nest,
-    plan_edits,
     read_document,
     target,
 )
@@ -22,7 +21,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 )
 
 from .backhaul_support import context
-from .document_support import PROFILE_QOS, QOS, RULES, covered, css_config, qos
+from .document_support import PROFILE_QOS, QOS, RULES, css_config, qos
 
 _RULE: Json = {
     "type": "source",
@@ -306,36 +305,6 @@ def test_a_delete_by_key_then_by_label_reads_twice_alike() -> None:
     assert diff(DS, once, target(DS, doc, once, ctx=ctx), scope) == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a choice reaches the leaves its row sets, and "
-        "where the stored rule holds no object above a leaf (a QoS with no "
-        "schedulers) the plan sets the new object whole, above the places reached"
-    ),
-)
-def test_a_choice_over_a_rule_with_no_schedulers_reaches_the_objects_it_writes() -> (
-    None
-):
-    held = qos(
-        {
-            "name": "1",
-            "match": {},
-            "action": {
-                "edge2EdgeRouteAction": {},
-                "edge2DataCenterRouteAction": {},
-                "edge2CloudRouteAction": {},
-                "QoS": {},
-            },
-        }
-    )
-    doc = nest(RULES, {"1": {"priority": "high"}})
-    reading = read_document(QOS, doc, held, ctx=Context(PROFILE_QOS))
-    for edit in plan_edits(QOS, held, reading, PROFILE_QOS):
-        assert covered(reading, edit), edit
-
-
 def _refusal(doc: Json, held: Json) -> str | None:
     try:
         _ = read_document(QOS, doc, held, ctx=context(PROFILE_QOS))
@@ -424,3 +393,36 @@ def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> 
     assert lasting_ids(root, stored, blank_new_ids(root, stored, left)) == lasting_ids(
         root, stored, blank_new_ids(root, stored, right)
     )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault, atypical: a rename, then an empty replace of the new "
+        "name, then an item placed after the new name; the replace drops the rename, "
+        "so one bracketing refuses the anchor and the other reads"
+    ),
+)
+def test_a_rename_then_an_empty_replace_then_an_anchor_on_the_name_reads_alike() -> (
+    None
+):
+    root = schema_of(FirewallData)
+    held: Json = {"segments": [{"segment": {"segmentId": 0, "name": "A"}}]}
+    p: Json = {"segments": {"A": {"segment": {"name": "a"}}}}
+    q: Json = {"segments": {"a": {"_op": "replace"}}}
+    r: Json = {
+        "segments": {"b": {"segment": {"name": "b"}, "_position": {"after": "a"}}}
+    }
+    ctx = Context(Scope("profile", "firewall"))
+
+    def outcome(doc: Json) -> str:
+        try:
+            _ = read_document(root, doc, held, ctx=ctx)
+        except DocumentError as error:
+            return error.rule
+        return "read"
+
+    left = outcome(compose(root, compose(root, p, q), r))
+    right = outcome(compose(root, p, compose(root, q, r)))
+    assert left == right

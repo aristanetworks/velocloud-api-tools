@@ -23,6 +23,7 @@ from pyvelo.engine.schema import (
 )
 
 from .document_support import PROFILE_QOS, QOS, RULES, built_rule, qos
+from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
     completed,
@@ -413,4 +414,5 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     s, t = strip_secrets(root, s), strip_secrets(root, t)
     doc = document(root, diff(root, s, t, scope), s, scope)
+    judged()
     assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()

@@ -35,7 +35,13 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import Field, List, Object, node_objects
-from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at
+from pyvelo.engine.templates import (
+    PACKAGE,
+    Declared,
+    declaration,
+    family_changed,
+    held_at,
+)
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/choices.json"),
@@ -1066,6 +1072,8 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
     stated: Fields,
     stored: Value,
     resolve: TargetResolver,
+    *,
+    restate: bool = False,
 ) -> Expansion:
     table = _table(place, scope)
     if table is None:
@@ -1078,7 +1086,7 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
     look = _Look(place, scope or Scope())
     now = held(place, scope, stored)
     expanding = _Expanding(place, table, look, stated, stored, picked)
-    stored_nsd = _on_nsd_body(table, look.obj, stored)
+    stored_nsd = not restate and _on_nsd_body(table, look.obj, stored)
     sets: Json = {}
     fills: Json = {}
     entry: Json = {}
@@ -1088,7 +1096,7 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
         if pick is None:
             continue
         expanding.checked(pick)
-        same = same_json(now.get(option.name, ABSENT), pick.stated)
+        same = not restate and same_json(now.get(option.name, ABSENT), pick.stated)
         found = expanding.picked_row(pick, resolve, same=same)
         if found is None:
             continue
@@ -1102,6 +1110,99 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
         sets = _merged(sets, row.sets)
         whole.extend(row.whole)
     return Expansion(sets, fills, tuple(whole), entry)
+
+
+@final
+class _Standing:
+    def __init__(self, family: str | None, index: int) -> None:
+        self.family: str | None = family
+        self.index: int = index
+        self.kinds: int = 1
+
+    def __call__(
+        self, target: Target, argument: Json, *, held: bool = False
+    ) -> Json | None:
+        del argument, held
+        if target.argument == "hubs":
+            return {HUBS_KEY: []}
+        self.kinds = max(self.kinds, len(target.types))
+        kind = target.types[self.index % len(target.types)] if target.types else ""
+        return {"logicalId": "", "name": "", "type": kind, FAMILY_KEY: self.family}
+
+
+def _reached(place: Place, expansion: Expansion) -> Iterator[Path]:
+    for patch in (expansion.sets, expansion.fills, expansion.entry):
+        yield from (_path(place, steps) for steps, _ in _leaves(patch))
+    yield from (_path(place, steps) for steps, _ in expansion.whole)
+
+
+def _spelled(value: str, row: Row) -> Json:
+    target = next(iter(row.targets.values()), None)
+    if target is None:
+        return value
+    argument: Json = [] if target.argument == "hubs" else ""
+    return {value: {target.name: argument}}
+
+
+def _alternatives(table: Table, picks: Mapping[str, Json]) -> Iterator[dict[str, Json]]:
+    """The stated choices, then each other value of a stated choice, alone."""
+    yield dict(picks)
+    for name, stated in picks.items():
+        option = cast("Option", table.spelled(name))
+        if option.common is not None:
+            continue
+        for value, row in option.values.items():
+            if value != value_text(stated):
+                yield {option.name: _spelled(value, row)}
+
+
+def _expanded(
+    place: Place, scope: Scope | None, fields: Fields, held: Value, family: str | None
+) -> Iterator[Path]:
+    table = cast("Table", _table(place, scope))
+    picks = {e.name: e.value for e in chosen_of(place, scope, fields)}
+    for chosen in _alternatives(table, picks):
+        index, kinds = 0, 1
+        while index < kinds:
+            standing = _Standing(family, index)
+            try:
+                expansion = expand(
+                    place, scope, chosen, fields, held, standing, restate=True
+                )
+            except DocumentError:
+                expansion = None
+            if expansion is not None:
+                yield from _reached(place, expansion)
+            kinds = standing.kinds
+            index += 1
+
+
+def reach(
+    place: Place, scope: Scope | None, fields: Fields, held: Value
+) -> frozenset[Path]:
+    """The places the choices stated in *fields*, or another value of them, write."""
+    table = _table(place, scope)
+    if table is None:
+        return frozenset()
+    found: set[Path] = set()
+    moved = moved_family(place, scope, fields, held)
+    if moved is not None and is_dict(held):
+        _, changed = family_changed(
+            place, scope or Scope(), held, moved, functools.partial(states, fields)
+        )
+        found.update(_path(place, steps) for steps in changed)
+    if not chosen_of(place, scope, fields) and moved is None:
+        return frozenset(found)
+    given = _planner(None, fields)(table.family_at)
+    if isinstance(given, str):
+        families: tuple[str | None, ...] = (given,)
+    elif is_dict(held):
+        families = (_family(_Look(place, scope or Scope()), table, held),)
+    else:
+        families = tuple(table.address) or (None,)
+    for family in families:
+        found.update(_expanded(place, scope, fields, held, family))
+    return frozenset(found)
 
 
 def moved_family(

@@ -2,8 +2,7 @@ import itertools
 from typing import cast
 
 from pyvelo.client.models.configuration import FirewallData, QosData
-from pyvelo.engine.diff import Add, Edit, Move, Remove
-from pyvelo.engine.document import Context, Reading, nest, read_document, target
+from pyvelo.engine.document import Context, nest, read_document, target
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
@@ -66,19 +65,6 @@ def rules_of(value: Json) -> list[Json]:
     rules = segment["rules"]
     assert isinstance(rules, list)
     return rules
-
-
-def _list_of(edit: Edit) -> Path | None:
-    if isinstance(edit, Add):
-        return edit.path
-    if isinstance(edit, Remove | Move):
-        return Path(edit.path.steps[:-1])
-    return None
-
-
-def covered(reading: Reading, edit: Edit) -> bool:
-    reached = any(edit.path.steps[: len(p.steps)] == p.steps for p in reading.reached)
-    return reached or _list_of(edit) in reading.ordered
 
 
 def over(template: Json, given: Json) -> Json:

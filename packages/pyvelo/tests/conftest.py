@@ -4,12 +4,14 @@ JSON-RPC response builders, mock VCO client, segment resolver factory.
 """
 
 from collections.abc import Generator, Iterator
+from pathlib import Path as FilePath
 from typing import cast
 
 import engine_save_parity
 import pytest
 from _pytest.mark.expression import Expression
 from engine_replay_support import Capture
+from hypothesis import is_hypothesis_test
 from pyvelo.core import VcoModel
 from pyvelo.testing import (
     FakeEdge,
@@ -27,6 +29,7 @@ from ._type_support import (
     MockVcoClientFactory,
     SegmentResolverFactory,
 )
+from .engine import laws
 
 __all__ = [
     "FakeEdge",
@@ -134,6 +137,18 @@ def _engine_save_parity(
         engine_save_parity.finish(capture)
 
 
+@pytest.fixture(autouse=True)
+def _law_count(request: pytest.FixtureRequest) -> Iterator[None]:
+    name = request.node.name
+    if not (laws.LAW.match(name) and is_hypothesis_test(request.function)):
+        yield
+        return
+    laws.start(request.node.nodeid)
+    yield
+    if laws.finish() == 0 and request.node.stash.get(_CALL_PASSED, False):
+        pytest.fail(f"{name} judged no case")
+
+
 def pytest_collection_finish(session: pytest.Session) -> None:
     target_parity.COLLECTED.update(item.nodeid for item in session.items)
     engine_save_parity.COLLECTED.update(item.nodeid for item in session.items)
@@ -156,6 +171,9 @@ def pytest_testnodedown(node: object, error: object) -> None:
     text = output.get("sequence_agreement")
     if text is not None:
         sequence_agreement.SEEN.update(sequence_agreement.loads(text))
+    text = output.get("law_counts")
+    if text is not None:
+        laws.COUNTS.update(laws.loads(text))
 
 
 def _unfiltered(config: pytest.Config) -> bool:
@@ -187,6 +205,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
             engine_save_parity.SEEN, engine_save_parity.COLLECTED
         )
         output["sequence_agreement"] = sequence_agreement.dumps(sequence_agreement.SEEN)
+        output["law_counts"] = laws.dumps(laws.COUNTS)
         return
     unfiltered = _unfiltered(session.config)
     cache = session.config.rootpath / ".pytest_cache"
@@ -227,6 +246,13 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         )
         if line is not None:
             _SUMMARY.append(line)
+    _write_counts(cache)
+
+
+def _write_counts(cache: FilePath) -> None:
+    if laws.COUNTS:
+        target_parity.write_report(cache / "law-counts.json", dict(laws.COUNTS))
+        _SUMMARY.append(laws.summary_line(laws.COUNTS))
     if sequence_agreement.SEEN:
         report = sequence_agreement.report_of(sequence_agreement.SEEN)
         target_parity.write_report(cache / "sequence-agreement-report.json", report)

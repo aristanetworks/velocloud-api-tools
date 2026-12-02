@@ -60,7 +60,8 @@ def _named_item(
     return _named(at, item, scope, (kept | _key_paths(place, at.path), left))
 
 
-def _derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
+def derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
+    """The wires of the flags an export leaves out because the engine derives them."""
     flags = {f.wire for f in legacy.flag_fields(obj)}
     here = place.field
     key = None if here is None else layers.flag_key(here)
@@ -110,7 +111,7 @@ def _named(
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
         out: dict[str, Json] = {}
-        derived = _derived_flags(chosen, node, scope)
+        derived = derived_flags(chosen, node, scope)
         giving = choices.exported(chosen, scope, value)
         left = outside | _left_out(chosen, giving)
         above = _prefixes(left)

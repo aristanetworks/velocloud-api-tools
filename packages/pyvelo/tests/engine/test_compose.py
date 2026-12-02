@@ -25,6 +25,7 @@ from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
+from pyvelo.engine.stated import StatedPlaces, stated
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -44,7 +45,7 @@ from .document_support import (
     qos,
     rules_of,
 )
-from .stated import beside, renamed_back, replaced, stated, under
+from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_documents,
@@ -588,6 +589,7 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
     if pq is None or qp is None:
         return
     one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
+    judged()
     edits = diff(root, one, other, scope)
     if _both_add_to_one_list(root, scope, s, (p, q), edits):
         event("two additions with no position to one list (a pinned defect)")
@@ -603,9 +605,9 @@ def _both_add_to_one_list(
     docs: tuple[Json, Json],
     edits: tuple[Edit, ...],
 ) -> bool:
-    unplaced = [stated(root, doc, s, scope).unplaced for doc in docs]
+    ordered = [stated(root, doc, s, scope).ordered for doc in docs]
     return bool(edits) and all(
-        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
+        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in o for o in ordered)
         for e in edits
     )
 
@@ -822,6 +824,7 @@ def _idempotent(reading: Reading) -> bool:
 
 def _alike(root: Object, ctx: Context, s: Json, one: Json, other: Json) -> None:
     first, second = _reading(root, ctx, one, s), _reading(root, ctx, other, s)
+    judged()
     assert (first is None) == (second is None)
     if first is None or second is None:
         return
@@ -842,6 +845,7 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
         return
     if isinstance(left, DocumentError) or isinstance(right, DocumentError):
         refused = left if isinstance(left, DocumentError) else right
+        judged()
         assert isinstance(refused, DocumentError)
         assert refused.rule == "compose", refused
         _bracketings(ctx.scope, "one refused: compose")
@@ -912,6 +916,7 @@ def test_c8b_the_later_level_holds(case: Pair) -> None:
     if not all(_repeats(root, ctx, q, start) for start in starts):
         event("the later level is not idempotent")
         return
+    judged()
     assert c8b_changes(root, ctx, q, t) == ()
 
 
@@ -935,6 +940,7 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
     if not _idempotent(reading):
         event("the earlier level is not idempotent")
         return
+    judged()
     assert c8c_outside(root, ctx.scope, (p, q), (t, reading.value)) == []
 
 
@@ -948,15 +954,16 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
         return
     earlier = _reading(root, ctx, p, s)
     between = None if earlier is None else earlier.value
+    judged()
     assert c8d_outside(root, ctx.scope, (p, q), (s, between, t)) == []
 
 
 def c8c_outside(
     root: Object, scope: Scope, docs: tuple[Json, Json], reads: tuple[Json, Json]
 ) -> list[Edit]:
-    (p, q), (t, again) = docs, reads
-    later = replaced(stated(root, p, t, scope), stated(root, q, t, scope))
-    return [e for e in diff(root, t, again, scope) if not beside(later, e)]
+    (_, q), (t, again) = docs, reads
+    later = stated(root, q, t, scope)
+    return [e for e in diff(root, t, again, scope) if not later.holds(e)]
 
 
 def c8d_outside(
@@ -970,7 +977,29 @@ def c8d_outside(
     places = earlier | stated(root, q, s, scope)
     if between is not None:
         places |= renamed_back(stated(root, q, between, scope), earlier)
-    return [e for e in diff(root, s, t, scope) if not under(places, e)]
+    return [e for e in diff(root, s, t, scope) if not places.holds(e)]
+
+
+def _moved(paths: frozenset[Path], new: Path, old: Path) -> frozenset[Path]:
+    size = len(new.steps)
+    return frozenset(
+        Path((*old.steps, *path.steps[size:]))
+        for path in paths
+        if path.steps[:size] == new.steps
+    )
+
+
+def renamed_back(later: StatedPlaces, earlier: StatedPlaces) -> StatedPlaces:
+    found = StatedPlaces()
+    for new, old in earlier.renames:
+        found |= StatedPlaces(
+            _moved(later.places, new, old),
+            _moved(later.items, new, old),
+            _moved(later.lists, new, old),
+            _moved(later.ordered, new, old),
+            _moved(later.consequences, new, old),
+        )
+    return found
 
 
 def _probe() -> tuple[Json, Json, Json]:
@@ -1006,6 +1035,24 @@ def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:
 def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
     s, p, q = _probe()
     invented = nest(RULES, {"New": body(), "Mail": {"_op": "delete"}})
+    for composed, extra in ((compose(QOS, p, q), False), (invented, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        between = _read_in(PROFILE_QOS, p, s)
+        found = c8d_outside(QOS, PROFILE_QOS, (p, q), (s, between, t))
+        assert bool(found) is extra, found
+
+
+def test_c8d_finds_a_composer_that_invents_an_edit_inside_a_list_value_item() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    p = nest(RULES, [{"name": "Web"}, {"name": "Mail"}])
+    q = nest(RULES, {"Mail": {"match": {"dscp": 7}}})
+    invented = nest(
+        RULES,
+        [
+            {"name": "Web", "match": {"dscp": 5}},
+            {"name": "Mail", "match": {"dscp": 7}},
+        ],
+    )
     for composed, extra in ((compose(QOS, p, q), False), (invented, True)):
         t = _read_in(PROFILE_QOS, composed, s)
         between = _read_in(PROFILE_QOS, p, s)

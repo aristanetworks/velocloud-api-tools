@@ -97,5 +97,3 @@ class Reading:
     value: Json
     notes: tuple[Note, ...] = ()
     pins: tuple[Path, ...] = ()
-    reached: tuple[Path, ...] = ()
-    ordered: tuple[Path, ...] = ()

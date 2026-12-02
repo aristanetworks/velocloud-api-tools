@@ -1,6 +1,6 @@
 import functools
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast
@@ -154,7 +154,7 @@ def _merged(
     scope: Scope,
     rule: dict[str, Json],
     body: dict[str, Json],
-    stated: frozenset[Path],
+    stated: Container[Path],
 ) -> dict[str, Json]:
     obj = cast("Object", place.node)
     result = dict(body)
@@ -184,7 +184,7 @@ def templated(
     place: Place,
     scope: Scope,
     value: dict[str, Json],
-    stated: frozenset[Path] = NONE_STATED,
+    stated: Container[Path] = NONE_STATED,
 ) -> dict[str, Json]:
     row = _declared(place, scope)
     if row is None or not isinstance(place.node, Object):
