@@ -1,5 +1,5 @@
 import time
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import pytest
 from pydantic import MISSING
@@ -12,6 +12,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.engine import diff as diff_module
 from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
 from pyvelo.engine.diff import (
     Add,
@@ -23,10 +24,10 @@ from pyvelo.engine.diff import (
     apply,
     diff,
 )
-from pyvelo.engine.json import ABSENT, Json, same_json
-from pyvelo.engine.normalize import normalize
+from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
+from pyvelo.engine.normalize import is_owned, normalize
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path, render
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import schema_of
 
 QOS = schema_of(QosData)
@@ -344,3 +345,43 @@ def test_an_object_left_out_equals_its_default_as_the_profile_holds_it() -> None
     network: dict[str, Json] = {"name": "New", "segmentId": 0}
     held: Json = {"lan": {"networks": [{**network, "dhcp": dhcp}]}}
     assert diff(root, held, {"lan": {"networks": [network]}}, scope) == ()
+
+
+def _counted_children(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    seen: list[Path] = []
+
+    def counting(place: Place, scope: Scope) -> bool:
+        seen.append(place.path)
+        return is_owned(place, scope)
+
+    monkeypatch.setattr(diff_module, "is_owned", counting)
+    return seen
+
+
+def _many_rules() -> Json:
+    rules: list[dict[str, Json]] = [
+        {"name": f"r{n}", "ruleLogicalId": f"id{n}"} for n in range(200)
+    ]
+    return doc(*rules)
+
+
+def test_an_equal_value_is_no_edit_without_visiting_a_child(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = _many_rules()
+    b = copy_json(a)
+    seen = _counted_children(monkeypatch)
+    assert diff(QOS, a, b, PROFILE) == ()
+    assert diff(QOS, a, a, PROFILE) == ()
+    assert seen == []
+
+
+def test_an_unequal_value_still_walks_to_its_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = _many_rules()
+    b = copy_json(a)
+    cast("Any", b)["segments"][0]["rules"][100]["name"] = "changed"
+    seen = _counted_children(monkeypatch)
+    assert [type(e) for e in diff(QOS, a, b, PROFILE)] == [Set]
+    assert 0 < len(seen) < 20

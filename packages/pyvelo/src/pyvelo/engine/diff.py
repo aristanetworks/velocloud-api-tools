@@ -644,6 +644,8 @@ class _Differ:
         )
 
     def value(self, place: Place, a: Json, b: Json) -> list[Edit]:
+        if a is b or same_json(a, b):
+            return []
         if isinstance(place.node, Union):
             chosen_a, chosen_b = variant(place, a), variant(place, b)
             if chosen_a is None or chosen_b is None or chosen_a.node != chosen_b.node:
