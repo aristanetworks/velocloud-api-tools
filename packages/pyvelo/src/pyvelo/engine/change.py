@@ -1,11 +1,13 @@
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from typing import cast
 
 from pyvelo.engine.diff import (
     Add,
     Clash,
     Edit,
     Remove,
+    Set,
     apply,
     apply_checked,
     diff,
@@ -14,8 +16,8 @@ from pyvelo.engine.diff import (
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.json import Json
 from pyvelo.engine.owned import OwnedPattern, OwnedPlace, Owns, covers
-from pyvelo.engine.pairing import key_of
-from pyvelo.engine.paths import ItemStep, Path
+from pyvelo.engine.pairing import key_fields, key_of
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.reading import NO_CONTEXT
 from pyvelo.engine.records import Context, DocumentError, Note
 from pyvelo.engine.schema import Keyed, List, Object
@@ -102,6 +104,33 @@ def _likely_renames(
     return notes
 
 
+def _key_sets(
+    root: Object, base: Json, intent: tuple[Edit, ...], after: StatedPlaces
+) -> tuple[Set, ...]:
+    """A key Set for each stated rename the diff gave as a remove and an add."""
+    removed = {e.path for e in intent if isinstance(e, Remove)}
+    added = [e for e in intent if isinstance(e, Add)]
+    sets: list[Set] = []
+    for new, old in after.renames:
+        at, was, now = Path(old.steps[:-1]), old.steps[-1], new.steps[-1]
+        if old not in removed or Path(new.steps[:-1]) != at:
+            continue
+        if not isinstance(was, ItemStep) or not isinstance(now, ItemStep):
+            continue
+        place = place_at(root, base, at, after.scope)
+        if place is None or not _renames(place.node):
+            continue
+        chains = key_fields(place)
+        if chains is None or len(chains) != 1:
+            continue
+        keys = [key_of(place, e.item, after.scope) for e in added if e.path == at]
+        if key_text(now.key) not in {key_text(k) for k in keys if k is not None}:
+            continue
+        key = Path((*old.steps, *(FieldStep(f.wire) for f in chains[0])))
+        sets.append(Set(key, cast("Json", was.key), cast("Json", now.key)))
+    return tuple(sets)
+
+
 def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context)
     root: Object,
     before: Json | None,
@@ -129,11 +158,22 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
         root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
     )
     intent = plan_edits(root, base, goal, scope)
+    stating = stated(root, after, now, scope)
+    keys = _key_sets(root, base, intent, stating)
+    if keys:
+        intent = (*keys, *plan_edits(root, apply(root, keys, base, scope), goal, scope))
     drift = diff(root, base, now, scope)
     patterns = tuple(o for o in owns if isinstance(o, OwnedPattern))
-    lists = stated(root, after, now, scope).lists
-    exact = _exact(patterns, lists, intent)
-    partial, clashes = apply_checked(root, intent, now, scope, drift=drift, exact=exact)
+    exact = _exact(patterns, stating.list_values, intent)
+    partial, clashes = apply_checked(
+        root,
+        intent,
+        now,
+        scope,
+        drift=drift,
+        exact=exact,
+        unplaced=tuple(stating.unpositioned),
+    )
     reverting: tuple[Edit, ...] = ()
     payload = now
     if not clashes:

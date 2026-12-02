@@ -371,6 +371,79 @@ def test_a_change_both_moved_is_refused_with_each_place() -> None:
     assert change.reverting == ()
 
 
+def test_a_move_both_the_change_and_the_vco_made_is_no_clash() -> None:
+    before = _rules(
+        {
+            "Web": {},
+            "Mail": {"_position": {"after": "Web"}},
+            "Voice": {"_position": {"after": "Mail"}},
+        }
+    )
+    now = _applied(before, qos(rule("Web"), rule("Mail"), rule("Voice")))
+    rules = qos_rules(now)
+    rules.insert(0, rules.pop(2))
+    after = _rules({"Web": {}, "Mail": {"_position": {"after": "Web"}}, "Voice": {}})
+    change = _qos(before, after, now)
+    assert [type(e) for e in change.intent] == [Move]
+    assert change.clashes == ()
+    assert change.payload == now
+
+
+def test_an_unpositioned_add_beside_a_rule_the_vco_deleted_goes_last() -> None:
+    before = _rules({"Web": {"match": {"dscp": 1}}, "Mail": {"match": {"dscp": 2}}})
+    now = _applied(before, qos(rule("Web"), rule("Mail")))
+    del qos_rules(now)[1]
+    after = _rules(
+        {
+            "Web": {"match": {"dscp": 1}},
+            "Mail": {"match": {"dscp": 2}},
+            "New": {"match": {"dscp": 3}},
+        }
+    )
+    change = _qos(before, after, now)
+    assert change.clashes == ()
+    assert _names(change.payload) == ["Web", "New"]
+
+
+def test_a_rename_while_a_field_both_documents_state_drifted_is_a_key_set() -> None:
+    before = _rules({"A": {"match": {"dscp": 1}}})
+    now = _changed(_applied(before, qos(rule("A"), rule("B"))), "A", dscp=7)
+    change = _qos(before, _rules({"A2": {"_was": ["A"], "match": {"dscp": 1}}}), now)
+    assert change.clashes == ()
+    assert [(type(e), e.path.steps[-2:]) for e in change.intent] == [
+        (Set, (ItemStep("A"), FieldStep("name")))
+    ]
+    assert _names(change.payload) == ["A2", "B"]
+    assert _dscp(change.payload, "A2") == 7
+
+
+def test_a_firewall_rename_while_a_stated_field_drifted_is_a_key_set() -> None:
+    before = _outbound({"A": _allowed()})
+    now = target(FIREWALL, before, _firewall(_fw_rule("A"), _fw_rule("B")), ctx=FW_CTX)
+    cast("Any", now)["segments"][0]["outbound"][0]["action"]["allow_or_deny"] = "deny"
+    after = _outbound({"A2": {"_was": ["A"], **_allowed()}})
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert [type(e) for e in change.intent] == [Set]
+    assert _fw_names(change.payload) == ["A2", "B"]
+
+
+def test_a_scalar_list_value_the_change_edits_is_sent_whole() -> None:
+    before: Json = {"services": {"ssh": {"enabled": True, "allow_selected_ip": ["1"]}}}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    cast("Any", now)["services"]["ssh"]["allowSelectedIp"].append("2")
+    after: Json = {
+        "services": {"ssh": {"enabled": True, "allow_selected_ip": ["1", "3"]}}
+    }
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert [type(e) for e in change.reverting] == [Remove]
+    assert cast("Any", change.payload)["services"]["ssh"]["allowSelectedIp"] == [
+        "1",
+        "3",
+    ]
+
+
 def test_a_list_value_the_change_edits_reverts_an_item_added_in_the_vco() -> None:
     before = _rules([rule("Web"), rule("Mail")])
     after = _rules([rule("Web", match={"dscp": 12}), rule("Mail")])
@@ -532,7 +605,7 @@ def _goal(case: ThreeWayCase) -> Json:
 
 def _exact(case: ThreeWayCase, change: Change) -> list[Path]:
     root, ctx, _, after, now, _ = case
-    lists = stated(root, after, now, ctx.scope).lists
+    lists = stated(root, after, now, ctx.scope).list_values
     return [
         at
         for at in lists

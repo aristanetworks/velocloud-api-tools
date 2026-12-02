@@ -320,6 +320,8 @@ class _Checked:
     drifted: frozenset[Path]
     exact: frozenset[Path]
     applier: _Applier
+    unplaced: frozenset[Path] = frozenset()
+    shared: frozenset[Move] = frozenset()
     clashes: list[Clash] = field(default_factory=list[Clash])
 
     def alike(self, place: Place, step: Step | None, a: Value, b: Value) -> bool:
@@ -463,6 +465,8 @@ class _Checked:
                 return edit
         elif not self.judged(place, edit):
             return replace(edit, after=_last(place, holder, self.applier))
+        if at in self.unplaced:
+            return replace(edit, after=_last(place, holder, self.applier))
         self.clash(at, ABSENT, edit.item, ABSENT)
         return None
 
@@ -473,7 +477,7 @@ class _Checked:
             return None
         place, holder = found
         stored = self.held(place, holder, steps[-1], edit)
-        if isinstance(stored, Absent):
+        if isinstance(stored, Absent) or edit in self.shared:
             return None
         anchored = self.anchored(place, holder, edit)
         if not self.judged(place, edit):
@@ -505,15 +509,22 @@ def _step_json(step: ItemStep | AtStep | None) -> Json:
 
 
 def drifted_lists(edits: Sequence[Edit], drift: Sequence[Edit]) -> frozenset[Path]:
-    """The lists the drift adds to, moves in or removes from, shared removals aside."""
-    shared = {edit.path for edit in edits if isinstance(edit, Remove)}
+    """The lists the drift adds to, moves in or removes from, shared edits aside."""
+    removed = {edit.path for edit in edits if isinstance(edit, Remove)}
+    moved = _shared_moves(edits, drift)
     return frozenset(
         at
         for edit in drift
         if isinstance(edit, Add | Move | Remove)
-        and not (isinstance(edit, Remove) and edit.path in shared)
+        and not (isinstance(edit, Remove) and edit.path in removed)
+        and not (isinstance(edit, Move) and edit in moved)
         and (at := _list_of(edit)) is not None
     )
+
+
+def _shared_moves(edits: Sequence[Edit], drift: Sequence[Edit]) -> frozenset[Move]:
+    made = {edit for edit in drift if isinstance(edit, Move)}
+    return frozenset(edit for edit in edits if isinstance(edit, Move) and edit in made)
 
 
 def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they are judged)
@@ -524,11 +535,20 @@ def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they 
     *,
     drift: Sequence[Edit] = (),
     exact: Sequence[Path] = (),
+    unplaced: Sequence[Path] = (),
 ) -> tuple[Json, tuple[Clash, ...]]:
     """Apply the edits where each before is stored, or none, with each clash."""
     drifted = drifted_lists(edits, drift)
     applier = _Applier(scope)
-    checked = _Checked(root, scope, drifted, frozenset(exact), applier)
+    checked = _Checked(
+        root,
+        scope,
+        drifted,
+        frozenset(exact),
+        applier,
+        frozenset(unplaced),
+        _shared_moves(edits, drift),
+    )
     work = copy_json(stored)
     for edit in edits:
         sent = checked.judge(work, edit)

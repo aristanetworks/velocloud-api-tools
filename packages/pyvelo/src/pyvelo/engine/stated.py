@@ -91,6 +91,8 @@ class StatedPlaces:
     scope: Scope = field(default_factory=Scope)
     selecting: frozenset[Path] = frozenset()
     selectors: frozenset[Path] = frozenset()
+    unpositioned: frozenset[Path] = frozenset()
+    list_values: frozenset[Path] = frozenset()
 
     @property
     def owned(self) -> frozenset[Path]:
@@ -120,6 +122,8 @@ class StatedPlaces:
             self.scope,
             self.selecting | other.selecting,
             self.selectors | other.selectors,
+            self.unpositioned | other.unpositioned,
+            self.list_values | other.list_values,
         )
 
     def says(self, path: Path) -> bool:
@@ -371,6 +375,8 @@ class _Walk:
     chosen: list[ChoiceStated] = field(default_factory=list[ChoiceStated])
     selecting: set[Path] = field(default_factory=set[Path])
     selectors: set[Path] = field(default_factory=set[Path])
+    unpositioned: set[Path] = field(default_factory=set[Path])
+    list_values: set[Path] = field(default_factory=set[Path])
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
@@ -395,6 +401,8 @@ class _Walk:
             self.scope,
             frozenset(self.selecting),
             frozenset(self.selectors),
+            frozenset(self.unpositioned),
+            frozenset(self.list_values),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -469,6 +477,7 @@ class _Walk:
         self.consequences.update(_following(here, obj, named))
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
+        self.list_values.add(at.path)
         stored = held if is_list(held) else []
         given = [unparse(item) for item in exact.items]
         if not _by_index(at, stored, given, self.scope):
@@ -559,6 +568,8 @@ class _Walk:
         self.places.add(path)
         self.item_at(at, path)
         self.new_items.add(path)
+        if entry.position is None:
+            self.unpositioned.add(path)
         self.removed.add(path)
         self.keyed.setdefault(at.path, at)
         if key is None:
