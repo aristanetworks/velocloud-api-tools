@@ -88,13 +88,7 @@ class QosSegment(Layered[L]):
     ] = kind_default(factory=list)
     defaults: Annotated[
         ProfileOnly[list[QosRule] | MISSING],
-        KeyField(
-            "name",
-            alt="rule_logical_id",
-            renames=True,
-            lasting=True,
-            alt_form="uuid",
-        ),
+        KeyField("name", alt="rule_logical_id"),
         FixedList(editable=("action",)),
     ] = kind_default(MISSING)
     cos_mapping: Annotated[
