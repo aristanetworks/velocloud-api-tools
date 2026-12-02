@@ -212,7 +212,9 @@ def test_c7_a_generated_document_of_edits_parses_to_itself(
     assert parse(root, unparse(written), scope) == written
 
 
-def _keyed_in_a_write(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+def _keyed_in_a_write(
+    monkeypatch: pytest.MonkeyPatch, n: int, prefix: str = "r"
+) -> int:
     calls = [0]
     key_of = pairing.key_of
 
@@ -221,7 +223,7 @@ def _keyed_in_a_write(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
         return key_of(*args)
 
     rules: list[dict[str, Json]] = [
-        {"name": f"r{i}", "ruleLogicalId": f"id{i}"} for i in range(n)
+        {"name": f"{prefix}{i}", "ruleLogicalId": f"id{i}"} for i in range(n)
     ]
     stored = qos(*rules)
     match: Json = {"dscp": 5}
@@ -239,4 +241,13 @@ def test_the_writer_keys_each_stored_rule_a_fixed_number_of_times(
     small = _keyed_in_a_write(monkeypatch, 500)
     large = _keyed_in_a_write(monkeypatch, 5000)
     assert large <= 30 * 5000
+    assert large / small <= 10.5
+
+
+def test_the_writer_keys_rules_named_in_numeric_text_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _keyed_in_a_write(monkeypatch, 200, prefix="")
+    large = _keyed_in_a_write(monkeypatch, 2000, prefix="")
+    assert large <= 30 * 2000
     assert large / small <= 10.5

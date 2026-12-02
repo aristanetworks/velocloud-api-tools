@@ -799,6 +799,21 @@ def _key_places(place: Place) -> tuple[Place, ...] | None:
     return tuple(found)
 
 
+def _holds_number(place: Place, item: Json) -> bool:
+    identity = _identity(place)
+    if not isinstance(identity, Keyed):
+        return False
+    item_at = _item(place)
+    for dotted in identity.key:
+        read = read_attr(item_at, item, dotted)
+        if read is None:
+            continue
+        held = read[1]
+        if isinstance(held, int | float) and not isinstance(held, bool):
+            return True
+    return False
+
+
 def _numeric_text(key: KeyValue) -> bool:
     parts = key if isinstance(key, tuple) else (key,)
     return any(
@@ -814,6 +829,8 @@ class ListKeys:
         "_counts",
         "_fold",
         "_keys",
+        "_numbers",
+        "_numeric",
         "_place",
         "_places",
         "_scope",
@@ -828,6 +845,8 @@ class ListKeys:
         self._fold: bool = isinstance(identity, Keyed) and identity.fold_case
         self._keys: list[KeyValue | None] = [key_of(place, i, scope) for i in items]
         self._tokens: list[Hashable | None] = [_key_token(k) for k in self._keys]
+        self._numeric: list[bool] = [_holds_number(place, i) for i in items]
+        self._numbers: int = sum(self._numeric)
         self._counts: Counter[Hashable] = Counter(
             t for t in self._tokens if t is not None
         )
@@ -853,7 +872,7 @@ class ListKeys:
         return None if self._places is None else self._probe(self._places, key)
 
     def _scanned(self, key: KeyValue) -> bool:
-        return self._places is None or _numeric_text(key)
+        return self._places is None or (self._numbers > 0 and _numeric_text(key))
 
     def find(self, items: Sequence[Json], key: KeyValue) -> int | None:
         if self._scanned(key):
@@ -913,6 +932,7 @@ class ListKeys:
         return AtStep(index)
 
     def _forget(self, index: int) -> None:
+        self._numbers -= self._numeric[index]
         token = self._tokens[index]
         if token is not None:
             self._counts[token] -= 1
@@ -923,6 +943,8 @@ class ListKeys:
         self._forget(index)
         self._keys[index] = key_of(self._place, items[index], self._scope)
         token = self._tokens[index] = _key_token(self._keys[index])
+        self._numeric[index] = _holds_number(self._place, items[index])
+        self._numbers += self._numeric[index]
         if token is not None:
             self._counts[token] += 1
             if self._at is not None:
@@ -932,6 +954,7 @@ class ListKeys:
         self._at = None
         self._keys.insert(index, None)
         self._tokens.insert(index, None)
+        self._numeric.insert(index, False)
         self.refresh(items, index)
 
     def pop(self, index: int) -> None:
@@ -939,11 +962,13 @@ class ListKeys:
         self._at = None
         del self._keys[index]
         del self._tokens[index]
+        del self._numeric[index]
 
     def move(self, source: int, target: int) -> None:
         self._at = None
         self._keys.insert(target, self._keys.pop(source))
         self._tokens.insert(target, self._tokens.pop(source))
+        self._numeric.insert(target, self._numeric.pop(source))
 
 
 type _Below = tuple[Place, Value] | None
