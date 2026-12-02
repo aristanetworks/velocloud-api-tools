@@ -21,9 +21,10 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Json, copy_json, is_dict, same_json
+from pyvelo.engine.json import Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
+from pyvelo.engine.templates import held_at
 
 from .backhaul_support import (
     CSS,
@@ -639,7 +640,8 @@ def expanded_row(scope: Scope, held: dict[str, Json], value: Json) -> dict[str, 
     if not isinstance(value, str):
         expanded = with_value(QOS_RULE, expanded, row.target_at, route_config(value))
     for steps, found in leaf_steps(row.fills):
-        if at(held, ".".join(steps)) is None:
+        was = held_at(QOS_RULE, held, steps)
+        if was is None or isinstance(was, Absent):
             expanded = with_value(QOS_RULE, expanded, steps, found)
     return expanded
 

@@ -55,6 +55,7 @@ from .strategies import (
     documents,
     stored_qos,
     strip_secrets,
+    values,
 )
 from .test_target_lists import rule as bare_rule
 from .test_templates import (
@@ -759,9 +760,16 @@ def listed(value: Json, key: str) -> list[Json]:
 @st.composite
 def scoped_documents(draw: st.DrawFn) -> tuple[Scope, Json]:
     scope = draw(st.sampled_from(SCOPES))
-    if draw(st.integers(0, 3)):
-        return scope, draw(stored_qos())
-    return scope, strip_secrets(QOS, draw(documents(QOS)))
+    rng = draw(st.randoms(use_true_random=False))
+    if chance(rng, 0.2):
+        event("a generated document")
+        return scope, strip_secrets(QOS, draw(documents(QOS)))
+    stored = rules_held(draw(stored_qos()))
+    generated = cast(
+        "list[dict[str, Json]]", draw(st.lists(values(QOS_RULE), max_size=2))
+    )
+    event(f"generated rules beside stored ones: {len(generated)}")
+    return scope, strip_secrets(QOS, qos(*stored, *generated))
 
 
 @PROPERTY_SETTINGS

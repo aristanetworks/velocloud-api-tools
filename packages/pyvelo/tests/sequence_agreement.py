@@ -55,18 +55,25 @@ def _inheritable(root: Object, edit: Edit) -> bool:
     )
 
 
-def _chosen(root: Object, ctx: Context, s: Json, docs: tuple[Json, Json]) -> set[Path]:
-    found: set[Path] = set()
-    for doc in docs:
-        for choice in stated(root, doc, s, ctx.scope).chosen:
+def _chosen(
+    root: Object, ctx: Context, s: Json, docs: tuple[Json, Json]
+) -> tuple[set[Path], set[Path]]:
+    exact: set[Path] = set()
+    wholes: set[Path] = set()
+    p, q = docs
+    for doc, held in ((p, s), (q, target(root, p, s, ctx=ctx))):
+        for choice in stated(root, doc, held, ctx.scope).chosen:
             reach = choices.reach(choice.place, ctx.scope, choice.fields, choice.held)
-            found |= reach.places | set(reach.fills)
-    return found
+            exact |= reach.places | set(reach.fills) | reach.emptied
+            wholes |= reach.places
+    return exact, wholes
 
 
-def _at_choices(places: set[Path], edits: tuple[Edit, ...]) -> bool:
-    return bool(places) and all(
-        any(e.path.steps[: len(p.steps)] == p.steps for p in places) for e in edits
+def _at_choices(chosen: tuple[set[Path], set[Path]], edits: tuple[Edit, ...]) -> bool:
+    exact, wholes = chosen
+    return bool(exact) and all(
+        e.path in exact or any(e.path.steps[: len(w.steps)] == w.steps for w in wholes)
+        for e in edits
     )
 
 

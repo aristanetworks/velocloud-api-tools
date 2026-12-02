@@ -1,5 +1,6 @@
 import itertools
 import os
+import uuid
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -7,6 +8,7 @@ from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
+from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import VcoModel
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import Add, Edit, Move, diff
@@ -150,6 +152,40 @@ def test_a_move_of_the_name_the_first_renames_into_composes() -> None:
     composed = compose(QOS, p, q)
     want = _sequential(QOS, PROFILE_QOS, s, p, q)
     assert want == _sequential(QOS, PROFILE_QOS, s, composed)
+
+
+def test_two_levels_that_each_add_with_one_handle_compose_to_two_items() -> None:
+    root = schema_of(WanLinkCos)
+    cos = root.field("classes_of_service").wire
+    add: Json = {cos: {"+": {"_op": "add", "dscpTags": []}}}
+    composed = compose(root, add, add)
+    assert composed == {
+        cos: {
+            "+": {"_op": "add", "dscpTags": []},
+            "+~1": {"_op": "add", "dscpTags": [], "_position": "last"},
+        }
+    }
+    ids = itertools.count(1)
+    ctx = Context(new_id=lambda _: str(uuid.UUID(int=next(ids))))
+    found = target(root, composed, {}, ctx=ctx)
+    assert is_dict(found)
+    assert found[cos] == [
+        {"dscpTags": [], "id": str(uuid.UUID(int=1))},
+        {"dscpTags": [], "id": str(uuid.UUID(int=2))},
+    ]
+
+
+def test_an_add_after_a_reorder_composes_to_an_add_placed_last() -> None:
+    p = nest(RULES, {"Web": {"_position": "first"}})
+    q = nest(RULES, {"Mail": {"_op": "add", **rule("Mail")}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(
+        RULES,
+        {
+            "Web": {"_position": "first"},
+            "Mail": {"_op": "add", **rule("Mail"), "_position": "last"},
+        },
+    )
 
 
 def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
