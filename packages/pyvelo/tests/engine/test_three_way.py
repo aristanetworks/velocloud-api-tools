@@ -697,6 +697,8 @@ class _Judge:
     drifted: frozenset[Path]
     exact: list[Path]
     work: Json
+    shared: frozenset[Move] = frozenset()
+    unplaced: frozenset[Path] = frozenset()
 
     def same(self, path: Path, value: Value) -> bool | None:
         held = value_at(self.root, self.work, path, scope=self.scope)
@@ -762,7 +764,7 @@ class _Judge:
     def moved(self, edit: Move) -> tuple[bool, Edit | None]:
         held = value_at(self.root, self.work, edit.path, scope=self.scope)
         place = place_at(self.root, self.work, _list_of(edit), self.scope)
-        if isinstance(held, Absent) or place is None:
+        if isinstance(held, Absent) or place is None or edit in self.shared:
             return False, None
         placed = self.placed(edit, place)
         return placed == "clash", edit if placed == "apply" else None
@@ -773,17 +775,16 @@ class _Judge:
         if place is None or not isinstance(holder, list):
             return True, None
         key = pairing.key_of(place, item, self.scope)
+        at = edit.path if key is None else edit.path.child(ItemStep(key))
         if key is not None:
-            at = edit.path.child(ItemStep(key))
             held = value_at(self.root, self.work, at, scope=self.scope)
             if not isinstance(held, Absent):
                 return not self.alike(at, item), None
         placed = self.placed(edit, place)
-        if placed == "lost":
-            last = pairing.ListKeys(place, holder, self.scope).step(
-                holder, len(holder) - 1
-            )
-            return False, replace(edit, after=last if holder else None)
+        if placed == "lost" or (placed == "clash" and at in self.unplaced):
+            keys = pairing.ListKeys(place, holder, self.scope)
+            last = keys.step(holder, len(holder) - 1) if holder else None
+            return False, replace(edit, after=last)
         return placed == "clash", edit if placed == "apply" else None
 
     def run(self, edit: Edit) -> bool:
@@ -804,11 +805,20 @@ def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
     exact = _exact(case, change)
     scope = ctx.scope
     assume(not _adds_a_held_value(root, now, change.intent, scope))
+    unplaced = stated(root, case[3], now, scope).unpositioned
     result, clashes = apply_checked(
-        root, change.intent, now, scope, drift=change.drift, exact=exact
+        root,
+        change.intent,
+        now,
+        scope,
+        drift=change.drift,
+        exact=exact,
+        unplaced=tuple(unplaced),
     )
     drifted = drifted_lists(change.intent, change.drift)
-    judge = _Judge(root, scope, drifted, exact, now)
+    made = {e for e in change.drift if isinstance(e, Move)}
+    shared = frozenset(e for e in change.intent if isinstance(e, Move) and e in made)
+    judge = _Judge(root, scope, drifted, exact, now, shared, unplaced)
     refused = [edit for edit in change.intent if judge.run(edit)]
     if refused:
         event("an edit the stored data refuses")
