@@ -32,6 +32,7 @@ from pyvelo.client.models.configuration import (
     QosData,
     WanData,
 )
+from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.core import (
     Layered,
@@ -58,6 +59,7 @@ from pyvelo.engine.annotations import (
     Default,
     Encoding,
     FixedList,
+    FixedOnceStored,
     Flag,
     HubRole,
     Json,
@@ -369,6 +371,16 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 )
 
 
+ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] = (
+    MappingProxyType(
+        {
+            (SegmentMetadata, "name"): FixedOnceStored("segment"),
+            (SegmentMetadata, "segment_id"): FixedOnceStored("segment"),
+        }
+    )
+)
+
+
 def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
     if (cls, attr) in ENGINE_DEFAULTS:
         return Default(ENGINE_DEFAULTS[cls, attr])
@@ -558,6 +570,8 @@ def _annotations(
         out.append(own)
     if (cls, attr) in ENGINE_REF_ROWS:
         out.append(ENGINE_REF_ROWS[cls, attr])
+    if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
+        out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(_written_annotations(fi, where, node))
     return tuple(out)

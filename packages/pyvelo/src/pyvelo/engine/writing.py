@@ -35,6 +35,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import (
     default_of,
+    fixed_record,
     is_owned,
     new_item_id_field,
     own_order,
@@ -256,6 +257,13 @@ class _Writer:
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope):
                 continue
+            after = {key: b[key]} if key in b else {}
+            if (
+                fixed_record(child.field) is not None
+                and key in a
+                and self.changed(place, {key: a[key]}, after, exact=exact)
+            ):
+                raise _refused(child.path, "a_changed_value_fixed_once_stored")
             try:
                 found = self.field(
                     place,

@@ -48,6 +48,7 @@ from pyvelo.engine.names import (
 from pyvelo.engine.normalize import (
     canon,
     default_of,
+    fixed_change,
     is_owned,
     new_item_id_field,
     own_order,
@@ -70,7 +71,6 @@ from pyvelo.engine.pairing import (
     lasting,
     pair_document,
     position_of,
-    segment_entries,
     selection,
     typed_text,
 )
@@ -1158,7 +1158,16 @@ class Reader:
                     self.note(at.path, "not_idempotent")
             else:
                 result.append(self.item(at, item, stored[was], prof))
+                self.refuse_fixed(here, at, stored[was], result[-1])
         return list_result(old, stored, result)
+
+    def refuse_fixed(self, here: Place, at: Place, stored: Json, value: Json) -> None:
+        record = fixed_change(at, stored, value, self.scope)
+        if record is None:
+            return
+        was = key_of(here, stored, self.scope)
+        shown: Json = None if was is None else key_shown(was)
+        raise DocumentError(at.path, "record", {"record": record, record: shown})
 
     def map_value(
         self, here: Place, entries: Entries, old: Value, profile: Value
@@ -1642,12 +1651,9 @@ class _Items:
             value = self.replaced(at, entry, item, prof)
         else:
             value = self.reader.item(at, _body(entry.statement), item, prof)
+        self.reader.refuse_fixed(self.here, at, item, value)
         renamed = key_of(self.here, value, self.scope)
         was = key_of(self.here, item, self.scope)
-        if entry.kept and renamed != was and segment_entries(self.here):
-            shown: Json = None if was is None else key_shown(was)
-            data: dict[str, Json] = {"record": "segment", "segment": shown}
-            raise DocumentError(entry.where, "record", data)
         if (
             not entry.kept
             and renamed != was

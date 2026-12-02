@@ -587,12 +587,6 @@ def in_id_form(place: Place, text: str) -> bool:
     return _UUID.fullmatch(text) is not None
 
 
-def segment_entries(place: Place) -> bool:
-    """Whether the list's items are the entries of enterprise segments."""
-    identity = _identity(place)
-    return isinstance(identity, Keyed) and identity.key == ("segment.name",)
-
-
 def by_lasting_id(
     place: Place, items: Sequence[Json], body: Json, scope: Scope
 ) -> tuple[int, ...] | None:

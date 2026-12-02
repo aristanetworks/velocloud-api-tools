@@ -313,6 +313,7 @@ NOT_EXPRESSIBLE = (
     "a_built_object_that_lacks_a_default_the_reading_fills",
     "an_item_that_pairs_differently_once_server_owned_values_are_dropped",
     "a_document_that_is_not_an_object",
+    "a_changed_value_fixed_once_stored",
 )
 
 
@@ -357,6 +358,13 @@ EXAMPLES: list[tuple[str, Object, Json, Json, Scope]] = [
         QOS,
         qos(rule("Web", ruleLogicalId="a")),
         qos(rule("Web", ruleLogicalId="b")),
+        PROFILE_QOS,
+    ),
+    (
+        "a_changed_value_fixed_once_stored",
+        QOS,
+        qos(),
+        {"segments": [{"segment": {"segmentId": 0, "name": "Renamed"}, "rules": []}]},
         PROFILE_QOS,
     ),
 ]

@@ -212,6 +212,9 @@ NEIGHBORS = Kind(
 
 KINDS = (SEGMENTS, PROBES, NEIGHBORS)
 EACH = pytest.mark.parametrize("kind", list(KINDS), ids=lambda kind: kind.label)
+MOVABLE = pytest.mark.parametrize(
+    "kind", [PROBES, NEIGHBORS], ids=lambda kind: kind.label
+)
 COMPOSED = pytest.mark.parametrize(
     "kind", [SEGMENTS, PROBES], ids=lambda kind: kind.label
 )
@@ -234,7 +237,7 @@ def test_a_list_value_restating_every_id_reordered_with_one_item_removed_is_read
     assert kind.pairs(statement) == [(kind.k2, kind.i2), (kind.k0, kind.i0)]
 
 
-@EACH
+@MOVABLE
 def test_a_list_value_names_the_new_key_under_the_same_id_as_a_rename(
     kind: Kind,
 ) -> None:
@@ -250,7 +253,7 @@ def test_a_list_value_names_the_new_key_under_the_same_id_as_a_rename(
     ]
 
 
-@EACH
+@MOVABLE
 def test_a_list_value_that_drops_an_item_and_gives_its_id_to_another_key_is_read(
     kind: Kind,
 ) -> None:
@@ -258,7 +261,7 @@ def test_a_list_value_that_drops_an_item_and_gives_its_id_to_another_key_is_read
     assert kind.pairs(statement) == [(kind.k0, kind.i0), (kind.k2, kind.i1)]
 
 
-@EACH
+@MOVABLE
 def test_a_list_value_may_state_the_id_of_a_dropped_item_under_a_new_key(
     kind: Kind,
 ) -> None:
@@ -279,7 +282,7 @@ def test_a_map_renames_an_item_selected_by_its_id(kind: Kind) -> None:
     ]
 
 
-@EACH
+@MOVABLE
 def test_a_list_value_that_swaps_two_ids_is_read(kind: Kind) -> None:
     statement: Json = [
         kind.item(kind.k0, kind.i1),
@@ -293,7 +296,7 @@ def test_a_list_value_that_swaps_two_ids_is_read(kind: Kind) -> None:
     ]
 
 
-@EACH
+@MOVABLE
 def test_a_map_that_swaps_two_ids_is_read(kind: Kind) -> None:
     statement: Json = {kind.k0: kind.alt_body(kind.i1), kind.k1: kind.alt_body(kind.i0)}
     assert kind.pairs(statement) == [
@@ -303,7 +306,7 @@ def test_a_map_that_swaps_two_ids_is_read(kind: Kind) -> None:
     ]
 
 
-@EACH
+@MOVABLE
 def test_a_map_that_rotates_three_ids_is_read(kind: Kind) -> None:
     statement: Json = {
         kind.k0: kind.alt_body(kind.i1),
@@ -345,7 +348,7 @@ def test_a_map_selecting_by_id_may_delete_and_add_the_same_id_under_a_new_key(
     ]
 
 
-@EACH
+@MOVABLE
 def test_an_item_may_be_given_a_new_key_by_a_delete_and_a_rename_into_its_key(
     kind: Kind,
 ) -> None:
@@ -353,7 +356,7 @@ def test_an_item_may_be_given_a_new_key_by_a_delete_and_a_rename_into_its_key(
     assert kind.pairs(statement) == [(kind.k0, kind.i0), (kind.k2, kind.i1)]
 
 
-@EACH
+@MOVABLE
 def test_a_map_that_frees_an_id_in_one_edit_lets_another_edit_take_it(
     kind: Kind,
 ) -> None:
@@ -398,7 +401,7 @@ def test_a_new_neighbor_in_a_list_value_without_an_id_is_given_a_fresh_one() -> 
     assert found[3][1] not in kind.ids
 
 
-@EACH
+@MOVABLE
 def test_an_item_edited_to_the_id_of_an_item_the_document_deletes_is_refused(
     kind: Kind,
 ) -> None:
@@ -406,7 +409,7 @@ def test_an_item_edited_to_the_id_of_an_item_the_document_deletes_is_refused(
     assert kind.refusal(statement) == ("exists", kind.at(kind.k2))
 
 
-@EACH
+@MOVABLE
 def test_an_item_edited_to_the_id_of_a_kept_item_is_refused(kind: Kind) -> None:
     assert kind.refusal({kind.k2: kind.alt_body(kind.i1)}) == (
         "exists",
@@ -447,7 +450,7 @@ def test_a_list_value_stating_one_id_under_two_keys_is_refused(kind: Kind) -> No
     assert kind.refusal(statement) == ("duplicate", kind.at(kind.fresh_key))
 
 
-@EACH
+@MOVABLE
 def test_a_draft_that_removes_an_item_and_gives_its_id_to_another_is_read_back(
     kind: Kind,
 ) -> None:
@@ -455,13 +458,13 @@ def test_a_draft_that_removes_an_item_and_gives_its_id_to_another_is_read_back(
     assert kind.round_trip(wanted) == wanted
 
 
-@EACH
+@MOVABLE
 def test_a_draft_that_swaps_two_ids_and_reorders_is_read_back(kind: Kind) -> None:
     wanted: list[Pair] = [(kind.k2, kind.i1), (kind.k0, kind.i0), (kind.k1, kind.i2)]
     assert kind.round_trip(wanted) == wanted
 
 
-@EACH
+@MOVABLE
 def test_a_draft_that_recreates_a_deleted_item_under_its_id_is_read_back(
     kind: Kind,
 ) -> None:
@@ -473,7 +476,7 @@ def test_a_draft_that_recreates_a_deleted_item_under_its_id_is_read_back(
     assert kind.round_trip(wanted) == wanted
 
 
-@EACH
+@MOVABLE
 def test_a_draft_that_renames_an_item_under_its_id_writes_the_new_key(
     kind: Kind,
 ) -> None:
@@ -489,15 +492,11 @@ def test_a_draft_that_renames_an_item_under_its_id_writes_the_new_key(
 
 
 def test_a_hand_written_removal_with_an_id_change_is_written_and_read_back() -> None:
-    kind = SEGMENTS
+    kind = NEIGHBORS
     item = kind.item(kind.k1, kind.i1)
     edits = (
         Remove(kind.at(kind.k1), item),
-        Set(
-            kind.at(kind.k2).child(FieldStep("segment")).child(FieldStep("segmentId")),
-            kind.i2,
-            kind.i1,
-        ),
+        Set(kind.at(kind.k2).child(FieldStep("id")), kind.i2, kind.i1),
     )
     text = document(kind.root, edits, kind.start, kind.scope)
     found = target(kind.root, text, kind.start, ctx=kind.ctx)
@@ -515,13 +514,84 @@ def _every_draft(kind: Kind) -> list[list[Pair]]:
     ]
 
 
-@pytest.mark.parametrize("kind", [SEGMENTS, NEIGHBORS], ids=lambda kind: kind.label)
-def test_every_draft_over_three_items_and_four_ids_is_written_and_read_back(
-    kind: Kind,
-) -> None:
-    drafts = _every_draft(kind)
+def test_every_draft_over_three_items_and_four_ids_is_written_and_read_back() -> None:
+    drafts = _every_draft(NEIGHBORS)
     assert len(drafts) == 737
-    assert all(kind.round_trip(wanted) == wanted for wanted in drafts)
+    assert all(NEIGHBORS.round_trip(wanted) == wanted for wanted in drafts)
+
+
+def _keeps_stored_segments(kind: Kind, wanted: list[Pair]) -> bool:
+    stored = dict(zip(kind.keys, kind.ids, strict=True))
+    held = {alt: key for key, alt in zip(kind.keys, kind.ids, strict=True)}
+    return all(
+        stored.get(key, alt) == alt and held.get(alt, key) == key for key, alt in wanted
+    )
+
+
+def _segment_outcome(wanted: list[Pair]) -> list[Pair] | str:
+    try:
+        return SEGMENTS.round_trip(wanted)
+    except DocumentError as error:
+        return f"{error.rule}: {error.data.get('kind')}"
+
+
+def test_every_segment_draft_is_read_back_or_refused_for_a_fixed_value() -> None:
+    refused = "not_expressible: a_changed_value_fixed_once_stored"
+    outcomes = [(wanted, _segment_outcome(wanted)) for wanted in _every_draft(SEGMENTS)]
+    kept = [wanted for wanted, found in outcomes if found == wanted]
+    assert kept
+    assert all(
+        found == refused and not _keeps_stored_segments(SEGMENTS, wanted)
+        for wanted, found in outcomes
+        if found != wanted
+    )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        [
+            SEGMENTS.item("Global Segment", 0),
+            SEGMENTS.item("Visitors", 1),
+            SEGMENTS.item("Corp", 2),
+        ],
+        [SEGMENTS.item("Global Segment", 0), SEGMENTS.item("Corp", 1)],
+        [SEGMENTS.item("Global Segment", 1), SEGMENTS.item("Guest", 0)],
+        {"Global Segment": {"segment": {"segmentId": 1}}},
+        {"Guest": {"segment": {"segmentId": 8}}},
+        {"Corp": DELETE, "Guest": {"segment": {"name": "Corp"}}},
+        {"Guest": DELETE, "Corp": {"segment": {"segmentId": 1}}},
+        {"Guest": {"segment": {"name": "Visitors"}}},
+    ],
+    ids=[
+        "list rename",
+        "list id given",
+        "list swap",
+        "map id taken",
+        "map id changed",
+        "rename into a deleted key",
+        "id of a deleted item",
+        "name selector rename",
+    ],
+)
+def test_a_stored_segment_entry_never_takes_another_name_or_id(
+    statement: Json,
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            SEGMENTS.root, SEGMENTS.doc(statement), SEGMENTS.start, ctx=SEGMENTS.ctx
+        )
+    assert raised.value.rule == "record"
+    assert raised.value.data["record"] == "segment"
+    assert raised.value.data["segment"] in SEGMENTS.keys
+
+
+def test_a_segment_name_edit_is_not_expressible() -> None:
+    wanted: list[Pair] = [("Global Segment", 0), ("Visitors", 1), ("Corp", 2)]
+    with pytest.raises(DocumentError) as raised:
+        _ = SEGMENTS.written(wanted)
+    assert raised.value.rule == "not_expressible"
+    assert raised.value.data == {"kind": "a_changed_value_fixed_once_stored"}
 
 
 @COMPOSED
@@ -536,7 +606,7 @@ def test_a_deleted_item_then_the_id_added_by_a_later_document_composes(
     assert kind.pairs_of(found) == sequential(kind, p, q)
 
 
-@COMPOSED
+@pytest.mark.parametrize("kind", [PROBES], ids=lambda kind: kind.label)
 def test_an_id_changed_by_one_document_and_taken_by_the_next_composes(
     kind: Kind,
 ) -> None:
@@ -558,7 +628,7 @@ def test_an_id_changed_by_one_document_and_taken_by_the_next_composes(
         "and the composer does not write one"
     ),
 )
-@COMPOSED
+@pytest.mark.parametrize("kind", [PROBES], ids=lambda kind: kind.label)
 def test_a_delete_then_an_edit_to_the_deleted_items_id_composes(kind: Kind) -> None:
     p: Json = {kind.k1: DELETE}
     q: Json = {kind.k2: kind.alt_body(kind.i1)}

@@ -7,6 +7,7 @@ from pyvelo.engine.document import (
     compose,
     conflicts,
     document,
+    read_document,
     target,
 )
 from pyvelo.engine.json import Json
@@ -19,6 +20,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 )
 
 from .document_support import css_config
+from .test_compose import c8c_outside
 
 _RULE: Json = {
     "type": "source",
@@ -186,7 +188,36 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
     )
 
 
-_SEGMENT: dict[str, Json] = {"segmentId": 0, "name": "70", "type": "REGULAR"}
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault: over two HA nodes that share an instance ID, an earlier "
+        "list value that nulls one serial number and sets the other is lost where "
+        "a later list value restates the nodes"
+    ),
+)
+def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    stored: Json = {
+        "ha": {
+            "enabled": False,
+            "nodes": [{"serialNumber": "", "instanceId": 1}, {"instanceId": 1}],
+        }
+    }
+    p: Json = {"ha": {"nodes": [{"serialNumber": None}, {"serialNumber": ""}]}}
+    q: Json = {
+        "ha": {
+            "enabled": True,
+            "nodes": [{"serial_number": "", "instance_id": 1}, {"instance_id": 1}],
+        }
+    }
+    t = target(DS, compose(DS, p, q), stored, ctx=ctx)
+    earlier = read_document(DS, p, t, ctx=ctx)
+    assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
+
+
+_NEIGHBOR_ID = "00000000-0000-0000-0000-000000000001"
 
 
 @pytest.mark.xfail(
@@ -194,24 +225,30 @@ _SEGMENT: dict[str, Json] = {"segmentId": 0, "name": "70", "type": "REGULAR"}
     raises=AssertionError,
     reason=(
         "a composer fault: the composer pairs the first document's statement on a "
-        "segment against the second document's list value by name, while the "
-        "reading pairs by segment ID, so a rename by the list value drops the "
-        "first document's null"
+        "neighbor against the second document's list value by address, while the "
+        "reading pairs by ID, so a rename by the list value drops the first "
+        "document's edit"
     ),
 )
-def test_a_null_beside_a_list_value_that_renames_its_item_by_id_is_kept() -> None:
-    scope = Scope("edge", "deviceSettings")
-    stored: Json = {
-        "segments": [{"segment": _SEGMENT, "hubInterconnect": {"enabled": False}}]
+def test_an_edit_beside_a_list_value_that_renames_its_item_by_id_is_kept() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    neighbor: Json = {
+        "neighborIp": "10.0.0.1",
+        "neighborAS": "65000",
+        "id": _NEIGHBOR_ID,
     }
-    p: Json = {"segments": {'"70"': {"hubInterconnect": None}}}
-    q: Json = {"segments": [{"segment": {**_SEGMENT, "name": "WLAN0"}}]}
-    t = target(DS, compose(DS, p, q), stored, ctx=Context(scope))
-    segments = t["segments"] if isinstance(t, dict) else None
-    assert isinstance(segments, list)
-    assert all(
-        isinstance(item, dict) and "hubInterconnect" not in item for item in segments
-    )
+    stored: Json = {
+        "segments": [
+            {"segment": {"segmentId": 0, "name": "g"}, "bgp": {"neighbors": [neighbor]}}
+        ]
+    }
+    p: Json = {
+        "segments": {"g": {"bgp": {"neighbors": {"10.0.0.1": {"neighborAS": "65001"}}}}}
+    }
+    renamed: Json = {"neighborIp": "10.0.0.9", "id": _NEIGHBOR_ID}
+    q: Json = {"segments": {"g": {"bgp": {"neighbors": [renamed]}}}}
+    in_turn = target(DS, q, target(DS, p, stored, ctx=ctx), ctx=ctx)
+    assert target(DS, compose(DS, p, q), stored, ctx=ctx) == in_turn
 
 
 _HUB = "00000000-0000-0000-0000-000000000000"

@@ -12,6 +12,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.normalize import fixed_record
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -348,6 +349,22 @@ class _KeySite(NamedTuple):
     parts: list[Where]
 
 
+def _fixed(obj: Object, dotted: str) -> bool:
+    node: Node = obj
+    for attr in dotted.split("."):
+        found = (
+            next((f for f in node.fields if f.attr == attr), None)
+            if isinstance(node, Object)
+            else None
+        )
+        if found is None:
+            return False
+        if fixed_record(found) is not None:
+            return True
+        node = found.node
+    return False
+
+
 def _key_sites(root: Object, doc: Json, *, alt: bool) -> list[_KeySite]:
     found: list[_KeySite] = []
     for site in _walk(root, doc).lists:
@@ -359,7 +376,8 @@ def _key_sites(root: Object, doc: Json, *, alt: bool) -> list[_KeySite]:
             if obj is None:
                 continue
             key = key_parts(identity.key, obj)
-            chosen = key_parts([identity.alt], obj) if alt and identity.alt else key
+            attrs = [identity.alt] if alt and identity.alt else identity.key
+            chosen = key_parts([a for a in attrs if not _fixed(obj, a)], obj)
             found.extend(
                 _KeySite(site, i, wires, node, [w for w, _ in key])
                 for wires, node in chosen

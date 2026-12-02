@@ -13,6 +13,7 @@ from pyvelo.engine.json import (
     is_list,
 )
 from pyvelo.engine.layers import null_reads_as
+from pyvelo.engine.normalize import fixed_record
 from pyvelo.engine.pairing import (
     key_fields,
     parsed_key,
@@ -96,12 +97,6 @@ EXACT = "_exact"
 
 
 WAS = "_was"
-
-
-SEGMENT_KEY = ("segment.name",)
-
-
-RECORD: tuple[tuple[str, Json], ...] = (("record", "segment"),)
 
 
 _DIRECTIVES = frozenset((OP, POSITION))
@@ -273,12 +268,16 @@ def salvaged(at: Place, refused: Refused) -> ItemStatement:
     return ItemStatement(Path(), selector, op, None, _position(at, written))
 
 
+def _fixed_key(at: Place) -> str | None:
+    chains = key_fields(at) or ()
+    found = (fixed_record(named) for chain in chains for named in chain)
+    return next((record for record in found if record is not None), None)
+
+
 def _former(node: List, value: dict[str, Json]) -> tuple[str, ...] | DocumentRule:
     identity, was = node.identity, value[WAS]
     if not isinstance(identity, Keyed):
         return "directive"
-    if identity.key == SEGMENT_KEY:
-        return "record"
     if not identity.renames:
         return "substance"
     if OP in value or not is_list(was) or not was:
@@ -297,10 +296,14 @@ def _items(
         was: tuple[str, ...] = ()
         plain = value
         if is_dict(value) and WAS in value:
+            record = _fixed_key(at)
+            if record is not None:
+                data = (("record", record),)
+                entries.append(Refused("record", value, selector, data))
+                continue
             former = _former(node, value)
             if isinstance(former, str):
-                data = RECORD if former == "record" else ()
-                entries.append(Refused(former, value, selector, data))
+                entries.append(Refused(former, value, selector))
                 continue
             was, plain = former, {k: v for k, v in value.items() if k != WAS}
         op = _op_of(plain)

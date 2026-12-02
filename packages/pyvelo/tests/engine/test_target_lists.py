@@ -570,27 +570,42 @@ def _two_segments() -> Json:
 
 
 @pytest.mark.parametrize(
-    "segments",
+    ("segments", "expected"),
     [
-        {"Guest": {"segment": {"segmentId": 0}}},
-        {"Global Segment": {"_op": "delete"}, "Guest": {"segment": {"segmentId": 0}}},
-        {"Other": {"_op": "add", "segment": {"segmentId": 0, "name": "Other"}}},
-        {
-            "A": {"_op": "add", "segment": {"segmentId": 7, "name": "A"}},
-            "B": {"_op": "add", "segment": {"segmentId": 7, "name": "B"}},
-        },
-        {"Guest": {"segment": {"name": "Global Segment"}}},
-        {"Guest": {"segment": {"name": "C"}}, "C": {"_op": "add", "segment": {}}},
+        ({"Guest": {"segment": {"segmentId": 0}}}, "record"),
+        (
+            {
+                "Global Segment": {"_op": "delete"},
+                "Guest": {"segment": {"segmentId": 0}},
+            },
+            "record",
+        ),
+        (
+            {"Other": {"_op": "add", "segment": {"segmentId": 0, "name": "Other"}}},
+            "exists",
+        ),
+        (
+            {
+                "A": {"_op": "add", "segment": {"segmentId": 7, "name": "A"}},
+                "B": {"_op": "add", "segment": {"segmentId": 7, "name": "B"}},
+            },
+            "exists",
+        ),
+        ({"Guest": {"segment": {"name": "Global Segment"}}}, "record"),
+        (
+            {"Guest": {"segment": {"name": "C"}}, "C": {"_op": "add", "segment": {}}},
+            "record",
+        ),
     ],
 )
 def test_an_item_cannot_take_a_key_or_alt_key_another_item_holds(
-    segments: dict[str, Json],
+    segments: dict[str, Json], expected: str
 ) -> None:
     with pytest.raises(DocumentError) as raised:
         _ = read_document(
             QOS, {"segments": segments}, _two_segments(), ctx=Context(PROFILE_QOS)
         )
-    assert raised.value.rule == "exists"
+    assert raised.value.rule == expected
 
 
 def test_a_list_value_cannot_give_a_paired_key_again() -> None:

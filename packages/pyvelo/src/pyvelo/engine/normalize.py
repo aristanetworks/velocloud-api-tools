@@ -10,6 +10,7 @@ from pyvelo.engine import legacy
 from pyvelo.engine.annotations import (
     Default,
     Equivalent,
+    FixedOnceStored,
     NewItemId,
     OwnOrder,
     Readded,
@@ -137,6 +138,39 @@ def is_owned(place: Place, scope: Scope) -> bool:
     if place.field is not None and place.field.annotation(ServerOwned) is not None:
         return True
     return _matches_any(place.path, _rules(scope).server_owned)
+
+
+def fixed_record(named: Field | None) -> str | None:
+    """The record that holds a field's value fixed once it is stored, if any."""
+    found = None if named is None else named.annotation(FixedOnceStored)
+    return None if found is None else found.record
+
+
+def fixed_change(place: Place, stored: Json, new: Json, scope: Scope) -> str | None:
+    """The record of a value fixed once stored that the new value changes, if any."""
+    chosen = variant(place, stored)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return None
+    if not is_dict(stored) or not is_dict(new):
+        return None
+    for key, child in object_children(chosen, stored):
+        if child.field is None:
+            continue
+        now = new.get(child.field.held_key(new) or key, ABSENT)
+        record = fixed_record(child.field)
+        if record is None:
+            found = (
+                None
+                if isinstance(now, Absent)
+                else fixed_change(child, stored[key], now, scope)
+            )
+            if found is not None:
+                return found
+        elif isinstance(now, Absent) or not same_json(
+            canon(child, stored[key], scope), canon(child, now, scope)
+        ):
+            return record
+    return None
 
 
 def is_readded(place: Place, scope: Scope) -> bool:
