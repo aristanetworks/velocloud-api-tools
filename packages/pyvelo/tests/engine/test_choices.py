@@ -941,30 +941,24 @@ def test_composition_replaces_a_choice_by_a_later_one_of_the_same_name() -> None
                 "edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"},
             }
         },
+        {
+            "action": {
+                "edge2EdgeRouteAction": {
+                    "routePolicy": "gateway",
+                    "linkOuterDscpTag": "CS3",
+                },
+                "edge2DataCenterRouteAction": {"linkOuterDscpTag": "CS3"},
+                "edge2CloudRouteAction": {"linkOuterDscpTag": "CS3"},
+            }
+        },
     ],
 )
-def test_composition_refuses_a_later_field_of_multipath_with_its_fill_unstated(
+def test_composition_refuses_a_later_field_of_the_multipath_row(
     later: dict[str, Json],
 ) -> None:
     with pytest.raises(DocumentError) as raised:
         _ = compose(QOS, web(MULTIPATH), web(later))
     assert raised.value.rule == "compose"
-
-
-@pytest.mark.parametrize("scope", SCOPES)
-def test_a_later_field_of_multipath_with_every_fill_stated_composes(
-    scope: Scope,
-) -> None:
-    first = web(
-        {**MULTIPATH, "action": {r: {"linkOuterDscpTag": "CS3"} for r in ROUTES}}
-    )
-    second = web({"action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}})
-    composed = compose(QOS, first, second)
-    assert is_dict(composed)
-    assert "network_service" not in repr(composed)
-    for held in (stored(scope, **DIRECT), stored(scope)):
-        want = sequential(scope, qos(held), first, second)
-        assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -981,28 +975,6 @@ def test_direct_then_an_outer_tag_composes_to_direct_and_the_tag(
     for held in (stored(scope, **MULTIPATH), stored(scope)):
         want = sequential(scope, qos(held), web(DIRECT), later)
         assert diff(QOS, want, sequential(scope, qos(held), composed), scope) == ()
-
-
-@pytest.mark.parametrize("scope", SCOPES)
-@pytest.mark.parametrize("level", ["earlier", "later"])
-def test_a_choice_needing_a_written_out_choice_is_written_out_with_it(
-    scope: Scope, level: str
-) -> None:
-    later_needs = level == "later"
-    needing: dict[str, Json] = {"conditional_backhaul": True}
-    field: dict[str, Json] = {
-        "action": {"edge2EdgeRouteAction": {"routePolicy": "gateway"}}
-    }
-    first = web({**DIRECT, "priority": "high", **({} if later_needs else needing)})
-    second = web({**field, **(needing if later_needs else {})})
-    composed = compose(QOS, first, second)
-    (body,) = rule_bodies(composed).values()
-    assert is_dict(body)
-    assert body["priority"] == "high"
-    assert not {"network_service", "conditional_backhaul"} & set(body)
-    assert at(body, "action.allowConditionalBh") is True
-    (rule,) = rules_of(sequential(scope, qos(stored(scope)), composed))
-    assert at(rule, "action.allowConditionalBh") is True
 
 
 @pytest.mark.parametrize("scope", SCOPES)

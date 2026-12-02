@@ -162,6 +162,14 @@ def test_c2_a_rename_an_add_or_a_position_holds_no_invented_add() -> None:
     assert renamed.holds(Remove(_at(ItemStep("A")), rule("A")))
 
 
+def test_c2_a_merge_beside_an_add_holds_no_duplicate_of_the_merged_item() -> None:
+    s = qos(rule("A"), rule("B"))
+    doc = nest(RULES, {"A": {"match": {"dscp": 5}}, "X": {"_op": "add"}})
+    found = stated(QOS, doc, s, PROFILE_QOS)
+    assert not found.holds(Add(RULES, rule("A"), None))
+    assert found.holds(Add(RULES, rule("X"), None))
+
+
 def test_only_an_unpositioned_new_item_leaves_its_list_unplaced() -> None:
     s = qos(rule("A"))
     unplaced = stated(QOS, nest(RULES, {"X": {}}), s, PROFILE_QOS)

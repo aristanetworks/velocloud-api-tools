@@ -7,8 +7,6 @@ from pyvelo.engine.document import (
     compose,
     conflicts,
     document,
-    nest,
-    read_document,
     target,
 )
 from pyvelo.engine.json import Json
@@ -20,9 +18,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lasting_ids,
 )
 
-from .backhaul_support import context
-from .document_support import PROFILE_QOS, QOS, RULES, css_config, qos
-from .test_target_lists import rule
+from .document_support import css_config
 
 _RULE: Json = {
     "type": "source",
@@ -306,48 +302,6 @@ def test_a_delete_by_key_then_by_label_reads_twice_alike() -> None:
     assert diff(DS, once, target(DS, doc, once, ctx=ctx), scope) == ()
 
 
-def _refusal(doc: Json, held: Json) -> str | None:
-    try:
-        _ = read_document(QOS, doc, held, ctx=context(PROFILE_QOS))
-    except DocumentError as error:
-        return error.rule
-    return None
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault, atypical: over three levels, where the middle one states "
-        "a field of the first level's network service, one bracketing writes the "
-        "first level's conditional backhaul out as fields, which hub backhaul "
-        "takes, and the other keeps it as a choice, which hub backhaul refuses"
-    ),
-)
-def test_conditional_backhaul_then_a_field_then_hubs_reads_in_both_bracketings() -> (
-    None
-):
-    added = nest(
-        RULES,
-        {
-            "1": {
-                "_op": "add",
-                "match": {"appid": 5, "destination": "internet"},
-                "network_service": "direct",
-            }
-        },
-    )
-    held = read_document(QOS, added, qos(), ctx=Context(PROFILE_QOS)).value
-    p = nest(RULES, {"1": {"network_service": "direct", "conditional_backhaul": False}})
-    q = nest(
-        RULES, {"1": {"action": {"edge2CloudRouteAction": {"routePolicy": "direct"}}}}
-    )
-    r = nest(RULES, {"1": {"network_service": {"backhaul": {"hubs": ["h1"]}}}})
-    left = _refusal(compose(QOS, compose(QOS, p, q), r), held)
-    right = _refusal(compose(QOS, p, compose(QOS, q, r)), held)
-    assert left == right
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=DocumentError,
@@ -394,31 +348,3 @@ def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> 
     assert lasting_ids(root, stored, blank_new_ids(root, stored, left)) == lasting_ids(
         root, stored, blank_new_ids(root, stored, right)
     )
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault, atypical: a choice, then a raw field over its row beside "
-        "another choice, then that other choice again; one bracketing keeps the raw "
-        "field beside the restated choice and the reading refuses it"
-    ),
-)
-def test_a_choice_then_a_raw_row_field_then_a_choice_again_reads_alike() -> None:
-    s = qos(rule("Web"))
-    p = nest(RULES, {"Web": {"network_service": "direct"}})
-    route: Json = {"edge2CloudRouteAction": {"routePolicy": "backhaul"}}
-    q = nest(RULES, {"Web": {"conditional_backhaul": False, "action": route}})
-    r = nest(RULES, {"Web": {"conditional_backhaul": False}})
-
-    def outcome(doc: Json) -> str:
-        try:
-            _ = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
-        except DocumentError as error:
-            return error.rule
-        return "read"
-
-    left = outcome(compose(QOS, compose(QOS, p, q), r))
-    right = outcome(compose(QOS, p, compose(QOS, q, r)))
-    assert left == right

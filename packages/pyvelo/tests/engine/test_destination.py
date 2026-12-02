@@ -264,15 +264,6 @@ def test_restating_the_held_destination_changes_nothing(scope: Scope) -> None:
     assert diff(QOS, held, after, scope) == ()
 
 
-def test_a_later_route_type_writes_an_earlier_destination_out() -> None:
-    first = web(to("internet", network_service="direct"))
-    later = web({"action": {"routeType": "edge2Any"}})
-    composed = compose(QOS, first, later)
-    assert composed == web(
-        {"network_service": "direct", "action": {"routeType": "edge2Any"}}
-    )
-
-
 def test_a_later_destination_over_an_earlier_route_type_clears_it() -> None:
     first = web({"action": {"routeType": "edge2Any"}, "network_service": "direct"})
     composed = compose(QOS, first, web(to("internet")))

@@ -71,6 +71,7 @@ class StatedPlaces:
     unplaced: frozenset[Path] = frozenset()
     keyed: Mapping[Path, Place] = field(default_factory=dict[Path, Place])
     unkeyed: frozenset[Path] = frozenset()
+    new_items: frozenset[Path] = frozenset()
     merged: frozenset[Path] = frozenset()
     chosen: tuple[ChoiceStated, ...] = ()
     scope: Scope = field(default_factory=Scope)
@@ -89,6 +90,7 @@ class StatedPlaces:
             self.unplaced | other.unplaced,
             {**self.keyed, **other.keyed},
             self.unkeyed | other.unkeyed,
+            self.new_items | other.new_items,
             self.merged | other.merged,
             (*self.chosen, *other.chosen),
             self.scope,
@@ -155,7 +157,7 @@ class StatedPlaces:
         key = None if place is None else key_of(place, item, self.scope)
         if key is None:
             return path in self.unkeyed
-        return path.child(ItemStep(key)) in self.items
+        return path.child(ItemStep(key)) in self.new_items
 
     def _in_list(self, edit: Move | Remove, path: Path) -> bool:
         above = _parent(path)
@@ -325,6 +327,7 @@ class _Walk:
     unplaced: set[Path] = field(default_factory=set[Path])
     keyed: dict[Path, Place] = field(default_factory=dict[Path, Place])
     unkeyed: set[Path] = field(default_factory=set[Path])
+    new_items: set[Path] = field(default_factory=set[Path])
     merged: set[Path] = field(default_factory=set[Path])
     chosen: list[ChoiceStated] = field(default_factory=list[ChoiceStated])
     indexes: dict[Path, tuple[int, ListKeys]] = field(
@@ -345,6 +348,7 @@ class _Walk:
             frozenset(self.unplaced),
             dict(self.keyed),
             frozenset(self.unkeyed),
+            frozenset(self.new_items),
             frozenset(self.merged),
             tuple(self.chosen),
             self.scope,
@@ -484,6 +488,7 @@ class _Walk:
         path = at.path.child(step)
         self.places.add(path)
         self.items.add(path)
+        self.new_items.add(path)
         self.removed.add(path)
         self.keyed.setdefault(at.path, at)
         if key is None:
@@ -496,6 +501,7 @@ class _Walk:
             return
         new = at.path.child(ItemStep(key))
         self.items.add(new)
+        self.new_items.add(new)
         self.removed.add(here.path)
         self.ordered.add(at.path)
         self.keyed.setdefault(at.path, at)

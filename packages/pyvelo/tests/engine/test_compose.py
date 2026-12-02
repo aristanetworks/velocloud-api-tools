@@ -754,6 +754,96 @@ def test_moving_a_stored_item_the_first_places_another_by_is_refused() -> None:
     assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))
 
 
+def _under_web(*wires: str) -> Path:
+    return Path((*_rule_at("Web").steps, *(FieldStep(w) for w in wires)))
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later", "at"),
+    [
+        (
+            {"network_service": "direct"},
+            {"action": {"edge2CloudRouteAction": {"routePolicy": "gateway"}}},
+            ("action", "edge2CloudRouteAction", "routePolicy"),
+        ),
+        (
+            {"conditional_backhaul": True},
+            {"action": {"allowConditionalBh": False}},
+            ("action", "allowConditionalBh"),
+        ),
+        (
+            {"priority": "high"},
+            {"action": {"QoS": {"txScheduler": {"priority": "low"}}}},
+            ("action", "QoS", "txScheduler", "priority"),
+        ),
+        (
+            {"service_class": "bulk"},
+            {"action": {"QoS": {"type": "realtime"}}},
+            ("action", "QoS", "type"),
+        ),
+        (
+            {"match": {"destination": "internet"}},
+            {"action": {"routeType": "edge2Any"}},
+            ("action", "routeType"),
+        ),
+    ],
+)
+def test_a_later_raw_field_of_an_earlier_choice_row_is_a_composition_refusal(
+    earlier: dict[str, Json], later: dict[str, Json], at: tuple[str, ...]
+) -> None:
+    p, q = nest(RULES, {"Web": earlier}), nest(RULES, {"Web": later})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", _under_web(*at))
+
+
+def test_a_fill_of_an_earlier_choice_is_not_a_row_field() -> None:
+    p = nest(RULES, {"Web": {"network_service": "multipath"}})
+    tag: Json = {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS3"}}}
+    q = nest(RULES, {"Web": tag})
+    assert compose(QOS, p, q) == nest(
+        RULES, {"Web": {"network_service": "multipath", **tag}}
+    )
+
+
+def test_a_later_choice_clears_the_earlier_fields_of_its_row() -> None:
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "gateway"}}
+    p = nest(RULES, {"Web": {"action": route}})
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    assert compose(QOS, p, q) == q
+
+
+def test_a_choice_then_a_raw_row_field_then_a_choice_again_is_refused_both_ways() -> (
+    None
+):
+    p = nest(RULES, {"Web": {"network_service": "direct"}})
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "backhaul"}}
+    q = nest(RULES, {"Web": {"conditional_backhaul": False, "action": route}})
+    r = nest(RULES, {"Web": {"conditional_backhaul": False}})
+    at = _under_web("action", "edge2CloudRouteAction", "routePolicy")
+    for composing in (
+        lambda: compose(QOS, compose(QOS, p, q), r),
+        lambda: compose(QOS, p, compose(QOS, q, r)),
+    ):
+        with pytest.raises(DocumentError) as raised:
+            _ = composing()
+        assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def test_conditional_backhaul_then_a_field_then_hubs_refuses_on_the_field() -> None:
+    p = nest(
+        RULES, {"Web": {"network_service": "direct", "conditional_backhaul": False}}
+    )
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "direct"}}
+    q = nest(RULES, {"Web": {"action": route}})
+    r = nest(RULES, {"Web": {"network_service": {"backhaul": {"hubs": ["h1"]}}}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, compose(QOS, p, q), r)
+    at = _under_web("action", "edge2CloudRouteAction", "routePolicy")
+    assert (raised.value.rule, raised.value.path) == ("compose", at)
+    assert compose(QOS, p, compose(QOS, q, r)) == compose(QOS, p, r)
+
+
 type Pair = tuple[Object, Context, Json, tuple[Json, ...]]
 
 

@@ -535,28 +535,12 @@ class _Composer:
     def choosing(self, at: Place, pf: Fields, qf: Fields) -> tuple[Fields, Fields]:
         pf = choices.recognized_in(at, self.scope, pf)
         qf = choices.recognized_in(at, self.scope, qf)
-        while (found := choices.overrun(at, self.scope, pf, qf)) is not None:
+        found = choices.overrun(at, self.scope, pf, qf)
+        if found is not None:
             chosen, steps = found
-            if choices.by_name(at, self.scope, chosen) or choices.unfilled(
-                at, self.scope, chosen, (pf, qf)
-            ):
-                where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
-                raise self.refuse(where, chosen.path)
-            bodies = (
-                cast("dict[str, Json]", shown(pf)),
-                cast("dict[str, Json]", shown(qf)),
-            )
-            written = choices.written_out(at, self.scope, chosen, bodies)
-            pf, qf = (
-                choices.exact_at(self.reparsed(at, f, body), emptied)
-                for f, (body, emptied) in zip((pf, qf), written, strict=True)
-            )
+            where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
+            raise self.refuse(where, chosen.path)
         return choices.cleared(at, self.scope, pf, qf), qf
-
-    def reparsed(self, at: Place, fields: Fields, body: dict[str, Json]) -> Fields:
-        there = Place(fields.path, at.node, at.field)
-        read = cast("Fields", parse_value(there, body, None))
-        return choices.recognized_in(at, self.scope, replace(read, exact=fields.exact))
 
     def groups(
         self,

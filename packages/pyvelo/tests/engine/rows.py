@@ -119,9 +119,6 @@ def apply_row(body: dict[str, Json], rng: Chooser) -> dict[str, Json]:
     return body
 
 
-NEEDS = {"conditional_backhaul": "network_service"}
-
-
 def rule_bodies(doc: Json) -> dict[str, Json]:
     found: dict[str, Json] = {}
     segments = doc.get("segments") if is_dict(doc) else None
@@ -155,25 +152,6 @@ def _sets_steps(row: choices.Row, value: Json) -> list[Steps]:
 
 def _stated(body: dict[str, Json], steps: Steps) -> bool:
     return stated_in(QOS_RULE, body, steps)
-
-
-def _written(scope: Scope, body: dict[str, Json], name: str) -> dict[str, Json]:
-    row = _row(scope, name, choice_in(body, name))
-    if row is None:
-        return body
-    out = without_choice(body, name)
-    kept = {
-        steps: value
-        for other in CHOICE_NAMES
-        if (found := _row(scope, other, choice_in(out, other))) is not None
-        for steps, value in leaf_steps(found.sets)
-    }
-    for steps, value in leaf_steps(row.sets):
-        if steps in kept and kept[steps] == value:
-            continue
-        exact: Json = {EXACT: value} if is_dict(value) else value
-        out = with_value(QOS_RULE, out, steps, exact)
-    return out
 
 
 EXACT = "_exact"
@@ -238,17 +216,7 @@ def _overlaid_rule(scope: Scope, p: Json, q: Json) -> Json | None:
             continue
         if not any(_stated(later, s) for s in _sets_steps(row, value)):
             continue
-        if is_dict(value):
-            return None
-        if any(
-            not _stated(earlier, steps) and not _stated(later, steps)
-            for steps, _ in leaf_steps(row.fills)
-        ):
-            return None
-        earlier = _written(scope, earlier, name)
-        for needing in (n for n, needed in NEEDS.items() if needed == name):
-            earlier = _written(scope, earlier, needing)
-            later = _written(scope, later, needing)
+        return None
     earlier = cast("dict[str, Json]", _dropped(scope, earlier, later))
     if _to_nsd(later):
         for steps in NSD_STEPS:

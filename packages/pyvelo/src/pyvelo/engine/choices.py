@@ -1463,39 +1463,6 @@ def _dropped(statement: Statement, steps: Steps) -> Statement | None:
             return statement
 
 
-def _exact_at(statement: Statement, steps: Steps) -> Statement:
-    match statement:
-        case Pin(value=inner):
-            return replace(statement, value=_exact_at(inner, steps))
-        case Choice(readings=readings):
-            return replace(
-                statement,
-                readings=tuple((node, _exact_at(r, steps)) for node, r in readings),
-            )
-        case Fields() if not steps:
-            return replace(statement, exact=True)
-        case Fields(stated=entries):
-            return replace(
-                statement,
-                stated=tuple(
-                    replace(entry, value=_exact_at(entry.value, steps[1:]))
-                    if isinstance(entry, Stated) and entry.field.wire == steps[0]
-                    else entry
-                    for entry in entries
-                ),
-            )
-        case _:
-            return statement
-
-
-def exact_at(fields: Fields, emptied: Sequence[Steps]) -> Fields:
-    """The fields with the object at each of those paths stated exactly."""
-    result: Statement = fields
-    for steps in emptied:
-        result = _exact_at(result, steps)
-    return cast("Fields", result)
-
-
 def _named_by(entry: Stated | Chosen | Refused, wire: str) -> bool:
     return isinstance(entry, Stated) and entry.field.wire == wire
 
@@ -1601,12 +1568,6 @@ def _fills(option: Option, value: Json) -> Json:
     return {} if row is None else row.fills
 
 
-def _row_of(place: Place, scope: Scope | None, chosen: Chosen) -> Row | None:
-    table = _table(place, scope)
-    option = None if table is None else table.spelled(chosen.name)
-    return None if option is None else option.values.get(value_text(chosen.value))
-
-
 def overrun(
     place: Place, scope: Scope | None, earlier: Fields, later: Fields
 ) -> tuple[Chosen, Steps] | None:
@@ -1619,88 +1580,6 @@ def overrun(
             if _at(later, steps) is not None:
                 return entry, steps
     return None
-
-
-def unfilled(
-    place: Place, scope: Scope | None, chosen: Chosen, stated: Sequence[Fields]
-) -> bool:
-    """Whether a path the choice's row fills is stated in none of the fields."""
-    row = _row_of(place, scope, chosen)
-    return row is not None and any(
-        all(_at(fields, steps) is None for fields in stated)
-        for steps, _ in _leaves(row.fills)
-    )
-
-
-type Written = tuple[dict[str, Json], tuple[Steps, ...]]
-
-
-def written_out(
-    place: Place,
-    scope: Scope | None,
-    chosen: Chosen,
-    bodies: tuple[dict[str, Json], dict[str, Json]],
-) -> tuple[Written, Written]:
-    """The two bodies with the choice written out, and the objects its rows empty."""
-    obj = cast("Object", place.node)
-    table = cast("Table", _table(place, scope))
-
-    def out(body: dict[str, Json], *, own: bool) -> Written:
-        result = dict(body)
-        emptied: list[Steps] = []
-        for under, key, value in _choice_keys(table, body):
-            option = table.spelled(key)
-            if (
-                option is None
-                or option.under != under
-                or _refusal(table, option, key, value) is not None
-            ):
-                continue
-            needs = option.needs is not None and option.needs.choice == chosen.name
-            row = option.values.get(value_text(value))
-            if row is None or not (needs or (own and option.name == chosen.name)):
-                continue
-            result = _removed(result, under, key)
-            shared = _set_by_others(table, result)
-            for steps, set_value in _leaves(row.sets):
-                if same_json(shared.get(steps, ABSENT), set_value):
-                    continue
-                result = _put(obj, result, steps, set_value)
-                if is_dict(set_value):
-                    emptied.append(steps)
-        return result, tuple(emptied)
-
-    earlier, later = bodies
-    return out(earlier, own=True), out(later, own=False)
-
-
-def _set_by_others(table: Table, body: dict[str, Json]) -> dict[Steps, Json]:
-    found: dict[Steps, Json] = {}
-    for under, key, value in _choice_keys(table, body):
-        option = table.spelled(key)
-        row = None if option is None else option.values.get(value_text(value))
-        if option is not None and option.under == under and row is not None:
-            found.update(_leaves(row.sets))
-    return found
-
-
-def _choice_keys(
-    table: Table, body: dict[str, Json]
-) -> Iterator[tuple[Steps, str, Json]]:
-    yield from (((), key, value) for key, value in body.items())
-    for head in dict.fromkeys(o.under[0] for o in table.options if o.under):
-        below = body.get(head)
-        if is_dict(below):
-            yield from (((head,), key, value) for key, value in below.items())
-
-
-def _removed(body: dict[str, Json], under: Steps, key: str) -> dict[str, Json]:
-    if not under:
-        return {k: v for k, v in body.items() if k != key}
-    below = cast("dict[str, Json]", body[under[0]])
-    kept = {k: v for k, v in below.items() if k != key}
-    rest = {k: v for k, v in body.items() if k != under[0]}
-    return {**rest, under[0]: kept} if kept else rest
 
 
 def _sets(place: Place, scope: Scope | None, chosen: Chosen) -> list[Steps]:
