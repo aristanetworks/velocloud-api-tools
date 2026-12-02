@@ -357,7 +357,7 @@ class DeviceSettingsData(VcoModel):
     )
     segments: Annotated[
         list[DeviceSegment],
-        KeyField("segment.name", alt="segment.segment_id", renames=True, lasting=True),
+        KeyField("segment.name", alt="segment.segment_id", lasting=True),
         Provides("segment", key="segment.segment_id"),
     ]
     snmp: Annotated[

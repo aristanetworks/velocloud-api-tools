@@ -265,14 +265,32 @@ def test_a_bad_op_is_a_refused_entry_under_its_selector() -> None:
 
 
 def test_former_names_are_kept_on_an_item_and_printed_back() -> None:
-    document: Json = {"segments": {"Guest": {"_was": ["Visitors", "Old"]}}}
+    filters: Json = {"F2": {"_was": ["F1", "F0"]}}
+    document: Json = {"segments": {"g": {"bgp": {"filters": filters}}}}
     parsed = parse(DEVICE, document, None)
     segments = _field(parsed, "segments")
     assert isinstance(segments, Items)
-    (entry,) = segments.entries
+    (segment,) = segments.entries
+    assert isinstance(segment, ItemStatement)
+    assert isinstance(segment.body, Fields)
+    (bgp,) = segment.body.stated
+    assert isinstance(bgp, Stated)
+    assert isinstance(bgp.value, Fields)
+    (filters_,) = bgp.value.stated
+    assert isinstance(filters_, Stated)
+    assert isinstance(filters_.value, Items)
+    (entry,) = filters_.value.entries
     assert isinstance(entry, ItemStatement)
-    assert (entry.was, entry.body) == (("Visitors", "Old"), Fields(entry.path, ()))
+    assert (entry.was, entry.body) == (("F1", "F0"), Fields(entry.path, ()))
     assert unparse(parsed) == document
+
+
+def test_former_names_on_a_segment_entry_are_refused_naming_the_segment_record() -> (
+    None
+):
+    document: Json = {"segments": {"Guest": {"_was": ["Visitors"]}}}
+    (refused,) = refusals(parse(DEVICE, document, None))
+    assert (refused.rule, refused.data) == ("record", (("record", "segment"),))
 
 
 def test_former_names_on_a_key_of_substance_are_refused() -> None:
@@ -283,7 +301,7 @@ def test_former_names_on_a_key_of_substance_are_refused() -> None:
 
 
 def test_former_names_outside_an_item_body_are_refused() -> None:
-    document: Json = {"segments": {"g": {"_was": ["f"], "bgp": {"_was": ["x"]}}}}
+    document: Json = {"segments": {"g": {"bgp": {"_was": ["x"]}}}}
     assert [r.rule for r in refusals(parse(DEVICE, document, None))] == ["directive"]
 
 

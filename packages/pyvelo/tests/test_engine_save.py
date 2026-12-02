@@ -1181,3 +1181,38 @@ async def test_a_swap_of_two_policy_rule_names_by_their_ids_saves_once_and_then_
     assert {id_: names[id_] for id_ in ids} == ids
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert replay.row.changed is False
+
+
+async def test_a_rule_selector_in_id_form_that_names_nothing_writes_nothing() -> None:
+    client = world(issue_rule_ids=True)
+    unknown = "99999999-9999-4999-8999-999999999999"
+    document = in_global("rules", {unknown: {"priority": "low"}})
+    with pytest.raises(DocumentError) as raised:
+        await save_module_document(client, TARGETS["profile"], "QOS", document)
+    assert raised.value.rule == "no_item"
+    assert updates(client) == []
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"Renamed": {"_was": ["Guest"]}},
+        {"2": {"segment": {"name": "Renamed"}}},
+        {"Renamed": {"segment": {"segmentId": 2}}},
+    ],
+    ids=["former name", "id selector", "stated id"],
+)
+async def test_a_module_never_renames_its_segment_entry_away_from_the_record(
+    entry: dict[str, Any],
+) -> None:
+    client = world()
+    with pytest.raises(DocumentError) as raised:
+        await save_module_document(
+            client, TARGETS["profile"], "QOS", {"segments": entry}
+        )
+    assert (raised.value.rule, raised.value.data["record"]) == ("record", "segment")
+    assert updates(client) == []
+    names = [
+        s["segment"]["name"] for s in stored_data(client, "profile", "QOS")["segments"]
+    ]
+    assert "Guest" in names

@@ -759,6 +759,8 @@ class _Composer:
         q: ItemStatement,
     ) -> tuple[str, ItemStatement] | None:
         mine, first = item
+        if p.was and q.op in {"replace", "delete"}:
+            raise self.refuse(q.path, first)
         if p.op == "delete":
             if q.op == "delete":
                 return mine, p

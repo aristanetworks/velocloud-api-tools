@@ -78,11 +78,23 @@ class QosSegment(Layered[L]):
     segment: SegmentMetadata
     rules: Annotated[
         Additive[list[QosRule]],
-        KeyField("name", alt="rule_logical_id", renames=True, lasting=True),
+        KeyField(
+            "name",
+            alt="rule_logical_id",
+            renames=True,
+            lasting=True,
+            alt_form="uuid",
+        ),
     ] = kind_default(factory=list)
     defaults: Annotated[
         ProfileOnly[list[QosRule] | MISSING],
-        KeyField("name", alt="rule_logical_id", renames=True, lasting=True),
+        KeyField(
+            "name",
+            alt="rule_logical_id",
+            renames=True,
+            lasting=True,
+            alt_form="uuid",
+        ),
         FixedList(editable=("action",)),
     ] = kind_default(MISSING)
     cos_mapping: Annotated[

@@ -99,11 +99,11 @@ def test_qos_segments_and_rules_are_keyed() -> None:
     assert segments.wire == "segments"
     assert isinstance(segments.node, List)
     assert segments.node.identity == Keyed(
-        ("segment.name",), alt="segment.segment_id", renames=True, lasting=True
+        ("segment.name",), alt="segment.segment_id", lasting=True
     )
     rules = cast("Object", segments.node.item).field("rules")
     assert cast("List", rules.node).identity == Keyed(
-        ("name",), alt="rule_logical_id", renames=True, lasting=True
+        ("name",), alt="rule_logical_id", renames=True, lasting=True, alt_form="uuid"
     )
 
 

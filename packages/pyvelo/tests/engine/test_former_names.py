@@ -143,6 +143,75 @@ def test_a_lasting_id_that_names_nothing_is_refused() -> None:
     assert _refusal(QOS, document, stored, PROFILE_QOS) == "no_item"
 
 
+def test_a_selector_in_id_form_that_names_nothing_is_refused() -> None:
+    stored = qos(rule("Web", ruleLogicalId=WEB_ID), rule("Mail", ruleLogicalId=MAIL_ID))
+    document = nest(RULES, {NOBODY_ID: {"priority": "low"}})
+    assert _refusal(QOS, document, stored, PROFILE_QOS) == "no_item"
+
+
+def _two_segments() -> Json:
+    return {
+        "segments": [
+            {"segment": {"segmentId": 0, "name": "Global Segment"}, "rules": []},
+            {"segment": {"segmentId": 1, "name": "Guest"}, "rules": []},
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "segments",
+    [
+        {"Renamed": {"_was": ["Guest"]}},
+        {"1": {"segment": {"name": "Renamed"}}},
+        {"Renamed": {"segment": {"segmentId": 1}}},
+    ],
+    ids=["former name", "id selector", "stated id"],
+)
+def test_a_segment_entry_is_never_renamed(segments: Json) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, {"segments": segments}, _two_segments(), ctx=CTX)
+    assert raised.value.rule == "record"
+    assert raised.value.data["record"] == "segment"
+
+
+def test_a_segment_entry_renamed_by_its_id_names_the_segment() -> None:
+    document: Json = {"segments": {"1": {"segment": {"name": "Renamed"}}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, document, _two_segments(), ctx=CTX)
+    assert raised.value.data == {"record": "segment", "segment": "Guest"}
+
+
+def test_a_segment_entry_selected_by_its_id_is_still_edited() -> None:
+    document: Json = {"segments": {"1": {"rules": {"Web": {"match": {}}}}}}
+    found = cast(
+        "dict[str, list[dict[str, Json]]]",
+        target(QOS, document, _two_segments(), ctx=CTX),
+    )
+    assert found["segments"][1]["segment"] == {"segmentId": 1, "name": "Guest"}
+
+
+@pytest.mark.parametrize(
+    "later",
+    [{"_op": "delete"}, {"_op": "replace", "match": {}, "action": {}}],
+    ids=["delete", "replace"],
+)
+def test_a_later_level_over_an_earlier_former_name_is_refused(later: Json) -> None:
+    p = nest(RULES, {"Voice-HD": {"_was": ["Voice"]}})
+    q = nest(RULES, {"Voice-HD": later})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert raised.value.rule == "compose"
+    assert raised.value.path == RULES.child(ItemStep("Voice-HD"))
+    assert raised.value.data["first"] == 'segments["Global Segment"].rules[Voice-HD]'
+
+
+def test_a_former_name_composed_beside_its_stored_name_is_a_duplicate() -> None:
+    p = nest(RULES, {"Voice": {"priority": "low"}})
+    q = nest(RULES, {"Voice-HD": {"_was": ["Voice"]}})
+    composed = compose(QOS, p, q)
+    assert _refusal(QOS, composed, qos(rule("Voice")), PROFILE_QOS) == "duplicate"
+
+
 def test_a_firewall_id_selector_is_still_not_idempotent() -> None:
     fw_rule: Json = {
         "name": "Web",

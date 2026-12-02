@@ -63,12 +63,14 @@ from pyvelo.engine.pairing import (
     by_lasting_id,
     close_names,
     holding,
+    in_id_form,
     item_step,
     key_fields,
     key_of,
     lasting,
     pair_document,
     position_of,
+    segment_entries,
     selection,
     typed_text,
 )
@@ -1409,7 +1411,8 @@ class _Items:
     def entry(self, statement: ItemStatement | Refused) -> None:
         if isinstance(statement, Refused):
             step = selector_step(cast("str", statement.key))
-            raise DocumentError(self.here.path.child(step), statement.rule)
+            where = self.here.path.child(step)
+            raise DocumentError(where, statement.rule, dict(statement.data))
         selector = statement.selector
         where = self.here.path.child(selector_step(selector.text))
         if self.reader.building and statement.op != "add":
@@ -1502,6 +1505,8 @@ class _Items:
             self.reader.note(where, "nothing_to_delete", names)
             return
         if selector.key is None or selector.index is not None:
+            raise DocumentError(where, "no_item")
+        if in_id_form(self.here, selector.text):
             raise DocumentError(where, "no_item")
         body = _body(statement)
         if lasting(self.here):
@@ -1638,9 +1643,14 @@ class _Items:
         else:
             value = self.reader.item(at, _body(entry.statement), item, prof)
         renamed = key_of(self.here, value, self.scope)
+        was = key_of(self.here, item, self.scope)
+        if entry.kept and renamed != was and segment_entries(self.here):
+            shown: Json = None if was is None else key_shown(was)
+            data: dict[str, Json] = {"record": "segment", "segment": shown}
+            raise DocumentError(entry.where, "record", data)
         if (
             not entry.kept
-            and renamed != key_of(self.here, item, self.scope)
+            and renamed != was
             and Note(entry.where, "not_idempotent") not in self.reader.notes
         ):
             self.reader.note(entry.where, "not_idempotent")

@@ -269,6 +269,9 @@ def test_a_list_value_may_state_the_id_of_a_dropped_item_under_a_new_key(
 @EACH
 def test_a_map_renames_an_item_selected_by_its_id(kind: Kind) -> None:
     statement: Json = {kind.selector(kind.i1): kind.key_body(kind.fresh_key)}
+    if kind is SEGMENTS:
+        assert kind.refusal(statement) == ("record", kind.at(kind.k1))
+        return
     assert kind.pairs(statement) == [
         (kind.k0, kind.i0),
         (kind.fresh_key, kind.i1),

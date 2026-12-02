@@ -903,8 +903,11 @@ class _Expanding:
         stated: Fields,
         stored: Value,
         picked: Mapping[str, _Pick],
+        *,
+        restate: bool = False,
     ) -> None:
         self.place: Place = place
+        self.restate: bool = restate
         self.table: Table = table
         self.look: _Look = look
         self.stated: Fields = stated
@@ -929,6 +932,8 @@ class _Expanding:
         row, option = pick.row, pick.option
         if row is None and option.common is None:
             raise self.refused(pick)
+        if self.restate:
+            return
         if option.name in self.table.refused_choices and (
             _is_nsd(self.table, self.value_of) or not self.leaves_nsd(option)
         ):
@@ -1085,7 +1090,7 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
     _refuse_excluded(place, picked)
     look = _Look(place, scope or Scope())
     now = held(place, scope, stored)
-    expanding = _Expanding(place, table, look, stated, stored, picked)
+    expanding = _Expanding(place, table, look, stated, stored, picked, restate=restate)
     stored_nsd = not restate and _on_nsd_body(table, look.obj, stored)
     sets: Json = {}
     fills: Json = {}

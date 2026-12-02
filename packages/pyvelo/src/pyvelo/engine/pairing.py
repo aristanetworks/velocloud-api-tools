@@ -574,6 +574,25 @@ def lasting(place: Place) -> bool:
     return isinstance(identity, Keyed) and identity.lasting
 
 
+_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+)
+
+
+def in_id_form(place: Place, text: str) -> bool:
+    """Whether the text has the declared form of the list's alt IDs."""
+    identity = _identity(place)
+    if not isinstance(identity, Keyed) or identity.alt_form != "uuid":
+        return False
+    return _UUID.fullmatch(text) is not None
+
+
+def segment_entries(place: Place) -> bool:
+    """Whether the list's items are the entries of enterprise segments."""
+    identity = _identity(place)
+    return isinstance(identity, Keyed) and identity.key == ("segment.name",)
+
+
 def by_lasting_id(
     place: Place, items: Sequence[Json], body: Json, scope: Scope
 ) -> tuple[int, ...] | None:

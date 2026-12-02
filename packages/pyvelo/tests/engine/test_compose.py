@@ -1157,6 +1157,14 @@ def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:
         assert bool(found) is lost, found
 
 
+def test_c8d_holds_an_earlier_choice_that_is_refused_alone() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Web": {"conditional_backhaul": False}})
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    t = _read_in(PROFILE_QOS, compose(QOS, p, q), s)
+    assert c8d_outside(QOS, PROFILE_QOS, (p, q), (s, None, t)) == []
+
+
 def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
     s, p, q = _probe()
     invented = nest(RULES, {"New": body(), "Mail": {"_op": "delete"}})

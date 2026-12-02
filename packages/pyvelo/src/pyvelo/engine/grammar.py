@@ -98,6 +98,12 @@ EXACT = "_exact"
 WAS = "_was"
 
 
+SEGMENT_KEY = ("segment.name",)
+
+
+RECORD: tuple[tuple[str, Json], ...] = (("record", "segment"),)
+
+
 _DIRECTIVES = frozenset((OP, POSITION))
 
 
@@ -271,6 +277,8 @@ def _former(node: List, value: dict[str, Json]) -> tuple[str, ...] | DocumentRul
     identity, was = node.identity, value[WAS]
     if not isinstance(identity, Keyed):
         return "directive"
+    if identity.key == SEGMENT_KEY:
+        return "record"
     if not identity.renames:
         return "substance"
     if OP in value or not is_list(was) or not was:
@@ -291,7 +299,8 @@ def _items(
         if is_dict(value) and WAS in value:
             former = _former(node, value)
             if isinstance(former, str):
-                entries.append(Refused(former, value, selector))
+                data = RECORD if former == "record" else ()
+                entries.append(Refused(former, value, selector, data))
                 continue
             was, plain = former, {k: v for k, v in value.items() if k != WAS}
         op = _op_of(plain)

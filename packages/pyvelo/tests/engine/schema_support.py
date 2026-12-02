@@ -144,10 +144,12 @@ def _identity(identity: object) -> str:
             fold_case=fold_case,
             renames=renames,
             lasting=lasting,
+            alt_form=alt_form,
         ):
+            form = "" if alt_form is None else f" alt_form={alt_form!r}"
             return (
                 f"keyed{list(key)} alt={alt!r} label={label!r} fold_case={fold_case}"
-                f" renames={renames} lasting={lasting}"
+                f" renames={renames} lasting={lasting}{form}"
             )
         case Positional(declared=declared):
             return f"positional declared={declared}"

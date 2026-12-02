@@ -93,6 +93,7 @@ class Keyed:
     fold_case: bool = False
     renames: bool = False
     lasting: bool = False
+    alt_form: Literal["uuid"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,6 +588,7 @@ def _field_identity(fi: FieldInfo) -> Identity | None:
                 spec.fold_case,
                 spec.renames,
                 spec.lasting,
+                spec.alt_form,
             )
         )
     return _LIST_IDENTITIES.get(kind) if kind is not None else None
