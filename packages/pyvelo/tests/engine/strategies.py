@@ -106,6 +106,7 @@ __all__ = [
     "paths",
     "raw_and_edits",
     "reachable",
+    "stored_qos",
     "strip_extras",
     "strip_secrets",
     "three_way_cases",
@@ -1161,6 +1162,12 @@ def choice_cases(draw: st.DrawFn) -> ChoiceCase:
     expanded: Json = {"segments": {segment: {"rules": expanded_items}}}
     event(f"rules with choices: {len(items)}")
     return scope, stored, document, expanded, qos(*cleared_rules)
+
+
+@st.composite
+def stored_qos(draw: st.DrawFn) -> Json:
+    rng = draw(st.randoms(use_true_random=False))
+    return qos(*(_stored_rule(f"Stored {i}", rng) for i in range(rng.randrange(1, 4))))
 
 
 type DocumentCase = tuple[Scope, Json, tuple[Json, ...]]

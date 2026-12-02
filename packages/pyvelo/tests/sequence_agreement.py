@@ -2,17 +2,15 @@ import json
 from collections import Counter
 from collections.abc import Mapping
 
-from pyvelo.engine import layers, legacy
+from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.diff import Edit, Move, Set, diff
 from pyvelo.engine.document import Context, DocumentError, compose, target
 from pyvelo.engine.json import Absent, Json
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object
+from pyvelo.engine.stated import stated
 
-from tests.engine.rows import (  # pyright: ignore[reportImplicitRelativeImport]
-    at_stated_choices,
-)
 from tests.engine.strategies import (  # pyright: ignore[reportImplicitRelativeImport]
     fields_at,
 )
@@ -57,10 +55,31 @@ def _inheritable(root: Object, edit: Edit) -> bool:
     )
 
 
-def _cause(root: Object, docs: tuple[Json, Json], edits: tuple[Edit, ...]) -> str:
+def _chosen(root: Object, ctx: Context, s: Json, docs: tuple[Json, Json]) -> set[Path]:
+    found: set[Path] = set()
+    for doc in docs:
+        for choice in stated(root, doc, s, ctx.scope).chosen:
+            reach = choices.reach(choice.place, ctx.scope, choice.fields, choice.held)
+            found |= reach.places | set(reach.fills)
+    return found
+
+
+def _at_choices(places: set[Path], edits: tuple[Edit, ...]) -> bool:
+    return bool(places) and all(
+        any(e.path.steps[: len(p.steps)] == p.steps for p in places) for e in edits
+    )
+
+
+def _cause(
+    root: Object,
+    ctx: Context,
+    s: Json,
+    docs: tuple[Json, Json],
+    edits: tuple[Edit, ...],
+) -> str:
     if all(isinstance(e, Set) and _is_flag(root, e) for e in edits):
         return "a legacy override flag"
-    if at_stated_choices(root, docs, edits):
+    if _at_choices(_chosen(root, ctx, s, docs), edits):
         return "a choice read once"
     if all(_inheritable(root, e) for e in edits):
         return "an inheritable field"
@@ -82,7 +101,7 @@ def judged(root: Object, ctx: Context, s: Json, p: Json, q: Json) -> str:
         return f"the composition read once refused: {once}"
     edits = diff(root, in_turn, once, ctx.scope)
     if edits:
-        return _cause(root, (p, q), edits)
+        return _cause(root, ctx, s, (p, q), edits)
     if lasting_ids(root, s, in_turn) != lasting_ids(root, s, once):
         return "a lasting ID"
     return AGREE

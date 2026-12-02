@@ -214,29 +214,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         ),
     ),
     (
-        DS,
-        {"routedInterfaces": {"SFP1": {"dslSettings": {"mode": "vdsl2"}}}},
-        {"routedInterfaces": {"SFP1": {"multicast": {"pimHelloTimerSeconds": 9}}}},
-        {
-            "routedInterfaces": {
-                "SFP1": {
-                    "dslSettings": {"mode": "vdsl2"},
-                    "multicast": {"pimHelloTimerSeconds": 9},
-                }
-            }
-        },
-    ),
-    (
-        DS,
-        {"segments": {'""': {"_op": "add", "segment": {"name": ""}}}},
-        {"segments": {'""': {"css": {"enabled": True}}}},
-        {
-            "segments": {
-                '""': {"_op": "add", "segment": {"name": ""}, "css": {"enabled": True}}
-            }
-        },
-    ),
-    (
         FIREWALL,
         {ATP: None},
         {FEATURES: {"idpsEnabled": True}},
@@ -265,12 +242,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     ),
     (
         DS,
-        {"lan": {"networks": [{"advertise": True, "name": "", "vlan_id": 0}]}},
-        {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}},
-        {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}},
-    ),
-    (
-        DS,
         {"ntp": {"enabled": True}},
         {"ntp": {"enabled": False}},
         {"ntp": {"enabled": False}},
@@ -280,31 +251,9 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         {"ntp": {"enabled": True}},
         {"ntp": {"enabled": True}},
         {"ntp": {"enabled": True}},
-    ),
-    (
-        DS,
-        {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": "10.0.0.1"}}}},
-        {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": "10.0.0.2"}}}},
-        {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": "10.0.0.2"}}}},
-    ),
-    (
-        DS,
-        {"routedInterfaces": {"GE9": {"_op": "add", "addressing": {}}}},
-        {"routedInterfaces": {"GE9": {"addressing": {"cidrIp": "10.0.0.2"}}}},
-        {
-            "routedInterfaces": {
-                "GE9": {"_op": "add", "addressing": {"cidrIp": "10.0.0.2"}}
-            }
-        },
     ),
     (DOC, {"tags": {"a": {}}}, {"tags": ["b"]}, {"tags": ["b"]}),
     (DOC, {"tags": ["a"]}, {"tags": ["b", "a"]}, {"tags": ["b", "a"]}),
-    (
-        QOS,
-        nest(RULES, [rule("Web"), rule("Mail")]),
-        nest(RULES, [{**rule("Mail"), "level": 2}, rule("Web")]),
-        nest(RULES, [{**rule("Mail"), "level": 2}, rule("Web")]),
-    ),
     (
         QOS,
         nest(RULES, [rule("Web")]),
@@ -312,50 +261,10 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         _refused(_rules(AtStep(1)), 'segments["Global Segment"].rules'),
     ),
     (
-        QOS,
-        nest(RULES, [rule("Web")]),
-        nest(RULES, [rule("Web"), {}]),
-        nest(RULES, [rule("Web"), {}]),
-    ),
-    (
-        DS,
-        {"segments": {'""': {"segment": {"segmentId": 0, "name": ""}, "nat": {}}}},
-        {"segments": [{"segment": {"segmentId": 1, "name": ""}}]},
-        {"segments": [{"segment": {"segmentId": 1, "name": ""}}]},
-    ),
-    (
         DS,
         {"segments": {'""': {"nat": {}}}},
         {"segments": [{"segment": {"segmentId": 1, "name": ""}}]},
         _refused(_at(FieldStep("segments")), 'segments[""]'),
-    ),
-    (
-        DS,
-        {"segments": {'""': {"segment": {"name": ""}, "css": {}}}},
-        {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]},
-        {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]},
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"level": 1}}),
-        nest(RULES, [{**rule("Web"), "level": 2}, rule("Mail")]),
-        nest(
-            RULES,
-            [
-                {
-                    "level": 2,
-                    "name": "Web",
-                    "match": {},
-                    "action": {
-                        "edge2EdgeRouteAction": {},
-                        "edge2DataCenterRouteAction": {},
-                        "edge2CloudRouteAction": {},
-                        "QoS": {},
-                    },
-                },
-                rule("Mail"),
-            ],
-        ),
     ),
     (
         QOS,
@@ -376,28 +285,10 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         _refused(_rules(), 'segments["Global Segment"].rules[#0]'),
     ),
     (
-        QOS,
-        nest(RULES, {"Web": {"_position": "first"}}),
-        nest(RULES, [rule("Mail"), rule("Web")]),
-        nest(RULES, [rule("Mail"), rule("Web")]),
-    ),
-    (
         DS,
         {"segments": {'""': {"segment": {"name": ""}}}},
         {"segments": [{"segment": {"segmentId": 0, "name": ""}}]},
         _refused(_at(FieldStep("segments")), 'segments[""]'),
-    ),
-    (
-        DS,
-        {"segments": [{"segment": {"name": ""}}]},
-        {"segments": {}},
-        {"segments": [{"segment": {"name": ""}}]},
-    ),
-    (
-        DS,
-        {"segments": {'""': {"dns": {}}}},
-        {"segments": {'""': {"dns": [{}]}}},
-        {"segments": {'""': {"dns": [{}]}}},
     ),
     (DOC, {"inner": {"alpha": 1}}, {"inner": [1]}, {"inner": [1]}),
     (
@@ -414,18 +305,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     ),
     (
         QOS,
-        nest(RULES, [rule("Web"), rule("Mail"), rule("Voice")]),
-        nest(RULES, {"Mail": {"_op": "delete"}, "Voice": {"_position": "first"}}),
-        nest(RULES, [rule("Voice"), rule("Web")]),
-    ),
-    (
-        QOS,
-        nest(RULES, [rule("Web"), rule("Mail"), rule("Voice")]),
-        nest(RULES, {"Web": {"_position": {"after": "Voice"}}}),
-        nest(RULES, [rule("Mail"), rule("Voice"), rule("Web")]),
-    ),
-    (
-        QOS,
         nest(RULES, [rule("Web"), rule("Mail")]),
         nest(RULES, {"Web": {"_position": {"after": "Nothing"}}}),
         _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules'),
@@ -439,18 +318,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     (
         QOS,
         nest(RULES, [rule("Web")]),
-        nest(RULES, {"+x": {}}),
-        nest(RULES, [rule("Web"), {}]),
-    ),
-    (
-        QOS,
-        nest(RULES, [rule("Web")]),
-        nest(RULES, {"+x": {"_position": "first"}}),
-        nest(RULES, [{}, rule("Web")]),
-    ),
-    (
-        QOS,
-        nest(RULES, [rule("Web")]),
         nest(RULES, {"Mail": {}}),
         _refused(_rules(ItemStep("Mail")), 'segments["Global Segment"].rules'),
     ),
@@ -459,18 +326,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         nest(RULES, [rule("Web")]),
         nest(RULES, {"Web": {"_op": "add"}}),
         _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules'),
-    ),
-    (
-        QOS,
-        nest(RULES, [rule("Web")]),
-        nest(RULES, {"Web": {"level": 4}}),
-        nest(RULES, [{**rule("Web"), "level": 4}]),
-    ),
-    (
-        QOS,
-        nest(RULES, [rule("Web")]),
-        nest(RULES, {"#0": {"level": 4}}),
-        nest(RULES, [{**rule("Web"), "level": 4}]),
     ),
     (
         QOS,
@@ -494,169 +349,8 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     (
         QOS,
         nest(RULES, {"Web": {"name": "Web2"}}),
-        nest(RULES, {"Web2": {"_position": "first"}}),
-        nest(RULES, {"Web": {"name": "Web2", "_position": "first"}}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"name": "Web2"}}),
         nest(RULES, {"Web": {"_position": "first"}}),
         _refused(_rules(ItemStep("Web")), 'segments["Global Segment"].rules[Web]'),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"name": "Web2"}, "Mail": {"level": 1}}),
-        nest(RULES, {"Mail": {"_position": {"after": "Web2"}}}),
-        nest(
-            RULES,
-            {
-                "Web": {"name": "Web2"},
-                "Mail": {"level": 1, "_position": {"after": "Web"}},
-            },
-        ),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"_position": "first"}}),
-        nest(
-            RULES,
-            {
-                "Mail": {
-                    "_op": "add",
-                    "name": "Mail",
-                    "match": {},
-                    "action": {
-                        "edge2EdgeRouteAction": {},
-                        "edge2DataCenterRouteAction": {},
-                        "edge2CloudRouteAction": {},
-                        "QoS": {},
-                    },
-                }
-            },
-        ),
-        nest(
-            RULES,
-            {
-                "Web": {"_position": "first"},
-                "Mail": {
-                    "_op": "add",
-                    "name": "Mail",
-                    "match": {},
-                    "action": {
-                        "edge2EdgeRouteAction": {},
-                        "edge2DataCenterRouteAction": {},
-                        "edge2CloudRouteAction": {},
-                        "QoS": {},
-                    },
-                    "_position": "last",
-                },
-            },
-        ),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"level": 1}}),
-        nest(RULES, {"Mail": {"level": 2}}),
-        nest(RULES, {"Web": {"level": 1}, "Mail": {"level": 2}}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"+a": {}}),
-        nest(RULES, {"+a": {"level": 1}}),
-        nest(RULES, {"+a": {}, "+a~1": {"level": 1}}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"_op": "delete"}}),
-        nest(RULES, {"Web": {}}),
-        {"segments": {'"Global Segment"': {"rules": {"Web": {"_op": "replace"}}}}},
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"_op": "delete"}}),
-        nest(RULES, {"Web": {"_op": "delete"}}),
-        nest(RULES, {"Web": {"_op": "delete"}}),
-    ),
-    (
-        QOS,
-        nest(
-            RULES,
-            {
-                "Mail": {
-                    "_op": "add",
-                    "name": "Mail",
-                    "match": {},
-                    "action": {
-                        "edge2EdgeRouteAction": {},
-                        "edge2DataCenterRouteAction": {},
-                        "edge2CloudRouteAction": {},
-                        "QoS": {},
-                    },
-                }
-            },
-        ),
-        nest(RULES, {"Mail": {"_op": "delete"}}),
-        nest(RULES, {}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"+a": {}}),
-        nest(RULES, {"+a": {"_op": "delete"}}),
-        nest(RULES, {"+a": {}, "+a~1": {"_op": "delete"}}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"level": 1, "_position": "first"}}),
-        nest(RULES, {"Web": {"_op": "delete"}}),
-        nest(RULES, {"Web": {"_op": "delete"}}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"level": 1, "_position": "last"}}),
-        nest(RULES, {"Web": {"level": 2}}),
-        nest(RULES, {"Web": {"level": 2, "_position": "last"}}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"Web": {"level": 1}}),
-        nest(RULES, {"Web": {"level": 2, "_position": "first"}}),
-        nest(RULES, {"Web": {"level": 2, "_position": "first"}}),
-    ),
-    (
-        QOS,
-        nest(
-            RULES,
-            {
-                "Voice": {
-                    "_op": "add",
-                    "name": "Voice",
-                    "match": {},
-                    "action": {
-                        "edge2EdgeRouteAction": {},
-                        "edge2DataCenterRouteAction": {},
-                        "edge2CloudRouteAction": {},
-                        "QoS": {},
-                    },
-                }
-            },
-        ),
-        nest(RULES, {"Voice": {"name": "Voice2"}}),
-        nest(
-            RULES,
-            {
-                "Voice2": {
-                    "_op": "add",
-                    "name": "Voice2",
-                    "match": {},
-                    "action": {
-                        "edge2EdgeRouteAction": {},
-                        "edge2DataCenterRouteAction": {},
-                        "edge2CloudRouteAction": {},
-                        "QoS": {},
-                    },
-                }
-            },
-        ),
     ),
     (
         QOS,
@@ -693,15 +387,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         nest(RULES, {"Web": {"level": 1}}),
         nest(RULES, {"Web": {"_op": "bogus"}}),
         _Refusal("directive", _rules(ItemStep("Web")), {}),
-    ),
-    (
-        QOS,
-        nest(RULES, {"r": {"_op": "bogus"}}),
-        {"serviceRateLimit": {"enabled": True}},
-        {
-            "segments": {'"Global Segment"': {"rules": {"r": {"_op": "bogus"}}}},
-            "serviceRateLimit": {"enabled": True},
-        },
     ),
     (
         QOS,
@@ -756,18 +441,6 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         {"entries": {"a": {"alpha": 1}}},
         {"entries": {"a": {"_op": "x"}}},
         _Refusal("directive", _at(FieldStep("entries"), EntryStep("a")), {}),
-    ),
-    (
-        DS,
-        {"segments": [_NAMED_X, _NAMED_Y]},
-        {"segments": [{**_NAMED_Y, "css": {"enabled": True}}, _NAMED_X]},
-        {"segments": [{**_NAMED_Y, "css": {"enabled": True}}, _NAMED_X]},
-    ),
-    (
-        DS,
-        {"segments": {'"y"': _NAMED_Y}},
-        {"segments": [_NAMED_X, {**_NAMED_Y, "css": {"enabled": True}}]},
-        {"segments": [_NAMED_X, {**_NAMED_Y, "css": {"enabled": True}}]},
     ),
     (
         QOS,

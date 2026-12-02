@@ -46,6 +46,7 @@ from .document_support import (
     EDGE_QOS,
     PROFILE_QOS,
     QOS,
+    QOS_RULE,
     ROUTES,
     RULES,
     over,
@@ -54,6 +55,7 @@ from .document_support import (
     rules_of,
 )
 from .laws import judged
+from .rows import leaf_steps, with_value
 from .strategies import PROPERTY_SETTINGS
 from .test_choices import with_tags
 from .test_templates import template_of
@@ -632,13 +634,13 @@ def expanded_row(scope: Scope, held: dict[str, Json], value: Json) -> dict[str, 
         choices.value_text(value)
     ]
     expanded: dict[str, Json] = {}
-    for steps, found in leaves(row.sets):
-        expanded = put(expanded, steps, found)
+    for steps, found in leaf_steps(row.sets):
+        expanded = with_value(QOS_RULE, expanded, steps, found)
     if not isinstance(value, str):
-        expanded = put(expanded, row.target_at, route_config(value))
-    for steps, found in leaves(row.fills):
-        if not stated(held, steps):
-            expanded = put(expanded, steps, found)
+        expanded = with_value(QOS_RULE, expanded, row.target_at, route_config(value))
+    for steps, found in leaf_steps(row.fills):
+        if at(held, ".".join(steps)) is None:
+            expanded = with_value(QOS_RULE, expanded, steps, found)
     return expanded
 
 
@@ -678,33 +680,6 @@ def outside(held: dict[str, Json], value: Json) -> bool:
 def with_flags_only(cfg: dict[str, Json]) -> dict[str, Json]:
     keep = ("type", "bypassGateway", "backhaulEdgesAutoSelection")
     return {k: v for k, v in cfg.items() if k in keep}
-
-
-def leaves(
-    patch: Json, steps: tuple[str, ...] = ()
-) -> list[tuple[tuple[str, ...], Json]]:
-    if is_dict(patch) and patch:
-        return [x for k, v in patch.items() for x in leaves(v, (*steps, k))]
-    return [(steps, patch)] if steps else []
-
-
-def put(body: dict[str, Json], steps: tuple[str, ...], value: Json) -> dict[str, Json]:
-    if len(steps) == 1:
-        return {**body, steps[0]: copy_json(value)}
-    below = body.get(steps[0])
-    return {
-        **body,
-        steps[0]: put(below if is_dict(below) else {}, steps[1:], value),
-    }
-
-
-def stated(held: dict[str, Json], steps: tuple[str, ...]) -> bool:
-    found: Json = held
-    for step in steps:
-        if not is_dict(found) or step not in found:
-            return False
-        found = found[step]
-    return found is not None
 
 
 def says_and_changes(

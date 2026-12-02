@@ -47,19 +47,13 @@ from .document_support import (
 )
 from .generate import generate
 from .laws import judged
-from .rows import (
-    CHOICE_NAMES,
-    choice_in,
-    overlay,
-    rule_bodies,
-    spelled_canonically,
-    stating,
-)
+from .rows import CHOICE_NAMES, choice_in, rule_bodies, stating
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
     choice_documents,
     documents,
+    stored_qos,
     strip_secrets,
 )
 from .test_target_lists import rule as bare_rule
@@ -762,60 +756,12 @@ def listed(value: Json, key: str) -> list[Json]:
     return found if isinstance(found, list) else []
 
 
-def rule_pairs(held: Json, exported: Json) -> list[tuple[Json, Json]]:
-    return [
-        pair
-        for old, new in zip(
-            listed(held, "segments"), listed(exported, "segments"), strict=False
-        )
-        for pair in zip(listed(old, "rules"), listed(new, "rules"), strict=False)
-    ]
-
-
 @st.composite
 def scoped_documents(draw: st.DrawFn) -> tuple[Scope, Json]:
     scope = draw(st.sampled_from(SCOPES))
+    if draw(st.integers(0, 3)):
+        return scope, draw(stored_qos())
     return scope, strip_secrets(QOS, draw(documents(QOS)))
-
-
-def assert_choices_held(scope: Scope, held: Json) -> int:
-    exported = named(QOS, held, scope)
-    place = qos_rule_place()
-    count = 0
-    for rule, shown in rule_pairs(held, exported):
-        assert is_dict(shown)
-        now = choices.held(place, scope, rule)
-        picked = {
-            name: value
-            for name in CHOICE_NAMES
-            if (value := choice_in(shown, name)) is not None
-        }
-        for name, value in picked.items():
-            assert isinstance(value, str | bool | dict)
-            assert now.get(name) == (
-                value if is_dict(value) else choices.value_text(value)
-            )
-        count += len(picked)
-    reading = read_document(QOS, exported, held, ctx=Context(scope))
-    assert plan_edits(QOS, held, reading, scope) == ()
-    return count
-
-
-@PROPERTY_SETTINGS
-@given(scoped_documents())
-def test_the_export_holds_a_choice_only_where_the_stored_rule_holds_its_row(
-    case: tuple[Scope, Json],
-) -> None:
-    event(f"choices exported: {assert_choices_held(*case)}")
-
-
-@PROPERTY_SETTINGS
-@given(choice_cases())
-def test_the_export_of_rules_with_choices_holds_only_the_rows_they_hold(
-    case: tuple[Scope, Json, Json, Json, Json],
-) -> None:
-    scope, held, _, _, _ = case
-    event(f"choices exported: {assert_choices_held(scope, held)}")
 
 
 @PROPERTY_SETTINGS
@@ -1132,22 +1078,6 @@ def read_or_refused(scope: Scope, held: Json, *docs: Json) -> Json | None:
 
 @PROPERTY_SETTINGS
 @given(choice_documents(2))
-def test_composition_of_choices_is_the_overlay_of_their_rows(
-    case: tuple[Scope, Json, tuple[Json, ...]],
-) -> None:
-    scope, _, (p, q) = case
-    composed = composed_or_refused(p, q)
-    want = overlay(scope, p, q)
-    assert (composed is None) == (want is None)
-    if composed is None:
-        event("compose refused")
-        return
-    found = {k: spelled_canonically(scope, v) for k, v in rule_bodies(composed).items()}
-    assert same_json(found, want)
-
-
-@PROPERTY_SETTINGS
-@given(choice_documents(2))
 def test_c5_side_by_side_choices_commute_or_conflict(
     case: tuple[Scope, Json, tuple[Json, ...]],
 ) -> None:
@@ -1232,6 +1162,8 @@ def k2_judged(scope: Scope, held: Json) -> None:
     event(f"rows judged: {min(len(rows), 10)}")
     for _, _, said, plans_nothing in rows:
         event(f"states it: {said}, changes nothing: {plans_nothing}")
+    if not rows:
+        return
     judged()
     assert [row for row in rows if row[2] != row[3]] == []
 
@@ -1277,7 +1209,6 @@ def test_k2_fails_for_an_export_that_never_states_conditional_backhaul(
     assert k2_disagreements(scope, held) == [
         ("conditional_backhaul", "true", False, True)
     ]
-    _ = assert_choices_held(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)

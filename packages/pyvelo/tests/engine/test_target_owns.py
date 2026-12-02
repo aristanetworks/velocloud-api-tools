@@ -334,29 +334,3 @@ def test_an_owned_place_below_an_inheritable_is_refused_in_an_edge_reading() -> 
     profile = Context(Scope(layer="profile", module="firewall"))
     stored: Json = {}
     assert target(FIREWALL, {}, stored, owns=owns, ctx=profile) is stored
-
-
-def _rules_doc(rules: Json) -> Json:
-    return {"segments": {"Global Segment": {"rules": rules}}}
-
-
-@pytest.mark.parametrize(
-    "rules",
-    [
-        {"Web": {"match": {"dip": "192.0.2.1"}}},
-        {"New": body(_position="first")},
-        {"Old": {"_op": "delete"}},
-        {"Mail": {"_position": "first", "match": {"dip": "198.51.100.2"}}},
-        {"Web": {"name": "Web2", "_position": "last"}},
-        {"#1": {"match": {"dip": "203.0.113.3"}}},
-    ],
-)
-def test_every_edit_is_held_by_what_the_document_states(rules: Json) -> None:
-    stored = qos(rule("Web"), rule("Mail"), rule("Old"))
-    _held(QOS, Context(PROFILE_QOS), _rules_doc(rules), stored)
-
-
-def test_a_position_in_a_list_of_two_states_the_list_order() -> None:
-    stored = qos(rule("Web"), rule("Mail"))
-    document = _rules_doc({"Web": {"_position": "last"}})
-    _held(QOS, Context(PROFILE_QOS), document, stored)

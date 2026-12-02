@@ -260,7 +260,8 @@ def _write_agreement(cache: FilePath) -> None:
     if sequence_agreement.SEEN:
         report = sequence_agreement.report_of(sequence_agreement.SEEN)
         target_parity.write_report(cache / "sequence-agreement-report.json", report)
-        _SUMMARY.append(sequence_agreement.summary_line(report))
+        if report["pairs"]:
+            _SUMMARY.append(sequence_agreement.summary_line(report))
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:

@@ -1,4 +1,5 @@
 import itertools
+import os
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -1041,7 +1042,6 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
 @given(pairs())
 def test_c8d_nothing_else_changes(case: Pair) -> None:
     root, ctx, s, (p, q) = case
-    sequence_agreement.record(root, ctx, s, p, q)
     t = _composed_target(case)
     if t is None:
         return
@@ -1049,6 +1049,16 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     between = None if earlier is None else earlier.value
     judged()
     assert c8d_outside(root, ctx.scope, (p, q), (s, between, t)) == []
+
+
+@pytest.mark.skipif(
+    "HYPOTHESIS_MAX_EXAMPLES" not in os.environ, reason="the deep run only"
+)
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_sequence_agreement_report(case: Pair) -> None:
+    root, ctx, s, (p, q) = case
+    sequence_agreement.record(root, ctx, s, p, q)
 
 
 def c8c_outside(
