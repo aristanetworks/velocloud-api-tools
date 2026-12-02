@@ -571,6 +571,7 @@ class Reader:
     segments: list[int | None] = field(default_factory=list[int | None])
     building: int = 0
     index: OwnedIndex | None = None
+    exact_lists: set[Path] = field(default_factory=set[Path])
 
     @property
     def scope(self) -> Scope:
@@ -762,13 +763,20 @@ class Reader:
         if not is_dict(stored):
             return stored
         flags = legacy.flag_fields(obj)
-        return {
-            key: value
-            for key, value in stored.items()
-            if (named := obj.by_key(key)) is None
-            or named in flags
-            or is_owned(field_place(place, named), self.scope)
-        }
+        stated = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
+        kept: dict[str, Json] = {}
+        for key, value in stored.items():
+            named = obj.by_key(key)
+            if named is not None and named.wire in stated and _keyed_objects(named):
+                self.exact_lists.add(place.path.child(FieldStep(named.wire)))
+            elif not (
+                named is None
+                or named in flags
+                or is_owned(field_place(place, named), self.scope)
+            ):
+                continue
+            kept[key] = value
+        return kept
 
     def chosen(
         self,
@@ -1120,6 +1128,18 @@ class Reader:
             filled[id_field.wire] = self.ctx.new_id(here.path)
         return filled
 
+    def replaced(
+        self, here: Place, at: Place, body: Statement, item: Json, profile: Value
+    ) -> Json:
+        """Read an item as new from its template and body, keeping its stored IDs."""
+        key = key_of(here, item, self.scope)
+        if key is not None and key_fields(here) is not None:
+            body = keyed(here, body, key_parts(key), self.scope, at.path, keep=True)
+        value = self.built(at, body, profile, step_text(at.path.steps[-1]), whole=False)
+        for chain in alt_fields(here, item):
+            value = _restored(value, item, chain)
+        return value
+
     def defaulted(self, obj: Object, value: dict[str, Json]) -> dict[str, Json]:
         result = dict(value)
         for named in obj.fields:
@@ -1208,6 +1228,9 @@ class Reader:
                 self.close(here, at.path, result[-1], stored)
                 if _unkeyed(node, here, result[-1], self.scope):
                     self.note(at.path, "not_idempotent")
+            elif here.path in self.exact_lists:
+                result.append(self.replaced(here, at, item, stored[was], prof))
+                self.refuse_fixed(here, at, stored[was], result[-1])
             else:
                 result.append(self.item(at, item, stored[was], prof))
                 self.refuse_fixed(here, at, stored[was], result[-1])
@@ -1478,6 +1501,10 @@ class _Items:
     def whole(self) -> bool:
         return self.reader.owns_place(self.here.path)
 
+    @property
+    def exact(self) -> bool:
+        return self.here.path in self.reader.exact_lists
+
     def reach_owned(self) -> None:
         if not self.reader.owns or self.whole:
             return
@@ -1498,7 +1525,7 @@ class _Items:
     def deleted(self) -> set[int]:
         deleted = {e.slot for e in self.entries if e.statement.op == "delete"}
         deleted.update(self.left)
-        if self.whole:
+        if self.whole or self.exact:
             deleted.update(i for i in range(len(self.stored)) if i not in self.named)
         return deleted
 
@@ -1592,6 +1619,8 @@ class _Items:
             statement = replace(statement, op="merge")
         if statement.op == "add":
             raise DocumentError(where, "exists")
+        if statement.op == "merge" and self.exact:
+            statement = replace(statement, op="replace")
         if index in self.named:
             names: list[Json] = [self.by[index], statement.selector.text]
             raise DocumentError(where, "duplicate", {"names": names})
@@ -1801,15 +1830,7 @@ class _Items:
 
     def replaced(self, at: Place, entry: Entry, item: Json, profile: Value) -> Json:
         body = _body(entry.statement)
-        key = key_of(self.here, item, self.scope)
-        if key is not None and key_fields(self.here) is not None:
-            parts = key_parts(key)
-            body = keyed(self.here, body, parts, self.scope, entry.where, keep=True)
-        text = step_text(entry.where.steps[-1])
-        value = self.reader.built(at, body, profile, text, whole=False)
-        for chain in alt_fields(self.here, item):
-            value = _restored(value, item, chain)
-        return value
+        return self.reader.replaced(self.here, at, body, item, profile)
 
     def ids(self, item: Json) -> tuple[str | None, str | None]:
         key = key_of(self.here, item, self.scope)
@@ -1877,6 +1898,15 @@ def _refuse_too_many(slot: _Slot, outcome: _Outcome) -> None:
         raise DocumentError(
             slot.here.path, "invalid", {"type": "too_long", "max_length": most.count}
         )
+
+
+def _keyed_objects(named: Field) -> bool:
+    node = named.node
+    return (
+        isinstance(node, List)
+        and isinstance(node.identity, Keyed)
+        and bool(node_objects(node.item))
+    )
 
 
 def _restored(value: Json, stored: Json, chain: tuple[Field, ...]) -> Json:

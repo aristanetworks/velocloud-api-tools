@@ -18,7 +18,7 @@ from pyvelo.core import (
 from pyvelo.core.fields import KeyField
 from pyvelo.core.layers import L
 from pyvelo.engine.annotations import ServerOwned
-from pyvelo.engine.diff import Move, Set
+from pyvelo.engine.diff import Move, Set, apply
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -40,6 +40,8 @@ from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, q
 from .schema_support import reachable_classes
 
 UNSCOPED = Scope()
+EDGE_DS = Scope("edge", "deviceSettings")
+DEVICE = schema_of(MODULE_ROOTS["deviceSettings"])
 
 
 class _Probe(VcoModel):
@@ -529,6 +531,39 @@ def test_an_exact_object_on_an_inheritable_edge_field_inherits_then_reads_its_bo
     found = read_document(FIREWALL, doc, stored, ctx=ctx).value
     assert is_dict(found)
     assert found["services"] == {"loggingEnabled": False, "ssh": {"enabled": True}}
+
+
+_BGP_SEGMENT: Json = {
+    "segmentId": 0,
+    "name": "Global Segment",
+    "segmentLogicalId": "x",
+}
+_BGP_DOC: Json = {
+    "segments": {
+        "Global Segment": {"bgp": {"_exact": {"enabled": True, "filters": {"f1": {}}}}}
+    }
+}
+
+
+def _bgp(filters: list[Json], **flags: bool) -> Json:
+    bgp: Json = {"enabled": True, "filters": filters, **flags}
+    return {"segments": [{"segment": _BGP_SEGMENT, "bgp": bgp}]}
+
+
+def test_an_item_named_under_an_exact_object_keeps_its_id_when_read_again() -> None:
+    ctx = Context(EDGE_DS)
+    s: Json = {"segments": [{"segment": _BGP_SEGMENT, "bgp": {"enabled": True}}]}
+    first = read_document(DEVICE, _BGP_DOC, s, ctx=ctx)
+    t = apply(DEVICE, plan_edits(DEVICE, s, first, EDGE_DS), s, EDGE_DS)
+    again = read_document(DEVICE, _BGP_DOC, t, ctx=ctx)
+    assert plan_edits(DEVICE, t, again, EDGE_DS) == ()
+
+
+def test_an_exact_object_replaces_the_item_it_names_and_removes_the_others() -> None:
+    f1: Json = {"name": "f1", "id": "id-1", "rules": [{"action": {}}]}
+    f2: Json = {"name": "f2", "id": "id-2"}
+    found = read_document(DEVICE, _BGP_DOC, _bgp([f1, f2]), ctx=Context(EDGE_DS))
+    assert found.value == _bgp([{"name": "f1", "id": "id-1"}], override=True)
 
 
 def test_an_empty_exact_object_on_an_inheritable_edge_field_inherits() -> None:
