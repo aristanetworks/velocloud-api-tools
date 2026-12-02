@@ -452,9 +452,15 @@ def _agrees(keys: ListKeys, place: Place, items: list[Json], scope: Scope) -> No
             assert keys.holding(items, key) == holding(
                 place, items, key, scope, by_alt=False
             )
+            assert keys.holding(items, key, by_alt=True) == holding(
+                place, items, key, scope
+            )
             texts.append(key_text(key))
         alt = alt_of(place, item, scope)
         if alt is not None:
+            assert keys.holding(items, alt, by_alt=True) == holding(
+                place, items, alt, scope
+            )
             texts.append(key_text(alt))
         for text in texts:
             assert keys.selection(items, text) == selection(place, items, text, scope)

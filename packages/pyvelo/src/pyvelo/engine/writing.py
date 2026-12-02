@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+import functools
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -43,14 +44,11 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.pairing import (
     ListKeys,
-    holding,
     item_step,
     key_fields,
     key_of,
     pair_document,
     pair_items,
-    select,
-    selection,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -158,6 +156,9 @@ def _merged(base: dict[str, Json], over: dict[str, Json]) -> dict[str, Json]:
             _merged(held, value) if is_dict(held) and is_dict(value) else value
         )
     return result
+
+
+type _Keys = tuple[list[Json], Callable[[], ListKeys]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,7 +392,8 @@ class _Writer:
                 return ops
         return self.list_value(place, node, a, b)
 
-    def added(self, place: Place, a: list[Json], b: list[Json], j: int) -> str | None:
+    def added(self, place: Place, stored: _Keys, given: _Keys, j: int) -> str | None:
+        (a, keys_a), (b, keys_b) = stored, given
         chains = key_fields(place)
         key = key_of(place, b[j], self.scope)
         if chains is None or key is None:
@@ -406,9 +408,9 @@ class _Writer:
         text = key_text(key)
         if (
             not writable_selector(place, text)
-            or select(place, b, text, self.scope) != j
-            or selection(place, a, text, self.scope).positions
-            or holding(place, a, key, self.scope)
+            or keys_b().selection(b, text).positions != (j,)
+            or keys_a().selection(a, text).positions
+            or keys_a().holding(a, key, by_alt=True)
         ):
             return None
         return text
@@ -430,12 +432,14 @@ class _Writer:
             return None
         paired = {j: i for i, j in matching.pairs}
         texts: dict[int, str] = {}
+        keys_a = functools.cache(lambda: ListKeys(place, a, self.scope))
+        keys_b = functools.cache(lambda: ListKeys(place, b, self.scope))
         for j in matching.only_b:
-            text = self.added(place, a, b, j)
+            text = self.added(place, (a, keys_a), (b, keys_b), j)
             if text is None or layers.holds_flags(item_place(place, AtStep(j)), b[j]):
                 return None
             texts[j] = text
-        keys = ListKeys(place, a, self.scope)
+        keys = keys_a()
         for j, i in paired.items():
             texts[j] = keys.selector(a, i)
         at = Place(place.path, node, place.field)

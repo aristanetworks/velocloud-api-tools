@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 from hypothesis import given
-from pyvelo.engine import pairing
+from pyvelo.engine import pairing, writing
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import parse, refusals, unparse
@@ -251,3 +251,33 @@ def test_the_writer_keys_rules_named_in_numeric_text_a_fixed_number_of_times(
     large = _keyed_in_a_write(monkeypatch, 2000, prefix="")
     assert large <= 30 * 2000
     assert large / small <= 10.5
+
+
+def _keyed_adding_in_a_write(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+    key_of = pairing.key_of
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return key_of(*args)
+
+    rules: list[dict[str, Json]] = [
+        {"name": f"r{i}", "ruleLogicalId": f"id{i}"} for i in range(n)
+    ]
+    added: list[dict[str, Json]] = [{"name": f"new{i}"} for i in range(n)]
+    stored = qos(*rules)
+    after = qos(*rules, *added)
+    edits = diff(QOS, stored, after, PROFILE_QOS)
+    with monkeypatch.context() as patch:
+        patch.setattr(pairing, "key_of", counted)
+        patch.setattr(writing, "key_of", counted)
+        document(QOS, edits, stored, PROFILE_QOS)
+    return calls[0]
+
+
+def test_writing_many_added_rules_keys_each_list_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _keyed_adding_in_a_write(monkeypatch, 500)
+    large = _keyed_adding_in_a_write(monkeypatch, 2000)
+    assert large / small <= 4.5

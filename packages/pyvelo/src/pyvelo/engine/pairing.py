@@ -941,8 +941,16 @@ class ListKeys:
             return self._at[token][0]
         return self._tokens.index(token)
 
-    def holding(self, items: Sequence[Json], key: KeyValue) -> tuple[int, ...]:
+    def holding(
+        self, items: Sequence[Json], key: KeyValue, *, by_alt: bool = False
+    ) -> tuple[int, ...]:
         """The items that hold a key, as a scan of the list finds them."""
+        found = self._holding(items, key)
+        if found or not by_alt:
+            return found
+        return tuple(self._held_scalars(items, key, alt_of))
+
+    def _holding(self, items: Sequence[Json], key: KeyValue) -> tuple[int, ...]:
         if self._scanned(key):
             return tuple(_matches(self._place, items, key, self._scope))
         token = self._token(key)
