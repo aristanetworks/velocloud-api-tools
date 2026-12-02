@@ -1,0 +1,149 @@
+{
+  "template": {
+    "match": {
+      "ipVersion": "IPv4v6",
+      "sip": "any",
+      "sipV6": "any",
+      "ssm": "255.255.255.255",
+      "sip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "s_rule_type": "prefix",
+      "sInterface": "",
+      "sport_low": -1,
+      "sport_high": -1,
+      "svlan": -1,
+      "dip": "any",
+      "dipV6": "any",
+      "dsm": "255.255.255.255",
+      "dip_prenat_enabled": 0,
+      "dip_prenat_enabledV6": 0,
+      "d_rule_type": "prefix",
+      "dInterface": "",
+      "dport_low": -1,
+      "dport_high": -1,
+      "dvlan": -1,
+      "appid": -1,
+      "classid": -1,
+      "dscp": -1,
+      "hostname": "",
+      "os_version": -1,
+      "proto": -1
+    },
+    "action": {
+      "routeType": "edge2Any",
+      "QoS": {
+        "type": "transactional",
+        "txScheduler": {
+          "bandwidth": -1,
+          "bandwidthCapPct": -1,
+          "burst": -1,
+          "latency": -1,
+          "priority": "low",
+          "queueLen": -1
+        },
+        "rxScheduler": {
+          "bandwidth": -1,
+          "bandwidthCapPct": -1,
+          "burst": -1,
+          "latency": -1,
+          "priority": "low",
+          "queueLen": -1
+        }
+      },
+      "sla": {
+        "latencyMs": "0",
+        "jitterMs": "0",
+        "lossPct": "0.0"
+      },
+      "edgeToEdgeEncryption": true,
+      "allowConditionalBh": false,
+      "userDisableConditionalBh": false,
+      "natIpVersion": null,
+      "nat": {
+        "sourceIp": "no",
+        "destIp": "no"
+      },
+      "natV6": {
+        "sourceIp": "no",
+        "destIp": "no"
+      },
+      "edge2EdgeRouteAction": {
+        "interface": "auto",
+        "subinterfaceId": -1,
+        "linkInternalLogicalId": "auto",
+        "linkPolicy": "auto",
+        "routeCfg": {},
+        "routePolicy": "auto",
+        "serviceGroup": "ALL",
+        "vlanId": -1,
+        "wanlink": "auto",
+        "wanLinkName": "",
+        "linkCosLogicalId": null,
+        "linkOuterDscpTag": null,
+        "linkInnerDscpTag": null,
+        "icmpLogicalId": null
+      },
+      "edge2DataCenterRouteAction": {
+        "interface": "auto",
+        "subinterfaceId": -1,
+        "linkInternalLogicalId": "auto",
+        "linkPolicy": "auto",
+        "routeCfg": {},
+        "routePolicy": "auto",
+        "serviceGroup": "ALL",
+        "vlanId": -1,
+        "wanlink": "auto",
+        "wanLinkName": "",
+        "linkCosLogicalId": null,
+        "linkOuterDscpTag": null,
+        "linkInnerDscpTag": null,
+        "icmpLogicalId": null
+      },
+      "edge2CloudRouteAction": {
+        "interface": "auto",
+        "subinterfaceId": -1,
+        "linkInternalLogicalId": "auto",
+        "linkPolicy": "auto",
+        "routeCfg": {},
+        "routePolicy": "gateway",
+        "serviceGroup": "ALL",
+        "vlanId": -1,
+        "wanlink": "auto",
+        "wanLinkName": "",
+        "linkCosLogicalId": null,
+        "linkOuterDscpTag": null,
+        "linkInnerDscpTag": null,
+        "icmpLogicalId": null
+      }
+    }
+  },
+  "variants": {
+    "at": "match.ipVersion",
+    "drop": {
+      "IPv4": [
+        "match.sipV6",
+        "match.sip_prenat_enabledV6",
+        "match.dipV6",
+        "match.dip_prenat_enabledV6"
+      ],
+      "IPv6": [
+        "match.sip",
+        "match.sip_prenat_enabled",
+        "match.dip",
+        "match.dip_prenat_enabled"
+      ]
+    }
+  },
+  "family_change": {
+    "drop": {
+      "IPv4": ["match.sipV6", "match.dipV6", "action.natV6"],
+      "IPv6": ["match.sip", "match.dip", "action.nat"]
+    },
+    "reset": {
+      "IPv4v6": {
+        "action.nat": {"sourceIp": "no", "destIp": "no"},
+        "action.natV6": {"sourceIp": "no", "destIp": "no"}
+      }
+    }
+  }
+}

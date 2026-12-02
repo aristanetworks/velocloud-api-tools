@@ -1,0 +1,226 @@
+from typing import Annotated, Any, cast
+
+import pytest
+from pydantic import Field
+from pyvelo.client.models.configuration import (
+    DeviceSettingsData,
+    FirewallData,
+    QosData,
+)
+from pyvelo.client.models.configuration.device_settings.segment import (
+    DeviceSegment,
+    SegmentOspf,
+)
+from pyvelo.client.models.configuration.qos.rule import QosRule
+from pyvelo.core import ByPresence, EdgeLocal, Layered, VcoModel, get_key_spec
+from pyvelo.core.layers import Edge
+from pyvelo.engine.annotations import (
+    Default,
+    Equivalent,
+    Layering,
+    LegacyContextDefault,
+    LegacyEdgeLocal,
+    LegacyNormalizer,
+    LegacyOverrideFlag,
+    OwnOrder,
+    Presence,
+    Readded,
+    Resolve,
+    ServerOwned,
+)
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    ROOTS,
+    Keyed,
+    List,
+    Map,
+    Opaque,
+    Scalar,
+    SchemaError,
+    Union,
+    schema_of,
+)
+
+from .schema_support import MARKER_READERS, reachable_classes
+
+
+def test_an_inheritable_field_has_its_layering_and_display_default() -> None:
+    field = schema_of(FirewallData).field("syslog_forwarding")
+    layering = field.annotation(Layering)
+    assert layering is not None
+    assert layering.kind == "inheritable"
+    assert layering.encoding == Presence(null_inherits=True)
+    assert field.annotation(Default) is not None
+
+
+def test_the_stateful_group_and_its_members() -> None:
+    groups = {g.name: g for g in schema_of(FirewallData).groups}
+    assert groups["stateful"].anchor == "stateful_firewall_settings"
+    assert "stateful_firewall_enabled" in groups["stateful"].members
+
+
+def test_authority_becomes_resolve() -> None:
+    fields = schema_of(FirewallData).fields
+    assert [f.attr for f in fields if f.annotation(Resolve)] == ["firewall_enabled"]
+
+
+def test_a_qos_rule_id_is_server_owned() -> None:
+    assert (
+        schema_of(QosRule).field("rule_logical_id").annotation(ServerOwned)
+        == ServerOwned()
+    )
+
+
+def test_an_old_world_class_has_legacy_markers_and_no_layering() -> None:
+    fields = [
+        f
+        for cls in reachable_classes((DeviceSettingsData,))
+        for f in schema_of(cls).fields
+    ]
+    assert any(f.annotation(LegacyOverrideFlag) for f in fields)
+    assert not any(f.annotation(Layering) for f in fields)
+
+
+def test_a_layered_class_has_no_legacy_markers() -> None:
+    fields = [
+        f
+        for cls in reachable_classes((QosData, FirewallData))
+        if issubclass(cls, Layered)
+        for f in schema_of(cls).fields
+    ]
+    legacy = (
+        LegacyOverrideFlag,
+        LegacyEdgeLocal,
+        LegacyContextDefault,
+        LegacyNormalizer,
+    )
+    assert not any(f.annotation(kind) for f in fields for kind in legacy)
+
+
+def test_every_marker_is_translated() -> None:
+    for cls in reachable_classes(ROOTS):
+        for name, fi in cls.model_fields.items():
+            if get_key_spec(fi) is not None:
+                assert isinstance(
+                    cast("List", schema_of(cls).field(name).node).identity, Keyed
+                )
+            for reader, kind in MARKER_READERS:
+                if reader(fi):
+                    assert schema_of(cls).field(name).annotation(kind) is not None, (
+                        cls,
+                        name,
+                        kind,
+                    )
+
+
+def test_a_context_default_that_cannot_be_built_is_absent() -> None:
+    found = (
+        schema_of(DeviceSettingsData)
+        .field("radio_settings")
+        .annotation(LegacyContextDefault)
+    )
+    assert found is not None
+    assert found.profile_absent
+    assert found.profile is None
+    assert found.edge_absent
+
+
+class _LegacyOnLayered(Layered[Edge]):
+    value: Annotated[int, EdgeLocal()] = 0
+
+
+class _LayeredOnPlain(VcoModel):
+    value: Annotated[bool, ByPresence()] = False
+
+
+class _UnknownCoreMarker(VcoModel):
+    value: Annotated[int, type("Unknown", (), {"__module__": "pyvelo.core.fake"})()] = 0
+
+
+class _AnyInAUnion(VcoModel):
+    value: int | Any
+
+
+def test_a_legacy_marker_on_a_layered_class_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_LegacyOnLayered\.value: EdgeLocal"):
+        _ = schema_of(_LegacyOnLayered).fields
+
+
+def test_a_layered_marker_on_a_plain_class_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_LayeredOnPlain\.value: ByPresence"):
+        _ = schema_of(_LayeredOnPlain).fields
+
+
+def test_an_unknown_core_marker_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_UnknownCoreMarker\.value: Unknown"):
+        _ = schema_of(_UnknownCoreMarker).fields
+
+
+def test_any_in_a_union_is_not_a_scalar() -> None:
+    node = schema_of(_AnyInAUnion).field("value").node
+    assert isinstance(node, Union)
+    assert [type(v) for v in node.variants] == [Scalar, Opaque]
+
+
+class _Passthrough(VcoModel):
+    ids: Annotated[list[int], OwnOrder(), Readded(("edge",))] = Field(
+        default_factory=list
+    )
+    name: Annotated[str, Equivalent("fold", lambda v: v)] = ""
+
+
+class _OwnOrderOnAScalar(VcoModel):
+    value: Annotated[int, OwnOrder()] = 0
+
+
+def test_a_display_default_is_for_the_profile_and_composed_layers() -> None:
+    default = schema_of(FirewallData).field("syslog_forwarding").annotation(Default)
+    assert default is not None
+    assert default.layers == ("profile", "composed")
+
+
+def test_a_pydantic_default_is_for_every_layer() -> None:
+    default = schema_of(QosRule).field("name").annotation(Default)
+    assert default is None or default.layers is None
+
+
+def test_ecmp_and_ospf_v6_are_readded() -> None:
+    assert schema_of(DeviceSegment).field("ecmp").annotation(Readded) == Readded(
+        ("profile",)
+    )
+    assert schema_of(SegmentOspf).field("v6_detail").annotation(Readded) == Readded()
+
+
+def test_an_engine_annotation_on_a_field_follows_the_translated_ones() -> None:
+    fields = schema_of(_Passthrough)
+    assert fields.field("ids").annotations[-2:] == (OwnOrder(), Readded(("edge",)))
+    assert fields.field("name").annotation(Equivalent) == Equivalent(
+        "fold", lambda v: [v]
+    )
+    assert fields.field("ids").annotation(Default) == Default([])
+    assert fields.field("ids").annotations.index(Default([])) < fields.field(
+        "ids"
+    ).annotations.index(OwnOrder())
+
+
+def test_own_order_on_a_field_that_is_not_a_list_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_OwnOrderOnAScalar\.value: OwnOrder"):
+        _ = schema_of(_OwnOrderOnAScalar).fields
+
+
+def test_a_map_of_anything_is_a_map() -> None:
+    nodes = [f.node for cls in reachable_classes(ROOTS) for f in schema_of(cls).fields]
+    assert any(isinstance(n, Map) and isinstance(n.value, Opaque) for n in nodes)
+
+
+def test_every_module_has_its_root() -> None:
+    assert set(MODULE_ROOTS) == {
+        "deviceSettings",
+        "QOS",
+        "firewall",
+        "WAN",
+        "controlPlane",
+        "imageUpdate",
+        "managementPlane",
+    }
+    assert all(cls in ROOTS for cls in MODULE_ROOTS.values())

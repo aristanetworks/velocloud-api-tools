@@ -9,6 +9,7 @@ dev = [
     "pytest-asyncio>=1.3.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.15.8",
+    "hypothesis>=6.170.24",
 ]
 
 [tool.uv.sources]
@@ -47,6 +48,9 @@ ignore = [
     "S301",    # tests pickle objects they made, to check that they copy
     "S311",    # seeded random drives the property tests
     "ASYNC240", # a test lists its own tmp directory; nothing else runs on its loop
+]
+"packages/pyvelo/src/pyvelo/engine/**" = [
+    "D1",  # comments policy: a docstring only where the code and types cannot say it
 ]
 "packages/pyvelo/src/pyvelo/client/enums/event.py" = [
     "S105",    # VCO event names, such as PASSWORD_RESET, not passwords

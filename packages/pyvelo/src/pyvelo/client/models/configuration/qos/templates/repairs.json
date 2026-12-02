@@ -1,0 +1,37 @@
+{
+  "repairs": [
+    {
+      "kind": "hubs_auto",
+      "when": {
+        "action": {
+          "edge2CloudRouteAction": {"routeCfg": {"backhaulEdgesAutoSelection": true}}
+        }
+      },
+      "names": {"listed": "action.edge2CloudRouteAction.routeCfg.backhaulEdges"},
+      "reason": "hubs",
+      "fix": {"network_service": {"backhaul": {"hubs": "{names}"}}}
+    },
+    {
+      "kind": "nsd_via_edge_auto",
+      "when": {
+        "action": {
+          "routeType": "edge2DataCenter",
+          "edge2DataCenterRouteAction": {"routePolicy": "auto"}
+        }
+      },
+      "names": {
+        "held": "nsd",
+        "with": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "direct"}}}
+      },
+      "reason": "nsd",
+      "fix": {"match": {"nsd": "{name}"}}
+    },
+    {
+      "kind": "nsd_kind_layout",
+      "when": {"action": {"routeType": "edge2DataCenter"}},
+      "names": {"held": "nsd", "kind": "other"},
+      "reason": "nsd",
+      "fix": {"match": {"nsd": "{name}"}}
+    }
+  ]
+}

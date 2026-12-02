@@ -1,0 +1,555 @@
+import json
+import random
+from collections.abc import Iterator, Sequence
+from typing import cast
+
+import pytest
+from hypothesis import find, given
+from hypothesis import strategies as st
+from pyvelo.client.models.configuration import (
+    DeviceSettingsData,
+    FirewallData,
+    QosData,
+)
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, document, target
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.normalize import new_item_id_field
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.records import DocumentError
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Keyed,
+    List,
+    Map,
+    Node,
+    Object,
+    Tuple,
+    Union,
+    schema_of,
+)
+
+from .document_support import css_config
+from .generate import generate, text
+from .mutate import MUTATIONS, edit
+from .strategies import (
+    LAW_MODULES,
+    PROPERTY_SETTINGS,
+    conforms,
+    documents,
+    documents_and_edits,
+    edited,
+    expected_refusal,
+    opaque_json,
+    reachable,
+    values,
+)
+
+ROOT_SCHEMAS = [schema_of(cls) for cls in MODULE_ROOTS.values()]
+LAW_SCHEMAS = [schema_of(MODULE_ROOTS[module]) for module in LAW_MODULES]
+DEVICE = schema_of(DeviceSettingsData)
+QOS = schema_of(QosData)
+QOS_DOC = generate(QOS, random.Random(3), extras=True)
+
+
+def depth_of(value: Json) -> int:
+    if is_list(value):
+        return 1 + max(map(depth_of, value), default=0)
+    if is_dict(value):
+        return 1 + max(map(depth_of, value.values()), default=0)
+    return 0
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.sampled_from(LAW_SCHEMAS).flatmap(lambda r: st.tuples(st.just(r), documents(r)))
+)
+def test_documents_have_their_root_shape(case: tuple[Object, Json]) -> None:
+    root, doc = case
+    assert conforms(root, doc)
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.sampled_from(LAW_SCHEMAS).flatmap(
+        lambda r: st.tuples(st.just(r), documents_and_edits(r))
+    )
+)
+def test_an_edited_document_keeps_its_shape_and_differs(
+    case: tuple[Object, tuple[Json, Json]],
+) -> None:
+    root, (doc, changed) = case
+    assert conforms(root, changed)
+    assert not same_json(doc, changed)
+
+
+def test_keyed_items_have_distinct_keys() -> None:
+    rules = cast(
+        "List",
+        cast("Object", cast("List", schema_of(QosData).field("segments").node).item)
+        .field("rules")
+        .node,
+    )
+
+    @PROPERTY_SETTINGS
+    @given(values(rules))
+    def check(items: Json) -> None:
+        names = [
+            cast("dict[str, Json]", i).get("name") for i in cast("list[Json]", items)
+        ]
+        present = [n for n in names if n is not None]
+        assert len(present) == len(set(map(json.dumps, present)))
+
+    check()
+
+
+def pick_variant(union: Union, value: Json) -> Node | None:
+    if union.tag is not None:
+        index = union.tag.read(value) if is_dict(value) else None
+        return None if index is None else union.variants[index]
+    shaped = Object | Map if is_dict(value) else List | Tuple if is_list(value) else ()
+    return next((v for v in union.variants if isinstance(v, shaped)), None)
+
+
+def children(node: Node, value: Json) -> Iterator[tuple[Node, Json]]:
+    if isinstance(node, Union):
+        variant = pick_variant(node, value)
+        if variant is not None:
+            yield variant, value
+    elif isinstance(node, Object) and is_dict(value):
+        yield from ((f.node, value[f.wire]) for f in node.fields if f.wire in value)
+    elif isinstance(node, List) and is_list(value):
+        yield from ((node.item, item) for item in value)
+    elif isinstance(node, Map) and is_dict(value):
+        yield from ((node.value, item) for item in value.values())
+    elif isinstance(node, Tuple) and is_list(value):
+        yield from zip(node.items, value, strict=False)
+
+
+def keyed_lists(node: Node, value: Json) -> Iterator[tuple[List, list[Json]]]:
+    if isinstance(node, List) and isinstance(node.identity, Keyed) and is_list(value):
+        yield node, value
+    for child, item in children(node, value):
+        yield from keyed_lists(child, item)
+
+
+def read_attrs(node: Node, item: Json, dotted: str) -> Value:
+    current: Value = item
+    for attr in dotted.split("."):
+        target = pick_variant(node, current) if isinstance(node, Union) else node
+        if not (isinstance(target, Object) and is_dict(current)):
+            return ABSENT
+        f = next((f for f in target.fields if f.attr == attr), None)
+        if f is None or f.wire not in current:
+            return ABSENT
+        node, current = f.node, current[f.wire]
+    return current
+
+
+def canon(value: Value, *, fold: bool) -> str:
+    if isinstance(value, Absent):
+        return "absent"
+    if isinstance(value, str) and fold:
+        value = value.lower()
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        value = float(value)
+    return json.dumps(value)
+
+
+def assert_distinct_keys(root: Object, doc: Json) -> int:
+    several = 0
+    for node, items in keyed_lists(root, doc):
+        identity = cast("Keyed", node.identity)
+        fold = identity.fold_case
+        keys: list[tuple[str, ...]] = []
+        alts: list[str] = []
+        for item in items:
+            parts = [read_attrs(node.item, item, path) for path in identity.key]
+            assert not any(isinstance(p, Absent) for p in parts)
+            keys.append(tuple(canon(p, fold=fold) for p in parts))
+            alt = read_attrs(node.item, item, identity.alt) if identity.alt else ABSENT
+            if not isinstance(alt, Absent):
+                alts.append(canon(alt, fold=False))
+        assert len(keys) == len(set(keys))
+        assert len(alts) == len(set(alts))
+        several += len(items) > 1
+    return several
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.sampled_from(LAW_SCHEMAS).flatmap(
+        lambda r: st.tuples(st.just(r), documents_and_edits(r))
+    )
+)
+def test_every_keyed_list_has_distinct_keys_and_alt_keys(
+    case: tuple[Object, tuple[Json, Json]],
+) -> None:
+    root, (doc, changed) = case
+    _ = assert_distinct_keys(root, doc)
+    _ = assert_distinct_keys(root, changed)
+
+
+def test_chained_edits_keep_keys_distinct_and_lists_hold_several_items() -> None:
+    several = 0
+    for seed in range(150):
+        rng = random.Random(seed)
+        for root in ROOT_SCHEMAS:
+            doc = generate(root, rng, extras=True)
+            several += assert_distinct_keys(root, doc)
+            for _ in range(3):
+                doc = edit(root, doc, rng)
+                several += assert_distinct_keys(root, doc)
+    assert several > 1000
+
+
+def test_no_stored_rule_is_drawn_with_an_empty_rule_id() -> None:
+    held = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        for cls in (FirewallData, QosData):
+            root = schema_of(cls)
+            doc = generate(root, rng, extras=True)
+            for _ in range(3):
+                held += doc_holds_rule_id(doc)
+                assert '"ruleLogicalId": ""' not in json.dumps(doc)
+                doc = edit(root, doc, rng)
+    assert held > 100
+
+
+def doc_holds_rule_id(doc: Json) -> int:
+    return json.dumps(doc).count('"ruleLogicalId"')
+
+
+def list_at(root: Object, *path: str) -> List:
+    node = root
+    for attr in path[:-1]:
+        node = cast("Object", node.field(attr).node)
+    return cast("List", node.field(path[-1]).node)
+
+
+SEGMENT = cast("Object", list_at(DEVICE, "segments").item)
+TAGGED_LISTS = [
+    list_at(DEVICE, "lan", "interfaces"),
+    list_at(DEVICE, "routed_interfaces"),
+    list_at(SEGMENT, "routes", "nsd"),
+]
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.sampled_from(TAGGED_LISTS).flatmap(
+        lambda node: st.tuples(st.just(node), values(node))
+    )
+)
+def test_a_value_of_a_callable_tagged_union_is_read_as_its_variant(
+    case: tuple[List, Json],
+) -> None:
+    node, items = case
+    union = cast("Union", node.item)
+    assert union.tag is not None
+    for item in cast("list[Json]", items):
+        index = union.tag.read(item)
+        assert index is not None
+        assert conforms(union.variants[index], item)
+
+
+def test_every_variant_of_a_callable_tagged_union_is_generated() -> None:
+    for node in TAGGED_LISTS:
+        union = cast("Union", node.item)
+        assert union.tag is not None
+        seen: set[int | None] = set()
+        for seed in range(200):
+            items = generate(node, random.Random(seed))
+            seen.update(union.tag.read(item) for item in cast("list[Json]", items))
+        assert seen == set(range(len(union.variants)))
+
+
+def test_documents_carry_extra_keys() -> None:
+    _ = find(
+        documents(QOS),
+        lambda doc: "__extra_1" in cast("dict[str, Json]", doc),
+        settings=PROPERTY_SETTINGS,
+    )
+
+
+@PROPERTY_SETTINGS
+@given(opaque_json())
+def test_opaque_json_is_json_of_depth_at_most_three(value: Json) -> None:
+    assert depth_of(value) <= 3
+    assert same_json(json.loads(json.dumps(value)), value)
+
+
+def test_edits_run_outside_hypothesis() -> None:
+    for seed in range(40):
+        rng = random.Random(seed)
+        root = ROOT_SCHEMAS[seed % len(ROOT_SCHEMAS)]
+        doc = generate(root, rng, extras=True)
+        before = copy_json(doc)
+        changed = edit(root, doc, rng)
+        assert same_json(doc, before)
+        assert conforms(root, changed)
+        assert not same_json(doc, changed)
+
+
+def test_an_edit_leaves_the_edited_document_alone() -> None:
+    rng = random.Random(7)
+    doc = generate(QOS, rng, extras=True)
+    before = copy_json(doc)
+    for _ in range(20):
+        _ = edit(QOS, doc, rng)
+    assert same_json(doc, before)
+
+
+def test_an_edit_of_a_document_the_generator_never_makes() -> None:
+    odd: Json = {
+        "segments": [
+            {"segment": {"name": 5, "segmentId": None}, "rules": "not a list"},
+            7,
+            None,
+            {"rules": [{"name": "a"}, {"name": "a"}, 3, None]},
+        ],
+        "unknown": [1, {"x": None}],
+    }
+    for seed in range(40):
+        rng = random.Random(seed)
+        changed = edit(QOS, odd, rng)
+        assert not same_json(odd, changed)
+
+
+@PROPERTY_SETTINGS
+@given(documents_and_edits(QOS, max_depth=1))
+def test_an_edit_always_differs_even_for_a_small_document(
+    case: tuple[Json, Json],
+) -> None:
+    doc, changed = case
+    assert not same_json(doc, changed)
+
+
+@PROPERTY_SETTINGS
+@given(st.just(QOS_DOC).flatmap(lambda doc: edited(QOS, doc)))
+def test_edited_edits_a_given_document(changed: Json) -> None:
+    assert conforms(QOS, changed)
+    assert not same_json(QOS_DOC, changed)
+
+
+def test_generated_device_settings_have_keyed_lists_of_several_items() -> None:
+    def several(doc: Json) -> bool:
+        segments = cast("dict[str, Json]", doc).get("segments", [])
+        return len(cast("list[Json]", segments)) >= 2
+
+    _ = find(documents(DEVICE), several, settings=PROPERTY_SETTINGS)
+
+
+def test_a_failing_document_shrinks_to_a_small_one() -> None:
+    def has_segment(doc: Json) -> bool:
+        return bool(cast("dict[str, Json]", doc).get("segments"))
+
+    found = find(documents(DEVICE), has_segment, settings=PROPERTY_SETTINGS)
+    assert len(json.dumps(found)) < 1000
+
+
+def test_every_kind_of_edit_applies_to_some_document() -> None:
+    applied: set[str] = set()
+    for root in (DEVICE, QOS):
+        for seed in range(100):
+            rng = random.Random(seed)
+            doc = generate(root, rng, extras=True)
+            applied.update(
+                mutation.__name__
+                for mutation in MUTATIONS
+                if mutation(root, doc, rng) is not ABSENT
+            )
+    assert applied == {mutation.__name__ for mutation in MUTATIONS}
+
+
+def repeated_item_ids(node: Node, value: Json) -> int:
+    found = 0
+    if isinstance(node, List) and is_list(value):
+        ids: list[str] = []
+        for item in value:
+            variant = (
+                pick_variant(node.item, item)
+                if isinstance(node.item, Union)
+                else node.item
+            )
+            id_field = (
+                new_item_id_field(variant) if isinstance(variant, Object) else None
+            )
+            if id_field is not None and is_dict(item) and id_field.wire in item:
+                ids.append(json.dumps(item[id_field.wire]))
+        found += len(ids) - len(set(ids))
+    return found + sum(
+        repeated_item_ids(child, item) for child, item in children(node, value)
+    )
+
+
+def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:
+    repeated = 0
+    for seed in range(200):
+        rng = random.Random(seed)
+        for module, cls in MODULE_ROOTS.items():
+            root, scope = schema_of(cls), Scope("profile", module)
+            here = generate(root, rng, extras=True)
+            for _ in range(3):
+                here = reachable(root, here, edit(root, here, rng), scope)
+                repeated += repeated_item_ids(root, here)
+    assert repeated == 0
+
+
+class _FirstChoice:
+    def choice[T](self, seq: Sequence[T], /) -> T:
+        return seq[0]
+
+    def randrange(self, start: int, stop: int | None = None, /) -> int:
+        del stop
+        return start
+
+    def random(self) -> float:
+        return 0.0
+
+
+def test_a_named_text_is_drawn_from_the_non_empty_words_at_once() -> None:
+    assert text(_FirstChoice(), named=True) == "a"
+    assert not text(_FirstChoice())
+
+
+_AUTO_AT = Path(
+    (
+        FieldStep("segments"),
+        AtStep(0),
+        FieldStep("rules"),
+        AtStep(0),
+        FieldStep("action"),
+        FieldStep("edge2CloudRouteAction"),
+        FieldStep("routeCfg"),
+        FieldStep("backhaulEdgesAutoSelection"),
+    )
+)
+
+
+def _auto_rules(*names: str) -> Json:
+    config: Json = {"backhaulEdgesAutoSelection": True}
+    rules: list[Json] = [
+        {"name": name, "action": {"edge2CloudRouteAction": {"routeCfg": config}}}
+        for name in names
+    ]
+    return {"segments": [{"rules": rules}]}
+
+
+def test_a_deprecated_form_a_rule_newly_states_is_outside_the_domain() -> None:
+    error = DocumentError(_AUTO_AT, "deprecated")
+    assert expected_refusal(QOS, error, _auto_rules(), _auto_rules("A"), Scope())
+
+
+def test_a_deprecated_refusal_of_a_rule_stored_with_the_form_is_not_expected() -> None:
+    error = DocumentError(_AUTO_AT, "deprecated")
+    s, t = _auto_rules("B", "A"), _auto_rules("A", "B")
+    assert not expected_refusal(QOS, error, s, t, Scope())
+
+
+_EDGE_DS = Scope("edge", "deviceSettings")
+_ZSCALER_READ: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {}}
+_GENERIC: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {}, "IPSECPROP": {}}
+_DH_ADDED: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}}
+
+
+def _ike_at(key: str, segment: str = "a") -> Path:
+    return Path(
+        (
+            FieldStep("segments"),
+            ItemStep(segment),
+            FieldStep("css"),
+            FieldStep("config"),
+            FieldStep("IKEPROP"),
+            FieldStep(key),
+        )
+    )
+
+
+def _excused(error: DocumentError, s: Json, t: Json) -> bool:
+    return expected_refusal(DEVICE, error, s, t, _EDGE_DS)
+
+
+def test_the_pinned_variant_defect_is_refused_and_excused() -> None:
+    s, t = css_config(_ZSCALER_READ), css_config(_DH_ADDED)
+    doc = document(DEVICE, diff(DEVICE, s, t, _EDGE_DS), s, _EDGE_DS)
+    with pytest.raises(DocumentError) as raised:
+        _ = target(DEVICE, doc, s, ctx=Context(_EDGE_DS))
+    assert raised.value.rule == "unknown_key"
+    assert raised.value.path == _ike_at("DHGroup")
+    assert _excused(raised.value, s, t)
+
+
+def test_a_generic_ike_key_on_a_config_read_as_zscaler_is_outside_the_domain() -> None:
+    error = DocumentError(_ike_at("DHGroup"), "unknown_key")
+    assert _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
+
+
+def test_an_unknown_ike_key_on_a_generic_config_is_not_expected() -> None:
+    error = DocumentError(_ike_at("DHGroup"), "unknown_key")
+    assert not _excused(error, css_config(_GENERIC), css_config(_DH_ADDED))
+
+
+def test_a_zscaler_config_on_another_segment_does_not_excuse_a_generic_one() -> None:
+    error = DocumentError(_ike_at("DHGroup", "b"), "unknown_key")
+    s = css_config(_ZSCALER_READ, _GENERIC)
+    t = css_config(_ZSCALER_READ, _DH_ADDED)
+    assert not _excused(error, s, t)
+
+
+def test_an_ike_key_the_zscaler_kind_knows_is_not_expected() -> None:
+    error = DocumentError(_ike_at("protocolVersion"), "unknown_key")
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"protocolVersion": 2}})
+    assert not _excused(error, css_config(_ZSCALER_READ), t)
+
+
+def test_another_rule_at_the_defect_path_is_not_expected() -> None:
+    error = DocumentError(_ike_at("DHGroup"), "directive")
+    assert not _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
+
+
+def test_a_path_not_ending_in_an_ike_key_is_not_expected() -> None:
+    at = (*_ike_at("DHGroup").steps[:-2], FieldStep("IPSECPROP"), FieldStep("x"))
+    error = DocumentError(Path(at), "unknown_key")
+    assert not _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
+
+
+def test_an_ike_key_no_variant_knows_is_not_expected() -> None:
+    error = DocumentError(_ike_at("bogus"), "unknown_key")
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"bogus": 2}})
+    assert not _excused(error, css_config(_ZSCALER_READ), t)
+
+
+def _areas(value: Json) -> Iterator[Json]:
+    if is_list(value):
+        for item in value:
+            yield from _areas(item)
+    elif is_dict(value):
+        for key, item in value.items():
+            if key == "ospf" and is_dict(item) and is_list(item.get("area")):
+                yield item["area"]
+            yield from _areas(item)
+
+
+def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
+    drawn = 0
+    for seed in range(150):
+        rng = random.Random(seed)
+        doc = generate(DEVICE, rng, extras=True)
+        for _ in range(4):
+            areas = list(_areas(doc))
+            assert all(len(cast("list[Json]", area)) <= 1 for area in areas)
+            drawn += sum(1 for area in areas if area)
+            doc = edit(DEVICE, doc, rng)
+    assert drawn > 50

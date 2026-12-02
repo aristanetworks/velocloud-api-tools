@@ -1,0 +1,1197 @@
+import ast
+import itertools
+import uuid
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, replace
+from typing import Any, cast
+
+import pytest
+from hypothesis import assume, event, given, reject
+from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine import pairing
+from pyvelo.engine.change import Change, three_way
+from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.diff import (
+    Add,
+    Clash,
+    Edit,
+    EditError,
+    Move,
+    Remove,
+    Replace,
+    Set,
+    apply,
+    apply_checked,
+    diff,
+    diff_at,
+    place_at,
+)
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    nest,
+    plan_edits,
+    read_document,
+    target,
+)
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
+from pyvelo.engine.normalize import default_of, own_order
+from pyvelo.engine.owned import OwnedPlace
+from pyvelo.engine.pairing import value_at
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Place, Scope
+from pyvelo.engine.schema import Object, schema_of
+from pyvelo.engine.stated import stated
+
+from .document_names import is_segment_entry, names_of
+from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
+from .document_support import rules_of as qos_rules
+from .laws import judged
+from .strategies import PROPERTY_SETTINGS, ThreeWayCase, three_way_cases
+from .test_names import LOOKUP
+from .test_owners import engine_sources
+from .test_target_lists import rule
+
+CTX = Context(PROFILE_QOS)
+DEVICE = schema_of(DeviceSettingsData)
+FW_CTX = Context(PROFILE_FW)
+GLOBAL: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
+OUTBOUND = Path(
+    (FieldStep("segments"), ItemStep("Global Segment"), FieldStep("outbound"))
+)
+
+
+def _rules(document: Json) -> Json:
+    return nest(RULES, document)
+
+
+def _applied(document: Json, stored: Json, ctx: Context = CTX) -> Json:
+    return target(QOS if ctx is CTX else FIREWALL, document, stored, ctx=ctx)
+
+
+def _dscp(value: Json, name: str) -> Value:
+    found = next(r for r in qos_rules(value) if is_dict(r) and r["name"] == name)
+    assert is_dict(found)
+    match = found["match"]
+    assert is_dict(match)
+    return match.get("dscp", ABSENT)
+
+
+def _names(value: Json) -> list[Json]:
+    return [r["name"] for r in qos_rules(value) if is_dict(r)]
+
+
+def _rule_at(value: Json, name: str) -> dict[str, Any]:
+    found = next(r for r in qos_rules(value) if is_dict(r) and r["name"] == name)
+    assert is_dict(found)
+    return found
+
+
+def _changed(value: Json, name: str, **match: Json) -> Json:
+    changed = copy_json(value)
+    _rule_at(changed, name)["match"].update(match)
+    return changed
+
+
+def _qos(before: Json | None, after: Json, now: Json) -> Change:
+    return three_way(QOS, before, after, now, ctx=CTX)
+
+
+def _fw_rule(name: str, **extra: Json) -> dict[str, Json]:
+    return {"name": name, "match": {}, "action": {"allow_or_deny": "allow"}, **extra}
+
+
+def _allowed() -> dict[str, Json]:
+    return {"action": {"allow_or_deny": "allow"}}
+
+
+def _firewall(*rules: dict[str, Json]) -> Json:
+    segment: dict[str, Json] = {**GLOBAL, "outbound": list(rules)}
+    return {"segments": [segment]}
+
+
+def _outbound(document: Json) -> dict[str, Json]:
+    return {"segments": {"Global Segment": {"outbound": document}}}
+
+
+def _fw_names(value: Any) -> list[Any]:
+    [segment] = value["segments"]
+    return [r["name"] for r in segment["outbound"]]
+
+
+def test_drift_at_a_place_both_documents_state_alike_is_reported_and_kept() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    after = _rules({"Web": {"match": {"dscp": 12}}, "Mail": {"match": {"dscp": 10}}})
+    applied = _applied(before, qos(rule("Web"), rule("Mail")))
+    now = _changed(applied, "Mail", dscp=20)
+    change = _qos(before, after, now)
+    sets = [cast("Set", e) for e in (*change.intent, *change.drift)]
+    assert [(type(e), e.after) for e in sets[:1]] == [(Set, 12)]
+    assert [(e.path.steps[-3], e.before, e.after) for e in sets[1:]] == [
+        (ItemStep("Mail"), 10, 20)
+    ]
+    assert change.clashes == ()
+    assert change.reverting == ()
+    assert (_dscp(change.payload, "Web"), _dscp(change.payload, "Mail")) == (12, 20)
+    assert change.two_way is False
+
+
+def test_a_field_the_before_stated_and_the_after_leaves_out_takes_its_default() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Web")))
+    change = _qos(before, _rules({"Web": {}}), now)
+    assert _dscp(change.payload, "Web") == -1
+    assert change.drift == ()
+
+
+def test_a_field_with_no_default_the_after_leaves_out_is_released() -> None:
+    before = _rules({"Web": {"action": {"routePolicy": "auto"}}})
+    now = _applied(before, qos(rule("Web")))
+    assert _rule_at(now, "Web")["action"]["routePolicy"] == "auto"
+    change = _qos(before, _rules({"Web": {}}), now)
+    assert change.intent == ()
+    assert change.payload == now
+    where = RULES.child(ItemStep("Web")).child(FieldStep("action"))
+    assert [(n.path, n.rule) for n in change.notes] == [
+        (where.child(FieldStep("routePolicy")), "released")
+    ]
+
+
+@pytest.mark.parametrize("service", ["ssh", "snmp"])
+def test_dropping_a_required_field_with_no_default_keeps_it(service: str) -> None:
+    before: Json = {"services": {service: {"enabled": True}}}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    change = three_way(FIREWALL, before, {}, now, ctx=FW_CTX)
+    assert (change.intent, change.clashes) == ((), ())
+    assert change.payload == now
+    assert [n.rule for n in change.notes] == ["released"]
+
+
+def test_an_edge_inheritable_field_the_after_leaves_out_inherits() -> None:
+    ctx = Context(Scope("edge", "firewall"))
+    before: Json = {"syslog_forwarding": True}
+    now = target(FIREWALL, before, _firewall(), ctx=ctx)
+    change = three_way(FIREWALL, before, {}, now, ctx=ctx)
+    inherited = target(FIREWALL, {"syslog_forwarding": None}, now, ctx=ctx)
+    assert change.payload != now
+    assert diff(FIREWALL, inherited, change.payload, ctx.scope) == ()
+
+
+def test_an_item_the_before_stated_and_the_after_leaves_out_is_removed() -> None:
+    before = _rules({"Web": {}, "Mail": {}})
+    now = _applied(before, qos(rule("Web"), rule("Mail"), rule("Voice")))
+    change = _qos(before, _rules({"Web": {}}), now)
+    assert [type(e) for e in change.intent] == [Remove]
+    assert _names(change.payload) == ["Web", "Voice"]
+
+
+def test_a_rule_the_before_created_and_the_after_drops_is_removed() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail")))
+    change = _qos(before, {}, now)
+    assert [(type(e), e.path.steps[-1]) for e in change.intent] == [
+        (Remove, ItemStep("Web"))
+    ]
+    assert _names(change.payload) == ["Mail"]
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [{"segmentId": 0}, {"segmentId": 0, "name": "Global Segment"}],
+)
+def test_rules_the_before_stated_go_when_the_after_lists_their_segment_without_them(
+    selector: Json,
+) -> None:
+    rules: Json = [{"name": "1", **_allowed()}, {"name": "2", **_allowed()}]
+    before: Json = {"segments": [{**GLOBAL, "outbound": rules}]}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    after: Json = {"segments": [{"segment": selector}]}
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert {(type(e), e.path) for e in change.intent} == {
+        (Remove, OUTBOUND.child(ItemStep("1"))),
+        (Remove, OUTBOUND.child(ItemStep("2"))),
+    }
+    assert _fw_names(change.payload) == []
+
+
+@pytest.mark.parametrize("after", [{}, {"atp_enabled": True}])
+def test_leaving_a_segment_out_keeps_its_entry_and_what_the_vco_added(
+    after: Json,
+) -> None:
+    before = _outbound({"Web": _allowed()})
+    now = target(FIREWALL, before, _firewall(_fw_rule("Old")), ctx=FW_CTX)
+    cast("Any", now)["segments"][0]["outbound"].append(_fw_rule("Vco"))
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert [
+        (type(e), e.path.steps[-1]) for e in change.intent if not isinstance(e, Set)
+    ] == [(Remove, ItemStep("Web"))]
+    assert [e.path for e in change.intent if isinstance(e, Set)] == (
+        [Path((FieldStep("atp_enabled"),))] if after else []
+    )
+    assert _fw_names(change.payload) == ["Old", "Vco"]
+
+
+def test_leaving_a_qos_segment_out_removes_only_the_rules_the_before_named() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Old")))
+    qos_rules(now).append(rule("Voice"))
+    plan = plan_row("QOS", now, {}, CTX, before=before)
+    assert [(type(e), e.path.steps[-1]) for e in plan.edits] == [
+        (Remove, ItemStep("Web"))
+    ]
+    assert _names(plan.payload) == ["Old", "Voice"]
+
+
+def test_a_segment_entry_the_before_added_is_kept_when_the_after_leaves_it_out() -> (
+    None
+):
+    before = _outbound({"Web": _allowed()})
+    now = target(FIREWALL, before, {"segments": []}, ctx=FW_CTX)
+    change = three_way(FIREWALL, before, {}, now, ctx=FW_CTX)
+    assert cast("Any", change.payload)["segments"][0]["segment"]["name"] == (
+        "Global Segment"
+    )
+    assert _fw_names(change.payload) == []
+
+
+@pytest.mark.parametrize(
+    "after",
+    [{"segments": {"Global Segment": {"rules": {"Web": {"match": {"dscp": 1}}}}}}, {}],
+    ids=["mapping form", "nothing"],
+)
+def test_a_segment_entry_selector_in_the_before_is_never_owned(after: Json) -> None:
+    web: Json = {"name": "Web", "match": {"dscp": 1}}
+    before: Json = {"segments": [{**GLOBAL, "rules": [web]}]}
+    now = _applied(before, qos(rule("Web")))
+    change = _qos(before, after, now)
+    assert change.clashes == ()
+    assert [type(e) for e in change.intent] == ([] if after else [Remove])
+    assert cast("Any", change.payload)["segments"][0]["segment"] == GLOBAL["segment"]
+
+
+def _filters(*names: str) -> Json:
+    found: list[Json] = [
+        {"id": str(uuid.UUID(int=n + 1)), "name": name, "rules": []}
+        for n, name in enumerate(names)
+    ]
+    segment: Json = {
+        "segment": {"segmentId": 0, "name": "g"},
+        "bgp": {"filters": found},
+    }
+    return {"segments": [segment]}
+
+
+def _filter_names(value: Any) -> list[Any]:
+    return [f["name"] for f in value["segments"][0]["bgp"]["filters"]]
+
+
+@pytest.mark.parametrize("order", [("F2", "F0"), ("F0", "F2")])
+def test_a_new_item_beside_one_deleted_in_the_vco_is_no_rename(
+    order: tuple[str, str],
+) -> None:
+    ctx = Context(Scope("profile", "deviceSettings"))
+    stated_filters: Json = {
+        "segments": {"g": {"bgp": {"filters": {"F1": {}, "F2": {}}}}}
+    }
+    now = target(DEVICE, stated_filters, _filters("F1", "F2"), ctx=ctx)
+    del cast("Any", now)["segments"][0]["bgp"]["filters"][0]
+    after: Json = {"segments": {"g": {"bgp": {"filters": {n: {} for n in order}}}}}
+    change = three_way(DEVICE, stated_filters, after, now, ctx=ctx)
+    assert change.clashes == ()
+    assert [type(e) for e in change.intent] == [Remove, Add]
+    assert _filter_names(change.payload) == ["F2", "F0"]
+
+
+def test_the_same_rename_in_the_change_and_the_vco_is_no_clash() -> None:
+    before = _outbound({"Web": _allowed()})
+    after = _outbound({"Site": {"_was": ["Web"], **_allowed()}})
+    now = target(FIREWALL, before, _firewall(_fw_rule("Web")), ctx=FW_CTX)
+    renamed = target(FIREWALL, after, now, ctx=FW_CTX)
+    change = three_way(FIREWALL, before, after, renamed, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert _fw_names(change.payload) == ["Site"]
+    assert diff(FIREWALL, renamed, change.payload, PROFILE_FW) == ()
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [[{"ruleLogicalId": str(uuid.UUID(int=n))} for n in (1, 2)], [{}, {}]],
+)
+def test_a_rename_in_the_vco_and_another_in_the_after_clash(
+    ids: list[dict[str, Json]],
+) -> None:
+    before = _rules({"Web": {"match": {"dscp": 1}}})
+    now = _applied(before, qos(rule("Web", **ids[0]), rule("Mail", **ids[1])))
+    _rule_at(now, "Web")["name"] = "Site"
+    after = _rules({"Portal": {"_was": ["Web"], "match": {"dscp": 1}}})
+    change = _qos(before, after, now)
+    assert change.clashes != ()
+    assert _names(change.payload) == ["Site", "Mail"]
+    assert diff(QOS, now, change.payload, PROFILE_QOS) == ()
+
+
+def test_an_item_deleted_in_the_vco_that_both_documents_state_is_drift_only() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    after = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    applied = _applied(before, qos(rule("Web"), rule("Mail")))
+    now = copy_json(applied)
+    del qos_rules(now)[1]
+    first = _qos(before, after, now)
+    assert (first.intent, first.clashes) == ((), ())
+    assert [(type(e), e.path.steps[-1]) for e in first.drift] == [
+        (Remove, ItemStep("Mail"))
+    ]
+    assert first.payload == now
+    second = _qos(after, after, first.payload)
+    assert second.intent == ()
+    assert second.drift == first.drift
+    assert second.payload == now
+
+
+def _placed() -> tuple[Json, Json]:
+    before = _rules(
+        {
+            "Web": {"match": {"dscp": 10}},
+            "Mail": {"_position": {"after": "Web"}},
+            "Voice": {"_position": {"after": "Mail"}},
+        }
+    )
+    stored = _applied(before, qos(rule("Web"), rule("Mail"), rule("Voice")))
+    assert _names(stored) == ["Web", "Mail", "Voice"]
+    reordered = copy_json(stored)
+    rules = qos_rules(reordered)
+    rules.insert(0, rules.pop(1))
+    return before, reordered
+
+
+def test_a_vco_reorder_keeps_a_value_edit_and_refuses_a_move() -> None:
+    before, now = _placed()
+    edited = _rules(
+        {
+            "Web": {"match": {"dscp": 12}},
+            "Mail": {"_position": {"after": "Web"}},
+            "Voice": {"_position": {"after": "Mail"}},
+        }
+    )
+    change = _qos(before, edited, now)
+    assert change.clashes == ()
+    assert [type(e) for e in change.intent] == [Set]
+    assert [type(e) for e in change.drift] == [Move]
+    assert _names(change.payload) == ["Mail", "Web", "Voice"]
+    assert _dscp(change.payload, "Web") == 12
+    moved = _rules(
+        {
+            "Web": {"match": {"dscp": 10}},
+            "Voice": {"_position": {"after": "Web"}},
+            "Mail": {"_position": {"after": "Voice"}},
+        }
+    )
+    refused = _qos(before, moved, now)
+    assert refused.clashes
+    assert all(c.path.steps[:-1] == RULES.steps for c in refused.clashes)
+    assert refused.payload == now
+
+
+def test_a_change_both_moved_is_refused_with_each_place() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    after = _rules({"Web": {"match": {"dscp": 12}}, "Mail": {"match": {"dscp": 12}}})
+    applied = _applied(before, qos(rule("Web"), rule("Mail")))
+    now = _changed(_changed(applied, "Web", dscp=20), "Mail", dscp=30)
+    change = _qos(before, after, now)
+    dscp = (FieldStep("match"), FieldStep("dscp"))
+    assert change.clashes == (
+        Clash(Path((*RULES.steps, ItemStep("Web"), *dscp)), 10, 12, 20),
+        Clash(Path((*RULES.steps, ItemStep("Mail"), *dscp)), 10, 12, 30),
+    )
+    assert change.payload == now
+    assert change.reverting == ()
+
+
+def test_a_move_both_the_change_and_the_vco_made_is_no_clash() -> None:
+    before = _rules(
+        {
+            "Web": {},
+            "Mail": {"_position": {"after": "Web"}},
+            "Voice": {"_position": {"after": "Mail"}},
+        }
+    )
+    now = _applied(before, qos(rule("Web"), rule("Mail"), rule("Voice")))
+    rules = qos_rules(now)
+    rules.insert(0, rules.pop(2))
+    after = _rules({"Web": {}, "Mail": {"_position": {"after": "Web"}}, "Voice": {}})
+    change = _qos(before, after, now)
+    assert [type(e) for e in change.intent] == [Move]
+    assert change.clashes == ()
+    assert change.payload == now
+
+
+def test_an_unpositioned_add_beside_a_rule_the_vco_deleted_goes_last() -> None:
+    before = _rules({"Web": {"match": {"dscp": 1}}, "Mail": {"match": {"dscp": 2}}})
+    now = _applied(before, qos(rule("Web"), rule("Mail")))
+    del qos_rules(now)[1]
+    after = _rules(
+        {
+            "Web": {"match": {"dscp": 1}},
+            "Mail": {"match": {"dscp": 2}},
+            "New": {"match": {"dscp": 3}},
+        }
+    )
+    change = _qos(before, after, now)
+    assert change.clashes == ()
+    assert _names(change.payload) == ["Web", "New"]
+
+
+def test_a_rename_while_a_field_both_documents_state_drifted_is_a_key_set() -> None:
+    before = _rules({"A": {"match": {"dscp": 1}}})
+    now = _changed(_applied(before, qos(rule("A"), rule("B"))), "A", dscp=7)
+    change = _qos(before, _rules({"A2": {"_was": ["A"], "match": {"dscp": 1}}}), now)
+    assert change.clashes == ()
+    assert [(type(e), e.path.steps[-2:]) for e in change.intent] == [
+        (Set, (ItemStep("A"), FieldStep("name")))
+    ]
+    assert _names(change.payload) == ["A2", "B"]
+    assert _dscp(change.payload, "A2") == 7
+
+
+def test_a_firewall_rename_while_a_stated_field_drifted_is_a_key_set() -> None:
+    before = _outbound({"A": _allowed()})
+    now = target(FIREWALL, before, _firewall(_fw_rule("A"), _fw_rule("B")), ctx=FW_CTX)
+    cast("Any", now)["segments"][0]["outbound"][0]["action"]["allow_or_deny"] = "deny"
+    after = _outbound({"A2": {"_was": ["A"], **_allowed()}})
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert [type(e) for e in change.intent] == [Set]
+    assert _fw_names(change.payload) == ["A2", "B"]
+
+
+def test_a_scalar_list_value_the_change_edits_is_sent_whole() -> None:
+    before: Json = {"services": {"ssh": {"enabled": True, "allow_selected_ip": ["1"]}}}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    cast("Any", now)["services"]["ssh"]["allowSelectedIp"].append("2")
+    after: Json = {
+        "services": {"ssh": {"enabled": True, "allow_selected_ip": ["1", "3"]}}
+    }
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert [type(e) for e in change.reverting] == [Remove]
+    assert cast("Any", change.payload)["services"]["ssh"]["allowSelectedIp"] == [
+        "1",
+        "3",
+    ]
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        {"atp_enabled": True},
+        {"services": {"snmp": {"enabled": True}}},
+        {"services": {"ssh": {"enabled": False}}},
+    ],
+)
+def test_a_scalar_list_value_the_change_leaves_alone_keeps_its_drift(
+    after: dict[str, Any],
+) -> None:
+    ssh: dict[str, Json] = {"enabled": True, "allow_selected_ip": ["1"]}
+    before: Json = {"services": {"ssh": ssh}}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    cast("Any", now)["services"]["ssh"]["allowSelectedIp"].append("2")
+    services = {**after.get("services", {})}
+    services["ssh"] = {**ssh, **services.get("ssh", {})}
+    change = three_way(
+        FIREWALL, before, {**after, "services": services}, now, ctx=FW_CTX
+    )
+    assert change.clashes == ()
+    assert change.reverting == ()
+    assert len(change.intent) == 1
+    payload = cast("Any", change.payload)["services"]["ssh"]
+    assert payload["allowSelectedIp"] == ["1", "2"]
+
+
+def test_a_list_value_the_change_edits_reverts_an_item_added_in_the_vco() -> None:
+    before = _rules([rule("Web"), rule("Mail")])
+    after = _rules([rule("Web", match={"dscp": 12}), rule("Mail")])
+    now = _applied(before, qos(rule("Web"), rule("Mail")))
+    qos_rules(now).append(rule("Voice"))
+    change = _qos(before, after, now)
+    assert change.clashes == ()
+    assert [type(e) for e in change.drift] == [Add]
+    assert [(type(e), e.path.steps[-1]) for e in change.reverting] == [
+        (Remove, ItemStep("Voice"))
+    ]
+    assert _names(change.payload) == ["Web", "Mail"]
+    assert _dscp(change.payload, "Web") == 12
+
+
+def test_a_list_value_the_change_leaves_alone_keeps_an_item_added_in_the_vco() -> None:
+    before = _outbound([_fw_rule("Web"), _fw_rule("Mail")])
+    after = {**_outbound([_fw_rule("Web"), _fw_rule("Mail")]), "atp_enabled": True}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    cast("Any", now)["segments"][0]["outbound"].append(_fw_rule("Voice"))
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert change.clashes == ()
+    assert change.reverting == ()
+    assert [type(e) for e in change.drift] == [Add]
+    assert [e.path for e in change.intent] == [Path((FieldStep("atp_enabled"),))]
+    assert _fw_names(change.payload) == ["Web", "Mail", "Voice"]
+
+
+def test_one_gone_and_one_new_rule_is_a_likely_rename() -> None:
+    before = _outbound({"Web": {}, "Mail": {}})
+    after = _outbound({"Web": {}, "Post": _allowed()})
+    now = target(
+        FIREWALL, before, _firewall(_fw_rule("Web"), _fw_rule("Mail")), ctx=FW_CTX
+    )
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    likely = [n for n in change.notes if n.rule == "likely_rename"]
+    assert [(n.path, n.names) for n in likely] == [
+        (OUTBOUND.child(ItemStep("Mail")), ("Mail", "Post"))
+    ]
+    assert _fw_names(change.payload) == ["Web", "Post"]
+
+
+def test_no_before_document_is_the_two_way_reading() -> None:
+    now = qos(rule("Web"), rule("Mail"))
+    after = _rules({"Web": {"match": {"dscp": 12}}})
+    change = _qos(None, after, now)
+    assert change.two_way is True
+    assert change.drift == ()
+    assert diff(QOS, now, change.payload, PROFILE_QOS) == change.intent
+    assert diff(QOS, _applied(after, now), change.payload, PROFILE_QOS) == ()
+
+
+@pytest.mark.parametrize(
+    ("after", "edits"),
+    [
+        ({"Web": {"match": {"dscp": 10}}}, []),
+        ({"Web": {"match": {"dscp": 12}}}, [Set]),
+        ({}, [Remove]),
+    ],
+    ids=["restated", "edited", "dropped"],
+)
+def test_an_add_in_the_before_counts_as_done(after: Json, edits: list[type]) -> None:
+    before = _rules({"Web": {"_op": "add", "match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail")))
+    change = _qos(before, _rules(after), now)
+    assert [type(e) for e in change.intent] == edits
+    assert (change.drift, change.clashes) == ((), ())
+
+
+def test_an_add_of_a_new_item_in_the_before_reads_as_the_item_it_made() -> None:
+    before = _rules({"+a": {"_op": "add", "name": "New", "match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail")))
+    change = _qos(before, _rules({"New": {"match": {"dscp": 10}}}), now)
+    assert (change.intent, change.drift, change.notes) == ((), (), ())
+
+
+def test_a_before_placement_whose_anchor_the_vco_deleted_is_dropped() -> None:
+    before = _rules({"Web": {"_position": {"before": "Mail"}, "match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail"), rule("Web"), rule("Voice")))
+    del qos_rules(now)[1]
+    change = _qos(before, _rules({"Web": {"match": {"dscp": 12}}}), now)
+    assert [type(e) for e in change.intent] == [Set]
+    assert (change.drift, change.clashes) == ((), ())
+    assert _names(change.payload) == ["Web", "Voice"]
+
+
+def test_a_before_not_idempotent_to_read_again_is_noted() -> None:
+    web_id = str(uuid.UUID(int=1))
+    stored = _firewall(_fw_rule("Web", ruleLogicalId=web_id))
+    before = _outbound({web_id: {"name": "Web2"}})
+    now = target(FIREWALL, before, stored, ctx=FW_CTX)
+    change = three_way(FIREWALL, before, _outbound({"Web2": {}}), now, ctx=FW_CTX)
+    assert [(n.path, n.rule) for n in change.notes] == [
+        (OUTBOUND.child(ItemStep("Web2")), "not_idempotent")
+    ]
+
+
+def test_a_refusal_reading_the_before_names_the_before() -> None:
+    now = qos(rule("Web"))
+    with pytest.raises(DocumentError) as raised:
+        _ = _qos(_rules({"Web": {"_was": "Old"}}), {}, now)
+    assert raised.value.rule == "directive"
+    assert raised.value.data["document"] == "before"
+
+
+def test_an_anchor_on_an_item_the_after_leaves_out_is_refused_naming_it() -> None:
+    ctx = Context(Scope("edge", "firewall"))
+    forward: Json = {"match": {}, "action": {"type": "port_forwarding"}}
+    stored: Json = {"inbound": [{"name": n, **forward} for n in ("1", "b")]}
+    before: Json = {"inbound": {"b": {"_position": {"after": "1"}}}}
+    added: Json = {"name": "a", **forward, "_position": {"after": "b"}}
+    now = target(FIREWALL, before, stored, ctx=ctx)
+    with pytest.raises(DocumentError) as raised:
+        _ = three_way(FIREWALL, before, {"inbound": {"a": added}}, now, ctx=ctx)
+    assert raised.value.rule == "anchor"
+    assert raised.value.data == {"anchor": "b"}
+
+
+def _imports(source: str) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+    return found
+
+
+def test_the_three_way_reading_is_imported_by_the_row_contract_alone() -> None:
+    sources = engine_sources()
+    importers = {
+        module
+        for module, source in sources.items()
+        if "pyvelo.engine.change" in _imports(source)
+    }
+    assert importers == {"pyvelo.engine.contracts"}
+    for module in ("pyvelo.engine.change", "pyvelo.engine.stated"):
+        assert "pyvelo.engine.repairs" not in _imports(sources[module])
+
+
+def _three_way(case: ThreeWayCase) -> Change:
+    root, ctx, before, after, now, _ = case
+    try:
+        return three_way(root, before, after, now, ctx=_counted(ctx))
+    except DocumentError as error:
+        refused = error
+    event(f"refused: {refused.rule}")
+    if _reads(case, before) and _reads(case, after):
+        event(f"refused though both read: {refused.rule}")
+        if ctx.scope.module in {"QOS", "firewall"}:
+            assert refused.rule not in {"invalid", "exists"}, refused
+    return reject()
+
+
+def _reads(case: ThreeWayCase, document: Json) -> bool:
+    root, ctx, *_, now, _ = case
+    try:
+        read_document(root, document, now, ctx=ctx)
+    except DocumentError:
+        return False
+    return True
+
+
+def _counted(ctx: Context) -> Context:
+    ids = itertools.count()
+    return replace(ctx, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
+
+
+def _idempotent(case: ThreeWayCase, document: Json, stored: Json) -> bool:
+    root, ctx, *_ = case
+    try:
+        reading = read_document(root, document, stored, ctx=ctx)
+    except DocumentError as error:
+        event(f"refused: {error.rule}")
+        return False
+    return not any(n.rule == "not_idempotent" for n in reading.notes)
+
+
+def _without_drift(case: ThreeWayCase) -> bool:
+    root, ctx, before, _, now, _ = case
+    if not _idempotent(case, before, now):
+        return False
+    reading = read_document(root, before, now, ctx=ctx)
+    if plan_edits(root, now, reading, ctx.scope):
+        event("the before reads again to a change")
+        return False
+    return True
+
+
+def _goal(case: ThreeWayCase) -> Json:
+    root, ctx, before, after, now, _ = case
+    held = stated(root, before, now, ctx.scope)
+    places = tuple(OwnedPlace(p) for p in held.owned)
+    return read_document(root, after, now, owns=places, ctx=_counted(ctx)).value
+
+
+def _exact(case: ThreeWayCase, change: Change) -> list[Path]:
+    root, ctx, _, after, now, _ = case
+    lists = names_of(root, after, now, ctx.scope).lists
+    return [at for at in lists if any(_under(e.path, at) for e in change.intent)]
+
+
+def _left_out(case: ThreeWayCase) -> tuple[list[Path], list[Path]]:
+    root, ctx, before, after, now, _ = case
+    named = names_of(root, before, now, ctx.scope)
+    later = names_of(root, after, now, ctx.scope)
+    gone = [
+        path
+        for path in named.items - later.items - named.deleted
+        if isinstance(path.steps[-1], ItemStep)
+        and Path(path.steps[:-1]) not in later.lists
+        and not any(_under(path, whole) for whole in named.whole)
+        and not isinstance(value_at(root, now, path, scope=ctx.scope), Absent)
+    ]
+    return (
+        [p for p in gone if not is_segment_entry(p)],
+        [p for p in gone if is_segment_entry(p)],
+    )
+
+
+def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
+    root, ctx, *_ = case
+    removed, kept = _left_out(case)
+    if removed:
+        event("an item the before named and the after leaves out")
+    if kept:
+        event("a segment entry the after leaves out")
+    for path in removed:
+        assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
+    for path in kept:
+        held = value_at(root, payload, path, scope=ctx.scope)
+        assert not isinstance(held, Absent), path
+
+
+def _under(path: Path, above: Path) -> bool:
+    return path.steps[: len(above.steps)] == above.steps
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP, drifting=False))
+def test_t1_with_no_drift_the_intent_is_the_two_way_reading_owning_the_before(
+    case: ThreeWayCase,
+) -> None:
+    root, ctx, before, after, now, drifted = case
+    assume(not drifted and _without_drift(case))
+    change = _three_way(case)
+    owned = stated(root, before, now, ctx.scope)
+    places = tuple(OwnedPlace(p) for p in owned.owned)
+    reading = read_document(root, after, now, owns=places, ctx=_counted(ctx))
+    alone = _three_way((root, ctx, None, after, now, drifted))
+    two_way = read_document(root, after, now, ctx=_counted(ctx))
+    judged()
+    assert change.intent == plan_edits(root, now, reading, ctx.scope)
+    assert alone.intent == plan_edits(root, now, two_way, ctx.scope)
+    assert alone.drift == ()
+    if not change.clashes:
+        _assert_left_out(case, change.payload)
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP, drifting=False, dropping=True))
+def test_t1_a_place_the_before_stated_and_the_after_leaves_out_is_owned(
+    case: ThreeWayCase,
+) -> None:
+    root, ctx, before, after, now, _ = case
+    assume(_without_drift(case))
+    change = _three_way(case)
+    owned = stated(root, before, now, ctx.scope)
+    places = tuple(OwnedPlace(p) for p in owned.owned)
+    reading = read_document(root, after, now, owns=places, ctx=_counted(ctx))
+    plain = read_document(root, after, now, ctx=_counted(ctx))
+    if diff(root, plain.value, reading.value, ctx.scope) == ():
+        event("the owned places change nothing")
+        return
+    event("the owned places change the reading")
+    judged()
+    assert change.intent == plan_edits(root, now, reading, ctx.scope)
+    assert change.payload == reading.value or not diff(
+        root, reading.value, change.payload, ctx.scope
+    )
+    _assert_left_out(case, change.payload)
+
+
+def _adds_a_held_value(
+    root: Object, now: Json, edits: tuple[Edit, ...], scope: Scope
+) -> bool:
+    for edit in edits:
+        if isinstance(edit, Add):
+            held = value_at(root, now, edit.path, scope=scope)
+            if isinstance(held, list) and edit.item in held:
+                event("an add of a value the list holds")
+                return True
+    return False
+
+
+def _renamed(edit: Set | Replace) -> Set | Replace:
+    steps, after = edit.path.steps, edit.after
+    if len(steps) < 2 or not isinstance(steps[-2], ItemStep):
+        return edit
+    if not isinstance(after, str | int) or isinstance(after, bool):
+        return edit
+    return replace(edit, path=Path((*steps[:-2], ItemStep(after), steps[-1])))
+
+
+def _list_of(edit: Add | Move | Remove) -> Path:
+    return edit.path if isinstance(edit, Add) else Path(edit.path.steps[:-1])
+
+
+def _drifted_lists(change: Change) -> frozenset[Path]:
+    removed = {e.path for e in change.intent if isinstance(e, Remove)}
+    moved = {e for e in change.intent if isinstance(e, Move)}
+    return frozenset(
+        _list_of(e)
+        for e in change.drift
+        if isinstance(e, Add | Move | Remove)
+        and not (isinstance(e, Remove) and e.path in removed)
+        and not (isinstance(e, Move) and e in moved)
+    )
+
+
+def _under_any(path: Path, places: list[Path]) -> bool:
+    return any(_under(path, at) for at in places)
+
+
+@dataclass(slots=True)
+class _Judge:
+    root: Object
+    scope: Scope
+    drifted: frozenset[Path]
+    exact: list[Path]
+    work: Json
+    shared: frozenset[Move] = frozenset()
+    unplaced: frozenset[Path] = frozenset()
+
+    def same(self, path: Path, value: Value) -> bool | None:
+        held = value_at(self.root, self.work, path, scope=self.scope)
+        if isinstance(held, Absent) and isinstance(value, Absent):
+            return True
+        try:
+            again = apply(self.root, [Set(path, held, value)], self.work, self.scope)
+        except EditError:
+            return None
+        return diff(self.root, self.work, again, self.scope) == ()
+
+    def alike(self, path: Path, item: Json) -> bool:
+        place = place_at(self.root, self.work, path, self.scope)
+        held = value_at(self.root, self.work, path, scope=self.scope)
+        if place is None or isinstance(held, Absent):
+            return False
+        return diff_at(place, held, item, self.scope) == ()
+
+    def placed(self, edit: Add | Move, place: Place) -> str:
+        anchored = edit.after is None or not isinstance(
+            value_at(
+                self.root,
+                self.work,
+                _list_of(edit).child(edit.after),
+                scope=self.scope,
+            ),
+            Absent,
+        )
+        if own_order(place) or _under_any(edit.path, self.exact):
+            return "apply" if anchored else "lost"
+        free = isinstance(edit, Add) and edit.after is None
+        if anchored and (free or _list_of(edit) not in self.drifted):
+            return "apply"
+        return "clash"
+
+    def judge(self, edit: Edit) -> tuple[bool, Edit | None]:
+        match edit:
+            case Set() | Replace():
+                return self.value(edit)
+            case Remove():
+                return self.removed(edit)
+            case Add():
+                return self.added(edit, edit.item)
+            case Move():
+                return self.moved(edit)
+
+    def value(self, edit: Set | Replace) -> tuple[bool, Edit | None]:
+        done, was = self.same(edit.path, edit.after), self.same(edit.path, edit.before)
+        if done is None:
+            renamed = _renamed(edit)
+            held = renamed != edit and self.same(renamed.path, edit.after)
+            return not (isinstance(edit.after, Absent) or held), None
+        if done:
+            return False, None
+        return not was, edit if was else None
+
+    def removed(self, edit: Remove) -> tuple[bool, Edit | None]:
+        held = value_at(self.root, self.work, edit.path, scope=self.scope)
+        if isinstance(held, Absent):
+            return False, None
+        return (False, edit) if self.alike(edit.path, edit.item) else (True, None)
+
+    def moved(self, edit: Move) -> tuple[bool, Edit | None]:
+        held = value_at(self.root, self.work, edit.path, scope=self.scope)
+        place = place_at(self.root, self.work, _list_of(edit), self.scope)
+        if isinstance(held, Absent) or place is None or edit in self.shared:
+            return False, None
+        placed = self.placed(edit, place)
+        return placed == "clash", edit if placed == "apply" else None
+
+    def added(self, edit: Add, item: Json) -> tuple[bool, Edit | None]:
+        place = place_at(self.root, self.work, edit.path, self.scope)
+        holder = value_at(self.root, self.work, edit.path, scope=self.scope)
+        if place is None or not isinstance(holder, list):
+            return True, None
+        key = pairing.key_of(place, item, self.scope)
+        at = edit.path if key is None else edit.path.child(ItemStep(key))
+        if key is not None:
+            held = value_at(self.root, self.work, at, scope=self.scope)
+            if not isinstance(held, Absent):
+                return not self.alike(at, item), None
+        placed = self.placed(edit, place)
+        if placed == "lost" or (placed == "clash" and at in self.unplaced):
+            keys = pairing.ListKeys(place, holder, self.scope)
+            last = keys.step(holder, len(holder) - 1) if holder else None
+            return False, replace(edit, after=last)
+        return placed == "clash", edit if placed == "apply" else None
+
+    def run(self, edit: Edit) -> bool:
+        bad, sent = self.judge(edit)
+        if sent is not None:
+            try:
+                self.work = apply(self.root, [sent], self.work, self.scope)
+            except EditError:
+                return True
+        return bad
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
+    root, ctx, _, _, now, _ = case
+    change = _three_way(case)
+    exact = _exact(case, change)
+    scope = ctx.scope
+    assume(not _adds_a_held_value(root, now, change.intent, scope))
+    unplaced = frozenset(names_of(root, case[3], now, scope).unplaced)
+    result, clashes = apply_checked(
+        root,
+        change.intent,
+        now,
+        scope,
+        drift=change.drift,
+        exact=exact,
+        unplaced=tuple(unplaced),
+    )
+    made = {e for e in change.drift if isinstance(e, Move)}
+    shared = frozenset(e for e in change.intent if isinstance(e, Move) and e in made)
+    judge = _Judge(root, scope, _drifted_lists(change), exact, now, shared, unplaced)
+    refused = [edit for edit in change.intent if judge.run(edit)]
+    if refused:
+        event("an edit the stored data refuses")
+    judged()
+    assert bool(clashes) == bool(refused), (clashes, refused)
+    if clashes:
+        assert result is now
+        return
+    assert diff(root, judge.work, result, scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_t4_outside_the_intent_and_exact_places_the_payload_is_as_stored(
+    case: ThreeWayCase,
+) -> None:
+    root, ctx, _, _, now, _ = case
+    change = _three_way(case)
+    assume(not change.clashes)
+    exact = _exact(case, change)
+    goal = _goal(case)
+    judged()
+    for edit in diff(root, now, change.payload, ctx.scope):
+        assert any(_under(edit.path, e.path) for e in change.intent) or any(
+            _under(edit.path, at) for at in exact
+        ), edit
+    for edit in diff(root, change.payload, goal, ctx.scope):
+        assert not any(_under(edit.path, at) for at in exact), edit
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_t5_the_after_document_as_the_before_has_no_intent(
+    case: ThreeWayCase,
+) -> None:
+    root, ctx, _, after, now, _ = case
+    assume(_idempotent(case, after, now))
+    change = _three_way(case)
+    assume(not change.clashes)
+    try:
+        again = three_way(root, after, after, change.payload, ctx=ctx)
+    except DocumentError as error:
+        event(f"refused: {error.rule}")
+        reject()
+    judged()
+    assert again.intent == ()
+
+
+def _removes_only(edit: Edit) -> bool:
+    if not isinstance(edit, Set | Replace):
+        return False
+    was, now = edit.before, edit.after
+    return (
+        isinstance(was, list) and isinstance(now, list) and all(i in was for i in now)
+    )
+
+
+def _resets_to_default(root: Object, payload: Json, edit: Add, scope: Scope) -> bool:
+    place = place_at(root, payload, edit.path, scope)
+    if place is None or place.field is None:
+        return False
+    default = default_of(place.field, scope)
+    held = value_at(root, payload, edit.path, scope=scope)
+    return not isinstance(default, Absent) and held == default
+
+
+def _excused(
+    case: ThreeWayCase,
+    payload: Json,
+    edit: Edit,
+    named: AbstractSet[Path],
+    lists: AbstractSet[Path],
+) -> bool:
+    root, scope = case[0], case[1].scope
+    under = any(_under(edit.path, place) for place in named)
+    if isinstance(edit, Add):
+        return under and _resets_to_default(root, payload, edit, scope)
+    if isinstance(edit, Move):
+        return False
+    return under or (edit.path in lists and _removes_only(edit))
+
+
+def _group_mates(
+    root: Object, now: Json, places: frozenset[Path], scope: Scope
+) -> set[Path]:
+    mates: set[Path] = set()
+    for path in places:
+        step = path.steps[-1] if path.steps else None
+        if not isinstance(step, FieldStep):
+            continue
+        above = Path(path.steps[:-1])
+        place = place_at(root, now, above, scope)
+        obj = None if place is None else place.node
+        if not isinstance(obj, Object) or step.wire not in obj.by_wire_or_key:
+            continue
+        attr = obj.by_wire_or_key[step.wire].attr
+        for group in obj.groups:
+            if attr in group.members:
+                wires = (obj.field(member).wire for member in group.members)
+                mates.update(above.child(FieldStep(wire)) for wire in wires)
+    return mates
+
+
+def _unheld_and_unnamed(case: ThreeWayCase, payload: Json) -> tuple[list[Edit], bool]:
+    root, ctx, before, after, now, _ = case
+    scope = ctx.scope
+    stating = stated(root, after, now, scope)
+    held = stated(root, before, now, scope)
+    naming = names_of(root, before, now, scope)
+    items = {item for item in naming.items if not is_segment_entry(item)}
+    mates = _group_mates(root, now, held.places, scope)
+    named = (
+        (held.places | held.created | held.consequences | naming.whole | items)
+        | set(naming.lists)
+        | mates
+    )
+    sent = diff(root, now, payload, scope)
+    left = [
+        edit
+        for edit in stating.unheld(sent)
+        if not _excused(case, payload, edit, named, held.lists)
+    ]
+    return left, any(not stating.holds(edit) for edit in sent)
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
+    change = _three_way(case)
+    assume(not change.clashes)
+    left, unheld = _unheld_and_unnamed(case, change.payload)
+    if unheld:
+        event("an edit held by what the before stated")
+    judged()
+    assert left == []
+    _assert_left_out(case, change.payload)
+
+
+OSPF_AREA = Path(
+    (
+        FieldStep("models"),
+        EntryStep("edge5X0"),
+        FieldStep("routedInterfaces"),
+        ItemStep("2"),
+        FieldStep("ospf"),
+        FieldStep("area"),
+    )
+)
+
+
+def _ospf_area_case() -> ThreeWayCase:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    stored: Json = {
+        "models": {
+            "edge5X0": {
+                "routedInterfaces": [
+                    {"name": "2", "type": "ge", "ospf": {"enabled": True, "area": [7]}}
+                ],
+                "lan": {"interfaces": []},
+            }
+        }
+    }
+
+    def doc(interface: Json) -> Json:
+        return {"models": {"edge5X0": {"routedInterfaces": [interface]}}}
+
+    before = doc({"name": "2", "ospf": {"area": [3]}})
+    after = doc({"name": "2"})
+    now = target(DEVICE, before, stored, ctx=ctx)
+    return DEVICE, ctx, before, after, now, False
+
+
+def test_an_area_the_after_leaves_out_resets_to_its_default_and_is_excused() -> None:
+    case = _ospf_area_case()
+    root, ctx, before, after, now, _ = case
+    change = three_way(root, before, after, now, ctx=ctx)
+    assert change.clashes == ()
+    sent = diff(root, now, change.payload, ctx.scope)
+    assert [type(e) for e in sent] == [Remove, Add]
+    assert all(e.path.steps[:6] == OSPF_AREA.steps for e in sent)
+    assert value_at(root, change.payload, OSPF_AREA, scope=ctx.scope) == [0]
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    assert left == []
+
+
+def test_a_reset_that_writes_a_value_other_than_the_default_is_not_excused() -> None:
+    case = _ospf_area_case()
+    root, ctx, before, after, now, _ = case
+    change = three_way(root, before, after, now, ctx=ctx)
+    payload = copy_json(change.payload)
+    interface = cast("Any", payload)["models"]["edge5X0"]["routedInterfaces"][0]
+    interface["ospf"]["area"] = [5]
+    left, _ = _unheld_and_unnamed(case, payload)
+    assert [type(e) for e in left] == [Add]
+
+
+def test_an_add_under_a_place_the_before_never_named_is_not_excused() -> None:
+    case = _ospf_area_case()
+    root, ctx, before, after, now, _ = case
+    change = three_way(root, before, after, now, ctx=ctx)
+    payload = copy_json(change.payload)
+    model = cast("Any", payload)["models"]["edge5X0"]
+    model["lan"]["interfaces"].append({"name": "GE3"})
+    left, _ = _unheld_and_unnamed(case, payload)
+    assert [type(e) for e in left] == [Add]
+
+
+def _calls(monkeypatch: pytest.MonkeyPatch, count: int) -> int:
+    counted = [0]
+    real = pairing.key_of
+
+    def key_of(*args: Any) -> Any:
+        counted[0] += 1
+        return real(*args)
+
+    monkeypatch.setattr(pairing, "key_of", key_of)
+    stored = qos(*(rule(f"r{n}", match={"dscp": 1}) for n in range(count)))
+    after = qos(*(rule(f"r{n}", match={"dscp": 2}) for n in range(count)))
+    drifted = qos(*(rule(f"r{n}", match={"dscp": 1}) for n in range(count)))
+    qos_rules(drifted).reverse()
+    edits = diff(QOS, stored, after, PROFILE_QOS)
+    drift = diff(QOS, stored, drifted, PROFILE_QOS)
+    counted[0] = 0
+    result, clashes = apply_checked(QOS, edits, drifted, PROFILE_QOS, drift=drift)
+    assert clashes == ()
+    assert all(_dscp(result, f"r{n}") == 2 for n in range(count))
+    monkeypatch.undo()
+    return counted[0]
+
+
+def test_a_checked_apply_finds_each_item_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    small, large = _calls(monkeypatch, 2500), _calls(monkeypatch, 5000)
+    assert small > 0
+    assert large <= 2 * small + 10, (small, large)

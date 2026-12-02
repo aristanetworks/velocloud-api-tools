@@ -1,0 +1,866 @@
+import dataclasses
+import functools
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType, NoneType
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    NewType,
+    TypeAliasType,
+    TypeIs,
+    cast,
+    get_args,
+    get_origin,
+)
+
+from pydantic import MISSING, BaseModel, Discriminator, RootModel, ValidationError
+from pydantic.alias_generators import to_camel
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined
+
+from pyvelo.client.enums.configuration import PYTHON_MODULE_NAMES
+from pyvelo.client.models import enterprise
+from pyvelo.client.models.configuration import (
+    ControlPlaneData,
+    DeviceSettingsData,
+    FirewallData,
+    ImageUpdateData,
+    ManagementPlaneData,
+    QosData,
+    WanData,
+)
+from pyvelo.client.models.configuration.common import SegmentMetadata
+from pyvelo.client.models.configuration.device_settings import (
+    LoopbackOspf,
+    RoutedInterfaceOspfBase,
+)
+from pyvelo.client.models.configuration.qos import QosRuleAction
+from pyvelo.core import (
+    Layered,
+    VcoModel,
+    discriminator_of,
+    field_kind,
+    get_key_spec,
+    kind_reader,
+    list_kind,
+    union_members,
+    unwrap_annotated,
+    wire_name,
+)
+from pyvelo.core import fields as markers
+from pyvelo.core import layers as core_layers
+from pyvelo.core import owned as core_owned
+from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
+from pyvelo.engine.annotations import (
+    OWNERS,
+    Annotation,
+    Default,
+    Encoding,
+    FixedList,
+    FixedOnceStored,
+    Flag,
+    HubRole,
+    Json,
+    Layering,
+    LegacyContextDefault,
+    LegacyEdgeLocal,
+    LegacyNormalizer,
+    LegacyOverrideFlag,
+    Member,
+    MostItems,
+    Names,
+    NewItemId,
+    OwnOrder,
+    Presence,
+    Provides,
+    RefersTo,
+    RefRow,
+    Resolve,
+    Secret,
+    ServerOwned,
+)
+from pyvelo.engine.json import ABSENT, Value
+
+
+class SchemaError(TypeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Keyed:
+    key: tuple[str, ...]
+    alt: str | None = None
+    label: str | None = None
+    fold_case: bool = False
+    renames: bool = False
+    lasting: bool = False
+    alt_form: Literal["uuid"] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Positional:
+    declared: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class ByValue:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Whole:
+    pass
+
+
+type Identity = Keyed | Positional | ByValue | Whole
+type Node = Scalar | Opaque | List | Tuple | Map | Union | Object
+
+
+@dataclass(frozen=True, slots=True)
+class Scalar:
+    types: tuple[object, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Opaque:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class List:
+    item: Node
+    identity: Identity
+    item_nullable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Tuple:
+    items: tuple[Node, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Map:
+    key: Scalar
+    value: Node
+    value_nullable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Tag:
+    field: str | None
+    read: Callable[[Json], int | None] = dataclasses.field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Union:
+    variants: tuple[Node, ...]
+    tag: Tag | None
+
+
+@dataclass(frozen=True, slots=True)
+class Field:
+    attr: str
+    wire: str
+    keys: tuple[str, ...]
+    node: Node
+    required: bool
+    nullable: bool
+    annotations: tuple[Annotation, ...]
+
+    def annotation[A](self, kind: type[A]) -> A | None:
+        return next((a for a in self.annotations if isinstance(a, kind)), None)
+
+    def held_key(self, value: Mapping[str, object]) -> str | None:
+        return next((k for k in (self.wire, *self.keys) if k in value), None)
+
+    def held_value(self, value: Mapping[str, Json]) -> Value:
+        key = self.held_key(value)
+        return ABSENT if key is None else value[key]
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    name: str
+    anchor: str
+    members: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Object:
+    cls: type[BaseModel]
+
+    @functools.cached_property
+    def fields(self) -> tuple[Field, ...]:
+        return tuple(
+            _read_field(self.cls, attr, fi)
+            for attr, fi in self.cls.model_fields.items()
+        )
+
+    @functools.cached_property
+    def groups(self) -> tuple[Group, ...]:
+        layered = cast("type[Layered[Any]]", self.cls)
+        return tuple(
+            Group(group.name, group.anchor, group.members(layered))
+            for group in sorted(
+                core_owned.groups_of(self.cls).values(), key=lambda g: g.name
+            )
+        )
+
+    @functools.cached_property
+    def _by_attr(self) -> dict[str, Field]:
+        return {f.attr: f for f in self.fields}
+
+    @functools.cached_property
+    def by_wire_or_key(self) -> dict[str, Field]:
+        found: dict[str, Field] = {}
+        for field in self.fields:
+            _ = found.setdefault(field.wire, field)
+        for field in self.fields:
+            for key in field.keys:
+                _ = found.setdefault(key, field)
+        return found
+
+    def field(self, attr: str) -> Field:
+        return self._by_attr[attr]
+
+    def by_key(self, key: str) -> Field | None:
+        return self.by_wire_or_key.get(key)
+
+
+def node_variants(node: Node) -> tuple[Node, ...]:
+    return node.variants if isinstance(node, Union) else (node,)
+
+
+def node_objects(node: Node) -> list[Object]:
+    return [v for v in node_variants(node) if isinstance(v, Object)]
+
+
+@functools.cache
+def schema_of(cls: type[BaseModel]) -> Object:
+    origin = cls.__pydantic_generic_metadata__["origin"]
+    return Object(cls) if origin is None else schema_of(origin)
+
+
+_LIST_IDENTITIES: dict[str, Identity] = {
+    "positional": Positional(),
+    "undeclared": Positional(declared=False),
+    "value": ByValue(),
+    "untyped": Whole(),
+}
+
+
+class _Read(NamedTuple):
+    node: Node
+    nullable: bool
+    missing: bool
+
+
+def _read_field(cls: type[BaseModel], attr: str, fi: FieldInfo) -> Field:
+    where = f"{cls.__module__}.{cls.__qualname__}.{attr}"
+    if not _is_model(cls):
+        raise SchemaError(f"{where}: not a VcoModel")
+    read = _read(_with_field_discriminator(fi), where, _field_identity(fi))
+    keys = dict.fromkeys(
+        key
+        for key in (
+            attr,
+            fi.serialization_alias,
+            fi.validation_alias,
+            to_camel(attr),
+        )
+        if isinstance(key, str) and key
+    )
+    return Field(
+        attr=attr,
+        wire=wire_name(cls, attr),
+        keys=tuple(keys),
+        node=read.node,
+        required=fi.is_required() and not read.missing,
+        nullable=read.nullable,
+        annotations=_annotations(cls, attr, fi, where, read.node),
+    )
+
+
+_LAYERED_ONLY: tuple[type, ...] = (
+    core_owned.ByPresence,
+    core_owned.ByFlag,
+    core_owned.MemberOf,
+    core_layers.Default,
+    core_layers.Authority,
+)
+_LEGACY_ONLY: tuple[type, ...] = (
+    markers.EdgeOnly,
+    markers.ProfileOnly,
+    markers.OverrideFlag,
+    markers.EdgeLocal,
+    markers.Normalizer,
+    markers.ContextDefault,
+)
+_SHARED: tuple[type, ...] = (
+    markers.Alias,
+    markers.KeyField,
+    markers.KeySpec,
+    markers.Positional,
+    markers.ServerOwned,
+    markers.NewItemId,
+    markers.Secret,
+    markers.FixedList,
+    markers.RefersTo,
+    markers.Provides,
+    markers.OwnsRef,
+    markers.RefOnly,
+    markers.HubRole,
+    markers.Resolvable,
+    markers.NameOf,
+)
+
+
+def _check_markers(where: str, found: tuple[object, ...], *, layered: bool) -> None:
+    for marker in found:
+        kind = marker if isinstance(marker, type) else type(marker)
+        if not kind.__module__.startswith("pyvelo.core") or kind.__name__[0] == "_":
+            continue
+        if layered and issubclass(kind, _LEGACY_ONLY):
+            raise SchemaError(f"{where}: {kind.__qualname__} on a layered class")
+        if not layered and issubclass(kind, _LAYERED_ONLY):
+            raise SchemaError(
+                f"{where}: {kind.__qualname__} on a class that is not layered"
+            )
+        if not issubclass(kind, (*_LAYERED_ONLY, *_LEGACY_ONLY, *_SHARED)):
+            raise SchemaError(f"{where}: {kind.__qualname__} has no annotation")
+
+
+def _dump(cls: type[VcoModel], attr: str, value: object) -> Json:
+    adapter = inner_adapter(cls, attr)
+    return cast(
+        "Json", adapter.dump_python(value, mode="json", by_alias=True, warnings=False)
+    )
+
+
+ENGINE_DEFAULTS: Mapping[tuple[type[BaseModel], str], Json] = MappingProxyType(
+    {
+        # Edge: an absent allowConditionalBh reads as true
+        (QosRuleAction, "allow_conditional_bh"): True,
+    }
+)
+
+
+ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
+    {
+        (QosRuleAction, "edge_to_data_center_route_action"): RefRow(
+            "deviceSettings:vpn:dataCenter",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            value="routeCfg.logicalId",
+            scope="segment",
+        ),
+        (QosRuleAction, "edge_to_cloud_route_action"): RefRow(
+            "deviceSettings:dataCenter",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            value="routeCfg.logicalId",
+            scope="segment",
+            types=("cloudSecurityService", "cloudWebSecurityPolicy", "dataCenter"),
+        ),
+    }
+)
+
+
+ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] = (
+    MappingProxyType(
+        {
+            (SegmentMetadata, "name"): FixedOnceStored("segment"),
+            (SegmentMetadata, "segment_id"): FixedOnceStored("segment"),
+        }
+    )
+)
+
+
+ENGINE_MOST_ITEMS: Mapping[tuple[type[BaseModel], str], MostItems] = MappingProxyType(
+    {
+        (RoutedInterfaceOspfBase, "area"): MostItems(1),
+        (LoopbackOspf, "area"): MostItems(1),
+    }
+)
+
+
+def _most_items(cls: type[BaseModel], attr: str) -> MostItems | None:
+    return next(
+        (
+            ENGINE_MOST_ITEMS[base, attr]
+            for base in cls.__mro__
+            if (base, attr) in ENGINE_MOST_ITEMS
+        ),
+        None,
+    )
+
+
+def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
+    if (cls, attr) in ENGINE_DEFAULTS:
+        return Default(ENGINE_DEFAULTS[cls, attr])
+    found = field_kind(fi)
+    value: object
+    if found.kind is core_layers.Kind.INHERITABLE:
+        display = next(
+            (m for m in found.metadata if isinstance(m, core_layers.Default)), None
+        )
+        if display is None:
+            return None
+        value = display.make()
+    elif fi.default is not PydanticUndefined:
+        value = fi.default
+    elif fi.default_factory is not None and not fi.default_factory_takes_validated_data:
+        value = cast("Callable[[], object]", fi.default_factory)()
+    else:
+        return None
+    if value is MISSING:
+        return None
+    return Default(
+        _dump(cls, attr, value),
+        ("profile", "composed") if found.kind is core_layers.Kind.INHERITABLE else None,
+    )
+
+
+def _encoding(cls: type[VcoModel], attr: str, found: object) -> Encoding | None:
+    match found:
+        case core_owned.ByPresence():
+            return Presence(null_inherits=True)
+        case core_owned.ByFlag(flag=flag, inherit_as=factory, presence_wins=wins):
+            inherit = None if factory is None else _dump(cls, attr, factory())
+            return Flag(flag, wins, inherit_as=inherit)
+        case None:
+            return None
+        case _:
+            where = f"{cls.__module__}.{cls.__qualname__}.{attr}"
+            raise SchemaError(f"{where}: unknown encoding {found!r}")
+
+
+def _layered_annotations(
+    cls: type[VcoModel], attr: str, fi: FieldInfo
+) -> list[Annotation]:
+    found = field_kind(fi)
+    out: list[Annotation] = [
+        Layering(found.kind.value, _encoding(cls, attr, found.encoding))
+    ]
+    out.extend(
+        Member(m.group) for m in found.metadata if isinstance(m, core_owned.MemberOf)
+    )
+    out.extend(
+        Resolve(m.rule.__qualname__, m.rule)
+        for m in found.metadata
+        if isinstance(m, core_layers.Authority)
+    )
+    return out
+
+
+type _Reader = Callable[[FieldInfo], Annotation | None]
+
+
+def _flag(test: Callable[[FieldInfo], bool], annotation: Annotation) -> _Reader:
+    return lambda fi: annotation if test(fi) else None
+
+
+def _marker[T](
+    read: Callable[[FieldInfo], T | None], build: Callable[[T], Annotation]
+) -> _Reader:
+    def reader(fi: FieldInfo) -> Annotation | None:
+        found = read(fi)
+        return None if found is None else build(found)
+
+    return reader
+
+
+def _scope(*, per_segment: bool) -> str | None:
+    return "segment" if per_segment else None
+
+
+def _owned_row(owns: markers.OwnsRef[Any]) -> RefRow:
+    return RefRow(
+        owns.name,
+        row_only=False,
+        identity=owns.identity,
+        attribute=owns.attribute,
+        row=owns.row,
+        value=owns.value,
+        scope=_scope(per_segment=owns.per_segment),
+        level=None if owns.level is None else owns.level.value,
+    )
+
+
+_LEGACY_FLAGS: tuple[_Reader, ...] = (
+    _flag(markers.has_override_flag, LegacyOverrideFlag()),
+    _flag(markers.is_edge_local, LegacyEdgeLocal()),
+)
+
+_MARKER_READERS: tuple[_Reader, ...] = (
+    _flag(markers.is_server_owned, ServerOwned()),
+    _flag(markers.is_new_item_id, NewItemId()),
+    _flag(markers.is_secret, Secret()),
+    _marker(markers.get_fixed_list, lambda m: FixedList(m.editable)),
+    _marker(
+        markers.get_refers_to,
+        lambda m: RefersTo(
+            m.name, cast("tuple[Json, ...]", m.none), _scope(per_segment=m.per_segment)
+        ),
+    ),
+    _marker(
+        markers.get_provides,
+        lambda m: Provides(m.name, m.key, _scope(per_segment=m.per_segment)),
+    ),
+    _marker(markers.get_owns_ref, _owned_row),
+    _marker(markers.get_ref_only, lambda m: RefRow(m.default, row_only=True)),
+    _marker(markers.get_hub_role, lambda m: HubRole(m.role)),
+    _marker(markers.get_resolvable, lambda m: Names(m.identity_type, m.attribute)),
+    _marker(markers.get_name_of, lambda m: Names(m, None)),
+)
+
+
+def _read_markers(readers: tuple[_Reader, ...], fi: FieldInfo) -> list[Annotation]:
+    return [found for read in readers if (found := read(fi)) is not None]
+
+
+def _legacy_annotations(
+    cls: type[VcoModel], attr: str, fi: FieldInfo, own: Default | None
+) -> list[Annotation]:
+    out = _read_markers(_LEGACY_FLAGS, fi)
+    levels = markers.get_context_defaults(fi)
+    if levels is not None:
+        edge, edge_absent = _level_default(cls, attr, levels.edge, own)
+        profile, profile_absent = _level_default(cls, attr, levels.profile, own)
+        out.append(LegacyContextDefault(edge, profile, edge_absent, profile_absent))
+    normalizer = markers.get_normalizer(fi)
+    if normalizer is not None:
+        fn = next(
+            (
+                m.fn
+                for m in field_kind(fi).metadata
+                if isinstance(m, markers.Normalizer)
+            ),
+            normalizer,
+        )
+        out.append(LegacyNormalizer(fn.__qualname__, fn))
+    return out
+
+
+def _level_default(
+    cls: type[VcoModel], attr: str, entry: object, own: Default | None
+) -> tuple[Json, bool]:
+    if entry is markers.CONTEXT_NOT_SET:
+        return (None, True) if own is None else (own.json, False)
+    try:
+        value = markers.resolve_ctx_default(entry)
+    except ValidationError:
+        return None, True
+    if value is MISSING:
+        return None, True
+    return _dump(cls, attr, value), False
+
+
+def _written_annotations(fi: FieldInfo, where: str, node: Node) -> list[Annotation]:
+    out = [
+        cast("Annotation", m)
+        for m in field_kind(fi).metadata
+        if isinstance(m, tuple(OWNERS))
+    ]
+    if any(isinstance(m, OwnOrder) for m in out) and not isinstance(node, List):
+        raise SchemaError(f"{where}: OwnOrder on a field that is not a list")
+    return out
+
+
+def _annotations(
+    cls: type[BaseModel], attr: str, fi: FieldInfo, where: str, node: Node
+) -> tuple[Annotation, ...]:
+    if not _is_model(cls):
+        raise SchemaError(f"{where}: not a VcoModel")
+    layered = issubclass(cls, Layered)
+    _check_markers(where, field_kind(fi).metadata, layered=layered)
+    own = _own_default(cls, attr, fi)
+    out: list[Annotation] = []
+    if layered:
+        out.extend(_layered_annotations(cls, attr, fi))
+    else:
+        out.extend(_legacy_annotations(cls, attr, fi, own))
+    if own is not None:
+        out.append(own)
+    if (cls, attr) in ENGINE_REF_ROWS:
+        out.append(ENGINE_REF_ROWS[cls, attr])
+    if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
+        out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
+    if (most := _most_items(cls, attr)) is not None:
+        out.append(most)
+    out.extend(_read_markers(_MARKER_READERS, fi))
+    out.extend(_written_annotations(fi, where, node))
+    return tuple(out)
+
+
+def _with_field_discriminator(fi: FieldInfo) -> object:
+    tp = field_kind(fi).inner_type
+    declared = (fi.discriminator, *fi.metadata)
+    found = next((m for m in declared if isinstance(m, str | Discriminator)), None)
+    if found is None or discriminator_of(tp) is not None:
+        return tp
+    return Annotated[
+        tp, found if isinstance(found, Discriminator) else Discriminator(found)
+    ]
+
+
+def _field_identity(fi: FieldInfo) -> Identity | None:
+    kind = list_kind(fi)
+    if kind == "keyed":
+        spec = get_key_spec(fi)
+        return (
+            None
+            if spec is None
+            else Keyed(
+                spec.paths,
+                spec.alt,
+                spec.label,
+                spec.fold_case,
+                spec.renames,
+                spec.lasting,
+                spec.alt_form,
+            )
+        )
+    return _LIST_IDENTITIES.get(kind) if kind is not None else None
+
+
+def _strip(tp: object, where: str) -> object:
+    while True:
+        inner = unwrap_annotated(tp)
+        if isinstance(inner, NewType):
+            inner = inner.__supertype__
+        elif isinstance(inner, TypeAliasType):
+            if inner.__type_params__:
+                raise SchemaError(f"{where}: generic alias {inner!r}")
+            inner = inner.__value__
+        elif isinstance(get_origin(inner), TypeAliasType):
+            raise SchemaError(f"{where}: generic alias {inner!r}")
+        elif isinstance(inner, type) and issubclass(inner, RootModel):
+            inner = inner.model_fields["root"].annotation
+        if inner is tp:
+            return tp
+        tp = inner
+
+
+def _is_union(tp: object) -> bool:
+    return union_members(tp) != (tp,)
+
+
+class _Split(NamedTuple):
+    others: list[object]
+    nullable: bool
+    missing: bool
+
+
+def _split(tp: object, where: str) -> _Split:
+    others: list[object] = []
+    nullable = missing = False
+    for member in union_members(_strip(tp, where)):
+        stripped = _strip(member, where)
+        if stripped is NoneType:
+            nullable = True
+        elif stripped is MISSING:
+            missing = True
+        elif _is_union(stripped) and discriminator_of(member) is None:
+            inner = _split(stripped, where)
+            others.extend(inner.others)
+            nullable = nullable or inner.nullable
+            missing = missing or inner.missing
+        else:
+            others.append(member)
+    return _Split(others, nullable, missing)
+
+
+def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
+    others, nullable, missing = _split(tp, where)
+    if not others:
+        if nullable:
+            return _Read(Scalar(()), nullable=True, missing=missing)
+        raise SchemaError(f"{where}: {tp!r} holds no value")
+    if len(others) == 1:
+        if _is_union(_strip(others[0], where)):
+            inner = _read(others[0], where, identity)
+            return _Read(
+                inner.node, nullable or inner.nullable, missing or inner.missing
+            )
+        return _Read(_read_one(others[0], where, identity), nullable, missing)
+    stripped = [_strip(other, where) for other in others]
+    if all(_is_scalar(s) for s in stripped):
+        return _Read(Scalar(tuple(stripped)), nullable, missing)
+    variants = tuple(_read_one(other, where, None) for other in others)
+    return _Read(Union(variants, _tag_of(tp, variants)), nullable, missing)
+
+
+def _is_model(tp: object) -> TypeIs[type[VcoModel]]:
+    return isinstance(tp, type) and issubclass(tp, VcoModel)
+
+
+def _is_scalar(tp: object) -> bool:
+    if get_origin(tp) is Literal:
+        return True
+    return (
+        isinstance(tp, type)
+        and tp not in (object, list, dict, tuple, Any)
+        and not issubclass(tp, BaseModel)
+    )
+
+
+def _is_opaque(tp: object) -> bool:
+    return tp is Any or tp is object or tp is list or tp is dict or tp is tuple
+
+
+def _read_one(tp: object, where: str, identity: Identity | None) -> Node:
+    tp = _strip(tp, where)
+    origin = get_origin(tp)
+    args = get_args(tp)
+    if _is_opaque(tp):
+        return Opaque()
+    if _is_model(tp):
+        return schema_of(tp)
+    if origin is list or (origin is tuple and len(args) == 2 and args[1] is Ellipsis):  # noqa: PLR2004
+        return _read_list(args[0], where, identity)
+    if origin is tuple:
+        return _read_tuple(args, where)
+    if origin is dict:
+        return _read_map(args, where)
+    if _is_scalar(tp):
+        return Scalar((tp,))
+    raise SchemaError(f"{where}: unhandled annotation {tp!r}")
+
+
+def _read_list(item_type: object, where: str, identity: Identity | None) -> List:
+    item = _read(item_type, where)
+    if isinstance(item.node, Opaque):
+        return List(item.node, Whole(), item.nullable)
+    return List(item.node, identity or _nested_identity(item.node), item.nullable)
+
+
+def _read_tuple(args: tuple[object, ...], where: str) -> Node:
+    if not args:
+        return Opaque()
+    items: list[Node] = []
+    for arg in args:
+        item = _read(arg, where)
+        if item.nullable:
+            raise SchemaError(f"{where}: a nullable tuple item {arg!r}")
+        items.append(item.node)
+    return Tuple(tuple(items))
+
+
+def _read_map(args: tuple[object, ...], where: str) -> Node:
+    if not args:
+        return Opaque()
+    key_type, value_type = args
+    key = _read(key_type, where).node
+    if not isinstance(key, Scalar):
+        raise SchemaError(f"{where}: a map key that is not a scalar {key_type!r}")
+    value = _read(value_type, where)
+    return Map(key, value.node, value.nullable)
+
+
+def _nested_identity(item: Node) -> Identity:
+    if isinstance(item, Object) or (
+        isinstance(item, Union) and all(isinstance(v, Object) for v in item.variants)
+    ):
+        return Positional(declared=False)
+    if isinstance(item, Scalar) and all(t is str or t is int for t in item.types):
+        return ByValue()
+    return Whole()
+
+
+def _tag_of(tp: object, variants: tuple[Node, ...]) -> Tag | None:
+    models = tuple(
+        v.cls for v in variants if isinstance(v, Object) and _is_model(v.cls)
+    )
+    reader = kind_reader(tp, models)
+    if reader is None:
+        return None
+    index = {v.cls: n for n, v in enumerate(variants) if isinstance(v, Object)}
+    discriminator = discriminator_of(tp)
+
+    def read(value: Json) -> int | None:
+        try:
+            found = reader(value)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+        return None if found is None else index.get(found)
+
+    return Tag(discriminator if isinstance(discriminator, str) else None, read)
+
+
+def _enterprise_models() -> tuple[type[BaseModel], ...]:
+    named = (getattr(enterprise, name) for name in enterprise.__all__)
+    return tuple(obj for obj in named if _is_model(obj))
+
+
+ROOTS: tuple[type[BaseModel], ...] = (
+    DeviceSettingsData,
+    QosData,
+    FirewallData,
+    WanData,
+    ControlPlaneData,
+    ImageUpdateData,
+    ManagementPlaneData,
+    *_enterprise_models(),
+)
+
+MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
+    {
+        "deviceSettings": DeviceSettingsData,
+        "QOS": QosData,
+        "firewall": FirewallData,
+        "WAN": WanData,
+        "controlPlane": ControlPlaneData,
+        "imageUpdate": ImageUpdateData,
+        "managementPlane": ManagementPlaneData,
+    }
+)
+
+
+def module_of(root: Object) -> str | None:
+    return next(
+        (name for name, cls in MODULE_ROOTS.items() if schema_of(cls).cls is root.cls),
+        None,
+    )
+
+
+MODULE_NAMES: Mapping[str, str] = MappingProxyType(
+    {
+        python: vco.value
+        for vco, python in PYTHON_MODULE_NAMES.items()
+        if vco.value in MODULE_ROOTS
+    }
+)
+
+
+_LAYER_CLASSES: Mapping[str | None, type] = MappingProxyType(
+    {"edge": Edge, "profile": Profile, None: Composed}
+)
+
+
+def _parser(
+    cls: type[BaseModel], layer: Literal["edge", "profile"] | None
+) -> type[BaseModel]:
+    if issubclass(cls, Layered):
+        return cast("type[BaseModel]", cast("Any", cls)[_LAYER_CLASSES[layer]])
+    return cls
+
+
+def check_value(
+    root: Object, value: Json, layer: Literal["edge", "profile"] | None
+) -> tuple[tuple[tuple[str | int, ...], str], ...]:
+    try:
+        _ = _parser(root.cls, layer).model_validate(value, context={"patch": True})
+    except ValidationError as error:
+        return tuple((tuple(e["loc"]), e["type"]) for e in error.errors())
+    return ()

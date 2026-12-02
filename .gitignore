@@ -9,3 +9,4 @@ dist/
 vco_dump/
 analytics_report.html
 .ruff_cache/
+.hypothesis/

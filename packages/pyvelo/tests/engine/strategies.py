@@ -1,0 +1,1467 @@
+import dataclasses
+import os
+from collections.abc import Iterator, Mapping
+from itertools import count
+from typing import Any, Literal, cast, get_args
+
+from hypothesis import HealthCheck, event, reject, settings
+from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.segment import (
+    CssConfigZscalerIpsec,
+)
+from pyvelo.engine import choices, layers
+from pyvelo.engine.diff import EditError, Set, apply, diff, diff_at
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    compose,
+    document,
+    named,
+    read_document,
+    target,
+    turn_on_flags,
+)
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.names import NameLookup
+from pyvelo.engine.normalize import (
+    is_owned,
+    is_readded,
+    new_item_id_field,
+)
+from pyvelo.engine.pairing import (
+    index_of,
+    item_step,
+    key_fields,
+    pair_items,
+    selector_of,
+    value_at,
+)
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    field_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+)
+from pyvelo.engine.places import (
+    variant as place_variant,
+)
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    ByValue,
+    Field,
+    Keyed,
+    List,
+    Map,
+    Node,
+    Object,
+    Opaque,
+    Scalar,
+    Tuple,
+    Union,
+    Whole,
+    check_value,
+    schema_of,
+)
+from pyvelo.engine.secrets import is_secret
+from pyvelo.engine.templates import held_at, templated
+from pyvelo.engine.text import KeyScalar
+
+from .backhaul_support import GW, VE, nsd_rule_parts, route_config
+from .chooser import Chooser, chance
+from .conform import conforms
+from .document_names import names_of
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    QOS_RULE,
+    qos,
+    qos_rule_place,
+)
+from .generate import generate, opaque
+from .mutate import MUTATIONS, edit
+from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
+
+__all__ = [
+    "LAW_MODULES",
+    "MUTATIONS",
+    "PROPERTY_SETTINGS",
+    "cases_of_two",
+    "choice_cases",
+    "choice_documents",
+    "completed",
+    "conforms",
+    "documents",
+    "documents_and_edits",
+    "edit",
+    "edited",
+    "generate",
+    "key_scalars",
+    "opaque_json",
+    "patches",
+    "paths",
+    "raw_and_edits",
+    "reachable",
+    "stored_qos",
+    "strip_extras",
+    "strip_secrets",
+    "three_way_cases",
+    "values",
+]
+
+PROPERTY_SETTINGS = settings(
+    deadline=None,
+    max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "100")),
+    suppress_health_check=[
+        HealthCheck.data_too_large,
+        HealthCheck.too_slow,
+        HealthCheck.large_base_example,
+    ],
+)
+
+LAW_MODULES: tuple[str, ...] = ("QOS", "firewall")
+
+type Option = st.SearchStrategy[tuple[Step, Node]]
+
+_POSITIONS = st.integers(min_value=0, max_value=6)
+
+
+def key_scalars() -> st.SearchStrategy[KeyScalar]:
+    return st.one_of(
+        st.text(min_size=1),
+        st.integers(),
+        st.floats(allow_nan=False, allow_infinity=False),
+        st.booleans(),
+    )
+
+
+def _keys(parts: int) -> st.SearchStrategy[KeyScalar | tuple[KeyScalar, ...]]:
+    if parts == 1:
+        return key_scalars()
+    return st.tuples(*[key_scalars() for _ in range(parts)])
+
+
+def _entry_keys(node: Map) -> st.SearchStrategy[str | int]:
+    literals = [arg for t in node.key.types for arg in get_args(t)]
+    if literals:
+        return st.sampled_from(literals)
+    if all(t is int for t in node.key.types):
+        return st.integers()
+    return st.text()
+
+
+def _leaf(node: Node) -> bool:
+    return isinstance(node, Scalar | Opaque) or (
+        isinstance(node, List) and isinstance(node.identity, Whole)
+    )
+
+
+def _fields(fields: list[Field]) -> list[Option]:
+    pairs = [(FieldStep(f.wire), f.node) for f in fields]
+    deep = [pair for pair in pairs if not _leaf(pair[1])]
+    if not pairs:
+        return []
+    return [st.sampled_from(pairs), *([st.sampled_from(deep)] * 6 if deep else [])]
+
+
+def _positions(node: List | Tuple) -> list[Option]:
+    if isinstance(node, Tuple):
+        return [
+            st.sampled_from([(AtStep(i), item) for i, item in enumerate(node.items)])
+        ]
+    if isinstance(node.identity, Whole):
+        return []
+    return [st.builds(lambda i: (AtStep(i), node.item), _POSITIONS)]
+
+
+def _keyed(node: List) -> list[Option]:
+    match node.identity:
+        case Keyed(key=parts):
+            keys = _keys(len(parts))
+        case ByValue():
+            keys = _keys(1)
+        case _:
+            return []
+    return [st.builds(lambda k: (ItemStep(k), node.item), keys)]
+
+
+def _list_options(node: List) -> list[Option]:
+    return [*_keyed(node), *_positions(node)]
+
+
+def _union_options(node: Union) -> list[Option]:
+    fields: list[Field] = []
+    seen: set[str] = set()
+    for variant in node.variants:
+        if isinstance(variant, Object):
+            for field in variant.fields:
+                if field.wire not in seen:
+                    seen.add(field.wire)
+                    fields.append(field)
+    first = next((v for v in node.variants if isinstance(v, List | Tuple)), None)
+    keyed = next(
+        (
+            v
+            for v in node.variants
+            if isinstance(v, List) and isinstance(v.identity, Keyed | ByValue)
+        ),
+        None,
+    )
+    return [
+        *_fields(fields),
+        *([] if first is None else _positions(first)),
+        *([] if keyed is None else _keyed(keyed)),
+    ]
+
+
+def _options(node: Node) -> list[Option]:
+    match node:
+        case Object():
+            return _fields(list(node.fields))
+        case Union():
+            return _union_options(node)
+        case List():
+            return _list_options(node)
+        case Tuple():
+            return _positions(node)
+        case Map():
+            return [st.builds(lambda k: (EntryStep(k), node.value), _entry_keys(node))]
+        case Scalar() | Opaque():
+            return []
+
+
+@st.composite
+def paths(draw: st.DrawFn, root: Object, max_depth: int = 8) -> Path:
+    node: Node = root
+    path = Path()
+    for _ in range(max_depth):
+        options = _options(node)
+        if not options or draw(st.integers(min_value=0, max_value=15)) == 0:
+            break
+        step, node = draw(st.one_of(options))
+        path = path.child(step)
+    event(f"path depth {len(path.steps)}")
+    return path
+
+
+def opaque_json() -> st.SearchStrategy[Json]:
+    return st.randoms(use_true_random=False).map(lambda rng: opaque(rng, 3))
+
+
+def values(node: Node, *, max_depth: int = 6) -> st.SearchStrategy[Json]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: generate(node, rng, max_depth=max_depth)
+    )
+
+
+def documents(root: Object) -> st.SearchStrategy[Json]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: generate(root, rng, extras=True)
+    )
+
+
+def edited(root: Object, doc: Json) -> st.SearchStrategy[Json]:
+    return st.randoms(use_true_random=False).map(lambda rng: edit(root, doc, rng))
+
+
+def _document_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
+    doc = generate(root, rng, max_depth=max_depth, extras=True)
+    return doc, edit(root, doc, rng)
+
+
+def documents_and_edits(
+    root: Object, *, max_depth: int = 6
+) -> st.SearchStrategy[tuple[Json, Json]]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: _document_and_edit(root, rng, max_depth)
+    )
+
+
+def strip_extras(value: Json) -> Json:
+    if is_dict(value):
+        return {
+            key: strip_extras(item)
+            for key, item in value.items()
+            if not key.startswith("__extra_")
+        }
+    if is_list(value):
+        return [strip_extras(item) for item in value]
+    return value
+
+
+def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
+    raw = generate(root, rng, max_depth=max_depth, extras=True)
+    return raw, edit(root, strip_extras(raw), rng)
+
+
+def raw_and_edits(
+    root: Object, *, max_depth: int = 6
+) -> st.SearchStrategy[tuple[Json, Json]]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: _raw_and_edit(root, rng, max_depth)
+    )
+
+
+_PLACEHOLDER = "placeholder"
+
+
+def _without_secrets(place: Place, value: Json) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None:
+        return value
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        return {
+            key: _PLACEHOLDER
+            if is_secret(child.field)
+            else _without_secrets(child, value[key])
+            for key, child in object_children(chosen, value)
+            if not is_secret(child.field) or _required(child.field)
+        }
+    if isinstance(node, List) and is_list(value):
+        return [
+            _without_secrets(item_place(chosen, AtStep(index)), item)
+            for index, item in enumerate(value)
+        ]
+    if isinstance(node, Tuple) and is_list(value):
+        return [
+            _without_secrets(tuple_place(chosen, index), item)
+            if index < len(node.items)
+            else item
+            for index, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        return {
+            key: _without_secrets(entry_place(chosen, key), item)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _completed(place: Place, value: Json, scope: Scope, held: Value) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None:
+        return value
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        before = held if is_dict(held) else {}
+        done = {
+            key: _completed(child, value[key], scope, before.get(key, ABSENT))
+            for key, child in object_children(chosen, value)
+        }
+        return done if is_dict(held) else templated(chosen, scope, done)
+    if isinstance(node, List) and is_list(value):
+        before = held if is_list(held) else []
+        matching = pair_items(chosen, before, value, scope)
+        old_of = {j: i for i, j in matching.pairs}
+        return [
+            _completed(
+                item_place(chosen, AtStep(index)),
+                item,
+                scope,
+                before[old_of[index]] if index in old_of else ABSENT,
+            )
+            for index, item in enumerate(value)
+        ]
+    return value
+
+
+def completed(root: Object, value: Json, scope: Scope, held: Value = ABSENT) -> Json:
+    return _completed(root_place(root), value, scope, held)
+
+
+def _required(named: Field | None) -> bool:
+    return named is not None and named.required
+
+
+def strip_secrets(root: Object, value: Json) -> Json:
+    return _without_secrets(root_place(root), value)
+
+
+def _null_removes(named: Field | None, scope: Scope) -> bool:
+    return named is not None and layers.null_reads_as(named, scope) == "remove"
+
+
+type _Unreachable = Literal["flag turned on", "readded removed", "inherited changed"]
+
+_UNREACHABLE: tuple[_Unreachable, ...] = get_args(_Unreachable.__value__)
+
+
+@dataclasses.dataclass(slots=True)
+class _Reachable:
+    scope: Scope
+    rule: _Unreachable | None = None
+    ids: Iterator[int] = dataclasses.field(default_factory=count)
+    taken: frozenset[str] = frozenset()
+
+    def value(self, place: Place, a: Value, b: Json) -> Json:
+        chosen = place_variant(place, b)
+        if chosen is None:
+            return b
+        node = chosen.node
+        if isinstance(node, Object) and is_dict(b):
+            was = place_variant(place, a) if is_dict(a) else None
+            rebuilt = was is not None and was.node != node
+            return self.object(chosen, ABSENT if rebuilt else a, b, rebuilt=rebuilt)
+        if isinstance(node, List) and is_list(b):
+            return self.items(chosen, a, b)
+        if isinstance(node, Map) and is_dict(b):
+            held = a if is_dict(a) else {}
+            return {
+                key: self.value(entry_place(chosen, key), held.get(key, ABSENT), item)
+                for key, item in b.items()
+            }
+        return b
+
+    def object(
+        self, chosen: Place, a: Value, b: dict[str, Json], *, rebuilt: bool
+    ) -> Json:
+        held = a if is_dict(a) else {}
+        out: dict[str, Json] = {}
+        for key, child in object_children(chosen, b):
+            if not held and is_owned(child, self.scope):
+                continue
+            if (
+                b[key] is None
+                and held.get(key, ABSENT) is not None
+                and _null_removes(child.field, self.scope)
+            ):
+                continue
+            found = self.field(child, held.get(key, ABSENT), b[key])
+            if not isinstance(found, Absent):
+                out[key] = found
+        if self.rule == "readded removed":
+            for key, child in object_children(chosen, held):
+                if key not in b and is_readded(child, self.scope):
+                    out[key] = held[key]
+        if self.rule != "flag turned on":
+            return out
+        node = chosen.node
+        assert isinstance(node, Object)
+        before = held if is_dict(a) else ABSENT
+        return turn_on_flags(
+            node, before, out, self.scope, rebuilt=rebuilt, place=chosen
+        )
+
+    def field(self, child: Place, a: Value, b: Json) -> Value:
+        named = child.field
+        if (
+            self.rule != "inherited changed"
+            or named is None
+            or not layers.inherits_here(named, self.scope)
+        ):
+            return self.value(child, a, b)
+        if layers.is_local(named, b):
+            if not layers.is_local(named, a) and self.runs_as(child, named, a, b):
+                return a
+            return self.value(child, a, b)
+        if layers.is_local(named, a):
+            return layers.inherit(named, a)
+        return a
+
+    def runs_as(self, child: Place, named: Field, a: Value, b: Json) -> bool:
+        runs = layers.runs_with(named, a, ABSENT, self.scope)
+        if isinstance(runs, Absent):
+            return False
+        was = layers.make_local(named, runs)
+        return not diff_at(child, was, layers.make_local(named, b), self.scope)
+
+    def items(self, chosen: Place, a: Value, b: list[Json]) -> Json:
+        stored = a if is_list(a) else []
+        paired = {j: i for i, j in pair_items(chosen, stored, b, self.scope).pairs}
+        out: list[Json] = []
+        for j, item in enumerate(b):
+            at = item_place(chosen, AtStep(j))
+            if j in paired:
+                out.append(self.value(at, stored[paired[j]], item))
+            else:
+                out.append(self.value(at, ABSENT, self.with_id(at, item)))
+        return out
+
+    def with_id(self, at: Place, item: Json) -> Json:
+        chosen = place_variant(at, item)
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(item):
+            return item
+        id_field = new_item_id_field(chosen.node)
+        if id_field is None or any(k in item for k in (id_field.wire, *id_field.keys)):
+            return item
+        return {**item, id_field.wire: self.fresh_id()}
+
+    def fresh_id(self) -> str:
+        while (made := f"00000000-0000-4000-8000-{next(self.ids):012d}") in self.taken:
+            pass
+        return made
+
+
+def _strings(value: Json) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif is_list(value):
+        for item in value:
+            yield from _strings(item)
+    elif is_dict(value):
+        for item in value.values():
+            yield from _strings(item)
+
+
+def reachable(
+    root: Object, s: Json, t: Json, scope: Scope, rule: _Unreachable | None = None
+) -> Json:
+    return _Reachable(scope, rule, taken=frozenset(_strings(s))).value(
+        root_place(root), s, t
+    )
+
+
+def fields_at(root: Object, path: Path) -> list[Field]:
+    nodes: list[Node] = [root]
+    fields: list[Field] = []
+    for step in path.steps:
+        reached: list[Node] = []
+        fields = []
+        for node in flat(nodes):
+            match node, step:
+                case Object(), FieldStep(wire=wire) if (
+                    found := node.by_key(wire)
+                ) is not None:
+                    fields.append(found)
+                    reached.append(found.node)
+                case List(), ItemStep() | AtStep():
+                    reached.append(node.item)
+                case Tuple(), AtStep(index=index) if index < len(node.items):
+                    reached.append(node.items[index])
+                case Map(), EntryStep():
+                    reached.append(node.value)
+                case _:
+                    pass
+        nodes = reached
+    return fields
+
+
+def flat(nodes: list[Node]) -> Iterator[Node]:
+    for node in nodes:
+        if isinstance(node, Union):
+            yield from flat(list(node.variants))
+        else:
+            yield node
+
+
+def _invalid_in(root: Object, s: Json, t: Json, scope: Scope) -> set[str]:
+    stored = set(check_value(root, s, scope.layer))
+    return {
+        kind
+        for loc, kind in check_value(root, t, scope.layer)
+        if (loc, kind) not in stored
+    }
+
+
+def _all_at(value: Json, steps: tuple[Step, ...]) -> list[Json]:
+    found = [value]
+    for step in steps:
+        reached: list[Json] = []
+        for here in found:
+            if isinstance(step, FieldStep) and is_dict(here) and step.wire in here:
+                reached.append(here[step.wire])
+            elif isinstance(step, AtStep | ItemStep) and is_list(here):
+                reached.extend(here)
+        found = reached
+    return found
+
+
+def _named(items: list[Json], name: Json) -> list[dict[str, Json]]:
+    return [item for item in items if is_dict(item) and item.get("name") == name]
+
+
+def _held_under(stored: list[Json], name: Json, rest: tuple[Step, ...]) -> list[Json]:
+    return [held for other in _named(stored, name) for held in _all_at(other, rest)]
+
+
+def _newly_deprecated(steps: tuple[Step, ...], s: Json, t: Json) -> bool:
+    cut = max(
+        (i for i, step in enumerate(steps) if isinstance(step, AtStep | ItemStep)),
+        default=None,
+    )
+    if cut is None:
+        return False
+    last, rest = steps[cut], steps[cut + 1 :]
+    lists = [x for x in _all_at(t, steps[:cut]) if is_list(x)]
+    items: list[Json] = []
+    if isinstance(last, AtStep):
+        items = [x[last.index] for x in lists if last.index < len(x)]
+    elif isinstance(last, ItemStep):
+        items = list(_named([i for x in lists for i in x], cast("Json", last.key)))
+    stored = _all_at(s, steps[: cut + 1])
+    return any(
+        value not in _held_under(stored, item.get("name"), rest)
+        for item in items
+        if is_dict(item)
+        for value in _all_at(item, rest)
+    )
+
+
+def _ike_key_of(variant: Node, key: str) -> bool:
+    if not isinstance(variant, Object) or (ike := variant.by_key("IKEPROP")) is None:
+        return False
+    return isinstance(ike.node, Object) and ike.node.by_key(key) is not None
+
+
+def _stored_at(
+    root: Object, steps: tuple[Step, ...], s: Json, scope: Scope
+) -> tuple[Place, Json] | None:
+    here, value = root_place(root), s
+    for step in steps:
+        if isinstance(here.node, Union):
+            picked = place_variant(here, value)
+            if picked is None:
+                return None
+            here = picked
+        if isinstance(step, FieldStep) and isinstance(here.node, Object):
+            field = here.node.by_key(step.wire)
+            if field is None or not is_dict(value) or step.wire not in value:
+                return None
+            here, value = field_place(here, field), value[step.wire]
+        elif isinstance(step, ItemStep | AtStep) and is_list(value):
+            index = (
+                step.index
+                if isinstance(step, AtStep)
+                else index_of(here, value, step.key, scope)
+            )
+            if index is None or not 0 <= index < len(value):
+                return None
+            here, value = item_place(here, step), value[index]
+        else:
+            return None
+    return here, value
+
+
+def _generic_ike_key_read_as_zscaler(
+    root: Object, steps: tuple[Step, ...], s: Json, scope: Scope
+) -> bool:
+    if len(steps) < 3 or not all(isinstance(x, FieldStep) for x in steps[-3:]):
+        return False
+    config, ike, key = cast("tuple[FieldStep, FieldStep, FieldStep]", steps[-3:])
+    if (config.wire, ike.wire) != ("config", "IKEPROP"):
+        return False
+    found = _stored_at(root, steps[:-2], s, scope)
+    if found is None:
+        return False
+    place, stored = found
+    union = place.node
+    if not isinstance(union, Union):
+        return False
+    picked = place_variant(place, stored) if is_dict(stored) else None
+    return (
+        picked is not None
+        and isinstance(picked.node, Object)
+        and picked.node.cls is CssConfigZscalerIpsec
+        and not _ike_key_of(picked.node, key.wire)
+        and any(_ike_key_of(v, key.wire) for v in union.variants)
+    )
+
+
+def expected_refusal(
+    root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
+) -> bool:
+    last = error.path.steps[-1] if error.path.steps else None
+    if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
+        root, error.path.steps, s, scope
+    ):
+        return True
+    if error.rule == "invalid":
+        return error.data.get("type") in _invalid_in(root, s, t, scope)
+    if error.rule == "deprecated":
+        return _newly_deprecated(error.path.steps, s, t)
+    if error.rule == "layer":
+        return any(
+            not layers.writable(named, scope.layer)
+            for named in fields_at(root, error.path)
+        )
+    return (
+        error.rule in {"directive", "unknown_key"}
+        and isinstance(last, FieldStep)
+        and last.wire.startswith(("__extra_", "__added_"))
+    )
+
+
+_LAYERS: tuple[Layer, ...] = ("edge", "profile")
+
+
+@st.composite
+def reachable_edits(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
+    drawn = draw(edited(root, s))
+    t = reachable(root, s, drawn, scope)
+    for rule in _UNREACHABLE:
+        if not same_json(reachable(root, s, drawn, scope, rule), t):
+            event(f"unreachable: {rule}")
+            reject()
+    return t
+
+
+@st.composite
+def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
+    module = draw(st.sampled_from(LAW_MODULES))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    s = draw(documents(root))
+    t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
+    stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
+    try:
+        doc = document(
+            root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope
+        )
+    except DocumentError as error:
+        if error.rule != "not_expressible":
+            raise
+        event("not expressible")
+        reject()
+    try:
+        _ = target(root, doc, stripped_s, ctx=Context(scope))
+    except DocumentError as error:
+        if not expected_refusal(root, error, stripped_s, stripped_t, scope):
+            raise
+        event(f"document refused: {error.rule}")
+        reject()
+    event("document read")
+    return module, layer, s, t
+
+
+_ATTEMPTS = 6
+
+type _Site = tuple[tuple[str, ...], Place, list[Json]]
+
+
+def _sites(
+    place: Place, stored: Json, scope: Scope, at: tuple[str, ...], out: list[_Site]
+) -> None:
+    chosen = place_variant(place, stored)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(stored):
+        for key, child in object_children(chosen, stored):
+            if child.field is not None:
+                _sites(child, stored[key], scope, (*at, child.field.attr), out)
+    elif isinstance(node, Map) and is_dict(stored):
+        for key, item in stored.items():
+            _sites(entry_place(chosen, key), item, scope, (*at, key), out)
+    elif isinstance(node, List) and isinstance(node.identity, Keyed):
+        items = stored if is_list(stored) else []
+        out.append((at, chosen, items))
+        for index, item in enumerate(items):
+            selector = selector_of(chosen, items, index, scope)
+            step = item_step(chosen, items, index, scope)
+            _sites(item_place(chosen, step), item, scope, (*at, selector), out)
+
+
+def _usable(doc: Json, at: tuple[str, ...]) -> bool:
+    for key in at:
+        if not is_dict(doc):
+            return False
+        if key not in doc:
+            return True
+        doc = doc[key]
+    return is_dict(doc)
+
+
+def _lookup(doc: Json, at: tuple[str, ...]) -> dict[str, Json]:
+    for key in at:
+        assert is_dict(doc)
+        doc = doc.get(key, {})
+    assert is_dict(doc)
+    return doc
+
+
+def _put(doc: Json, at: tuple[str, ...], selector: str, body: Json) -> Json:
+    assert is_dict(doc)
+    if not at:
+        return {**doc, selector: body}
+    return {**doc, at[0]: _put(doc.get(at[0], {}), at[1:], selector, body)}
+
+
+def _required_body(chosen: Place, rng: Chooser) -> dict[str, Json] | None:
+    node = chosen.node
+    assert isinstance(node, List)
+    item = node.item
+    if not isinstance(item, Object):
+        return None
+    taken = {f.wire for chain in key_fields(chosen) or () for f in chain[:1]}
+    return {
+        f.attr: generate(f.node, rng, max_depth=2)
+        for f in item.fields
+        if f.required and f.wire not in taken
+    }
+
+
+def _item_operation(
+    doc: Json, site: _Site, scope: Scope, rng: Chooser, serial: int
+) -> Json:
+    at, chosen, items = site
+    here = _lookup(doc, at)
+    options = ["delete", "add", *(["position", "replace"] if items else [])]
+    match rng.choice(options):
+        case "delete":
+            event("item operation: delete")
+            return _put(doc, at, f"__fresh_{serial}", {"_op": "delete"})
+        case "add":
+            body = _required_body(chosen, rng)
+            if body is None:
+                return doc
+            event("item operation: add")
+            return _put(doc, at, f"__fresh_{serial}", body)
+        case "replace":
+            body = _required_body(chosen, rng)
+            if body is None:
+                return doc
+            event("item operation: replace")
+            selector = selector_of(chosen, items, rng.randrange(len(items)), scope)
+            return _put(doc, at, selector, {"_op": "replace", **body})
+        case _:
+            event("item operation: position")
+            selector = selector_of(chosen, items, rng.randrange(len(items)), scope)
+            held = here.get(selector, {})
+            assert is_dict(held)
+            body = {**held, "_position": rng.choice(["first", "last"])}
+            return _put(doc, at, selector, body)
+
+
+def _subset(value: Json, rng: Chooser) -> Json:
+    if not is_dict(value) or not value:
+        return value
+    keys = [key for key in value if rng.random() < 0.6]
+    keep = keys or [rng.choice(list(value))]
+    return {key: _subset(value[key], rng) for key in keep}
+
+
+def _objects(
+    place: Place, doc: Json, at: tuple[str, ...], found: list[tuple[str, ...]]
+) -> None:
+    obj = place.node
+    if not isinstance(obj, Object) or not is_dict(doc):
+        return
+    for key, value in doc.items():
+        named = obj.by_key(key)
+        if (
+            named is None
+            or not isinstance(named.node, Object)
+            or not is_dict(value)
+            or any(k.startswith("_") for k in value)
+        ):
+            continue
+        found.append((*at, key))
+        _objects(field_place(place, named), value, (*at, key), found)
+
+
+def _exact_at(doc: Json, at: tuple[str, ...]) -> Json:
+    assert is_dict(doc)
+    if len(at) == 1:
+        return {**doc, at[0]: {"_exact": doc[at[0]]}}
+    return {**doc, at[0]: _exact_at(doc[at[0]], at[1:])}
+
+
+def _with_exact(root: Object, doc: Json, rng: Chooser) -> Json:
+    found: list[tuple[str, ...]] = []
+    _objects(root_place(root), doc, (), found)
+    if not found or not chance(rng, 0.3):
+        return doc
+    event("exact object")
+    return _exact_at(doc, rng.choice(found))
+
+
+def _with_operations(
+    root: Object, doc: Json, s: Json, scope: Scope, rng: Chooser
+) -> Json:
+    sites: list[_Site] = []
+    _sites(root_place(root), s, scope, (), sites)
+    sites = [site for site in sites if _usable(doc, site[0])]
+    for serial in range(rng.randrange(0, 3)):
+        if sites:
+            doc = _item_operation(doc, rng.choice(sites), scope, rng, serial)
+    return _with_exact(root, doc, rng)
+
+
+def _expressible(
+    root: Object, s: Json, scope: Scope, rng: Chooser
+) -> tuple[Json, Json] | None:
+    for _ in range(_ATTEMPTS):
+        t = strip_secrets(root, edit(root, s, rng))
+        try:
+            return t, document(root, diff(root, s, t, scope), s, scope)
+        except DocumentError as error:
+            if error.rule != "not_expressible":
+                raise
+            event("not expressible")
+    return None
+
+
+@st.composite
+def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
+    rng = draw(st.randoms(use_true_random=False))
+    stripped = strip_secrets(root, s)
+    form = rng.randrange(1, 5)
+    event(f"patch form {form}")
+    if form == 1:
+        t = strip_secrets(root, edit(root, stripped, rng))
+        return strip_extras(named(root, t, scope))
+    found = _expressible(root, stripped, scope, rng)
+    if found is None:
+        return named(root, stripped, scope)
+    doc = found[1]
+    if form == 2:
+        return doc
+    if form == 3:
+        return _subset(doc, rng)
+    return _with_operations(root, doc, stripped, scope, rng)
+
+
+type ChoiceCase = tuple[Scope, Json, Json, Json, Json]
+
+_ROUTES = (
+    "edge2EdgeRouteAction",
+    "edge2DataCenterRouteAction",
+    "edge2CloudRouteAction",
+)
+_LAYOUTS = (
+    ("auto", "auto", "direct"),
+    ("auto", "auto", "gateway"),
+    ("gateway", "gateway", "direct"),
+    ("gateway", "gateway", "gateway"),
+    ("direct", "auto", "direct"),
+    ("gateway", "auto", "gateway"),
+    ("auto", "auto", "backhaul"),
+    ("gateway", "gateway", "backhaul"),
+)
+_TAGS = (None, "CS1", "CS3")
+_BACKHAULS: tuple[Json, ...] = (
+    {"backhaul": {"hubs": ["h1", "h2"]}},
+    {"backhaul": {"hubs": ["h2"]}},
+    {"backhaul": {"cloud_security_service": "zs"}},
+    {"backhaul": {"web_security": "wss"}},
+)
+_PRIORITIES = ("high", "normal", "low")
+_CLASSES = ("realtime", "transactional", "bulk")
+
+
+_CLOUD_CFG = ("action", "edge2CloudRouteAction", "routeCfg")
+
+
+def _switches(scope: Scope, held_rule: Value, body: dict[str, Json]) -> bool:
+    place = qos_rule_place()
+    now = choices.held(place, scope, held_rule).get("network_service")
+    return any(
+        choices.canonical(place, scope, key) == "network_service" and value != now
+        for key, value in body.items()
+    )
+
+
+def _stored_rule(name: str, rng: Chooser) -> dict[str, Json]:
+    rule = qos_rule_place()
+    action: dict[str, Json] = {
+        "routeType": rng.choice(("edge2Any", "edge2Any", "edge2Cloud")),
+        "allowConditionalBh": chance(rng, 0.5),
+        "userDisableConditionalBh": chance(rng, 0.5),
+        "QoS": {
+            "type": rng.choice(_CLASSES),
+            "txScheduler": {"priority": rng.choice(_PRIORITIES)},
+            "rxScheduler": {"priority": rng.choice(_PRIORITIES)},
+        },
+    }
+    tag = rng.choice(_TAGS)
+    for route, policy in zip(_ROUTES, rng.choice(_LAYOUTS), strict=True):
+        own = rng.choice((*_TAGS, "CS0")) if chance(rng, 0.15) else tag
+        action[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": own}
+    if chance(rng, 0.3):
+        action["edge2CloudRouteAction"] = {
+            **cast("dict[str, Json]", action["edge2CloudRouteAction"]),
+            "routeCfg": {"type": "edge", "name": "hub", "bypassGateway": False},
+        }
+    if chance(rng, 0.125):
+        action = _backhauled(action, rng)
+    match: dict[str, Json] = {"appid": rng.randrange(0, 9)}
+    if chance(rng, 0.0625):
+        to, wire = nsd_rule_parts(rng.choice((GW, VE)), rng.choice(("CS0", "CS1")))
+        match |= to
+        action |= wire
+    return templated(rule, EDGE_QOS, {"name": name, "match": match, "action": action})
+
+
+def _backhauled(action: dict[str, Json], rng: Chooser) -> dict[str, Json]:
+    value = rng.choice(_BACKHAULS)
+    tag = rng.choice(("CS0", "CS1", "CS3"))
+    held = copy_json(action)
+    held["routeType"] = "edge2Cloud"
+    for route, policy in zip(_ROUTES, ("auto", "auto", "backhaul"), strict=True):
+        held[route] = {"routePolicy": policy, "routeCfg": {}, "linkOuterDscpTag": tag}
+    cloud = cast("dict[str, Json]", held["edge2CloudRouteAction"])
+    cloud["routeCfg"] = route_config(value)
+    return held
+
+
+def _choice_draws(
+    scope: Scope, stored: Value, rng: Chooser, *, forced: bool
+) -> dict[str, Json]:
+    place = qos_rule_place()
+    held = choices.held(place, scope, stored)
+    drawn: dict[str, Json] = {}
+    if "nsd" in held:
+        drawn.update(_nsd_draws(held, rng))
+        return drawn
+    if forced or chance(rng, 0.7):
+        drawn["network_service"] = rng.choice(("direct", "multipath"))
+    if chance(rng, 0.4):
+        drawn["priority"] = rng.choice(_PRIORITIES)
+    if chance(rng, 0.4):
+        drawn["service_class"] = rng.choice(_CLASSES)
+    now = held.get("network_service")
+    if isinstance(now, dict) and chance(rng, 0.4):
+        drawn["network_service"] = now
+    picked = drawn.get("network_service", now)
+    takes_it = (isinstance(picked, str) and picked in {"direct", "multipath"}) or (
+        is_dict(picked)
+        and "cloud_security_service" in cast("dict[str, Json]", picked["backhaul"])
+    )
+    if takes_it and chance(rng, 0.4):
+        drawn["conditional_backhaul"] = chance(rng, 0.5)
+    if chance(rng, 0.15):
+        drawn["destination"] = _destination(picked, rng)
+    return drawn
+
+
+def _destination(picked: Json, rng: Chooser) -> str:
+    if is_dict(picked):
+        return "internet"
+    if picked == "direct":
+        return rng.choice(("any", "internet"))
+    return rng.choice(("any", "internet", "edge"))
+
+
+def _nsd_draws(held: Mapping[str, Json], rng: Chooser) -> dict[str, Json]:
+    drawn: dict[str, Json] = {}
+    if chance(rng, 0.5):
+        drawn["nsd"] = held["nsd"]
+    if chance(rng, 0.4):
+        drawn["priority"] = rng.choice(_PRIORITIES)
+    return drawn
+
+
+def _stated_choice(body: dict[str, Json], name: str, raw: Json, rng: Chooser) -> None:
+    if name in {"nsd", "destination"}:
+        match = body.get("match")
+        body["match"] = {**(match if is_dict(match) else {}), name: raw}
+    else:
+        body[_spelled(name, rng)] = raw
+
+
+def _spelled(name: str, rng: Chooser) -> str:
+    place = qos_rule_place()
+    spellings = [
+        key
+        for key in choices.declared(place, EDGE_QOS)
+        if choices.canonical(place, EDGE_QOS, key) == name
+    ]
+    return rng.choice(spellings)
+
+
+def _chosen_body(
+    scope: Scope,
+    stored: Value,
+    body: dict[str, Json],
+    rng: Chooser,
+    *,
+    forced: bool = False,
+) -> tuple[dict[str, Json], dict[str, Json]] | None:
+    place = qos_rule_place()
+    obj = QOS_RULE
+    drawn = _choice_draws(scope, stored, rng, forced=forced)
+    if not drawn:
+        return None
+    rows = choices.declared(place, scope)
+    held = choices.held(place, scope, stored)
+    with_choices, expanded = dict(body), dict(body)
+    for name, raw in drawn.items():
+        if name == "nsd":
+            _stated_choice(with_choices, name, raw, rng)
+            continue
+        text = choices.value_text(raw)
+        row = rows[name][text]
+        for steps, _ in leaf_steps(row.sets):
+            with_choices = without(obj, with_choices, steps)
+            expanded = without(obj, expanded, steps)
+        _stated_choice(with_choices, name, raw, rng)
+        if held.get(name) == (raw if is_dict(raw) else text):
+            continue
+        for steps, value in leaf_steps(row.sets):
+            expanded = with_value(obj, expanded, steps, value)
+        for steps, value in leaf_steps(row.fills):
+            was = held_at(obj, stored, steps)
+            if not stated_in(obj, expanded, steps) and (
+                was is None or isinstance(was, Absent)
+            ):
+                expanded = with_value(obj, expanded, steps, value)
+    return with_choices, expanded
+
+
+def _fresh(rng: Chooser) -> dict[str, Json]:
+    return {"_op": "add", "match": {"appid": rng.randrange(0, 9)}, **_beside(rng)}
+
+
+def _beside(rng: Chooser) -> dict[str, Json]:
+    body: dict[str, Json] = {}
+    if chance(rng, 0.4):
+        body["match"] = {"dscp": rng.randrange(0, 60)}
+    action: dict[str, Json] = {}
+    cloud: dict[str, Json] = {}
+    if chance(rng, 0.3):
+        cloud["linkOuterDscpTag"] = rng.choice(("CS1", "CS5"))
+    if chance(rng, 0.2):
+        cloud["linkInnerDscpTag"] = rng.choice(("CS2", "CS6"))
+    if cloud:
+        action["edge2CloudRouteAction"] = cloud
+    if chance(rng, 0.3):
+        action["QoS"] = {"txScheduler": {"bandwidthCapPct": rng.randrange(1, 90)}}
+    if action:
+        body["action"] = action
+    return body
+
+
+@st.composite
+def choice_cases(draw: st.DrawFn) -> ChoiceCase:
+    rng = draw(st.randoms(use_true_random=False))
+    scope = rng.choice((EDGE_QOS, PROFILE_QOS))
+    names = [f"Stored {index}" for index in range(rng.randrange(0, 4))]
+    rules = [_stored_rule(name, rng) for name in names]
+    stored = qos(*rules)
+    cleared_rules: list[dict[str, Json]] = []
+    items: dict[str, Json] = {}
+    expanded_items: dict[str, Json] = {}
+    for rule in rules:
+        name = rule["name"]
+        assert isinstance(name, str)
+        found = (
+            _chosen_body(scope, rule, _beside(rng), rng) if chance(rng, 0.3) else None
+        )
+        cleared_rules.append(
+            with_value(QOS_RULE, rule, _CLOUD_CFG, {})
+            if found is not None and _switches(scope, rule, found[0])
+            else rule
+        )
+        if found is not None:
+            items[name], expanded_items[name] = found
+    for index in range(rng.randrange(0, 3)):
+        found = (
+            _chosen_body(scope, ABSENT, _fresh(rng), rng) if chance(rng, 0.3) else None
+        )
+        if found is not None:
+            items[f"Fresh {index}"], expanded_items[f"Fresh {index}"] = found
+    if not items:
+        found = _chosen_body(scope, ABSENT, _fresh(rng), rng, forced=True)
+        assert found is not None
+        items["Fresh"], expanded_items["Fresh"] = found
+    segment = "Global Segment"
+    document: Json = {"segments": {segment: {"rules": items}}}
+    expanded: Json = {"segments": {segment: {"rules": expanded_items}}}
+    event(f"rules with choices: {len(items)}")
+    return scope, stored, document, expanded, qos(*cleared_rules)
+
+
+@st.composite
+def stored_qos(draw: st.DrawFn) -> Json:
+    rng = draw(st.randoms(use_true_random=False))
+    return qos(*(_stored_rule(f"Stored {i}", rng) for i in range(rng.randrange(1, 4))))
+
+
+type DocumentCase = tuple[Scope, Json, tuple[Json, ...]]
+
+
+def _row_field(rng: Chooser, taken: set[str]) -> tuple[tuple[str, ...], Json] | None:
+    rows = choices.declared(qos_rule_place(), EDGE_QOS)
+    options = [name for name in CHOICE_NAMES if name not in taken]
+    if not options:
+        return None
+    name = rng.choice(options)
+    row = rows[name][rng.choice(sorted(rows[name]))]
+    return rng.choice(list(leaf_steps(row.sets)))
+
+
+def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
+    body = _beside(rng)
+    drawn = _choice_draws(scope, stored, rng, forced=False)
+    if "nsd" not in drawn and chance(rng, 0.0625):
+        drawn = {k: v for k, v in drawn.items() if k in {"priority", "service_class"}}
+        drawn["nsd"] = rng.choice((GW.name, VE.name))
+    rows = choices.declared(qos_rule_place(), scope)
+    for name, raw in drawn.items():
+        if name != "nsd":
+            for steps, _ in leaf_steps(rows[name][choices.value_text(raw)].sets):
+                body = without(QOS_RULE, body, steps)
+        _stated_choice(body, name, raw, rng)
+    if chance(rng, 0.25):
+        found = _row_field(rng, set(drawn))
+        if found is not None:
+            body = with_value(QOS_RULE, body, found[0], found[1])
+    return body
+
+
+@st.composite
+def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
+    rng = draw(st.randoms(use_true_random=False))
+    scope = rng.choice((EDGE_QOS, PROFILE_QOS))
+    rules = [_stored_rule(f"Stored {i}", rng) for i in range(rng.randrange(1, 3))]
+    stored = qos(*rules)
+    documents_: list[Json] = []
+    added = False
+    for number in range(count):
+        items: dict[str, Json] = {}
+        for rule in rules:
+            if chance(rng, 0.8):
+                items[cast("str", rule["name"])] = _stating(rng, scope, rule)
+        if number == 0 and (added := chance(rng, 0.3)):
+            items["Fresh"] = {"_op": "add", **_stating(rng, scope, ABSENT)}
+        if number > 0 and added and chance(rng, 0.5):
+            items["Fresh"] = _stating(rng, scope, ABSENT)
+        if not items:
+            items[cast("str", rules[0]["name"])] = _stating(rng, scope, rules[0])
+        documents_.append({"segments": {"Global Segment": {"rules": items}}})
+    return scope, stored, tuple(documents_)
+
+
+type ThreeWayCase = tuple[Object, Context, Json, Json, Json, bool]
+
+
+def _drifted(root: Object, now: Json, rng: Chooser) -> Json | None:
+    if chance(rng, 0.3):
+        return None
+    for _ in range(_ATTEMPTS):
+        changed = rng.choice(MUTATIONS)(root, now, rng)
+        if not isinstance(changed, Absent):
+            return strip_secrets(root, changed)
+    return None
+
+
+def _dropped(doc: Json, rng: Chooser, share: float) -> Json:
+    if is_dict(doc):
+        return {
+            key: value if key.startswith("_") else _dropped(value, rng, share)
+            for key, value in doc.items()
+            if key.startswith("_") or not chance(rng, share)
+        }
+    if isinstance(doc, list):
+        return [_dropped(item, rng, share) for item in doc if not chance(rng, share)]
+    return doc
+
+
+def _reads(root: Object, ctx: Context, document: Json, stored: Json) -> bool:
+    try:
+        read_document(root, document, stored, ctx=ctx)
+    except DocumentError:
+        return False
+    return True
+
+
+def _afters(
+    before: Json, composed: Json, rng: Chooser, *, dropping: bool
+) -> Iterator[tuple[str, Json]]:
+    first = 2 if dropping else rng.randrange(3)
+    rest = (2, 2) if dropping else (f for f in (0, 1, 2) if f != first)
+    for form in (first, *rest):
+        match form:
+            case 0:
+                yield "the before and a patch", composed
+            case 1:
+                yield (
+                    "the before and a patch, parts dropped",
+                    _dropped(composed, rng, 0.3),
+                )
+            case _:
+                yield (
+                    "the before, parts dropped",
+                    _dropped(before, rng, 0.5 if dropping else 0.3),
+                )
+
+
+def _at_keys(doc: Json, keys: tuple[str, ...]) -> Json | None:
+    for key in keys:
+        if not is_dict(doc) or key not in doc:
+            return None
+        doc = doc[key]
+    return doc
+
+
+def _put_at(doc: Json, keys: tuple[str, ...], value: Json) -> Json:
+    if not keys:
+        return value
+    assert is_dict(doc)
+    return {**doc, keys[0]: _put_at(doc[keys[0]], keys[1:], value)}
+
+
+def _list_drift(
+    root: Object, scope: Scope, after: Json, applied: Json, rng: Chooser
+) -> tuple[Json, Json] | None:
+    names = names_of(root, after, applied, scope)
+    found = [
+        (path, keys)
+        for path, keys in sorted(names.lists.items(), key=lambda pair: str(pair[0]))
+        if keys is not None
+        and isinstance(given := _at_keys(after, keys), list)
+        and given
+        and isinstance(held := value_at(root, applied, path, scope=scope), list)
+        and held
+        and not any(item in held[i + 1 :] for i, item in enumerate(held))
+    ]
+    if not found:
+        return None
+    path, keys = rng.choice(found)
+    given = cast("list[Json]", _at_keys(after, keys))
+    held = cast("list[Json]", value_at(root, applied, path, scope=scope))
+    drifted = held[1:] if len(held) == 1 or chance(rng, 0.5) else held[::-1]
+    try:
+        now = apply(root, [Set(path, held, drifted)], applied, scope)
+    except EditError:
+        return None
+    return _put_at(after, keys, given[:-1]), now
+
+
+def _placing(names: list[str], rng: Chooser) -> Json:
+    edge = rng.choice(["first", "last", "after", "before"])
+    if edge in {"first", "last"}:
+        return edge
+    return {edge: rng.choice(names)}
+
+
+def _ordered_documents(
+    names: list[str], rng: Chooser
+) -> tuple[dict[str, Json], dict[str, Json]]:
+    before: dict[str, Json] = {
+        name: {"match": {"appid": rng.randrange(9)}} if chance(rng, 0.3) else {}
+        for name in names
+        if chance(rng, 0.6)
+    }
+    after = copy_json(before)
+    for _ in range(rng.randrange(1, 3)):
+        if chance(rng, 0.5):
+            body: dict[str, Json] = {"match": {"appid": rng.randrange(9)}}
+            if chance(rng, 0.6):
+                body["_position"] = _placing(names, rng)
+            after[f"New {rng.randrange(3)}"] = body
+        else:
+            name = rng.choice(names)
+            held = after.get(name, {})
+            assert is_dict(held)
+            after[name] = {**held, "_position": _placing(names, rng)}
+    return before, after
+
+
+def _ordered_drift(
+    rules: list[Json], kind: str, gone: str | None, rng: Chooser
+) -> list[Json]:
+    drifted = copy_json(rules)
+    assert isinstance(drifted, list)
+    index = rng.randrange(len(drifted))
+    match kind:
+        case "gone":
+            drifted = [r for r in drifted if cast("dict[str, Json]", r)["name"] != gone]
+        case "move":
+            drifted.insert(0, drifted.pop(index))
+        case "delete":
+            drifted.pop(index)
+        case "add":
+            drifted.insert(index, _stored_rule("Drift", rng))
+        case _:
+            drifted.insert(0, drifted.pop())
+    return drifted
+
+
+def _ordered_case(ctx: Context, rng: Chooser) -> ThreeWayCase | None:
+    names = [f"Rule {i}" for i in range(rng.randrange(2, 6))]
+    stored = qos(*(_stored_rule(name, rng) for name in names))
+    before, after = _ordered_documents(names, rng)
+    kind = rng.choice(["move", "delete", "add", "shared", "gone"])
+    gone = rng.choice(sorted(before)) if kind == "gone" and before else None
+    if gone is not None:
+        after.pop(gone, None)
+    if kind == "shared":
+        name = rng.choice(names)
+        for document, edge in ((before, "last"), (after, "first")):
+            held = document.get(name, {})
+            assert is_dict(held)
+            document[name] = {**held, "_position": edge}
+    rules = ("segments", "Global Segment", "rules")
+    try:
+        applied = target(QOS, _nested(rules, before), stored, ctx=ctx)
+    except DocumentError:
+        return None
+    now = copy_json(applied)
+    held = cast("Any", applied)["segments"][0]["rules"]
+    cast("Any", now)["segments"][0]["rules"] = _ordered_drift(held, kind, gone, rng)
+    after_document = _nested(rules, after)
+    if not _reads(QOS, ctx, after_document, now):
+        return None
+    before_document = _nested(rules, before)
+    return QOS, ctx, before_document, after_document, now, now != applied
+
+
+def _nested(keys: tuple[str, ...], value: Json) -> Json:
+    for key in reversed(keys):
+        value = {key: value}
+    return value
+
+
+@st.composite
+def three_way_cases(
+    draw: st.DrawFn,
+    names: NameLookup | None = None,
+    *,
+    drifting: bool = True,
+    dropping: bool = False,
+) -> ThreeWayCase:
+    module = draw(st.sampled_from(LAW_MODULES))
+    layer = draw(st.sampled_from(_LAYERS))
+    if drifting and not dropping and draw(st.integers(0, 2)) == 0:
+        ordered = _ordered_case(
+            Context(PROFILE_QOS, names=names),
+            draw(st.randoms(use_true_random=False)),
+        )
+        if ordered is not None:
+            event("ordered rules")
+            return ordered
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    ctx = Context(scope, names=names)
+    s = strip_secrets(root, draw(documents(root)))
+    try:
+        before = draw(patches(root, s, scope))
+        applied = target(root, before, s, ctx=ctx)
+        patch = draw(patches(root, applied, scope))
+        composed = compose(root, before, patch)
+    except DocumentError as error:
+        event(f"case refused: {error.rule}")
+        return reject()
+    rng = draw(st.randoms(use_true_random=False))
+    now = _drifted(root, applied, rng) if drifting else None
+    stored = applied if now is None else now
+    for form, after in _afters(before, composed, rng, dropping=dropping):
+        if _reads(root, ctx, after, stored):
+            event(f"after: {form}")
+            break
+    else:
+        event("after: no form reads")
+        return reject()
+    if drifting and chance(rng, 0.5):
+        edited = _list_drift(root, scope, after, applied, rng)
+        if edited is not None and _reads(root, ctx, edited[0], edited[1]):
+            event("drift in a list value the after edits")
+            after, now = edited
+    event("drift" if now is not None else "no drift")
+    return root, ctx, before, after, applied if now is None else now, now is not None

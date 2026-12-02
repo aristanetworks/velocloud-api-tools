@@ -41,8 +41,8 @@ _OBJECT_IDS: Final = {s[0]: s[3] for s in (GLOBAL, GUEST, VOICE)}
 
 def _template_defaults() -> list[dict[str, Any]]:
     defaults = default_rules()
-    for rule in defaults:
-        rule["ruleLogicalId"] = str(uuid.uuid4())
+    for index, rule in enumerate(defaults):
+        rule["ruleLogicalId"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"default-{index}"))
     return defaults
 
 
@@ -94,14 +94,16 @@ def qos_entry(
     return entry
 
 
-def firewall_entry(segment: Segment) -> dict[str, Any]:
+def firewall_entry(
+    segment: Segment, *, rule_logical_id: str | None = None
+) -> dict[str, Any]:
     """A firewall segment entry for *segment*.
 
     One ``AllowAny`` rule, with a ``ruleLogicalId``.
     """
     entry = new_segment_entry("firewall", identity(segment))
     (rule,) = entry["outbound"]
-    rule["ruleLogicalId"] = str(uuid.uuid4())
+    rule["ruleLogicalId"] = rule_logical_id or str(uuid.uuid4())
     return entry
 
 

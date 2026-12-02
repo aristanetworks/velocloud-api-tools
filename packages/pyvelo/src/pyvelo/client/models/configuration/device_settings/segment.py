@@ -48,6 +48,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.engine.annotations import Readded
 
 from .common import (
     AdvertiseDefaultRoutes,
@@ -267,7 +268,9 @@ class SegmentOspfBase(VcoModel):
 
 
 class SegmentOspf(SegmentOspfBase):
-    v6_detail: SegmentOspfBase = Field(default_factory=SegmentOspfBase)
+    v6_detail: Annotated[SegmentOspfBase, Readded()] = Field(
+        default_factory=SegmentOspfBase
+    )
 
 
 class BgpNetwork(VcoModel):
@@ -395,8 +398,8 @@ class BgpBase(VcoModel):
     neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip", alt="id_")] = Field(
         default_factory=list
     )
-    filters: Annotated[list[BgpFilter], KeyField("name", alt="id_")] = Field(
-        default_factory=list
+    filters: Annotated[list[BgpFilter], KeyField("name", alt="id_", renames=True)] = (
+        Field(default_factory=list)
     )
     networks: Annotated[
         list[BgpNetwork],
@@ -568,11 +571,11 @@ NsdRoute = Annotated[
 class SegmentRoutes(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
-    icmp_probes: Annotated[list[ICMPProbe], KeyField("name", alt="logical_id")] = Field(
-        default_factory=list
-    )
+    icmp_probes: Annotated[
+        list[ICMPProbe], KeyField("name", alt="logical_id", renames=True)
+    ] = Field(default_factory=list)
     icmp_responders: Annotated[
-        list[ICMPResponder], KeyField("name", alt="logical_id")
+        list[ICMPResponder], KeyField("name", alt="logical_id", renames=True)
     ] = Field(default_factory=list)
     static: Annotated[
         list[StaticRoute],
@@ -958,7 +961,7 @@ class DeviceSegment(VcoModel):
     multicast: SegmentMulticast | MISSING = MISSING
     ospf: SegmentOspf | MISSING = MISSING
     bgp: SegmentBgp | MISSING = MISSING
-    ecmp: SegmentEcmp | MISSING = MISSING
+    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",))] = MISSING
     routes: SegmentRoutes | MISSING = Field(default_factory=SegmentRoutes)
     authentication: SegmentAuthentication | MISSING = MISSING
     nat: SegmentNat | MISSING = MISSING

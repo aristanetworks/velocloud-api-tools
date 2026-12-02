@@ -569,18 +569,31 @@ class KeyField:
     field people use for the item that is not kept unique. *fold_case* is for
     keys the VCO compares ignoring letter case (a MAC address): two keys that
     differ only by case are one key wherever keys of the list are compared,
-    and the stored text of a key is never changed. Stored as a ``KeySpec``
-    (``get_key_spec``).
+    and the stored text of a key is never changed. *renames*: the key is a
+    label, so a new name is the same item. *lasting*: the alt ID is kept for
+    the item's life. *alt_form* is the text form every alt ID takes
+    ("uuid"), where one is declared. Stored as a ``KeySpec`` (``get_key_spec``).
     """
 
-    __slots__: ClassVar[tuple[str, ...]] = ("alt", "fold_case", "key_paths", "label")
+    __slots__: ClassVar[tuple[str, ...]] = (
+        "alt",
+        "alt_form",
+        "fold_case",
+        "key_paths",
+        "label",
+        "lasting",
+        "renames",
+    )
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 (the key's paths and the facts declared of it)
         self,
         *key_paths: str,
         alt: str | None = None,
         label: str | None = None,
         fold_case: bool = False,
+        renames: bool = False,
+        lasting: bool = False,
+        alt_form: Literal["uuid"] | None = None,
     ) -> None:
         """Raises ``TypeError`` when no key path is given."""
         if not key_paths:
@@ -589,6 +602,9 @@ class KeyField:
         self.alt: str | None = alt
         self.label: str | None = label
         self.fold_case: bool = fold_case
+        self.renames: bool = renames
+        self.lasting: bool = lasting
+        self.alt_form: Literal["uuid"] | None = alt_form
 
 
 @dataclass(frozen=True, slots=True)
@@ -598,13 +614,16 @@ class KeySpec:
     Stored in FieldInfo.metadata by _apply_vco_markers. *paths* are the key's
     paths, one per part; *alt* is the alt key's path and *label* the label's,
     if the list has them; *fold_case*, whether keys are compared ignoring
-    letter case. See ``KeyField``.
+    letter case; *renames*, *lasting* and *alt_form* as on ``KeyField``.
     """
 
     paths: tuple[str, ...]
     alt: str | None = None
     label: str | None = None
     fold_case: bool = False
+    renames: bool = False
+    lasting: bool = False
+    alt_form: Literal["uuid"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1305,7 +1324,15 @@ def _process_flag_marker(fi: FieldInfo, m: object, already: set[type]) -> bool:
     """
     if isinstance(m, KeyField) and KeySpec not in already:
         fi.metadata.append(
-            KeySpec(m.key_paths, alt=m.alt, label=m.label, fold_case=m.fold_case)
+            KeySpec(
+                m.key_paths,
+                alt=m.alt,
+                label=m.label,
+                fold_case=m.fold_case,
+                renames=m.renames,
+                lasting=m.lasting,
+                alt_form=m.alt_form,
+            )
         )
         already.add(KeySpec)
         return True

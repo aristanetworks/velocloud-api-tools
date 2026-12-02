@@ -1,0 +1,530 @@
+from typing import Any, cast
+
+import pytest
+from pyvelo.client.models.configuration import (
+    DeviceSettingsData,
+    FirewallData,
+    ImageUpdateData,
+)
+from pyvelo.engine.change import three_way
+from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    compose,
+    conflicts,
+    document,
+    plan_edits,
+    read_document,
+    target,
+)
+from pyvelo.engine.json import Json
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import schema_of
+
+from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
+    blank_new_ids,
+    lasting_ids,
+)
+
+from .document_support import css_config
+from .test_compose import c8c_outside
+
+_RULE: Json = {
+    "type": "source",
+    "insideCidrIp": "",
+    "insideCidrPrefix": 0,
+    "insideNetmask": "",
+    "outsideCidrIp": "",
+    "outsideCidrPrefix": 0,
+    "outsideNetmask": "",
+}
+
+START: Json = {
+    "ha": {
+        "vmacoverride": False,
+        "nodes": [
+            {"instanceId": 1, "__extra_0": {"": None}, "__extra_1": [None, None, None]}
+        ],
+    },
+    "lan": {"visibility": {"mode": "IP", "__extra_0": 0, "__extra_1": False}},
+    "radioSettings": {"country": "", "__extra_0": None},
+    "segments": [
+        {"edgeDirect": {"__extra_0": None}, "segment": {"name": ""}},
+        {
+            "handOffGateways": {
+                "autoSelect": False,
+                "gateways": [{"logicalId": ""}],
+                "__extra_0": None,
+                "__extra_1": "",
+            },
+            "segment": {"name": "a"},
+            "vpn": {"enabled": False},
+            "nat": {"rules": [_RULE, _RULE]},
+            "css": {"sites": [{"data": {}}, {"data": {}}, {"data": {}}]},
+        },
+    ],
+}
+
+_NIL = "-".join("0" * size for size in (8, 4, 4, 4, 12))
+
+_ADDRESSING: Json = {
+    "internalRouterIp": "",
+    "internalRouterMask": "",
+    "internalZenIp": "",
+    "internalZenMask": "",
+}
+
+_SITE: Json = {
+    "data": {
+        "linkInternalLogicalId": _NIL,
+        "primaryAddressing": _ADDRESSING,
+        "secondaryAddressing": _ADDRESSING,
+    }
+}
+
+FIRST: Json = {"segments": {"a": {"css": {"sites": [_SITE, _SITE]}}}}
+
+SECOND: Json = {
+    "segments": {
+        "a": {"css": {"sites": [{"data": {"ikeIdType": "FQDN"}}, {"data": {}}]}}
+    }
+}
+
+
+DS = schema_of(DeviceSettingsData)
+
+
+def _later_level_holds(scope: Scope, stored: Json, first: Json, second: Json) -> None:
+    ctx = Context(scope)
+    found = target(DS, compose(DS, first, second), stored, ctx=ctx)
+    assert diff(DS, found, target(DS, second, found, ctx=ctx), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a composer fault: the second document's key is folded into the first "
+        "document's list value, where reading refuses it as unknown, though each "
+        "document reads"
+    ),
+)
+def test_composing_two_edge_device_settings_documents_reads() -> None:
+    _later_level_holds(Scope("edge", "deviceSettings"), START, FIRST, SECOND)
+
+
+SECOND_IN_THE_SECOND_SITE: Json = {
+    "segments": {
+        "a": {"css": {"sites": [{"data": {}}, {"data": {"pskType": "alpha"}}]}}
+    }
+}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a composer fault: the second document's key on the second item of the "
+        "first document's list value is folded into that list, where reading "
+        "refuses it as unknown"
+    ),
+)
+def test_composing_two_profile_documents_keeps_a_key_on_a_later_item() -> None:
+    stored: Json = {"segments": [{"segment": {"name": "a"}, "css": {"sites": []}}]}
+    scope = Scope("profile", "deviceSettings")
+    _later_level_holds(scope, stored, FIRST, SECOND_IN_THE_SECOND_SITE)
+
+
+_GATEWAYS = [f"00000000-0000-0000-0000-00000000000{n}" for n in (3, 2, 1, 0)]
+
+
+def _moved(gateway: str) -> Json:
+    after: Json = {"_position": {"after": _GATEWAYS[1]}}
+    return {"segments": {"a": {"handOffGateways": {"gatewayList": {gateway: after}}}}}
+
+
+def test_two_moves_that_put_a_gateway_list_back_as_stored_plan_nothing() -> None:
+    scope = Scope("edge", "deviceSettings")
+    listed: list[Json] = [{"logicalId": g} for g in _GATEWAYS]
+    gateways: Json = {"gatewayList": listed, "override": False}
+    stored_: Json = {
+        "segments": [{"segment": {"name": "a"}, "handOffGateways": gateways}]
+    }
+    composed = compose(DS, _moved(_GATEWAYS[3]), _moved(_GATEWAYS[2]))
+    found = target(DS, composed, stored_, ctx=Context(scope))
+    assert diff(DS, stored_, found, scope) == ()
+
+
+FIRST_RULE: Json = {"name": "", "match": {}, "action": {"type": "port_forwarding"}}
+LEFT: Json = {
+    "firewall_enabled": True,
+    "inbound": {
+        "__fresh_0": {"_op": "delete"},
+        "__fresh_1": {"match": {}, "action": {"type": "port_forwarding"}},
+    },
+}
+RIGHT: Json = {
+    "inbound": {
+        "a": {"name": "a", "match": {"dip": "a"}, "action": {"type": "port_forwarding"}}
+    }
+}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "side by side: with a stored rule whose name is empty, the two orders of two "
+        "documents that do not conflict put an added rule in different places"
+    ),
+)
+def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [FIRST_RULE]}
+    ctx = Context(scope)
+    one = target(root, compose(root, LEFT, RIGHT), stored, ctx=ctx)
+    other = target(root, compose(root, RIGHT, LEFT), stored, ctx=ctx)
+    assert (
+        diff(
+            root,
+            blank_new_ids(root, stored, one),
+            blank_new_ids(root, stored, other),
+            scope,
+        )
+        == ()
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault: over two HA nodes that share an instance ID, an earlier "
+        "list value that nulls one serial number and sets the other is lost where "
+        "a later list value restates the nodes"
+    ),
+)
+def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    stored: Json = {
+        "ha": {
+            "enabled": False,
+            "nodes": [{"serialNumber": "", "instanceId": 1}, {"instanceId": 1}],
+        }
+    }
+    p: Json = {"ha": {"nodes": [{"serialNumber": None}, {"serialNumber": ""}]}}
+    q: Json = {
+        "ha": {
+            "enabled": True,
+            "nodes": [{"serial_number": "", "instance_id": 1}, {"instance_id": 1}],
+        }
+    }
+    t = target(DS, compose(DS, p, q), stored, ctx=ctx)
+    earlier = read_document(DS, p, t, ctx=ctx)
+    assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
+
+
+_NEIGHBOR_ID = "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault: the composer pairs the first document's statement on a "
+        "neighbor against the second document's list value by address, while the "
+        "reading pairs by ID, so a rename by the list value drops the first "
+        "document's edit"
+    ),
+)
+def test_an_edit_beside_a_list_value_that_renames_its_item_by_id_is_kept() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    neighbor: Json = {
+        "neighborIp": "10.0.0.1",
+        "neighborAS": "65000",
+        "id": _NEIGHBOR_ID,
+    }
+    stored: Json = {
+        "segments": [
+            {"segment": {"segmentId": 0, "name": "g"}, "bgp": {"neighbors": [neighbor]}}
+        ]
+    }
+    p: Json = {
+        "segments": {"g": {"bgp": {"neighbors": {"10.0.0.1": {"neighborAS": "65001"}}}}}
+    }
+    renamed: Json = {"neighborIp": "10.0.0.9", "id": _NEIGHBOR_ID}
+    q: Json = {"segments": {"g": {"bgp": {"neighbors": [renamed]}}}}
+    in_turn = target(DS, q, target(DS, p, stored, ctx=ctx), ctx=ctx)
+    assert target(DS, compose(DS, p, q), stored, ctx=ctx) == in_turn
+
+
+_HUB = "00000000-0000-0000-0000-000000000000"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a composer fault: an item operation of the second document is folded into "
+        "an item the first document's list value builds, where reading refuses any "
+        "operation but an add as a directive, though each document reads"
+    ),
+)
+@pytest.mark.parametrize(
+    "hubs",
+    [
+        {"vpn_hubs": {"Gone": {"_op": "delete"}}},
+        {
+            "vpnHubs": {
+                _HUB: {
+                    "name": "",
+                    "type": "edgeHub",
+                    "logicalId": _HUB,
+                    "_position": "first",
+                }
+            }
+        },
+    ],
+    ids=["delete", "placed"],
+)
+def test_an_item_operation_inside_a_built_item_composes(hubs: Json) -> None:
+    stored: Json = {"segments": [{"segment": {"name": "a"}}]}
+    first: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
+    second: Json = {"segments": {'"1"': {"vpn": {"edgeToEdgeHub": hubs}}}}
+    _later_level_holds(Scope("profile", "deviceSettings"), stored, first, second)
+
+
+_PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "side by side: two documents that each add one named rule to the same "
+        "ordered list, neither saying where, report no conflict and the two orders "
+        "of the composition put the rules in different places"
+    ),
+)
+def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [{"name": "Web", **_PORT}]}
+    p: Json = {"inbound": {"A": _PORT}}
+    q: Json = {"inbound": {"B": _PORT}}
+    if conflicts(root, p, q):
+        return
+    ctx = Context(scope)
+    one = target(root, compose(root, p, q), stored, ctx=ctx)
+    other = target(root, compose(root, q, p), stored, ctx=ctx)
+    assert diff(root, one, other, scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: with two networks whose names are empty, a "
+        "delete of '1' names one of them by its VLAN ID on the first read and the "
+        "network named '1' by its label on the second, with no note that the "
+        "document is not idempotent"
+    ),
+)
+def test_a_delete_by_key_then_by_label_reads_twice_alike() -> None:
+    scope = Scope("profile", "deviceSettings")
+    held: Json = {
+        "lan": {
+            "networks": [
+                {"name": "", "vlanId": 1},
+                {"name": "", "vlanId": -1},
+                {"name": "1", "vlanId": 0},
+            ]
+        }
+    }
+    doc: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
+    ctx = Context(scope)
+    once = target(DS, doc, held, ctx=ctx)
+    assert diff(DS, once, target(DS, doc, once, ctx=ctx), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a variant fault, atypical: an IPsec cloud security config that holds no "
+        "key of the generic kind alone is read as the Zscaler kind, so the document "
+        "of an edit that states a generic-only IKE key is refused as unknown"
+    ),
+)
+def test_a_generic_ike_key_added_to_an_ipsec_config_reads_back() -> None:
+    scope = Scope("edge", "deviceSettings")
+    s = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
+
+
+_PF: Json = {"type": "port_forwarding"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault, atypical: with a stored rule whose ruleLogicalId is "
+        "empty, a rename to a name, a delete of that name and a re-add of it read "
+        "with the empty ID kept in one bracketing and not in the other"
+    ),
+)
+def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> None:
+    root, ctx = schema_of(FirewallData), Context(Scope("profile", "firewall"))
+    stored: Json = {
+        "inboundV6": [
+            {"name": "b", "match": {}, "action": _PF, "ruleLogicalId": ""},
+            {"name": "a1", "match": {}, "action": _PF},
+        ]
+    }
+    p: Json = {"inboundV6": {"b": {"name": "a"}}}
+    q: Json = {"inboundV6": {"a": {"_op": "delete"}}}
+    added: Json = {"name": "a", "match": {}, "action": _PF, "_position": "first"}
+    r: Json = {"inboundV6": {"a1": {"_op": "delete"}, "a": added}}
+    left = target(root, compose(root, compose(root, p, q), r), stored, ctx=ctx)
+    right = target(root, compose(root, p, compose(root, q, r)), stored, ctx=ctx)
+    assert lasting_ids(root, stored, blank_new_ids(root, stored, left)) == lasting_ids(
+        root, stored, blank_new_ids(root, stored, right)
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a checked apply fault, atypical: an add of a second copy of a value a "
+        "by-value list already holds once is read as already done, so the checked "
+        "apply keeps one copy where the plain apply makes two"
+    ),
+)
+def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
+    root = schema_of(FirewallData)
+    scope = Scope("edge", "firewall")
+    held: Json = {"services": {"ssh": {"allowSelectedIp": ["70", "", ""]}}}
+    at = Path((FieldStep("services"), FieldStep("ssh"), FieldStep("allowSelectedIp")))
+    edits = (Add(at, "70", ItemStep("70")),)
+    checked, clashes = apply_checked(root, edits, held, scope)
+    assert clashes == ()
+    assert diff(root, apply(root, edits, held, scope), checked, scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="deferred to the device-settings phase: a before that enabled netflow "
+    "with collectors, dropped by the after, keeps enabled and removes the "
+    "collectors, which is refused as invalid",
+)
+def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(Scope("edge", "deviceSettings"))
+    segment: Json = {"segment": {"name": "a"}}
+    collector: Json = {"logical_id": "00000000-0000-0000-0000-000000000001"}
+    netflow: Json = {
+        "enabled": True,
+        "collectors": [{**collector, "name": "c", "type_": ""}],
+    }
+    before: Json = {"segments": [{**segment, "netflow": netflow}]}
+    now = target(root, before, {"segments": [segment]}, ctx=ctx)
+    at = Path((FieldStep("segments"), AtStep(0), FieldStep("netflow")))
+    refused = None
+    try:
+        _ = three_way(root, before, {"segments": [segment]}, now, ctx=ctx)
+    except DocumentError as error:
+        refused = (error.rule, error.path)
+    assert refused != ("invalid", at)
+
+
+def _firmware(families: list[str]) -> dict[str, Json]:
+    return {
+        "build_number": "",
+        "profile_device_family": "",
+        "profile_version": "",
+        "software_package_id": 0,
+        "software_package_name": "",
+        "version": "",
+        "window_duration_mins": 0,
+        "windowed": False,
+        "devicefamily": list[Json](families),
+    }
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=EditError,
+    reason="a checked apply in a list of repeated values moves an item after itself",
+)
+def test_a_list_of_repeated_values_the_vco_reordered_applies_checked() -> None:
+    root = schema_of(ImageUpdateData)
+    ctx = Context(Scope("edge", "imageUpdate"))
+    start: dict[str, Json] = {
+        **_firmware([]),
+        "build_number": "a",
+        "scheduled_start_time": {
+            "day_of_week": 0,
+            "specified": False,
+            "time_of_day_mins": 0,
+            "use_edge_time_zone": False,
+        },
+        "modem_firmware": _firmware([]),
+        "factory_firmware": _firmware([]),
+    }
+    before: Json = {**start, "platform_firmware": _firmware(["", "1", "", "a", ""])}
+    after: Json = {**start, "platform_firmware": _firmware(["1", "1", "", "a", ""])}
+    now = target(root, before, {}, ctx=ctx)
+    cast("Any", now)["platformFirmware"]["devicefamily"] = ["1", "", "a", "", ""]
+    three_way(root, before, after, now, ctx=ctx)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=EditError,
+    reason="a checked apply of a field under an object the VCO stored as a list "
+    "raises instead of reporting a clash",
+)
+def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(Scope("edge", "deviceSettings"))
+    service: Json = {"service": "00000000-0000-0000-0000-000000000000"}
+    ref: Json = {"ref": "deviceSettings:segment:netflowFilters"}
+    before: Json = {"segments": {'"1"': {"dns": {"primaryProvider": service}}}}
+    after: Json = {
+        "segments": {'"1"': {"dns": {"primaryProvider": {**service, **ref}}}}
+    }
+    dns: Json = {
+        "primaryProvider": [],
+        "backupProvider": {},
+        "privateProviders": {},
+        "override": True,
+    }
+    now: Json = {"segments": [{"segment": {"name": "1"}, "dns": dns}]}
+    three_way(root, before, after, now, ctx=ctx)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="deferred to the device-settings phase: a filter with a new-item id "
+    "nested under a replaced segment gets a fresh id on every read",
+)
+def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again() -> (
+    None
+):
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    ctx = Context(scope)
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
+    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
+    bgp: Json = {"enabled": True, "filters": {"f1": {}}}
+    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
+    first = read_document(root, d, s, ctx=ctx)
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()

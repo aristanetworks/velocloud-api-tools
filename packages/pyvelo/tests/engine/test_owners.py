@@ -1,0 +1,283 @@
+import ast
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+
+import pytest
+import pyvelo.engine
+from pyvelo.engine.annotations import OWNERS
+
+ENGINE = "pyvelo.engine"
+ANNOTATIONS = f"{ENGINE}.annotations"
+SCHEMA = f"{ENGINE}.schema"
+TEXT = f"{ENGINE}.text"
+JSON = f"{ENGINE}.json"
+OWNER_OF = {cls.__name__: owner for cls, owner in OWNERS.items()}
+
+
+def engine_sources() -> dict[str, str]:
+    root = Path(pyvelo.engine.__path__[0])
+    sources: dict[str, str] = {}
+    for path in sorted(root.rglob("*.py")):
+        parts = path.relative_to(root).with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        sources[".".join((ENGINE, *parts))] = path.read_text()
+    return sources
+
+
+def _within(name: str, root: str) -> bool:
+    return name == root or name.startswith(f"{root}.")
+
+
+def _forbidden(name: str) -> bool:
+    return (
+        _within(name, "pyvelo.config")
+        or _within(name, "pyvelo.client.derived_refs")
+        or _within(name, "pyvelo.client.hub_services")
+        or name.startswith("pyvelo.client.module_")
+    )
+
+
+def _base(node: ast.ImportFrom, module: str, *, is_package: bool) -> str:
+    if node.level == 0:
+        return node.module or ""
+    package = module if is_package else module.rpartition(".")[0]
+    parts = package.split(".")
+    parts = parts[: len(parts) - (node.level - 1)]
+    return ".".join([*parts, *([node.module] if node.module else [])])
+
+
+def _imported(node: ast.stmt, module: str, *, is_package: bool) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        base = _base(node, module, is_package=is_package)
+        return [base, *(f"{base}.{alias.name}" for alias in node.names)]
+    return []
+
+
+def _annotation_reads(
+    node: ast.stmt, module: str, *, is_package: bool
+) -> Iterator[str | None]:
+    if isinstance(node, ast.Import):
+        if any(alias.name == ANNOTATIONS for alias in node.names):
+            yield None
+    elif isinstance(node, ast.ImportFrom):
+        base = _base(node, module, is_package=is_package)
+        for alias in node.names:
+            if base == ANNOTATIONS:
+                yield None if alias.name == "*" else alias.name
+            elif base == ENGINE and alias.name == "annotations":
+                yield None
+
+
+def _module_violations(module: str, source: str, *, is_package: bool) -> list[str]:
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Import | ast.ImportFrom):
+            continue
+        where = f"{module}:{node.lineno}"
+        imported = _imported(node, module, is_package=is_package)
+        if any(_forbidden(name) for name in imported):
+            found.append(
+                (
+                    node.lineno,
+                    f"{where}: rule 0: {module} imports the old engine",
+                )
+            )
+        if module != SCHEMA and any(
+            _within(name, root)
+            for name in imported
+            for root in ("pyvelo.core", "pydantic", "pydantic_core")
+        ):
+            found.append(
+                (
+                    node.lineno,
+                    f"{where}: rule 1: only {SCHEMA} imports pyvelo.core or pydantic",
+                )
+            )
+        if module in {TEXT, JSON} and any(_within(name, "pyvelo") for name in imported):
+            found.append(
+                (
+                    node.lineno,
+                    f"{where}: rule 2: {TEXT} and {JSON} import nothing from pyvelo",
+                )
+            )
+        if module in {ANNOTATIONS, SCHEMA}:
+            continue
+        for name in _annotation_reads(node, module, is_package=is_package):
+            if name is None:
+                found.append(
+                    (
+                        node.lineno,
+                        f"{where}: rule 3: the annotations module is imported whole",
+                    )
+                )
+            elif OWNER_OF.get(name, module) != module:
+                found.append(
+                    (
+                        node.lineno,
+                        f"{where}: rule 3: {name} is read outside {OWNER_OF[name]}",
+                    )
+                )
+    return [text for _, text in sorted(found)]
+
+
+def owner_violations(sources: Mapping[str, str]) -> list[str]:
+    found: list[str] = []
+    for module, source in sources.items():
+        is_package = module == ENGINE or any(
+            other.startswith(f"{module}.") for other in sources
+        )
+        found.extend(_module_violations(module, source, is_package=is_package))
+    return found
+
+
+def test_the_engine_reads_markers_only_where_it_should() -> None:
+    sources = engine_sources()
+    assert {ANNOTATIONS, SCHEMA, TEXT, f"{ENGINE}.paths"} <= set(sources)
+    assert owner_violations(sources) == []
+
+
+def test_a_violation_is_found() -> None:
+    sources = {
+        "pyvelo.engine.paths": "from pyvelo.core.fields import get_key_spec\n",
+        "pyvelo.engine.diff": "from pyvelo.engine.annotations import Secret\n",
+    }
+    found = owner_violations(sources)
+    assert len(found) == 2
+    assert "pyvelo.engine.paths:1" in found[0]
+    assert "Secret" in found[1]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pydantic\n",
+        "from pydantic import BaseModel\n",
+        "from pydantic_core import PydanticUndefined\n",
+        "from pydantic.fields import FieldInfo\n",
+        "import pyvelo.core\n",
+        "from pyvelo import core\n",
+        "from pyvelo.core import fields\n",
+        "from ..core import fields\n",
+    ],
+)
+def test_only_schema_imports_pydantic_or_core(source: str) -> None:
+    assert len(owner_violations({"pyvelo.engine.paths": source})) == 1
+    assert owner_violations({SCHEMA: source}) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pyvelo.config\n",
+        "from pyvelo.config import plan\n",
+        "from pyvelo import config\n",
+        "from pyvelo.client import module_store\n",
+        "from pyvelo.client.module_store import ModuleStore\n",
+        "from pyvelo.client.derived_refs import refs\n",
+        "from pyvelo.client import hub_services\n",
+        "from ..config import plan\n",
+    ],
+)
+def test_the_engine_does_not_import_the_old_configuration_engine(source: str) -> None:
+    for module in (SCHEMA, "pyvelo.engine.paths"):
+        found = owner_violations({module: source})
+        assert len(found) == 1
+        assert "rule 0" in found[0]
+
+
+def test_the_engine_may_import_the_client_models() -> None:
+    source = "from pyvelo.client.models import enterprise\n"
+    assert owner_violations({SCHEMA: source}) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from . import schema\n",
+        "from .schema import Schema\n",
+        "from pyvelo.client import models\n",
+        "import pyvelo\n",
+    ],
+)
+def test_text_imports_nothing_of_pyvelo(source: str) -> None:
+    found = owner_violations({TEXT: source})
+    assert len(found) == 1
+    assert f"{TEXT}:1" in found[0]
+    assert "rule 2" in found[0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from . import schema\n", "from pyvelo.core import base\n", "import pyvelo\n"],
+)
+def test_json_imports_nothing_of_pyvelo(source: str) -> None:
+    found = owner_violations({JSON: source})
+    assert found
+    assert all("rule" in line and f"{JSON}:1" in line for line in found)
+    assert any("rule 2" in line for line in found)
+
+
+def test_text_may_import_the_standard_library() -> None:
+    assert (
+        owner_violations({TEXT: "import json\nfrom dataclasses import dataclass\n"})
+        == []
+    )
+
+
+def test_a_relative_import_of_a_marker_is_found() -> None:
+    sources = {"pyvelo.engine.diff": "from .annotations import Secret\n"}
+    found = owner_violations(sources)
+    assert len(found) == 1
+    assert "Secret" in found[0]
+
+
+def test_a_marker_may_be_read_by_its_owner() -> None:
+    owner = OWNER_OF["Default"]
+    sources = {owner: "from .annotations import Default\n"}
+    assert owner_violations(sources) == []
+    assert len(owner_violations({"pyvelo.engine.diff": sources[owner]})) == 1
+
+
+def test_the_package_init_resolves_relative_imports_against_itself() -> None:
+    sources = {
+        ENGINE: "from .annotations import Secret\n",
+        f"{ENGINE}.diff": "x = 1\n",
+    }
+    found = owner_violations(sources)
+    assert len(found) == 1
+    assert found[0].startswith(f"{ENGINE}:1")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pyvelo.engine.annotations\n",
+        "from pyvelo.engine import annotations\n",
+        "from . import annotations\n",
+        "from .annotations import *\n",
+        "from pyvelo.engine.annotations import *\n",
+    ],
+)
+def test_the_annotations_module_is_not_imported_whole(source: str) -> None:
+    found = owner_violations({"pyvelo.engine.diff": source})
+    assert len(found) == 1
+    assert "imported whole" in found[0]
+    assert owner_violations({SCHEMA: source}) == []
+
+
+def test_violations_come_in_sources_order_then_line() -> None:
+    sources = {
+        "pyvelo.engine.b": (
+            "import os\nimport pydantic\nfrom .annotations import Secret\n"
+        ),
+        "pyvelo.engine.a": "import pydantic\n",
+    }
+    found = owner_violations(sources)
+    assert [line.split(": ")[0] for line in found] == [
+        "pyvelo.engine.b:2",
+        "pyvelo.engine.b:3",
+        "pyvelo.engine.a:1",
+    ]

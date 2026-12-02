@@ -1,0 +1,361 @@
+packages/pyvelo/tests/config/test_apply_paths.py::test_a_missing_item_is_the_patchs_no_item	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/config/test_apply_paths.py::test_a_quoted_item_name_reaches_its_item	template	.segments[].rules[].action.sla	1c23e3146fbd	2
+packages/pyvelo/tests/config/test_apply_paths.py::test_a_quoted_item_name_reaches_its_item	template	.segments[].rules[].action.sla	3a20e44e30ea	2
+packages/pyvelo/tests/config/test_apply_paths.py::test_a_quoted_item_name_reaches_its_item	template	.segments[].rules[].action.sla	85ff80417cf4	2
+packages/pyvelo/tests/config/test_apply_paths.py::test_a_quoted_position_text_is_read_as_a_patch_key_is	selector_syntax_over_key	.segments[].rules[].match.dport_low	f2792befc88e	2
+packages/pyvelo/tests/config/test_backhaul_apply.py::test_a_segment_added_with_a_rule_on_a_hub_it_has_no_service_for_is_refused	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	2eda11c45ef2	1
+packages/pyvelo/tests/config/test_backhaul_apply.py::test_an_edge_rule_on_a_new_qos_module_inserts_its_backhaul_row	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_a_default_rule_listed_after_a_rule_is_named_as_not_deletable[a hub]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	1e80b115857e	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_a_default_rule_listed_after_a_rule_is_named_as_not_deletable[another way]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	1e80b115857e	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_a_default_rule_with_two_hubless_route_actions_is_named_once	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	1e80b115857e	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_a_new_rule_that_backhauls_to_no_hub_is_refused	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	1e80b115857e	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_a_reference_with_no_patch_is_told_in_names	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_a_rule_with_no_hub_in_an_assigned_segment_is_refused	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	128ff1c8b8a1	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_an_edge_rule_that_backhauls_to_no_hub_is_refused	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_on_an_edge_no_patch_takes_the_only_hub_out_of_a_rule	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_backhaul_without_hub.py::test_the_ways_shown_are_those_of_the_first_place	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	1e80b115857e	2
+packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-edge]	template	.segments[].outbound[].match.ssm	a83615ae10c3	2
+packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-profile]	template	.segments[].outbound[].match.ssm	a83615ae10c3	2
+packages/pyvelo/tests/config/test_firewall_ownership.py::test_a_missing_edge_module_inserts_only_local_content	template	.segments[].outbound[].match.ssm	c0407d4b5325	2
+packages/pyvelo/tests/config/test_firewall_ownership.py::test_names_resolve_through_the_converted_firewall_at_a_profile	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_firewall_ownership.py::test_names_resolve_through_the_converted_firewall_at_an_edge	template	.segments[].outbound[].match.ssm	926ad86f9a03	2
+packages/pyvelo/tests/config/test_hub_in_use.py::test_with_refuse_nothing_is_written_before_the_refusal	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_hub_save.py::test_a_qos_write_after_a_step_and_the_device_settings_fails_as_a_save_step_error	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_hub_save.py::test_a_save_that_removes_one_hub_and_adds_another_writes_qos_first	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_edge_rules_add_delete_reorder	template	.segments[].outbound[].match.ssm	708828663d89	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_missing_module_insert_has_only_local_content	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[False-Guest]	template	.segments[].outbound[].match.ssm	e9019647d60d	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[False-guest]	template	.segments[].outbound[].match.ssm	e9019647d60d	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-Guest]	template	.segments[].outbound[].match.ssm	e9019647d60d	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-guest]	template	.segments[].outbound[].match.ssm	e9019647d60d	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_profile_target_apply_adds_a_rule	template	.segments[].outbound[].match.ssm	c0407d4b5325	2
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_segment_key_in_another_case_edits_the_segment_it_names	template	.segments[].outbound[].match.ssm	d0f62d4c8040	2
+packages/pyvelo/tests/config/test_mask_in_a_patch.py::test_a_mask_keeps_what_the_model_holds[patch3]	mask_over_null_refused	new masked_secret at .logins[].passWord	2e39ec8095bd	1
+packages/pyvelo/tests/config/test_mask_in_a_patch.py::test_a_mask_keeps_what_the_model_holds[patch5]	mask_over_null_refused	new masked_secret at .logins[].passWord	2e39ec8095bd	1
+packages/pyvelo/tests/config/test_patch_real_models.py::test_an_application_name_with_no_application_resolver_is_refused_at_the_field	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/config/test_patch_real_models.py::test_field_changes_are_the_plans_changes_in_python_names	template	.segments[].outbound[].match.ssm	d0f62d4c8040	2
+packages/pyvelo/tests/config/test_patch_real_models.py::test_firewall_rule_add_change_delete_move	template	.segments[].outbound[].match.ssm	77537d947557	4
+packages/pyvelo/tests/config/test_patch_real_models.py::test_qos_rule_add_change_delete_move	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	4
+packages/pyvelo/tests/config/test_patch_real_models.py::test_select_a_segment_by_segment_id	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_patch_real_models.py::test_the_planned_dump_of_an_added_item_is_taken_as_the_body_of_an_add	template	.segments[].outbound[].match.ssm	c0407d4b5325	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_a_place_before_or_after_an_inherited_segment_is_refused	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_a_placeholder_an_earlier_patch_added_is_still_inherited	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_addressed_apply_adds_the_placeholder	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_addressed_apply_on_an_edge_with_no_firewall_row_plans_an_insert	template	.segments[].outbound[].match.ssm	c0407d4b5325	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_addressed_call_equals_its_nested_form[both]	template	.segments[].outbound[].match.ssm	57dc1784b660	4
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_addressed_call_equals_its_nested_form[segment-only]	template	.segments[].outbound[].match.ssm	57dc1784b660	4
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_an_empty_object_for_a_segment_neither_layer_has_raises	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_apply_adds_a_firewall_rule_to_a_segment	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_apply_keyed_list_merge	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_change_of_an_inherited_segment_adds_the_placeholder	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_edge_entry_under_another_name_is_the_profiles_segment	template	.segments[].outbound[].match.ssm	7af63ef1082c	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_inherited_segment_by_another_case_and_by_id	template	.segments[].outbound[].match.ssm	57dc1784b660	4
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_once_a_save_wrote_its_entry_the_segment_is_the_edges_own	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_profile_target_changes_and_moves_a_segment	template	.segments[].outbound[].match.ssm	c0407d4b5325	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_profile_target_keeps_its_segments_whatever_the_patch_form[one-segment-as-a-list]	template	.segments[].outbound[].match.ssm	25db7c262d49	1
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_profile_target_takes_a_list_that_keeps_every_descriptor	template	.segments[].outbound[].match.ssm	25db7c262d49	2
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_segment_neither_layer_has_is_left_to_merge_patch	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_segment_neither_layer_has_is_left_to_merge_patch	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/config/test_pipeline_apply.py::test_two_applies_in_a_row	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_pipeline_e2e.py::test_e2e_multiple_patches	template	.segments[].outbound[].match.ssm	7f9ccca16292	2
+packages/pyvelo/tests/config/test_pipeline_e2e.py::test_full_e2e_load_apply_save	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_pipeline_load.py::test_two_loads_are_two_reads_and_a_second_load_sees_the_save	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_change_to_a_segment_the_module_lacks_is_no_item	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_list_item_that_copies_an_entry_sends_none_of_its_defaults_ids	server_owned_refused	new server_owned at .rules[].ruleLogicalId	e412ab670c76	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_list_item_that_copies_an_entry_sends_none_of_its_defaults_ids	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form[unknown ID-add]	ref_row_unowned	.segments[].dns.primaryProvider.service	99f7cc6cf867	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form[unknown ID-list value]	ref_row_unowned	.dns.primaryProvider.service	354b710eb4ab	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form[unknown ID-list value]	ref_row_unowned	.segments[].dns.primaryProvider.service	653468fa1f63	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form[wrong type-add]	ref_row_unowned	.segments[].dns.primaryProvider.service	2ecdd9a307a4	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form[wrong type-list value]	ref_row_unowned	.dns.primaryProvider.service	4a30690b822c	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_a_new_entry_cannot_use_is_refused_in_either_form[wrong type-list value]	ref_row_unowned	.segments[].dns.primaryProvider.service	9f230c4e1c63	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_planned_as_in_an_add[authentication]	ref_row_unowned	.authentication.service	321c3d7282fd	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_planned_as_in_an_add[authentication]	ref_row_unowned	.segments[].authentication.service	3052c415d3a2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_planned_as_in_an_add[authentication]	ref_row_unowned	.segments[].authentication.service	982460f70eac	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_planned_as_in_an_add[dns]	ref_row_unowned	.dns.primaryProvider.service	0fbc47f8638f	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_planned_as_in_an_add[dns]	ref_row_unowned	.segments[].dns.primaryProvider.service	dfe4319880b8	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_planned_as_in_an_add[dns]	ref_row_unowned	.segments[].dns.primaryProvider.service	eb77491b447c	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_saved[authentication]	ref_row_unowned	.authentication.service	321c3d7282fd	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_saved[authentication]	ref_row_unowned	.segments[].authentication.service	3052c415d3a2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_saved[dns]	ref_row_unowned	.dns.primaryProvider.service	0fbc47f8638f	1
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_saved[dns]	ref_row_unowned	.segments[].dns.primaryProvider.service	eb77491b447c	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_second_add_to_the_same_module_before_a_save_is_merged_again	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	96f65df681ef	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_second_add_to_the_same_module_before_a_save_is_merged_again	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_adds_in_any_module_order_each_merge_their_own_body[QOS-deviceSettings-firewall]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_adds_in_any_module_order_each_merge_their_own_body[QOS-firewall-deviceSettings]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_adds_in_any_module_order_each_merge_their_own_body[deviceSettings-QOS-firewall]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_adds_in_any_module_order_each_merge_their_own_body[deviceSettings-firewall-QOS]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_adds_in_any_module_order_each_merge_their_own_body[firewall-QOS-deviceSettings]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_adds_in_any_module_order_each_merge_their_own_body[firewall-deviceSettings-QOS]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_an_add_after_assign_segment_merges_into_the_entry	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_an_add_of_a_copied_entry_keeps_its_rules_and_actions	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	5da1a0c59136	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_an_add_of_a_copied_entry_sends_none_of_its_defaults_ids[ruleLogicalId]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_an_add_of_a_copied_entry_sends_none_of_its_defaults_ids[rule_logical_id]	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_an_add_of_defaults_given_as_changes_sends_none_of_their_ids	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_an_add_to_a_module_that_has_it_completes_the_others_too	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_the_saved_assignment_reads_back_and_a_second_add_raises_exists	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	f995b33466f2	2
+packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[complete defaults: a conflict]	template	.segments[].rules[].action.sla	bc3096871c77	4
+packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[repaired defaults: not applied]	template	.segments[].rules[].action.sla	bc3096871c77	4
+packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_rule_ids_the_vco_makes_leave_nothing_to_write	template	.segments[].rules[].action.sla	d7bb8a338486	2
+packages/pyvelo/tests/config/test_qos_ownership.py::test_a_patch_naming_the_cos_mapping_flag_is_refused	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/config/test_qos_ownership.py::test_the_keep_patch_of_the_flag_off_warning_leaves_the_values_as_read_with_the_flag_on	empty_object_stays_inherited	.segments[].cosMapping.override	8866f9fa42ac	2
+packages/pyvelo/tests/config/test_qos_ownership.py::test_the_patch_the_flag_refusal_shows_inherits_the_cos_mapping	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/config/test_revert.py::test_a_refusal_without_a_client_names_the_module_by_its_python_name	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_fails_changes_nothing_and_can_be_redone	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_as_failed_changes_nothing[a count of 0]	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_as_failed_changes_nothing[an error]	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_with_no_count_is_taken_as_done	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_deletes_a_new_module_whose_insert_was_stored	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_deletes_a_stored_insert_whose_rule_got_its_id_from_the_vco	template	.segments[].outbound[].match.ssm	10b456b59327	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_module_of_the_name_not_this_states	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_another_writer_changed_when_this_plans_nothing	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_with_more_than_the_vcos_own_ids[a value at a key the VCO does not own]	template	.segments[].outbound[].match.ssm	10b456b59327	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_with_more_than_the_vcos_own_ids[a whole segment only the stored module has]	template	.segments[].outbound[].match.ssm	10b456b59327	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_with_more_than_the_vcos_own_ids[another rule]	template	.segments[].outbound[].match.ssm	10b456b59327	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_another_writers_module_when_this_plans_nothing	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_a_new_module_that_plans_nothing_and_was_not_stored	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_a_new_module_whose_insert_was_not_stored_deletes_nothing	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_other_modules_sends_nothing	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_the_refusal_of_a_module_this_state_plans_nothing_for_names_it	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_revert.py::test_the_refusal_of_another_writers_module_names_where_it_differs	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_save_refs.py::test_a_provider_of_the_wrong_service_type_leaves_the_state_unchanged	ref_row_unowned	.segments[].dns.primaryProvider.service	cd1af3bb658d	1
+packages/pyvelo/tests/config/test_save_refs.py::test_a_second_not_loaded_error_for_the_same_type_propagates	ref_row_unowned	.segments[].dns.primaryProvider.service	c5b7818d74fa	2
+packages/pyvelo/tests/config/test_save_refs.py::test_a_service_of_the_wrong_type_is_refused_with_what_fits	ref_row_unowned	.segments[].dns.primaryProvider.service	cd1af3bb658d	1
+packages/pyvelo/tests/config/test_save_refs.py::test_apply_loads_the_network_services_for_a_provider_name	ref_row_unowned	.segments[].dns.primaryProvider.service	395add721fa4	2
+packages/pyvelo/tests/config/test_save_refs.py::test_apply_loads_the_network_services_for_a_provider_name	ref_row_unowned	.segments[].dns.primaryProvider.service	c5b7818d74fa	2
+packages/pyvelo/tests/config/test_shown_changes_random.py::test_every_change_of_random_edits_names_the_item_it_is_about[deviceSettings]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	2
+packages/pyvelo/tests/config/test_shown_changes_random.py::test_every_change_of_random_edits_names_the_item_it_is_about[firewall]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_composite_key_and_a_quoted_name_reach_their_item_and_no_other	template	.segments[].rules[].action.sla	1c23e3146fbd	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_composite_key_and_a_quoted_name_reach_their_item_and_no_other	template	.segments[].rules[].action.sla	3a20e44e30ea	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_composite_key_and_a_quoted_name_reach_their_item_and_no_other	template	.segments[].rules[].action.sla	85ff80417cf4	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_patch_a_message_shows_is_sent_as_given_and_mends[flag off in use]	empty_object_stays_inherited	.segments[].cosMapping.override	8866f9fa42ac	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_providers_ref_line_names_the_field_that_sets_it	ref_row_unowned	.segments[].dns.primaryProvider.service	395add721fa4	3
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_warning_of_a_plan_or_a_save_is_at_a_place_of_its_module	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_every_module_name_shown_is_one_apply_takes	fixed_list_unchecked	old fixed_list	7074a0a8ff22	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_every_module_name_shown_is_one_apply_takes	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	4
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_limit_a_quoted_position_text_is_a_name_before_it_is_a_position	selector_syntax_over_key	.segments[].rules[].match.dport_low	f2792befc88e	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_no_text_holds_a_vco_module_name_or_a_wire_key	fixed_list_unchecked	old fixed_list	7074a0a8ff22	2
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_no_text_holds_a_vco_module_name_or_a_wire_key	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	4
+packages/pyvelo/tests/config/test_shown_plan.py::test_an_added_item_is_never_found_by_reading_its_name_as_a_selector[#0]	template	.segments[].outbound[].match.ssm	5d67d66dd278	2
+packages/pyvelo/tests/config/test_shown_plan.py::test_an_added_item_is_never_found_by_reading_its_name_as_a_selector[#2]	template	.segments[].outbound[].match.ssm	59c6cad14191	2
+packages/pyvelo/tests/config/test_shown_plan.py::test_an_added_item_is_never_found_by_reading_its_name_as_a_selector[c]]	template	.segments[].outbound[].match.ssm	30587c5692c0	2
+packages/pyvelo/tests/config/test_shown_plan.py::test_an_added_item_is_never_found_by_reading_its_name_as_a_selector[lb]	template	.segments[].outbound[].match.ssm	37f371bb2815	2
+packages/pyvelo/tests/config/test_shown_plan.py::test_items_read_without_an_id_are_paired_as_the_documents_have_them	template	.segments[].rules[].action.sla	17891945fde0	2
+packages/pyvelo/tests/config/test_shown_plan.py::test_items_read_without_an_id_are_paired_as_the_documents_have_them	template	.segments[].rules[].action.sla	1bd969f7cc6d	2
+packages/pyvelo/tests/config/test_state_plan.py::test_apply_creates_the_edge_segment_entry_on_write_only	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_state_plan.py::test_first_patch_to_a_module_the_edge_lacks_keeps_the_profiles_segment_order	template	.segments[].outbound[].match.ssm	c7d2bc732837	2
+packages/pyvelo/tests/config/test_state_plan.py::test_rule_added_in_a_reconciled_segment	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_state_plan.py::test_two_patches_that_cancel_out_leave_no_insert_pending	template	.segments[].outbound[].match.ssm	c7d2bc732837	2
+packages/pyvelo/tests/config/test_state_references.py::test_a_new_vlan_naming_no_segment_raises	profile_flag_kept	.lan.networks[].override	bca0c42d26ac	2
+packages/pyvelo/tests/config/test_state_references.py::test_a_profile_plan_parses_each_module_as_read_once	profile_flag_kept	.lan.networks[].override	bca0c42d26ac	2
+packages/pyvelo/tests/config/test_state_references.py::test_an_edge_rule_must_name_a_backhaul_hub_of_the_profile	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_state_references.py::test_an_edge_rule_naming_a_backhaul_hub_of_the_profile_is_accepted	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	fe17ec5cc04d	2
+packages/pyvelo/tests/config/test_state_references.py::test_validate_false_does_not_skip_it	profile_flag_kept	.lan.networks[].override	bca0c42d26ac	2
+packages/pyvelo/tests/config/test_state_resolvers.py::test_a_state_built_by_hand_resolves_only_what_it_is_given	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/config/test_state_resolvers.py::test_a_state_built_by_hand_resolves_only_what_it_is_given	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_dry_run_after_a_lost_answer_reads_nothing_and_warns	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_save_cancelled_while_an_insert_is_out_marks_it_unconfirmed	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_stored_insert_the_state_could_not_take_back_is_written_and_unconfirmed	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_that_was_not_stored_is_sent_again_after_a_read	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_the_vco_counted_that_cannot_be_read_back_is_unconfirmed	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_whose_answer_was_lost_is_not_sent_again	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_edits_made_after_the_lost_answer_are_lost_edits_of_the_next_save	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_a_rule_the_save_sends_unchanged_keeps_the_id_it_was_read_with	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_a_rule_the_save_sends_unchanged_keeps_the_id_it_was_read_with	template	.segments[].outbound[].match.ssm	708828663d89	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_a_rule_the_save_sends_unchanged_keeps_the_id_it_was_read_with	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_every_fixture_dumps_the_same_wire_json	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_every_fixture_dumps_the_same_wire_json	template	.segments[].outbound[].match.ssm	708828663d89	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_every_fixture_dumps_the_same_wire_json	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_the_requests_of_a_set_of_saves_are_unchanged	template	.segments[].outbound[].match.ssm	57dc1784b660	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_the_requests_of_a_set_of_saves_are_unchanged	template	.segments[].outbound[].match.ssm	708828663d89	2
+packages/pyvelo/tests/config/test_wire_unchanged.py::test_the_requests_of_a_set_of_saves_are_unchanged	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_write_back.py::test_a_module_inserted_is_updated_by_the_next_save	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_write_back.py::test_a_rule_deleted_and_added_again_is_redone_by_the_delete_and_the_add[False-WriteNotAppliedError]	template	.segments[].outbound[].match.ssm	e3f127343a8c	4
+packages/pyvelo/tests/config/test_write_back.py::test_a_rule_deleted_and_added_again_is_redone_by_the_delete_and_the_add[True-ConfigConflictError]	template	.segments[].outbound[].match.ssm	e3f127343a8c	4
+packages/pyvelo/tests/config/test_write_back.py::test_a_rule_deleted_and_added_again_is_saved_as_a_new_rule	template	.segments[].outbound[].match.ssm	e3f127343a8c	2
+packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no_longer_new	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	0ec4a326e997	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_firewall_rule_gets_its_id_from_the_vco	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_an_added_rule_stored_in_another_place_is_redone_as_a_move	template	.segments[].outbound[].match.ssm	d0f62d4c8040	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_leaves_a_clash_out_unless_asked	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_leaves_out_an_add_whose_place_is_gone	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_redoes_a_place_and_a_move[False]	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_redoes_a_place_and_a_move[True]	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	2
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_redo_patch_redoes_the_change_made_in_a_reconciled_segment	template	.segments[].outbound[].match.ssm	f545867e82e4	2
+packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_a_twin_rule_keeps_its_position_beside_a_rule_added_under_its_id	template	.segments[].outbound[].match.ssm	e9c52e169f3f	2
+packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_a_twin_segment_keeps_its_position_beside_a_segment_added_under_its_id	template	.segments[].rules[].action.sla	786a6d69d6d8	2
+packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_an_add_under_another_rules_id_is_refused_as_in_the_vcos_form	template	.segments[].outbound[].match.ssm	e9c52e169f3f	4
+packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_the_rules_of_a_lost_added_segment_are_redone_in_it	template	.segments[].rules[].action.sla	a8aef95a03ae	4
+packages/pyvelo/tests/config/test_write_error_names.py::test_a_provider_is_redone_under_its_attribute	ref_row_unowned	.segments[].dns.primaryProvider.service	395add721fa4	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_a_provider_is_redone_under_its_attribute	ref_row_unowned	.segments[].dns.primaryProvider.service	b653974a6f4d	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_lost_edits_keep_the_vcos_form_of_what_is_not_redone	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_names_of_the_redo_patch_change_nothing_it_does[a_clash]	template	.segments[].outbound[].match.ssm	77537d947557	4
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_names_of_the_redo_patch_change_nothing_it_does[a_place_and_a_move]	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	4
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_clash]	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_place_and_a_move]	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_place_that_is_gone]	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_provider_row]	ref_row_unowned	.segments[].dns.primaryProvider.service	395add721fa4	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_provider_row]	ref_row_unowned	.segments[].dns.primaryProvider.service	b653974a6f4d	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[a_reconciled_segment]	template	.segments[].outbound[].match.ssm	f545867e82e4	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[an_added_segment]	template	.segments[].rules[].action.sla	bc3096871c77	4
+packages/pyvelo/tests/config/test_write_error_names.py::test_what_is_not_redone_reads_as_the_errors_lines_do[a_clash]	template	.segments[].outbound[].match.ssm	77537d947557	2
+packages/pyvelo/tests/config/test_write_error_names.py::test_what_is_not_redone_reads_as_the_errors_lines_do[a_place_that_is_gone]	template	.segments[].outbound[].match.ssm	1cd48c8eda6a	2
+packages/pyvelo/tests/test_annotation_integration.py::TestFirewallMerge::test_add_rule_to_segment	template	.segments[].outbound[].match.ssm	42ed0cd4c418	1
+packages/pyvelo/tests/test_detached.py::test_merge_patch_on_a_detached_object_raises	skipped	guard DetachedObjectError	-	3
+packages/pyvelo/tests/test_detached.py::test_merge_patch_on_a_model_that_holds_a_detached_model_changes_nothing	skipped	guard DetachedObjectError	-	2
+packages/pyvelo/tests/test_detached.py::test_model_machinery_still_works	template	.segments[].outbound[].match.ssm	a83615ae10c3	2
+packages/pyvelo/tests/test_engine_save.py::test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends[QOS-added_after_voice_and_changed-edge]	template	.segments[].rules[].action.sla	600089becb00	2
+packages/pyvelo/tests/test_engine_save.py::test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends[QOS-added_after_voice_and_changed-profile]	template	.segments[].rules[].action.sla	600089becb00	2
+packages/pyvelo/tests/test_engine_save.py::test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends[firewall-added-edge]	template	.segments[].outbound[].match.ssm	708828663d89	2
+packages/pyvelo/tests/test_engine_save.py::test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends[firewall-added-profile]	template	.segments[].outbound[].match.ssm	708828663d89	2
+packages/pyvelo/tests/test_equal_values.py::test_a_flag_key_equal_to_the_stored_flag_is_no_change	flag_contradicts	new flag_contradicts at .segments[].cosMapping.override	2053f7ab9db3	1
+packages/pyvelo/tests/test_equal_values.py::test_a_flag_key_that_differs_from_the_stored_flag_is_still_refused[Global Segment-False]	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_equal_values.py::test_a_flag_key_that_differs_from_the_stored_flag_is_still_refused[Guest-True]	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_equal_values.py::test_an_empty_object_makes_an_inherited_value_local	empty_object_stays_inherited	.services	0ba3e37f1cc6	1
+packages/pyvelo/tests/test_equal_values.py::test_an_equal_value_leaves_an_inherited_value_inherited	server_owned_refused	new server_owned at .services.ssh.ruleLogicalId	48e434e97b8b	2
+packages/pyvelo/tests/test_firewall_markers.py::TestMergeWithMarkers::test_keyed_merge_adds_rule	template	.segments[].outbound[].match.ssm	7f9ccca16292	1
+packages/pyvelo/tests/test_ids_as_read.py::test_a_rule_added_after_a_deletion_among_twins_is_sent_without_an_id	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	b2c67112cc52	1
+packages/pyvelo/tests/test_ids_as_read.py::test_rules_read_around_rules_added_in_the_middle_are_sent_without_ids	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	5459eafc498f	1
+packages/pyvelo/tests/test_ids_as_read.py::test_rules_read_around_rules_added_in_the_middle_are_sent_without_ids	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	b2c67112cc52	1
+packages/pyvelo/tests/test_ids_as_read.py::test_rules_read_behind_a_rule_added_first_are_sent_without_ids	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	b2c67112cc52	1
+packages/pyvelo/tests/test_layered_containers.py::test_a_firewall_save_is_unchanged[profile]	template	.segments[].outbound[].match.ssm	c0407d4b5325	1
+packages/pyvelo/tests/test_list_value_reconcile.py::test_a_fixed_list_value_still_changes_only_actions	fixed_list_unchecked	old fixed_list	7074a0a8ff22	2
+packages/pyvelo/tests/test_list_value_reconcile.py::test_a_list_value_on_an_unbound_edge_list_is_new_and_local	skipped	guard UnboundError	-	1
+packages/pyvelo/tests/test_list_value_reconcile.py::test_a_long_list_value_of_adds_reads_each_key_a_bounded_number_of_times	template	.segments[].rules[].action.sla	fcd0834bc749	1
+packages/pyvelo/tests/test_merge_hub_names.py::test_an_unknown_backhaul_name_raises_resolution_error	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_merge_keyfield.py::TestKeyFieldMergeDelete::test_delete_nonexistent_raises	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_merge_owned.py::test_a_change_to_an_inheritable_does_not_turn_on_an_override_flag	skipped	_Flagged	-	2
+packages/pyvelo/tests/test_merge_owned.py::test_a_failed_patch_on_a_profile_list_does_not_mark_it_stored	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_merge_owned.py::test_a_patch_on_an_unbound_edge_that_needs_localize_raises_unbound	skipped	guard UnboundError	-	2
+packages/pyvelo/tests/test_merge_owned.py::test_a_structural_or_unconverted_change_still_turns_on_the_override_flag	skipped	_Flagged	-	4
+packages/pyvelo/tests/test_merge_owned.py::test_an_inheritable_change_beside_a_plain_one_leaves_the_flag_to_the_plain_one	skipped	_Flagged	-	2
+packages/pyvelo/tests/test_merge_owned.py::test_inheriting_does_not_turn_on_an_override_flag	skipped	_Flagged	-	1
+packages/pyvelo/tests/test_merge_owned.py::test_the_flag_is_refused_beside_a_value_too	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_merge_owned.py::test_the_flag_of_a_by_flag_field_is_not_patchable[False-False]	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_merge_owned.py::test_the_flag_of_a_by_flag_field_is_not_patchable[False-True]	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_merge_owned.py::test_the_flag_of_a_by_flag_field_is_not_patchable[True-False]	flag_stated	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_module_check.py::test_a_provider_is_set_under_the_spelling_a_data_entry_used	ref_row_unowned	.segments[].dns.primaryProvider.service	b653974a6f4d	1
+packages/pyvelo/tests/test_module_check.py::test_the_redo_applied_to_the_module_as_stored_plans_the_same_row	ref_row_unowned	.segments[].dns.primaryProvider.service	b653974a6f4d	1
+packages/pyvelo/tests/test_module_write.py::test_a_firewall_segment_dumps_no_override_key_even_when_new	template	.segments[].outbound[].match.ssm	a83615ae10c3	1
+packages/pyvelo/tests/test_module_write.py::test_a_list_beside_an_added_rule_is_sent_as_read	server_owned_refused	new server_owned at .segments[].outbound[].ruleLogicalId	f7cd069878fc	1
+packages/pyvelo/tests/test_module_write.py::test_a_plan_that_holds_an_added_rule_dumps_to_yaml_as_its_plain_data	template	.segments[].outbound[].match.ssm	708828663d89	1
+packages/pyvelo/tests/test_module_write.py::test_a_rule_added_again_as_it_was_is_still_a_new_rule	server_owned_refused	new server_owned at .segments[].outbound[].ruleLogicalId	f7cd069878fc	1
+packages/pyvelo/tests/test_module_write.py::test_a_rule_added_again_as_stored_sends_what_is_stored	server_owned_refused	new server_owned at .segments[].outbound[].ruleLogicalId	f7cd069878fc	1
+packages/pyvelo/tests/test_module_write.py::test_a_rule_deleted_and_added_again_is_not_rebased_onto_a_changed_module	template	.segments[].outbound[].match.ssm	e3f127343a8c	2
+packages/pyvelo/tests/test_module_write.py::test_a_rule_deleted_and_added_again_under_its_name_is_a_new_rule[change]	template	.segments[].outbound[].match.ssm	e3f127343a8c	1
+packages/pyvelo/tests/test_module_write.py::test_a_rule_deleted_and_added_again_under_its_name_is_a_new_rule[copy]	template	.segments[].outbound[].match.ssm	e3f127343a8c	1
+packages/pyvelo/tests/test_module_write.py::test_a_rule_deleted_and_added_again_under_its_name_is_a_new_rule[nothing]	template	.segments[].outbound[].match.ssm	e3f127343a8c	1
+packages/pyvelo/tests/test_module_write.py::test_an_outbound_rule_patch_writes_the_rule_and_no_override_flag[add-edge]	template	.segments[].outbound[].match.ssm	a83615ae10c3	1
+packages/pyvelo/tests/test_module_write.py::test_an_outbound_rule_patch_writes_the_rule_and_no_override_flag[add-profile]	template	.segments[].outbound[].match.ssm	a83615ae10c3	1
+packages/pyvelo/tests/test_module_write.py::test_profile_outbound_patch_is_saved_as_the_rule_alone	template	.segments[].outbound[].match.ssm	c0407d4b5325	1
+packages/pyvelo/tests/test_module_write.py::test_wire_dump_marks_only_the_items_an_add_built	template	.segments[].outbound[].match.ssm	708828663d89	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_change_of_a_fixed_and_an_editable_field_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_gives_another_alt_key_says_to_send_the_editable_fields	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_gives_another_alt_key_under_any_name_is_refused[ruleId]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_gives_another_alt_key_under_any_name_is_refused[rule_id]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_reorders_drops_adds_or_changes_a_match_is_refused[adds]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_reorders_drops_adds_or_changes_a_match_is_refused[alt-key]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_reorders_drops_adds_or_changes_a_match_is_refused[drops]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_reorders_drops_adds_or_changes_a_match_is_refused[match]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_reorders_drops_adds_or_changes_a_match_is_refused[renames]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_that_reorders_drops_adds_or_changes_a_match_is_refused[reorders]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_where_the_list_is_none_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_list_value_where_there_was_none_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_match_change_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_a_rename_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[add-plus]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[add]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[before]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[by-position]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[delete]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[move]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_delete_move_and_a_position_are_refused[position]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_add_to_an_unset_list_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_an_alt_key_change_is_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_each_refusal_leaves_the_model_as_it_was[alt-key]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_each_refusal_leaves_the_model_as_it_was[delete]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_each_refusal_leaves_the_model_as_it_was[list-value]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_each_refusal_leaves_the_model_as_it_was[match]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_each_refusal_leaves_the_model_as_it_was[rename]	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_operations_on_the_fixed_list_of_an_item_the_patch_adds_are_refused	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_qos_defaults_refuse_a_match_edit	fixed_list_unchecked	old fixed_list	7074a0a8ff22	1
+packages/pyvelo/tests/test_patch_fixed_list.py::test_qos_rules_of_a_segment_stay_editable	server_owned_refused	new server_owned at .segments[].rules[].ruleLogicalId	4b8740dd116d	1
+packages/pyvelo/tests/test_patch_keys.py::test_a_composite_key_refusal_shows_how_a_key_is_written[ops1-no item has the key '10.9.0.0,24,192.168.1.1,GE3']	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_keys.py::test_a_number_given_in_the_body_for_a_static_routes_prefix_is_stored_as_text	model_rewrites	.static[]	7023e76697ee	1
+packages/pyvelo/tests/test_patch_keys.py::test_a_text_two_readings_take_to_different_items_is_refused_not_guessed	key_typed_by_field	old several_items	7ed245beb02b	1
+packages/pyvelo/tests/test_patch_keys.py::test_add_body_may_give_the_selectors_key_under_another_name	server_owned_refused	new server_owned at .links[].internalId	9b95593b61d6	1
+packages/pyvelo/tests/test_patch_keys.py::test_an_anchor_two_readings_take_to_different_items_is_refused	key_typed_by_field	old several_items	7ed245beb02b	1
+packages/pyvelo/tests/test_patch_keys.py::test_non_scalar_key_part_names_an_anchor_and_an_added_key	server_owned_refused	new server_owned at .links[].internalId	9b95593b61d6	1
+packages/pyvelo/tests/test_patch_keys.py::test_the_quoted_form_a_refusal_gives_selects_the_item_it_names	key_typed_by_field	old several_items	7ed245beb02b	1
+packages/pyvelo/tests/test_patch_lists.py::test_add_by_name_without_a_resolver_does_not_take_another_segments_ids[by-key]	unknown_name_creates	old LookupError	9f496bc63777	1
+packages/pyvelo/tests/test_patch_lists.py::test_add_by_name_without_a_resolver_does_not_take_another_segments_ids[by-plus]	unknown_name_creates	old LookupError	9f496bc63777	1
+packages/pyvelo/tests/test_patch_lists.py::test_an_empty_object_still_has_to_name_one_item_that_exists[patch0-rules[zz]]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_lists.py::test_an_empty_object_still_has_to_name_one_item_that_exists[patch3-by_name[zz]]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_lists.py::test_item_without_a_key_is_named_by_position_only	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_lists.py::test_key_wins_over_syntax	selector_syntax_over_key	new directive at .rules[]	6a4532b5ed65	1
+packages/pyvelo/tests/test_patch_lists.py::test_list_value_cannot_give_a_new_segment_another_segments_ids	unknown_name_creates	old LookupError	9f496bc63777	1
+packages/pyvelo/tests/test_patch_lists.py::test_list_value_item_of_an_unknown_name_raises	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_patch_lists.py::test_map_refusals[value4-by_name[zz]]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_lists.py::test_plus_add_of_an_unknown_name_raises	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_patch_lists.py::test_positional_refusals[patch3-hops[#9]]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_lists.py::test_selector_in_another_case_selects	template	.segments[].outbound[].match.ssm	11235e4aa567	1
+packages/pyvelo/tests/test_patch_lists.py::test_unknown_name_raises_resolution_error[op0]	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_patch_lists.py::test_unknown_name_raises_resolution_error[op1]	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_patch_lists.py::test_unmatched_plain_object_raises	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_lists.py::test_value_refusals[patch3-names[zz]]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_a_built_map_refusal_names_the_json_form	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_a_refusal_that_names_a_helper_names_its_json_form[patch19-add(]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_a_refusal_that_names_a_helper_names_its_json_form[patch9-add(]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch30-operation]	exact_form	old operation	5a81b4e866a5	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch44-no_item]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch45-no_item]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch46-no_item]	delete_of_nothing_is_a_note	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch47-no_item]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_messages.py::test_each_refusal_has_its_kind[patch49-no_item]	missing_name_creates	old no_item	dffc40f0d221	1
+packages/pyvelo/tests/test_patch_strict.py::test_field_validators_apply_in_a_patch	model_rewrites	.destCidrPrefix	e8309fca4dad	1
+packages/pyvelo/tests/test_patch_strict.py::test_field_validators_apply_in_a_patch	model_rewrites	.prefix	c29ecc5dc05f	1
+packages/pyvelo/tests/test_patch_strict.py::test_null_in_a_built_item_follows_the_null_rule	null_sets_null	.nets[].both	b34caf1124dc	1
+packages/pyvelo/tests/test_patch_strict.py::test_null_in_a_map_entry_the_patch_builds_follows_the_null_rule	null_sets_null	.byName{}.both	2b31eb732e64	1
+packages/pyvelo/tests/test_patch_strict.py::test_null_in_a_sub_model_inside_a_built_sub_model_follows_the_null_rule	null_sets_null	.sub.inner.both	16fdf6707a6a	1
+packages/pyvelo/tests/test_patch_strict.py::test_null_in_a_sub_model_the_patch_builds_follows_the_null_rule	null_sets_null	.sub.both	2273f0796d24	1
+packages/pyvelo/tests/test_qos_markers.py::TestQosMerge::test_merge_rule_into_segment	template	.segments[].rules[].action.edge2CloudRouteAction.routePolicy	41ab6344158a	1
+packages/pyvelo/tests/test_qos_rule_ids.py::test_a_rule_added_by_a_patch_is_sent_without_an_id	template	.segments[].rules[].action.sla	d7bb8a338486	1
+packages/pyvelo/tests/test_qos_rule_ids.py::test_rule_ids_the_vco_fills_are_no_unapplied_write	template	.segments[].rules[].action.sla	d7bb8a338486	1
+packages/pyvelo/tests/test_ref_markers.py::test_a_model_with_no_ref_field_has_nothing_to_fill	ref_row_unowned	.service	92f88a7999e3	1
+packages/pyvelo/tests/test_ref_markers.py::test_a_ref_only_field_with_no_default_leaves_the_ref	ref_row_unowned	.service	92f88a7999e3	1
+packages/pyvelo/tests/test_ref_markers.py::test_a_subclass_of_a_model_with_a_ref_only_field_fills_the_ref_too	ref_row_unowned	.service	66d4acf1d38f	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_fills_the_ref_of_a_new_sub_model	ref_row_unowned	.stub.service	65b8b9a7ec33	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_fills_the_ref_of_a_new_sub_model_that_needs_its_fields	ref_row_unowned	.required.service	b9f211993598	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_fills_the_ref_of_a_ref_in_the_same_patch	ref_row_unowned	.service	92f88a7999e3	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_fills_the_ref_of_an_existing_sub_model	ref_row_unowned	.stub.service	65b8b9a7ec33	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_fills_the_ref_too	ref_row_unowned	.service	66d4acf1d38f	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_keeps_a_ref_that_is_there	ref_row_unowned	.service	92f88a7999e3	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_null_clears_a_ref_only_field_to_none_and_leaves_the_ref	ref_row_unowned	.service	7eecbcef971a	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_null_on_a_new_ref_only_field_is_none_and_sets_no_ref	ref_row_unowned	.service	7eecbcef971a	1
+packages/pyvelo/tests/test_ref_markers.py::test_merge_patch_sets_a_ref_only_field	ref_row_unowned	.service	66d4acf1d38f	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_a_hostname_is_never_tried_as_an_address_group_name	template	.segments[].outbound[].match.ssm	11235e4aa567	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_a_near_miss_segment_key_in_another_case_still_raises	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_a_new_segment_no_resolver_can_give_ids_to_is_refused_by_name	unknown_name_creates	old LookupError	9f496bc63777	2
+packages/pyvelo/tests/test_write_safe_resolution.py::test_literal_uuid_string_is_accepted_on_new_and_existing_rules	template	.segments[].outbound[].match.ssm	11235e4aa567	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_missing_resolver_is_not_a_resolution_error	unknown_name_creates	old LookupError	9f496bc63777	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_misspelled_segment_key_raises_with_a_suggestion	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_name_still_resolves_and_unknown_name_raises_on_both_paths	template	.segments[].outbound[].match.ssm	11235e4aa567	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_segment_key_in_another_case_edits_the_existing_segment	template	.segments[].outbound[].match.ssm	11235e4aa567	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_string_ids_name_first_then_known_id_then_error	unknown_name_creates	old ResolutionError	3fe6b044e985	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_the_refusal_of_a_name_with_no_ids_says_where_and_what_to_do	unknown_name_creates	old LookupError	9f496bc63777	1
+packages/pyvelo/tests/config/test_save_refs.py::test_a_css_provider_is_set_by_its_logical_id_or_its_name[C5C5C5C5-C5C5-4C5C-8C5C-C5C5C5C5C5C5]	known_defect	.segments[].css.provider.logicalId	16b38fb3c3ba	3
+packages/pyvelo/tests/test_equal_values.py::test_a_different_value_still_raises_when_it_cannot_be_written[level]	known_defect	.ntp	6587d40f024f	1
+packages/pyvelo/tests/test_equal_values.py::test_an_edge_module_given_back_plans_nothing[firewall_local_group-model_dump]	known_defect	new layer at .statefulFirewallSettings	66571e1b6b71	1
+packages/pyvelo/tests/test_equal_values.py::test_an_edge_module_given_back_plans_nothing[firewall_local_group-named_dump]	known_defect	new layer at .statefulFirewallSettings	66571e1b6b71	1
+packages/pyvelo/tests/test_list_value_reconcile.py::test_an_alt_key_in_another_text_form_pairs_with_the_item_that_holds_it	known_defect	.segments[].bgp.filters[]	e7ef11dd05cc	1
+packages/pyvelo/tests/test_list_value_reconcile.py::test_an_inherited_list_value_starts_from_the_profile_list	known_defect	.items[].note	9b0c352314b6	1
+packages/pyvelo/tests/test_list_value_reconcile.py::test_an_item_paired_by_its_alt_key_is_a_rename	known_defect	old exists	17f3144a8367	1
+packages/pyvelo/tests/test_merge_owned.py::test_a_flag_off_object_given_back_as_stored_is_no_change	known_defect	new flag_contradicts at .affinity.override	24e44776a444	1
+packages/pyvelo/tests/test_merge_owned.py::test_null_on_a_stored_null_is_no_change_unless_inheriting_stores_a_reset	known_defect	.affinity	86e3e4913723	1
+packages/pyvelo/tests/test_module_write.py::test_an_edge_only_field_below_the_models_map_is_refused_on_a_profile	known_defect	.models{}.routedInterfaces[].description	c29c079b354e	1
+packages/pyvelo/tests/test_module_write.py::test_edge_edit_to_a_section_the_edge_dump_omits_is_refused	known_defect	.ntp	6587d40f024f	1
+packages/pyvelo/tests/test_module_write.py::test_edge_edit_to_a_section_the_edge_raw_lacks_is_refused	known_defect	.ntp	6587d40f024f	1
+packages/pyvelo/tests/test_patch_messages.py::test_kinds_of_refusals_that_need_another_model_or_call	known_defect	old operation	5a81b4e866a5	1
+packages/pyvelo/tests/test_patch_strict.py::test_null_in_a_built_item_follows_the_null_rule	known_defect	new null_refused at .nets[].opt	8ab2a4da62f6	1
+packages/pyvelo/tests/test_patch_validators.py::test_a_validator_that_takes_its_input_to_be_a_dict_raises_a_patch_error	known_defect	old invalid_value	fcc2a7b22813	1
+packages/pyvelo/tests/test_write_safe_resolution.py::test_string_ids_name_first_then_known_id_then_error	known_defect	.uplink.logicalId	517cf52fe72b	1

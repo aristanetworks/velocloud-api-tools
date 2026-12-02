@@ -1,0 +1,296 @@
+from typing import Literal
+
+from pyvelo.engine import legacy
+from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.normalize import default_of, strip_owned
+from pyvelo.engine.pairing import index_of, read_attr
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    variant,
+)
+from pyvelo.engine.schema import Field, Group, Keyed, List, Map, Object
+
+_PRESENCE = Presence()
+
+
+def kind(field: Field | None) -> LayerKind:
+    found = None if field is None else field.annotation(Layering)
+    return "structural" if found is None else found.kind
+
+
+def governed(obj: Object) -> tuple[Field, ...]:
+    flags = legacy.flag_fields(obj)
+    return tuple(
+        f
+        for f in obj.fields
+        if f not in flags and not legacy.is_edge_local(f) and kind(f) != "inheritable"
+    )
+
+
+def _encoding(field: Field) -> Presence | Flag:
+    found = field.annotation(Layering)
+    if found is None or found.encoding is None:
+        return _PRESENCE
+    return found.encoding
+
+
+def writable(field: Field, layer: Layer | None) -> bool:
+    if layer is None:
+        return True
+    match kind(field):
+        case "profile_only":
+            return layer != "edge"
+        case "edge_only":
+            return layer != "profile"
+        case "unconverted":
+            return False
+        case _:
+            return True
+
+
+def inherits_here(field: Field, scope: Scope) -> bool:
+    return kind(field) == "inheritable" and scope.layer == "edge"
+
+
+type NullReading = Literal["inherit", "null", "remove", "refused"]
+
+
+def null_reads_as(field: Field, scope: Scope) -> NullReading:
+    if inherits_here(field, scope):
+        return "inherit"
+    if field.nullable:
+        return "null"
+    if isinstance(default_of(field, scope), Absent) and not field.required:
+        return "remove"
+    return "refused"
+
+
+def _flag_key(field: Field, flag: Flag) -> str:
+    if isinstance(field.node, Object):
+        try:
+            return field.node.field(flag.flag).wire
+        except KeyError:
+            return flag.flag
+    return flag.flag
+
+
+def flag_key(field: Field) -> str | None:
+    encoding = _encoding(field)
+    return _flag_key(field, encoding) if isinstance(encoding, Flag) else None
+
+
+def is_local(field: Field, edge: Value) -> bool:
+    encoding = _encoding(field)
+    if isinstance(encoding, Flag):
+        return is_dict(edge) and edge.get(_flag_key(field, encoding)) is True
+    if isinstance(edge, Absent):
+        return False
+    return not (edge is None and encoding.null_inherits)
+
+
+def _kept(field: Field, edge: Value) -> bool:
+    encoding = _encoding(field)
+    return isinstance(encoding, Flag) and encoding.presence_wins and is_dict(edge)
+
+
+def runs_local(field: Field, edge: Value) -> bool:
+    return is_local(field, edge) or _kept(field, edge)
+
+
+def _without_flag(field: Field, value: Value) -> Value:
+    encoding = _encoding(field)
+    if not isinstance(encoding, Flag) or not is_dict(value):
+        return copy_json(value)
+    key = _flag_key(field, encoding)
+    return {k: copy_json(v) for k, v in value.items() if k != key}
+
+
+def _display_default(field: Field, scope: Scope) -> Value:
+    return default_of(field, Scope("profile", scope.module))
+
+
+def runs_with(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
+    if runs_local(field, edge):
+        return _without_flag(field, edge)
+    if not isinstance(profile, Absent):
+        return _without_flag(field, profile)
+    return _without_flag(field, _display_default(field, scope))
+
+
+def inherit(field: Field, edge: Value) -> Value:
+    encoding = _encoding(field)
+    if not isinstance(encoding, Flag):
+        return ABSENT
+    if encoding.inherit_as is not None:
+        return copy_json(encoding.inherit_as)
+    # VCO: a present object on a presence_wins field is run with whatever its flag says
+    if encoding.presence_wins or not is_dict(edge):
+        return ABSENT
+    return {**copy_json(edge), _flag_key(field, encoding): False}
+
+
+def make_local(field: Field, value: Json) -> Json:
+    encoding = _encoding(field)
+    if isinstance(encoding, Flag) and is_dict(value):
+        return {**copy_json(value), _flag_key(field, encoding): True}
+    return copy_json(value)
+
+
+def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:
+    field = place.field
+    if field is not None and is_dict(edge) and _kept(field, edge):
+        return copy_json(edge)
+    if profile is None:
+        return ABSENT
+    if not isinstance(profile, Absent):
+        return strip_owned(place, profile, scope)
+    default = ABSENT if field is None else _display_default(field, scope)
+    if not isinstance(default, Absent):
+        return strip_owned(place, default, scope)
+    return {}
+
+
+def group_of(obj: Object, field: Field) -> Group | None:
+    member = field.annotation(Member)
+    if member is None:
+        return None
+    return next((g for g in obj.groups if g.name == member.group), None)
+
+
+def _raw_at(place: Place, item: Json, dotted: str) -> Json:
+    found = read_attr(place, item, dotted)
+    return None if found is None else found[1]
+
+
+def _named_by(place: Place, identity: Keyed, item: Json) -> tuple[str, Json]:
+    if identity.alt is not None:
+        found = _raw_at(place, item, identity.alt)
+        if found is not None:
+            return ("alt", found)
+    return ("key", [_raw_at(place, item, path) for path in identity.key])
+
+
+def _paired(place: Place, items: list[Json], edge_item: Json) -> Value:
+    identity = place.node.identity if isinstance(place.node, List) else None
+    if not isinstance(identity, Keyed):
+        return ABSENT
+    item_at = item_place(place, AtStep(0))
+    wanted = _named_by(item_at, identity, edge_item)
+    return next(
+        (
+            item
+            for item in items
+            if same_json(_named_by(item_at, identity, item), wanted)
+        ),
+        ABSENT,
+    )
+
+
+def _item(
+    place: Place, profile: list[Json], step: Step, edge_item: Json | None, scope: Scope
+) -> Value:
+    if edge_item is not None:
+        return _paired(place, profile, edge_item)
+    if isinstance(step, ItemStep):
+        index = index_of(place, profile, step.key, scope)
+        return ABSENT if index is None else profile[index]
+    return ABSENT
+
+
+def _field_value(place: Place, profile: dict[str, Json], wire: str) -> Value:
+    field = place.node.by_key(wire) if isinstance(place.node, Object) else None
+    return profile.get(wire, ABSENT) if field is None else field.held_value(profile)
+
+
+def profile_counterpart(
+    place: Place, profile: Value, step: Step, edge_item: Json | None, scope: Scope
+) -> Value:
+    if isinstance(profile, Absent):
+        return ABSENT
+    chosen = variant(place, profile) or place
+    match step:
+        case FieldStep(wire) if is_dict(profile):
+            return copy_json(_field_value(chosen, profile, wire))
+        case EntryStep(key) if is_dict(profile):
+            return copy_json(profile.get(str(key), ABSENT))
+        case ItemStep() | AtStep() if is_list(profile) and isinstance(
+            chosen.node, List
+        ):
+            return copy_json(_item(chosen, profile, step, edge_item, scope))
+        case _:
+            return ABSENT
+
+
+def holds_flags(here: Place, value: Json) -> bool:
+    chosen = variant(here, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None or not isinstance(value, dict | list):
+        return False
+    if isinstance(node, List):
+        items = value if is_list(value) else list(value.values())
+        return any(
+            holds_flags(item_place(chosen, AtStep(i)), item)
+            for i, item in enumerate(items)
+        )
+    if isinstance(node, Map) and is_dict(value):
+        return any(holds_flags(entry_place(chosen, k), v) for k, v in value.items())
+    if not isinstance(node, Object) or not is_dict(value):
+        return False
+    return bool(legacy.flag_fields(node)) or any(
+        holds_flags(child, value[key]) for key, child in object_children(chosen, value)
+    )
+
+
+def context_free(
+    obj: Object, result: dict[str, Json], layer: Layer | None
+) -> dict[str, Json] | None:
+    filled = dict(result)
+    flags = legacy.flag_fields(obj)
+    for named in obj.fields:
+        if named in flags:
+            continue
+        default = default_of(named, Scope())
+        if (
+            named.wire not in filled
+            and isinstance(legacy.context_default(named, layer), Absent)
+            and not isinstance(default, Absent)
+        ):
+            filled[named.wire] = copy_json(default)
+    return filled if len(filled) > len(result) else None
+
+
+def fills(here: Place, value: Json, layer: Layer | None) -> bool:
+    chosen = variant(here, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None:
+        return False
+    if isinstance(node, List) and is_list(value):
+        return any(
+            fills(item_place(chosen, AtStep(i)), item, layer)
+            for i, item in enumerate(value)
+        )
+    if isinstance(node, Map) and is_dict(value):
+        return any(fills(entry_place(chosen, k), v, layer) for k, v in value.items())
+    if not isinstance(node, Object) or not is_dict(value):
+        return False
+    if here.field is not None and context_free(node, value, layer) is not None:
+        return True
+    return any(
+        fills(child, value[key], layer) for key, child in object_children(chosen, value)
+    )

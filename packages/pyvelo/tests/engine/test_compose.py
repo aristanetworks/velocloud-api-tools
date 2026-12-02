@@ -1,0 +1,1327 @@
+import itertools
+import os
+import uuid
+from collections.abc import Callable, Iterator
+
+import pytest
+from hypothesis import event, given, reject
+from hypothesis import strategies as st
+from pydantic import Field as ModelField
+from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
+from pyvelo.client.models.configuration.wan.link import WanLinkCos
+from pyvelo.core import VcoModel
+from pyvelo.engine import choices, layers
+from pyvelo.engine.diff import Add, Edit, Move, diff
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    Reading,
+    compose,
+    conflicts,
+    document,
+    nest,
+    plan_edits,
+    read_document,
+    target,
+)
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
+from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
+from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
+from pyvelo.engine.stated import StatedPlaces, stated
+
+from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
+from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
+    blank_new_ids,
+    lasting_ids,
+)
+
+from .backhaul_support import NSD_NAMES, Names
+from .chooser import Chooser, chance
+from .document_support import (
+    EDGE_FW,
+    EDGE_QOS,
+    FIREWALL,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    qos,
+    rules_of,
+)
+from .laws import judged
+from .strategies import (
+    LAW_MODULES,
+    PROPERTY_SETTINGS,
+    choice_documents,
+    documents,
+    expected_refusal,
+    patches,
+    reachable_edits,
+    strip_secrets,
+)
+from .test_target_lists import body, names_of, rule
+
+_LAYERS: tuple[Layer, ...] = ("edge", "profile")
+
+
+class _Inner(VcoModel):
+    alpha: int = 0
+    beta: int = 0
+
+
+class _Pair(VcoModel):
+    left: int = 0
+    right: int = 0
+    inner: _Inner = ModelField(default_factory=_Inner)
+
+
+PAIR = schema_of(_Pair)
+SERVICES = FIREWALL.field("services").wire
+SYSLOG = FIREWALL.field("syslog_forwarding").wire
+ATP = FIREWALL.field("atp_enabled").wire
+FEATURES = FIREWALL.field("security_features").wire
+
+
+def _rule_at(name: str) -> Path:
+    return RULES.child(ItemStep(name))
+
+
+def _sequential(root: Object, scope: Scope, s: Json, *docs: Json) -> Json:
+    here = s
+    for doc in docs:
+        here = target(root, doc, here, ctx=Context(scope))
+    return blank_new_ids(root, s, here)
+
+
+def test_two_objects_merge() -> None:
+    p: Json = {"left": 1, "inner": {"alpha": 1}}
+    q: Json = {"right": 2, "inner": {"beta": 2}}
+    assert compose(PAIR, p, q) == {
+        "left": 1,
+        "inner": {"alpha": 1, "beta": 2},
+        "right": 2,
+    }
+
+
+def test_a_scalar_replaces() -> None:
+    assert compose(PAIR, {"left": 1}, {"left": 2}) == {"left": 2}
+
+
+def test_pin_then_a_value_pins_the_value() -> None:
+    assert compose(PAIR, {"left": {"_pin": 1}}, {"left": 2}) == {"left": {"_pin": 2}}
+    pinned = compose(PAIR, {"inner": {"_pin": {"alpha": 1}}}, {"inner": {"beta": 2}})
+    assert pinned == {"inner": {"_pin": {"alpha": 1, "beta": 2}}}
+
+
+def test_item_operations_apply_to_a_list_value() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    p = nest(RULES, [rule("Web"), rule("Mail"), rule("Voice")])
+    q = nest(RULES, {"Mail": {"_op": "delete"}, "Voice": {"_position": "first"}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(RULES, [rule("Voice"), rule("Web")])
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert (
+        diff(QOS, want, _sequential(QOS, PROFILE_QOS, s, composed), PROFILE_QOS) == ()
+    )
+
+
+def test_a_rename_then_a_change_of_the_new_name_goes_to_the_rename() -> None:
+    s = qos(rule("Mail"), rule("Web"))
+    p = nest(RULES, {"Web": {"name": "Web2"}})
+    q = nest(RULES, {"Web2": {"_position": "first"}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(RULES, {"Web": {"name": "Web2", "_position": "first"}})
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert (
+        diff(QOS, want, _sequential(QOS, PROFILE_QOS, s, composed), PROFILE_QOS) == ()
+    )
+
+
+def test_a_rename_into_a_name_the_first_deletes_composes() -> None:
+    s = qos(rule("A"), rule("B"))
+    p = nest(RULES, {"B": {"_op": "delete"}})
+    q = nest(RULES, {"A": {"name": "B"}})
+    composed = compose(QOS, p, q)
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert want == _sequential(QOS, PROFILE_QOS, s, composed)
+
+
+def test_a_move_of_the_name_the_first_renames_into_composes() -> None:
+    s = qos(rule("A"), rule("B"))
+    p = nest(RULES, {"A": {"name": "B"}, "B": {"_op": "delete"}})
+    q = nest(RULES, {"B": {"_position": "first"}})
+    composed = compose(QOS, p, q)
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert want == _sequential(QOS, PROFILE_QOS, s, composed)
+
+
+def test_two_levels_that_each_add_with_one_handle_compose_to_two_items() -> None:
+    root = schema_of(WanLinkCos)
+    cos = root.field("classes_of_service").wire
+    add: Json = {cos: {"+": {"_op": "add", "dscpTags": []}}}
+    composed = compose(root, add, add)
+    assert composed == {
+        cos: {
+            "+": {"_op": "add", "dscpTags": []},
+            "+~1": {"_op": "add", "dscpTags": [], "_position": "last"},
+        }
+    }
+    ids = itertools.count(1)
+    ctx = Context(new_id=lambda _: str(uuid.UUID(int=next(ids))))
+    found = target(root, composed, {}, ctx=ctx)
+    assert is_dict(found)
+    assert found[cos] == [
+        {"dscpTags": [], "id": str(uuid.UUID(int=1))},
+        {"dscpTags": [], "id": str(uuid.UUID(int=2))},
+    ]
+
+
+def test_an_add_after_a_reorder_composes_to_an_add_placed_last() -> None:
+    p = nest(RULES, {"Web": {"_position": "first"}})
+    q = nest(RULES, {"Mail": {"_op": "add", **rule("Mail")}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(
+        RULES,
+        {
+            "Web": {"_position": "first"},
+            "Mail": {"_op": "add", **rule("Mail"), "_position": "last"},
+        },
+    )
+
+
+def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
+    later: Json = {"loggingEnabled": True}
+    composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: later})
+    assert composed == {SERVICES: {"_exact": later}}
+    held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    ctx = Context(EDGE_FW)
+    found = target(FIREWALL, composed, held, ctx=ctx)
+    in_turn = target(
+        FIREWALL,
+        {SERVICES: later},
+        target(FIREWALL, {SERVICES: None}, held, ctx=ctx),
+        ctx=ctx,
+    )
+    assert diff(FIREWALL, in_turn, found, EDGE_FW) == ()
+
+
+def test_an_exact_object_absorbs_what_composes_after_it() -> None:
+    p: Json = {SERVICES: {"_exact": {"loggingEnabled": True}}}
+    q: Json = {SERVICES: {"ssh": {"enabled": True}}}
+    both: Json = {"loggingEnabled": True, "ssh": {"enabled": True}}
+    want: Json = {SERVICES: {"_exact": both}}
+    assert compose(FIREWALL, p, q) == want
+    assert compose(FIREWALL, q, p) == p
+    assert compose(FIREWALL, p, {SERVICES: None}) == {SERVICES: None}
+
+
+@pytest.mark.parametrize("later", [{"_position": "first"}, body()], ids=str)
+def test_a_statement_after_a_delete_composes_to_a_replace(
+    later: dict[str, Json],
+) -> None:
+    p = nest(RULES, {"Web": {"_op": "delete"}})
+    q = nest(RULES, {"Web": later})
+    assert compose(QOS, p, q) == nest(RULES, {"Web": {"_op": "replace", **later}})
+
+
+def test_a_base_level_deleting_a_rule_and_a_site_stating_it_give_its_rule() -> None:
+    held = qos(rule("Mail"), rule("Web", ruleLogicalId="a", match={"dscp": 5}))
+    site = body(match={"sport_low": 80})
+    p = nest(RULES, {"Web": {"_op": "delete"}})
+    q = nest(RULES, {"Web": site})
+    found = target(QOS, compose(QOS, p, q), held, ctx=Context(PROFILE_QOS))
+    built = target(QOS, nest(RULES, {"Web": site}), qos(), ctx=Context(PROFILE_QOS))
+    (want,) = rules_of(built)
+    assert isinstance(want, dict)
+    assert rules_of(found) == [rule("Mail"), {**want, "ruleLogicalId": "a"}]
+
+
+DS = schema_of(DeviceSettingsData)
+SEGMENTS = Path((FieldStep("segments"),))
+
+
+def test_a_list_value_over_an_item_the_first_may_create_below_a_flag() -> None:
+    p: Json = {"segments": {'""': {"segment": {"name": ""}, "css": {}}}}
+    q: Json = {"segments": [{"segment": {"name": ""}, "css": {"sites": []}}]}
+    assert compose(DS, p, q) == q
+
+
+def test_a_value_set_back_below_a_flag_is_the_later_value() -> None:
+    p: Json = {"lan": {"networks": [{"advertise": True, "name": "", "vlan_id": 0}]}}
+    q: Json = {"lan": {"networks": [{"advertise": False, "name": "", "vlan_id": 0}]}}
+    assert compose(DS, p, q) == q
+
+
+def test_a_change_below_a_flag_inside_an_item_the_first_adds_joins_the_add() -> None:
+    p: Json = {"segments": {'""': {"_op": "add", "segment": {"name": ""}}}}
+    q: Json = {"segments": {'""': {"css": {"enabled": True}}}}
+    added = {"_op": "add", "segment": {"name": ""}, "css": {"enabled": True}}
+    assert compose(DS, p, q) == {"segments": {'""': added}}
+
+
+@pytest.mark.parametrize("layer", _LAYERS)
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_site_level_over_a_base_ntp_enabled_is_the_site_value(
+    layer: Layer, *, stored: bool
+) -> None:
+    p: Json = {"ntp": {"enabled": True}}
+    q: Json = {"ntp": {"enabled": False}}
+    composed = compose(DS, p, q)
+    assert composed == q
+    scope = Scope(layer, "deviceSettings")
+    s: Json = {"ntp": {"enabled": stored, "override": False}}
+    assert _sequential(DS, scope, s, composed) == _sequential(DS, scope, s, q)
+
+
+def _addressing(cidr: str) -> Json:
+    return {"routedInterfaces": {"GE1": {"addressing": {"cidrIp": cidr}}}}
+
+
+EDGE_DS = Scope("edge", "deviceSettings")
+
+
+@pytest.mark.parametrize("stored_ip", ["10.0.0.1", "10.0.0.2", "10.0.0.3"])
+def test_an_edge_local_change_below_a_flag_composes(stored_ip: str) -> None:
+    p, q = _addressing("10.0.0.1"), _addressing("10.0.0.2")
+    composed = compose(DS, p, q)
+    assert composed == q
+    s: Json = {
+        "routedInterfaces": [
+            {"name": "GE1", "override": False, "addressing": {"cidrIp": stored_ip}}
+        ]
+    }
+    want = _sequential(DS, EDGE_DS, s, p, q)
+    assert diff(DS, want, _sequential(DS, EDGE_DS, s, composed), EDGE_DS) == ()
+
+
+def test_an_edge_local_change_inside_an_item_the_first_adds_composes() -> None:
+    p: Json = {"routedInterfaces": {"GE9": {"_op": "add", "addressing": {}}}}
+    q: Json = {"routedInterfaces": {"GE9": {"addressing": {"cidrIp": "10.0.0.2"}}}}
+    want: Json = {"_op": "add", "addressing": {"cidrIp": "10.0.0.2"}}
+    assert compose(DS, p, q) == {"routedInterfaces": {"GE9": want}}
+
+
+def test_the_same_value_below_a_flag_composes() -> None:
+    p: Json = {"ntp": {"enabled": True}}
+    assert compose(DS, p, p) == p
+
+
+def test_a_key_the_first_renames_away_is_refused() -> None:
+    p = nest(RULES, {"Web": {"name": "Web2"}})
+    q = nest(RULES, {"Web": {"_position": "first"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert raised.value.rule == "compose"
+    assert raised.value.path == _rule_at("Web")
+    assert raised.value.data == {"first": render(_rule_at("Web"), QOS, "wire")}
+
+
+def test_a_pin_beside_other_keys_is_refused_as_the_reader_refuses_it() -> None:
+    bad: Json = {"left": {"_pin": 1, "alpha": 2}}
+    plain: Json = {"left": 2}
+    for p, q in ((bad, plain), (plain, bad)):
+        with pytest.raises(DocumentError) as caught:
+            _ = compose(PAIR, p, q)
+        assert (caught.value.rule, caught.value.path) == (
+            "directive",
+            Path((FieldStep("left"),)),
+        )
+
+
+@pytest.mark.parametrize("stored", [{}, {SYSLOG: None}, {SYSLOG: False}])
+def test_levels_that_disagree_on_an_inheritable_field_compose_to_the_site_value(
+    stored: Json,
+) -> None:
+    composed = compose(FIREWALL, {SYSLOG: True}, {SYSLOG: False})
+    assert composed == {SYSLOG: False}
+    ctx = Context(EDGE_FW, profile={SYSLOG: False})
+    reading = read_document(FIREWALL, composed, stored, ctx=ctx)
+    assert plan_edits(FIREWALL, stored, reading, EDGE_FW) == ()
+
+
+def test_a_changed_value_inside_an_inheritable_field_is_the_later_value() -> None:
+    p: Json = {SERVICES: {"loggingEnabled": True}}
+    q: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    assert compose(FIREWALL, p, q) == q
+
+
+_PROFILE_SERVICES: Json = {
+    SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}
+}
+
+
+def _edge_fw(doc: Json, s: Json) -> dict[str, Json]:
+    found = target(FIREWALL, doc, s, ctx=Context(EDGE_FW, profile=_PROFILE_SERVICES))
+    assert is_dict(found)
+    return found
+
+
+@pytest.mark.parametrize("s", [{}, {SERVICES: {"ssh": {"enabled": False}}}], ids=str)
+def test_an_object_after_an_inherited_null_reads_over_the_profile(s: Json) -> None:
+    p: Json = {SERVICES: None}
+    q: Json = {SERVICES: {"loggingEnabled": True}}
+    composed = compose(FIREWALL, p, q)
+    assert composed == {SERVICES: {"_exact": {"loggingEnabled": True}}}
+    t = _edge_fw(composed, s)
+    assert t[SERVICES] == {"loggingEnabled": True, "ssh": {"enabled": True}}
+    assert diff(FIREWALL, _edge_fw(q, _edge_fw(p, s)), t, EDGE_FW) == ()
+
+
+def test_an_empty_object_after_an_inherited_null_inherits() -> None:
+    s: Json = {SERVICES: {"loggingEnabled": True, "ssh": {"enabled": False}}}
+    composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: {}})
+    assert composed == {SERVICES: {"_exact": {}}}
+    assert SERVICES not in _edge_fw(composed, s)
+    assert SERVICES not in _edge_fw({SERVICES: {}}, _edge_fw({SERVICES: None}, s))
+
+
+@pytest.mark.parametrize("later", [True, {"_pin": True}], ids=str)
+def test_a_value_after_an_inherited_null_is_the_value(later: Json) -> None:
+    assert compose(FIREWALL, {SYSLOG: None}, {SYSLOG: later}) == {SYSLOG: later}
+
+
+@pytest.mark.parametrize("later", [{FEATURES: {"idpsEnabled": True}}, {ATP: True}])
+def test_a_member_value_after_its_group_is_inherited_is_refused(later: Json) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, {FEATURES: None}, later)
+    assert raised.value.rule == "compose"
+
+
+def test_a_member_inherited_after_a_change_inherits_the_whole_group() -> None:
+    p: Json = {ATP: True, FEATURES: {"idpsEnabled": True}}
+    assert compose(FIREWALL, p, {ATP: None}) == {ATP: None, FEATURES: None}
+
+
+def test_a_rename_of_an_item_the_first_may_create_is_refused() -> None:
+    p = nest(RULES, {"Voice": {**rule("Voice"), "_position": "first"}})
+    q = nest(RULES, {"Voice": {"name": "Voice2"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert raised.value.rule == "compose"
+    assert raised.value.path == _rule_at("Voice")
+
+
+def test_a_rename_of_an_added_item_adds_the_new_name() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Voice": {"_op": "add", **rule("Voice")}})
+    q = nest(RULES, {"Voice": {"name": "Voice2"}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(RULES, {"Voice2": {"_op": "add", **rule("Voice2")}})
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert (
+        diff(QOS, want, _sequential(QOS, PROFILE_QOS, s, composed), PROFILE_QOS) == ()
+    )
+
+
+def test_moving_an_item_the_first_places_another_by_is_refused() -> None:
+    p = nest(
+        RULES,
+        {
+            "Voice": {**rule("Voice"), "_position": "first"},
+            "Mail": {"_position": {"after": "Voice"}},
+        },
+    )
+    q = nest(RULES, {"Voice": {"_position": "last"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert raised.value.rule == "compose"
+    assert raised.value.path == _rule_at("Voice")
+
+
+def test_a_flag_turned_off_beside_a_change_is_refused() -> None:
+    root = schema_of(DeviceSettingsData)
+    p: Json = {"segments": {"": {"ecmp": {"loadSharing": {"hashParams": {}}}}}}
+    q: Json = {"segments": {"": {"ecmp": {"override": False}}}}
+    at = Path((FieldStep("segments"), ItemStep(""), FieldStep("ecmp")))
+    for first, then in ((p, q), (q, p)):
+        with pytest.raises(DocumentError) as raised:
+            _ = compose(root, first, then)
+        assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def test_an_item_of_several_kinds_keeps_the_first_s_fields() -> None:
+    root = schema_of(DeviceSettingsData)
+    dsl: Json = {"mode": "vdsl2", "properties": {"profile": "17a"}}
+    p: Json = {"routedInterfaces": {"SFP1": {"dslSettings": dsl}}}
+    q: Json = {"routedInterfaces": {"SFP1": {"multicast": {"pimHelloTimerSeconds": 9}}}}
+    composed = compose(root, p, q)
+    assert composed == {
+        "routedInterfaces": {
+            "SFP1": {"dslSettings": dsl, "multicast": {"pimHelloTimerSeconds": 9}}
+        }
+    }
+
+
+def test_a_list_value_after_an_object_is_refused() -> None:
+    root = schema_of(DeviceSettingsData)
+    at = Path(
+        (
+            FieldStep("segments"),
+            ItemStep(""),
+            FieldStep("dns"),
+            FieldStep("backupProvider"),
+        )
+    )
+    p = nest(at, {})
+    q = nest(at, [{}])
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(root, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def test_c5_a_conflict_is_reported() -> None:
+    p: Json = {"left": 1, "right": 3}
+    q: Json = {"left": 2, "right": 3}
+    assert conflicts(PAIR, p, q) == (Path((FieldStep("left"),)),)
+
+
+@st.composite
+def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
+    module = draw(st.sampled_from(LAW_MODULES))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    return root, scope, strip_secrets(root, draw(documents(root)))
+
+
+def _written(
+    draw: st.DrawFn, root: Object, scope: Scope, s: Json, ids: Iterator[int]
+) -> tuple[Json, Json]:
+    t = strip_secrets(root, draw(reachable_edits(root, s, scope)))
+    built = _read(root, _expressed(root, scope, s, t), s, t, _numbered(scope, ids))
+    doc = _expressed(root, scope, s, built)
+    return doc, _read(root, doc, s, built, Context(scope))
+
+
+def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
+    try:
+        return target(root, doc, s, ctx=ctx)
+    except DocumentError as error:
+        if error.rule != "names" and not expected_refusal(root, error, s, t, ctx.scope):
+            raise
+        event(f"document refused: {error.rule}")
+        return reject()
+
+
+def _expressed(root: Object, scope: Scope, s: Json, t: Json) -> Json:
+    try:
+        return document(root, diff(root, s, t, scope), s, scope)
+    except DocumentError as error:
+        if error.rule != "not_expressible":
+            raise
+        event("not expressible")
+        return reject()
+
+
+def _patched(
+    draw: st.DrawFn, root: Object, scope: Scope, s: Json, ids: Iterator[int]
+) -> tuple[Json, Json]:
+    doc = draw(patches(root, s, scope))
+    try:
+        after = target(root, doc, s, ctx=_numbered(scope, ids))
+    except DocumentError as error:
+        event(f"patch refused: {error.rule}")
+        reject()
+    return doc, after
+
+
+def _numbered(scope: Scope, ids: Iterator[int]) -> Context:
+    return Context(scope, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
+
+
+type Case = tuple[Object, Scope, Json, tuple[Json, ...]]
+
+
+type _Source = Callable[
+    [st.DrawFn, Object, Scope, Json, Iterator[int]], tuple[Json, Json]
+]
+
+_SOURCES: tuple[_Source, ...] = (_written, _patched)
+
+
+@st.composite
+def successive(draw: st.DrawFn, count: int) -> Case:
+    root, scope, s = draw(_start())
+    source = draw(st.sampled_from(_SOURCES))
+    docs: list[Json] = []
+    here, ids = s, itertools.count()
+    for _ in range(count):
+        doc, here = source(draw, root, scope, here, ids)
+        docs.append(doc)
+    rng = draw(st.randoms(use_true_random=False))
+    for at in reversed(range(count - 1)):
+        docs[at] = _null_before(root, scope, docs[at], docs[at + 1], rng)
+    return root, scope, s, tuple(docs)
+
+
+def _inheritable_objects(
+    place: Place, scope: Scope, doc: Json, at: tuple[str, ...]
+) -> Iterator[tuple[str, ...]]:
+    obj = place.node
+    if not isinstance(obj, Object) or not is_dict(doc):
+        return
+    for key, value in doc.items():
+        named = obj.by_key(key)
+        if (
+            named is None
+            or not isinstance(named.node, Object)
+            or not is_dict(value)
+            or any(k.startswith("_") for k in value)
+        ):
+            continue
+        if layers.inherits_here(named, scope):
+            yield (*at, key)
+        yield from _inheritable_objects(
+            field_place(place, named), scope, value, (*at, key)
+        )
+
+
+def _set_null(doc: Json, at: tuple[str, ...]) -> Json | None:
+    if not is_dict(doc) or any(k.startswith("_") for k in doc):
+        return None
+    if len(at) == 1:
+        return {**doc, at[0]: None}
+    below = _set_null(doc.get(at[0], {}), at[1:])
+    return None if below is None else {**doc, at[0]: below}
+
+
+def _null_before(root: Object, scope: Scope, p: Json, q: Json, rng: Chooser) -> Json:
+    found = list(_inheritable_objects(root_place(root), scope, q, ()))
+    if not found or not chance(rng, 0.25):
+        return p
+    nulled = _set_null(p, rng.choice(found))
+    if nulled is None:
+        return p
+    event("null before an object")
+    return nulled
+
+
+@st.composite
+def side_by_side(draw: st.DrawFn) -> Case:
+    root, scope, s = draw(_start())
+    source = draw(st.sampled_from(_SOURCES))
+    ids = itertools.count()
+    first, _ = source(draw, root, scope, s, ids)
+    second, _ = source(draw, root, scope, s, ids)
+    return root, scope, s, (first, second)
+
+
+def _composed(root: Object, p: Json, q: Json) -> Json | None:
+    try:
+        found = compose(root, p, q)
+    except DocumentError as error:
+        event(f"compose refused: {error.rule}")
+        return None
+    event("compose answered")
+    return found
+
+
+@PROPERTY_SETTINGS
+@given(side_by_side())
+def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
+    root, scope, s, (p, q) = case
+    if conflicts(root, p, q):
+        event("conflict")
+        return
+    event("no conflict")
+    pq, qp = _composed(root, p, q), _composed(root, q, p)
+    if pq is None or qp is None:
+        return
+    one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
+    edits = diff(root, one, other, scope)
+    if _both_add_to_one_list(root, scope, s, (p, q), edits):
+        event("two additions with no position to one list (a pinned defect)")
+        return
+    judged()
+    assert edits == ()
+    assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
+
+
+def _both_add_to_one_list(
+    root: Object,
+    scope: Scope,
+    s: Json,
+    docs: tuple[Json, Json],
+    edits: tuple[Edit, ...],
+) -> bool:
+    unplaced = [stated(root, doc, s, scope).unplaced for doc in docs]
+    return bool(edits) and all(
+        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
+        for e in edits
+    )
+
+
+def _segment(segment_id: int, **more: Json) -> dict[str, Json]:
+    return {"segment": {"segmentId": segment_id, "name": ""}, **more}
+
+
+def test_a_list_value_item_with_another_segment_id_is_a_new_item() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    s: Json = {"segments": []}
+    p: Json = {"segments": {'""': _segment(0, nat={})}}
+    q: Json = {"segments": [_segment(1)]}
+    composed = compose(root, p, q)
+    assert composed == {"segments": [_segment(1)]}
+    want = _sequential(root, scope, s, p, q)
+    assert diff(root, want, _sequential(root, scope, s, composed), scope) == ()
+
+
+def test_an_item_changed_by_name_before_a_list_value_with_a_segment_id_is_refused() -> (
+    None
+):
+    root = schema_of(DeviceSettingsData)
+    p: Json = {"segments": {'""': {"nat": {}}}}
+    q: Json = {"segments": [_segment(1)]}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(root, p, q)
+    assert raised.value.rule == "compose"
+
+
+_WEB_ID = "11111111-1111-4111-8111-111111111111"
+_MAIL_ID = "22222222-2222-4222-8222-222222222222"
+
+
+def _stored_with_ids() -> Json:
+    return qos(
+        rule("Web", ruleLogicalId=_WEB_ID, __extra_0="kept"),
+        rule("Mail", ruleLogicalId=_MAIL_ID),
+    )
+
+
+def _rules_read(s: Json, *docs: Json) -> list[dict[str, Json]]:
+    here = s
+    for doc in docs:
+        here = target(QOS, doc, here, ctx=Context(PROFILE_QOS))
+    return [r for r in rules_of(here) if isinstance(r, dict)]
+
+
+def test_a_rename_after_a_list_value_is_refused() -> None:
+    p = nest(RULES, [rule("Web"), rule("Mail")])
+    q = nest(RULES, {"Web": {"name": "Web2"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))
+
+
+def test_a_case_only_rename_after_a_list_value_is_refused() -> None:
+    rule_a: Json = {"name": "a", "match": {}, "action": {"type": "port_forwarding"}}
+    p: Json = {"inbound_v6": [rule_a]}
+    q: Json = {"inboundV6": {"a": {"name": "A"}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, p, q)
+    at = Path((FieldStep("inboundV6"), ItemStep("a")))
+    assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def test_a_rename_after_a_list_value_that_states_the_rule_id_keeps_the_rule() -> None:
+    s = _stored_with_ids()
+    p = nest(RULES, [rule("Web", ruleLogicalId=_WEB_ID), rule("Mail")])
+    q = nest(RULES, {"Web": {"name": "Web2"}})
+    composed = compose(QOS, p, q)
+    want = _rules_read(s, p, q)
+    found = _rules_read(s, composed)
+    assert found == want
+    assert [(r["name"], r["ruleLogicalId"]) for r in found] == [
+        ("Web2", _WEB_ID),
+        ("Mail", _MAIL_ID),
+    ]
+    assert found[0]["__extra_0"] == "kept"
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.tuples(
+        st.text(min_size=1).filter(lambda name: name not in {"Web", "Mail"}),
+        st.booleans(),
+    )
+)
+def test_any_rename_after_a_list_value_keeps_the_rule_or_is_refused(
+    case: tuple[str, bool],
+) -> None:
+    name, states_id = case
+    s = _stored_with_ids()
+    web = rule("Web", ruleLogicalId=_WEB_ID) if states_id else rule("Web")
+    p = nest(RULES, [web, rule("Mail")])
+    q = nest(RULES, {"Web": {"name": name}})
+    if not states_id:
+        with pytest.raises(DocumentError) as raised:
+            _ = compose(QOS, p, q)
+        assert raised.value.rule == "compose"
+        return
+    want = _rules_read(s, p, q)
+    assert _rules_read(s, compose(QOS, p, q)) == want
+    assert want[0] == {**rule(name, ruleLogicalId=_WEB_ID), "__extra_0": "kept"}
+
+
+@pytest.mark.parametrize("first_key", ["Ftp", "Web"])
+def test_an_anchor_on_an_item_the_first_adds_and_the_second_moves_composes(
+    first_key: str,
+) -> None:
+    s = qos(rule("Mail"))
+    p = nest(RULES, {"Web": body()})
+    moves: dict[str, Json] = {
+        "Ftp": body(_position={"after": "Web"}),
+        "Web": {"_position": "first"},
+    }
+    q = nest(RULES, {k: moves[k] for k in sorted(moves, key=lambda k: k != first_key)})
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert names_of(want) == ["Web", "Ftp", "Mail"]
+    found = _sequential(QOS, PROFILE_QOS, s, compose(QOS, p, q))
+    assert diff(QOS, want, found, PROFILE_QOS) == ()
+
+
+def test_moves_onto_a_list_value_place_an_item_after_the_anchor_it_moves() -> None:
+    s = qos(rule("Mail"))
+    p = nest(RULES, [rule("A"), rule("Web"), rule("B"), rule("Mail")])
+    q = nest(
+        RULES, {"Mail": {"_position": {"after": "Web"}}, "Web": {"_position": "first"}}
+    )
+    composed = compose(QOS, p, q)
+    assert composed == nest(RULES, [rule("Web"), rule("Mail"), rule("A"), rule("B")])
+    want = _sequential(QOS, PROFILE_QOS, s, p, q)
+    assert (
+        diff(QOS, want, _sequential(QOS, PROFILE_QOS, s, composed), PROFILE_QOS) == ()
+    )
+
+
+def test_moving_a_stored_item_the_first_places_another_by_is_refused() -> None:
+    p = nest(RULES, {"Mail": {"_position": {"after": "Web"}}})
+    q = nest(RULES, {"Web": {"_position": "first"}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", _rule_at("Web"))
+
+
+def _under_web(*wires: str) -> Path:
+    return Path((*_rule_at("Web").steps, *(FieldStep(w) for w in wires)))
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later", "at"),
+    [
+        (
+            {"network_service": "direct"},
+            {"action": {"edge2CloudRouteAction": {"routePolicy": "gateway"}}},
+            ("action", "edge2CloudRouteAction", "routePolicy"),
+        ),
+        (
+            {"conditional_backhaul": True},
+            {"action": {"allowConditionalBh": False}},
+            ("action", "allowConditionalBh"),
+        ),
+        (
+            {"priority": "high"},
+            {"action": {"QoS": {"txScheduler": {"priority": "low"}}}},
+            ("action", "QoS", "txScheduler", "priority"),
+        ),
+        (
+            {"service_class": "bulk"},
+            {"action": {"QoS": {"type": "realtime"}}},
+            ("action", "QoS", "type"),
+        ),
+        (
+            {"match": {"destination": "internet"}},
+            {"action": {"routeType": "edge2Any"}},
+            ("action", "routeType"),
+        ),
+        ({"network_service": "direct"}, {"action": None}, ("action",)),
+    ],
+)
+def test_a_later_raw_field_of_an_earlier_choice_row_is_a_composition_refusal(
+    earlier: dict[str, Json], later: dict[str, Json], at: tuple[str, ...]
+) -> None:
+    p, q = nest(RULES, {"Web": earlier}), nest(RULES, {"Web": later})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", _under_web(*at))
+    choice = "destination" if "match" in earlier else next(iter(earlier))
+    assert raised.value.data["choice"] == choice
+
+
+def test_a_fill_of_an_earlier_choice_is_not_a_row_field() -> None:
+    p = nest(RULES, {"Web": {"network_service": "multipath"}})
+    tag: Json = {"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS3"}}}
+    q = nest(RULES, {"Web": tag})
+    assert compose(QOS, p, q) == nest(
+        RULES, {"Web": {"network_service": "multipath", **tag}}
+    )
+
+
+def test_a_later_choice_clears_the_earlier_fields_of_its_row() -> None:
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "gateway"}}
+    p = nest(RULES, {"Web": {"action": route}})
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    assert compose(QOS, p, q) == q
+
+
+def test_a_choice_then_a_raw_row_field_then_a_choice_again_is_refused_both_ways() -> (
+    None
+):
+    p = nest(RULES, {"Web": {"network_service": "direct"}})
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "backhaul"}}
+    q = nest(RULES, {"Web": {"conditional_backhaul": False, "action": route}})
+    r = nest(RULES, {"Web": {"conditional_backhaul": False}})
+    at = _under_web("action", "edge2CloudRouteAction", "routePolicy")
+    for composing in (
+        lambda: compose(QOS, compose(QOS, p, q), r),
+        lambda: compose(QOS, p, compose(QOS, q, r)),
+    ):
+        with pytest.raises(DocumentError) as raised:
+            _ = composing()
+        assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def test_conditional_backhaul_then_a_field_then_hubs_refuses_on_the_field() -> None:
+    p = nest(
+        RULES, {"Web": {"network_service": "direct", "conditional_backhaul": False}}
+    )
+    route: Json = {"edge2CloudRouteAction": {"routePolicy": "direct"}}
+    q = nest(RULES, {"Web": {"action": route}})
+    r = nest(RULES, {"Web": {"network_service": {"backhaul": {"hubs": ["h1"]}}}})
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, compose(QOS, p, q), r)
+    at = _under_web("action", "edge2CloudRouteAction", "routePolicy")
+    assert (raised.value.rule, raised.value.path) == ("compose", at)
+    assert compose(QOS, p, compose(QOS, q, r)) == compose(QOS, p, r)
+
+
+type Pair = tuple[Object, Context, Json, tuple[Json, ...]]
+
+
+@st.composite
+def _choice_pairs(draw: st.DrawFn, count: int) -> Case:
+    scope, s, docs = draw(choice_documents(count))
+    return QOS, scope, s, docs
+
+
+def _mixes_a_group(obj: Object, doc: Json) -> bool:
+    if not is_dict(doc):
+        return False
+    for group in obj.groups:
+        wires = {obj.field(attr).wire for attr in group.members}
+        held = [
+            value
+            for key, value in doc.items()
+            if (named := obj.by_key(key)) is not None and named.wire in wires
+        ]
+        if any(v is None for v in held) and any(v is not None for v in held):
+            return True
+    for key, value in doc.items():
+        named = obj.by_key(key)
+        inner = [] if named is None else node_objects(named.node)
+        if len(inner) == 1 and _mixes_a_group(inner[0], value):
+            return True
+    return False
+
+
+@st.composite
+def _profiled(
+    draw: st.DrawFn, cases: st.SearchStrategy[Case], names: Names | None = None
+) -> Pair:
+    root, scope, s, docs = draw(cases)
+    if scope.layer == "edge" and any(_mixes_a_group(root, d) for d in docs):
+        event("a group stated half null (a pinned defect)")
+        reject()
+    profile: Value = ABSENT
+    if scope.layer == "edge" and draw(st.booleans()):
+        profile = strip_secrets(root, draw(documents(root)))
+        event("edge with a profile")
+    return root, Context(scope, profile=profile, names=names), s, docs
+
+
+def pairs() -> st.SearchStrategy[Pair]:
+    return st.one_of(
+        _profiled(successive(2)),
+        _profiled(side_by_side()),
+        _profiled(_choice_pairs(2), NSD_NAMES),
+    )
+
+
+def triples() -> st.SearchStrategy[Pair]:
+    return st.one_of(_profiled(successive(3)), _profiled(_choice_pairs(3)))
+
+
+def _reading(root: Object, ctx: Context, doc: Json, s: Json) -> Reading | None:
+    try:
+        return read_document(root, doc, s, ctx=ctx)
+    except DocumentError as error:
+        event(f"read refused: {error.rule}")
+        return None
+
+
+def _idempotent(reading: Reading) -> bool:
+    return not any(note.rule == "not_idempotent" for note in reading.notes)
+
+
+def _alike(root: Object, ctx: Context, s: Json, one: Json, other: Json) -> None:
+    first, second = _reading(root, ctx, one, s), _reading(root, ctx, other, s)
+    judged()
+    assert (first is None) == (second is None)
+    if first is None or second is None:
+        return
+    a, b = blank_new_ids(root, s, first.value), blank_new_ids(root, s, second.value)
+    assert diff(root, a, b, ctx.scope) == ()
+    assert lasting_ids(root, s, a) == lasting_ids(root, s, b)
+
+
+@PROPERTY_SETTINGS
+@given(triples())
+def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
+    root, ctx, s, (p, q, r) = case
+    left = _bracketed(lambda: compose(root, compose(root, p, q), r))
+    right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
+    if isinstance(left, DocumentError) and isinstance(right, DocumentError):
+        rules = sorted({left.rule, right.rule})
+        _bracketings(ctx.scope, f"both refused: {' and '.join(rules)}")
+        return
+    if isinstance(left, DocumentError) or isinstance(right, DocumentError):
+        refused = left if isinstance(left, DocumentError) else right
+        judged()
+        assert isinstance(refused, DocumentError)
+        assert refused.rule == "compose", refused
+        _bracketings(ctx.scope, "one refused: compose")
+        return
+    _bracketings(ctx.scope, "both answered")
+    _alike(root, ctx, s, left, right)
+
+
+def _bracketings(scope: Scope, outcome: str) -> None:
+    event(f"bracketings: {outcome}")
+    sequence_agreement.bracketing(scope, outcome)
+
+
+def _bracketed(composing: Callable[[], Json]) -> Json | DocumentError:
+    try:
+        return composing()
+    except DocumentError as error:
+        return error
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8a_the_empty_document_is_the_identity(case: Pair) -> None:
+    root, ctx, s, (p, _) = case
+    _alike(root, ctx, s, compose(root, p, {}), p)
+    _alike(root, ctx, s, compose(root, {}, p), p)
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8a_a_document_composed_with_itself_reads_as_itself(case: Pair) -> None:
+    root, ctx, s, (p, _) = case
+    reading = _reading(root, ctx, p, s)
+    if reading is None or not _idempotent(reading):
+        return
+    composed = _composed(root, p, p)
+    assert composed is not None
+    _alike(root, ctx, s, composed, p)
+
+
+def _repeats(root: Object, ctx: Context, doc: Json, s: Json) -> bool:
+    once = _reading(root, ctx, doc, s)
+    twice = None if once is None else _reading(root, ctx, doc, once.value)
+    return (
+        once is not None
+        and twice is not None
+        and _idempotent(twice)
+        and diff(root, once.value, twice.value, ctx.scope) == ()
+    )
+
+
+def _composed_target(case: Pair) -> Json | None:
+    root, ctx, s, (p, q) = case
+    composed = _composed(root, p, q)
+    reading = None if composed is None else _reading(root, ctx, composed, s)
+    return None if reading is None else reading.value
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8b_the_later_level_holds(case: Pair) -> None:
+    root, ctx, s, (p, q) = case
+    t = _composed_target(case)
+    if t is None:
+        return
+    earlier = _reading(root, ctx, p, s)
+    starts = (s,) if earlier is None else (s, earlier.value)
+    if not all(_repeats(root, ctx, q, start) for start in starts):
+        event("the later level is not idempotent")
+        return
+    judged()
+    assert c8b_changes(root, ctx, q, t) == ()
+
+
+def c8b_changes(root: Object, ctx: Context, q: Json, t: Json) -> tuple[Edit, ...]:
+    reading = _reading(root, ctx, q, t)
+    assert reading is not None
+    return diff(root, t, reading.value, ctx.scope)
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
+    root, ctx, _, (p, q) = case
+    t = _composed_target(case)
+    if t is None:
+        return
+    reading = _reading(root, ctx, p, t)
+    if reading is None:
+        event("the earlier level refused on the composition")
+        return
+    if not _idempotent(reading):
+        event("the earlier level is not idempotent")
+        return
+    judged()
+    assert c8c_outside(root, ctx.scope, (p, q), (t, reading.value)) == []
+
+
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_c8d_nothing_else_changes(case: Pair) -> None:
+    root, ctx, s, (p, q) = case
+    t = _composed_target(case)
+    if t is None:
+        return
+    earlier = _reading(root, ctx, p, s)
+    between = None if earlier is None else earlier.value
+    judged()
+    assert c8d_outside(root, ctx.scope, (p, q), (s, between, t)) == []
+
+
+@pytest.mark.skipif(
+    "HYPOTHESIS_MAX_EXAMPLES" not in os.environ, reason="the deep run only"
+)
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_sequence_agreement_report(case: Pair) -> None:
+    root, ctx, s, (p, q) = case
+    sequence_agreement.record(root, ctx, s, p, q)
+
+
+def c8c_outside(
+    root: Object, scope: Scope, docs: tuple[Json, Json], reads: tuple[Json, Json]
+) -> list[Edit]:
+    (p, q), (t, again) = docs, reads
+    later = stated(root, q, t, scope)
+    held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
+    return [
+        e
+        for e in held.unheld(diff(root, t, again, scope))
+        if not _above(e, later.places | later.items | later.merged)
+    ]
+
+
+def _above(edit: Edit, places: frozenset[Path]) -> bool:
+    size = len(edit.path.steps)
+    return not isinstance(edit, Add) and any(
+        place.steps[:size] == edit.path.steps for place in places
+    )
+
+
+def replaced_rows(earlier: StatedPlaces, later: StatedPlaces) -> frozenset[Path]:
+    before = {c.place.path: c for c in earlier.chosen}
+    return frozenset(
+        path
+        for now in later.chosen
+        if (was := before.get(now.place.path)) is not None
+        for path in choices.replaced(
+            now.place, later.scope, was.fields, now.fields, now.held
+        )
+    )
+
+
+def c8d_outside(
+    root: Object,
+    scope: Scope,
+    docs: tuple[Json, Json],
+    reads: tuple[Json, Json | None, Json],
+) -> list[Edit]:
+    (p, q), (s, between, t) = docs, reads
+    earlier = stated(root, p, s, scope)
+    places = earlier | stated(root, q, s, scope)
+    if between is not None:
+        places |= renamed_back(stated(root, q, between, scope), earlier)
+    return places.unheld(diff(root, s, t, scope))
+
+
+def _moved(paths: frozenset[Path], new: Path, old: Path) -> frozenset[Path]:
+    size = len(new.steps)
+    return frozenset(
+        Path((*old.steps, *path.steps[size:]))
+        for path in paths
+        if path.steps[:size] == new.steps
+    )
+
+
+def renamed_back(later: StatedPlaces, earlier: StatedPlaces) -> StatedPlaces:
+    found = StatedPlaces()
+    moves = [*earlier.renames, *((gone, gone) for gone in earlier.removed)]
+    for new, old in moves:
+        found |= StatedPlaces(
+            places=_moved(later.places, new, old),
+            items=_moved(later.items, new, old),
+            lists=_moved(later.lists, new, old),
+            orders={
+                path: later.orders[stored]
+                for stored in later.orders
+                for path in _moved(frozenset({stored}), new, old)
+            },
+            positioned=_moved(later.positioned, new, old),
+            created=_moved(later.created, new, old),
+            consequences=_moved(later.consequences, new, old),
+            removed=_moved(later.removed, new, old),
+            fills={
+                path: later.fills[stored]
+                for stored in later.fills
+                for path in _moved(frozenset({stored}), new, old)
+            },
+            emptied=_moved(later.emptied, new, old),
+        )
+    return found
+
+
+def _probe() -> tuple[Json, Json, Json]:
+    s = qos(rule("Web"), rule("Mail"))
+    p = nest(RULES, {"New": body()})
+    q = nest(RULES, {"Web": {"match": {"dscp": 5}}})
+    return s, p, q
+
+
+def _read_in(scope: Scope, doc: Json, s: Json) -> Json:
+    return target(QOS, doc, s, ctx=Context(scope))
+
+
+def test_c8c_finds_a_composer_that_drops_the_earlier_levels_added_rule() -> None:
+    s, p, q = _probe()
+    for composed, dropped in ((compose(QOS, p, q), False), (q, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        again = _read_in(PROFILE_QOS, p, t)
+        found = c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again))
+        assert bool(found) is dropped, found
+
+
+def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Web": {"match": {"dscp": 5}}})
+    q = nest(RULES, {"Web": {"match": {"dscp": 7}}})
+    for composed, lost in ((compose(QOS, p, q), False), (p, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        found = c8b_changes(QOS, Context(PROFILE_QOS), q, t)
+        assert bool(found) is lost, found
+
+
+def test_c8d_holds_an_earlier_choice_that_is_refused_alone() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Web": {"conditional_backhaul": False}})
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    t = _read_in(PROFILE_QOS, compose(QOS, p, q), s)
+    assert c8d_outside(QOS, PROFILE_QOS, (p, q), (s, None, t)) == []
+
+
+def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
+    s, p, q = _probe()
+    invented = nest(RULES, {"New": body(), "Mail": {"_op": "delete"}})
+    for composed, extra in ((compose(QOS, p, q), False), (invented, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        between = _read_in(PROFILE_QOS, p, s)
+        found = c8d_outside(QOS, PROFILE_QOS, (p, q), (s, between, t))
+        assert bool(found) is extra, found
+
+
+def test_c8d_finds_a_composer_that_invents_an_edit_inside_a_list_value_item() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    p = nest(RULES, [{"name": "Web"}, {"name": "Mail"}])
+    q = nest(RULES, {"Mail": {"match": {"dscp": 7}}})
+    invented = nest(
+        RULES,
+        [
+            {"name": "Web", "match": {"dscp": 5}},
+            {"name": "Mail", "match": {"dscp": 7}},
+        ],
+    )
+    for composed, extra in ((compose(QOS, p, q), False), (invented, True)):
+        t = _read_in(PROFILE_QOS, composed, s)
+        between = _read_in(PROFILE_QOS, p, s)
+        found = c8d_outside(QOS, PROFILE_QOS, (p, q), (s, between, t))
+        assert bool(found) is extra, found
+
+
+@pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS], ids=str)
+def test_c8c_a_fill_under_a_replaced_item_is_stated_by_the_document(
+    scope: Scope,
+) -> None:
+    held = target(
+        QOS,
+        nest(RULES, {"Web": {"_op": "add", "network_service": "direct"}}),
+        qos(),
+        ctx=Context(scope),
+    )
+    p = nest(RULES, {"Web": {"_op": "replace", "network_service": "multipath"}})
+    q = nest(RULES, {"Web": {"network_service": "direct"}})
+    composed = compose(QOS, p, q)
+    assert composed == nest(
+        RULES, {"Web": {"_op": "replace", "network_service": "direct"}}
+    )
+    t = _read_in(scope, composed, held)
+    again = _read_in(scope, p, t)
+    assert c8c_outside(QOS, scope, (p, q), (t, again)) == []
+
+
+def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
+    root = schema_of(MODULE_ROOTS["firewall"])
+    ctx = Context(Scope("edge", "firewall"))
+    p: Json = {
+        "statefulFirewallSettings": {"establishedTcpFlowTimeout": 7440},
+        "statefulFirewallSettingsV6": None,
+    }
+    with pytest.raises(DocumentError):
+        _ = read_document(root, p, {}, ctx=ctx)
+    composed = compose(root, {}, p)
+    refused = False
+    try:
+        _ = read_document(root, composed, {}, ctx=ctx)
+    except DocumentError:
+        refused = True
+    assert refused
+
+
+def test_a_rename_then_an_empty_replace_then_an_anchor_on_the_name_reads_alike() -> (
+    None
+):
+    root = schema_of(FirewallData)
+    held: Json = {"segments": [{"segment": {"segmentId": 0, "name": "A"}}]}
+    p: Json = {"segments": {"A": {"segment": {"name": "a"}}}}
+    q: Json = {"segments": {"a": {"_op": "replace"}}}
+    r: Json = {
+        "segments": {"b": {"segment": {"name": "b"}, "_position": {"after": "a"}}}
+    }
+    ctx = Context(Scope("profile", "firewall"))
+
+    def outcome(doc: Json) -> str:
+        try:
+            _ = read_document(root, doc, held, ctx=ctx)
+        except DocumentError as error:
+            return error.rule
+        return "read"
+
+    left = outcome(compose(root, compose(root, p, q), r))
+    right = outcome(compose(root, p, compose(root, q, r)))
+    assert left == right
+
+
+def test_a_later_item_of_another_untagged_kind_is_a_composition_refusal() -> None:
+    root = schema_of(DeviceSettingsData)
+    route: Json = {
+        "cidrIp": "10.0.0.0",
+        "cidrPrefix": "24",
+        "netMask": "255.255.255.0",
+        "destination": "d",
+        "nsdLogicalId": "00000000-0000-0000-0000-000000000060",
+        "cost": 4,
+    }
+    p: Json = {"segments": {'"70"': {"routes": {"nsdV6": [{**route, "nextHop": []}]}}}}
+    q: Json = {"segments": {'"70"': {"routes": {"nsdV6": [{**route, "metric": 4}]}}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(root, p, q)
+    assert raised.value.rule == "compose"
+    assert compose(root, p, p) == p

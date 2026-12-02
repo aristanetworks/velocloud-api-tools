@@ -1,0 +1,209 @@
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
+
+type LayerName = Literal["edge", "profile", "composed"]
+
+
+@dataclass(frozen=True, slots=True)
+class Default:
+    json: Json
+    layers: tuple[LayerName, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Equivalent:
+    name: str
+    canon: Callable[[Json], Json] = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Readded:
+    layers: tuple[LayerName, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnOrder:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ServerOwned:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class FixedOnceStored:
+    record: str
+
+
+@dataclass(frozen=True, slots=True)
+class MostItems:
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class NewItemId:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Secret:
+    pass
+
+
+type LayerKind = Literal[
+    "structural", "inheritable", "edge_only", "profile_only", "additive", "unconverted"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Presence:
+    null_inherits: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Flag:
+    flag: str
+    presence_wins: bool = False
+    inherit_as: Json | None = None
+
+
+type Encoding = Presence | Flag
+
+
+@dataclass(frozen=True, slots=True)
+class Layering:
+    kind: LayerKind
+    encoding: Encoding | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Member:
+    group: str
+
+
+@dataclass(frozen=True, slots=True)
+class Resolve:
+    name: str
+    rule: Callable[[object], bool] = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class FixedList:
+    editable: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RefersTo:
+    set: str
+    none: tuple[Json, ...] = ()
+    scope: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Provides:
+    set: str
+    key: str
+    scope: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RefRow:
+    name: str | None
+    row_only: bool
+    identity: type | None = None
+    attribute: str | None = None
+    row: str | None = None
+    value: str | None = None
+    scope: str | None = None
+    level: str | None = None
+    types: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HubRole:
+    role: Literal["hub", "bridge", "backhaul"]
+
+
+@dataclass(frozen=True, slots=True)
+class Names:
+    identity: type
+    attribute: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyOverrideFlag:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyEdgeLocal:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyContextDefault:
+    edge: Json
+    profile: Json
+    edge_absent: bool
+    profile_absent: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyNormalizer:
+    name: str
+    fn: Callable[..., object] = field(compare=False)
+
+
+type Annotation = (
+    Default
+    | Equivalent
+    | Readded
+    | OwnOrder
+    | ServerOwned
+    | FixedOnceStored
+    | MostItems
+    | NewItemId
+    | Secret
+    | Layering
+    | Member
+    | Resolve
+    | FixedList
+    | RefersTo
+    | Provides
+    | RefRow
+    | HubRole
+    | Names
+    | LegacyOverrideFlag
+    | LegacyEdgeLocal
+    | LegacyContextDefault
+    | LegacyNormalizer
+)
+
+OWNERS: Mapping[type, str] = {
+    Default: "pyvelo.engine.normalize",
+    ServerOwned: "pyvelo.engine.normalize",
+    FixedOnceStored: "pyvelo.engine.normalize",
+    MostItems: "pyvelo.engine.reading",
+    NewItemId: "pyvelo.engine.normalize",
+    Equivalent: "pyvelo.engine.normalize",
+    Readded: "pyvelo.engine.normalize",
+    OwnOrder: "pyvelo.engine.normalize",
+    Layering: "pyvelo.engine.layers",
+    Member: "pyvelo.engine.layers",
+    Resolve: "pyvelo.engine.layers",
+    FixedList: "pyvelo.engine.validate",
+    RefersTo: "pyvelo.engine.validate",
+    Provides: "pyvelo.engine.validate",
+    RefRow: "pyvelo.engine.derive",
+    HubRole: "pyvelo.engine.derive",
+    Names: "pyvelo.engine.names",
+    Secret: "pyvelo.engine.secrets",
+    LegacyOverrideFlag: "pyvelo.engine.legacy",
+    LegacyEdgeLocal: "pyvelo.engine.legacy",
+    LegacyContextDefault: "pyvelo.engine.legacy",
+    LegacyNormalizer: "pyvelo.engine.legacy",
+}

@@ -1,0 +1,2027 @@
+import functools
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Literal, cast, get_args, get_origin
+
+from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine.annotations import MostItems
+from pyvelo.engine.diff import (
+    differs,
+)
+from pyvelo.engine.grammar import (
+    NEW,
+    exactly,
+    is_exact,
+    key_parts,
+    key_shown,
+    keyed,
+    parse_at,
+    parse_value,
+    selector_at,
+    selector_step,
+    selects_items,
+    unparse,
+    wire_json,
+)
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.names import (
+    HubNotServed,
+    NameAmbiguous,
+    NameNotFound,
+    NamesNotLoaded,
+    canonical_key,
+    fill_named,
+    hub_entries,
+    is_loaded,
+    is_name,
+    loaded,
+    names_of,
+    record_of,
+    resolve_text,
+    service_named,
+)
+from pyvelo.engine.normalize import (
+    canon,
+    default_of,
+    fixed_change,
+    fixed_record,
+    is_owned,
+    new_item_id_field,
+    own_order,
+    strip_owned,
+)
+from pyvelo.engine.owned import OwnedIndex, Owns, owned_index
+from pyvelo.engine.pairing import (
+    CloseNames,
+    ListKeys,
+    Selection,
+    alt_fields,
+    alt_of,
+    by_former_name,
+    by_lasting_id,
+    in_id_form,
+    key_fields,
+    key_of,
+    lasting,
+    pair_document,
+    position_of,
+    selection,
+    selector_fields,
+    selects_record,
+    typed_text,
+)
+from pyvelo.engine.parsed import (
+    Choice,
+    Chosen,
+    Edge,
+    Entries,
+    EntryStatement,
+    Exact,
+    Fields,
+    Given,
+    ItemOp,
+    Items,
+    ItemStatement,
+    Mask,
+    Null,
+    Parsed,
+    Pin,
+    Position,
+    Refused,
+    Selector,
+    Stated,
+    Statement,
+)
+from pyvelo.engine.paths import (
+    AtStep,
+    EntryStep,
+    FieldStep,
+    ItemStep,
+    Path,
+    Step,
+)
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    field_place,
+    fits_better,
+    item_place,
+    kind_change,
+    root_place,
+)
+from pyvelo.engine.places import variant as place_variant
+from pyvelo.engine.records import (
+    Context,
+    DocumentError,
+    DocumentRule,
+    Note,
+    Reading,
+    ReadingNote,
+)
+from pyvelo.engine.schema import (
+    Field,
+    Group,
+    HubIdentity,
+    Keyed,
+    List,
+    Map,
+    NetworkServiceIdentity,
+    Node,
+    Object,
+    Opaque,
+    Positional,
+    Scalar,
+    SegmentIdentity,
+    Tuple,
+    Union,
+    Whole,
+    check_value,
+    node_objects,
+    node_variants,
+)
+from pyvelo.engine.secrets import MASK, is_mask, is_secret
+from pyvelo.engine.stated import places_at
+from pyvelo.engine.templates import family_changed, held_at, templated
+from pyvelo.engine.text import KeyScalar, KeyValue, key_text
+
+
+def _object_variant(
+    place: Place, field: Field, value: Json
+) -> tuple[Place, Object] | None:
+    chosen = place_variant(field_place(place, field), value)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return None
+    return chosen, chosen.node
+
+
+def field_changed(
+    place: Place,
+    field: Field,
+    before: dict[str, Json],
+    after: dict[str, Json],
+    scope: Scope,
+) -> bool:
+    old = before.get(field.wire, ABSENT)
+    new = after.get(field.wire, ABSENT)
+    if is_dict(old) and is_dict(new):
+        inner = _object_variant(place, field, old)
+        if inner is not None and inner == _object_variant(place, field, new):
+            return changed(inner[1], old, new, scope, place=inner[0])
+    was = {} if isinstance(old, Absent) else {field.wire: old}
+    now = {} if isinstance(new, Absent) else {field.wire: new}
+    return differs(place, was, now, scope)
+
+
+def changed(
+    obj: Object,
+    before: Value,
+    after: dict[str, Json],
+    scope: Scope,
+    *,
+    place: Place | None = None,
+) -> bool:
+    here = root_place(obj) if place is None else place
+    held = before if is_dict(before) else {}
+    return any(
+        field_changed(here, field, held, after, scope) for field in layers.governed(obj)
+    )
+
+
+def turn_on_flags(  # noqa: PLR0913 (the place is optional, as in changed)
+    obj: Object,
+    before: Value,
+    after: dict[str, Json],
+    scope: Scope,
+    *,
+    rebuilt: bool = False,
+    place: Place | None = None,
+) -> dict[str, Json]:
+    flags = tuple(
+        flag
+        for flag in legacy.flag_fields(obj)
+        if not is_dict(before)
+        or not isinstance(legacy.context_default(flag, scope.layer), Absent)
+    )
+    if not flags or not (rebuilt or changed(obj, before, after, scope, place=place)):
+        return after
+    turned = copy_json(after)
+    for flag in flags:
+        turned[flag.wire] = True
+    return turned
+
+
+@dataclass(frozen=True, slots=True)
+class To:
+    edge: Edge
+    anchor: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    where: Path
+    statement: ItemStatement
+    slot: int
+    new: bool
+    key: KeyValue | None = None
+    to: To | None = None
+    kept: bool = False
+
+
+def _index_for(order: list[int], to: To) -> int:
+    match to.edge:
+        case "first":
+            return 0
+        case "last":
+            return len(order)
+        case "before":
+            return order.index(cast("int", to.anchor))
+        case "after":
+            return order.index(cast("int", to.anchor)) + 1
+
+
+def place_slot(order: list[int], slot: int, to: To) -> None:
+    if slot in order:
+        order.remove(slot)
+    order.insert(_index_for(order, to), slot)
+
+
+def placing(placed: Sequence[tuple[int, int | None]]) -> list[tuple[int, bool]]:
+    """Each placement after the one of its anchor; True marks one made before it."""
+    moving = {slot for slot, _ in placed}
+    waiting, done = list(range(len(placed))), set[int]()
+    out: list[tuple[int, bool]] = []
+    while waiting:
+        ready = next(
+            (k for k in waiting if placed[k][1] not in moving or placed[k][1] in done),
+            None,
+        )
+        k = waiting[0] if ready is None else ready
+        waiting.remove(k)
+        done.add(placed[k][0])
+        out.append((k, ready is None))
+    return out
+
+
+def anchor_cycle(placed: Sequence[tuple[int, int | None]]) -> set[int]:
+    at = {slot: k for k, (slot, _) in enumerate(placed)}
+    found: set[int] = set()
+    for start in range(len(placed)):
+        chain: list[int] = []
+        k: int | None = start
+        while k is not None and k not in chain:
+            chain.append(k)
+            anchor = placed[k][1]
+            k = None if anchor is None else at.get(anchor)
+        if k is not None:
+            found.update(chain[chain.index(k) :])
+    return found
+
+
+def step_text(step: Step) -> str:
+    return key_shown(step.key) if isinstance(step, ItemStep) else ""
+
+
+def list_result(old: Value, stored: list[Json], result: list[Json]) -> Json:
+    if (
+        is_list(old)
+        and len(result) == len(stored)
+        and all(a is b for a, b in zip(result, stored, strict=True))
+    ):
+        return old
+    kept = {id(item) for item in stored}
+    return [copy_json(item) if id(item) in kept else item for item in result]
+
+
+@dataclass(frozen=True, slots=True)
+class _Keep:
+    pass
+
+
+_KEEP = _Keep()
+
+
+type _Outcome = Json | Absent | _Keep
+
+type _Given = dict[str, tuple[Field, Statement]]
+
+
+def _is_mapping(stmt: Statement) -> bool:
+    return isinstance(stmt, Fields | Choice | Items | Entries) or (
+        isinstance(stmt, Given) and is_dict(stmt.value)
+    )
+
+
+def _blank(stmt: Statement) -> bool:
+    match stmt:
+        case Fields(stated=held) | Items(entries=held) | Entries(entries=held):
+            return not held
+        case Choice(readings=readings):
+            return _blank(readings[0][1])
+        case Given(value=value):
+            return is_dict(value) and not value
+        case _:
+            return False
+
+
+def _without_pin(path: Path, stmt: Statement) -> tuple[bool, Statement]:
+    if isinstance(stmt, Refused):
+        raise DocumentError(path, stmt.rule)
+    return (True, stmt.value) if isinstance(stmt, Pin) else (False, stmt)
+
+
+def _given(place: Place, fields: Fields) -> _Given:
+    for entry in fields.stated:
+        if isinstance(entry, Refused):
+            here = place.path.child(FieldStep(cast("str", entry.key)))
+            raise DocumentError(here, entry.rule, dict(entry.data))
+    return {
+        e.field.wire: (e.field, e.value) for e in fields.stated if isinstance(e, Stated)
+    }
+
+
+def _reading_of(stmt: Statement, node: Node) -> Fields:
+    found = stmt
+    if isinstance(stmt, Choice):
+        found = next(read for variant, read in stmt.readings if variant is node)
+    if not isinstance(found, Fields):
+        raise TypeError("an object place reads a set of fields")
+    return found
+
+
+def _assembled(
+    obj: Object, held: dict[str, Json], outcomes: dict[str, _Outcome]
+) -> dict[str, Json] | None:
+    changes: list[tuple[str, Json | Absent]] = []
+    for wire, out in outcomes.items():
+        if isinstance(out, _Keep):
+            continue
+        key = obj.by_wire_or_key[wire].held_key(held)
+        if isinstance(out, Absent):
+            if key is not None:
+                changes.append((key, out))
+        elif key is None or held[key] is not out:
+            changes.append((wire if key is None else key, out))
+    if not changes:
+        return None
+    result = {key: copy_json(value) for key, value in held.items()}
+    for key, out in changes:
+        if isinstance(out, Absent):
+            del result[key]
+        else:
+            result[key] = out
+    return result
+
+
+def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, bool]:
+    node = here.node
+    if not isinstance(node, Union):
+        return here, False
+    value = cast("dict[str, Json]", unparse(stmt))
+    stored = place_variant(here, old) if is_dict(old) else None
+    if stored is None or not isinstance(stored.node, Object) or not is_dict(old):
+        picked = place_variant(here, value)
+        if is_list(old) and selects_items(node, picked, value):
+            return None, False
+        return picked, False
+    moved = kind_change(here, value, old)
+    return (stored, False) if moved is None else (moved, True)
+
+
+def _refused_literal(node: Node, value: Json) -> bool:
+    return (
+        isinstance(node, Scalar)
+        and all(get_origin(tp) is Literal for tp in node.types)
+        and not any(value in get_args(tp) for tp in node.types)
+    )
+
+
+def _holds_bool(tp: object) -> bool:
+    if get_origin(tp) is Literal:
+        return any(isinstance(arg, bool) for arg in get_args(tp))
+    return tp is bool
+
+
+def _takes_bool(node: Node) -> bool:
+    scalars = [v for v in node_variants(node) if isinstance(v, Scalar)]
+    if not scalars or any(isinstance(v, Opaque) for v in node_variants(node)):
+        return True
+    return any(_holds_bool(tp) for v in scalars for tp in v.types)
+
+
+def _typed(node: Node, text: str) -> Json:
+    if not all(isinstance(v, Scalar) for v in node_variants(node)):
+        return text
+    typed = typed_text(text, node)
+    held = {tp for v in node_variants(node) if isinstance(v, Scalar) for tp in v.types}
+    return typed if type(typed) in held else text
+
+
+def _refuse_selector_entry(
+    where: Path, key: str, op: ItemOp, stored: dict[str, Json]
+) -> None:
+    if key in stored or op == "delete":
+        return
+    if key.startswith(NEW):
+        raise DocumentError(where, "directive")
+    if position_of(key) is not None:
+        raise DocumentError(where, "no_item")
+
+
+def _names_refused(
+    path: Path, error: NameNotFound | NamesNotLoaded, text: str
+) -> DocumentError:
+    data: dict[str, Json] = {"identity": error.identity.__name__, "text": text}
+    if isinstance(error, NameNotFound) and error.types:
+        data["types"] = list(error.types)
+    return DocumentError(path, "names", data)
+
+
+def _stated_name(fields: Fields) -> str:
+    for entry in fields.stated:
+        if isinstance(entry, Stated) and entry.field.wire == "segment":
+            stated = unparse(entry.value)
+            name = stated.get("name") if is_dict(stated) else None
+            return name if isinstance(name, str) else ""
+    return ""
+
+
+def _has_segment_id(obj: Object) -> bool:
+    named = obj.by_key("segment")
+    inner = [] if named is None else node_objects(named.node)
+    return len(inner) == 1 and inner[0].by_key("segmentId") is not None
+
+
+def _names_nothing(place: Place, selector: Selector) -> bool:
+    if selector.key is not None or selector.index is not None:
+        return False
+    node = place.node
+    identity = node.identity if isinstance(node, List) else None
+    if isinstance(identity, Positional):
+        return identity.declared
+    return key_fields(place) is not None
+
+
+def _added_key(place: Place, item: Json, scope: Scope) -> KeyValue | None:
+    key = key_of(place, item, scope)
+    chains = key_fields(place)
+    if key is not None or chains is None or not is_dict(item):
+        return key
+    filled = dict(item)
+    for chain in chains:
+        if len(chain) == 1 and chain[0].wire not in filled:
+            default = default_of(chain[0], scope)
+            if not isinstance(default, Absent):
+                filled[chain[0].wire] = default
+    return key_of(place, filled, scope)
+
+
+def _absent_or_null(value: Value) -> bool:
+    return value is None or isinstance(value, Absent)
+
+
+def _step_of(node: Node, part: str | int) -> tuple[Step, Node] | None:
+    match node, part:
+        case Object() as obj, str():
+            found = obj.by_key(part)
+            return None if found is None else (FieldStep(found.wire), found.node)
+        case List(item), int():
+            return AtStep(part), item
+        case Tuple(items), int() if part < len(items):
+            return AtStep(part), items[part]
+        case Map(_, value), _:
+            return EntryStep(part), value
+        case _:
+            return None
+
+
+def _loc_path(root: Object, loc: Sequence[str | int]) -> Path:
+    steps: list[Step] = []
+    nodes: list[Node] = [root]
+    for part in loc:
+        moves = [
+            move
+            for node in nodes
+            for choice in node_variants(node)
+            if (move := _step_of(choice, part)) is not None
+        ]
+        if moves:
+            step = moves[0][0]
+            steps.append(step)
+            nodes = [below for taken, below in moves if taken == step]
+    return Path(tuple(steps))
+
+
+def check_valid(
+    root: Object, value: Json, stored: Json, layer: Literal["edge", "profile"] | None
+) -> None:
+    errors = check_value(root, value, layer)
+    if not errors:
+        return
+    known = set(check_value(root, stored, layer))
+    for loc, kind_of in errors:
+        if (loc, kind_of) not in known:
+            raise DocumentError(_loc_path(root, loc), "invalid", {"type": kind_of})
+
+
+@dataclass(frozen=True, slots=True)
+class _Within:
+    place: Place
+    obj: Object
+    held: dict[str, Json]
+    profile: Value
+
+
+@dataclass(frozen=True, slots=True)
+class _Slot:
+    here: Place
+    named: Field
+    old: Value
+    profile: Value
+
+
+@dataclass(frozen=True, slots=True)
+class _Reached:
+    places: frozenset[Path]
+    owned: Callable[[Path], bool]
+
+    def __contains__(self, path: object) -> bool:
+        return isinstance(path, Path) and (path in self.places or self.owned(path))
+
+
+@dataclass(slots=True)
+class Reader:
+    ctx: Context
+    strict_names: bool = False
+    owns: Owns = ()
+    applied: bool = False
+    pins: list[Path] = field(default_factory=list[Path])
+    notes: list[Note] = field(default_factory=list[Note])
+    segments: list[int | None] = field(default_factory=list[int | None])
+    building: int = 0
+    index: OwnedIndex | None = None
+    exact_lists: set[Path] = field(default_factory=set[Path])
+
+    @property
+    def scope(self) -> Scope:
+        return self.ctx.scope
+
+    @property
+    def owned_at(self) -> OwnedIndex:
+        if self.index is None:
+            self.index = owned_index(self.owns)
+        return self.index
+
+    def owns_place(self, path: Path) -> bool:
+        return bool(self.owns) and self.owned_at.pattern(path)
+
+    def place_owned(self, path: Path) -> bool:
+        return bool(self.owns) and self.owned_at.place(path)
+
+    def leads_to_owned(self, path: Path) -> bool:
+        return bool(self.owns) and self.owned_at.leads(path)
+
+    def whole(self, within: _Within, named: Field) -> bool:
+        if self.owns_place(within.place.path.child(FieldStep(named.wire))):
+            return True
+        group = (
+            layers.group_of(within.obj, named) if self.scope.layer == "edge" else None
+        )
+        return group is not None and self.owned_group(within, group)
+
+    def owned_group(self, within: _Within, group: Group) -> bool:
+        return any(
+            self.owns_place(
+                within.place.path.child(FieldStep(within.obj.field(attr).wire))
+            )
+            for attr in group.members
+        )
+
+    def with_owned(self, within: _Within, stated: _Given) -> _Given:
+        if not self.owns:
+            return stated
+        result = dict(stated)
+        for named in within.obj.fields:
+            path = within.place.path.child(FieldStep(named.wire))
+            if named.wire in stated or not self.leads_to_owned(path):
+                continue
+            there = field_place(within.place, named)
+            if self.place_owned(path):
+                found = self.left_out(within, named, there, stated)
+                if found is not None:
+                    result[named.wire] = (named, found)
+                continue
+            value = self.unstated(within, named, path, stated)
+            if not isinstance(value, Absent):
+                result[named.wire] = (named, parse_at(there, value, self.scope))
+        return result
+
+    def left_out(
+        self, within: _Within, named: Field, there: Place, stated: _Given
+    ) -> Statement | None:
+        """What a stored field the before stated and the after leaves out reads as."""
+        if isinstance(named.held_value(within.held), Absent):
+            return None
+        if is_owned(there, self.scope) or (
+            layers.kind(named) != "unconverted"
+            and not layers.writable(named, self.scope.layer)
+        ):
+            return None
+        if self.scope.layer == "edge" and (
+            layers.group_of(within.obj, named) is not None
+            or layers.kind(named) == "inheritable"
+        ):
+            value = self.unstated(within, named, there.path, stated, owned=True)
+            if isinstance(value, Absent):
+                return None
+            return parse_at(there, value, self.scope)
+        default = default_of(named, self.scope)
+        if isinstance(default, Absent):
+            self.notes.append(Note(there.path, "released"))
+            return None
+        return parse_at(there, default, self.scope)
+
+    def unstated(
+        self,
+        within: _Within,
+        named: Field,
+        path: Path,
+        stated: _Given,
+        *,
+        owned: bool = False,
+    ) -> Value:
+        old = named.held_value(within.held)
+        if not owned and not self.owns_place(path):
+            return {} if is_dict(old) or is_list(old) else ABSENT
+        if self.scope.layer == "edge":
+            group = layers.group_of(within.obj, named)
+            if group is not None:
+                wires = {within.obj.field(attr).wire for attr in group.members}
+                return ABSENT if wires & stated.keys() else None
+            if layers.kind(named) == "inheritable":
+                return None
+        if isinstance(old, Absent) or not any(
+            isinstance(v, List) for v in node_variants(named.node)
+        ):
+            return ABSENT
+        return []
+
+    def object(
+        self, place: Place, fields: Fields, stored: Value, profile: Value
+    ) -> Json:
+        obj = place.node
+        entry = isinstance(obj, Object) and _has_segment_id(obj)
+        if entry:
+            try:
+                found = self.segment_id(cast("Object", obj), fields, stored)
+            except NamesNotLoaded as error:
+                text = _stated_name(fields)
+                raise _names_refused(place.path, error, text) from None
+            self.segments.append(found)
+        try:
+            return self.read_object(place, fields, stored, profile)
+        finally:
+            if entry:
+                self.segments.pop()
+
+    def segment_id(self, obj: Object, fields: Fields, stored: Value) -> int | None:
+        held = held_at(obj, stored, ("segment", "segmentId"))
+        if isinstance(held, int) and not isinstance(held, bool):
+            return held
+        for entry in fields.stated:
+            if isinstance(entry, Stated) and entry.field.wire == "segment":
+                stated = unparse(entry.value)
+                return self.stated_segment(stated) if is_dict(stated) else None
+        return None
+
+    def stated_segment(self, stated: dict[str, Json]) -> int | None:
+        found = stated.get("segmentId")
+        if isinstance(found, int) and not isinstance(found, bool):
+            return found
+        name = stated.get("name")
+        names = self.ctx.names
+        if not isinstance(name, str) or names is None:
+            return None
+        loaded(names, SegmentIdentity, tolerate_absent=True)
+        try:
+            return names.lookup(SegmentIdentity, name).segment_id
+        except NamesNotLoaded:
+            raise
+        except LookupError:
+            return None
+
+    def read_object(
+        self, place: Place, fields: Fields, stored: Value, profile: Value
+    ) -> Json:
+        obj = place.node
+        if not isinstance(obj, Object):
+            raise TypeError(f"{type(obj).__name__} has no fields")
+        original, stored = stored, self.cleared(place, obj, fields, stored)
+        within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
+        stated = self.with_owned(within, _given(place, fields))
+        outcomes: dict[str, _Outcome] = {}
+        if self.scope.layer == "edge":
+            for group in obj.groups:
+                outcomes.update(self.group(within, group, stated))
+        for wire, (named, value) in stated.items():
+            if wire not in outcomes:
+                outcomes[wire] = self.field(
+                    within, named, value, built=not is_dict(stored)
+                )
+        result = self.assembled(place, obj, stored, outcomes)
+        result = self.chosen(place, fields, stored, result)
+        if result is None:
+            return stored if is_dict(stored) else {}
+        turned = (
+            result
+            if self.building
+            else turn_on_flags(obj, original, result, self.scope, place=place)
+        )
+        if turned is not result:
+            for flag in legacy.flag_fields(obj):
+                at = place.path.child(FieldStep(flag.wire))
+                if flag.wire in stated and result.get(flag.wire) is not True:
+                    raise DocumentError(at, "flag_contradicts")
+        return turned
+
+    def cleared(
+        self, place: Place, obj: Object, fields: Fields, stored: Value
+    ) -> Value:
+        if not fields.exact:
+            return stored
+        if not is_dict(stored):
+            return stored
+        flags = legacy.flag_fields(obj)
+        stated = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
+        kept: dict[str, Json] = {}
+        for key, value in stored.items():
+            named = obj.by_key(key)
+            if named is not None and named.wire in stated and _keyed_objects(named):
+                self.exact_lists.add(place.path.child(FieldStep(named.wire)))
+            elif not (
+                named is None
+                or named in flags
+                or is_owned(field_place(place, named), self.scope)
+            ):
+                continue
+            kept[key] = value
+        return kept
+
+    def chosen(
+        self,
+        place: Place,
+        fields: Fields,
+        stored: Value,
+        result: dict[str, Json] | None,
+    ) -> dict[str, Json] | None:
+        choices.deprecated_refused(place, self.scope, fields, stored)
+        found = choices.chosen_of(place, self.scope, fields)
+        picks = {e.name: e.value for e in found}
+        family = choices.moved_family(place, self.scope, fields, stored)
+        if family is not None and result is not None:
+            result = self.family_changed(place, fields, result, family)
+        if not picks and family is None:
+            return result
+        resolve = self.resolver(place, found)
+        expansion = choices.expand(place, self.scope, picks, fields, stored, resolve)
+        base = result if result is not None else stored if is_dict(stored) else {}
+        after, _ = choices.applied(place, base, expansion, fields)
+        if after is base:
+            return result
+        return after
+
+    def family_changed(
+        self, place: Place, fields: Fields, result: dict[str, Json], family: str
+    ) -> dict[str, Json]:
+        result, _ = family_changed(
+            place,
+            self.scope,
+            result,
+            family,
+            functools.partial(choices.states, fields),
+        )
+        return result
+
+    def resolver(
+        self, place: Place, found: tuple[Chosen, ...]
+    ) -> choices.TargetResolver:
+        where = next(
+            (e.path for e in found if choices.by_name(place, self.scope, e)),
+            place.path,
+        )
+        segment = self.segments[-1] if self.segments else None
+
+        def resolve(
+            target: choices.Target, argument: Json, *, held: bool = False
+        ) -> Json | None:
+            if held and self.ctx.names is None:
+                return None
+            shown = (
+                argument
+                if isinstance(argument, str)
+                else ", ".join(cast("list[str]", argument))
+            )
+            try:
+                return self.target_argument(place, target, argument, segment)
+            except (NameNotFound, NamesNotLoaded) as error:
+                text = error.text if isinstance(error, NameNotFound) else shown
+                raise _names_refused(where, error, text) from None
+            except NameAmbiguous as error:
+                ambiguous: dict[str, Json] = {
+                    "identity": error.identity.__name__,
+                    "ambiguous": error.text,
+                }
+                raise DocumentError(where, "names", ambiguous) from None
+            except HubNotServed as error:
+                data: dict[str, Json] = {"identity": "HubService", "name": error.hub}
+                raise DocumentError(where, "names", data) from None
+
+        return resolve
+
+    def target_argument(
+        self,
+        place: Place,
+        target: choices.Target,
+        argument: Json,
+        segment: int | None,
+    ) -> Json:
+        names = self.ctx.names
+        if target.argument == "service":
+            if names is None:
+                raise NamesNotLoaded(NetworkServiceIdentity)
+            found = cast(
+                "NetworkServiceIdentity",
+                service_named(
+                    names, NetworkServiceIdentity, cast("str", argument), target.types
+                ),
+            )
+            return {
+                "logicalId": str(found.logical_id),
+                "name": found.name,
+                "type": found.type_,
+                choices.FAMILY_KEY: found.address_family,
+            }
+        entry = choices.hub_object(place, self.scope)
+        if names is None or entry is None:
+            raise NamesNotLoaded(HubIdentity)
+        services = self.ctx.route_services
+
+        def served(hub: str) -> str | None:
+            if services is None or segment is None:
+                return None
+            return services.hub_service(segment, hub)
+
+        texts = cast("list[str]", argument)
+        return {choices.HUBS_KEY: hub_entries(entry, names, texts, served)}
+
+    def assembled(
+        self,
+        place: Place,
+        obj: Object,
+        stored: Value,
+        outcomes: dict[str, _Outcome],
+    ) -> dict[str, Json] | None:
+        result = _assembled(obj, stored if is_dict(stored) else {}, outcomes)
+        if is_dict(stored) or place.field is None:
+            return result
+        return layers.context_free(obj, result or {}, self.scope.layer) or result
+
+    def slot(self, within: _Within, named: Field) -> _Slot:
+        profile = layers.profile_counterpart(
+            within.place, within.profile, FieldStep(named.wire), None, self.scope
+        )
+        return _Slot(
+            field_place(within.place, named),
+            named,
+            named.held_value(within.held),
+            profile,
+        )
+
+    def field(
+        self, within: _Within, named: Field, stmt: Statement, *, built: bool
+    ) -> _Outcome:
+        slot = self.slot(within, named)
+        pinned, stmt = _without_pin(slot.here.path, stmt)
+        outcome = self.value(slot, stmt, pinned=pinned, whole=self.whole(within, named))
+        if not pinned and not built and self.same(within.place, slot, outcome):
+            outcome = _KEEP
+        _refuse_too_many(slot, outcome)
+        if layers.kind(named) != "unconverted" and not layers.writable(
+            named, self.scope.layer
+        ):
+            if isinstance(outcome, _Keep):
+                return _KEEP
+            raise DocumentError(slot.here.path, "layer")
+        if pinned:
+            self.pins.append(slot.here.path)
+        return outcome
+
+    def same(self, place: Place, slot: _Slot, new: _Outcome) -> bool:
+        if isinstance(new, _Keep) or new is slot.old:
+            return True
+        wire = slot.named.wire
+        was = {} if isinstance(slot.old, Absent) else {wire: slot.old}
+        now = {} if isinstance(new, Absent) else {wire: new}
+        return not differs(place, was, now, self.scope)
+
+    def value(
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
+    ) -> _Outcome:
+        named = slot.named
+        if isinstance(stmt, Mask):
+            return self.mask(slot, pinned=pinned)
+        if isinstance(stmt, Given):
+            stmt = Given(stmt.path, self.typed(slot, stmt.value))
+        if is_owned(slot.here, self.scope):
+            return self.owned(slot, unparse(stmt))
+        if isinstance(stmt, Null):
+            return self.null(slot, stmt, pinned=pinned)
+        inherits = layers.inherits_here(named, self.scope)
+        if inherits and is_exact(stmt):
+            return self.returned(slot, stmt, pinned=pinned, whole=whole)
+        if inherits and (whole or not layers.is_local(named, slot.old)):
+            return self.inherited(slot, stmt, pinned=pinned, whole=whole)
+        new = self.plain(slot.here, stmt, slot.old, slot.profile)
+        return layers.make_local(named, new) if pinned and inherits else new
+
+    def typed(self, slot: _Slot, value: Json) -> Json:
+        if isinstance(value, bool) and not _takes_bool(slot.here.node):
+            raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
+        if isinstance(value, str):
+            value = _typed(slot.here.node, value)
+        if isinstance(value, str) and is_name(slot.named, value):
+            return self.resolved(slot, value)
+        return value
+
+    @staticmethod
+    def mask(slot: _Slot, *, pinned: bool) -> _Outcome:
+        if _absent_or_null(slot.old):
+            raise DocumentError(slot.here.path, "masked_secret")
+        return slot.old if pinned else _KEEP
+
+    def resolved(self, slot: _Slot, text: str) -> Json:
+        try:
+            return resolve_text(slot.named, text, self.ctx.names)
+        except (NameNotFound, NamesNotLoaded) as error:
+            raise _names_refused(slot.here.path, error, text) from None
+
+    def owned(self, slot: _Slot, value: Json) -> _Outcome:
+        old = slot.old
+        if not isinstance(old, Absent) and same_json(
+            canon(slot.here, value, self.scope), canon(slot.here, old, self.scope)
+        ):
+            return _KEEP
+        shown: Json = None if isinstance(old, Absent) else old
+        if is_secret(slot.named) and shown is not None:
+            shown = MASK
+        raise DocumentError(slot.here.path, "server_owned", {"stored": shown})
+
+    def null(self, slot: _Slot, stmt: Null, *, pinned: bool) -> _Outcome:
+        named = slot.named
+        match stmt.reading:
+            case "inherit" if not pinned:
+                if layers.runs_local(named, slot.old):
+                    return layers.inherit(named, slot.old)
+                return _KEEP
+            case "null":
+                return None
+            case "remove":
+                return ABSENT
+            case _:
+                raise DocumentError(slot.here.path, "null_refused")
+
+    def base(self, slot: _Slot, *, whole: bool) -> Value:
+        edge = ABSENT if whole else slot.old
+        return layers.localize_base(slot.here, edge, slot.profile, self.scope)
+
+    def returned(
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
+    ) -> _Outcome:
+        """An exact object on an inheritable field: inherit, then read the body."""
+        back = (
+            layers.inherit(slot.named, slot.old)
+            if layers.runs_local(slot.named, slot.old)
+            else slot.old
+        )
+        body = cast("Statement", exactly(stmt, exact=False))
+        there = replace(slot, old=back)
+        outcome = self.inherited(there, body, pinned=pinned, whole=whole)
+        if isinstance(outcome, _Keep) and back is not slot.old:
+            return back
+        return outcome
+
+    def inherited(
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
+    ) -> _Outcome:
+        local = layers.is_local(slot.named, slot.old)
+        if _blank(stmt) and not pinned and not local:
+            return _KEEP
+        if _is_mapping(stmt):
+            base = self.base(slot, whole=whole)
+            new = self.plain(slot.here, stmt, base, slot.profile)
+        else:
+            new = self.plain(slot.here, stmt, ABSENT, slot.profile)
+        if not pinned and self.runs_as(slot, new):
+            return _KEEP
+        key = layers.flag_key(slot.named)
+        if key is not None and _states_false(slot.named, stmt, key):
+            raise DocumentError(
+                slot.here.path.child(FieldStep(key)), "flag_contradicts"
+            )
+        return layers.make_local(slot.named, new)
+
+    def runs_as(self, slot: _Slot, new: Json) -> bool:
+        runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
+        if isinstance(runs, Absent):
+            return False
+        was = layers.make_local(slot.named, runs)
+        now = layers.make_local(slot.named, new)
+        return not differs(slot.here, was, now, self.scope)
+
+    def plain(self, here: Place, stmt: Statement, old: Value, profile: Value) -> Json:
+        if _is_mapping(stmt):
+            chosen, rebuilt = _choose(here, stmt, old)
+            if chosen is not None and isinstance(chosen.node, Object):
+                fields = _reading_of(stmt, chosen.node)
+                if rebuilt and is_dict(old):
+                    return self.rebuilt(here, chosen, fields, old, profile)
+                return self.object(chosen, fields, old, profile)
+        if any(isinstance(v, List | Map) for v in node_variants(here.node)):
+            return self.collection(here, stmt, old, profile)
+        return copy_json(unparse(stmt))
+
+    def collection(
+        self, here: Place, stmt: Statement, old: Value, profile: Value
+    ) -> Json:
+        if isinstance(stmt, Choice):
+            stmt = _collected(here, stmt, old)
+        if not isinstance(stmt, Exact | Items | Entries):
+            return copy_json(unparse(stmt))
+        at = Place(here.path, stmt.node, here.field)
+        match stmt:
+            case Exact():
+                return self.list_value(at, stmt, old, profile, kinds=here)
+            case Items():
+                held = old if is_list(old) else []
+                return _Items(self, at, held, profile).read(stmt, old)
+            case Entries():
+                return self.map_value(at, stmt, old, profile)
+
+    def note(self, where: Path, rule: ReadingNote, names: tuple[str, ...] = ()) -> None:
+        if self.strict_names and rule != "not_idempotent":
+            raise DocumentError(where, rule, {"names": list(names)})
+        self.notes.append(Note(where, rule, names))
+
+    def scalar(self, here: Place, value: Json, named: Field | None) -> Json:
+        if isinstance(value, bool) and not _takes_bool(here.node):
+            raise DocumentError(here.path, "invalid", {"type": "bool_as_number"})
+        if named is None or not isinstance(value, str):
+            return copy_json(value)
+        item = replace(named, node=here.node)
+        if not is_name(item, value):
+            return value
+        return self.resolved(_Slot(here, item, ABSENT, ABSENT), value)
+
+    def item(self, here: Place, body: Statement, old: Json, profile: Value) -> Json:
+        if not node_objects(here.node):
+            if not _blank(body):
+                raise DocumentError(here.path, "directive")
+            return old
+        return self.plain(here, body, old, profile)
+
+    def built(
+        self,
+        here: Place,
+        given: Statement,
+        profile: Value,
+        text: str,
+        *,
+        whole: bool = True,
+    ) -> Json:
+        if not _is_mapping(given):
+            return self.scalar(here, unparse(given), None)
+        self.building += whole
+        try:
+            value = self.plain(here, given, ABSENT, profile)
+        finally:
+            self.building -= whole
+        chosen = place_variant(here, value)
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+            return value
+        places = places_at(here, given, ABSENT, self.scope)
+        value = templated(chosen, self.scope, value, _Reached(places, self.owns_place))
+        defaulted = self.defaulted(chosen.node, value)
+        filled = self.filled(here, chosen.node, defaulted, text)
+        id_field = new_item_id_field(chosen.node)
+        if id_field is not None and id_field.held_key(filled) is None:
+            filled[id_field.wire] = self.ctx.new_id(here.path)
+        return filled
+
+    def replaced(
+        self, here: Place, at: Place, body: Statement, item: Json, profile: Value
+    ) -> Json:
+        """Read an item as new from its template and body, keeping its stored IDs."""
+        key = key_of(here, item, self.scope)
+        if key is not None and key_fields(here) is not None:
+            body = keyed(here, body, key_parts(key), self.scope, at.path, keep=True)
+        value = self.built(at, body, profile, step_text(at.path.steps[-1]), whole=False)
+        for chain in alt_fields(here, item):
+            value = _restored(value, item, chain)
+        return value
+
+    def defaulted(self, obj: Object, value: dict[str, Json]) -> dict[str, Json]:
+        result = dict(value)
+        for named in obj.fields:
+            found = legacy.context_default(named, self.scope.layer)
+            if (
+                found is not None
+                and not isinstance(found, Absent)
+                and named.held_key(result) is None
+            ):
+                result[named.wire] = copy_json(found)
+        return result
+
+    def filled(
+        self, here: Place, obj: Object, value: dict[str, Json], text: str
+    ) -> dict[str, Json]:
+        try:
+            return fill_named(obj, value, self.ctx.names)
+        except (NameNotFound, NamesNotLoaded) as error:
+            shown = error.text if isinstance(error, NameNotFound) else text
+            raise _names_refused(here.path, error, shown) from None
+
+    def close(
+        self, here: Place, where: Path, value: Json, view: Callable[[], CloseNames]
+    ) -> None:
+        key = key_of(here, value, self.scope)
+        if key is None:
+            return
+        names = view().near(key_shown(key))
+        if names:
+            self.note(where, "close_name", names)
+
+    def shown_names(self, here: Place, stored: list[Json]) -> CloseNames:
+        return CloseNames(
+            key_shown(key)
+            for item in stored
+            if (key := key_of(here, item, self.scope)) is not None
+        )
+
+    def refuse_repeats(
+        self, here: Place, given: list[Json], paired: Mapping[int, int]
+    ) -> None:
+        keys = {
+            key_text(key)
+            for index in paired
+            if (key := key_of(here, given[index], self.scope)) is not None
+        }
+        alts: set[str] = set()
+        steps = ListKeys(here, given, self.scope)
+        for index, item in enumerate(given):
+            where = here.path.child(steps.step(given, index))
+            alt = alt_of(here, item, self.scope)
+            key = None if index in paired else key_of(here, item, self.scope)
+            for found, seen in ((alt, alts), (key, keys)):
+                if found is None:
+                    continue
+                if key_text(found) in seen:
+                    raise DocumentError(where, "duplicate")
+                seen.add(key_text(found))
+
+    def list_value(
+        self, here: Place, exact: Exact, old: Value, profile: Value, *, kinds: Place
+    ) -> Json:
+        node = exact.node
+        given = [unparse(item) for item in exact.items]
+        if isinstance(node.identity, Whole) or not node_objects(node.item):
+            return [
+                self.scalar(item_place(here, AtStep(index)), item, here.field)
+                for index, item in enumerate(given)
+            ]
+        stored = old if is_list(old) else []
+        kind = place_variant(kinds, stored) if stored else None
+        if kind is not None and fits_better(node, kind.node, given):
+            stored = []
+        matching = pair_document(here, stored, given, self.scope)
+        paired = {j: i for i, j in matching.pairs}
+        self.refuse_repeats(here, given, paired)
+        result: list[Json] = []
+        keys = ListKeys(here, given, self.scope)
+        stored_keys = functools.cache(lambda: ListKeys(here, stored, self.scope))
+        view = functools.cache(lambda: self.shown_names(here, stored))
+        for index, item in enumerate(exact.items):
+            was = paired.get(index)
+            step = (
+                keys.step(given, index)
+                if was is None
+                else stored_keys().step(stored, was)
+            )
+            at = item_place(here, step)
+            edge_item = given[index] if was is None else stored[was]
+            prof = layers.profile_counterpart(
+                here, profile, step, edge_item, self.scope
+            )
+            if isinstance(item, Refused):
+                raise DocumentError(at.path, item.rule)
+            if was is None:
+                result.append(self.built(at, item, prof, step_text(step)))
+                self.refuse_unrecorded(here, at.path, result[-1])
+                self.close(here, at.path, result[-1], view)
+                if _unkeyed(node, here, result[-1], self.scope):
+                    self.note(at.path, "not_idempotent")
+            elif here.path in self.exact_lists:
+                result.append(self.replaced(here, at, item, stored[was], prof))
+                self.refuse_fixed(here, at, stored[was], result[-1])
+            else:
+                result.append(self.item(at, item, stored[was], prof))
+                self.refuse_fixed(here, at, stored[was], result[-1])
+        return list_result(old, stored, result)
+
+    def refuse_unrecorded(self, here: Place, where: Path, value: Json) -> None:
+        """Refuse a new record selection whose name and ID are not one loaded record."""
+        if not selects_record(here):
+            return
+        match selector_fields(here):
+            case ((*_, name_field) as by_name, (*_, id_field) as by_id):
+                pass
+            case _:
+                return
+        names, found, given = self.ctx.names, names_of(name_field), names_of(id_field)
+        if found is None or given is None or given.attribute is None:
+            return
+        if names is None or not is_loaded(names, found.identity):
+            return
+        name, wanted = _along(value, by_name), _along(value, by_id)
+        record = None
+        if isinstance(name, str):
+            record = record_of(names, found.identity, name)
+        if record is None or getattr(record, given.attribute) != wanted:
+            kind = fixed_record(name_field) or "record"
+            raise DocumentError(where, "record", {"record": kind, kind: name})
+
+    def refuse_fixed(self, here: Place, at: Place, stored: Json, value: Json) -> None:
+        record = fixed_change(at, stored, value, self.scope)
+        if record is None:
+            return
+        was = key_of(here, stored, self.scope)
+        shown: Json = None if was is None else key_shown(was)
+        raise DocumentError(at.path, "record", {"record": record, record: shown})
+
+    def map_value(
+        self, here: Place, entries: Entries, old: Value, profile: Value
+    ) -> Json:
+        stored = old if is_dict(old) else {}
+        result = dict(stored)
+        entry_names = functools.cache(lambda: CloseNames(stored))
+        named = {entry.key for entry in entries.entries}
+        held = ((key, entry_place(here, key)) for key in stored if key not in named)
+        owned = [
+            EntryStatement(at.path, key, "delete", None)
+            if self.place_owned(at.path)
+            else EntryStatement(at.path, key, "merge", parse_value(at, {}, self.scope))
+            for key, at in held
+            if self.leads_to_owned(at.path)
+        ]
+        for entry in (*entries.entries, *owned):
+            key = cast("str", entry.key)
+            at = entry_place(here, key)
+            if isinstance(entry, Refused):
+                raise DocumentError(at.path, entry.rule)
+            _refuse_selector_entry(at.path, key, entry.op, stored)
+            prof = layers.profile_counterpart(
+                here, profile, EntryStep(key), None, self.scope
+            )
+            if entry.op == "delete":
+                if result.pop(key, ABSENT) is ABSENT:
+                    self.note(at.path, "nothing_to_delete", entry_names().near(key))
+            elif key in stored:
+                if entry.op == "add":
+                    raise DocumentError(at.path, "exists")
+                if entry.op == "replace":
+                    result[key] = self.built(at, _body(entry), prof, key, whole=False)
+                else:
+                    result[key] = self.item(at, _body(entry), stored[key], prof)
+            else:
+                result[key] = self.built(at, _body(entry), prof, key)
+        if result.keys() == stored.keys() and all(
+            result[k] is v for k, v in stored.items()
+        ):
+            return old if is_dict(old) else result
+        return {k: copy_json(v) if v is stored.get(k) else v for k, v in result.items()}
+
+    def goes_with_old_kind(
+        self, was: Place, after: Object, key: str, item: Json, old: dict[str, Json]
+    ) -> bool:
+        before = was.node
+        then = before.by_key(key) if isinstance(before, Object) else None
+        if then is None or after.by_key(key) is not None or then.wire not in old:
+            return False
+        if is_secret(then) and is_mask(item):
+            return True
+        held = old[then.wire]
+        trial = Reader(
+            self.ctx, owns=self.owns, building=self.building, index=self.index
+        )
+        there = field_place(was, then)
+        try:
+            read = trial.plain(
+                there, parse_value(there, item, self.scope), held, ABSENT
+            )
+        except DocumentError:
+            return False
+        return same_json(read, held)
+
+    def rebuilt(
+        self,
+        here: Place,
+        chosen: Place,
+        fields: Fields,
+        old: dict[str, Json],
+        profile: Value,
+    ) -> Json:
+        obj = chosen.node
+        was = place_variant(here, old)
+        if not isinstance(obj, Object):
+            return self.object(chosen, fields, ABSENT, profile)
+        if was is not None:
+            kept = tuple(
+                entry
+                for entry in fields.stated
+                if not (
+                    isinstance(entry, Refused)
+                    and entry.key is not None
+                    and self.goes_with_old_kind(was, obj, entry.key, entry.source, old)
+                )
+            )
+            fields = replace(fields, stated=kept)
+        body = self.object(chosen, fields, ABSENT, profile)
+        if not is_dict(body) or fields.exact:
+            return body
+        before = was.node if was is not None and isinstance(was.node, Object) else obj
+        stated = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
+        result = dict(body)
+        for key, item in old.items():
+            then, now = before.by_key(key), obj.by_key(key)
+            if (
+                then is not None
+                and now is not None
+                and then.wire == now.wire
+                and now.wire not in stated
+                and now.wire not in result
+                and not _refused_literal(now.node, item)
+            ):
+                result[now.wire] = copy_json(item)
+        return turn_on_flags(obj, old, result, self.scope, rebuilt=True, place=chosen)
+
+    def group(
+        self, within: _Within, group: Group, stated: _Given
+    ) -> dict[str, _Outcome]:
+        members = [within.obj.field(attr) for attr in group.members]
+        given = {m.wire: stated[m.wire][1] for m in members if m.wire in stated}
+        if not given:
+            return {}
+        if any(isinstance(value, Null) for value in given.values()):
+            return self.inherit_group(within, group, members, given)
+        whole = self.owned_group(within, group)
+        anchor = within.obj.field(group.anchor)
+        if not whole and layers.is_local(anchor, anchor.held_value(within.held)):
+            return {}
+        return self.localize_group(within, group, members, given, whole=whole)
+
+    def inherit_group(
+        self,
+        within: _Within,
+        group: Group,
+        members: list[Field],
+        given: dict[str, Statement],
+    ) -> dict[str, _Outcome]:
+        valued = [wire for wire, value in given.items() if not isinstance(value, Null)]
+        if valued:
+            here = within.place.path.child(FieldStep(valued[0]))
+            raise DocumentError(here, "layer", {"group": group.name})
+        outcomes: dict[str, _Outcome] = {}
+        for member in members:
+            slot = self.slot(within, member)
+            local = layers.is_local(member, slot.old)
+            outcomes[member.wire] = layers.inherit(member, slot.old) if local else _KEEP
+        return outcomes
+
+    def stated_member(
+        self, slot: _Slot, stmt: Statement, *, whole: bool
+    ) -> tuple[_Outcome, bool]:
+        pinned, stmt = _without_pin(slot.here.path, stmt)
+        if pinned:
+            self.pins.append(slot.here.path)
+        out = self.value(slot, stmt, pinned=True, whole=whole)
+        equal = not pinned and (
+            isinstance(out, _Keep)
+            or (not isinstance(out, Absent) and self.runs_as(slot, out))
+        )
+        return out, equal
+
+    def localize_group(
+        self,
+        within: _Within,
+        group: Group,
+        members: list[Field],
+        given: dict[str, Statement],
+        *,
+        whole: bool = False,
+    ) -> dict[str, _Outcome]:
+        slots = [self.slot(within, member) for member in members]
+        read = {
+            slot.named.wire: self.stated_member(
+                slot, given[slot.named.wire], whole=whole
+            )
+            for slot in slots
+            if slot.named.wire in given
+        }
+        anchor = within.obj.field(group.anchor)
+        local = layers.is_local(anchor, anchor.held_value(within.held))
+        if not local and all(equal for _, equal in read.values()):
+            return dict.fromkeys(given, _KEEP)
+        if not local:
+            _ = self.source(next(s for s in slots if s.named is anchor), group)
+        outcomes: dict[str, _Outcome] = {}
+        for slot in slots:
+            out = read.get(slot.named.wire, (_KEEP, True))[0]
+            if slot.named.wire not in given and whole:
+                out = self.copied(replace(slot, old=ABSENT), group)
+            elif isinstance(out, _Keep) and not layers.is_local(slot.named, slot.old):
+                out = self.copied(slot, group)
+            if self.same(within.place, slot, out):
+                out = _KEEP
+            outcomes[slot.named.wire] = out
+        return outcomes
+
+    def source(self, slot: _Slot, group: Group) -> Json:
+        member = slot.named
+        source = layers.runs_with(member, slot.old, slot.profile, self.scope)
+        if _absent_or_null(source):
+            source = default_of(member, Scope("profile", self.scope.module))
+        if isinstance(source, Absent) or source is None:
+            raise DocumentError(slot.here.path, "layer", {"group": group.name})
+        return source
+
+    def copied(self, slot: _Slot, group: Group) -> Json:
+        source = self.source(slot, group)
+        return layers.make_local(slot.named, strip_owned(slot.here, source, self.scope))
+
+
+@dataclass(slots=True)
+class _Items:
+    reader: Reader
+    here: Place
+    stored: list[Json]
+    profile: Value
+    values: dict[int, Json] = field(default_factory=dict[int, Json])
+    entries: list[Entry] = field(default_factory=list[Entry])
+    named: dict[int, Path] = field(default_factory=dict[int, Path])
+    by: dict[int, str] = field(default_factory=dict[int, str])
+    keys: dict[str, Path] = field(default_factory=dict[str, Path])
+    added: list[int] = field(default_factory=list[int])
+    left: set[int] = field(default_factory=set[int])
+    built: ListKeys | None = None
+    shown: CloseNames | None = None
+    fresh_values: list[Json] = field(default_factory=list[Json])
+    fresh_keys: ListKeys | None = None
+
+    @property
+    def scope(self) -> Scope:
+        return self.reader.scope
+
+    @property
+    def index(self) -> ListKeys:
+        if self.built is None:
+            self.built = ListKeys(self.here, self.stored, self.scope)
+        return self.built
+
+    def read(self, items: Items, old: Value) -> Json:
+        for statement in items.entries:
+            self.entry(statement)
+        self.entries = [
+            replace(e, to=self.to(e.where, e.statement.position, e.slot))
+            for e in self.entries
+        ]
+        self.reach_owned()
+        self.check()
+        if old is None and items.entries and not self.entries and not self.whole:
+            return old
+        return self.result(old)
+
+    @property
+    def whole(self) -> bool:
+        return self.reader.owns_place(self.here.path)
+
+    @property
+    def exact(self) -> bool:
+        return self.here.path in self.reader.exact_lists
+
+    def reach_owned(self) -> None:
+        if not self.reader.owns or self.whole:
+            return
+        for index in range(len(self.stored)):
+            if index in self.named:
+                continue
+            step = self.index.step(self.stored, index)
+            at = item_place(self.here, step)
+            if self.reader.place_owned(at.path):
+                self.left.add(index)
+            elif self.reader.leads_to_owned(at.path):
+                body = parse_value(at, {}, self.scope)
+                selector = selector_at(self.here, step_text(step))
+                nothing = ItemStatement(at.path, selector, "merge", body, None)
+                self.existing(index, nothing, unstable=False)
+
+    def deleted(self) -> set[int]:
+        deleted = {e.slot for e in self.entries if e.statement.op == "delete"}
+        deleted.update(self.left)
+        if self.whole or self.exact:
+            deleted.update(i for i in range(len(self.stored)) if i not in self.named)
+        return deleted
+
+    def entry(self, statement: ItemStatement | Refused) -> None:
+        if isinstance(statement, Refused):
+            step = selector_step(cast("str", statement.key))
+            where = self.here.path.child(step)
+            raise DocumentError(where, statement.rule, dict(statement.data))
+        selector = statement.selector
+        where = self.here.path.child(selector_step(selector.text))
+        if self.reader.building and statement.op != "add":
+            raise DocumentError(where, "directive")
+        if statement.new:
+            self.fresh(where, statement)
+            return
+        found = self.paired(where, statement)
+        if len(found.positions) > 1:
+            data: dict[str, Json] = {"positions": list(found.positions)}
+            raise DocumentError(where, "several_items", data)
+        if found.positions:
+            by_name = found.by in {"was", "stated_id"}
+            kept = by_name or (found.by == "alt" and lasting(self.here))
+            unstable = found.by == "position" or (found.by == "alt" and not kept)
+            if by_name:
+                statement = self.renamed(statement)
+            self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
+        elif self.find(self.added_values(), selector).positions:
+            raise DocumentError(where, "duplicate")
+        else:
+            self.missing(where, statement)
+
+    def paired(self, where: Path, statement: ItemStatement) -> Selection:
+        found = self.find(self.stored, statement.selector)
+        if statement.op == "add" and found.by == "label":
+            found = Selection(())
+        if found.positions or statement.op == "add" or statement.body is None:
+            pass
+        elif ids := by_lasting_id(
+            self.here, self.stored, wire_json(statement.body), self.scope
+        ):
+            return Selection(ids, "stated_id")
+        if not statement.was:
+            return found
+        former = by_former_name(self.here, self.stored, statement.was, self.scope)
+        if found.positions:
+            other = next((t for t, i in former if i not in found.positions), None)
+            if other is not None:
+                data: dict[str, Json] = {"name": statement.selector.text, "was": other}
+                raise DocumentError(where, "both_names", data)
+            return found
+        return Selection(tuple(dict.fromkeys(i for _, i in former)), "was")
+
+    def renamed(self, statement: ItemStatement) -> ItemStatement:
+        key = cast("KeyValue", statement.selector.key)
+        body = keyed(
+            self.here, _body(statement), key_parts(key), self.scope, statement.path
+        )
+        return replace(statement, body=body)
+
+    def fresh(self, where: Path, statement: ItemStatement) -> None:
+        if statement.op != "add":
+            raise DocumentError(where, "directive")
+        held = self.made(statement)
+        if len(held) == 1:
+            merged = replace(statement, op="merge")
+            self.existing(held[0], merged, unstable=False)
+            return
+        self.reader.note(where, "not_idempotent")
+        self.add(where, statement, _body(statement), statement.selector.text)
+
+    def made(self, statement: ItemStatement) -> tuple[int, ...]:
+        """The stored item an applied add of a new-form item made, by its stated key."""
+        if not self.reader.applied or statement.body is None:
+            return ()
+        key = key_of(self.here, wire_json(statement.body), self.scope)
+        if key is None:
+            return ()
+        return self.index.holding(self.stored, key)
+
+    def existing(
+        self,
+        index: int,
+        statement: ItemStatement,
+        *,
+        unstable: bool,
+        kept: bool = False,
+    ) -> None:
+        step = self.index.step(self.stored, index)
+        where = self.here.path.child(step)
+        if statement.op in {"add", "merge"} and self.exact:
+            statement = replace(statement, op="replace")
+        if statement.op == "add" and self.reader.applied:
+            statement = replace(statement, op="merge")
+        if statement.op == "add":
+            raise DocumentError(where, "exists")
+        if index in self.named:
+            names: list[Json] = [self.by[index], statement.selector.text]
+            raise DocumentError(where, "duplicate", {"names": names})
+        self.by[index] = statement.selector.text
+        if (
+            statement.op == "merge"
+            and statement.position is None
+            and not self.objects
+            and self.reader.applied
+        ):
+            self.named[index] = where
+            return
+        if statement.op == "merge" and statement.position is None and not self.objects:
+            raise DocumentError(where, "directive")
+        if statement.op == "replace" and not self.objects:
+            raise DocumentError(where, "directive")
+        self.named[index] = where
+        if unstable:
+            self.reader.note(where, "not_idempotent")
+        _refuse_position(where, statement)
+        self.entries.append(Entry(where, statement, index, new=False, kept=kept))
+
+    def missing(self, where: Path, statement: ItemStatement) -> None:
+        selector = statement.selector
+        if _names_nothing(self.here, selector):
+            raise DocumentError(where, "no_item")
+        if statement.op == "delete":
+            names = self.close_view().near(selector.text)
+            self.reader.note(where, "nothing_to_delete", names)
+            return
+        if selector.key is None or selector.index is not None:
+            raise DocumentError(where, "no_item")
+        if in_id_form(self.here, selector.text):
+            raise DocumentError(where, "no_item")
+        body = _body(statement)
+        if lasting(self.here):
+            key = key_of(self.here, wire_json(body), self.scope)
+            if key is not None and key_text(key) != key_text(selector.key):
+                raise DocumentError(where, "no_item")
+        where = self.here.path.child(ItemStep(selector.key))
+        if key_fields(self.here) is not None:
+            parts = key_parts(selector.key)
+            given = keyed(self.here, body, parts, self.scope, where)
+        elif self.objects:
+            raise DocumentError(where, "no_item")
+        elif not _blank(body):
+            raise DocumentError(where, "directive")
+        else:
+            given = Given(where, cast("KeyScalar", selector.key))
+        self.add(where, statement, given, selector.text)
+
+    @property
+    def objects(self) -> bool:
+        node = self.here.node
+        return isinstance(node, List) and bool(node_objects(node.item))
+
+    def add(
+        self, where: Path, statement: ItemStatement, given: Statement, text: str
+    ) -> None:
+        slot = len(self.stored) + len(self.added)
+        step = where.steps[-1]
+        at = item_place(self.here, step if isinstance(step, ItemStep) else AtStep(slot))
+        shown = unparse(given)
+        prof = layers.profile_counterpart(
+            self.here, self.profile, AtStep(slot), shown, self.scope
+        )
+        if node_objects(at.node):
+            whole = statement.op == "add"
+            value = self.reader.built(at, given, prof, text, whole=whole)
+        elif _is_mapping(given):
+            raise DocumentError(where, "directive")
+        else:
+            value = self.reader.scalar(at, shown, self.here.field)
+        self.reader.refuse_unrecorded(self.here, where, value)
+        key = _added_key(self.here, value, self.scope)
+        if key is not None:
+            if key_text(key) in self.keys:
+                raise DocumentError(where, "duplicate")
+            self.keys[key_text(key)] = where
+            self.reader.close(self.here, where, value, self.close_view)
+        _refuse_position(where, statement)
+        self.values[slot] = value
+        self.added.append(slot)
+        self.fresh_values.append(value)
+        if self.fresh_keys is not None:
+            self.fresh_keys.insert(self.fresh_values, len(self.fresh_values) - 1)
+        self.entries.append(Entry(where, statement, slot, new=True, key=key))
+
+    def added_values(self) -> list[Json]:
+        return self.fresh_values
+
+    def close_view(self) -> CloseNames:
+        if self.shown is None:
+            self.shown = self.reader.shown_names(self.here, self.stored)
+        return self.shown
+
+    def canonical(self, selector: Selector) -> str | None:
+        chains = key_fields(self.here)
+        if chains is None or len(chains) != 1 or selector.key is None:
+            return None
+        try:
+            return canonical_key(
+                chains[0][-1], str(selector.key), self.reader.ctx.names
+            )
+        except NamesNotLoaded as error:
+            raise _names_refused(self.here.path, error, selector.text) from None
+
+    def find(self, items: list[Json], selector: Selector) -> Selection:
+        found = self.select(items, selector.text)
+        if found.positions:
+            return found
+        name = self.canonical(selector)
+        if name is None:
+            return found
+        return self.select(items, key_text(name))
+
+    def select(self, items: list[Json], text: str) -> Selection:
+        if items is self.stored:
+            return self.index.selection(items, text)
+        if items is self.fresh_values:
+            if self.fresh_keys is None:
+                self.fresh_keys = ListKeys(self.here, items, self.scope)
+            return self.fresh_keys.selection(items, text)
+        return selection(self.here, items, text, self.scope)
+
+    def to(
+        self, where: Path, position: Position | Refused | None, slot: int
+    ) -> To | None:
+        if isinstance(position, Refused):
+            raise DocumentError(where, position.rule)
+        if position is None or own_order(self.here):
+            return None
+        if position.anchor is None:
+            return To(position.edge)
+        if not self.reader.applied:
+            return To(position.edge, self.anchor(where, position.anchor, slot))
+        try:
+            found = self.anchor(where, position.anchor, slot)
+        except DocumentError:
+            return None
+        return None if found in self.deleted() else To(position.edge, found)
+
+    def anchor(self, where: Path, anchor: Selector, slot: int) -> int:
+        found = self.find(self.stored, anchor).positions
+        if not found:
+            added = self.find(self.added_values(), anchor).positions
+            found = tuple(self.added[k] for k in added)
+        if not found:
+            found = self.renamed_to(anchor)
+        if (
+            not found
+            and self.scope.layer == "edge"
+            and is_list(self.profile)
+            and self.find(self.profile, anchor).positions
+        ):
+            raise DocumentError(where, "anchor_profile", {"anchor": anchor.text})
+        if len(found) != 1 or found[0] == slot:
+            raise DocumentError(where, "anchor", {"anchor": anchor.text})
+        return found[0]
+
+    def renamed_to(self, anchor: Selector) -> tuple[int, ...]:
+        """The stored items this document renames to, or from, the anchor's name."""
+        slots: list[int] = []
+        bodies: list[Json] = []
+        for entry in self.entries:
+            body = entry.statement.body
+            wire = None if entry.new or body is None else wire_json(body)
+            if is_dict(wire):
+                slots.append(entry.slot)
+                bodies.append(wire)
+        found = self.find(bodies, anchor)
+        if found.by == "key":
+            return tuple(slots[k] for k in found.positions)
+        return tuple(
+            e.slot for e in self.entries if not e.new and anchor.text in e.statement.was
+        )
+
+    def check(self) -> None:
+        deleted = self.deleted()
+        for entry in self.entries:
+            held = (
+                () if entry.key is None else self.index.holding(self.stored, entry.key)
+            )
+            if entry.new and held:
+                rule: DocumentRule = "duplicate" if deleted & set(held) else "exists"
+                raise DocumentError(entry.where, rule)
+            if entry.to is not None and entry.to.anchor in deleted:
+                position = cast("Position", entry.statement.position)
+                anchor = cast("Selector", position.anchor).text
+                raise DocumentError(entry.where, "anchor", {"anchor": anchor})
+
+    def change(self, entry: Entry) -> Json:
+        item = self.stored[entry.slot]
+        step = entry.where.steps[-1]
+        prof = layers.profile_counterpart(
+            self.here, self.profile, step, item, self.scope
+        )
+        at = item_place(self.here, cast("ItemStep | AtStep", step))
+        if entry.statement.op == "replace":
+            value = self.replaced(at, entry, item, prof)
+        else:
+            value = self.reader.item(at, _body(entry.statement), item, prof)
+        self.reader.refuse_fixed(self.here, at, item, value)
+        renamed = key_of(self.here, value, self.scope)
+        was = key_of(self.here, item, self.scope)
+        if (
+            not entry.kept
+            and renamed != was
+            and Note(entry.where, "not_idempotent") not in self.reader.notes
+        ):
+            self.reader.note(entry.where, "not_idempotent")
+        return value
+
+    def replaced(self, at: Place, entry: Entry, item: Json, profile: Value) -> Json:
+        body = _body(entry.statement)
+        return self.reader.replaced(self.here, at, body, item, profile)
+
+    def ids(self, item: Json) -> tuple[str | None, str | None]:
+        key = key_of(self.here, item, self.scope)
+        alt = alt_of(self.here, item, self.scope)
+        return (
+            None if key is None else key_text(key),
+            None if alt is None else key_text(alt),
+        )
+
+    def refuse_taken(self, values: Mapping[int, Json]) -> None:
+        ids = {slot: self.ids(value) for slot, value in values.items()}
+        holders: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
+        for slot, held in ids.items():
+            for part in (0, 1):
+                if (text := held[part]) is not None:
+                    holders[part].setdefault(text, []).append(slot)
+        deleted = self.deleted()
+        for entry in self.entries:
+            if entry.statement.op == "delete":
+                continue
+            mine = ids[entry.slot]
+            was = (None, None) if entry.new else self.ids(self.stored[entry.slot])
+            for part in (0, 1):
+                found = mine[part]
+                if found is None or found == was[part]:
+                    continue
+                if any(
+                    slot != entry.slot
+                    and not (slot in deleted and (entry.new or part == 0))
+                    for slot in holders[part][found]
+                ):
+                    raise DocumentError(entry.where, "exists")
+
+    def result(self, old: Value) -> Json:
+        values = dict(enumerate(self.stored)) | self.values
+        for entry in self.entries:
+            if not entry.new and entry.statement.op != "delete":
+                values[entry.slot] = self.change(entry)
+        self.refuse_taken(values)
+        deleted = self.deleted()
+        order = [i for i in range(len(self.stored)) if i not in deleted]
+        order.extend(e.slot for e in self.entries if e.new and e.to is None)
+        placed = [e for e in self.entries if e.to is not None]
+        pairs = [(e.slot, cast("To", e.to).anchor) for e in placed]
+        for k in sorted(anchor_cycle(pairs)):
+            if placed[k].new:
+                anchor = cast("Selector", placed[k].statement.anchor)
+                raise DocumentError(placed[k].where, "anchor", {"anchor": anchor.text})
+        for k, early in placing(pairs):
+            entry = placed[k]
+            to = cast("To", entry.to)
+            if early:
+                self.reader.note(entry.where, "not_idempotent")
+            if to.anchor is not None and to.anchor not in order:
+                anchor = cast("Selector", entry.statement.anchor)
+                raise DocumentError(entry.where, "anchor", {"anchor": anchor.text})
+            place_slot(order, entry.slot, to)
+        return list_result(old, self.stored, [values[slot] for slot in order])
+
+
+def _refuse_too_many(slot: _Slot, outcome: _Outcome) -> None:
+    most = slot.named.annotation(MostItems)
+    if (
+        most is not None
+        and is_list(outcome)
+        and len(outcome) > most.count
+        and not same_json(outcome, slot.old)
+    ):
+        raise DocumentError(
+            slot.here.path, "invalid", {"type": "too_long", "max_length": most.count}
+        )
+
+
+def _keyed_objects(named: Field) -> bool:
+    node = named.node
+    return (
+        isinstance(node, List)
+        and isinstance(node.identity, Keyed)
+        and bool(node_objects(node.item))
+    )
+
+
+def _restored(value: Json, stored: Json, chain: tuple[Field, ...]) -> Json:
+    found = stored
+    for named in chain:
+        key = named.held_key(found) if is_dict(found) else None
+        if key is None or not is_dict(found):
+            return value
+        found = found[key]
+    if not is_dict(value):
+        return value
+    result = dict(value)
+    holder = result
+    for named in chain[:-1]:
+        key = named.held_key(holder) or named.wire
+        below = holder.get(key)
+        holder[key] = below = dict(below) if is_dict(below) else {}
+        holder = below
+    leaf = chain[-1]
+    holder[leaf.held_key(holder) or leaf.wire] = copy_json(found)
+    return result
+
+
+def _refuse_position(where: Path, statement: ItemStatement) -> None:
+    if isinstance(statement.position, Refused):
+        raise DocumentError(where, statement.position.rule)
+
+
+def _body(statement: ItemStatement | EntryStatement) -> Statement:
+    return cast("Statement", statement.body)
+
+
+def _collected(here: Place, choice: Choice, old: Value) -> Statement:
+    held = place_variant(here, old) if is_list(old) and old else None
+    read = [r for _, r in choice.readings if isinstance(r, Items | Entries | Given)]
+    stored = [
+        r
+        for node, r in choice.readings
+        if held is not None and node is held.node and isinstance(r, Items)
+    ]
+    return next(iter(stored or read), choice)
+
+
+def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
+    return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
+
+
+def _states_false(named: Field, stmt: Statement, key: str) -> bool:
+    if not isinstance(named.node, Object) or not isinstance(stmt, Fields):
+        return False
+    return any(
+        isinstance(e, Stated)
+        and e.field.wire == key
+        and not (isinstance(e.value, Given) and e.value.value is True)
+        for e in stmt.stated
+    )
+
+
+NO_CONTEXT = Context()
+
+
+def _along(value: Json, chain: tuple[Field, ...]) -> Json:
+    for named in chain:
+        key = named.held_key(value) if is_dict(value) else None
+        if key is None or not is_dict(value):
+            return None
+        value = value[key]
+    return value
+
+
+def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes them)
+    parsed: Parsed,
+    stored: Json,
+    *,
+    owns: Owns = (),
+    ctx: Context = NO_CONTEXT,
+    strict_names: bool = False,
+    applied: bool = False,
+) -> Reading:
+    if parsed.scope != ctx.scope:
+        raise TypeError("a document is read under the scope it was parsed under")
+    reader = Reader(ctx, strict_names=strict_names, owns=owns, applied=applied)
+    value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
+    return Reading(
+        value,
+        notes=tuple(reader.notes),
+        pins=tuple(reader.pins),
+    )
