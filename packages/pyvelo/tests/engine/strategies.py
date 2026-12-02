@@ -2,7 +2,7 @@ import dataclasses
 import os
 from collections.abc import Iterator, Mapping
 from itertools import count
-from typing import Literal, cast, get_args
+from typing import Any, Literal, cast, get_args
 
 from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
@@ -85,7 +85,14 @@ from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
 from .conform import conforms
 from .document_names import names_of
-from .document_support import EDGE_QOS, PROFILE_QOS, QOS_RULE, qos, qos_rule_place
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    QOS_RULE,
+    qos,
+    qos_rule_place,
+)
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
@@ -1323,6 +1330,91 @@ def _list_drift(
     return _put_at(after, keys, given[:-1]), now
 
 
+def _placing(names: list[str], rng: Chooser) -> Json:
+    edge = rng.choice(["first", "last", "after", "before"])
+    if edge in {"first", "last"}:
+        return edge
+    return {edge: rng.choice(names)}
+
+
+def _ordered_documents(
+    names: list[str], rng: Chooser
+) -> tuple[dict[str, Json], dict[str, Json]]:
+    before: dict[str, Json] = {
+        name: {"match": {"appid": rng.randrange(9)}} if chance(rng, 0.3) else {}
+        for name in names
+        if chance(rng, 0.6)
+    }
+    after = copy_json(before)
+    for _ in range(rng.randrange(1, 3)):
+        if chance(rng, 0.5):
+            body: dict[str, Json] = {"match": {"appid": rng.randrange(9)}}
+            if chance(rng, 0.6):
+                body["_position"] = _placing(names, rng)
+            after[f"New {rng.randrange(3)}"] = body
+        else:
+            name = rng.choice(names)
+            held = after.get(name, {})
+            assert is_dict(held)
+            after[name] = {**held, "_position": _placing(names, rng)}
+    return before, after
+
+
+def _ordered_drift(
+    rules: list[Json], kind: str, gone: str | None, rng: Chooser
+) -> list[Json]:
+    drifted = copy_json(rules)
+    assert isinstance(drifted, list)
+    index = rng.randrange(len(drifted))
+    match kind:
+        case "gone":
+            drifted = [r for r in drifted if cast("dict[str, Json]", r)["name"] != gone]
+        case "move":
+            drifted.insert(0, drifted.pop(index))
+        case "delete":
+            drifted.pop(index)
+        case "add":
+            drifted.insert(index, _stored_rule("Drift", rng))
+        case _:
+            drifted.insert(0, drifted.pop())
+    return drifted
+
+
+def _ordered_case(ctx: Context, rng: Chooser) -> ThreeWayCase | None:
+    names = [f"Rule {i}" for i in range(rng.randrange(2, 6))]
+    stored = qos(*(_stored_rule(name, rng) for name in names))
+    before, after = _ordered_documents(names, rng)
+    kind = rng.choice(["move", "delete", "add", "shared", "gone"])
+    gone = rng.choice(sorted(before)) if kind == "gone" and before else None
+    if gone is not None:
+        after.pop(gone, None)
+    if kind == "shared":
+        name = rng.choice(names)
+        for document, edge in ((before, "last"), (after, "first")):
+            held = document.get(name, {})
+            assert is_dict(held)
+            document[name] = {**held, "_position": edge}
+    rules = ("segments", "Global Segment", "rules")
+    try:
+        applied = target(QOS, _nested(rules, before), stored, ctx=ctx)
+    except DocumentError:
+        return None
+    now = copy_json(applied)
+    held = cast("Any", applied)["segments"][0]["rules"]
+    cast("Any", now)["segments"][0]["rules"] = _ordered_drift(held, kind, gone, rng)
+    after_document = _nested(rules, after)
+    if not _reads(QOS, ctx, after_document, now):
+        return None
+    before_document = _nested(rules, before)
+    return QOS, ctx, before_document, after_document, now, now != applied
+
+
+def _nested(keys: tuple[str, ...], value: Json) -> Json:
+    for key in reversed(keys):
+        value = {key: value}
+    return value
+
+
 @st.composite
 def three_way_cases(
     draw: st.DrawFn,
@@ -1333,6 +1425,14 @@ def three_way_cases(
 ) -> ThreeWayCase:
     module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
     layer = draw(st.sampled_from(_LAYERS))
+    if drifting and not dropping and draw(st.integers(0, 2)) == 0:
+        ordered = _ordered_case(
+            Context(PROFILE_QOS, names=names),
+            draw(st.randoms(use_true_random=False)),
+        )
+        if ordered is not None:
+            event("ordered rules")
+            return ordered
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     ctx = Context(scope, names=names)
     s = strip_secrets(root, draw(documents(root)))
