@@ -1,3 +1,4 @@
+import json
 import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
@@ -5,7 +6,13 @@ from dataclasses import dataclass
 from typing import Literal, final
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
-from pyvelo.engine.normalize import canon, fixed_record, new_item_id_field, normalize
+from pyvelo.engine.normalize import (
+    canon,
+    field_names,
+    fixed_record,
+    new_item_id_field,
+    normalize,
+)
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Place,
@@ -228,11 +235,34 @@ def _apart(a: _Id, b: _Id, *, keyed: bool) -> bool:
     return a.key is not None and b.key is not None and a.key != b.key
 
 
+_NORMALS: dict[
+    tuple[int, int, tuple[str | None, ...], Scope, str],
+    tuple[Node, Field | None, Hashable],
+] = {}
+_NORMALS_HELD = 200_000
+
+
 def _normal(place: Place, item: Json, scope: Scope) -> Hashable:
-    chosen = variant(_item(place), item)
+    at = _item(place)
+    key = (
+        id(at.node),
+        id(at.field),
+        field_names(at.path),
+        scope,
+        json.dumps(item, sort_keys=True),
+    )
+    found = _NORMALS.get(key)
+    if found is not None:
+        return found[2]
+    chosen = variant(at, item)
     if chosen is not None and isinstance(chosen.node, Object) and is_dict(item):
-        return _json_token(normalize(chosen.node, item, scope))
-    return _json_token(canon(_item(place), item, scope))
+        token = _json_token(normalize(chosen.node, item, scope))
+    else:
+        token = _json_token(canon(at, item, scope))
+    if len(_NORMALS) >= _NORMALS_HELD:
+        _NORMALS.clear()
+    _NORMALS[key] = (at.node, at.field, token)
+    return token
 
 
 @dataclass(slots=True)

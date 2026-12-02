@@ -100,7 +100,7 @@ def _rules(scope: Scope) -> ModuleRules:
     )
 
 
-def _names(path: Path) -> tuple[str | None, ...]:
+def field_names(path: Path) -> tuple[str | None, ...]:
     return tuple(s.wire if isinstance(s, FieldStep) else None for s in path.steps)
 
 
@@ -123,7 +123,7 @@ def _owned_at(names: tuple[str | None, ...], patterns: tuple[Pattern, ...]) -> b
 
 
 def _matches_any(path: Path, patterns: tuple[Pattern, ...]) -> bool:
-    return _owned_at(_names(path), patterns)
+    return _owned_at(field_names(path), patterns)
 
 
 def default_of(field: Field, scope: Scope) -> Value:
@@ -351,7 +351,7 @@ def normal_default(place: Place, scope: Scope) -> Value:
     field = place.field
     if field is None:
         return ABSENT
-    key = (id(field), scope, _names(place.path))
+    key = (id(field), scope, field_names(place.path))
     found = _NORMAL_DEFAULTS.get(key)
     if found is None:
         default = default_of(field, scope)

@@ -5,7 +5,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel
-from pyvelo.client.models.configuration import DeviceSettingsData, QosData, WanData
+from pyvelo.client.models.configuration import (
+    DeviceSettingsData,
+    FirewallData,
+    QosData,
+    WanData,
+)
+from pyvelo.engine import pairing
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -68,6 +74,8 @@ LAN_INTERFACES = _list_place(DeviceSettingsData, "lan", "interfaces")
 SCOPE = Scope(layer="profile", module="QOS")
 DEVICE = Scope(layer="edge", module="deviceSettings")
 WAN = Scope(layer="edge", module="WAN")
+OUTBOUND = _list_place(FirewallData, "segments", "outbound")
+FIREWALL = Scope(layer="profile", module="firewall")
 
 
 def test_a_rename_with_the_same_alt_key_pairs() -> None:
@@ -497,3 +505,38 @@ def test_an_item_without_an_id_pairs_with_its_equal_whatever_the_order(
     assert pair_items(RULES, xs, ys, SCOPE) == Matching(
         ((bare, 0),), (1 - bare,), (), whole=False
     )
+
+
+def _counted_normalize(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls = [0]
+    normalize = pairing.normalize  # pyright: ignore[reportPrivateImportUsage]
+
+    def counted(root: Object, value: Json, scope: Scope) -> Json:
+        calls[0] += 1
+        return normalize(root, value, scope)
+
+    monkeypatch.setattr(pairing, "normalize", counted)
+    pairing._NORMALS.clear()  # pyright: ignore[reportPrivateUsage]
+    return calls
+
+
+def test_pairing_the_same_lists_again_normalises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _counted_normalize(monkeypatch)
+    xs: list[Json] = [{"name": f"r{i}"} for i in range(50)]
+    ys: list[Json] = [{"name": f"s{i}"} for i in range(50)]
+    first = pair_items(RULES, xs, ys, SCOPE)
+    assert calls[0] == 100
+    assert pair_items(RULES, xs, ys, SCOPE) == first
+    assert calls[0] == 100
+
+
+def test_an_equal_item_at_another_place_is_normalised_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _counted_normalize(monkeypatch)
+    item: Json = {"name": "Web"}
+    pair_items(RULES, [item], [], SCOPE)
+    pair_items(OUTBOUND, [item], [], FIREWALL)
+    assert calls[0] == 2
