@@ -577,9 +577,23 @@ def test_an_equal_item_at_another_place_is_normalised_again(
 ) -> None:
     calls = _counted_normalize(monkeypatch)
     item: Json = {"name": "Web"}
-    pair_items(RULES, [item], [], SCOPE)
-    pair_items(OUTBOUND, [item], [], FIREWALL)
-    assert calls[0] == 2
+    other: Json = {"name": "Mail"}
+    pair_items(RULES, [item], [other], SCOPE)
+    pair_items(OUTBOUND, [item], [other], FIREWALL)
+    assert calls[0] == 4
+
+
+def test_pairing_with_nothing_left_on_one_side_normalises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _counted_normalize(monkeypatch)
+    xs: list[Json] = [{"name": f"r{i}"} for i in range(50)]
+    ys: list[Json] = [{"name": f"s{i}"} for i in range(50)]
+    added = pair_items(RULES, xs, [*xs, *ys], SCOPE)
+    deleted = pair_items(RULES, [*xs, *ys], xs, SCOPE)
+    assert calls[0] == 0
+    assert added.only_b == tuple(range(50, 100))
+    assert deleted.only_a == tuple(range(50, 100))
 
 
 def test_a_key_in_numeric_text_selects_what_a_scan_selects() -> None:

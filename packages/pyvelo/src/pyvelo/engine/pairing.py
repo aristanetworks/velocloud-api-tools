@@ -373,10 +373,13 @@ def pair_items(
     run = _Pairing(ids_a, ids_b, keyed, list(range(len(xs))), list(range(len(ys))), [])
     run.unique(lambda i: ids_a[i].alt, lambda j: ids_b[j].alt)
     run.unique(lambda i: ids_a[i].key, lambda j: ids_b[j].key)
-    normal_a = {i: _normal(place, xs[i], scope) for i in run.rest_a}
-    normal_b = {j: _normal(place, ys[j], scope) for j in run.rest_b}
-    run.unique(normal_a.__getitem__, normal_b.__getitem__)
-    run.alike(normal_a.__getitem__, normal_b.__getitem__)
+    normal_a: dict[int, Hashable] = {}
+    normal_b: dict[int, Hashable] = {}
+    if run.rest_a and run.rest_b:
+        normal_a = {i: _normal(place, xs[i], scope) for i in run.rest_a}
+        normal_b = {j: _normal(place, ys[j], scope) for j in run.rest_b}
+        run.unique(normal_a.__getitem__, normal_b.__getitem__)
+        run.alike(normal_a.__getitem__, normal_b.__getitem__)
     if isinstance(identity, Positional):
         run.in_order()
     elif isinstance(identity, ByValue):
