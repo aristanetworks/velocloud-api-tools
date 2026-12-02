@@ -137,8 +137,18 @@ def _tag(tag: Tag | None) -> str:
 
 def _identity(identity: object) -> str:
     match identity:
-        case Keyed(key=key, alt=alt, label=label, fold_case=fold_case):
-            return f"keyed{list(key)} alt={alt!r} label={label!r} fold_case={fold_case}"
+        case Keyed(
+            key=key,
+            alt=alt,
+            label=label,
+            fold_case=fold_case,
+            renames=renames,
+            lasting=lasting,
+        ):
+            return (
+                f"keyed{list(key)} alt={alt!r} label={label!r} fold_case={fold_case}"
+                f" renames={renames} lasting={lasting}"
+            )
         case Positional(declared=declared):
             return f"positional declared={declared}"
         case ByValue():

@@ -539,7 +539,7 @@ def written_key(place: Place, selector: str) -> KeyValue | None:
     return written[0] if len(written) == 1 else written
 
 
-type MatchedBy = Literal["key", "position", "alt", "label"]
+type MatchedBy = Literal["key", "position", "alt", "label", "was", "stated_id"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -552,6 +552,9 @@ def _readings(
     place: Place, items: Sequence[Json], selector: str, scope: Scope
 ) -> Iterator[tuple[MatchedBy, list[int]]]:
     wanted = parsed_key(selector)
+    scalar = selector if wanted is None else wanted
+    if lasting(place):
+        yield "alt", _by_scalar(place, items, scalar, alt_of, scope)
     if wanted is not None:
         yield "key", _matches(place, items, wanted, scope)
     written = (
@@ -560,11 +563,41 @@ def _readings(
     if written is not None and _key_token(written) != _key_token(wanted):
         yield "key", _matches(place, items, written, scope)
     yield "position", _by_position(items, selector)
-    scalar = selector if wanted is None else wanted
     yield "alt", _by_scalar(place, items, scalar, alt_of, scope)
     yield "label", _by_scalar(place, items, scalar, _label, scope)
     if scalar != selector:
         yield "label", _by_scalar(place, items, selector, _label, scope)
+
+
+def lasting(place: Place) -> bool:
+    identity = _identity(place)
+    return isinstance(identity, Keyed) and identity.lasting
+
+
+def by_lasting_id(
+    place: Place, items: Sequence[Json], body: Json, scope: Scope
+) -> tuple[int, ...] | None:
+    """The items with the lasting ID a wire body states, or None if it states none."""
+    if not lasting(place) or not is_dict(body):
+        return None
+    wanted = alt_of(place, body, scope)
+    if wanted is None:
+        return None
+    return tuple(_by_scalar(place, items, wanted, alt_of, scope))
+
+
+def by_former_name(
+    place: Place, items: Sequence[Json], was: Sequence[str], scope: Scope
+) -> tuple[tuple[str, int], ...]:
+    """Each former name with an item it names by key."""
+    found: list[tuple[str, int]] = []
+    for text in was:
+        hit = next(
+            (f for by, f in _readings(place, items, text, scope) if by == "key" and f),
+            [],
+        )
+        found.extend((text, index) for index in hit)
+    return tuple(found)
 
 
 def selection(
@@ -685,9 +718,11 @@ def _key_places(place: Place) -> tuple[Place, ...] | None:
 @final
 class ListKeys:
     __slots__ = (
+        "_alts",
         "_counts",
         "_fold",
         "_keys",
+        "_lasting",
         "_place",
         "_places",
         "_scope",
@@ -700,6 +735,8 @@ class ListKeys:
         self._places: tuple[Place, ...] | None = _key_places(place)
         identity = _identity(place)
         self._fold: bool = isinstance(identity, Keyed) and identity.fold_case
+        self._lasting: bool = isinstance(identity, Keyed) and identity.lasting
+        self._alts: dict[Hashable, list[int]] | None = None
         self._keys: list[KeyValue | None] = [key_of(place, i, scope) for i in items]
         self._tokens: list[Hashable | None] = [_key_token(k) for k in self._keys]
         self._counts: Counter[Hashable] = Counter(
@@ -727,9 +764,24 @@ class ListKeys:
             return None
         return self._tokens.index(token)
 
+    def _by_alt(self, items: Sequence[Json], scalar: KeyValue) -> list[int]:
+        if isinstance(scalar, tuple):
+            return []
+        if self._alts is None:
+            self._alts = {}
+            for index, item in enumerate(items):
+                alt = alt_of(self._place, item, self._scope)
+                if alt is not None:
+                    self._alts.setdefault(_scalar_token(alt), []).append(index)
+        return self._alts.get(_scalar_token(scalar), [])
+
     def selection(self, items: Sequence[Json], selector: str) -> Selection:
         """The items a selector names, found by this index where it is one key."""
         wanted = parsed_key(selector)
+        if self._lasting:
+            found = self._by_alt(items, selector if wanted is None else wanted)
+            if found:
+                return Selection(tuple(found), "alt")
         if wanted is not None and self._places is not None:
             found = self.find(items, wanted)
             if found is not None:
@@ -753,6 +805,7 @@ class ListKeys:
         return AtStep(index)
 
     def _forget(self, index: int) -> None:
+        self._alts = None
         token = self._tokens[index]
         if token is not None:
             self._counts[token] -= 1
@@ -775,6 +828,7 @@ class ListKeys:
         del self._tokens[index]
 
     def move(self, source: int, target: int) -> None:
+        self._alts = None
         self._keys.insert(target, self._keys.pop(source))
         self._tokens.insert(target, self._tokens.pop(source))
 

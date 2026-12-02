@@ -98,9 +98,13 @@ def test_qos_segments_and_rules_are_keyed() -> None:
     segments = schema_of(QosData).field("segments")
     assert segments.wire == "segments"
     assert isinstance(segments.node, List)
-    assert segments.node.identity == Keyed(("segment.name",), alt="segment.segment_id")
+    assert segments.node.identity == Keyed(
+        ("segment.name",), alt="segment.segment_id", renames=True, lasting=True
+    )
     rules = cast("Object", segments.node.item).field("rules")
-    assert cast("List", rules.node).identity == Keyed(("name",), alt="rule_logical_id")
+    assert cast("List", rules.node).identity == Keyed(
+        ("name",), alt="rule_logical_id", renames=True, lasting=True
+    )
 
 
 def test_wan_links_are_keyed_by_two_fields_with_a_label() -> None:

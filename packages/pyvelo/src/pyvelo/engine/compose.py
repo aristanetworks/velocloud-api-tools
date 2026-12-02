@@ -784,7 +784,8 @@ class _Composer:
             mine, selector = new, selector_at(at, new)
         position = q.position if q.position is not None else p.position
         op = _op_after(p.op, q.op)
-        return mine, ItemStatement(p.path, selector, op, body, position)
+        was = tuple(dict.fromkeys((*p.was, *q.was))) if op == "merge" else ()
+        return mine, ItemStatement(p.path, selector, op, body, position, was)
 
     def check_anchors(
         self, entries: dict[str, ItemStatement], qp: Path, pp: Path

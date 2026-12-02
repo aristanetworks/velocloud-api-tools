@@ -398,8 +398,8 @@ class BgpBase(VcoModel):
     neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip", alt="id_")] = Field(
         default_factory=list
     )
-    filters: Annotated[list[BgpFilter], KeyField("name", alt="id_")] = Field(
-        default_factory=list
+    filters: Annotated[list[BgpFilter], KeyField("name", alt="id_", renames=True)] = (
+        Field(default_factory=list)
     )
     networks: Annotated[
         list[BgpNetwork],
@@ -571,11 +571,11 @@ NsdRoute = Annotated[
 class SegmentRoutes(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
-    icmp_probes: Annotated[list[ICMPProbe], KeyField("name", alt="logical_id")] = Field(
-        default_factory=list
-    )
+    icmp_probes: Annotated[
+        list[ICMPProbe], KeyField("name", alt="logical_id", renames=True)
+    ] = Field(default_factory=list)
     icmp_responders: Annotated[
-        list[ICMPResponder], KeyField("name", alt="logical_id")
+        list[ICMPResponder], KeyField("name", alt="logical_id", renames=True)
     ] = Field(default_factory=list)
     static: Annotated[
         list[StaticRoute],

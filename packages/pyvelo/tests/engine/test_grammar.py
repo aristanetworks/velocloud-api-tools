@@ -264,6 +264,29 @@ def test_a_bad_op_is_a_refused_entry_under_its_selector() -> None:
     assert isinstance(kept, ItemStatement)
 
 
+def test_former_names_are_kept_on_an_item_and_printed_back() -> None:
+    document: Json = {"segments": {"Guest": {"_was": ["Visitors", "Old"]}}}
+    parsed = parse(DEVICE, document, None)
+    segments = _field(parsed, "segments")
+    assert isinstance(segments, Items)
+    (entry,) = segments.entries
+    assert isinstance(entry, ItemStatement)
+    assert (entry.was, entry.body) == (("Visitors", "Old"), Fields(entry.path, ()))
+    assert unparse(parsed) == document
+
+
+def test_former_names_on_a_key_of_substance_are_refused() -> None:
+    document: Json = {
+        "segments": {"g": {"bgp": {"neighbors": {"10.0.0.2": {"_was": ["10.0.0.1"]}}}}}
+    }
+    assert [r.rule for r in refusals(parse(DEVICE, document, None))] == ["substance"]
+
+
+def test_former_names_outside_an_item_body_are_refused() -> None:
+    document: Json = {"segments": {"g": {"_was": ["f"], "bgp": {"_was": ["x"]}}}}
+    assert [r.rule for r in refusals(parse(DEVICE, document, None))] == ["directive"]
+
+
 def test_a_delete_that_says_more_is_refused() -> None:
     document: Json = {"segments": {"a": {"_op": "delete", "_position": "first"}}}
     segments = _field(parse(DEVICE, document, None), "segments")

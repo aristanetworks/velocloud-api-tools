@@ -254,7 +254,7 @@ class EdgeZscaler(VcoModel):
         provider: Provider | MISSING = Field(default_factory=Provider)
         location: Location | MISSING = Field(default_factory=Location)
         sub_locations: Annotated[
-            list[SubLocation], KeyField("name", alt="internal_id")
+            list[SubLocation], KeyField("name", alt="internal_id", renames=True)
         ] = Field(default_factory=list)
 
     config_: Annotated[ZscalerConfig, Alias("config")] = Field(
@@ -357,7 +357,7 @@ class DeviceSettingsData(VcoModel):
     )
     segments: Annotated[
         list[DeviceSegment],
-        KeyField("segment.name", alt="segment.segment_id"),
+        KeyField("segment.name", alt="segment.segment_id", renames=True, lasting=True),
         Provides("segment", key="segment.segment_id"),
     ]
     snmp: Annotated[

@@ -91,6 +91,8 @@ class Keyed:
     alt: str | None = None
     label: str | None = None
     fold_case: bool = False
+    renames: bool = False
+    lasting: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -578,7 +580,14 @@ def _field_identity(fi: FieldInfo) -> Identity | None:
         return (
             None
             if spec is None
-            else Keyed(spec.paths, spec.alt, spec.label, spec.fold_case)
+            else Keyed(
+                spec.paths,
+                spec.alt,
+                spec.label,
+                spec.fold_case,
+                spec.renames,
+                spec.lasting,
+            )
         )
     return _LIST_IDENTITIES.get(kind) if kind is not None else None
 

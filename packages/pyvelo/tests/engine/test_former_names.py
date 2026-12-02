@@ -1,0 +1,336 @@
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import cast
+
+import pytest
+from hypothesis import event, given, reject
+from hypothesis import strategies as st
+from pyvelo.engine.diff import Set, apply, diff
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    Reading,
+    compose,
+    nest,
+    plan_edits,
+    read_document,
+    target,
+)
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list
+from pyvelo.engine.pairing import alt_of, item_step, key_of
+from pyvelo.engine.paths import FieldStep, ItemStep
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    field_place,
+    item_place,
+    root_place,
+    variant,
+)
+from pyvelo.engine.schema import MODULE_ROOTS, Keyed, List, Object, schema_of
+from pyvelo.engine.text import key_text
+
+from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
+from .laws import judged
+from .strategies import PROPERTY_SETTINGS, documents, strip_secrets
+from .test_alt_key_workflows import NEIGHBORS
+from .test_names import LOOKUP
+from .test_target_lists import rule
+
+WEB_ID = "11111111-1111-4111-8111-111111111111"
+MAIL_ID = "22222222-2222-4222-8222-222222222222"
+NOBODY_ID = "99999999-9999-4999-8999-999999999999"
+CTX = Context(PROFILE_QOS)
+
+
+def _plan(document: Json, stored: Json) -> tuple[Set, ...]:
+    reading = read_document(QOS, nest(RULES, document), stored, ctx=CTX)
+    return cast("tuple[Set, ...]", plan_edits(QOS, stored, reading, PROFILE_QOS))
+
+
+def _refusal(root: Object, document: Json, stored: Json, scope: Scope) -> str:
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(root, document, stored, ctx=Context(scope))
+    return raised.value.rule
+
+
+def _not_idempotent(document: Json, stored: Json, root: Object = QOS) -> bool:
+    scope = PROFILE_QOS if root is QOS else PROFILE_FW
+    reading = read_document(root, document, stored, ctx=Context(scope))
+    return any(note.rule == "not_idempotent" for note in reading.notes)
+
+
+def test_a_former_name_renames_the_stored_item() -> None:
+    stored = qos(rule("Voice", ruleLogicalId=WEB_ID, priority="high"))
+    found = target(QOS, nest(RULES, {"Voice-HD": {"_was": ["Voice"]}}), stored, ctx=CTX)
+    wanted = qos(rule("Voice-HD", ruleLogicalId=WEB_ID, priority="high"))
+    assert diff(QOS, wanted, found, PROFILE_QOS) == ()
+    edits = _plan({"Voice-HD": {"_was": ["Voice"]}}, stored)
+    assert [(e.before, e.after) for e in edits] == [("Voice", "Voice-HD")]
+    assert not _not_idempotent(nest(RULES, {"Voice-HD": {"_was": ["Voice"]}}), stored)
+
+
+def test_a_former_name_is_read_only_when_the_name_finds_nothing() -> None:
+    stored = qos(rule("Voice-HD"))
+    assert _plan({"Voice-HD": {"_was": ["Voice"]}}, stored) == ()
+
+
+def test_a_name_and_a_former_name_both_stored_is_refused() -> None:
+    stored = qos(rule("Voice"), rule("Voice-HD"))
+    document = nest(RULES, {"Voice-HD": {"_was": ["Voice"]}})
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, document, stored, ctx=CTX)
+    assert raised.value.rule == "both_names"
+    assert raised.value.data == {"name": "Voice-HD", "was": "Voice"}
+
+
+def test_was_beside_a_statement_of_the_same_stored_item_is_a_duplicate() -> None:
+    stored = qos(rule("Voice"))
+    document = nest(
+        RULES, {"Voice": {"priority": "low"}, "Voice-HD": {"_was": ["Voice"]}}
+    )
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, document, stored, ctx=CTX)
+    assert raised.value.rule == "duplicate"
+    assert raised.value.data == {"names": ["Voice", "Voice-HD"]}
+
+
+def test_was_on_a_key_of_substance_is_refused() -> None:
+    document = NEIGHBORS.doc({"10.0.0.9": {"_was": ["10.0.0.1"]}})
+    rule_ = _refusal(NEIGHBORS.root, document, NEIGHBORS.start, NEIGHBORS.scope)
+    assert rule_ == "substance"
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        {"Voice": {"_op": "delete", "_was": ["Web"]}},
+        {"Voice": {"_op": "add", "_was": ["Web"], "match": {}}},
+        {"Voice": {"_was": "Web"}},
+        {"Voice": {"_was": []}},
+        {"Voice": {"_was": [1]}},
+    ],
+)
+def test_was_is_a_list_of_names_and_never_beside_an_operation(statement: Json) -> None:
+    assert _refusal(QOS, nest(RULES, statement), qos(rule("Web")), PROFILE_QOS) == (
+        "directive"
+    )
+
+
+def test_a_lasting_id_selector_renames_and_is_idempotent() -> None:
+    stored = qos(rule("Web", ruleLogicalId=WEB_ID), rule("Mail", ruleLogicalId=MAIL_ID))
+    document = nest(RULES, {WEB_ID: {"name": "Web2"}})
+    assert not _not_idempotent(document, stored)
+    first = target(QOS, document, stored, ctx=CTX)
+    wanted = qos(
+        rule("Web2", ruleLogicalId=WEB_ID), rule("Mail", ruleLogicalId=MAIL_ID)
+    )
+    assert diff(QOS, wanted, first, PROFILE_QOS) == ()
+    again = read_document(QOS, document, first, ctx=CTX)
+    assert plan_edits(QOS, first, again, PROFILE_QOS) == ()
+
+
+def test_a_body_stating_a_lasting_id_renames_the_item_its_name_does_not_find() -> None:
+    stored = qos(rule("Web", ruleLogicalId=WEB_ID))
+    edits = _plan({"Web2": {"ruleLogicalId": WEB_ID}}, stored)
+    assert [(e.before, e.after) for e in edits] == [("Web", "Web2")]
+
+
+def test_a_lasting_id_that_names_nothing_is_refused() -> None:
+    stored = qos(rule("Web", ruleLogicalId=WEB_ID))
+    document = nest(RULES, {NOBODY_ID: {"name": "Web2"}})
+    assert _refusal(QOS, document, stored, PROFILE_QOS) == "no_item"
+
+
+def test_a_firewall_id_selector_is_still_not_idempotent() -> None:
+    fw_rule: Json = {
+        "name": "Web",
+        "match": {},
+        "action": {"allow_or_deny": "allow"},
+        "ruleLogicalId": WEB_ID,
+    }
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "outbound": [fw_rule],
+            }
+        ]
+    }
+    document: Json = {
+        "segments": {"Global Segment": {"outbound": {WEB_ID: {"name": "Web2"}}}}
+    }
+    assert _not_idempotent(document, stored, FIREWALL)
+
+
+def test_composed_former_names_are_the_union_earlier_first() -> None:
+    p = nest(RULES, {"C": {"_was": ["A"]}})
+    q = nest(RULES, {"C": {"_was": ["B", "A"]}})
+    assert compose(QOS, p, q) == nest(RULES, {"C": {"_was": ["A", "B"]}})
+
+
+def _rule_list(place: Place) -> bool:
+    node = place.node
+    return (
+        isinstance(node, List)
+        and isinstance(node.identity, Keyed)
+        and node.identity.key == ("name",)
+        and node.identity.alt == "rule_logical_id"
+    )
+
+
+def _rule_lists(
+    place: Place, value: Json, scope: Scope
+) -> Iterator[tuple[Place, list[Json]]]:
+    if isinstance(place.node, List):
+        if not is_list(value):
+            return
+        if _rule_list(place):
+            yield place, value
+            return
+        for index, item in enumerate(value):
+            step = item_step(place, value, index, scope)
+            yield from _rule_lists(item_place(place, step), item, scope)
+        return
+    chosen = variant(place, value)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+        return
+    for named in chosen.node.fields:
+        if named.wire in value:
+            yield from _rule_lists(field_place(chosen, named), value[named.wire], scope)
+
+
+@dataclass(frozen=True)
+class RuleCase:
+    root: Object
+    ctx: Context
+    s: Json
+    which: int
+    index: int
+    fresh: str
+
+    @property
+    def scope(self) -> Scope:
+        return self.ctx.scope
+
+    def found(self, value: Json) -> tuple[Place, list[Json]]:
+        lists = list(_rule_lists(root_place(self.root), value, self.scope))
+        return lists[self.which]
+
+    @property
+    def place(self) -> Place:
+        return self.found(self.s)[0]
+
+    @property
+    def stored(self) -> dict[str, Json]:
+        return cast("dict[str, Json]", self.found(self.s)[1][self.index])
+
+    @property
+    def old(self) -> str:
+        return cast("str", self.stored["name"])
+
+    def edited(self, change: Callable[[list[Json]], None]) -> Json:
+        value = copy_json(self.s)
+        change(self.found(value)[1])
+        return value
+
+    def renamed(self) -> Json:
+        def change(items: list[Json]) -> None:
+            cast("dict[str, Json]", items[self.index])["name"] = self.fresh
+
+        return self.edited(change)
+
+    def removed(self) -> Json:
+        def change(items: list[Json]) -> None:
+            del items[self.index]
+
+        return self.edited(change)
+
+    def document(self, statement: Json) -> Json:
+        return nest(self.place.path, statement)
+
+    def read(self, document: Json, held: Json) -> Reading:
+        return read_document(self.root, document, held, ctx=self.ctx)
+
+
+_LAYERS: tuple[Layer, ...] = ("edge", "profile")
+
+
+@st.composite
+def rule_cases(draw: st.DrawFn) -> RuleCase:
+    module = draw(st.sampled_from(["QOS", "firewall"]))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    s = strip_secrets(root, draw(documents(root)))
+    lists = list(_rule_lists(root_place(root), s, scope))
+    usable = [
+        (which, index)
+        for which, (place, items) in enumerate(lists)
+        if all(isinstance(step, ItemStep | FieldStep) for step in place.path.steps)
+        for index in range(len(items))
+        if isinstance(item_step(place, items, index, scope), ItemStep)
+        and isinstance(cast("dict[str, Json]", items[index]).get("name"), str)
+    ]
+    if not usable:
+        event("no named rule")
+        return reject()
+    which, index = draw(st.sampled_from(usable))
+    place, items = lists[which]
+    taken = {
+        key_text(found)
+        for item in items
+        for found in (key_of(place, item, scope), alt_of(place, item, scope))
+        if found is not None
+    }
+    fresh = draw(_FRESH.filter(lambda text: text not in taken))
+    return RuleCase(root, Context(scope, names=LOOKUP), s, which, index, fresh)
+
+
+_FRESH = st.text("abcdefgh", min_size=1, max_size=6).map(lambda t: f"renamed {t}")
+
+
+def _ways(case: RuleCase) -> list[Json]:
+    ways = [case.document({case.fresh: {"_was": [case.old]}})]
+    alt = alt_of(case.place, case.stored, case.scope)
+    identity = cast("Keyed", cast("List", case.place.node).identity)
+    if identity.lasting and isinstance(alt, str) and alt:
+        ways.append(case.document({alt: {"name": case.fresh}}))
+    return ways
+
+
+@PROPERTY_SETTINGS
+@given(rule_cases())
+def test_r1_a_rename_keeps_the_item(case: RuleCase) -> None:
+    for document in _ways(case):
+        try:
+            reading = case.read(document, case.s)
+        except DocumentError as error:
+            event(f"refused: {error.rule}")
+            continue
+        assert not any(n.rule == "not_idempotent" for n in reading.notes)
+        judged()
+        assert diff(case.root, case.renamed(), reading.value, case.scope) == ()
+
+
+@PROPERTY_SETTINGS
+@given(rule_cases())
+def test_r2_a_former_name_is_idempotent_from_each_state(case: RuleCase) -> None:
+    body = {k: v for k, v in case.stored.items() if k not in {"name", "ruleLogicalId"}}
+    document = case.document({case.fresh: {"_was": [case.old], **body}})
+    for state in (case.s, case.renamed(), case.removed()):
+        try:
+            first = case.read(document, state)
+        except DocumentError as error:
+            event(f"refused: {error.rule}")
+            continue
+        assert not any(n.rule == "not_idempotent" for n in first.notes)
+        judged()
+        t = apply(
+            case.root,
+            plan_edits(case.root, state, first, case.scope),
+            state,
+            case.scope,
+        )
+        again = case.read(document, t)
+        assert plan_edits(case.root, t, again, case.scope) == ()

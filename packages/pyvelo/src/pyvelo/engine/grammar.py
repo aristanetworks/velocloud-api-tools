@@ -59,7 +59,7 @@ from pyvelo.engine.places import (
     root_place,
     variant,
 )
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.records import DocumentError, DocumentRule
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -93,6 +93,9 @@ POSITION = "_position"
 
 
 EXACT = "_exact"
+
+
+WAS = "_was"
 
 
 _DIRECTIVES = frozenset((OP, POSITION))
@@ -264,6 +267,18 @@ def salvaged(at: Place, refused: Refused) -> ItemStatement:
     return ItemStatement(Path(), selector, op, None, _position(at, written))
 
 
+def _former(node: List, value: dict[str, Json]) -> tuple[str, ...] | DocumentRule:
+    identity, was = node.identity, value[WAS]
+    if not isinstance(identity, Keyed):
+        return "directive"
+    if not identity.renames:
+        return "substance"
+    if OP in value or not is_list(was) or not was:
+        return "directive"
+    names = tuple(name for name in was if isinstance(name, str))
+    return names if len(names) == len(was) else "directive"
+
+
 def _items(
     place: Place, node: List, document: dict[str, Json], scope: Scope | None
 ) -> Items:
@@ -271,7 +286,15 @@ def _items(
     entries: list[ItemStatement | Refused] = []
     for selector, value in document.items():
         step = selector_step(selector)
-        op = _op_of(value)
+        was: tuple[str, ...] = ()
+        plain = value
+        if is_dict(value) and WAS in value:
+            former = _former(node, value)
+            if isinstance(former, str):
+                entries.append(Refused(former, value, selector))
+                continue
+            was, plain = former, {k: v for k, v in value.items() if k != WAS}
+        op = _op_of(plain)
         if op is None:
             entries.append(_refused_entry(selector, value))
             continue
@@ -290,6 +313,7 @@ def _items(
                 kind,
                 parsed,
                 _position(at, position),
+                was,
             )
         )
     return Items(place.path, node, tuple(entries))
@@ -481,16 +505,23 @@ def _mapped(
             return key, source
         case Refused():
             raise TypeError("a refusal in a mapping names its key")
-        case ItemStatement(selector=selector, op=op, body=body, position=position):
-            return selector.text, _operation(op, body, position)
+        case ItemStatement(
+            selector=selector, op=op, body=body, position=position, was=was
+        ):
+            return selector.text, _operation(op, body, position, was)
         case EntryStatement(key=key, op=op, body=body):
             return key, _operation(op, body, None)
 
 
 def _operation(
-    op: ItemOp, body: Statement | None, position: Position | Refused | None
+    op: ItemOp,
+    body: Statement | None,
+    position: Position | Refused | None,
+    was: tuple[str, ...] = (),
 ) -> Json:
     printed: dict[str, Json] = {} if op == "merge" else {OP: op}
+    if was:
+        printed[WAS] = list(was)
     if body is not None:
         shown = unparse(body)
         if not is_dict(shown):
@@ -567,6 +598,21 @@ def _walk(node: _Part) -> Iterator[Refused]:
                 yield from _walk(part)
         case _:
             return
+
+
+def wire_json(statement: Statement) -> Json:
+    """A statement printed with every field under its wire name."""
+    match statement:
+        case Fields(stated=entries):
+            return {
+                e.field.wire: wire_json(e.value)
+                for e in entries
+                if isinstance(e, Stated)
+            }
+        case Exact(items=items):
+            return [wire_json(item) for item in items]
+        case _:
+            return unparse(statement)
 
 
 def refusals(parsed: Parsed | Statement) -> tuple[Refused, ...]:

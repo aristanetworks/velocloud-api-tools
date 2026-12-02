@@ -20,6 +20,7 @@ from pyvelo.engine.grammar import (
     selector_step,
     selects_items,
     unparse,
+    wire_json,
 )
 from pyvelo.engine.json import (
     ABSENT,
@@ -58,11 +59,14 @@ from pyvelo.engine.pairing import (
     Selection,
     alt_fields,
     alt_of,
+    by_former_name,
+    by_lasting_id,
     close_names,
     holding,
     item_step,
     key_fields,
     key_of,
+    lasting,
     pair_document,
     position_of,
     selection,
@@ -223,6 +227,7 @@ class Entry:
     new: bool
     key: KeyValue | None = None
     to: To | None = None
+    kept: bool = False
 
 
 def _index_for(order: list[int], to: To) -> int:
@@ -1358,6 +1363,7 @@ class _Items:
     values: dict[int, Json] = field(default_factory=dict[int, Json])
     entries: list[Entry] = field(default_factory=list[Entry])
     named: dict[int, Path] = field(default_factory=dict[int, Path])
+    by: dict[int, str] = field(default_factory=dict[int, str])
     keys: dict[str, Path] = field(default_factory=dict[str, Path])
     added: list[int] = field(default_factory=list[int])
 
@@ -1411,19 +1417,49 @@ class _Items:
         if statement.new:
             self.fresh(where, statement)
             return
-        found = self.find(self.stored, selector)
-        if statement.op == "add" and found.by == "label":
-            found = Selection(())
+        found = self.paired(where, statement)
         if len(found.positions) > 1:
             data: dict[str, Json] = {"positions": list(found.positions)}
             raise DocumentError(where, "several_items", data)
         if found.positions:
-            unstable = found.by in {"position", "alt"}
-            self.existing(found.positions[0], statement, unstable=unstable)
+            by_name = found.by in {"was", "stated_id"}
+            kept = by_name or (found.by == "alt" and lasting(self.here))
+            unstable = found.by == "position" or (found.by == "alt" and not kept)
+            if by_name:
+                statement = self.renamed(statement)
+            self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
         else:
             self.missing(where, statement)
+
+    def paired(self, where: Path, statement: ItemStatement) -> Selection:
+        found = self.find(self.stored, statement.selector)
+        if statement.op == "add" and found.by == "label":
+            found = Selection(())
+        if found.positions or statement.op == "add" or statement.body is None:
+            pass
+        elif ids := by_lasting_id(
+            self.here, self.stored, wire_json(statement.body), self.scope
+        ):
+            return Selection(ids, "stated_id")
+        if not statement.was:
+            return found
+        former = by_former_name(self.here, self.stored, statement.was, self.scope)
+        if found.positions:
+            other = next((t for t, i in former if i not in found.positions), None)
+            if other is not None:
+                data: dict[str, Json] = {"name": statement.selector.text, "was": other}
+                raise DocumentError(where, "both_names", data)
+            return found
+        return Selection(tuple(dict.fromkeys(i for _, i in former)), "was")
+
+    def renamed(self, statement: ItemStatement) -> ItemStatement:
+        key = cast("KeyValue", statement.selector.key)
+        body = keyed(
+            self.here, _body(statement), key_parts(key), self.scope, statement.path
+        )
+        return replace(statement, body=body)
 
     def fresh(self, where: Path, statement: ItemStatement) -> None:
         if statement.op != "add":
@@ -1431,13 +1467,22 @@ class _Items:
         self.reader.note(where, "not_idempotent")
         self.add(where, statement, _body(statement), statement.selector.text)
 
-    def existing(self, index: int, statement: ItemStatement, *, unstable: bool) -> None:
+    def existing(
+        self,
+        index: int,
+        statement: ItemStatement,
+        *,
+        unstable: bool,
+        kept: bool = False,
+    ) -> None:
         step = item_step(self.here, self.stored, index, self.scope)
         where = self.here.path.child(step)
         if statement.op == "add":
             raise DocumentError(where, "exists")
         if index in self.named:
-            raise DocumentError(where, "duplicate")
+            names: list[Json] = [self.by[index], statement.selector.text]
+            raise DocumentError(where, "duplicate", {"names": names})
+        self.by[index] = statement.selector.text
         if statement.op == "merge" and statement.position is None and not self.objects:
             raise DocumentError(where, "directive")
         if statement.op == "replace" and not self.objects:
@@ -1446,7 +1491,7 @@ class _Items:
         if unstable:
             self.reader.note(where, "not_idempotent")
         _refuse_position(where, statement)
-        self.entries.append(Entry(where, statement, index, new=False))
+        self.entries.append(Entry(where, statement, index, new=False, kept=kept))
 
     def missing(self, where: Path, statement: ItemStatement) -> None:
         selector = statement.selector
@@ -1458,8 +1503,12 @@ class _Items:
             return
         if selector.key is None or selector.index is not None:
             raise DocumentError(where, "no_item")
-        where = self.here.path.child(ItemStep(selector.key))
         body = _body(statement)
+        if lasting(self.here):
+            key = key_of(self.here, wire_json(body), self.scope)
+            if key is not None and key_text(key) != key_text(selector.key):
+                raise DocumentError(where, "no_item")
+        where = self.here.path.child(ItemStep(selector.key))
         if key_fields(self.here) is not None:
             parts = key_parts(selector.key)
             given = keyed(self.here, body, parts, self.scope, where)
@@ -1590,7 +1639,8 @@ class _Items:
             value = self.reader.item(at, _body(entry.statement), item, prof)
         renamed = key_of(self.here, value, self.scope)
         if (
-            renamed != key_of(self.here, item, self.scope)
+            not entry.kept
+            and renamed != key_of(self.here, item, self.scope)
             and Note(entry.where, "not_idempotent") not in self.reader.notes
         ):
             self.reader.note(entry.where, "not_idempotent")

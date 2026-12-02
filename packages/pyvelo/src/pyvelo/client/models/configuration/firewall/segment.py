@@ -17,5 +17,5 @@ class FirewallSegment(Layered[L]):
     ] = kind_default(None)
     outbound: Annotated[
         Additive[list[FirewallOutboundRule]],
-        KeyField("name", alt="rule_logical_id"),
+        KeyField("name", alt="rule_logical_id", renames=True),
     ] = kind_default(factory=list)

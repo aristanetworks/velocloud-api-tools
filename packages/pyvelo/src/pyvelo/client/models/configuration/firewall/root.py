@@ -93,15 +93,16 @@ class FirewallData(Layered[L]):
     ] = Field(default=...)
     inbound: Annotated[
         Unconverted[list[FirewallInboundRule]],
-        KeyField("name", alt="rule_logical_id"),
+        KeyField("name", alt="rule_logical_id", renames=True),
     ] = kind_default(factory=list)
     inbound_v6: Annotated[
         Unconverted[list[FirewallInboundRuleV6]],
         Alias("inboundV6"),
-        KeyField("name", alt="rule_logical_id"),
+        KeyField("name", alt="rule_logical_id", renames=True),
     ] = kind_default(factory=list)
     segments: Annotated[
-        list[FirewallSegment[L]], KeyField("segment.name", alt="segment.segment_id")
+        list[FirewallSegment[L]],
+        KeyField("segment.name", alt="segment.segment_id", renames=True, lasting=True),
     ] = Field(default_factory=list)
     syslog_forwarding: Annotated[
         Inheritable[Annotated[bool, DefaultingScalar(bool, default=False)]],

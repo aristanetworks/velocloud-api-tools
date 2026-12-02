@@ -4,12 +4,22 @@ from typing import cast
 
 from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
-from pyvelo.engine.grammar import entry_step, parse, selector_step, unparse
+from pyvelo.engine.grammar import (
+    entry_step,
+    key_parts,
+    keyed,
+    parse,
+    selector_step,
+    unparse,
+    wire_json,
+)
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
     alt_of,
+    by_former_name,
+    by_lasting_id,
     key_of,
     pair_document,
     pair_items,
@@ -249,20 +259,6 @@ def _changed(path: Path, before: Value, after: Value) -> list[Path]:
     ]
 
 
-def _wire_json(statement: Statement) -> Json:
-    match statement:
-        case Fields(stated=entries):
-            return {
-                e.field.wire: _wire_json(e.value)
-                for e in entries
-                if isinstance(e, Stated)
-            }
-        case Exact(items=items):
-            return [_wire_json(item) for item in items]
-        case _:
-            return unparse(statement)
-
-
 def _over(held: Json, given: Json) -> Json:
     if is_dict(held) and is_dict(given):
         merged = {k: copy_json(v) for k, v in held.items()}
@@ -465,7 +461,7 @@ class _Walk:
             return
         matching = pair_document(at, stored, given, self.scope)
         paired = {j: i for i, j in matching.pairs}
-        wired = [_wire_json(item) for item in exact.items]
+        wired = [wire_json(item) for item in exact.items]
         if not _diffed_alike(at, (stored, wired), paired, self.scope):
             self.places.add(at.path)
             return
@@ -494,7 +490,7 @@ class _Walk:
     def item(self, at: Place, entry: ItemStatement, stored: list[Json]) -> None:
         if entry.position is not None:
             self.ordered.add(at.path)
-        found = () if entry.new else self.select(at, stored, entry.selector.text)
+        found = () if entry.new else self.paired(at, stored, entry)
         if entry.op == "add" or len(found) != 1:
             self.added(at, entry)
             return
@@ -507,8 +503,28 @@ class _Walk:
             return
         if entry.op == "replace":
             self.places.add(here.path)
-        self.statement(here, entry.body, stored[index])
-        self.renamed(at, here, stored[index], unparse(entry.body))
+        body = entry.body
+        if entry.selector.key is not None and not self.select(
+            at, stored, entry.selector.text
+        ):
+            parts = key_parts(entry.selector.key)
+            body = keyed(at, body, parts, None, entry.path)
+        self.statement(here, body, stored[index])
+        self.renamed(at, here, stored[index], unparse(body))
+
+    def paired(
+        self, at: Place, stored: list[Json], entry: ItemStatement
+    ) -> tuple[int, ...]:
+        found = self.select(at, stored, entry.selector.text)
+        if found or entry.op in {"add", "delete"} or entry.body is None:
+            return found
+        ids = by_lasting_id(at, stored, wire_json(entry.body), self.scope)
+        if ids:
+            return ids
+        if not entry.was:
+            return found
+        former = by_former_name(at, stored, entry.was, self.scope)
+        return tuple(dict.fromkeys(index for _, index in former))
 
     def added(self, at: Place, entry: ItemStatement) -> None:
         self.ordered.add(at.path)
@@ -524,7 +540,7 @@ class _Walk:
         self.removed.add(path)
         self.keyed.setdefault(at.path, at)
         if key is None:
-            given = {} if entry.body is None else _wire_json(entry.body)
+            given = {} if entry.body is None else wire_json(entry.body)
             self.unkeyed[at.path] = (*self.unkeyed.get(at.path, ()), given)
 
     def renamed(self, at: Place, here: Place, stored: Json, given: Json) -> None:

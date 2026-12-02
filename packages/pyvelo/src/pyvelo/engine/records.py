@@ -44,6 +44,8 @@ type DocumentRule = Literal[
     "choice_and_field",
     "choice_unsupported",
     "deprecated",
+    "substance",
+    "both_names",
 ]
 
 

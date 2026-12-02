@@ -1164,3 +1164,20 @@ async def test_deleting_an_nsd_rule_removes_its_row(layer: str, kind: str) -> No
     assert len(updates(client)) == 2
     assert NSD not in sent_refs(client)
     assert stored_keys(client, layer, NSD) == []
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_swap_of_two_policy_rule_names_by_their_ids_saves_once_and_then_plans_nothing(  # noqa: E501
+    layer: str,
+) -> None:
+    web, mail = qos_rule("Web", "a"), qos_rule("Mail", "b")
+    client = world(issue_rule_ids=True, qos_rules=(web, mail))
+    ids = {web["ruleLogicalId"]: "Mail", mail["ruleLogicalId"]: "Web"}
+    document = in_global("rules", {id_: {"name": name} for id_, name in ids.items()})
+    await save_module_document(client, TARGETS[layer], "QOS", document)
+    assert len(updates(client)) == 1
+    rules = global_rules(stored_data(client, layer, "QOS"), "rules")
+    names = {r["ruleLogicalId"]: r["name"] for r in rules}
+    assert {id_: names[id_] for id_ in ids} == ids
+    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    assert replay.row.changed is False

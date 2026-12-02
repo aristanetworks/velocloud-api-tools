@@ -119,6 +119,7 @@ class ItemStatement:
     op: ItemOp
     body: "Statement | None"
     position: Position | Refused | None
+    was: tuple[str, ...] = ()
 
     @property
     def new(self) -> bool:
