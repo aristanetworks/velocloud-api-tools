@@ -69,7 +69,6 @@ from pyvelo.engine.pairing import (
     by_former_name,
     by_lasting_id,
     in_id_form,
-    item_step,
     key_fields,
     key_of,
     lasting,
@@ -1217,13 +1216,14 @@ class Reader:
         self.refuse_repeats(here, given, paired)
         result: list[Json] = []
         keys = ListKeys(here, given, self.scope)
+        stored_keys = functools.cache(lambda: ListKeys(here, stored, self.scope))
         view = functools.cache(lambda: self.shown_names(here, stored))
         for index, item in enumerate(exact.items):
             was = paired.get(index)
             step = (
                 keys.step(given, index)
                 if was is None
-                else item_step(here, stored, was, self.scope)
+                else stored_keys().step(stored, was)
             )
             at = item_place(here, step)
             edge_item = given[index] if was is None else stored[was]

@@ -975,3 +975,28 @@ def test_adding_many_rules_reads_each_alt_id_a_fixed_number_of_times(
     small = _called_adding(monkeypatch, 500, "alt_of")
     large = _called_adding(monkeypatch, 2000, "alt_of")
     assert large / small <= 4.5
+
+
+def _keyed_in_a_list_value(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+    key_of = pairing.key_of
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return key_of(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pairing, "key_of", counted)
+        given: Json = [{"name": f"r{i}"} for i in range(n)]
+        read_document(
+            QOS, nest(RULES, given), qos(*_rules(n)), ctx=Context(PROFILE_QOS)
+        )
+    return calls[0]
+
+
+def test_a_list_value_keys_each_stored_rule_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _keyed_in_a_list_value(monkeypatch, 200)
+    large = _keyed_in_a_list_value(monkeypatch, 800)
+    assert large / small <= 4.5
