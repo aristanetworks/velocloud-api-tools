@@ -37,19 +37,16 @@ class Change:
 @dataclass(slots=True)
 class _Ids:
     ctx: Context
-    made: list[Json] = field(default_factory=list[Json])
-    given: int = 0
+    made: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
 
-    def record(self) -> Json:
-        made = self.ctx.new_id()
-        self.made.append(made)
+    def record(self, path: Path) -> Json:
+        made = self.ctx.new_id(path)
+        self.made.setdefault(path, []).append(made)
         return made
 
-    def replay(self) -> Json:
-        if self.given < len(self.made):
-            self.given += 1
-            return self.made[self.given - 1]
-        return self.ctx.new_id()
+    def replay(self, path: Path) -> Json:
+        made = self.made.get(path)
+        return made.pop(0) if made else self.ctx.new_id(path)
 
 
 def _at_or_under(path: Path, above: Path) -> bool:
@@ -120,7 +117,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     ids = _Ids(ctx)
     base = read_document(root, was, now, ctx=replace(ctx, new_id=ids.record)).value
     held = stated(root, was, now, scope)
-    places = (*owns, *(OwnedPlace(p) for p in held.places | held.items))
+    places = (*owns, *(OwnedPlace(p) for p in held.owned))
     goal = read_document(
         root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
     )

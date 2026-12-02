@@ -487,7 +487,7 @@ def _patched(
 
 
 def _numbered(scope: Scope, ids: Iterator[int]) -> Context:
-    return Context(scope, new_id=lambda: f"00000000-0000-4000-9000-{next(ids):012d}")
+    return Context(scope, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
 
 
 type Case = tuple[Object, Scope, Json, tuple[Json, ...]]

@@ -504,6 +504,18 @@ def _step_json(step: ItemStep | AtStep | None) -> Json:
             return key_text(key)
 
 
+def drifted_lists(edits: Sequence[Edit], drift: Sequence[Edit]) -> frozenset[Path]:
+    """The lists the drift adds to, moves in or removes from, shared removals aside."""
+    shared = {edit.path for edit in edits if isinstance(edit, Remove)}
+    return frozenset(
+        at
+        for edit in drift
+        if isinstance(edit, Add | Move | Remove)
+        and not (isinstance(edit, Remove) and edit.path in shared)
+        and (at := _list_of(edit)) is not None
+    )
+
+
 def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they are judged)
     root: Object,
     edits: Sequence[Edit],
@@ -514,11 +526,7 @@ def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they 
     exact: Sequence[Path] = (),
 ) -> tuple[Json, tuple[Clash, ...]]:
     """Apply the edits where each before is stored, or none, with each clash."""
-    drifted = frozenset(
-        at
-        for edit in drift
-        if isinstance(edit, Add | Move | Remove) and (at := _list_of(edit)) is not None
-    )
+    drifted = drifted_lists(edits, drift)
     applier = _Applier(scope)
     checked = _Checked(root, scope, drifted, frozenset(exact), applier)
     work = copy_json(stored)

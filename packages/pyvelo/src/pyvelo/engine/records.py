@@ -76,7 +76,7 @@ class Note:
     names: tuple[str, ...] = ()
 
 
-def new_uuid() -> Json:
+def new_uuid(_: Path) -> Json:
     return str(uuid.uuid4())
 
 
@@ -93,7 +93,7 @@ class Context:
     profile: Value = ABSENT
     names: NameLookup | None = None
     route_services: RouteServices | None = None
-    new_id: Callable[[], Json] = field(default=new_uuid, compare=False)
+    new_id: Callable[[Path], Json] = field(default=new_uuid, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

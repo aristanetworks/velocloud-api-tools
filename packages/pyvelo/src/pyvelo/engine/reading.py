@@ -1107,7 +1107,7 @@ class Reader:
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)
         if id_field is not None and id_field.held_key(filled) is None:
-            filled[id_field.wire] = self.ctx.new_id()
+            filled[id_field.wire] = self.ctx.new_id(here.path)
         return filled
 
     def defaulted(self, obj: Object, value: dict[str, Json]) -> dict[str, Json]:

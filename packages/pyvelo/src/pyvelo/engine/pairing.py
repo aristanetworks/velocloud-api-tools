@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal, final
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
-from pyvelo.engine.normalize import canon, new_item_id_field, normalize
+from pyvelo.engine.normalize import canon, fixed_record, new_item_id_field, normalize
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Place,
@@ -698,6 +698,12 @@ def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:
             return None
         chains.append(chain)
     return tuple(chains)
+
+
+def selects_record(place: Place) -> bool:
+    """Whether a list's items only select a record, by keys fixed once stored."""
+    chains = key_fields(place)
+    return bool(chains) and all(fixed_record(chain[-1]) is not None for chain in chains)
 
 
 def alt_fields(place: Place, item: Json) -> tuple[tuple[Field, ...], ...]:

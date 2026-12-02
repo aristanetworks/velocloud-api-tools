@@ -107,7 +107,7 @@ def layout(
 
 def numbered(scope: Scope) -> Context:
     ids = itertools.count()
-    return Context(scope, new_id=lambda: f"00000000-0000-4000-9000-{next(ids):012d}")
+    return Context(scope, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
 
 
 def sequential(scope: Scope, held: Json, *docs: Json) -> Json:

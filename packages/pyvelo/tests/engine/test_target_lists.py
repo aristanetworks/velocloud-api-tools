@@ -399,7 +399,7 @@ def test_a_new_item_gets_a_new_id() -> None:
     root = schema_of(WanLinkCos)
     new_id = str(uuid.UUID(int=1))
     cos = root.field("classes_of_service").wire
-    ctx = Context(new_id=lambda: new_id)
+    ctx = Context(new_id=lambda _: new_id)
     added = target(root, {cos: {"+": {"_op": "add", "dscpTags": []}}}, {}, ctx=ctx)
     assert added == {cos: [{"dscpTags": [], "id": new_id}]}
     given = target(root, {cos: [{"dscpTags": []}]}, {cos: []}, ctx=ctx)
@@ -872,7 +872,7 @@ def test_an_anchor_on_an_item_added_after_each_other_is_refused() -> None:
 
 
 def _profile(document: Json, stored: Json) -> Json:
-    return target(QOS, document, stored, ctx=Context(PROFILE_QOS, new_id=lambda: "n"))
+    return target(QOS, document, stored, ctx=Context(PROFILE_QOS, new_id=lambda _: "n"))
 
 
 def test_a_replaced_rule_is_its_new_body_in_its_place_with_its_stored_id() -> None:

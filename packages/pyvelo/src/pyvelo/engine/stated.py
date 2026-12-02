@@ -23,6 +23,7 @@ from pyvelo.engine.pairing import (
     key_of,
     pair_document,
     pair_items,
+    selects_record,
 )
 from pyvelo.engine.parsed import (
     Choice,
@@ -87,6 +88,12 @@ class StatedPlaces:
     merged: frozenset[Path] = frozenset()
     chosen: tuple[ChoiceStated, ...] = ()
     scope: Scope = field(default_factory=Scope)
+    selecting: frozenset[Path] = frozenset()
+
+    @property
+    def owned(self) -> frozenset[Path]:
+        """Every stated place and item, but for items that select a record."""
+        return (self.places | self.items) - self.selecting
 
     def __or__(self, other: "StatedPlaces") -> "StatedPlaces":
         return StatedPlaces(
@@ -109,6 +116,7 @@ class StatedPlaces:
             self.merged | other.merged,
             (*self.chosen, *other.chosen),
             self.scope,
+            self.selecting | other.selecting,
         )
 
     def says(self, path: Path) -> bool:
@@ -358,6 +366,7 @@ class _Walk:
     new_items: set[Path] = field(default_factory=set[Path])
     merged: set[Path] = field(default_factory=set[Path])
     chosen: list[ChoiceStated] = field(default_factory=list[ChoiceStated])
+    selecting: set[Path] = field(default_factory=set[Path])
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
@@ -380,6 +389,7 @@ class _Walk:
             frozenset(self.merged),
             tuple(self.chosen),
             self.scope,
+            frozenset(self.selecting),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -472,12 +482,17 @@ class _Walk:
             if was is None:
                 path = at.path.child(keys.step(given, index))
                 self.places.add(path)
-                self.items.add(path)
+                self.item_at(at, path)
                 continue
             here = item_place(at, self.step(at, stored, was))
-            self.items.add(here.path)
+            self.item_at(at, here.path)
             self.statement(here, item, stored[was])
             self.renamed(at, here, stored[was], given[index])
+
+    def item_at(self, at: Place, path: Path) -> None:
+        self.items.add(path)
+        if selects_record(at):
+            self.selecting.add(path)
 
     def list_items(self, at: Place, items: Items, held: Value) -> None:
         stored = held if is_list(held) else []
@@ -496,7 +511,7 @@ class _Walk:
             return
         index = found[0]
         here = item_place(at, self.step(at, stored, index))
-        self.items.add(here.path)
+        self.item_at(at, here.path)
         if entry.op == "delete":
             self.removed.add(here.path)
         if entry.op == "delete" or entry.body is None:
@@ -535,7 +550,7 @@ class _Walk:
         step = selector_step(entry.selector.text) if key is None else ItemStep(key)
         path = at.path.child(step)
         self.places.add(path)
-        self.items.add(path)
+        self.item_at(at, path)
         self.new_items.add(path)
         self.removed.add(path)
         self.keyed.setdefault(at.path, at)

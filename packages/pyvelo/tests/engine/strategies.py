@@ -1231,8 +1231,26 @@ def _drifted(root: Object, now: Json, rng: Chooser) -> Json | None:
     return None
 
 
+def _dropped(doc: Json, rng: Chooser, share: float) -> Json:
+    if is_dict(doc):
+        return {
+            key: value if key.startswith("_") else _dropped(value, rng, share)
+            for key, value in doc.items()
+            if key.startswith("_") or not chance(rng, share)
+        }
+    if isinstance(doc, list):
+        return [_dropped(item, rng, share) for item in doc if not chance(rng, share)]
+    return doc
+
+
 @st.composite
-def three_way_cases(draw: st.DrawFn, names: NameLookup | None = None) -> ThreeWayCase:
+def three_way_cases(
+    draw: st.DrawFn,
+    names: NameLookup | None = None,
+    *,
+    drifting: bool = True,
+    dropping: bool = False,
+) -> ThreeWayCase:
     module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
@@ -1247,6 +1265,15 @@ def three_way_cases(draw: st.DrawFn, names: NameLookup | None = None) -> ThreeWa
         event(f"case refused: {error.rule}")
         return reject()
     rng = draw(st.randoms(use_true_random=False))
-    now = _drifted(root, applied, rng)
+    match 2 if dropping else rng.randrange(3):
+        case 0:
+            event("after: the before and a patch")
+        case 1:
+            after = _dropped(after, rng, 0.3)
+            event("after: the before and a patch, parts dropped")
+        case _:
+            after = _dropped(before, rng, 0.5 if dropping else 0.3)
+            event("after: the before, parts dropped")
+    now = _drifted(root, applied, rng) if drifting else None
     event("drift" if now is not None else "no drift")
     return root, ctx, before, after, applied if now is None else now, now is not None

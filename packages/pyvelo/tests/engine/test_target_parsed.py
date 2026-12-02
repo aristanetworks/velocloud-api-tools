@@ -758,7 +758,7 @@ def test_the_reader_reads_no_directive_from_json() -> None:
 
 def _outcome(parsed: Parsed, stored: Json, ctx: Context) -> Reading | tuple[str, Path]:
     ids = count()
-    counted = replace(ctx, new_id=lambda: f"id-{next(ids)}")
+    counted = replace(ctx, new_id=lambda _: f"id-{next(ids)}")
     try:
         return read_parsed(parsed, stored, ctx=counted)
     except DocumentError as refused:
