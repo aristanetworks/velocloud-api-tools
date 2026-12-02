@@ -42,6 +42,7 @@ from pyvelo.engine.normalize import (
     strip_owned,
 )
 from pyvelo.engine.pairing import (
+    ListKeys,
     holding,
     item_step,
     key_fields,
@@ -50,7 +51,6 @@ from pyvelo.engine.pairing import (
     pair_items,
     select,
     selection,
-    selector_of,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -189,6 +189,11 @@ class _Writer:
 
     def at(self, place: Place, items: list[Json], index: int) -> Place:
         return item_place(place, item_step(place, items, index, self.scope))
+
+    def keyed_at(
+        self, place: Place, keys: ListKeys, items: list[Json], i: int
+    ) -> Place:
+        return item_place(place, keys.step(items, i))
 
     def value(
         self, place: Place, a: Json, b: Json, *, exact: bool = False
@@ -409,12 +414,12 @@ class _Writer:
         return text
 
     def item_body(
-        self, place: Place, a: list[Json], item: Json, j: int, i: int | None
+        self, place: Place, item: Json, j: int, stored: tuple[Place, Json] | None
     ) -> Statement:
-        if i is None:
+        if stored is None:
             return self.built(item_place(place, AtStep(j)), item)
-        here = self.at(place, a, i)
-        inner = self.value(here, a[i], item)
+        here, held = stored
+        inner = self.value(here, held, item)
         return Fields(here.path, ()) if isinstance(inner, Absent) else inner
 
     def items(
@@ -430,8 +435,9 @@ class _Writer:
             if text is None or layers.holds_flags(item_place(place, AtStep(j)), b[j]):
                 return None
             texts[j] = text
+        keys = ListKeys(place, a, self.scope)
         for j, i in paired.items():
-            texts[j] = selector_of(place, a, i, self.scope)
+            texts[j] = keys.selector(a, i)
         at = Place(place.path, node, place.field)
         ops: list[ItemStatement | Refused] = [
             ItemStatement(
@@ -441,7 +447,7 @@ class _Writer:
                 None,
                 None,
             )
-            for t in (selector_of(place, a, i, self.scope) for i in matching.only_a)
+            for t in (keys.selector(a, i) for i in matching.only_a)
         ]
         ordered = own_order(place)
         staying = (
@@ -451,7 +457,8 @@ class _Writer:
         )
         for j, item in enumerate(b):
             i = paired.get(j)
-            body = self.item_body(place, a, item, j, i)
+            stored = None if i is None else (self.keyed_at(place, keys, a, i), a[i])
+            body = self.item_body(place, item, j, stored)
             shown = unparse(body)
             if not is_dict(shown):
                 return None
@@ -495,8 +502,9 @@ class _Writer:
                     self.at(place, b, j).path,
                     "an_item_that_pairs_differently_once_server_owned_values_are_dropped",
                 )
+        keys = ListKeys(place, a, self.scope)
         for i, j in pairs:
-            inner = self.value(self.at(place, a, i), a[i], b[j])
+            inner = self.value(self.keyed_at(place, keys, a, i), a[i], b[j])
             shown = {} if isinstance(inner, Absent) else unparse(inner)
             if not is_dict(shown):
                 continue

@@ -688,6 +688,18 @@ def holding(
 
 
 def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -> str:
+    return _selector(
+        place, items, index, scope, lambda text: selection(place, items, text, scope)
+    )
+
+
+def _selector(
+    place: Place,
+    items: Sequence[Json],
+    index: int,
+    scope: Scope,
+    pick: Callable[[str], Selection],
+) -> str:
     item = items[index]
     for value in (
         key_of(place, item, scope),
@@ -697,7 +709,7 @@ def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -
         if value is None:
             continue
         text = key_text(value)
-        if select(place, items, text, scope) == index:
+        if pick(text).positions == (index,):
             return text
     return f"#{index}"
 
@@ -872,6 +884,16 @@ class ListKeys:
             selector,
             self._scope,
             lambda key: self.holding(items, key),
+        )
+
+    def selector(self, items: Sequence[Json], index: int) -> str:
+        """The selector that names an item, as a scan of the list finds it."""
+        return _selector(
+            self._place,
+            items,
+            index,
+            self._scope,
+            lambda text: self.selection(items, text),
         )
 
     def step(self, items: Sequence[Json], index: int) -> ItemStep | AtStep:

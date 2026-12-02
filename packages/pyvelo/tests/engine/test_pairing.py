@@ -442,6 +442,7 @@ def test_p3_a_selector_names_its_item(data: st.DataObject) -> None:
 def _agrees(keys: ListKeys, place: Place, items: list[Json], scope: Scope) -> None:
     for i, item in enumerate(items):
         assert keys.step(items, i) == item_step(place, items, i, scope)
+        assert keys.selector(items, i) == selector_of(place, items, i, scope)
         key = key_of(place, item, scope)
         texts = [selector_of(place, items, i, scope), f"#{i}"]
         if key is not None:

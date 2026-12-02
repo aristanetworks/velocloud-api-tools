@@ -1,7 +1,9 @@
 import json
+from typing import Any
 
 import pytest
 from hypothesis import given
+from pyvelo.engine import pairing
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import parse, refusals, unparse
@@ -11,6 +13,7 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.writing import document, document_parsed
 
+from .document_support import PROFILE_QOS, QOS, qos
 from .laws import judged
 from .strategies import PROPERTY_SETTINGS, cases_of_two, strip_secrets
 from .writer_samples import DOC, SAMPLES
@@ -207,3 +210,33 @@ def test_c7_a_generated_document_of_edits_parses_to_itself(
     written = document_parsed(root, diff(root, s, t, scope), s, scope)
     judged()
     assert parse(root, unparse(written), scope) == written
+
+
+def _keyed_in_a_write(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
+    calls = [0]
+    key_of = pairing.key_of
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return key_of(*args)
+
+    rules: list[dict[str, Json]] = [
+        {"name": f"r{i}", "ruleLogicalId": f"id{i}"} for i in range(n)
+    ]
+    stored = qos(*rules)
+    match: Json = {"dscp": 5}
+    after = qos(*({**rule, "match": match} for rule in rules))
+    edits = diff(QOS, stored, after, PROFILE_QOS)
+    with monkeypatch.context() as patch:
+        patch.setattr(pairing, "key_of", counted)
+        document(QOS, edits, stored, PROFILE_QOS)
+    return calls[0]
+
+
+def test_the_writer_keys_each_stored_rule_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = _keyed_in_a_write(monkeypatch, 500)
+    large = _keyed_in_a_write(monkeypatch, 5000)
+    assert large <= 30 * 5000
+    assert large / small <= 10.5
