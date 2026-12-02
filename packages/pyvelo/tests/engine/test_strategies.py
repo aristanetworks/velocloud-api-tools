@@ -6,7 +6,11 @@ from typing import cast
 import pytest
 from hypothesis import find, given
 from hypothesis import strategies as st
-from pyvelo.client.models.configuration import DeviceSettingsData, QosData
+from pyvelo.client.models.configuration import (
+    DeviceSettingsData,
+    FirewallData,
+    QosData,
+)
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import (
@@ -207,6 +211,24 @@ def test_chained_edits_keep_keys_distinct_and_lists_hold_several_items() -> None
                 doc = edit(root, doc, rng)
                 several += assert_distinct_keys(root, doc)
     assert several > 1000
+
+
+def test_no_stored_rule_is_drawn_with_an_empty_rule_id() -> None:
+    held = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        for cls in (FirewallData, QosData):
+            root = schema_of(cls)
+            doc = generate(root, rng, extras=True)
+            for _ in range(3):
+                held += doc_holds_rule_id(doc)
+                assert '"ruleLogicalId": ""' not in json.dumps(doc)
+                doc = edit(root, doc, rng)
+    assert held > 100
+
+
+def doc_holds_rule_id(doc: Json) -> int:
+    return json.dumps(doc).count('"ruleLogicalId"')
 
 
 def list_at(root: Object, *path: str) -> List:

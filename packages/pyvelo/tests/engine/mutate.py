@@ -40,6 +40,7 @@ from .document_support import is_qos_rule
 from .generate import (
     ATTEMPTS,
     NULL,
+    RULE_ID,
     Gen,
     NoVariantError,
     Want,
@@ -238,7 +239,7 @@ def _fresh_gen(rng: Chooser) -> Gen:
 
 def change_scalar(root: Object, doc: Json, rng: Chooser) -> Value:
     def build(site: _ScalarSite) -> Value:
-        new = other_scalar(site.node, site.value, rng)
+        new = other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
         if isinstance(new, Absent):
             return ABSENT
         return _checked(doc, put_at(doc, site.where, new), site.tags)

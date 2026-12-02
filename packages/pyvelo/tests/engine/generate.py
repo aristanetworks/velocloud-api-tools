@@ -64,6 +64,7 @@ _WORDS = (
 )
 _NAMED = tuple(word for word in _WORDS if word)
 _PREFIXES = ("WLAN", "LAG", "SFP", "CELL", "USB", "")
+RULE_ID = "ruleLogicalId"
 
 
 class NoVariantError(LookupError):
@@ -211,7 +212,7 @@ class Gen:
             else:
                 rest = Want(force=tuple(p for p in below if p))
                 found = capped(most_items(f), self.value(f.node, depth + 1, rest))
-                if found == "" and any(not p for p in below):
+                if found == "" and (f.wire == RULE_ID or any(not p for p in below)):
                     found = text(self.rng, named=True)
                 out[f.wire] = found
         if is_qos_rule(node) and chance(self.rng, ROW):
