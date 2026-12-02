@@ -1570,15 +1570,18 @@ def _fills(option: Option, value: Json) -> Json:
 
 def overrun(
     place: Place, scope: Scope | None, earlier: Fields, later: Fields
-) -> tuple[Chosen, Steps] | None:
-    """An earlier choice whose row the later fields set a field of, not restating it."""
+) -> tuple[Chosen, Path] | None:
+    """An earlier choice whose row the later fields set, and where they state it."""
     restated = {e.name for e in chosen_of(place, scope, later)}
     for entry in chosen_of(place, scope, earlier):
         if entry.name in restated:
             continue
         for steps in _sets(place, scope, entry):
-            if _at(later, steps) is not None:
-                return entry, steps
+            found = _at(later, steps)
+            if isinstance(found, Refused):
+                return entry, Path((*later.path.steps, *map(FieldStep, steps)))
+            if found is not None:
+                return entry, found.path
     return None
 
 

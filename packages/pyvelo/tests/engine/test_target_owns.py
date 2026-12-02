@@ -151,8 +151,7 @@ def _held(
     edits = plan_edits(root, stored, reading, ctx.scope)
     assert edits
     found = stated(root, document, stored, ctx.scope)
-    for edit in edits:
-        assert found.holds(edit, owns), edit
+    assert found.unheld(edits, owns) == []
 
 
 def test_stated_holds_every_edit() -> None:

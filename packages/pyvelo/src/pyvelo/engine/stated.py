@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import cast
 
@@ -70,7 +70,9 @@ class StatedPlaces:
     emptied: frozenset[Path] = frozenset()
     unplaced: frozenset[Path] = frozenset()
     keyed: Mapping[Path, Place] = field(default_factory=dict[Path, Place])
-    unkeyed: frozenset[Path] = frozenset()
+    unkeyed: Mapping[Path, tuple[Json, ...]] = field(
+        default_factory=dict[Path, tuple[Json, ...]]
+    )
     new_items: frozenset[Path] = frozenset()
     merged: frozenset[Path] = frozenset()
     chosen: tuple[ChoiceStated, ...] = ()
@@ -89,7 +91,10 @@ class StatedPlaces:
             self.emptied | other.emptied,
             self.unplaced | other.unplaced,
             {**self.keyed, **other.keyed},
-            self.unkeyed | other.unkeyed,
+            {
+                path: (*self.unkeyed.get(path, ()), *other.unkeyed.get(path, ()))
+                for path in {**self.unkeyed, **other.unkeyed}
+            },
             self.new_items | other.new_items,
             self.merged | other.merged,
             (*self.chosen, *other.chosen),
@@ -116,6 +121,23 @@ class StatedPlaces:
         return any(
             self._holds(replace(edit, path=path)) for path in self._read(edit.path)
         )
+
+    def unheld(self, edits: Iterable[Edit], owns: Owns = ()) -> list[Edit]:
+        """The edits the statement does not account for, each unkeyed add once."""
+        left = {path: list(bodies) for path, bodies in self.unkeyed.items()}
+        bare = replace(self, unkeyed={})
+        found: list[Edit] = []
+        for edit in edits:
+            if not self.holds(edit, owns):
+                found.append(edit)
+            elif isinstance(edit, Add) and not bare.holds(edit, owns):
+                bodies = left.get(edit.path, [])
+                body = next((b for b in bodies if _carries(edit.item, b)), None)
+                if body is None:
+                    found.append(edit)
+                else:
+                    bodies.remove(body)
+        return found
 
     def _read(self, path: Path) -> list[Path]:
         found = [path]
@@ -156,7 +178,7 @@ class StatedPlaces:
         place = self.keyed.get(path)
         key = None if place is None else key_of(place, item, self.scope)
         if key is None:
-            return path in self.unkeyed
+            return any(_carries(item, body) for body in self.unkeyed.get(path, ()))
         return path.child(ItemStep(key)) in self.new_items
 
     def _in_list(self, edit: Move | Remove, path: Path) -> bool:
@@ -179,6 +201,14 @@ class StatedPlaces:
         if self.states(path):
             return True
         return value == {} and any(_under(path, p) for p in self.places)
+
+
+def _carries(item: Json, body: Json) -> bool:
+    if is_dict(body):
+        return is_dict(item) and all(
+            key in item and _carries(item[key], value) for key, value in body.items()
+        )
+    return item == body
 
 
 def _ends(path: Path) -> range:
@@ -326,7 +356,9 @@ class _Walk:
     emptied: set[Path] = field(default_factory=set[Path])
     unplaced: set[Path] = field(default_factory=set[Path])
     keyed: dict[Path, Place] = field(default_factory=dict[Path, Place])
-    unkeyed: set[Path] = field(default_factory=set[Path])
+    unkeyed: dict[Path, tuple[Json, ...]] = field(
+        default_factory=dict[Path, tuple[Json, ...]]
+    )
     new_items: set[Path] = field(default_factory=set[Path])
     merged: set[Path] = field(default_factory=set[Path])
     chosen: list[ChoiceStated] = field(default_factory=list[ChoiceStated])
@@ -347,7 +379,7 @@ class _Walk:
             frozenset(self.emptied),
             frozenset(self.unplaced),
             dict(self.keyed),
-            frozenset(self.unkeyed),
+            dict(self.unkeyed),
             frozenset(self.new_items),
             frozenset(self.merged),
             tuple(self.chosen),
@@ -492,7 +524,8 @@ class _Walk:
         self.removed.add(path)
         self.keyed.setdefault(at.path, at)
         if key is None:
-            self.unkeyed.add(at.path)
+            given = {} if entry.body is None else _wire_json(entry.body)
+            self.unkeyed[at.path] = (*self.unkeyed.get(at.path, ()), given)
 
     def renamed(self, at: Place, here: Place, stored: Json, given: Json) -> None:
         was = key_of(at, stored, self.scope)

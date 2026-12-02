@@ -303,8 +303,7 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     reading = read_document(root, d, s, ctx=ctx)
     found = stated(root, d, s, ctx.scope)
     judged()
-    for edit in plan_edits(root, s, reading, ctx.scope):
-        assert found.holds(edit), edit
+    assert found.unheld(plan_edits(root, s, reading, ctx.scope)) == []
 
 
 @PROPERTY_SETTINGS

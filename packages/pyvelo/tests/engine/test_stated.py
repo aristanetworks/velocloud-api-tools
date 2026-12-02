@@ -237,3 +237,29 @@ def test_stated_keys_each_list_once() -> None:
         found = stated(QOS, doc, s, PROFILE_QOS)
     assert _at(ItemStep(f"R{size - 1}"), "match", "dscp") in found.places
     assert calls < 4 * size
+
+
+def _secondary(ip: str) -> Json:
+    return {"addressing": {"cidrIp": ip, "cidrPrefix": 24, "netmask": "255.255.255.0"}}
+
+
+def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    s: Json = {"lan": {"networks": [{"vlanId": 0, "secondaryIp": [_secondary("a")]}]}}
+    given: Json = {"cidr_ip": "b", "cidr_prefix": 24, "netmask": "255.255.255.0"}
+    doc: Json = {
+        "lan": {
+            "networks": {
+                "0": {"secondary_ips": {"+": {"_op": "add", "addressing": given}}}
+            }
+        }
+    }
+    reading = read_document(root, doc, s, ctx=Context(scope))
+    edits = plan_edits(root, s, reading, scope)
+    found = stated(root, doc, s, scope)
+    assert len(edits) == 1
+    assert found.unheld(edits) == []
+    (add,) = edits
+    assert isinstance(add, Add)
+    assert not found.holds(Add(add.path, _secondary("6.6.6.6"), None))
+    assert found.unheld([add, add]) == [add]

@@ -786,6 +786,7 @@ def _under_web(*wires: str) -> Path:
             {"action": {"routeType": "edge2Any"}},
             ("action", "routeType"),
         ),
+        ({"network_service": "direct"}, {"action": None}, ("action",)),
     ],
 )
 def test_a_later_raw_field_of_an_earlier_choice_row_is_a_composition_refusal(
@@ -795,6 +796,8 @@ def test_a_later_raw_field_of_an_earlier_choice_row_is_a_composition_refusal(
     with pytest.raises(DocumentError) as raised:
         _ = compose(QOS, p, q)
     assert (raised.value.rule, raised.value.path) == ("compose", _under_web(*at))
+    choice = "destination" if "match" in earlier else next(iter(earlier))
+    assert raised.value.data["choice"] == choice
 
 
 def test_a_fill_of_an_earlier_choice_is_not_a_row_field() -> None:
@@ -1056,9 +1059,8 @@ def c8c_outside(
     held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
     return [
         e
-        for e in diff(root, t, again, scope)
-        if not held.holds(e)
-        and not _above(e, later.places | later.items | later.merged)
+        for e in held.unheld(diff(root, t, again, scope))
+        if not _above(e, later.places | later.items | later.merged)
     ]
 
 
@@ -1092,7 +1094,7 @@ def c8d_outside(
     places = earlier | stated(root, q, s, scope)
     if between is not None:
         places |= renamed_back(stated(root, q, between, scope), earlier)
-    return [e for e in diff(root, s, t, scope) if not places.holds(e)]
+    return places.unheld(diff(root, s, t, scope))
 
 
 def _moved(paths: frozenset[Path], new: Path, old: Path) -> frozenset[Path]:

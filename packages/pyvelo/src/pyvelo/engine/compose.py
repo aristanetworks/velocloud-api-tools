@@ -457,8 +457,9 @@ class _Composer:
     root: Object
     scope: Scope = UNSCOPED
 
-    def refuse(self, at: Path, first: Path) -> DocumentError:
-        return DocumentError(at, "compose", {"first": _wire_text(first, self.root)})
+    def refuse(self, at: Path, first: Path, **more: Json) -> DocumentError:
+        data: dict[str, Json] = {"first": _wire_text(first, self.root), **more}
+        return DocumentError(at, "compose", data)
 
     def value(self, here: Place, p: _Value, q: _Value) -> _Value:
         if isinstance(q, Mask):
@@ -537,9 +538,8 @@ class _Composer:
         qf = choices.recognized_in(at, self.scope, qf)
         found = choices.overrun(at, self.scope, pf, qf)
         if found is not None:
-            chosen, steps = found
-            where = Path((*qf.path.steps, *(FieldStep(s) for s in steps)))
-            raise self.refuse(where, chosen.path)
+            chosen, where = found
+            raise self.refuse(where, chosen.path, choice=chosen.name)
         return choices.cleared(at, self.scope, pf, qf), qf
 
     def groups(
