@@ -1,6 +1,18 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#     "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pydantic>=2.14.1",
+# ]
+# ///
 r"""Write each edge's routed and modem interfaces to a CSV, from INTERFACE_STATUS.
 
-Usage:
+Standalone usage (uv installs the dependencies listed above):
+    uv run interface_status_csv.py --env .env --output interfaces.csv
+    python3 interface_status_csv.py --env .env --output interfaces.csv
+
+Usage from the repository:
     uv run --package pyvelo-examples python -m pyvelo_examples.interface_status_csv \
         --env .env --output interfaces.csv
     uv run --package pyvelo-examples python -m pyvelo_examples.interface_status_csv \
@@ -12,6 +24,9 @@ import asyncio
 import csv
 import logging
 import math
+import os
+import shutil
+import sys
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import astuple, dataclass, fields
@@ -19,21 +34,30 @@ from pathlib import Path
 from typing import Annotated, Literal, Self, TextIO, cast
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, Field, ValidationError
-from pyvelo.client import (
-    VcoClient,
-    VcoWebSocket,
-    VcoWebSocketConnectionError,
-    VcoWebSocketError,
-    VcoWebSocketValidationError,
-    get_vco_credentials,
-)
-from pyvelo.client.enums import EdgeState
-from pyvelo.client.schemas.enterprise import (
-    GetEnterprise,
-    GetEnterpriseEdges,
-    GetEnterpriseEdgesItem,
-)
+_RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
+
+try:
+    from pydantic import BaseModel, BeforeValidator, Field, ValidationError
+    from pyvelo.client import (
+        VcoClient,
+        VcoWebSocket,
+        VcoWebSocketConnectionError,
+        VcoWebSocketError,
+        VcoWebSocketValidationError,
+        get_vco_credentials,
+    )
+    from pyvelo.client.enums import EdgeState
+    from pyvelo.client.schemas.enterprise import (
+        GetEnterprise,
+        GetEnterpriseEdges,
+        GetEnterpriseEdgesItem,
+    )
+except ModuleNotFoundError:
+    _uv = shutil.which("uv")
+    if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
+        raise
+    os.environ[_RERUN_FLAG] = "1"
+    os.execv(_uv, [_uv, "run", "--script", __file__, *sys.argv[1:]])  # noqa: S606 (re-runs this file under uv, with the same arguments)
 
 logger = logging.getLogger(__name__)
 

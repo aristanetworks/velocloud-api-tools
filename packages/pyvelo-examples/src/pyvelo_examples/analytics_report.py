@@ -1,10 +1,23 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#     "pyvelo[analytics,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "polars>=1.0",
+#     "matplotlib>=3.8",
+# ]
+# ///
 r"""Fetch analytics time-series data and render an HTML report with inline SVG charts.
 
 Discovers connected edges, then pulls link throughput, health, and flow
 series for each edge. Charts are rendered via matplotlib and embedded as
 inline SVG in a self-contained HTML file.
 
-Usage:
+Standalone usage (uv installs the dependencies listed above):
+    uv run analytics_report.py --enterprise-id 123
+    python3 analytics_report.py --enterprise-id 123
+
+Usage from the repository:
     uv run --package pyvelo-examples python -m pyvelo_examples.analytics_report \
         --enterprise-id 123
     uv run --package pyvelo-examples python -m pyvelo_examples.analytics_report \
@@ -17,6 +30,9 @@ import argparse
 import asyncio
 import io
 import logging
+import os
+import shutil
+import sys
 import webbrowser
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -25,21 +41,30 @@ from html import escape
 from pathlib import Path
 from typing import cast
 
-import matplotlib as mpl
-import polars as pl
+_RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
 
-mpl.use("Agg")
+try:
+    import matplotlib as mpl
+    import polars as pl
 
-import matplotlib.pyplot as plt
-from matplotlib.axes import Axes
-from matplotlib.dates import DateFormatter
-from matplotlib.figure import Figure
-from matplotlib.ticker import FuncFormatter
-from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
-from pyvelo.client import VcoClient, get_vco_credentials
-from pyvelo.client.enums import EdgeState
-from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
-from pyvelo.core import ApiInterval
+    mpl.use("Agg")
+
+    import matplotlib.pyplot as plt
+    from matplotlib.axes import Axes
+    from matplotlib.dates import DateFormatter
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import FuncFormatter
+    from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
+    from pyvelo.client import VcoClient, get_vco_credentials
+    from pyvelo.client.enums import EdgeState
+    from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
+    from pyvelo.core import ApiInterval
+except ModuleNotFoundError:
+    _uv = shutil.which("uv")
+    if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
+        raise
+    os.environ[_RERUN_FLAG] = "1"
+    os.execv(_uv, [_uv, "run", "--script", __file__, *sys.argv[1:]])  # noqa: S606 (re-runs this file under uv, with the same arguments)
 
 logger = logging.getLogger(__name__)
 

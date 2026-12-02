@@ -1,17 +1,33 @@
-"""Smoke-test every Analytics endpoint against a real VCO.
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#     "pyvelo[analytics,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pydantic>=2.14.1",
+# ]
+# ///
+"""Show which analytics queries return data for an enterprise, and which fail.
 
-Discovers context (edge, gateway, peers, NSD, links) then calls each method,
-catches and classifies errors, and prints a pass/fail summary table.
+Picks a connected edge, finds its links, an SD-WAN peer, its gateway and the
+enterprise's NSD service, then runs every ``Analytics`` query over the last
+``--hours`` and prints one row per query: the rows it returned, empty, the
+error, or why it was skipped.
 
-Usage:
-    uv run --package pyvelo-examples python -m pyvelo_examples.analytics_smoke_test \
-        --env .credentials/lab.env --enterprise-id 123 --hours 72
+Standalone usage (uv installs the dependencies listed above):
+    uv run analytics_coverage.py --env .credentials/lab.env --enterprise-id 123
+    python3 analytics_coverage.py --env .credentials/lab.env --enterprise-id 123
+
+Usage from the repository:
+    uv run --package pyvelo-examples python -m pyvelo_examples.analytics_coverage \
+        --env .credentials/lab.env --enterprise-id 123 --hours 24
 """
 
 import argparse
 import asyncio
 import logging
+import os
 import re
+import shutil
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -19,27 +35,36 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from pydantic import MISSING, ValidationError
-from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
-from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.client import VcoClient, get_vco_credentials
-from pyvelo.client.enums import EdgeState
-from pyvelo.client.enums.edge import GetEdgeWith, SdwanPeerType
-from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.client.exceptions import VcoError, VcoOperationError
-from pyvelo.client.schemas.edge import (
-    GetEdge,
-    GetEdgeGatewayAssignmentsView,
-    GetEdgeSdwanPeers,
-)
-from pyvelo.client.schemas.enterprise import (
-    GetEnterprise,
-    GetEnterpriseEdges,
-    GetEnterpriseServices,
-)
-from pyvelo.client.schemas.metrics import LinkPair
-from pyvelo.core import ApiInterval
+_RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
+
+try:
+    from pydantic import MISSING, ValidationError
+    from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
+    from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType
+    from pyvelo.analytics.frame import MetricFrame
+    from pyvelo.client import VcoClient, get_vco_credentials
+    from pyvelo.client.enums import EdgeState
+    from pyvelo.client.enums.edge import GetEdgeWith, SdwanPeerType
+    from pyvelo.client.enums.metrics import BasicMetricViewBy
+    from pyvelo.client.exceptions import VcoError, VcoOperationError
+    from pyvelo.client.schemas.edge import (
+        GetEdge,
+        GetEdgeGatewayAssignmentsView,
+        GetEdgeSdwanPeers,
+    )
+    from pyvelo.client.schemas.enterprise import (
+        GetEnterprise,
+        GetEnterpriseEdges,
+        GetEnterpriseServices,
+    )
+    from pyvelo.client.schemas.metrics import LinkPair
+    from pyvelo.core import ApiInterval
+except ModuleNotFoundError:
+    _uv = shutil.which("uv")
+    if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
+        raise
+    os.environ[_RERUN_FLAG] = "1"
+    os.execv(_uv, [_uv, "run", "--script", __file__, *sys.argv[1:]])  # noqa: S606 (re-runs this file under uv, with the same arguments)
 
 logger = logging.getLogger(__name__)
 
@@ -47,16 +72,16 @@ MIN_INTERFACE_STATS_VERSION = (6, 4, 0, 0)
 
 
 class Status(StrEnum):
-    """The outcome of one test: rows, no rows, an error, or not run."""
+    """The outcome of one query: rows, no rows, an error, or not run."""
 
-    PASS = "PASS"  # noqa: S105 (a check status, not a password)
+    DATA = "DATA"
     EMPTY = "EMPTY"
-    FAIL = "FAIL"
+    ERROR = "ERROR"
     SKIP = "SKIP"
 
 
 @dataclass
-class TestResult:
+class QueryResult:
     """The outcome of one ``Analytics`` call, with its row count or why it failed."""
 
     name: str
@@ -67,7 +92,7 @@ class TestResult:
 
 @dataclass
 class DiscoveredContext:
-    """What the tests need: an edge, its version, links, peer, gateway and NSD."""
+    """What the queries need: an edge, its version, links, peer, gateway and NSD."""
 
     edge_id: int = 0
     edge_name: str = ""
@@ -79,7 +104,7 @@ class DiscoveredContext:
 
 
 @dataclass
-class AnalyticsSmokeTestArgs:
+class AnalyticsCoverageArgs:
     """The command line options, with their defaults."""
 
     env: str | None = None
@@ -90,9 +115,11 @@ class AnalyticsSmokeTestArgs:
     dump_dir: str | None = None
 
 
-def parse_args(argv: Sequence[str] | None = None) -> AnalyticsSmokeTestArgs:
+def parse_args(argv: Sequence[str] | None = None) -> AnalyticsCoverageArgs:
     """Read the command line options."""
-    parser = argparse.ArgumentParser(description="Analytics smoke test")
+    parser = argparse.ArgumentParser(
+        description="Show which analytics queries return data for an enterprise."
+    )
     _ = parser.add_argument("--env", type=str, help="Path to .env file")
     _ = parser.add_argument("--enterprise-id", type=int)
     _ = parser.add_argument(
@@ -109,7 +136,7 @@ def parse_args(argv: Sequence[str] | None = None) -> AnalyticsSmokeTestArgs:
         type=str,
         help="Write raw VCO request/response bodies (sensitive) to this directory",
     )
-    return parser.parse_args(argv, namespace=AnalyticsSmokeTestArgs())
+    return parser.parse_args(argv, namespace=AnalyticsCoverageArgs())
 
 
 def make_interval(hours: int) -> ApiInterval:
@@ -144,18 +171,18 @@ def _log_validation_detail(name: str, exc: ValidationError) -> None:
     )
 
 
-async def run_test(name: str, fn: Callable[[], Awaitable[MetricFrame]]) -> TestResult:
-    """Run *fn* as the test *name*: a pass with rows, empty without, a fail on error."""
+async def run_query(name: str, fn: Callable[[], Awaitable[MetricFrame]]) -> QueryResult:
+    """Run *fn* as the query *name*: its row count, empty, or the error it raised."""
     try:
         frame: MetricFrame = await fn()
         if len(frame) > 0:
-            return TestResult(name, Status.PASS, rows=len(frame))
-        return TestResult(name, Status.EMPTY, rows=0)
+            return QueryResult(name, Status.DATA, rows=len(frame))
+        return QueryResult(name, Status.EMPTY, rows=0)
     except Exception as exc:  # noqa: BLE001 - classify failures and continue the endpoint sweep
-        logger.debug("FAIL %s (%s)", name, type(exc).__name__)
+        logger.debug("Query %s failed (%s)", name, type(exc).__name__)
         if isinstance(exc, ValidationError):
             _log_validation_detail(name, exc)
-        return TestResult(name, Status.FAIL, detail=classify_error(exc))
+        return QueryResult(name, Status.ERROR, detail=classify_error(exc))
 
 
 async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it when it next changes)
@@ -288,20 +315,20 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
     return ctx
 
 
-async def run_all_tests(
+async def run_all_queries(
     analytics: Analytics,
     interval: ApiInterval,
     ctx: DiscoveredContext,
-) -> list[TestResult]:
+) -> list[QueryResult]:
     """Call every ``Analytics`` method, skipping those the context has nothing for."""
-    results: list[TestResult] = []
+    results: list[QueryResult] = []
 
     edge_id = ctx.edge_id
 
     # --- Edge flow metrics (all group-by variants) ---
     results.extend(
         [
-            await run_test(
+            await run_query(
                 f"edge_flow_metrics({gb.name})",
                 lambda gb=gb: analytics.get_edge_flow_metrics(
                     edge_id,
@@ -318,7 +345,7 @@ async def run_all_tests(
     # --- Edge flow series (all group-by variants) ---
     results.extend(
         [
-            await run_test(
+            await run_query(
                 f"edge_flow_series({gb.name})",
                 lambda gb=gb: analytics.get_edge_flow_series(
                     edge_id,
@@ -335,7 +362,7 @@ async def run_all_tests(
     # --- Enterprise flow metrics (all view-by variants) ---
     results.extend(
         [
-            await run_test(
+            await run_query(
                 f"enterprise_flow_metrics({vb.name})",
                 lambda vb=vb: analytics.get_enterprise_flow_metrics(interval, vb),
             )
@@ -345,13 +372,13 @@ async def run_all_tests(
 
     # --- Edge link metrics + series ---
     results.append(
-        await run_test(
+        await run_query(
             "edge_link_metrics",
             lambda: analytics.get_edge_link_metrics(edge_id, interval),
         )
     )
     results.append(
-        await run_test(
+        await run_query(
             "edge_link_series",
             lambda: analytics.get_edge_link_series(edge_id, interval),
         )
@@ -359,7 +386,7 @@ async def run_all_tests(
 
     # --- Aggregate link metrics ---
     results.append(
-        await run_test(
+        await run_query(
             "aggregate_link_metrics",
             lambda: analytics.get_aggregate_link_metrics(interval),
         )
@@ -368,34 +395,36 @@ async def run_all_tests(
     # --- Edge interface metrics + series ---
     if _parse_version(ctx.edge_version) >= MIN_INTERFACE_STATS_VERSION:
         results.append(
-            await run_test(
+            await run_query(
                 "edge_interface_metrics",
                 lambda: analytics.get_edge_interface_metrics(edge_id, interval),
             )
         )
         results.append(
-            await run_test(
+            await run_query(
                 "edge_interface_series",
                 lambda: analytics.get_edge_interface_series(edge_id, interval),
             )
         )
     else:
         detail = f"Edge version {ctx.edge_version} < 6.4.0.0"
-        results.append(TestResult("edge_interface_metrics", Status.SKIP, detail=detail))
-        results.append(TestResult("edge_interface_series", Status.SKIP, detail=detail))
+        results.append(
+            QueryResult("edge_interface_metrics", Status.SKIP, detail=detail)
+        )
+        results.append(QueryResult("edge_interface_series", Status.SKIP, detail=detail))
 
     # --- Edge path metrics + series (needs peer + links) ---
     if ctx.peer_logical_id and len(ctx.link_logical_ids) >= 1:
         peer_id = ctx.peer_logical_id
         paths = [LinkPair(src_link_logical_id=lid) for lid in ctx.link_logical_ids[:2]]
         results.append(
-            await run_test(
+            await run_query(
                 "edge_path_metrics",
                 lambda: analytics.get_edge_path_metrics(edge_id, interval, peer_id),
             )
         )
         results.append(
-            await run_test(
+            await run_query(
                 "edge_path_series",
                 lambda: analytics.get_edge_path_series(
                     edge_id, interval, peer_id, paths
@@ -404,24 +433,24 @@ async def run_all_tests(
         )
     else:
         results.append(
-            TestResult("edge_path_metrics", Status.SKIP, detail="No SD-WAN peers")
+            QueryResult("edge_path_metrics", Status.SKIP, detail="No SD-WAN peers")
         )
         results.append(
-            TestResult("edge_path_series", Status.SKIP, detail="No SD-WAN peers")
+            QueryResult("edge_path_series", Status.SKIP, detail="No SD-WAN peers")
         )
 
     # --- NSD tunnel metrics ---
     if ctx.nsd_logical_id:
         nsd_id = ctx.nsd_logical_id
         results.append(
-            await run_test(
+            await run_query(
                 "nsd_tunnel_metrics",
                 lambda: analytics.get_nsd_tunnel_metrics(nsd_id, interval),
             )
         )
     else:
         results.append(
-            TestResult("nsd_tunnel_metrics", Status.SKIP, detail="No NSD service")
+            QueryResult("nsd_tunnel_metrics", Status.SKIP, detail="No NSD service")
         )
 
     # --- Edge firewall metrics (all type/view combos) ---
@@ -447,7 +476,7 @@ async def run_all_tests(
     ]
     for fw_type, view_by in edge_fw_views:
         results.append(
-            await run_test(
+            await run_query(
                 f"edge_fw({fw_type.name},{view_by})",
                 lambda ft=fw_type, vb=view_by: analytics.get_edge_firewall_metrics(
                     edge_id,
@@ -460,7 +489,7 @@ async def run_all_tests(
 
     # --- Edge firewall series ---
     results.append(
-        await run_test(
+        await run_query(
             "edge_firewall_series",
             lambda: analytics.get_edge_firewall_series(
                 edge_id, interval, max_samples=10
@@ -498,7 +527,7 @@ async def run_all_tests(
     for ent_type, view_by in ent_fw_views:
         label = f"{ent_type.name}" + (f",{view_by}" if view_by else "")
         results.append(
-            await run_test(
+            await run_query(
                 f"ent_fw({label})",
                 lambda et=ent_type, vb=view_by: (
                     analytics.get_enterprise_firewall_metrics(
@@ -512,13 +541,13 @@ async def run_all_tests(
 
     # --- Edge health metrics + series ---
     results.append(
-        await run_test(
+        await run_query(
             "edge_health_metrics",
             lambda: analytics.get_edge_health_metrics(edge_id, interval),
         )
     )
     results.append(
-        await run_test(
+        await run_query(
             "edge_health_series",
             lambda: analytics.get_edge_health_series(edge_id, interval),
         )
@@ -528,28 +557,28 @@ async def run_all_tests(
     if ctx.gateway_id:
         gw_id = ctx.gateway_id
         results.append(
-            await run_test(
+            await run_query(
                 "gateway_health_metrics",
                 lambda: analytics.get_gateway_health_metrics(gw_id, interval),
             )
         )
         results.append(
-            await run_test(
+            await run_query(
                 "gateway_health_series",
                 lambda: analytics.get_gateway_health_series(gw_id, interval),
             )
         )
     else:
         results.append(
-            TestResult("gateway_health_metrics", Status.SKIP, detail="No gateway")
+            QueryResult("gateway_health_metrics", Status.SKIP, detail="No gateway")
         )
         results.append(
-            TestResult("gateway_health_series", Status.SKIP, detail="No gateway")
+            QueryResult("gateway_health_series", Status.SKIP, detail="No gateway")
         )
 
     # --- QoE series ---
     results.append(
-        await run_test(
+        await run_query(
             "edge_qoe_series",
             lambda: analytics.get_edge_qoe_series(edge_id, interval),
         )
@@ -557,13 +586,13 @@ async def run_all_tests(
 
     # --- NNI metrics + series ---
     results.append(
-        await run_test(
+        await run_query(
             "nni_metrics",
             lambda: analytics.get_nni_metrics(interval),
         )
     )
     results.append(
-        await run_test(
+        await run_query(
             "nni_series",
             lambda: analytics.get_nni_series(interval),
         )
@@ -573,21 +602,21 @@ async def run_all_tests(
 
 
 def print_results(
-    results: list[TestResult], enterprise_id: int, hours: int, ctx: DiscoveredContext
+    results: list[QueryResult], enterprise_id: int, hours: int, ctx: DiscoveredContext
 ) -> None:
     """Print a numbered table of *results* and a count of each status."""
     header = (
-        f"Analytics Smoke Test — enterprise {enterprise_id}, {hours}h, "
+        f"Analytics coverage — enterprise {enterprise_id}, {hours}h, "
         f"edge {ctx.edge_name} ({ctx.edge_id}, {ctx.edge_version})"
     )
     sep = "=" * max(len(header), 78)
 
     print(f"\n{header}")
     print(sep)
-    print(f"{'#':>3}  {'Test':<48} {'Status':<6} {'Rows':>5}  Detail")
+    print(f"{'#':>3}  {'Query':<48} {'Status':<6} {'Rows':>5}  Detail")
 
     for i, r in enumerate(results, 1):
-        rows_str = str(r.rows) if r.status in (Status.PASS, Status.EMPTY) else "-"
+        rows_str = str(r.rows) if r.status in (Status.DATA, Status.EMPTY) else "-"
         print(f"{i:>3}  {r.name:<48} {r.status:<6} {rows_str:>5}  {r.detail}")
 
     print(sep)
@@ -597,7 +626,7 @@ def print_results(
 
 
 async def main() -> None:
-    """Run the smoke test and exit 1 when any test failed.
+    """Run every query and exit 1 when any of them raised an error.
 
     The enterprise is read from the token when ``--enterprise-id`` is not given.
     """
@@ -630,15 +659,15 @@ async def main() -> None:
 
         ctx = await discover_context(client, enterprise_id, args.edge_name, interval)
         if not ctx.edge_id:
-            print("FATAL: No edge discovered, cannot run tests")
+            print("FATAL: No connected edge found, so no query can run")
             sys.exit(1)
 
         analytics = Analytics(client, enterprise_id=enterprise_id)
-        results = await run_all_tests(analytics, interval, ctx)
+        results = await run_all_queries(analytics, interval, ctx)
 
     print_results(results, enterprise_id, args.hours, ctx)
 
-    if any(r.status == Status.FAIL for r in results):
+    if any(r.status == Status.ERROR for r in results):
         sys.exit(1)
 
 
