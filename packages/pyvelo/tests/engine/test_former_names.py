@@ -18,7 +18,7 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import alt_of, item_step, key_of
-from pyvelo.engine.paths import FieldStep, ItemStep
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -30,6 +30,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.schema import MODULE_ROOTS, Keyed, List, Object, schema_of
 from pyvelo.engine.text import key_text
+from pyvelo.engine.writing import document as written_document
 
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
 from .laws import judged
@@ -188,6 +189,39 @@ def test_a_segment_entry_selected_by_its_id_is_still_edited() -> None:
         target(QOS, document, _two_segments(), ctx=CTX),
     )
     assert found["segments"][1]["segment"] == {"segmentId": 1, "name": "Guest"}
+
+
+def _segment_named_zero() -> Json:
+    return {
+        "segments": [
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "rules": [rule("A")],
+            },
+            {"segment": {"segmentId": 3, "name": "0"}, "rules": [rule("B")]},
+        ]
+    }
+
+
+def test_a_segment_selector_pairs_by_name_before_its_id() -> None:
+    stored = _segment_named_zero()
+    document: Json = {"segments": {"0": {"rules": {"B": {"priority": "low"}}}}}
+    reading = read_document(QOS, document, stored, ctx=CTX)
+    edits = plan_edits(QOS, stored, reading, PROFILE_QOS)
+    rules = Path((FieldStep("segments"), ItemStep("0"), FieldStep("rules")))
+    b = rules.child(ItemStep("B")).steps
+    assert edits
+    assert all(e.path.steps[: len(b)] == b for e in edits)
+
+
+def test_the_writer_names_a_segment_called_like_another_segment_id() -> None:
+    stored = _segment_named_zero()
+    wanted = copy_json(stored)
+    cast("dict[str, list[dict[str, Json]]]", wanted)["segments"][1]["rules"] = []
+    edits = diff(QOS, stored, wanted, PROFILE_QOS)
+    written = written_document(QOS, edits, stored, PROFILE_QOS)
+    found = target(QOS, written, stored, ctx=CTX)
+    assert diff(QOS, wanted, found, PROFILE_QOS) == ()
 
 
 @pytest.mark.parametrize(
