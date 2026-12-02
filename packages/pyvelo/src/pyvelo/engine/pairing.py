@@ -244,6 +244,7 @@ _NORMALS: dict[
 ] = {}
 _NORMALS_TEXT = [0]
 _NORMALS_HELD = 24_000_000
+_NORMALS_ENTRY = 800
 
 
 def _normal(place: Place, item: Json, scope: Scope) -> Hashable:
@@ -258,11 +259,12 @@ def _normal(place: Place, item: Json, scope: Scope) -> Hashable:
         token = _json_token(normalize(chosen.node, item, scope))
     else:
         token = _json_token(canon(at, item, scope))
-    if _NORMALS_TEXT[0] + len(text) > _NORMALS_HELD:
+    charge = len(text) + _NORMALS_ENTRY
+    if _NORMALS_TEXT[0] + charge > _NORMALS_HELD:
         _NORMALS.clear()
         _NORMALS_TEXT[0] = 0
     _NORMALS[key] = (at.node, at.field, token)
-    _NORMALS_TEXT[0] += len(text)
+    _NORMALS_TEXT[0] += charge
     return token
 
 
