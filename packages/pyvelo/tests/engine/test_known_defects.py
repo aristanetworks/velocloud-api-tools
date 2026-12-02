@@ -1,5 +1,6 @@
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
+from pyvelo.engine.change import three_way
 from pyvelo.engine.diff import Add, apply, apply_checked, diff
 from pyvelo.engine.document import (
     Context,
@@ -406,3 +407,40 @@ def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
     checked, clashes = apply_checked(root, edits, held, scope)
     assert clashes == ()
     assert diff(root, apply(root, edits, held, scope), checked, scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason="a before that enabled netflow with collectors, dropped by the after, "
+    "keeps enabled (no default) and removes the collectors, which is invalid",
+)
+def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(Scope("edge", "deviceSettings"))
+    segment: Json = {"segment": {"name": "a"}}
+    collector: Json = {"logical_id": "00000000-0000-0000-0000-000000000001"}
+    netflow: Json = {
+        "enabled": True,
+        "collectors": [{**collector, "name": "c", "type_": ""}],
+    }
+    before: Json = {"segments": [{**segment, "netflow": netflow}]}
+    now = target(root, before, {"segments": [segment]}, ctx=ctx)
+    three_way(root, before, {"segments": [segment]}, now, ctx=ctx)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason="an item the before named and the after leaves out is removed, "
+    "even where the after places another item after it",
+)
+def test_an_anchor_on_an_item_the_after_leaves_out_reads() -> None:
+    root = schema_of(FirewallData)
+    ctx = Context(Scope("edge", "firewall"))
+    rule: Json = {"match": {}, "action": {"type": "port_forwarding"}}
+    stored: Json = {"inbound": [{"name": n, **rule} for n in ("1", "b")]}
+    before: Json = {"inbound": {"b": {"_position": {"after": "1"}}}}
+    after: Json = {"inbound": {"a": {"name": "a", **rule, "_position": {"after": "b"}}}}
+    now = target(root, before, stored, ctx=ctx)
+    three_way(root, before, after, now, ctx=ctx)

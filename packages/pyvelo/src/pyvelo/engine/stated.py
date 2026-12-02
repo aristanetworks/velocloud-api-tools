@@ -425,6 +425,13 @@ def _by_index(at: Place, stored: list[Json], given: list[Json], scope: Scope) ->
     )
 
 
+def _keyless(at: Place, lists: tuple[list[Json], list[Json]], scope: Scope) -> bool:
+    """Whether a keyed list holds an item with no key, so the diff takes it whole."""
+    return isinstance(cast("List", at.node).identity, Keyed) and any(
+        key_of(at, item, scope) is None for item in (*lists[0], *lists[1])
+    )
+
+
 def _diffed_alike(
     at: Place,
     lists: tuple[list[Json], list[Json]],
@@ -589,6 +596,8 @@ class _Walk:
             self.places.add(at.path)
             return
         self.lists.add(at.path)
+        if _keyless(at, (stored, given), self.scope):
+            self.consequences.add(at.path)
         keys = ListKeys(at, given, self.scope)
         for index, item in enumerate(exact.items):
             was = paired.get(index)

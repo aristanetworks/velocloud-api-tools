@@ -23,7 +23,6 @@ from pyvelo.engine.diff import (
     apply_checked,
     diff,
     diff_at,
-    drifted_lists,
     place_at,
 )
 from pyvelo.engine.document import (
@@ -43,6 +42,7 @@ from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
 
+from .document_names import is_segment_entry, names_of
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
 from .document_support import rules_of as qos_rules
 from .laws import judged
@@ -604,8 +604,22 @@ def _three_way(case: ThreeWayCase) -> Change:
     try:
         return three_way(root, before, after, now, ctx=_counted(ctx))
     except DocumentError as error:
-        event(f"refused: {error.rule}")
-        return reject()
+        refused = error
+    event(f"refused: {refused.rule}")
+    if _reads(case, before) and _reads(case, after):
+        event(f"refused though both read: {refused.rule}")
+        if ctx.scope.module in {"QOS", "firewall"}:
+            assert refused.rule not in {"invalid", "exists"}, refused
+    return reject()
+
+
+def _reads(case: ThreeWayCase, document: Json) -> bool:
+    root, ctx, *_, now, _ = case
+    try:
+        read_document(root, document, now, ctx=ctx)
+    except DocumentError:
+        return False
+    return True
 
 
 def _counted(ctx: Context) -> Context:
@@ -632,12 +646,39 @@ def _goal(case: ThreeWayCase) -> Json:
 
 def _exact(case: ThreeWayCase, change: Change) -> list[Path]:
     root, ctx, _, after, now, _ = case
-    lists = stated(root, after, now, ctx.scope).list_values
-    return [
-        at
-        for at in lists
-        if any(e.path.steps[: len(at.steps)] == at.steps for e in change.intent)
+    lists = names_of(root, after, now, ctx.scope).lists
+    return [at for at in lists if any(_under(e.path, at) for e in change.intent)]
+
+
+def _left_out(case: ThreeWayCase) -> tuple[list[Path], list[Path]]:
+    root, ctx, before, after, now, _ = case
+    named = names_of(root, before, now, ctx.scope)
+    later = names_of(root, after, now, ctx.scope)
+    gone = [
+        path
+        for path in named.items - later.items - named.deleted
+        if isinstance(path.steps[-1], ItemStep)
+        and Path(path.steps[:-1]) not in later.lists
+        and not isinstance(value_at(root, now, path, scope=ctx.scope), Absent)
     ]
+    return (
+        [p for p in gone if not is_segment_entry(p)],
+        [p for p in gone if is_segment_entry(p)],
+    )
+
+
+def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
+    root, ctx, *_ = case
+    removed, kept = _left_out(case)
+    if removed:
+        event("an item the before named and the after leaves out")
+    if kept:
+        event("a segment entry the after leaves out")
+    for path in removed:
+        assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
+    for path in kept:
+        held = value_at(root, payload, path, scope=ctx.scope)
+        assert not isinstance(held, Absent), path
 
 
 def _under(path: Path, above: Path) -> bool:
@@ -645,7 +686,7 @@ def _under(path: Path, above: Path) -> bool:
 
 
 @PROPERTY_SETTINGS
-@given(three_way_cases(LOOKUP))
+@given(three_way_cases(LOOKUP, drifting=False))
 def test_t1_with_no_drift_the_intent_is_the_two_way_reading_owning_the_before(
     case: ThreeWayCase,
 ) -> None:
@@ -661,6 +702,8 @@ def test_t1_with_no_drift_the_intent_is_the_two_way_reading_owning_the_before(
     assert change.intent == plan_edits(root, now, reading, ctx.scope)
     assert alone.intent == plan_edits(root, now, two_way, ctx.scope)
     assert alone.drift == ()
+    if not change.clashes:
+        _assert_left_out(case, change.payload)
 
 
 @PROPERTY_SETTINGS
@@ -679,13 +722,12 @@ def test_t1_a_place_the_before_stated_and_the_after_leaves_out_is_owned(
         event("the owned places change nothing")
         return
     event("the owned places change the reading")
-    if owned.selecting - stated(root, after, now, ctx.scope).items:
-        event("an item selecting a record is left out")
     judged()
     assert change.intent == plan_edits(root, now, reading, ctx.scope)
     assert change.payload == reading.value or not diff(
         root, reading.value, change.payload, ctx.scope
     )
+    _assert_left_out(case, change.payload)
 
 
 def _adds_a_held_value(
@@ -709,8 +751,20 @@ def _renamed(edit: Set | Replace) -> Set | Replace:
     return replace(edit, path=Path((*steps[:-2], ItemStep(after), steps[-1])))
 
 
-def _list_of(edit: Add | Move) -> Path:
+def _list_of(edit: Add | Move | Remove) -> Path:
     return edit.path if isinstance(edit, Add) else Path(edit.path.steps[:-1])
+
+
+def _drifted_lists(change: Change) -> frozenset[Path]:
+    removed = {e.path for e in change.intent if isinstance(e, Remove)}
+    moved = {e for e in change.intent if isinstance(e, Move)}
+    return frozenset(
+        _list_of(e)
+        for e in change.drift
+        if isinstance(e, Add | Move | Remove)
+        and not (isinstance(e, Remove) and e.path in removed)
+        and not (isinstance(e, Move) and e in moved)
+    )
 
 
 def _under_any(path: Path, places: list[Path]) -> bool:
@@ -832,7 +886,7 @@ def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
     exact = _exact(case, change)
     scope = ctx.scope
     assume(not _adds_a_held_value(root, now, change.intent, scope))
-    unplaced = stated(root, case[3], now, scope).unpositioned
+    unplaced = frozenset(names_of(root, case[3], now, scope).unplaced)
     result, clashes = apply_checked(
         root,
         change.intent,
@@ -842,10 +896,9 @@ def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
         exact=exact,
         unplaced=tuple(unplaced),
     )
-    drifted = drifted_lists(change.intent, change.drift)
     made = {e for e in change.drift if isinstance(e, Move)}
     shared = frozenset(e for e in change.intent if isinstance(e, Move) and e in made)
-    judge = _Judge(root, scope, drifted, exact, now, shared, unplaced)
+    judge = _Judge(root, scope, _drifted_lists(change), exact, now, shared, unplaced)
     refused = [edit for edit in change.intent if judge.run(edit)]
     if refused:
         event("an edit the stored data refuses")
@@ -892,6 +945,42 @@ def test_t5_the_after_document_as_the_before_has_no_intent(
         reject()
     judged()
     assert again.intent == ()
+
+
+def _removes_only(edit: Edit) -> bool:
+    if not isinstance(edit, Set | Replace):
+        return False
+    was, now = edit.before, edit.after
+    return (
+        isinstance(was, list) and isinstance(now, list) and all(i in was for i in now)
+    )
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
+    root, ctx, before, after, now, _ = case
+    change = _three_way(case)
+    assume(not change.clashes)
+    scope = ctx.scope
+    stating = stated(root, after, now, scope)
+    held = stated(root, before, now, scope)
+    named = held.places | held.created | held.items
+    sent = diff(root, now, change.payload, scope)
+    left = [
+        edit
+        for edit in stating.unheld(sent)
+        if isinstance(edit, Add | Move)
+        or not (
+            any(_under(edit.path, place) for place in named)
+            or (edit.path in held.lists and _removes_only(edit))
+        )
+    ]
+    if any(not stating.holds(edit) for edit in sent):
+        event("an edit held by what the before stated")
+    judged()
+    assert left == []
+    _assert_left_out(case, change.payload)
 
 
 def _calls(monkeypatch: pytest.MonkeyPatch, count: int) -> int:

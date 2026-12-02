@@ -10,13 +10,14 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigZscalerIpsec,
 )
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import diff, diff_at
+from pyvelo.engine.diff import EditError, Set, apply, diff, diff_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
     document,
     named,
+    read_document,
     target,
     turn_on_flags,
 )
@@ -42,6 +43,7 @@ from pyvelo.engine.pairing import (
     key_fields,
     pair_items,
     selector_of,
+    value_at,
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
@@ -82,6 +84,7 @@ from pyvelo.engine.text import KeyScalar
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
 from .conform import conforms
+from .document_names import names_of
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS_RULE, qos, qos_rule_place
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
@@ -1250,6 +1253,76 @@ def _dropped(doc: Json, rng: Chooser, share: float) -> Json:
     return doc
 
 
+def _reads(root: Object, ctx: Context, document: Json, stored: Json) -> bool:
+    try:
+        read_document(root, document, stored, ctx=ctx)
+    except DocumentError:
+        return False
+    return True
+
+
+def _afters(
+    before: Json, composed: Json, rng: Chooser, *, dropping: bool
+) -> Iterator[tuple[str, Json]]:
+    first = 2 if dropping else rng.randrange(3)
+    rest = (2, 2) if dropping else (f for f in (0, 1, 2) if f != first)
+    for form in (first, *rest):
+        match form:
+            case 0:
+                yield "the before and a patch", composed
+            case 1:
+                yield (
+                    "the before and a patch, parts dropped",
+                    _dropped(composed, rng, 0.3),
+                )
+            case _:
+                yield (
+                    "the before, parts dropped",
+                    _dropped(before, rng, 0.5 if dropping else 0.3),
+                )
+
+
+def _at_keys(doc: Json, keys: tuple[str, ...]) -> Json | None:
+    for key in keys:
+        if not is_dict(doc) or key not in doc:
+            return None
+        doc = doc[key]
+    return doc
+
+
+def _put_at(doc: Json, keys: tuple[str, ...], value: Json) -> Json:
+    if not keys:
+        return value
+    assert is_dict(doc)
+    return {**doc, keys[0]: _put_at(doc[keys[0]], keys[1:], value)}
+
+
+def _list_drift(
+    root: Object, scope: Scope, after: Json, applied: Json, rng: Chooser
+) -> tuple[Json, Json] | None:
+    names = names_of(root, after, applied, scope)
+    found = [
+        (path, keys)
+        for path, keys in sorted(names.lists.items(), key=lambda pair: str(pair[0]))
+        if keys is not None
+        and isinstance(given := _at_keys(after, keys), list)
+        and given
+        and isinstance(held := value_at(root, applied, path, scope=scope), list)
+        and held
+    ]
+    if not found:
+        return None
+    path, keys = rng.choice(found)
+    given = cast("list[Json]", _at_keys(after, keys))
+    held = cast("list[Json]", value_at(root, applied, path, scope=scope))
+    drifted = held[1:] if len(held) == 1 or chance(rng, 0.5) else held[::-1]
+    try:
+        now = apply(root, [Set(path, held, drifted)], applied, scope)
+    except EditError:
+        return None
+    return _put_at(after, keys, given[:-1]), now
+
+
 @st.composite
 def three_way_cases(
     draw: st.DrawFn,
@@ -1267,20 +1340,24 @@ def three_way_cases(
         before = draw(patches(root, s, scope))
         applied = target(root, before, s, ctx=ctx)
         patch = draw(patches(root, applied, scope))
-        after = compose(root, before, patch)
+        composed = compose(root, before, patch)
     except DocumentError as error:
         event(f"case refused: {error.rule}")
         return reject()
     rng = draw(st.randoms(use_true_random=False))
-    match 2 if dropping else rng.randrange(3):
-        case 0:
-            event("after: the before and a patch")
-        case 1:
-            after = _dropped(after, rng, 0.3)
-            event("after: the before and a patch, parts dropped")
-        case _:
-            after = _dropped(before, rng, 0.5 if dropping else 0.3)
-            event("after: the before, parts dropped")
     now = _drifted(root, applied, rng) if drifting else None
+    stored = applied if now is None else now
+    for form, after in _afters(before, composed, rng, dropping=dropping):
+        if _reads(root, ctx, after, stored):
+            event(f"after: {form}")
+            break
+    else:
+        event("after: no form reads")
+        return reject()
+    if drifting and chance(rng, 0.5):
+        edited = _list_drift(root, scope, after, applied, rng)
+        if edited is not None and _reads(root, ctx, edited[0], edited[1]):
+            event("drift in a list value the after edits")
+            after, now = edited
     event("drift" if now is not None else "no drift")
     return root, ctx, before, after, applied if now is None else now, now is not None

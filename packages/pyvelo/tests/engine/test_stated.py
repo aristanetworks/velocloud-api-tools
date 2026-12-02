@@ -1,5 +1,7 @@
+from typing import Any, cast
+
 import pytest
-from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.engine import choices, layers, pairing
 from pyvelo.engine.diff import Add, Move, Remove, Set
 from pyvelo.engine.document import Context, nest, plan_edits, read_document
@@ -267,7 +269,7 @@ def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
 
 def test_a_fill_holds_only_writing_its_value_where_nothing_is_held() -> None:
     held = rule("Web")
-    held["action"]["edge2CloudRouteAction"]["linkOuterDscpTag"] = "CS5"
+    cast("Any", held)["action"]["edge2CloudRouteAction"]["linkOuterDscpTag"] = "CS5"
     doc = nest(RULES, {"Web": {"network_service": "multipath"}})
     found = stated(QOS, doc, qos(held), PROFILE_QOS)
     tag = _cs0("edge2CloudRouteAction")
@@ -324,3 +326,13 @@ def test_an_object_the_document_creates_holds_only_what_it_states() -> None:
     assert not found.holds(Set(scheduler.child(FieldStep("burst")), ABSENT, 99))
     reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
     assert found.unheld(plan_edits(QOS, s, reading, PROFILE_QOS)) == []
+
+
+def test_a_keyed_list_value_with_an_item_of_no_key_holds_the_whole_list() -> None:
+    root, scope = schema_of(WanData), Scope("edge", "WAN")
+    link: dict[str, Json] = {"addressingVersion": "IPv4", "type": "WIRED", "name": ""}
+    stored: Json = {"links": [{**link, "type": "WIRELESS"}]}
+    doc: Json = {"links": [link, link]}
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    assert stated(root, doc, stored, scope).unheld(edits) == []
