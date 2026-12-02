@@ -1108,7 +1108,7 @@ def _ospf_area_case() -> ThreeWayCase:
     def doc(interface: Json) -> Json:
         return {"models": {"edge5X0": {"routedInterfaces": [interface]}}}
 
-    before = doc({"name": "2", "ospf": {"area": [3, 1]}})
+    before = doc({"name": "2", "ospf": {"area": [3]}})
     after = doc({"name": "2"})
     now = target(DEVICE, before, stored, ctx=ctx)
     return DEVICE, ctx, before, after, now, False
@@ -1120,7 +1120,7 @@ def test_an_area_the_after_leaves_out_resets_to_its_default_and_is_excused() -> 
     change = three_way(root, before, after, now, ctx=ctx)
     assert change.clashes == ()
     sent = diff(root, now, change.payload, ctx.scope)
-    assert [type(e) for e in sent] == [Remove, Remove, Add]
+    assert [type(e) for e in sent] == [Remove, Add]
     assert all(e.path.steps[:6] == OSPF_AREA.steps for e in sent)
     assert value_at(root, change.payload, OSPF_AREA, scope=ctx.scope) == [0]
     left, _ = _unheld_and_unnamed(case, change.payload)

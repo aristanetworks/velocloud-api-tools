@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine.annotations import MostItems
 from pyvelo.engine.diff import (
     diff_at,
 )
@@ -907,6 +908,7 @@ class Reader:
         outcome = self.value(slot, stmt, pinned=pinned, whole=self.whole(within, named))
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
+        _refuse_too_many(slot, outcome)
         if layers.kind(named) != "unconverted" and not layers.writable(
             named, self.scope.layer
         ):
@@ -1862,6 +1864,19 @@ class _Items:
                 raise DocumentError(entry.where, "anchor", {"anchor": anchor.text})
             place_slot(order, entry.slot, to)
         return list_result(old, self.stored, [values[slot] for slot in order])
+
+
+def _refuse_too_many(slot: _Slot, outcome: _Outcome) -> None:
+    most = slot.named.annotation(MostItems)
+    if (
+        most is not None
+        and is_list(outcome)
+        and len(outcome) > most.count
+        and not same_json(outcome, slot.old)
+    ):
+        raise DocumentError(
+            slot.here.path, "invalid", {"type": "too_long", "max_length": most.count}
+        )
 
 
 def _restored(value: Json, stored: Json, chain: tuple[Field, ...]) -> Json:

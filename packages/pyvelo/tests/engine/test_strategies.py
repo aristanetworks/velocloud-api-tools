@@ -505,3 +505,27 @@ def test_an_ike_key_no_variant_knows_is_not_expected() -> None:
     error = DocumentError(_ike_at("bogus"), "unknown_key")
     t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"bogus": 2}})
     assert not _excused(error, css_config(_ZSCALER_READ), t)
+
+
+def _areas(value: Json) -> Iterator[Json]:
+    if is_list(value):
+        for item in value:
+            yield from _areas(item)
+    elif is_dict(value):
+        for key, item in value.items():
+            if key == "ospf" and is_dict(item) and is_list(item.get("area")):
+                yield item["area"]
+            yield from _areas(item)
+
+
+def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
+    drawn = 0
+    for seed in range(150):
+        rng = random.Random(seed)
+        doc = generate(DEVICE, rng, extras=True)
+        for _ in range(4):
+            areas = list(_areas(doc))
+            assert all(len(cast("list[Json]", area)) <= 1 for area in areas)
+            drawn += sum(1 for area in areas if area)
+            doc = edit(DEVICE, doc, rng)
+    assert drawn > 50

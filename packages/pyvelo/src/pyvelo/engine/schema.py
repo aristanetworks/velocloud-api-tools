@@ -33,6 +33,10 @@ from pyvelo.client.models.configuration import (
     WanData,
 )
 from pyvelo.client.models.configuration.common import SegmentMetadata
+from pyvelo.client.models.configuration.device_settings import (
+    LoopbackOspf,
+    RoutedInterfaceOspfBase,
+)
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.core import (
     Layered,
@@ -69,6 +73,7 @@ from pyvelo.engine.annotations import (
     LegacyNormalizer,
     LegacyOverrideFlag,
     Member,
+    MostItems,
     Names,
     NewItemId,
     OwnOrder,
@@ -381,6 +386,25 @@ ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] 
 )
 
 
+ENGINE_MOST_ITEMS: Mapping[tuple[type[BaseModel], str], MostItems] = MappingProxyType(
+    {
+        (RoutedInterfaceOspfBase, "area"): MostItems(1),
+        (LoopbackOspf, "area"): MostItems(1),
+    }
+)
+
+
+def _most_items(cls: type[BaseModel], attr: str) -> MostItems | None:
+    return next(
+        (
+            ENGINE_MOST_ITEMS[base, attr]
+            for base in cls.__mro__
+            if (base, attr) in ENGINE_MOST_ITEMS
+        ),
+        None,
+    )
+
+
 def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
     if (cls, attr) in ENGINE_DEFAULTS:
         return Default(ENGINE_DEFAULTS[cls, attr])
@@ -572,6 +596,8 @@ def _annotations(
         out.append(ENGINE_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
+    if (most := _most_items(cls, attr)) is not None:
+        out.append(most)
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(_written_annotations(fi, where, node))
     return tuple(out)

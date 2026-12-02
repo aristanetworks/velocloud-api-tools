@@ -43,6 +43,8 @@ from .generate import (
     Gen,
     NoVariantError,
     Want,
+    capped,
+    most_items,
     opaque,
     other_scalar,
     shapes,
@@ -105,6 +107,7 @@ class _Sites:
     maps: list[_MapSite] = field(default_factory=list[_MapSite])
     unions: list[_UnionSite] = field(default_factory=list[_UnionSite])
     protected: set[Where] = field(default_factory=set[Where])
+    most: dict[Where, int] = field(default_factory=dict[Where, int])
 
 
 def _protect(sites: _Sites, site: _ListSite) -> None:
@@ -129,6 +132,8 @@ class _At:
 
 def _visit_object(sites: _Sites, node: Object, value: dict[str, Json], at: _At) -> None:
     for f in node.fields:
+        if (most := most_items(f)) is not None:
+            sites.most[(*at.where, f.wire)] = most
         if f.wire in value:
             if not f.required:
                 sites.drops.append(_DropSite(at.where, f.wire, at.tags))
@@ -260,7 +265,9 @@ def add_missing(root: Object, doc: Json, rng: Chooser) -> Value:
         new = (
             None
             if site.field.nullable and chance(rng, NULL)
-            else _fresh_gen(rng).value(site.field.node, 0)
+            else capped(
+                most_items(site.field), _fresh_gen(rng).value(site.field.node, 0)
+            )
         )
         grown = {**found, site.field.wire: new}
         return _checked(doc, put_at(doc, site.where, grown), site.tags)
@@ -291,7 +298,13 @@ def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
         grown = [*site.items[:i], item, *site.items[i:]]
         return _checked(doc, put_at(doc, site.where, grown), site.tags)
 
-    return _first(rng, _walk(root, doc).lists, build)
+    sites = _walk(root, doc)
+    room = [
+        s
+        for s in sites.lists
+        if (most := sites.most.get(s.where)) is None or len(s.items) < most
+    ]
+    return _first(rng, room, build)
 
 
 def move_item(root: Object, doc: Json, rng: Chooser) -> Value:
@@ -440,9 +453,11 @@ def switch_union(root: Object, doc: Json, rng: Chooser) -> Value:
             return ABSENT
         if isinstance(new, Absent):
             return ABSENT
+        new = capped(sites.most.get(site.where), new)
         return _checked(doc, put_at(doc, site.where, new), site.tags)
 
-    return _first(rng, _walk(root, doc).unions, build)
+    sites = _walk(root, doc)
+    return _first(rng, sites.unions, build)
 
 
 def choose_row(root: Object, doc: Json, rng: Chooser) -> Value:

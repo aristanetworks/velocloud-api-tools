@@ -40,6 +40,11 @@ class FixedOnceStored:
 
 
 @dataclass(frozen=True, slots=True)
+class MostItems:
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class NewItemId:
     pass
 
@@ -160,6 +165,7 @@ type Annotation = (
     | OwnOrder
     | ServerOwned
     | FixedOnceStored
+    | MostItems
     | NewItemId
     | Secret
     | Layering
@@ -181,6 +187,7 @@ OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
     ServerOwned: "pyvelo.engine.normalize",
     FixedOnceStored: "pyvelo.engine.normalize",
+    MostItems: "pyvelo.engine.reading",
     NewItemId: "pyvelo.engine.normalize",
     Equivalent: "pyvelo.engine.normalize",
     Readded: "pyvelo.engine.normalize",

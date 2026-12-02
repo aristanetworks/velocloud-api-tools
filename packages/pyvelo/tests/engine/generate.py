@@ -3,7 +3,16 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, same_json
+from pyvelo.engine.annotations import MostItems
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -70,6 +79,17 @@ def integer(rng: Chooser) -> int:
     if chance(rng, 0.2):
         return rng.randrange(-(2**31), 2**31)
     return rng.randrange(-5, 100)
+
+
+def most_items(f: Field) -> int | None:
+    found = f.annotation(MostItems)
+    return None if found is None else found.count
+
+
+def capped(most: int | None, value: Json) -> Json:
+    if most is None or not is_list(value):
+        return value
+    return value[:most]
 
 
 def scalar(node: Scalar, rng: Chooser, *, named: bool = False) -> Json:
@@ -190,7 +210,7 @@ class Gen:
                 out[f.wire] = None
             else:
                 rest = Want(force=tuple(p for p in below if p))
-                found = self.value(f.node, depth + 1, rest)
+                found = capped(most_items(f), self.value(f.node, depth + 1, rest))
                 if found == "" and any(not p for p in below):
                     found = text(self.rng, named=True)
                 out[f.wire] = found
