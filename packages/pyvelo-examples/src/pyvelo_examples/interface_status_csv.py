@@ -4,14 +4,15 @@ Usage:
     uv run --package pyvelo-examples python -m pyvelo_examples.interface_status_csv \
         --env .env --output interfaces.csv
     uv run --package pyvelo-examples python -m pyvelo_examples.interface_status_csv \
-        --env .env --enterprise-id 123 --concurrency 20 --retries 2
+        --env .env --enterprise-id 123 --user-rate-limit 200 --edge-rate-limit 20
 """
 
 import argparse
 import asyncio
 import csv
 import logging
-from collections import Counter
+import math
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import astuple, dataclass, fields
 from pathlib import Path
@@ -24,6 +25,7 @@ from pyvelo.client import (
     VcoWebSocket,
     VcoWebSocketConnectionError,
     VcoWebSocketError,
+    VcoWebSocketValidationError,
     get_vco_credentials,
 )
 from pyvelo.client.enums import EdgeState
@@ -38,6 +40,8 @@ logger = logging.getLogger(__name__)
 _TEST = "INTERFACE_STATUS"
 _NOT_AVAILABLE = "N/A"
 _MAX_REQUESTS_PER_WINDOW = 50
+# The VCO's minute plus a second, for pyvelo's send spacing and network jitter.
+_WINDOW_SECONDS = 61.0
 
 type Status = Literal["ok", "failed", "skipped"]
 
@@ -175,6 +179,43 @@ class InterfaceRow:
     detail: str = ""
 
 
+class _SendWindow:
+    """The send times within the last window, under a limit of *limit* sends."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit: int = limit
+        self.sent: deque[float] = deque()
+
+    def wait(self, now: float) -> float:
+        while self.sent and now - self.sent[0] >= _WINDOW_SECONDS:
+            _ = self.sent.popleft()
+        if len(self.sent) < self.limit:
+            return 0.0
+        return self.sent[0] + _WINDOW_SECONDS - now
+
+
+class DiagnosticRateLimiter:
+    """The VCO's diagnostic limits: per user a minute, and per edge a minute."""
+
+    def __init__(self, per_user: int, per_edge: int) -> None:
+        """*per_user* requests a minute in all, and *per_edge* to any one edge."""
+        self._user: _SendWindow = _SendWindow(per_user)
+        self._per_edge: int = per_edge
+        self._edges: dict[UUID, _SendWindow] = {}
+
+    async def acquire(self, logical_id: UUID) -> None:
+        """Wait until a request to *logical_id* is within both limits, then count it."""
+        edge = self._edges.setdefault(logical_id, _SendWindow(self._per_edge))
+        loop = asyncio.get_running_loop()
+        while (delay := max(self._user.wait(loop.time()), edge.wait(loop.time()))) > 0:
+            logger.debug("Rate limit: waiting %.1fs to send to %s", delay, logical_id)
+            await asyncio.sleep(delay)
+        # No await between the last check and these appends, so no lock is needed.
+        now = loop.time()
+        self._user.sent.append(now)
+        edge.sent.append(now)
+
+
 @dataclass
 class InterfaceStatusArgs:
     """Typed argparse namespace and defaults for omitted options."""
@@ -185,6 +226,8 @@ class InterfaceStatusArgs:
     concurrency: int = 10
     timeout: float = 60.0
     retries: int = 1
+    user_rate_limit: int = 100
+    edge_rate_limit: int = 10
     verbose: bool = False
 
 
@@ -230,10 +273,41 @@ def interface_rows(edge: Edge, result: InterfaceStatusResult) -> list[InterfaceR
     return rows or [_edge_row(edge, "ok", "no routed or modem interfaces reported")]
 
 
+async def run_interface_status(
+    ws: VcoWebSocket,
+    edge: Edge,
+    logical_id: UUID,
+    limiter: DiagnosticRateLimiter,
+    args: InterfaceStatusArgs,
+) -> object:
+    """Send INTERFACE_STATUS until it answers or retries run out; each send counts."""
+    attempt = 0
+    while True:
+        await limiter.acquire(logical_id)
+        try:
+            return await ws.run_diagnostic(
+                logical_id, _TEST, resformat="JSON", timeout=args.timeout
+            )
+        except VcoWebSocketValidationError:
+            raise
+        except VcoWebSocketError as exc:
+            if attempt >= args.retries:
+                raise
+            attempt += 1
+            logger.warning(
+                "%s on %s failed (attempt %d), retrying: %s",
+                _TEST,
+                edge.name,
+                attempt,
+                exc,
+            )
+
+
 async def collect_edge(
     ws: VcoWebSocket,
     edge: Edge,
     semaphore: asyncio.Semaphore,
+    limiter: DiagnosticRateLimiter,
     args: InterfaceStatusArgs,
 ) -> list[InterfaceRow]:
     """Run INTERFACE_STATUS on one edge; a failure becomes a row, never an exception."""
@@ -245,13 +319,7 @@ async def collect_edge(
     async with semaphore:
         logger.info("Running %s on %s", _TEST, edge.name)
         try:
-            reply = await ws.run_diagnostic(
-                edge.logical_id,
-                _TEST,
-                resformat="JSON",
-                timeout=args.timeout,
-                max_retries=args.retries,
-            )
+            reply = await run_interface_status(ws, edge, edge.logical_id, limiter, args)
             result = parse_interface_status(reply)
         except VcoWebSocketError as exc:
             logger.warning("%s on %s failed: %s", _TEST, edge.name, exc)
@@ -289,9 +357,18 @@ async def write_csv(
     writer = csv.writer(out)
     writer.writerow([f.name for f in fields(InterfaceRow)])
     semaphore = asyncio.Semaphore(args.concurrency)
+    limiter = DiagnosticRateLimiter(args.user_rate_limit, args.edge_rate_limit)
+    connected = sum(edge.state == EdgeState.CONNECTED for edge in edges)
+    if connected > args.user_rate_limit:
+        logger.info(
+            "%d connected edges at %d diagnostics a minute: about %d minutes",
+            connected,
+            args.user_rate_limit,
+            math.ceil(connected / args.user_rate_limit) - 1,
+        )
     edge_statuses: Counter[Status] = Counter()
     for finished in asyncio.as_completed(
-        [collect_edge(ws, edge, semaphore, args) for edge in edges]
+        [collect_edge(ws, edge, semaphore, limiter, args) for edge in edges]
     ):
         rows = await finished
         writer.writerows([_csv_safe(v) for v in astuple(row)] for row in rows)
@@ -336,6 +413,16 @@ def parse_args(argv: Sequence[str] | None = None) -> InterfaceStatusArgs:
         "--retries",
         type=_at_least(0),
         help="Retries of a timed-out or dropped diagnostic (default: 1)",
+    )
+    _ = parser.add_argument(
+        "--user-rate-limit",
+        type=_at_least(1),
+        help="VCO limit on diagnostics per user per minute (default: 100)",
+    )
+    _ = parser.add_argument(
+        "--edge-rate-limit",
+        type=_at_least(1),
+        help="VCO limit on diagnostics per edge per minute (default: 10)",
     )
     _ = parser.add_argument(
         "--verbose", "-v", action="store_true", help="Debug logging"
