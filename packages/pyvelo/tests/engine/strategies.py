@@ -1316,6 +1316,7 @@ def _list_drift(
         and given
         and isinstance(held := value_at(root, applied, path, scope=scope), list)
         and held
+        and not any(item in held[i + 1 :] for i, item in enumerate(held))
     ]
     if not found:
         return None

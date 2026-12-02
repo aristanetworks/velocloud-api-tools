@@ -1,7 +1,13 @@
+from typing import Any, cast
+
 import pytest
-from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
+from pyvelo.client.models.configuration import (
+    DeviceSettingsData,
+    FirewallData,
+    ImageUpdateData,
+)
 from pyvelo.engine.change import three_way
-from pyvelo.engine.diff import Add, apply, apply_checked, diff
+from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -443,4 +449,45 @@ def test_an_anchor_on_an_item_the_after_leaves_out_reads() -> None:
     before: Json = {"inbound": {"b": {"_position": {"after": "1"}}}}
     after: Json = {"inbound": {"a": {"name": "a", **rule, "_position": {"after": "b"}}}}
     now = target(root, before, stored, ctx=ctx)
+    three_way(root, before, after, now, ctx=ctx)
+
+
+def _firmware(families: list[str]) -> dict[str, Json]:
+    return {
+        "build_number": "",
+        "profile_device_family": "",
+        "profile_version": "",
+        "software_package_id": 0,
+        "software_package_name": "",
+        "version": "",
+        "window_duration_mins": 0,
+        "windowed": False,
+        "devicefamily": list[Json](families),
+    }
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=EditError,
+    reason="a checked apply in a list of repeated values moves an item after itself",
+)
+def test_a_list_of_repeated_values_the_vco_reordered_applies_checked() -> None:
+    root = schema_of(ImageUpdateData)
+    ctx = Context(Scope("edge", "imageUpdate"))
+    start: dict[str, Json] = {
+        **_firmware([]),
+        "build_number": "a",
+        "scheduled_start_time": {
+            "day_of_week": 0,
+            "specified": False,
+            "time_of_day_mins": 0,
+            "use_edge_time_zone": False,
+        },
+        "modem_firmware": _firmware([]),
+        "factory_firmware": _firmware([]),
+    }
+    before: Json = {**start, "platform_firmware": _firmware(["", "1", "", "a", ""])}
+    after: Json = {**start, "platform_firmware": _firmware(["1", "1", "", "a", ""])}
+    now = target(root, before, {}, ctx=ctx)
+    cast("Any", now)["platformFirmware"]["devicefamily"] = ["1", "", "a", "", ""]
     three_way(root, before, after, now, ctx=ctx)
