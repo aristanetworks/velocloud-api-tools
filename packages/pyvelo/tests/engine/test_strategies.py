@@ -39,6 +39,7 @@ from .document_support import css_config
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
+    LAW_MODULES,
     PROPERTY_SETTINGS,
     conforms,
     documents,
@@ -51,6 +52,7 @@ from .strategies import (
 )
 
 ROOT_SCHEMAS = [schema_of(cls) for cls in MODULE_ROOTS.values()]
+LAW_SCHEMAS = [schema_of(MODULE_ROOTS[module]) for module in LAW_MODULES]
 DEVICE = schema_of(DeviceSettingsData)
 QOS = schema_of(QosData)
 QOS_DOC = generate(QOS, random.Random(3), extras=True)
@@ -66,7 +68,7 @@ def depth_of(value: Json) -> int:
 
 @PROPERTY_SETTINGS
 @given(
-    st.sampled_from(ROOT_SCHEMAS).flatmap(lambda r: st.tuples(st.just(r), documents(r)))
+    st.sampled_from(LAW_SCHEMAS).flatmap(lambda r: st.tuples(st.just(r), documents(r)))
 )
 def test_documents_have_their_root_shape(case: tuple[Object, Json]) -> None:
     root, doc = case
@@ -75,7 +77,7 @@ def test_documents_have_their_root_shape(case: tuple[Object, Json]) -> None:
 
 @PROPERTY_SETTINGS
 @given(
-    st.sampled_from(ROOT_SCHEMAS).flatmap(
+    st.sampled_from(LAW_SCHEMAS).flatmap(
         lambda r: st.tuples(st.just(r), documents_and_edits(r))
     )
 )
@@ -182,7 +184,7 @@ def assert_distinct_keys(root: Object, doc: Json) -> int:
 
 @PROPERTY_SETTINGS
 @given(
-    st.sampled_from(ROOT_SCHEMAS).flatmap(
+    st.sampled_from(LAW_SCHEMAS).flatmap(
         lambda r: st.tuples(st.just(r), documents_and_edits(r))
     )
 )

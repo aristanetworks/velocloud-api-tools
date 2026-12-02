@@ -35,7 +35,7 @@ from pyvelo.engine.writing import document as written_document
 
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
 from .laws import judged
-from .strategies import PROPERTY_SETTINGS, documents, strip_secrets
+from .strategies import LAW_MODULES, PROPERTY_SETTINGS, documents, strip_secrets
 from .test_alt_key_workflows import NEIGHBORS
 from .test_names import LOOKUP
 from .test_target_lists import rule
@@ -419,7 +419,7 @@ _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
 @st.composite
 def rule_cases(draw: st.DrawFn) -> RuleCase:
-    module = draw(st.sampled_from(["QOS", "firewall"]))
+    module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     s = strip_secrets(root, draw(documents(root)))

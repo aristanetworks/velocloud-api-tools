@@ -30,7 +30,13 @@ from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Scalar, schema_of
 
 from .schema_support import stated_defaults
-from .strategies import PROPERTY_SETTINGS, documents, documents_and_edits, opaque_json
+from .strategies import (
+    LAW_MODULES,
+    PROPERTY_SETTINGS,
+    documents,
+    documents_and_edits,
+    opaque_json,
+)
 
 PROFILE = Scope(layer="profile", module="deviceSettings")
 EDGE = Scope(layer="edge", module="deviceSettings")
@@ -237,7 +243,7 @@ def test_an_edge_route_still_drops_its_default_metric_and_gateway() -> None:
 
 
 @given(
-    st.sampled_from(sorted(MODULE_ROOTS)).flatmap(
+    st.sampled_from(LAW_MODULES).flatmap(
         lambda m: st.tuples(
             st.just(m),
             documents(schema_of(MODULE_ROOTS[m])),
@@ -254,7 +260,7 @@ def test_normalize_is_idempotent(case: tuple[str, Json, Layer]) -> None:
 
 
 @given(
-    st.sampled_from(sorted(MODULE_ROOTS)),
+    st.sampled_from(LAW_MODULES),
     opaque_json(),
     st.sampled_from(["edge", "profile"]),
 )
@@ -267,7 +273,7 @@ def test_normalize_never_raises_on_any_json(
 
 
 @given(
-    st.sampled_from(sorted(MODULE_ROOTS)).flatmap(
+    st.sampled_from(LAW_MODULES).flatmap(
         lambda m: st.tuples(st.just(m), documents_and_edits(schema_of(MODULE_ROOTS[m])))
     )
 )

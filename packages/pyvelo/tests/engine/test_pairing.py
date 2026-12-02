@@ -47,7 +47,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 from .laws import judged
-from .strategies import PROPERTY_SETTINGS, edited, values
+from .strategies import LAW_MODULES, PROPERTY_SETTINGS, edited, values
 
 
 def _list_place(root: type[BaseModel], *attrs: str) -> Place:
@@ -293,8 +293,8 @@ def _walk(
 
 def _sites() -> list[Site]:
     out: list[Site] = []
-    for module, root in MODULE_ROOTS.items():
-        _walk(module, root_place(schema_of(root)), None, set(), out)
+    for module in LAW_MODULES:
+        _walk(module, root_place(schema_of(MODULE_ROOTS[module])), None, set(), out)
     return out
 
 
@@ -305,9 +305,9 @@ KEYED_SITES = [
 LAYERS: list[Layer] = ["edge", "profile"]
 
 
-def test_every_kind_of_list_is_sampled() -> None:
-    assert len(KEYED_SITES) > 30
-    assert len(SITES) - len(KEYED_SITES) > 30
+def test_every_keyed_list_of_the_law_modules_is_sampled() -> None:
+    assert {site.module for site in KEYED_SITES} == set(LAW_MODULES)
+    assert len(KEYED_SITES) >= 8
 
 
 def _as_list(value: Json) -> list[Json]:

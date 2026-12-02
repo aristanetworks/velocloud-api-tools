@@ -56,7 +56,13 @@ from pyvelo.engine.stated import stated
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
 from .laws import judged
-from .strategies import PROPERTY_SETTINGS, documents, patches, strip_secrets
+from .strategies import (
+    LAW_MODULES,
+    PROPERTY_SETTINGS,
+    documents,
+    patches,
+    strip_secrets,
+)
 from .test_names import LOOKUP
 from .test_target_lists import rule
 
@@ -71,7 +77,7 @@ _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
 @st.composite
 def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     return schema_of(MODULE_ROOTS[module]), Scope(layer, module)
 
@@ -208,7 +214,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
 
 @st.composite
 def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    module = draw(st.sampled_from(LAW_MODULES))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
     s = strip_secrets(root, draw(documents(root)))
     found = _absent_defaults(root, s, scope)

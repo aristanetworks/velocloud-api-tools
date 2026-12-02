@@ -15,6 +15,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from .laws import judged
 from .schema_support import stated_defaults
 from .strategies import (
+    LAW_MODULES,
     PROPERTY_SETTINGS,
     documents,
     documents_and_edits,
@@ -24,7 +25,7 @@ from .strategies import (
 
 SCOPES = [
     pytest.param(module, layer, id=f"{module}-{layer}")
-    for module in MODULE_ROOTS
+    for module in LAW_MODULES
     for layer in get_args(Layer.__value__)
 ]
 

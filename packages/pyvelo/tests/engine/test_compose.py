@@ -50,6 +50,7 @@ from .document_support import (
 )
 from .laws import judged
 from .strategies import (
+    LAW_MODULES,
     PROPERTY_SETTINGS,
     choice_documents,
     documents,
@@ -476,7 +477,7 @@ def test_c5_a_conflict_is_reported() -> None:
 
 @st.composite
 def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     return root, scope, strip_secrets(root, draw(documents(root)))

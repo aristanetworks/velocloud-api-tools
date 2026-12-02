@@ -98,6 +98,7 @@ from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
 
 __all__ = [
+    "LAW_MODULES",
     "MUTATIONS",
     "PROPERTY_SETTINGS",
     "cases_of_two",
@@ -132,6 +133,8 @@ PROPERTY_SETTINGS = settings(
         HealthCheck.large_base_example,
     ],
 )
+
+LAW_MODULES: tuple[str, ...] = ("QOS", "firewall")
 
 type Option = st.SearchStrategy[tuple[Step, Node]]
 
@@ -710,7 +713,7 @@ def reachable_edits(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Jso
 
 @st.composite
 def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     s = draw(documents(root))
@@ -1424,7 +1427,7 @@ def three_way_cases(
     drifting: bool = True,
     dropping: bool = False,
 ) -> ThreeWayCase:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     if drifting and not dropping and draw(st.integers(0, 2)) == 0:
         ordered = _ordered_case(

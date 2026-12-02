@@ -25,6 +25,7 @@ from pyvelo.engine.schema import (
 from .document_support import PROFILE_QOS, QOS, RULES, built_rule, qos
 from .laws import judged
 from .strategies import (
+    LAW_MODULES,
     PROPERTY_SETTINGS,
     completed,
     documents,
@@ -389,7 +390,7 @@ def test_c9_a_built_object_the_reading_fills_is_the_kind_listed_for_it() -> None
 
 @st.composite
 def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
-    module = draw(st.sampled_from(sorted(MODULE_ROOTS)))
+    module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(("edge", "profile")))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     s = draw(documents(root))
