@@ -14,6 +14,7 @@ from pyvelo.engine.document import (
     compose,
     conflicts,
     document,
+    plan_edits,
     read_document,
     target,
 )
@@ -506,3 +507,24 @@ def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
     }
     now: Json = {"segments": [{"segment": {"name": "1"}, "dns": dns}]}
     three_way(root, before, after, now, ctx=ctx)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="deferred to the device-settings phase: a filter with a new-item id "
+    "nested under a replaced segment gets a fresh id on every read",
+)
+def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again() -> (
+    None
+):
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("edge", "deviceSettings")
+    ctx = Context(scope)
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
+    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
+    bgp: Json = {"enabled": True, "filters": {"f1": {}}}
+    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
+    first = read_document(root, d, s, ctx=ctx)
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()

@@ -1619,12 +1619,12 @@ class _Items:
     ) -> None:
         step = item_step(self.here, self.stored, index, self.scope)
         where = self.here.path.child(step)
+        if statement.op in {"add", "merge"} and self.exact:
+            statement = replace(statement, op="replace")
         if statement.op == "add" and self.reader.applied:
             statement = replace(statement, op="merge")
         if statement.op == "add":
             raise DocumentError(where, "exists")
-        if statement.op == "merge" and self.exact:
-            statement = replace(statement, op="replace")
         if index in self.named:
             names: list[Json] = [self.by[index], statement.selector.text]
             raise DocumentError(where, "duplicate", {"names": names})

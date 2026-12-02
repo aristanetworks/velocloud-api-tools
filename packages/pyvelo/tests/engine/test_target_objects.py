@@ -24,6 +24,7 @@ from pyvelo.engine.document import (
     DocumentError,
     Reading,
     address,
+    compose,
     nest,
     plan_edits,
     read_document,
@@ -556,6 +557,18 @@ def test_an_item_named_under_an_exact_object_keeps_its_id_when_read_again() -> N
     first = read_document(DEVICE, _BGP_DOC, s, ctx=ctx)
     t = apply(DEVICE, plan_edits(DEVICE, s, first, EDGE_DS), s, EDGE_DS)
     again = read_document(DEVICE, _BGP_DOC, t, ctx=ctx)
+    assert plan_edits(DEVICE, t, again, EDGE_DS) == ()
+
+
+def test_an_exact_object_composed_over_a_null_adds_by_name_and_applies_again() -> None:
+    ctx = Context(EDGE_DS)
+    s: Json = {"segments": [{"segment": _BGP_SEGMENT, "bgp": {"enabled": True}}]}
+    cleared: Json = {"segments": {"Global Segment": {"bgp": None}}}
+    added: Json = {"enabled": True, "filters": {"f1": {"_op": "add"}}}
+    d = compose(DEVICE, cleared, {"segments": {"Global Segment": {"bgp": added}}})
+    first = read_document(DEVICE, d, s, ctx=ctx)
+    t = apply(DEVICE, plan_edits(DEVICE, s, first, EDGE_DS), s, EDGE_DS)
+    again = read_document(DEVICE, d, t, ctx=ctx)
     assert plan_edits(DEVICE, t, again, EDGE_DS) == ()
 
 
