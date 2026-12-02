@@ -143,12 +143,27 @@ def test_a_field_the_before_stated_and_the_after_leaves_out_takes_its_default() 
     assert change.drift == ()
 
 
-def test_a_field_with_no_default_the_after_leaves_out_has_its_key_removed() -> None:
+def test_a_field_with_no_default_the_after_leaves_out_is_released() -> None:
     before = _rules({"Web": {"action": {"routePolicy": "auto"}}})
     now = _applied(before, qos(rule("Web")))
     assert _rule_at(now, "Web")["action"]["routePolicy"] == "auto"
     change = _qos(before, _rules({"Web": {}}), now)
-    assert "routePolicy" not in _rule_at(change.payload, "Web")["action"]
+    assert change.intent == ()
+    assert change.payload == now
+    where = RULES.child(ItemStep("Web")).child(FieldStep("action"))
+    assert [(n.path, n.rule) for n in change.notes] == [
+        (where.child(FieldStep("routePolicy")), "released")
+    ]
+
+
+@pytest.mark.parametrize("service", ["ssh", "snmp"])
+def test_dropping_a_required_field_with_no_default_keeps_it(service: str) -> None:
+    before: Json = {"services": {service: {"enabled": True}}}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    change = three_way(FIREWALL, before, {}, now, ctx=FW_CTX)
+    assert (change.intent, change.clashes) == ((), ())
+    assert change.payload == now
+    assert [n.rule for n in change.notes] == ["released"]
 
 
 def test_an_edge_inheritable_field_the_after_leaves_out_inherits() -> None:
@@ -218,6 +233,21 @@ def test_a_segment_entry_the_before_added_is_kept_when_the_after_leaves_it_out()
         "Global Segment"
     )
     assert _fw_names(change.payload) == []
+
+
+@pytest.mark.parametrize(
+    "after",
+    [{"segments": {"Global Segment": {"rules": {"Web": {"match": {"dscp": 1}}}}}}, {}],
+    ids=["mapping form", "nothing"],
+)
+def test_a_segment_entry_selector_in_the_before_is_never_owned(after: Json) -> None:
+    web: Json = {"name": "Web", "match": {"dscp": 1}}
+    before: Json = {"segments": [{**GLOBAL, "rules": [web]}]}
+    now = _applied(before, qos(rule("Web")))
+    change = _qos(before, after, now)
+    assert change.clashes == ()
+    assert [type(e) for e in change.intent] == ([] if after else [Remove])
+    assert cast("Any", change.payload)["segments"][0]["segment"] == GLOBAL["segment"]
 
 
 def _filters(*names: str) -> Json:
@@ -391,6 +421,59 @@ def test_no_before_document_is_the_two_way_reading() -> None:
     assert change.drift == ()
     assert diff(QOS, now, change.payload, PROFILE_QOS) == change.intent
     assert diff(QOS, _applied(after, now), change.payload, PROFILE_QOS) == ()
+
+
+@pytest.mark.parametrize(
+    ("after", "edits"),
+    [
+        ({"Web": {"match": {"dscp": 10}}}, []),
+        ({"Web": {"match": {"dscp": 12}}}, [Set]),
+        ({}, [Remove]),
+    ],
+    ids=["restated", "edited", "dropped"],
+)
+def test_an_add_in_the_before_counts_as_done(after: Json, edits: list[type]) -> None:
+    before = _rules({"Web": {"_op": "add", "match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail")))
+    change = _qos(before, _rules(after), now)
+    assert [type(e) for e in change.intent] == edits
+    assert (change.drift, change.clashes) == ((), ())
+
+
+def test_an_add_of_a_new_item_in_the_before_reads_as_the_item_it_made() -> None:
+    before = _rules({"+a": {"_op": "add", "name": "New", "match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail")))
+    change = _qos(before, _rules({"New": {"match": {"dscp": 10}}}), now)
+    assert (change.intent, change.drift, change.notes) == ((), (), ())
+
+
+def test_a_before_placement_whose_anchor_the_vco_deleted_is_dropped() -> None:
+    before = _rules({"Web": {"_position": {"before": "Mail"}, "match": {"dscp": 10}}})
+    now = _applied(before, qos(rule("Mail"), rule("Web"), rule("Voice")))
+    del qos_rules(now)[1]
+    change = _qos(before, _rules({"Web": {"match": {"dscp": 12}}}), now)
+    assert [type(e) for e in change.intent] == [Set]
+    assert (change.drift, change.clashes) == ((), ())
+    assert _names(change.payload) == ["Web", "Voice"]
+
+
+def test_a_before_not_idempotent_to_read_again_is_noted() -> None:
+    web_id = str(uuid.UUID(int=1))
+    stored = _firewall(_fw_rule("Web", ruleLogicalId=web_id))
+    before = _outbound({web_id: {"name": "Web2"}})
+    now = target(FIREWALL, before, stored, ctx=FW_CTX)
+    change = three_way(FIREWALL, before, _outbound({"Web2": {}}), now, ctx=FW_CTX)
+    assert [(n.path, n.rule) for n in change.notes] == [
+        (OUTBOUND.child(ItemStep("Web2")), "not_idempotent")
+    ]
+
+
+def test_a_refusal_reading_the_before_names_the_before() -> None:
+    now = qos(rule("Web"))
+    with pytest.raises(DocumentError) as raised:
+        _ = _qos(_rules({"Web": {"_was": "Old"}}), {}, now)
+    assert raised.value.rule == "directive"
+    assert raised.value.data["document"] == "before"
 
 
 def _imports(source: str) -> set[str]:

@@ -23,6 +23,7 @@ from pyvelo.engine.pairing import (
     key_of,
     pair_document,
     pair_items,
+    selector_fields,
     selects_record,
 )
 from pyvelo.engine.parsed import (
@@ -89,11 +90,12 @@ class StatedPlaces:
     chosen: tuple[ChoiceStated, ...] = ()
     scope: Scope = field(default_factory=Scope)
     selecting: frozenset[Path] = frozenset()
+    selectors: frozenset[Path] = frozenset()
 
     @property
     def owned(self) -> frozenset[Path]:
-        """Every stated place and item, but for items that select a record."""
-        return (self.places | self.items) - self.selecting
+        """Every stated place and item, but for record selections and item selectors."""
+        return (self.places | self.items) - self.selecting - self.selectors
 
     def __or__(self, other: "StatedPlaces") -> "StatedPlaces":
         return StatedPlaces(
@@ -117,6 +119,7 @@ class StatedPlaces:
             (*self.chosen, *other.chosen),
             self.scope,
             self.selecting | other.selecting,
+            self.selectors | other.selectors,
         )
 
     def says(self, path: Path) -> bool:
@@ -367,6 +370,7 @@ class _Walk:
     merged: set[Path] = field(default_factory=set[Path])
     chosen: list[ChoiceStated] = field(default_factory=list[ChoiceStated])
     selecting: set[Path] = field(default_factory=set[Path])
+    selectors: set[Path] = field(default_factory=set[Path])
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
@@ -390,6 +394,7 @@ class _Walk:
             tuple(self.chosen),
             self.scope,
             frozenset(self.selecting),
+            frozenset(self.selectors),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -493,6 +498,8 @@ class _Walk:
         self.items.add(path)
         if selects_record(at):
             self.selecting.add(path)
+        for chain in selector_fields(at):
+            self.selectors.add(Path((*path.steps, *(FieldStep(f.wire) for f in chain))))
 
     def list_items(self, at: Place, items: Items, held: Value) -> None:
         stored = held if is_list(held) else []

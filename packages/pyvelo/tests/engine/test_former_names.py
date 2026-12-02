@@ -44,6 +44,7 @@ WEB_ID = "11111111-1111-4111-8111-111111111111"
 MAIL_ID = "22222222-2222-4222-8222-222222222222"
 NOBODY_ID = "99999999-9999-4999-8999-999999999999"
 CTX = Context(PROFILE_QOS)
+GLOBAL_ENTRY: Json = {"segment": {"segmentId": 0, "name": "Global Segment"}}
 
 
 def _plan(document: Json, stored: Json) -> tuple[Set, ...]:
@@ -211,6 +212,40 @@ def test_a_segment_entry_selected_by_its_id_is_still_edited() -> None:
         target(QOS, document, _two_segments(), ctx=CTX),
     )
     assert found["segments"][1]["segment"] == {"segmentId": 1, "name": "Guest"}
+
+
+@pytest.mark.parametrize(
+    "segments",
+    [
+        {
+            "Global Segment": {"_op": "delete"},
+            "Other": {"_op": "add", "segment": {"segmentId": 0, "name": "Other"}},
+        },
+        {"Guest": {"segment": {"segmentId": 7, "name": "Guest"}}},
+        [GLOBAL_ENTRY, {"segment": {"segmentId": 7, "name": "Guest"}}],
+    ],
+    ids=["an old id under a new name", "a pair of no record", "a list value"],
+)
+def test_a_segment_entry_must_name_a_loaded_segment_record(segments: Json) -> None:
+    stored: Json = {"segments": [GLOBAL_ENTRY]}
+    ctx = Context(PROFILE_FW, names=LOOKUP)
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(FIREWALL, {"segments": segments}, stored, ctx=ctx)
+    assert raised.value.rule == "record"
+    assert raised.value.data["record"] == "segment"
+    plain = Context(PROFILE_FW)
+    assert read_document(FIREWALL, {"segments": segments}, stored, ctx=plain)
+
+
+@pytest.mark.parametrize(
+    "guest", [{"segment": {"segmentId": 3, "name": "Guest"}}, {}], ids=["pair", "name"]
+)
+def test_a_segment_entry_that_names_its_record_is_added(guest: Json) -> None:
+    stored: Json = {"segments": [GLOBAL_ENTRY]}
+    ctx = Context(PROFILE_FW, names=LOOKUP)
+    found = target(FIREWALL, {"segments": {"Guest": guest}}, stored, ctx=ctx)
+    added = cast("dict[str, list[dict[str, dict[str, Json]]]]", found)["segments"][1]
+    assert (added["segment"]["name"], added["segment"]["segmentId"]) == ("Guest", 3)
 
 
 def _segment_named_zero() -> Json:

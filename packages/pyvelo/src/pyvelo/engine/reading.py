@@ -40,8 +40,11 @@ from pyvelo.engine.names import (
     canonical_key,
     fill_named,
     hub_entries,
+    is_loaded,
     is_name,
     loaded,
+    names_of,
+    record_of,
     resolve_text,
     service_named,
 )
@@ -49,6 +52,7 @@ from pyvelo.engine.normalize import (
     canon,
     default_of,
     fixed_change,
+    fixed_record,
     is_owned,
     new_item_id_field,
     own_order,
@@ -72,6 +76,8 @@ from pyvelo.engine.pairing import (
     pair_document,
     position_of,
     selection,
+    selector_fields,
+    selects_record,
     typed_text,
 )
 from pyvelo.engine.parsed import (
@@ -558,6 +564,7 @@ class Reader:
     ctx: Context
     strict_names: bool = False
     owns: Owns = ()
+    applied: bool = False
     pins: list[Path] = field(default_factory=list[Path])
     notes: list[Note] = field(default_factory=list[Note])
     segments: list[int | None] = field(default_factory=list[int | None])
@@ -639,7 +646,8 @@ class Reader:
             return parse_at(there, value, self.scope)
         default = default_of(named, self.scope)
         if isinstance(default, Absent):
-            return Null(there.path, "remove")
+            self.notes.append(Note(there.path, "released"))
+            return None
         return parse_at(there, default, self.scope)
 
     def unstated(
@@ -1194,6 +1202,7 @@ class Reader:
                 raise DocumentError(at.path, item.rule)
             if was is None:
                 result.append(self.built(at, item, prof, step_text(step)))
+                self.refuse_unrecorded(here, at.path, result[-1])
                 self.close(here, at.path, result[-1], stored)
                 if _unkeyed(node, here, result[-1], self.scope):
                     self.note(at.path, "not_idempotent")
@@ -1201,6 +1210,28 @@ class Reader:
                 result.append(self.item(at, item, stored[was], prof))
                 self.refuse_fixed(here, at, stored[was], result[-1])
         return list_result(old, stored, result)
+
+    def refuse_unrecorded(self, here: Place, where: Path, value: Json) -> None:
+        """Refuse a new record selection whose name and ID are not one loaded record."""
+        if not selects_record(here):
+            return
+        match selector_fields(here):
+            case ((*_, name_field) as by_name, (*_, id_field) as by_id):
+                pass
+            case _:
+                return
+        names, found, given = self.ctx.names, names_of(name_field), names_of(id_field)
+        if found is None or given is None or given.attribute is None:
+            return
+        if names is None or not is_loaded(names, found.identity):
+            return
+        name, wanted = _along(value, by_name), _along(value, by_id)
+        record = None
+        if isinstance(name, str):
+            record = record_of(names, found.identity, name)
+        if record is None or getattr(record, given.attribute) != wanted:
+            kind = fixed_record(name_field) or "record"
+            raise DocumentError(where, "record", {"record": kind, kind: name})
 
     def refuse_fixed(self, here: Place, at: Place, stored: Json, value: Json) -> None:
         record = fixed_change(at, stored, value, self.scope)
@@ -1528,8 +1559,22 @@ class _Items:
     def fresh(self, where: Path, statement: ItemStatement) -> None:
         if statement.op != "add":
             raise DocumentError(where, "directive")
+        held = self.made(statement)
+        if len(held) == 1:
+            merged = replace(statement, op="merge")
+            self.existing(held[0], merged, unstable=False)
+            return
         self.reader.note(where, "not_idempotent")
         self.add(where, statement, _body(statement), statement.selector.text)
+
+    def made(self, statement: ItemStatement) -> tuple[int, ...]:
+        """The stored item an applied add of a new-form item made, by its stated key."""
+        if not self.reader.applied or statement.body is None:
+            return ()
+        key = key_of(self.here, wire_json(statement.body), self.scope)
+        if key is None:
+            return ()
+        return holding(self.here, self.stored, key, self.scope, by_alt=False)
 
     def existing(
         self,
@@ -1541,12 +1586,22 @@ class _Items:
     ) -> None:
         step = item_step(self.here, self.stored, index, self.scope)
         where = self.here.path.child(step)
+        if statement.op == "add" and self.reader.applied:
+            statement = replace(statement, op="merge")
         if statement.op == "add":
             raise DocumentError(where, "exists")
         if index in self.named:
             names: list[Json] = [self.by[index], statement.selector.text]
             raise DocumentError(where, "duplicate", {"names": names})
         self.by[index] = statement.selector.text
+        if (
+            statement.op == "merge"
+            and statement.position is None
+            and not self.objects
+            and self.reader.applied
+        ):
+            self.named[index] = where
+            return
         if statement.op == "merge" and statement.position is None and not self.objects:
             raise DocumentError(where, "directive")
         if statement.op == "replace" and not self.objects:
@@ -1608,6 +1663,7 @@ class _Items:
             raise DocumentError(where, "directive")
         else:
             value = self.reader.scalar(at, shown, self.here.field)
+        self.reader.refuse_unrecorded(self.here, where, value)
         key = _added_key(self.here, value, self.scope)
         if key is not None:
             if key_text(key) in self.keys:
@@ -1658,7 +1714,13 @@ class _Items:
             return None
         if position.anchor is None:
             return To(position.edge)
-        return To(position.edge, self.anchor(where, position.anchor, slot))
+        if not self.reader.applied:
+            return To(position.edge, self.anchor(where, position.anchor, slot))
+        try:
+            found = self.anchor(where, position.anchor, slot)
+        except DocumentError:
+            return None
+        return None if found in self.deleted() else To(position.edge, found)
 
     def anchor(self, where: Path, anchor: Selector, slot: int) -> int:
         found = self.find(self.stored, anchor).positions
@@ -1859,17 +1921,27 @@ def _states_false(named: Field, stmt: Statement, key: str) -> bool:
 NO_CONTEXT = Context()
 
 
-def read_parsed(
+def _along(value: Json, chain: tuple[Field, ...]) -> Json:
+    for named in chain:
+        key = named.held_key(value) if is_dict(value) else None
+        if key is None or not is_dict(value):
+            return None
+        value = value[key]
+    return value
+
+
+def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes them)
     parsed: Parsed,
     stored: Json,
     *,
     owns: Owns = (),
     ctx: Context = NO_CONTEXT,
     strict_names: bool = False,
+    applied: bool = False,
 ) -> Reading:
     if parsed.scope != ctx.scope:
         raise TypeError("a document is read under the scope it was parsed under")
-    reader = Reader(ctx, strict_names=strict_names, owns=owns)
+    reader = Reader(ctx, strict_names=strict_names, owns=owns, applied=applied)
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
     return Reading(
         value,

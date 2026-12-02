@@ -303,6 +303,18 @@ def fill_named(
     return filled
 
 
+def is_loaded(names: NameLookup | None, identity_type: type) -> bool:
+    return names is not None and _state(names, identity_type) == "ready"
+
+
+def record_of(names: NameLookup, identity_type: type, name: str) -> object | None:
+    """The record a name finds, or None if it finds none."""
+    try:
+        return names.lookup(identity_type, name)
+    except LookupError:
+        return None
+
+
 def loaded(
     names: NameLookup, identity_type: type, *, tolerate_absent: bool = False
 ) -> None:

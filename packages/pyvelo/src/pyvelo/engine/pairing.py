@@ -704,6 +704,21 @@ def selects_record(place: Place) -> bool:
     return bool(chains) and all(fixed_record(chain[-1]) is not None for chain in chains)
 
 
+def selector_fields(place: Place) -> tuple[tuple[Field, ...], ...]:
+    """The fields an item's selector states: its key, and its ID where it selects."""
+    chains = list(key_fields(place) or ())
+    identity = _identity(place)
+    if (
+        chains
+        and isinstance(identity, Keyed)
+        and identity.alt
+        and selects_record(place)
+    ):
+        alt = _chain(_item(place), identity.alt)
+        chains.extend([] if alt is None else [alt])
+    return tuple(chains)
+
+
 def alt_fields(place: Place, item: Json) -> tuple[tuple[Field, ...], ...]:
     """The fields that hold an item's stored IDs: its alt key and its new-item ID."""
     identity = _identity(place)

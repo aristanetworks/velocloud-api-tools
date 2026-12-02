@@ -17,7 +17,7 @@ from pyvelo.engine.owned import OwnedPattern, OwnedPlace, Owns, covers
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import ItemStep, Path
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import Context, Note
+from pyvelo.engine.records import Context, DocumentError, Note
 from pyvelo.engine.schema import Keyed, List, Object
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
@@ -115,8 +115,15 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     scope = ctx.scope
     was = {} if before is None else before
     ids = _Ids(ctx)
-    base = read_document(root, was, now, ctx=replace(ctx, new_id=ids.record)).value
-    held = stated(root, was, now, scope)
+    try:
+        read = read_document(
+            root, was, now, ctx=replace(ctx, new_id=ids.record), applied=True
+        )
+        held = stated(root, was, now, scope)
+    except DocumentError as error:
+        data = {**error.data, "document": "before"}
+        raise DocumentError(error.path, error.rule, data) from error
+    base = read.value
     places = (*owns, *(OwnedPlace(p) for p in held.owned))
     goal = read_document(
         root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
@@ -137,7 +144,11 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
             or any(_at_or_under(edit.path, at) for at in exact)
         )
         payload = apply(root, reverting, partial, scope)
-    notes = (*goal.notes, *_likely_renames(root, base, intent, held))
+    again = (n for n in read.notes if n.rule == "not_idempotent")
+    notes = (
+        *dict.fromkeys((*goal.notes, *again)),
+        *_likely_renames(root, base, intent, held),
+    )
     return Change(
         intent, drift, reverting, clashes, payload, notes, two_way=before is None
     )
