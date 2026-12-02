@@ -2,16 +2,32 @@ from dataclasses import dataclass
 from typing import Final
 
 from pyvelo.engine.change import Change, three_way
-from pyvelo.engine.derive import KeyOf, RowsPlanned, plan_rows
+from pyvelo.engine.derive import (
+    KeyOf,
+    RowKey,
+    RowsPlanned,
+    key_of_facts,
+    new_row,
+    plan_rows,
+    rows_sent,
+    with_row_values,
+    without_row_values,
+)
 from pyvelo.engine.diff import Clash, Edit, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
-from pyvelo.engine.paths import render
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding, of_note
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.paths import Path, render
 from pyvelo.engine.records import Context, DocumentError, Reading
 from pyvelo.engine.repairs import Repair, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 MODULES: Final = ("firewall", "QOS")
+APPEND_ONLY_REF_NAMES: Final = frozenset(
+    {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
+)
+UNIT: Final = Path(())
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +39,10 @@ class RowPlan:
     rows: RowsPlanned
     repairs: tuple[Repair, ...]
     change: Change | None = None
+    refs: dict[str, Json] | None = None
+    findings: tuple[Finding, ...] = ()
+    dropped: tuple[tuple[RowKey, Json], ...] = ()
+    built: tuple[tuple[RowKey, Json], ...] = ()
 
 
 def _no_key(_name: str, _row: Json) -> None:
@@ -46,6 +66,51 @@ def _both_changed(root: Object, clashes: tuple[Clash, ...]) -> DocumentError:
     return DocumentError(clashes[0].path, "both_changed", {"places": places})
 
 
+@dataclass(frozen=True, slots=True)
+class _Rows:
+    refs: dict[str, Json] | None
+    refused: tuple[Finding, ...]
+    dropped: tuple[tuple[RowKey, Json], ...]
+    built: tuple[tuple[RowKey, Json], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RowIds:
+    configuration_id: int | None
+    module_id: int | None
+
+
+def _with_segments(payload: Json) -> bool:
+    held = payload.get("segments") if is_dict(payload) else None
+    return is_list(held) and len(held) > 0
+
+
+def _sent_rows(  # noqa: PLR0913 (what was planned, what was read, how a row is made)
+    planned: RowsPlanned,
+    rows_read: dict[str, Json],
+    key_of: KeyOf,
+    facts: Facts,
+    ids: RowIds,
+    *,
+    send: bool,
+) -> _Rows:
+    refused: list[Finding] = []
+
+    def build(key: RowKey) -> Json:
+        made = new_row(key, ids.configuration_id, ids.module_id, facts)
+        if isinstance(made, Finding):
+            refused.append(made)
+            return None
+        return made
+
+    if not (planned.added or planned.removed or send):
+        return _Rows(None, (), (), ())
+    sent = rows_sent(rows_read, planned, key_of, build)
+    if refused:
+        return _Rows(None, tuple(refused), sent.dropped, ())
+    return _Rows(sent.rows, (), sent.dropped, sent.built)
+
+
 def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows read)
     module: str,
     raw: Json,
@@ -55,10 +120,21 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     refs: Value = ABSENT,
     key_of: KeyOf | None = None,
     before: Json | None = None,
+    facts: Facts | None = None,
+    send_refs: bool = False,
+    ids: RowIds | None = None,
 ) -> RowPlan:
-    if module not in MODULES:
+    if module not in MODULE_ROOTS:
         raise ValueError(f"no contract for module {module!r}")
     root = schema_of(MODULE_ROOTS[module])
+    layer = ctx.scope.layer
+    rows_read = (
+        {k: v for k, v in refs.items() if k not in APPEND_ONLY_REF_NAMES}
+        if is_dict(refs)
+        else {}
+    )
+    keyed = key_of or (_no_key if facts is None else key_of_facts(facts))
+    raw = with_row_values(root, raw, rows_read, keyed, layer)
     change: Change | None = None
     if before is None:
         reading = read_document(root, document, raw, ctx=ctx)
@@ -71,7 +147,27 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         reading = Reading(change.payload, notes=change.notes)
         payload = change.payload
         edits = diff(root, raw, payload, ctx.scope)
-    rows_read = refs if is_dict(refs) else {}
-    rows = plan_rows(root, raw, payload, rows_read, key_of or _no_key)
+    rows = plan_rows(root, raw, payload, rows_read, keyed, layer=layer)
     repairs = stored_repairs(root, raw, ctx.scope, ctx.names)
-    return RowPlan(reading, edits, payload, bool(edits), rows, repairs, change)
+    payload = without_row_values(root, payload, layer)
+    sent = _Rows(None, (), (), ())
+    if facts is not None and ids is not None and edits:
+        send = send_refs and _with_segments(payload)
+        sent = _sent_rows(rows, rows_read, keyed, facts, ids, send=send)
+    findings = (
+        *(of_note(UNIT, note) for note in (*reading.notes, *rows.findings)),
+        *sent.refused,
+    )
+    return RowPlan(
+        reading,
+        edits,
+        payload,
+        bool(edits),
+        rows,
+        repairs,
+        change,
+        sent.refs,
+        findings,
+        sent.dropped,
+        sent.built,
+    )

@@ -88,8 +88,8 @@ def test_the_stored_data_is_not_changed(module: str) -> None:
 
 
 def test_a_module_with_no_contract_is_refused() -> None:
-    with pytest.raises(ValueError, match="deviceSettings"):
-        _ = plan_row("deviceSettings", {}, {}, ctx("deviceSettings"))
+    with pytest.raises(ValueError, match="analytics"):
+        _ = plan_row("analytics", {}, {}, ctx("analytics"))
 
 
 OTHER_SERVICE = "b7b7b7b7-b7b7-4b7b-8b7b-b7b7b7b7b7b7"
