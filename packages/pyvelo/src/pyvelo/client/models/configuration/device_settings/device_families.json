@@ -128,6 +128,7 @@
     },
     "edge510": {
       "models": ["edge505", "edge510", "edge510-n"],
+      "also_stored": ["CELL1"],
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},

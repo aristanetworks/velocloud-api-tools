@@ -46,14 +46,19 @@ def _port(held: Mapping[str, Any]) -> Port:
 
 
 @cache
-def _table() -> tuple[dict[str, str], dict[str, tuple[Port, ...]]]:
+def _table() -> tuple[
+    dict[str, str], dict[str, tuple[Port, ...]], dict[str, tuple[str, ...]]
+]:
     text = files(__package__).joinpath(_RESOURCE).read_text(encoding="utf-8")
     families: dict[str, Any] = json.loads(text)["families"]
     models = {m: name for name, held in families.items() for m in held["models"]}
     found = {
         name: tuple(_port(p) for p in held["ports"]) for name, held in families.items()
     }
-    return models, found
+    stored = {
+        name: tuple(held.get("also_stored", ())) for name, held in families.items()
+    }
+    return models, found, stored
 
 
 def _spelling(model: str) -> str:
@@ -77,6 +82,11 @@ def block_key(model: str, blocks: Collection[str] | None = None) -> str:
 
 def ports(family: str) -> tuple[Port, ...]:
     return _table()[1][family]
+
+
+def also_stored(family: str) -> tuple[str, ...]:
+    """Ports the VCO stores in a family's block though the family lacks them."""
+    return _table()[2][family]
 
 
 FAMILIES: Final = frozenset(_table()[1])

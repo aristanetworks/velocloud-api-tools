@@ -7,6 +7,7 @@ import pytest
 from pyvelo.client.models.configuration.device_settings.families import (
     FAMILIES,
     Port,
+    also_stored,
     block_key,
     family_of,
     ports,
@@ -98,3 +99,9 @@ def test_an_unknown_model_keeps_its_spelling() -> None:
 def test_an_unknown_family_has_no_ports() -> None:
     with pytest.raises(KeyError):
         _ = ports("edge9x9")
+
+
+def test_a_port_only_stored_in_a_block_is_no_port_of_the_family() -> None:
+    assert also_stored("edge510") == ("CELL1",)
+    assert "CELL1" not in {p.name for p in ports("edge510")}
+    assert {f for f in FAMILIES if also_stored(f)} == {"edge510"}

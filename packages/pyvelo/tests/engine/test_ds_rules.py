@@ -899,3 +899,16 @@ def test_a_wireless_port_in_a_family_block_is_no_finding() -> None:
     stored = _ds(lan={"networks": [_network(1)]}, models={"edge510": _block("GE3")})
     edited = {**stored, "models": {"edge510": block}}
     assert _judged(stored, edited, "profile") == set()
+
+
+def test_a_cell_port_the_vco_stores_in_an_edge510_block_is_valid() -> None:
+    stored = _models(edge510=_block("GE3"))
+    edited = _models(edge510=_block("GE3", "CELL1"))
+    assert _judged(stored, edited, "profile") == set()
+    assert stored_repairs(DS, edited, _scope("profile")) == ()
+
+
+def test_a_port_in_neither_list_of_an_edge510_block_is_refused() -> None:
+    edited = _models(edge510=_block("GE3", "CELL2"))
+    found = _judged(_models(edge510=_block("GE3")), edited, "profile")
+    assert found == {("models", "models_block_ports", "refusal")}

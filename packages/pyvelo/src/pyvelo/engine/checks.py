@@ -4,6 +4,7 @@ from typing import Final
 
 from pyvelo.client.models.configuration.device_settings.families import (
     FAMILIES,
+    also_stored,
     ports,
 )
 from pyvelo.engine.json import Json, is_dict, is_list
@@ -308,6 +309,7 @@ def models_block_ports(models: Json) -> Broken:
         if key not in FAMILIES:
             continue
         known = {p.name: p.type for p in ports(key)}
+        known.update(dict.fromkeys(also_stored(key), "cell"))
         found.extend(
             ("models_block_ports", {"block": key, "port": name, "type": kind})
             for name, kind in _block_ports(block)
