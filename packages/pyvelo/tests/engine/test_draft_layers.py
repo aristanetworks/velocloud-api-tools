@@ -1,0 +1,287 @@
+from dataclasses import replace
+from typing import Any, cast
+
+import pytest
+from pyvelo.client.models.configuration import FirewallData, QosData
+from pyvelo.core.layers import Edge, Profile
+from pyvelo.engine.diff import Add, Edit, Set
+from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.draft import Draft, UnitKey, edit_one
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict
+from pyvelo.engine.normalize import default_of
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.schema import BaseModel, List, Object, schema_of
+from pyvelo.engine.segments import template_entry
+from pyvelo.engine.views import (
+    Write,
+    effective_of,
+    field_at,
+    items,
+    node_at,
+    view,
+)
+
+GLOBAL: Json = {"segmentId": 0, "name": "Global Segment"}
+GUEST: Json = {"segmentId": 1, "name": "Guest"}
+EDGE_FW = UnitKey("firewall", "edge")
+EDGE_QOS = UnitKey("QOS", "edge")
+SYSLOG = Path((FieldStep("syslog_forwarding"),))
+ATP = Path((FieldStep("atp_enabled"),))
+SECURITY = Path((FieldStep("securityFeatures"),))
+
+
+def firewall(*segments: Json, **top: Json) -> Json:
+    held = segments or ({"segment": GLOBAL, "outbound": []},)
+    return {**top, "segments": list(held)}
+
+
+def fw_edge(raw: Json, profile: Json) -> Any:
+    return edit_one(FirewallData[Edge], raw, layer="edge", profile=profile)
+
+
+def cos_mapping(high: int) -> Json:
+    segments = cast("List", schema_of(QosData[Edge]).field("segments").node)
+    cos = cast("Object", segments.item).field("cos_mapping")
+    found = cast("dict[str, Any]", copy_json(default_of(cos, Scope("profile", "QOS"))))
+    found["bulk"]["high"]["value"] = high
+    return found
+
+
+def by_path(edits: tuple[Edit, ...]) -> dict[Path, Edit]:
+    return {e.path: e for e in edits}
+
+
+def reads_back(
+    d: Draft, key: UnitKey, cls: type[BaseModel], raw: Json, profile: Json
+) -> None:
+    root = schema_of(cls)
+    scope = Scope(key.layer, key.module)
+    ctx = Context(scope, copy_json(profile))
+    reading = read_document(root, d.as_document(key), raw, ctx=ctx)
+    assert plan_edits(root, raw, reading, scope) == d.edits().get(key, ())
+
+
+def test_set_local_with_the_profile_value_pins_the_place() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding.set_local(True)
+        assert fw.syslog_forwarding.is_local
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, ABSENT, after=True),)}
+    assert d.pins() == {EDGE_FW: (SYSLOG,)}
+    assert d.as_document(EDGE_FW) == {"syslog_forwarding": {"_pin": True}}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_set_local_on_a_place_already_local_with_the_value_is_a_pin_alone() -> None:
+    raw, profile = firewall(syslog_forwarding=True), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding.set_local(True)
+    assert d.edits() == {}
+    assert d.pins() == {EDGE_FW: (SYSLOG,)}
+    assert d.as_document(EDGE_FW) == {"syslog_forwarding": {"_pin": True}}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_set_local_with_another_value_is_a_set_and_a_pin() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding.set_local(False)
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, ABSENT, after=False),)}
+    assert d.pins() == {EDGE_FW: (SYSLOG,)}
+    assert d.as_document(EDGE_FW) == {"syslog_forwarding": {"_pin": False}}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_plain_value_equal_to_what_the_edge_runs_with_stays_inherited() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        syslog = fw.syslog_forwarding
+        fw.syslog_forwarding = True
+        assert not syslog.is_local
+    assert d.edits() == {}
+    assert d.pins() == {}
+    assert d.as_document(EDGE_FW) == {}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_plain_value_unlike_the_profile_makes_the_place_local_without_a_pin() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding = False
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, ABSENT, after=False),)}
+    assert d.pins() == {}
+    assert d.as_document(EDGE_FW) == {"syslog_forwarding": False}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_localize_pins_the_value_the_edge_runs_with() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        assert fw.syslog_forwarding.localize() is True
+        assert fw.syslog_forwarding.local is True
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, ABSENT, after=True),)}
+    assert d.pins() == {EDGE_FW: (SYSLOG,)}
+    assert d.as_document(EDGE_FW) == {"syslog_forwarding": {"_pin": True}}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_localize_gives_an_object_to_change_in_place() -> None:
+    raw, profile = firewall(), firewall()
+    services = Path((FieldStep("services"),))
+    with fw_edge(raw, profile) as (fw, d):
+        held = fw.services.localize()
+        held.logging_enabled = True
+    found = d.edits()[EDGE_FW]
+    assert [e.path for e in found] == [services]
+    assert d.pins() == {EDGE_FW: (services,)}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_inherit_returns_the_place_to_inheriting_and_drops_its_pin() -> None:
+    raw, profile = firewall(syslog_forwarding=False), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding.set_local(True)
+        fw.syslog_forwarding.inherit()
+        assert not fw.syslog_forwarding.is_local
+        assert effective_of(fw.syslog_forwarding) is True
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, before=False, after=ABSENT),)}
+    assert d.pins() == {}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_place_inherited_after_its_pin_and_made_local_again_is_not_pinned() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding.set_local(True)
+        fw.syslog_forwarding.inherit()
+        fw.syslog_forwarding = False
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, ABSENT, after=False),)}
+    assert d.pins() == {}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_group_member_set_local_makes_the_group_local() -> None:
+    raw, profile = firewall(), firewall(atp_enabled=True)
+    security = default_of(
+        schema_of(FirewallData[Edge]).field("security_features"),
+        Scope("profile", "firewall"),
+    )
+    with fw_edge(raw, profile) as (fw, d):
+        fw.atp_enabled.set_local(False)
+        assert fw.security_features.is_local
+    assert by_path(d.edits()[EDGE_FW]) == {
+        ATP: Set(ATP, ABSENT, after=False),
+        SECURITY: Set(SECURITY, ABSENT, after=security),
+    }
+    assert set(d.pins()[EDGE_FW]) == {ATP, SECURITY}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_group_member_given_a_plain_value_makes_the_group_local_unpinned() -> None:
+    raw, profile = firewall(), firewall(atp_enabled=False)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.atp_enabled = True
+        assert fw.security_features.is_local
+    assert {e.path for e in d.edits()[EDGE_FW]} == {ATP, SECURITY}
+    assert d.pins() == {}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_group_member_inherit_inherits_the_group() -> None:
+    security: Json = {"idpsEnabled": True}
+    raw = firewall(atp_enabled=True, securityFeatures=security)
+    profile = firewall(atp_enabled=False)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.security_features.inherit()
+        assert not fw.atp_enabled.is_local
+    assert by_path(d.edits()[EDGE_FW]) == {
+        ATP: Set(ATP, before=True, after=ABSENT),
+        SECURITY: Set(SECURITY, security, after=ABSENT),
+    }
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_segment_on_an_edge_adds_the_profile_segment_from_its_template() -> None:
+    raw = firewall()
+    profile = firewall(
+        {"segment": GLOBAL, "outbound": []}, {"segment": GUEST, "outbound": []}
+    )
+    with fw_edge(raw, profile) as (fw, d):
+        guest = fw.segment("Guest")
+        assert guest.segment.name == "Guest"
+        with pytest.raises(DocumentError) as raised:
+            _ = fw.segment("Voice")
+        assert raised.value.rule == "no_item"
+    segments = Path((FieldStep("segments"),))
+    (added,) = d.edits()[EDGE_FW]
+    assert isinstance(added, Add)
+    assert (added.path, added.after) == (segments, ItemStep("Global Segment"))
+    assert is_dict(added.item)
+    assert added.item["segment"] == GUEST
+    template = cast("dict[str, Any]", template_entry("firewall", GUEST))
+    outbound = cast("list[dict[str, Any]]", added.item["outbound"])
+    assert [r["name"] for r in outbound] == [r["name"] for r in template["outbound"]]
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_segment_in_a_view_of_an_edge_names_only_the_edges_segments() -> None:
+    profile = firewall(
+        {"segment": GLOBAL, "outbound": []}, {"segment": GUEST, "outbound": []}
+    )
+    held = view(FirewallData[Edge], firewall(), layer="edge", profile=profile)
+    with pytest.raises(DocumentError) as raised:
+        _ = held.segment("Guest")
+    assert raised.value.rule == "no_item"
+
+
+def test_a_write_to_the_profile_in_an_edge_draft_is_refused_at_the_line() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (_, d):
+        held = d.profile(EDGE_FW, FirewallData[Profile])
+        assert held.syslog_forwarding is True
+        with pytest.raises(DocumentError) as raised:
+            held.syslog_forwarding = False
+        assert raised.value.rule == "layer"
+        assert raised.value.path == SYSLOG
+        assert raised.value.data == {"layer": "profile"}
+    assert d.edits() == {}
+
+
+def test_an_intent_on_a_profile_unit_is_refused() -> None:
+    raw = firewall()
+    with edit_one(FirewallData[Profile], raw, layer="profile") as (fw, d):
+        at = node_at(fw)
+        assert at is not None
+        field = schema_of(FirewallData[Profile]).field("syslog_forwarding")
+        owned = replace(at, place=field_at(at, field), owner=at.place.node)
+        for what in ("set_local", "inherit", "localize"):
+            args = (True,) if what == "set_local" else ()
+            with pytest.raises(DocumentError) as raised:
+                _ = at.source.write(owned, Write(what, args))
+            assert raised.value.rule == "layer"
+            assert raised.value.path == SYSLOG
+    assert d.edits() == {}
+
+
+def test_a_held_owned_node_follows_its_renamed_segment() -> None:
+    cos_a, cos_b = cos_mapping(11), cos_mapping(22)
+    profile: Json = {
+        "segments": [
+            {"segment": {"name": "Guest"}, "rules": [], "cosMapping": cos_a},
+            {"segment": {"name": "Voice"}, "rules": [], "cosMapping": cos_b},
+        ]
+    }
+    raw: Json = {"segments": [{"segment": {"name": "Guest"}, "rules": []}]}
+    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
+        cos = qos.segment("Guest").cos_mapping
+        assert effective_of(cos).bulk.high.value == 11
+        items(qos.segments)["Guest"].segment.name = "Voice"
+        assert effective_of(cos).bulk.high.value == 22
+        _ = cos.localize()
+        assert cos.is_local
+        assert effective_of(cos).bulk.high.value == 22
+    voice = Path((FieldStep("segments"), ItemStep("Voice"), FieldStep("cosMapping")))
+    assert d.pins() == {EDGE_QOS: (voice,)}
+    reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)

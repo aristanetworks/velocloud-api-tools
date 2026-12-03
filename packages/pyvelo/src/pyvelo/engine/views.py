@@ -1,4 +1,3 @@
-import functools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import ClassVar, Literal, Never, Protocol, Self, cast, final, override
@@ -15,7 +14,7 @@ from pyvelo.engine.layers import (
     runs_with,
 )
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.pairing import ListKeys
+from pyvelo.engine.pairing import ListKeys, alt_of, key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
@@ -70,6 +69,7 @@ type WriteKind = Literal[
     "set_local",
     "inherit",
     "localize",
+    "add_segment",
 ]
 
 
@@ -104,11 +104,14 @@ class Source(Protocol):
 
 @final
 class _Stored:
-    __slots__: ClassVar[tuple[str, ...]] = ("_locator", "_scope")
+    __slots__: ClassVar[tuple[str, ...]] = ("_locator", "_refused", "_scope")
 
-    def __init__(self, root: Object, raw: Json, scope: Scope) -> None:
+    def __init__(
+        self, root: Object, raw: Json, scope: Scope, *, refused: bool = False
+    ) -> None:
         self._locator: Locator = Locator(root, copy_json(raw), scope)
         self._scope: Scope = scope
+        self._refused: bool = refused
 
     def json_at(self, path: Path) -> Value:
         return self._locator.value_at(path)
@@ -120,7 +123,14 @@ class _Stored:
         return ListKeys(place, [], self._scope)
 
     def write(self, at: "At", op: Write) -> object:
-        raise ViewWriteError(op.what, write_path(at, op))
+        path = write_path(at, op)
+        if op.what == "add_segment":
+            raise DocumentError(
+                path.child(selector_step(cast("str", op.args[0]))), "no_item"
+            )
+        if self._refused:
+            raise DocumentError(path, "layer", {"layer": "profile"})
+        raise ViewWriteError(op.what, path)
 
     def current(self, at: "At") -> "At":
         return at
@@ -143,6 +153,7 @@ class At:
     scope: Scope
     profile: _Profile
     owner: Object | None = None
+    holder: _Profile = _no_profile
     default: Value = ABSENT
     defaults: tuple[tuple[Path, Json], ...] = ()
     locked: tuple[Path, PlaceRefusal] | None = None
@@ -253,11 +264,27 @@ class Node:
     def _json(self) -> Value:
         return self._held()[0]
 
-    def _below(self, step: Step, edge: Json | None) -> _Profile:
+    def _below(self, step: Step, edge: Callable[[], Json] | None = None) -> _Profile:
         if self._at.scope.layer != "edge":
             return _no_profile
         above, place, scope = self._at.profile, self._at.place, self._at.scope
-        return functools.cache(lambda: counterpart(place, above(), step, edge, scope))
+        last: list[tuple[Value, object, Value]] = []
+
+        def found() -> Value:
+            parent = above()
+            item = None if edge is None else edge()
+            named = (
+                None
+                if item is None
+                else (key_of(place, item, scope), alt_of(place, item, scope))
+            )
+            if not last or last[0][0] is not parent or last[0][1] != named:
+                last[:] = [
+                    (parent, named, counterpart(place, parent, step, item, scope))
+                ]
+            return last[0][2]
+
+        return found
 
     def _child(
         self,
@@ -309,6 +336,13 @@ def _has_segments(obj: Object) -> bool:
     )
 
 
+def _now(made: list[At], first: Json) -> Json:
+    if not made:
+        return first
+    found, _ = held(made[0].source.current(made[0]))
+    return first if isinstance(found, Absent) else found
+
+
 class ObjectNode(Node):
     __slots__: ClassVar[tuple[str, ...]] = ()
 
@@ -337,7 +371,7 @@ class ObjectNode(Node):
         key = _key(field, here)
         value = here[key] if is_dict(here) and key in here else ABSENT
         place = Place(self._at.place.path.child(FieldStep(key)), field.node, field)
-        profile = self._below(FieldStep(field.wire), None)
+        profile = self._below(FieldStep(field.wire))
         default = value if defaulted else ABSENT
         locked = self._at.locked or _locked(place, self._at.scope)
         at = replace(
@@ -345,6 +379,7 @@ class ObjectNode(Node):
             place=place,
             profile=profile,
             owner=obj,
+            holder=self._at.profile,
             default=default,
             locked=locked,
             stored=False,
@@ -354,7 +389,10 @@ class ObjectNode(Node):
         return _read(at, value)
 
     def _segment(self, name: str) -> object:
-        return cast("ListNode", self.__getattr__("segments")).select_item(name)
+        segments = cast("ListNode", self.__getattr__("segments"))
+        if self._at.scope.layer == "edge" and segments.position(name) is None:
+            _ = segments._write("add_segment", name)
+        return segments.select_item(name)
 
     @override
     def _copy(self) -> object:
@@ -378,10 +416,13 @@ class ListNode(Node):
         items = held if is_list(held) else []
         step = self._keys().step(items, index)
         place = item_place(self._at.place, step)
-        profile = self._below(step, items[index])
-        return self._child(
-            place, items[index], profile, defaulted=defaulted, index=index
-        )
+        made: list[At] = []
+        first = items[index]
+        profile = self._below(step, lambda: _now(made, first))
+        found = self._child(place, first, profile, defaulted=defaulted, index=index)
+        if isinstance(found, Node):
+            made.append(found._made)  # pyright: ignore[reportPrivateUsage] (its anchored place)
+        return found
 
     def position(self, selector: str | int) -> int | None:
         items = self._items()
@@ -499,7 +540,7 @@ class MapNode(Node):
         if not is_dict(entries) or str(key) not in entries:
             raise KeyError(key)
         place = entry_place(self._at.place, key)
-        profile = self._below(EntryStep(key), None)
+        profile = self._below(EntryStep(key))
         return self._child(place, entries[str(key)], profile, defaulted=defaulted)
 
     @override
@@ -592,7 +633,8 @@ class OwnedNode(Node):
         _ = self._write("inherit")
 
     def localize(self) -> object:
-        return self._write("localize")
+        _ = self._write("localize")
+        return self.local
 
     def __bool__(self) -> bool:
         raise TypeError(
@@ -705,6 +747,13 @@ def view[M: BaseModel](
     """A read-only node over a unit's stored JSON, typed as *cls*."""
     unit = unit_of(cls, layer=layer, profile=profile)
     return cast("M", node(unit.at(_Stored(unit.root, raw, unit.scope))))
+
+
+def profile_view[M: BaseModel](cls: type[M], raw: Json) -> M:
+    """A profile unit's node in an edge draft: any write raises ``layer``."""
+    unit = unit_of(cls, layer="profile", profile=None)
+    source = _Stored(unit.root, raw, unit.scope, refused=True)
+    return cast("M", node(unit.at(source)))
 
 
 def effective_of[T](o: Owned[T]) -> T:

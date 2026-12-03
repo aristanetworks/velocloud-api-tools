@@ -13,7 +13,9 @@ from pyvelo.engine.diff import (
     Replace,
     Set,
     diff,
+    differs,
 )
+from pyvelo.engine.document import target
 from pyvelo.engine.grammar import selector_step
 from pyvelo.engine.json import (
     ABSENT,
@@ -25,33 +27,48 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.layers import inherits_here, refused_at
-from pyvelo.engine.pairing import ListKeys, alt_of, key_of
+from pyvelo.engine.layers import (
+    counterpart,
+    group_of,
+    inherit,
+    inherits_here,
+    is_local,
+    localize_base,
+    make_local,
+    null_reads_as,
+    refused_at,
+    runs_local,
+    runs_with,
+)
+from pyvelo.engine.pairing import ListKeys, alt_of, key_of, value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, entry_place
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
     BaseModel,
     Field,
     FieldValueError,
+    Group,
     List,
     Map,
     Object,
     field_json,
     item_json,
 )
+from pyvelo.engine.segments import template_entry
+from pyvelo.engine.text import KeyValue, key_text
 from pyvelo.engine.views import (
     At,
     ListNode,
     MapNode,
     Unit,
-    ViewWriteError,
     Write,
     field_at,
     held,
     list_keys,
     node,
     node_at,
+    profile_view,
     unit_of,
     value_of,
 )
@@ -153,6 +170,24 @@ def _stale(path: Path) -> DocumentError:
     return DocumentError(path, "no_item", {"stale": True})
 
 
+@dataclass(frozen=True, slots=True)
+class _Owned:
+    at: At
+    field: Field
+    old: Value
+    profile: Value
+
+
+def _same(a: Value, b: Value) -> bool:
+    if isinstance(a, Absent) or isinstance(b, Absent):
+        return isinstance(a, Absent) and isinstance(b, Absent)
+    return same_json(a, b)
+
+
+def _no_pin(path: Path) -> DocumentError:
+    return DocumentError(path, "not_expressible", {"kind": "a_pin_with_no_value"})
+
+
 @final
 class _Unit:
     __slots__ = (
@@ -160,6 +195,7 @@ class _Unit:
         "draft",
         "locator",
         "made",
+        "pins",
         "raw",
         "read",
         "touched",
@@ -177,6 +213,7 @@ class _Unit:
         self.version: int = 0
         self.read: dict[Path, Value] = {}
         self.made: dict[_Made, tuple[Json, dict[int, Json]]] = {}
+        self.pins: list[At] = []
 
     def _open(self) -> None:
         if self.draft.closed:
@@ -361,8 +398,14 @@ class _Unit:
                 return self.setdefault(at, cast("str | int", args[0]), *args[1:])
             case "sort" | "reverse":
                 raise TypeError(f"{op.what}: order items with items(xs).move(...)")
-            case "set_local" | "inherit" | "localize":
-                raise ViewWriteError(op.what, at.place.path)
+            case "set_local":
+                return self.set_local(at, args[0])
+            case "localize":
+                return self.localize(at)
+            case "inherit":
+                return self.inherit(at)
+            case "add_segment":
+                return self.add_segment(at, cast("str", args[0]))
 
     def guard(self, at: At, place: Place | None) -> None:
         if at.locked is not None:
@@ -384,7 +427,8 @@ class _Unit:
             return
         self.guard(at, place)
         if inherits_here(field, at.scope):
-            raise ViewWriteError("set_attr", place.path)
+            self.assign(self.owned_at(at, field), value)
+            return
         after = _dumped(place.path, lambda v: field_json(obj, field, v), value)
         self.change(at, Set(place.path, self.json_at(place.path), after))
 
@@ -393,11 +437,206 @@ class _Unit:
         place = field_at(at, field)
         self.guard(at, place)
         if inherits_here(field, at.scope):
-            raise ViewWriteError("delete_attr", place.path)
+            self.inherit(self.owned_at(at, field))
+            return
         _ = removal(place, at.scope)
         before = self.json_at(place.path)
         if not isinstance(before, Absent):
             self.change(at, Set(place.path, before, ABSENT))
+
+    def owned_at(self, at: At, field: Field) -> At:
+        above, scope = at.profile, at.scope
+        return replace(
+            at,
+            place=field_at(at, field),
+            owner=cast("Object", at.place.node),
+            holder=above,
+            profile=lambda: counterpart(
+                at.place, above(), FieldStep(field.wire), None, scope
+            ),
+            default=ABSENT,
+            stored=False,
+        )
+
+    def slot(self, at: At) -> _Owned:
+        field = cast("Field", at.place.field)
+        return _Owned(at, field, self.json_at(at.place.path), at.profile())
+
+    def members(self, at: At) -> tuple[Group | None, _Owned, list[_Owned]]:
+        """The owned place, its group and the group's members, itself among them."""
+        mine = self.slot(at)
+        obj = cast("Object", at.owner)
+        group = group_of(obj, mine.field)
+        if group is None:
+            return None, mine, [mine]
+        parent = Path(at.place.path.steps[:-1])
+        holder = replace(at, place=Place(parent, obj, None), default=ABSENT)
+        found: list[_Owned] = []
+        for attr in group.members:
+            field = obj.field(attr)
+            if field is mine.field:
+                found.append(mine)
+                continue
+            place = field_at(holder, field)
+            profile = counterpart(
+                holder.place, at.holder(), FieldStep(field.wire), None, at.scope
+            )
+            there = replace(at, place=place, profile=lambda p=profile: p)
+            found.append(_Owned(there, field, self.json_at(place.path), profile))
+        return group, mine, found
+
+    def intent(self, at: At) -> None:
+        if at.scope.layer != "edge" or not inherits_here(
+            cast("Field", at.place.field), at.scope
+        ):
+            raise DocumentError(at.place.path, "layer")
+        self.guard(at, at.place)
+
+    def localized(self, slot: _Owned, group: Group | None) -> Json:
+        base = localize_base(slot.at.place, slot.old, slot.profile, slot.at.scope)
+        if isinstance(base, Absent) or base is None:
+            if group is not None:
+                path = slot.at.place.path
+                raise DocumentError(path, "layer", {"group": group.name})
+            raise _no_pin(slot.at.place.path)
+        return make_local(slot.field, base)
+
+    def group_local(
+        self, group: Group | None, mine: _Owned, members: list[_Owned], new: Value
+    ) -> list[tuple[_Owned, Value]]:
+        """*mine* changed to *new*, with the members the group rule makes local."""
+        if group is None:
+            return [] if isinstance(new, Absent) else [(mine, new)]
+        anchor = next(m for m in members if m.field.attr == group.anchor)
+        copied = not is_local(anchor.field, anchor.old)
+        if copied:
+            _ = self.localized(anchor, group)
+        found: list[tuple[_Owned, Value]] = []
+        for m in members:
+            if m is mine and not isinstance(new, Absent):
+                found.append((m, new))
+            elif copied and m is not mine and not is_local(m.field, m.old):
+                found.append((m, self.localized(m, group)))
+        return found
+
+    def owned_changes(self, changes: list[tuple[_Owned, Value]]) -> None:
+        done: list[tuple[_Owned, Value]] = []
+        try:
+            for slot, new in changes:
+                if _same(slot.old, new):
+                    continue
+                self.change(slot.at, Set(slot.at.place.path, slot.old, new))
+                done.append((slot, new))
+        except BaseException:
+            for slot, new in reversed(done):
+                self.change(slot.at, Set(slot.at.place.path, new, slot.old))
+            raise
+
+    def pin(self, slots: list[_Owned]) -> None:
+        self.pins.extend(slot.at for slot in slots)
+
+    def set_local(self, at: At, value: object) -> None:
+        self.intent(at)
+        obj, field = cast("Object", at.owner), cast("Field", at.place.field)
+        dumped = _dumped(at.place.path, lambda v: field_json(obj, field, v), value)
+        if dumped is None:
+            raise _no_pin(at.place.path)
+        group, mine, members = self.members(at)
+        changes = self.group_local(group, mine, members, make_local(field, dumped))
+        self.owned_changes(changes)
+        self.pin([slot for slot, _ in changes])
+
+    def localize(self, at: At) -> None:
+        self.intent(at)
+        group, mine, members = self.members(at)
+        local = is_local(mine.field, mine.old)
+        new = ABSENT if local else self.localized(mine, group)
+        changes = self.group_local(group, mine, members, new)
+        self.owned_changes(changes)
+        self.pin([*(slot for slot, _ in changes), mine])
+
+    def inherit(self, at: At) -> None:
+        self.intent(at)
+        group, _, members = self.members(at)
+        local = is_local if group is not None else runs_local
+        changes: list[tuple[_Owned, Value]] = [
+            (m, inherit(m.field, m.old)) for m in members if local(m.field, m.old)
+        ]
+        self.owned_changes(changes)
+        gone = {m.at.place.path for m in members}
+        self.pins = [p for p in self.pins if self.now_at(p) not in gone]
+
+    def runs_as(self, slot: _Owned, new: Json) -> bool:
+        runs = runs_with(slot.field, slot.old, slot.profile, slot.at.scope)
+        if isinstance(runs, Absent):
+            return False
+        was = make_local(slot.field, runs)
+        now = make_local(slot.field, new)
+        return not differs(slot.at.place, was, now, slot.at.scope)
+
+    def assign(self, at: At, value: object) -> None:
+        obj, field = cast("Object", at.owner), cast("Field", at.place.field)
+        dumped = _dumped(at.place.path, lambda v: field_json(obj, field, v), value)
+        if dumped is None and null_reads_as(field, at.scope) == "inherit":
+            return self.inherit(at)
+        group, mine, members = self.members(at)
+        new = make_local(field, dumped)
+        if is_local(field, mine.old):
+            if isinstance(mine.old, Absent) or differs(
+                at.place, mine.old, new, at.scope
+            ):
+                self.owned_changes([(mine, new)])
+            return None
+        if self.runs_as(mine, new):
+            return None
+        self.owned_changes(self.group_local(group, mine, members, new))
+        return None
+
+    def now_at(self, at: At) -> Path | None:
+        try:
+            return self.current(at).place.path
+        except DocumentError:
+            return None
+
+    def pinned(self) -> tuple[Path, ...]:
+        """The paths of the pins whose places are still there and still local."""
+        found: dict[Path, None] = {}
+        for at in self.pins:
+            path, field = self.now_at(at), at.place.field
+            if (
+                path is not None
+                and field is not None
+                and is_local(field, self.json_at(path))
+            ):
+                found[path] = None
+        return tuple(found)
+
+    def add_segment(self, at: At, name: str) -> None:
+        self.guard(at, None)
+        held_by = at.profile()
+        profile = held_by if is_list(held_by) else []
+        keys = ListKeys(at.place, profile, at.scope)
+        found = keys.selection(profile, name).positions
+        if not found:
+            raise DocumentError(at.place.path.child(selector_step(name)), "no_item")
+        held = profile[found[0]]
+        descriptor = held.get("segment") if is_dict(held) else None
+        entry = template_entry(cast("str", at.scope.module), copy_json(descriptor))
+        self.refuse_held(at, entry, list_keys(at))
+        made = self.as_read(at, entry)
+        _ = self.added(at, len(list_keys(at)[0]), made)
+
+    def as_read(self, at: At, entry: Json) -> Json:
+        """*entry* as a document adding it to *at*'s list reads it: completed."""
+        key = cast("KeyValue", key_of(at.place, entry, at.scope))
+        unit = self.unit
+        ctx = Context(unit.scope, unit.profile())
+        given = {key_text(key): entry}
+        read = target(unit.root, given, self.working(), ctx=ctx, at=at.place.path)
+        items = value_at(unit.root, read, at.place.path, scope=unit.scope)
+        found = items if is_list(items) else []
+        index = ListKeys(at.place, found, unit.scope).selection(found, key_text(key))
+        return found[index.positions[0]]
 
     def item(self, at: At, value: object) -> Json:
         item = cast("List", at.place.node).item
@@ -581,12 +820,13 @@ class _Unit:
 
 @final
 class Draft:
-    __slots__ = ("_documents", "_edits", "_units", "closed")
+    __slots__ = ("_documents", "_edits", "_pins", "_units", "closed")
 
     def __init__(self) -> None:
         self.closed: bool = False
         self._units: dict[UnitKey, _Unit] = {}
         self._edits: dict[UnitKey, tuple[Edit, ...]] | None = None
+        self._pins: dict[UnitKey, tuple[Path, ...]] = {}
         self._documents: dict[UnitKey, Json] = {}
 
     def unit[M: BaseModel](
@@ -603,6 +843,16 @@ class Draft:
         unit = self._units[key] = _Unit(self, made, raw)
         return cast("M", node(made.at(unit)))
 
+    def profile[M: BaseModel](self, key: UnitKey, cls: type[M]) -> M:
+        """The profile an edge unit was given, as *cls*; a write raises ``layer``."""
+        if self.closed:
+            raise DraftClosed
+        match self._units[key].unit.profile():
+            case Absent():
+                raise ValueError(f"{key} was given no profile")
+            case held:
+                return profile_view(cls, held)
+
     def _ended(self) -> dict[UnitKey, tuple[Edit, ...]]:
         if self._edits is None:
             raise RuntimeError("a draft's edits are known once its block ends")
@@ -613,29 +863,38 @@ class Draft:
 
     def pins(self) -> Mapping[UnitKey, tuple[Path, ...]]:
         _ = self._ended()
-        return MappingProxyType({})
+        return MappingProxyType(self._pins)
 
     def as_document(self, key: UnitKey) -> Json:
         edits = self._ended()
         if key not in self._units:
             raise KeyError(key)
-        if key not in edits:
+        if key not in edits and key not in self._pins:
             return {}
         if key not in self._documents:
             unit = self._units[key]
             root, scope = unit.unit.root, unit.unit.scope
-            self._documents[key] = document(root, edits[key], unit.raw, scope)
+            self._documents[key] = document(
+                root, edits.get(key, ()), unit.raw, scope, pins=self._pins.get(key, ())
+            )
         return copy_json(self._documents[key])
 
     def documents(self) -> Mapping[UnitKey, Json]:
-        return MappingProxyType({key: self.as_document(key) for key in self._ended()})
+        keys = dict.fromkeys((*self._ended(), *self._pins))
+        return MappingProxyType({key: self.as_document(key) for key in keys})
 
     def end(self, *, keep: bool) -> None:
         """Close the draft; with *keep*, give each touched unit its edits."""
+        pins = (
+            {key: unit.pinned() for key, unit in self._units.items() if unit.pins}
+            if keep
+            else {}
+        )
         self.closed = True
         self._edits = {}
         if not keep:
             return
+        self._pins = {key: found for key, found in pins.items() if found}
         found: dict[UnitKey, tuple[Edit, ...]] = {}
         for key, unit in self._units.items():
             if unit.touched:
