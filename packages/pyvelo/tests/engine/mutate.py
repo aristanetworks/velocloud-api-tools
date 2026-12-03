@@ -45,6 +45,7 @@ from .generate import (
     NoVariantError,
     Want,
     capped,
+    holds,
     most_items,
     opaque,
     other_scalar,
@@ -238,13 +239,16 @@ def _fresh_gen(rng: Chooser) -> Gen:
 
 
 def change_scalar(root: Object, doc: Json, rng: Chooser) -> Value:
+    sites = _walk(root, doc)
+    plain = {s.where: s.items for s in sites.lists if isinstance(s.node.item, Scalar)}
+
     def build(site: _ScalarSite) -> Value:
         new = other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
-        if isinstance(new, Absent):
+        if isinstance(new, Absent) or holds(plain.get(site.where[:-1], []), new):
             return ABSENT
         return _checked(doc, put_at(doc, site.where, new), site.tags)
 
-    return _first(rng, _walk(root, doc).scalars, build)
+    return _first(rng, sites.scalars, build)
 
 
 def drop_optional(root: Object, doc: Json, rng: Chooser) -> Value:
@@ -293,7 +297,9 @@ def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
             if isinstance(site.node.identity, Keyed)
             else gen.element(site.node, 0)
         )
-        if isinstance(item, Absent):
+        if isinstance(item, Absent) or (
+            isinstance(site.node.item, Scalar) and holds(site.items, item)
+        ):
             return ABSENT
         i = rng.randrange(len(site.items) + 1)
         grown = [*site.items[:i], item, *site.items[i:]]

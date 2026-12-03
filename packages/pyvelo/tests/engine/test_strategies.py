@@ -1,10 +1,10 @@
 import json
 import random
 from collections.abc import Iterator, Sequence
-from typing import cast
+from typing import Any, cast
 
 import pytest
-from hypothesis import find, given
+from hypothesis import find, given, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
@@ -34,17 +34,19 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Scalar,
     Tuple,
     Union,
     schema_of,
 )
 
-from .document_support import css_config
+from .document_support import EDGE_QOS, FIREWALL, css_config, qos
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
+    completed,
     conforms,
     documents,
     documents_and_edits,
@@ -54,6 +56,7 @@ from .strategies import (
     reachable,
     values,
 )
+from .test_target_lists import rule
 
 ROOT_SCHEMAS = [schema_of(cls) for cls in MODULE_ROOTS.values()]
 LAW_SCHEMAS = [schema_of(MODULE_ROOTS[module]) for module in LAW_MODULES]
@@ -392,6 +395,47 @@ def repeated_item_ids(node: Node, value: Json) -> int:
     return found + sum(
         repeated_item_ids(child, item) for child, item in children(node, value)
     )
+
+
+def repeated_plain_values(node: Node, value: Json) -> int:
+    found = 0
+    if isinstance(node, List) and isinstance(node.item, Scalar) and is_list(value):
+        found += sum(
+            any(same_json(item, other) for other in value[:i])
+            for i, item in enumerate(value)
+        )
+    return found + sum(
+        repeated_plain_values(child, item) for child, item in children(node, value)
+    )
+
+
+_ALLOW: Json = {"services": {"ssh": {"allowSelectedIp": ["", "a"]}}}
+
+
+@settings(PROPERTY_SETTINGS, max_examples=200)
+@given(st.randoms(use_true_random=False))
+def test_plain_value_lists_of_the_law_modules_hold_no_repeats(
+    rng: random.Random,
+) -> None:
+    for root in LAW_SCHEMAS:
+        doc = generate(root, rng, extras=True)
+        assert repeated_plain_values(root, doc) == 0
+        assert repeated_plain_values(root, edit(root, doc, rng)) == 0
+    assert repeated_plain_values(FIREWALL, edit(FIREWALL, _ALLOW, rng)) == 0
+
+
+@pytest.mark.parametrize(("family", "dropped"), [("IPv4", "sipV6"), ("IPv6", "sip")])
+def test_a_completed_rule_moved_to_one_family_holds_no_address_of_the_other(
+    family: str, dropped: str
+) -> None:
+    s = qos(rule("a", match={"sip": "10.0.0.1", "sipV6": "fd00::1"}))
+    t = copy_json(s)
+    cast("Any", t)["segments"][0]["rules"][0]["match"]["ipVersion"] = family
+    match = cast("Any", completed(QOS, t, EDGE_QOS, s))["segments"][0]["rules"][0][
+        "match"
+    ]
+    assert dropped not in match
+    assert match["ipVersion"] == family
 
 
 def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:
