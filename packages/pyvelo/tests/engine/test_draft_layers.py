@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import replace
 from typing import Any, cast
 
@@ -7,11 +8,12 @@ from pyvelo.client.models.configuration import (
     FirewallData,
     QosData,
 )
+from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.diff import Add, Edit, Set
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit_one
-from pyvelo.engine.json import ABSENT, Json, copy_json
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -24,8 +26,12 @@ from pyvelo.engine.views import (
     field_at,
     items,
     node_at,
+    value_of,
     view,
 )
+
+from .backhaul_support import GLOBAL as NAMES_GLOBAL
+from .backhaul_support import Names, context
 
 GLOBAL: Json = {"segmentId": 0, "name": "Global Segment"}
 GUEST: Json = {"segmentId": 1, "name": "Guest"}
@@ -380,3 +386,68 @@ def test_a_held_owned_node_follows_its_renamed_segment() -> None:
     voice = Path((FieldStep("segments"), ItemStep("Voice"), FieldStep("cosMapping")))
     assert d.pins() == {EDGE_QOS: (voice,)}
     reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)
+
+
+GUEST_ID = SegmentIdentity("Guest", 1, 11, uuid.UUID(int=0xA2))
+NAMED_GLOBAL: Json = {
+    "segmentId": 0,
+    "name": "Global Segment",
+    "type": "REGULAR",
+    "segmentLogicalId": str(NAMES_GLOBAL.logical_id),
+}
+
+
+def named_reads_back(
+    d: Draft, key: UnitKey, cls: type[BaseModel], raw: Json, ctx: Context
+) -> None:
+    root = schema_of(cls)
+    reading = read_document(root, d.as_document(key), raw, ctx=ctx)
+    assert plan_edits(root, raw, reading, ctx.scope) == d.edits().get(key, ())
+
+
+def test_an_item_added_with_names_loaded_is_completed_with_them() -> None:
+    raw: Json = {"segments": [{"segment": NAMED_GLOBAL, "outbound": []}]}
+    key = UnitKey("firewall", "profile")
+    ctx = context(Scope("profile", "firewall"), Names(NAMES_GLOBAL, GUEST_ID))
+    with edit_one(FirewallData[Profile], raw, layer="profile", ctx=ctx) as (fw, d):
+        entry = type(value_of(fw.segments[0]))
+        fw.segments.append(
+            entry.model_validate({"segment": {"name": "Guest"}, "outbound": []})
+        )
+    (added,) = d.edits()[key]
+    assert isinstance(added, Add)
+    assert is_dict(added.item)
+    assert added.item["segment"] == {
+        "name": "Guest",
+        "segmentId": 1,
+        "type": "REGULAR",
+        "segmentLogicalId": str(GUEST_ID.logical_id),
+    }
+    named_reads_back(d, key, FirewallData[Profile], raw, ctx)
+
+
+def test_an_edge_segment_with_names_loaded_reads_back_with_them() -> None:
+    raw: Json = {"segments": [{"segment": NAMED_GLOBAL, "outbound": []}]}
+    profile: Json = {
+        "segments": [
+            {"segment": NAMED_GLOBAL, "outbound": []},
+            {"segment": GUEST, "outbound": []},
+        ]
+    }
+    ctx = context(Scope("profile", "firewall"), Names(NAMES_GLOBAL, GUEST_ID))
+    with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile, ctx=ctx) as (
+        fw,
+        d,
+    ):
+        _ = fw.segment("Guest")
+    (added,) = d.edits()[EDGE_FW]
+    assert isinstance(added, Add)
+    assert is_dict(added.item)
+    assert added.item["segment"] == {
+        "segmentId": 1,
+        "name": "Guest",
+        "type": "REGULAR",
+        "segmentLogicalId": str(GUEST_ID.logical_id),
+    }
+    edge_ctx = replace(ctx, scope=Scope("edge", "firewall"), profile=profile)
+    named_reads_back(d, EDGE_FW, FirewallData[Edge], raw, edge_ctx)

@@ -191,6 +191,7 @@ def _no_pin(path: Path) -> DocumentError:
 class _Unit:
     __slots__ = (
         "copies",
+        "ctx",
         "draft",
         "locator",
         "made",
@@ -202,9 +203,10 @@ class _Unit:
         "version",
     )
 
-    def __init__(self, draft: "Draft", unit: Unit, raw: Json) -> None:
+    def __init__(self, draft: "Draft", unit: Unit, raw: Json, ctx: Context) -> None:
         self.draft: Draft = draft
         self.unit: Unit = unit
+        self.ctx: Context = replace(ctx, scope=unit.scope)
         self.raw: Json = raw
         self.locator: Locator = Locator(unit.root, raw, unit.scope)
         self.touched: bool = False
@@ -617,7 +619,7 @@ class _Unit:
     def completed(self, at: At, item: Json) -> Json:
         key = key_of(at.place, item, at.scope)
         step = AtStep(len(list_keys(at)[0])) if key is None else ItemStep(key)
-        return read_added(at.place, step, item, at.profile(), Context(at.scope))
+        return read_added(at.place, step, item, at.profile(), self.ctx)
 
     def new_item(self, at: At, value: object) -> Json:
         """*value* as an item of *at*'s list, completed as a document reads it."""
@@ -805,9 +807,10 @@ class _Unit:
 
 @final
 class Draft:
-    __slots__ = ("_documents", "_edits", "_pins", "_units", "closed")
+    __slots__ = ("_ctx", "_documents", "_edits", "_pins", "_units", "closed")
 
-    def __init__(self) -> None:
+    def __init__(self, ctx: Context | None = None) -> None:
+        self._ctx: Context = Context() if ctx is None else ctx
         self.closed: bool = False
         self._units: dict[UnitKey, _Unit] = {}
         self._edits: dict[UnitKey, tuple[Edit, ...]] | None = None
@@ -815,7 +818,13 @@ class Draft:
         self._documents: dict[UnitKey, Json] = {}
 
     def unit[M: BaseModel](
-        self, key: UnitKey, cls: type[M], raw: Json, *, profile: Json | None = None
+        self,
+        key: UnitKey,
+        cls: type[M],
+        raw: Json,
+        *,
+        profile: Json | None = None,
+        ctx: Context | None = None,
     ) -> M:
         """Register a unit's stored JSON and give its root node."""
         if self.closed:
@@ -825,7 +834,8 @@ class Draft:
         made = unit_of(cls, layer=key.layer, profile=profile)
         if made.scope.module not in {None, key.module}:
             raise ValueError(f"{cls.__name__} is the {made.scope.module} module")
-        unit = self._units[key] = _Unit(self, made, raw)
+        given = self._ctx if ctx is None else ctx
+        unit = self._units[key] = _Unit(self, made, raw, given)
         return cast("M", node(made.at(unit)))
 
     def profile[M: BaseModel](self, key: UnitKey, cls: type[M]) -> M:
@@ -894,8 +904,8 @@ class Draft:
 
 
 @contextlib.contextmanager
-def edit() -> Generator[Draft]:
-    draft = Draft()
+def edit(ctx: Context | None = None) -> Generator[Draft]:
+    draft = Draft(ctx)
     try:
         yield draft
     except BaseException:
@@ -911,8 +921,9 @@ def edit_one[M: BaseModel](
     *,
     layer: Layer | None = None,
     profile: Json | None = None,
+    ctx: Context | None = None,
 ) -> Generator[tuple[M, Draft]]:
     made = unit_of(cls, layer=layer, profile=profile)
     key = UnitKey(made.scope.module or made.root.cls.__name__, layer)
-    with edit() as draft:
+    with edit(ctx) as draft:
         yield draft.unit(key, cls, raw, profile=profile), draft
