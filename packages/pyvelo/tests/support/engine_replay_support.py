@@ -1053,13 +1053,13 @@ async def replay_lines(capture: Capture) -> list[Line]:
     async def segments(_request: object) -> Sequence[NetworkSegment]:
         return served
 
-    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
+    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (serves the segments the old save was served)
     if not client.store.stacks:
 
         async def no_stack(_request: object) -> object:
             raise VcoOperationError(STACK, "validationError")
 
-        client.get_edge_configuration_stack = no_stack  # pyright: ignore[reportAttributeAccessIssue]
+        client.get_edge_configuration_stack = no_stack  # pyright: ignore[reportAttributeAccessIssue] (answers as the VCO does for an unknown edge)
     documents = {MODULES[each.module]: document_of(each) for each in kept}
     target = target_of(capture, client)
     try:

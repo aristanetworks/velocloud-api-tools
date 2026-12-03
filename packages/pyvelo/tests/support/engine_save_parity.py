@@ -186,7 +186,7 @@ def _wire_of(segment: SegmentIdentity) -> dict[str, Any]:
 
 def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     original_call = ModuleStore.__call__
-    original_load = SegmentResolver._load  # pyright: ignore[reportPrivateUsage]
+    original_load = SegmentResolver._load  # pyright: ignore[reportPrivateUsage] (wrapped to record the segments the old save loads)
     original_apply = ConfigPipeline.apply
     original_save = ConfigPipeline.save
     watched = _Watch(capture)
@@ -200,7 +200,7 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     async def applied(
         self: ConfigPipeline, state: ConfigState, **kwargs: Any
     ) -> ConfigState:
-        store = getattr(self._client, "store", None)  # pyright: ignore[reportPrivateUsage]
+        store = getattr(self._client, "store", None)  # pyright: ignore[reportPrivateUsage] (the pipeline's client holds the mock store)
         entry = watched.entry(state, store, kwargs)
         capture.applies.append(entry)
         try:
