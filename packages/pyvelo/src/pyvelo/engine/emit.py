@@ -39,6 +39,7 @@ from pyvelo.engine.requires import (
     Unbound,
     changes,
     read_order,
+    role_modules,
     shown,
 )
 from pyvelo.engine.roles import ROLE_UNIT, ROLES, RoleEdit, RoleKey, role_places
@@ -268,7 +269,7 @@ class _Emitter:
             if isinstance(edit, RoleEdit):
                 tie = self.call_tie(edit.key, enable=edit.after is not None)
                 calls.append((tie, index, edit))
-        lock = tuple(sorted(changes(ROLE_UNIT)))
+        lock = role_modules()
         for tie, index, edit in sorted(calls):
             call = role_call(edit, module_id, self.enterprise_id)
             if call is None:

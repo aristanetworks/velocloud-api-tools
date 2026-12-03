@@ -253,6 +253,8 @@ class _Run[F: Hashable, P: Hashable]:
                     found.update(self.creators.get(wait.fact, ()))
                 elif isinstance(wait, StillPointedAt):
                     found.update(self.droppers.get((wait.fact, wait.pointer), ()))
+                else:
+                    found.add(wait.job)
         return found
 
     def choose(self, ready: set[int], waited: set[int]) -> tuple[int, ...]:

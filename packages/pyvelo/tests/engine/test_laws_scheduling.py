@@ -15,7 +15,7 @@ from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.order import order
 from pyvelo.engine.places import Scope
-from pyvelo.engine.requires import changes, holds, jobs_of
+from pyvelo.engine.requires import changes, holds, jobs_of, role_modules
 from pyvelo.engine.roles import (
     ROLE_UNIT,
     RoleEdit,
@@ -494,8 +494,7 @@ def _lock(step: Step) -> tuple[str | int, ...]:
     if isinstance(step, ModuleStep):
         return (step.module,)
     key = step.key
-    changed = tuple(sorted(changes(ROLE_UNIT)))
-    return (*changed, key.hub, key.configuration_id, key.segment_id)
+    return (*role_modules(), key.hub, key.configuration_id, key.segment_id)
 
 
 @PROPERTY_SETTINGS

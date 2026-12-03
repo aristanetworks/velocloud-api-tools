@@ -66,7 +66,7 @@ from pyvelo.engine.validate import located
 BINDINGS: Final = frozenset({"$item", "$value", "$segment", "$config"})
 DEVICE_SETTINGS: Final = "deviceSettings"
 _STEP: Final = re.compile(r"([a-z_]+)(?:\[([^\[\]]*)\])?")
-_ARGS: Final = {"edges": 1, "hub_roles": 4, "segments": 1}
+_ARGS: Final = {"edges": 1, "hub_roles": 4, "hub_lists": 4, "segments": 1}
 _REQUIRES: Final = (Requires,)
 _USED_BY_RULES: Final[tuple[Role, ...]] = ("hub", "backhaul")
 _ORDER: Final = tuple(MODULE_ROOTS)
@@ -122,7 +122,7 @@ def _shape(text: str, part: tuple[Selector, ...], *, first: bool, last: bool) ->
     names = tuple(s.name for s in part)
     follows = names[-1:] == ("profile",)
     allowed = (
-        {("edges", "profile"), ("hub_roles",)}
+        {("edges", "profile"), ("hub_roles",), ("hub_lists",)}
         if first
         else {("device_settings", "segments")}
     )
@@ -133,7 +133,8 @@ def _shape(text: str, part: tuple[Selector, ...], *, first: bool, last: bool) ->
         given = None if selector.args is None else len(selector.args)
         if given != wanted:
             raise TemplateError(f"{text!r}: {selector.name} takes {wanted} arguments")
-    role = part[0].args[-1] if names == ("hub_roles",) and part[0].args else None
+    on_role = names in {("hub_roles",), ("hub_lists",)}
+    role = part[0].args[-1] if on_role and part[0].args else None
     if role is not None and not role.startswith("$") and role not in ROLES:
         raise TemplateError(f"{text!r}: {role!r} is not a role")
 
@@ -266,8 +267,8 @@ def _part_text(part: tuple[Selector, ...]) -> str:
 
 
 def _role_target(
-    args: list[Json], names: tuple[str, ...], facts: Facts
-) -> RoleEnabled | _Failed:
+    args: list[Json], names: tuple[str, ...], facts: Facts, *, listed: bool
+) -> RoleEnabled | HubListed | _Failed:
     hub, cfg, segment, role = args
     number, inside = whole(cfg), whole(segment)
     if not isinstance(hub, str):
@@ -278,6 +279,8 @@ def _role_target(
         return _Failed(names[2])
     if not isinstance(role, str):
         return _Failed(names[3])
+    if listed:
+        return HubListed(RoleKey(hub.lower(), number, inside, cast("Role", role)))
     key = RoleKey(hub.lower(), facts.roles_of(number), inside, cast("Role", role))
     return RoleEnabled(key)
 
@@ -302,8 +305,9 @@ def _part(
 ) -> Fact | int | _Failed | None:
     head = part[0]
     args = [_bound(arg, bindings) for arg in head.args or ()]
-    if head.name == "hub_roles":
-        return _role_target(args, head.args or (), facts)
+    if head.name in {"hub_roles", "hub_lists"}:
+        listed = head.name == "hub_lists"
+        return _role_target(args, head.args or (), facts, listed=listed)
     if head.name == "edges":
         return _edge_profile(args[0], part, facts)
     arg = (part[1].args or ("",))[0]
@@ -345,6 +349,7 @@ class Exists:
         self.config: int | None = config
         self.segments: frozenset[int] | None = None
         self.members: frozenset[SetMember] | None = None
+        self.listed: frozenset[RoleKey] | None = None
 
     def own_segments(self) -> frozenset[int] | None:
         unit = self.state.units.get(DEVICE_SETTINGS)
@@ -353,6 +358,15 @@ class Exists:
         if self.segments is None:
             self.segments = _segments_of(unit.get("data"))
         return self.segments
+
+    def own_listed(self) -> frozenset[RoleKey]:
+        unit = self.state.units.get(DEVICE_SETTINGS)
+        if self.config is None or not is_dict(unit):
+            return frozenset()
+        if self.listed is None:
+            root = root_of(DEVICE_SETTINGS)
+            self.listed = frozenset(role_places(root, unit.get("data"), self.config))
+        return self.listed
 
     def created_members(self) -> frozenset[SetMember]:
         if self.members is None:
@@ -365,6 +379,11 @@ class Exists:
         return self.members
 
     def __call__(self, fact: Fact) -> bool:
+        if isinstance(fact, HubListed):
+            return fact.key in self.own_listed()
+        return self.holds(fact)
+
+    def holds(self, fact: Fact) -> bool:
         match fact:
             case RoleEnabled(key=key):
                 return key.role in ROLES and key in self.state.roles
@@ -398,6 +417,7 @@ class Requirement:
     template: Template
     bindings: Bindings
     blocks_delete: bool = True
+    at_write: bool = False
 
 
 @functools.cache
@@ -475,11 +495,19 @@ class _Walk:
                 )
                 step = keys.step(held, index)
                 self.found.append(
-                    Requirement(path.child(step), template, bound, marked.blocks_delete)
+                    Requirement(
+                        path.child(step),
+                        template,
+                        bound,
+                        marked.blocks_delete,
+                        marked.at_write,
+                    )
                 )
             return
         bound = Bindings(None, held, segment, self.config)
-        self.found.append(Requirement(path, template, bound, marked.blocks_delete))
+        self.found.append(
+            Requirement(path, template, bound, marked.blocks_delete, marked.at_write)
+        )
 
 
 def requirements(
@@ -523,6 +551,7 @@ def read_marks(
     creates: list[tuple[Fact, Path]] = []
     points_at: list[tuple[Fact, Path]] = []
     needs: list[tuple[Fact, Path]] = []
+    at_write: list[tuple[Fact, Path]] = []
     unbound: list[Unbound] = []
     sets, refers = located(root, data, scope)
     creates.extend((SetMember(*at.set, at.member), at.path) for at in sets)
@@ -535,7 +564,7 @@ def read_marks(
         elif target is not None:
             if found.blocks_delete:
                 points_at.extend((p, found.path) for p in _pointed(target))
-            needs.append((target, found.path))
+            (at_write if found.at_write else needs).append((target, found.path))
     if module == DEVICE_SETTINGS and config is not None:
         creates.extend(
             (SegmentOn(config, number), path)
@@ -546,7 +575,7 @@ def read_marks(
             for key, path in role_places(root, data, config).items()
         )
     footprint = Footprint(
-        tuple(creates), tuple(points_at), tuple(needs), tuple(referred)
+        tuple(creates), tuple(points_at), tuple(needs), (*referred, *at_write)
     )
     return footprint, tuple(unbound)
 
@@ -557,9 +586,12 @@ def marks(module: str, data: Json, config: int | None, facts: Facts) -> Footprin
 
 @functools.cache
 def changes(target: str) -> frozenset[str]:
-    if target == ROLE_UNIT:
-        return frozenset(m for m in MODULE_ROOTS if declares_roles(root_of(m)))
     return frozenset({target, *also_changed_by(target)})
+
+
+@functools.cache
+def role_modules() -> tuple[str, ...]:
+    return tuple(sorted(m for m in MODULE_ROOTS if declares_roles(root_of(m))))
 
 
 def read_order(units: Mapping[str, Json]) -> dict[str, tuple[int, int, str]]:

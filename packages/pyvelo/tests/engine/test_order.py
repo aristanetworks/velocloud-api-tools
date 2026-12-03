@@ -303,15 +303,6 @@ def test_a_job_that_repeats_a_need_at_write_is_refused() -> None:
         _ = Job("A", needs_at_write=(X, X))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a needer is never counted as waited on: in a module target not wholly "
-        "ready, it waits for its target's last round, and the delete it blocks "
-        "waits on it, so neither is sent"
-    ),
-)
 def test_a_needer_in_a_module_target_not_wholly_ready_goes_before_the_delete() -> None:
     jobs: list[Job[int, str]] = [Job("a", needs_before=(5,)), Job("a", deletes=(5,))]
     start: Start[int, str] = Start(lambda fact: fact == 5, {})

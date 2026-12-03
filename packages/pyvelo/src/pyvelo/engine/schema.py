@@ -465,6 +465,15 @@ _HUB_EDGE_ON_SEGMENT = Requires(
     "edges[$item].profile -> device_settings.segments[$segment]"
 )
 
+
+def _listed_beside_hub(role: str) -> tuple[Requires, ...]:
+    return (
+        _HUB_EDGE_ON_SEGMENT,
+        Requires(f"hub_roles[$item, $config, $segment, {role}]", blocks_delete=False),
+        Requires("hub_lists[$item, $config, $segment, hub]", at_write=True),
+    )
+
+
 ENGINE_REQUIRES: Mapping[tuple[type[BaseModel], str], tuple[Requires, ...]] = (
     MappingProxyType(
         {
@@ -474,8 +483,8 @@ ENGINE_REQUIRES: Mapping[tuple[type[BaseModel], str], tuple[Requires, ...]] = (
                     "hub_roles[$item, $config, $segment, hub]", blocks_delete=False
                 ),
             ),
-            (EdgeToEdgeDetail, "vpn_hubs"): (_HUB_EDGE_ON_SEGMENT,),
-            (SegmentVpn, "backhaul_edges"): (_HUB_EDGE_ON_SEGMENT,),
+            (EdgeToEdgeDetail, "vpn_hubs"): _listed_beside_hub("bridge"),
+            (SegmentVpn, "backhaul_edges"): _listed_beside_hub("backhaul"),
             (BackhaulEdge, "edge_logical_id"): (
                 Requires("hub_roles[$value, $config, $segment, hub]"),
             ),

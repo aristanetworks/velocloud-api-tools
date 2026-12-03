@@ -158,6 +158,7 @@ class SegmentBinding:
 class Requires:
     template: str
     blocks_delete: bool = True
+    at_write: bool = False
 
 
 @dataclass(frozen=True, slots=True)
