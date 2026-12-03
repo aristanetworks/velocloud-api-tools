@@ -28,12 +28,13 @@ from engine_save_support import (
     updates,
     world,
 )
-from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
+from hub_helpers import HUB_A, HUB_B, backhaul_entry, backhaul_rule
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
     IDENTITIES,
+    ModuleTarget,
     SlicePlan,
     _identity_named,  # pyright: ignore[reportPrivateUsage]
     _unknown_segment,  # pyright: ignore[reportPrivateUsage]
@@ -44,6 +45,7 @@ from pyvelo.client.engine_save import (
 from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.client.schemas import NetworkSegment
+from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine.contracts import CallStep
@@ -1382,3 +1384,26 @@ async def test_a_configuration_read_without_an_id_is_not_planned(
     monkeypatch.setattr(engine_save, "_read", without_id)
     with pytest.raises(LookupError, match="no ID"):
         _ = await plan_configuration_document(client, TARGETS["profile"], {})
+
+
+def stacks_read(client: MockVcoClient) -> list[Any]:
+    return [
+        r.edge_id for _, r in client.calls if isinstance(r, GetEdgeConfigurationStack)
+    ]
+
+
+async def test_an_edge_plan_reads_only_its_own_stack() -> None:
+    client = await _profile_with_a_used_hub()
+    _ = await plan_configuration_document(client, ModuleTarget(edge_id=BRANCH_EDGE), {})
+    assert stacks_read(client) == [BRANCH_EDGE]
+
+
+async def test_a_profile_plan_reads_the_stack_of_each_hub_it_adds() -> None:
+    client = await _profile_with_a_used_hub()
+    added: Any = {
+        HUB_B.logical_id: {"_op": "add", "name": HUB_B.name, "type": "edgeHub"}
+    }
+    vpn: Any = {"hub_edges": {"vpn_hubs": added}}
+    documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
+    _ = await plan_configuration_document(client, TARGETS["profile"], documents)
+    assert stacks_read(client) == [HUB_B.id]

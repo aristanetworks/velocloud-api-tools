@@ -9,6 +9,7 @@ from pydantic import MISSING
 
 from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, RefChange
 from pyvelo.client.enums.profiles import GetConfigurationWith
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.enterprise.service_data import EdgeRoles
 from pyvelo.client.module_check import ModuleWrite
@@ -60,9 +61,9 @@ from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list, whole
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
-from pyvelo.engine.roles import HubKind, Role, RoleKey
+from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schedule import Plan
-from pyvelo.engine.schema import MODULE_ROOTS
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.segments import segment_id
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
@@ -582,12 +583,44 @@ def _served(
     return found
 
 
+def _hubs_added(
+    unit: Unit | None,
+    document: Json | None,
+    ctx: Context,
+    before: Json | None,
+    configuration_id: int,
+) -> frozenset[str]:
+    if unit is None or document is None:
+        return frozenset()
+    try:
+        row = plan_row(
+            "deviceSettings",
+            unit.raw,
+            document,
+            replace(ctx, scope=Scope("profile", "deviceSettings")),
+            refs=dict(unit.refs),
+            before=before,
+        )
+    except DocumentError:
+        return frozenset()
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    held = role_places(root, unit.raw, configuration_id)
+    end = role_places(root, row.payload, configuration_id)
+    return frozenset(key.hub for key in end if key not in held)
+
+
 async def _profile_segments(
-    client: VcoClientProtocol, target: ModuleTarget, facts: Facts
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    facts: Facts,
+    hubs: frozenset[str],
 ) -> tuple[dict[str, EdgeFact], dict[int, frozenset[int]]]:
-    edges: dict[str, EdgeFact] = {}
+    edges = dict(facts.edges)
     held: dict[int, frozenset[int]] = {}
-    for hub, fact in facts.edges.items():
+    for hub in sorted(hubs):
+        fact = facts.edges.get(hub)
+        if fact is None:
+            continue
         request = GetEdgeConfigurationStack(edge_id=fact.id)
         if target.enterprise_id is not None:
             request.enterprise_id = target.enterprise_id
@@ -595,20 +628,22 @@ async def _profile_segments(
             _, profile = stack_with_levels(
                 await client.get_edge_configuration_stack(request)
             )
-        except Exception:  # noqa: BLE001 (a hub whose profile cannot be read is not known to hold the segment)
-            edges[hub] = fact
+        except VcoOperationError as error:
+            if error.error != "validationError":
+                raise
             continue
-        settings = _module(profile, "deviceSettings")
         number = whole(profile.id_)
         edges[hub] = replace(fact, profile=number)
-        if number is not None and settings is not None:
-            entries = cast("Json", settings.raw_data)
-            found = entries.get("segments") if is_dict(entries) else None
-            held[number] = frozenset(
-                n
-                for entry in (found if is_list(found) else [])
-                if type(n := segment_id(entry)) is int
-            )
+        settings = _module(profile, "deviceSettings")
+        if number is None or number in held or settings is None:
+            continue
+        entries = cast("Json", settings.raw_data)
+        found = entries.get("segments") if is_dict(entries) else None
+        held[number] = frozenset(
+            n
+            for entry in (found if is_list(found) else [])
+            if type(n := segment_id(entry)) is int
+        )
     return edges, held
 
 
@@ -645,7 +680,6 @@ async def plan_configuration_document(
     settings = _module(profile, "deviceSettings")
     hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
     facts = facts_of(registry, hubs)
-    edges, profile_segments = await _profile_segments(client, target, facts)
     units = _units(own)
     for name in documents:
         if name not in units and name in MODULE_ROOTS:
@@ -653,6 +687,19 @@ async def plan_configuration_document(
     configuration_id = whole(own.id_)
     if configuration_id is None:
         raise LookupError("the configuration read has no ID to plan its save against")
+    ctx = Context(names=registry, route_services=facts)
+    added = (
+        frozenset()
+        if edge
+        else _hubs_added(
+            units.get("deviceSettings"),
+            documents.get("deviceSettings"),
+            ctx,
+            (before or {}).get("deviceSettings"),
+            configuration_id,
+        )
+    )
+    edges, profile_segments = await _profile_segments(client, target, facts, added)
     stored_roles: Mapping[RoleKey, Json] = {}
     users: Mapping[tuple[int, str], tuple[int, ...]] = {}
     if not edge and "deviceSettings" in units:
