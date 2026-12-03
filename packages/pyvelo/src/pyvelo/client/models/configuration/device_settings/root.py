@@ -6,7 +6,7 @@ Zscaler, VNFs and more.
 """
 
 import uuid
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal
 
 from pydantic import MISSING, Field, PrivateAttr, SerializeAsAny
 
@@ -308,31 +308,6 @@ class ModelInterfaces(VcoModel):
         list[SerializeAsAny[RoutedInterface]], KeyField("name")
     ]
     lan: ModelLanInterfaces
-
-
-EdgeModelClass = Literal[
-    "edge500",
-    "edge5X0",
-    "edge510",
-    "edge515",
-    "edge510lte",
-    "edge6X0",
-    "edge610lte",
-    "me6200",
-    "edge710",
-    "edge7105g",
-    "edge7X0",
-    "edge840",
-    "edge1000",
-    "edge1000qat",
-    "edge3X00",
-    "edge3X10",
-    "edge4100",
-    "edge5100",
-    "virtual",
-]
-
-EDGE_MODEL_CLASSES: set[str] = set(get_args(EdgeModelClass))
 
 
 def _empty_string_to_zscaler(v: Any) -> Any:

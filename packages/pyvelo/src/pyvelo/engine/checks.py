@@ -2,6 +2,10 @@ import json
 from collections.abc import Mapping
 from typing import Final
 
+from pyvelo.client.models.configuration.device_settings.families import (
+    FAMILIES,
+    ports,
+)
 from pyvelo.engine.json import Json, is_dict, is_list
 
 type _Hub = tuple[str, str]
@@ -9,6 +13,7 @@ type Broken = tuple[tuple[str, Mapping[str, Json]], ...]
 
 _ZERO_ROUTE: Final = ("0.0.0.0", 32)  # noqa: S104 (a route, not a bind address)
 _MULTIHOP_LEAST: Final = 2
+_WIRELESS: Final = "WLAN"
 
 _LISTS: Final = {
     "hub": ("edgeToEdgeHub", "vpnHubs"),
@@ -270,4 +275,42 @@ def bgp_filter_family(bgp: Json) -> Broken:
                     "filters": named,
                 }
                 found.append(("bgp_filter_family", data))
+    return tuple(found)
+
+
+def models_block_known(models: Json) -> Broken:
+    held = models if is_dict(models) else {}
+    return tuple(
+        ("models_block_known", {"block": key}) for key in held if key not in FAMILIES
+    )
+
+
+def _block_ports(block: Json) -> list[tuple[Json, Json]]:
+    routed = _held(block, "routedInterfaces")
+    found: list[tuple[Json, Json]] = [
+        (r.get("name"), None) for r in (routed if is_list(routed) else []) if is_dict(r)
+    ]
+    found.extend((p.get("name"), p.get("type")) for p in _ports(_held(block, "lan")))
+    return found
+
+
+def _port_broken(name: Json, kind: Json, known: Mapping[str, str]) -> bool:
+    if not isinstance(name, str):
+        return True
+    if name.startswith(_WIRELESS):
+        return kind not in (None, "wireless")
+    return name not in known or kind == "wireless"
+
+
+def models_block_ports(models: Json) -> Broken:
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for key, block in (models if is_dict(models) else {}).items():
+        if key not in FAMILIES:
+            continue
+        known = {p.name: p.type for p in ports(key)}
+        found.extend(
+            ("models_block_ports", {"block": key, "port": name, "type": kind})
+            for name, kind in _block_ports(block)
+            if _port_broken(name, kind, known)
+        )
     return tuple(found)

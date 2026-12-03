@@ -4,7 +4,7 @@ from typing import override
 
 from pydantic import MISSING
 
-from pyvelo.client.enums.edge import device_family_for_model
+from pyvelo.client.models.configuration.device_settings.families import family_of
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
@@ -71,7 +71,7 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
             model_number = raw_model if raw_model is not MISSING else None
 
             device_family = (
-                DeviceFamily(device_family_for_model(model_number))
+                DeviceFamily(family_of(model_number))
                 if model_number is not None
                 else None
             )

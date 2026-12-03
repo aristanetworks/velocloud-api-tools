@@ -79,7 +79,6 @@ from .refs import (
     DeviceSettingsZscalerSubLocationRef,
 )
 from .root import (
-    EDGE_MODEL_CLASSES,
     DeviceSettingsData,
     EdgeAutoSimSwitchover,
     EdgeBfdRule,
@@ -87,7 +86,6 @@ from .root import (
     EdgeCcFirewall,
     EdgeHaNode,
     EdgeHaSettings,
-    EdgeModelClass,
     EdgeSnmp,
     EdgeSnmpV2c,
     EdgeSnmpV3,
@@ -200,7 +198,6 @@ from .segment import (
 )
 
 __all__ = [
-    "EDGE_MODEL_CLASSES",
     "AdslSettings",
     "AdvertiseDefaultRoutes",
     "AdvertiseDefaultRoutesMethod",
@@ -267,7 +264,6 @@ __all__ = [
     "EdgeHaSettings",
     "EdgeManagementTraffic",
     "EdgeModel",
-    "EdgeModelClass",
     "EdgeSnmp",
     "EdgeSnmpV2c",
     "EdgeSnmpV3",

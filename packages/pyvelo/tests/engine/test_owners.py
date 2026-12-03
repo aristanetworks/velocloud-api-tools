@@ -355,6 +355,8 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "bgp_filter_family": (
         "a relation across a filter's rules and the neighbours naming it"
     ),
+    "models_block_known": "a data table",
+    "models_block_ports": "a data table",
 }
 
 

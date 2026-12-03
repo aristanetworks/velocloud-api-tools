@@ -193,6 +193,18 @@ NEIGHBOUR: Final = f'{S0}.bgp.neighbors["10.0.0.1"]'
 V6_NEIGHBOUR: Final = f'{S0}.bgp.v6Detail.neighbors["2001:db8::1/128"]'
 NSD_LIST: Final = f"{S0}.routes.nsd"
 
+
+def _block(*routed: str) -> Raw:
+    return {
+        "routedInterfaces": [{"name": n} for n in routed],
+        "lan": {"interfaces": []},
+    }
+
+
+def _models(**blocks: Raw) -> Raw:
+    return _ds(models=blocks)
+
+
 RULES: Final = (
     RuleCase(
         "network_segment_unknown",
@@ -742,6 +754,35 @@ RULES: Final = (
         f"{S0}.hubInterconnect",
         "interconnect_needs_hub_and_no_dynamic",
     ),
+    RuleCase(
+        "models_block_of_no_family",
+        _models(edge6X0=_block("GE3")),
+        _set("models", "edge9X9", value=_block("GE3")),
+        "models",
+        "models_block_known",
+    ),
+    RuleCase(
+        "models_port_its_family_lacks",
+        _models(edge6X0=_block("GE3")),
+        lambda raw: _at(raw, "models", "edge6X0", "routedInterfaces").append(
+            {"name": "GE99"}
+        ),
+        "models",
+        "models_block_ports",
+    ),
+    RuleCase(
+        "models_wired_port_typed_wireless",
+        _models(edge510=_block("GE3")),
+        _set(
+            "models",
+            "edge510",
+            "lan",
+            "interfaces",
+            value=[{"name": "GE1", "type": "wireless", "vlanIds": [1]}],
+        ),
+        "models",
+        "models_block_ports",
+    ),
 )
 
 
@@ -842,10 +883,19 @@ def test_odd_stored_values_read_and_are_repairs() -> None:
     stored["models"] = {"edge9X9": {"lan": {"interfaces": []}}}
     plan = plan_row("deviceSettings", stored, {}, Context(_scope("profile")))
     assert plan.payload == stored
-    (repair,) = [r for r in plan.repairs if r.kind == "rule_broken"]
+    block, repair = [r for r in plan.repairs if r.kind == "rule_broken"]
     assert repair.reason == {
         "rule": "reference_unknown",
         "set": "bgp_filter",
         "value": "",
     }
     assert render(repair.path, DS, "wire") == f"{NEIGHBOUR}.defaultRouteFilterIds"
+    assert block.reason == {"rule": "models_block_known", "block": "edge9X9"}
+
+
+def test_a_wireless_port_in_a_family_block_is_no_finding() -> None:
+    wireless = _port("WLAN1", 1, type="wireless", ssid="s")
+    block = {**_block("GE3"), "lan": {"interfaces": [wireless]}}
+    stored = _ds(lan={"networks": [_network(1)]}, models={"edge510": _block("GE3")})
+    edited = {**stored, "models": {"edge510": block}}
+    assert _judged(stored, edited, "profile") == set()
