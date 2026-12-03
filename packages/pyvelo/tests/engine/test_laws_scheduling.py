@@ -35,7 +35,7 @@ from segment_helpers import (
     firewall_entry,
     qos_entry,
 )
-from tracked_pointers import removes_before_a_pointer, tracked_and_read
+from tracked_pointers import tracked_and_read
 
 from .ds_typical import ds_typical
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
@@ -370,8 +370,6 @@ def test_a_refused_cycle_names_only_edits_that_are_not_ready(case: Case) -> None
 def test_the_tracked_pointers_equal_the_pointers_read_between_rounds(
     case: Case,
 ) -> None:
-    if removes_before_a_pointer(case.pending, case.roles, case.state):
-        reject()
     plan = schedule(case.pending, case.roles, case.state)
     states = _states(case, plan)
     for tracked, read in tracked_and_read(case.pending, case.roles, states):
@@ -381,8 +379,6 @@ def test_the_tracked_pointers_equal_the_pointers_read_between_rounds(
 @PROPERTY_SETTINGS
 @given(cases())
 def test_every_difference_a_save_makes_is_given_to_a_job(case: Case) -> None:
-    if removes_before_a_pointer(case.pending, case.roles, case.state):
-        reject()
     made = jobs_of(case.pending, case.roles, case.state)
     assert dropped(made, case.state.facts) == []
 
