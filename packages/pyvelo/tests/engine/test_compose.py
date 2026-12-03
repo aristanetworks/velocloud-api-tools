@@ -1109,7 +1109,10 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
         event("the earlier level is not idempotent")
         return
     if _reordered_partial_items(root, p, q):
-        event("a reordered positional item missing a required field (a pinned defect)")
+        event(
+            "an earlier positional item missing a required field, placed apart "
+            "from the later list (a pinned defect)"
+        )
         return
     judged()
     assert c8c_outside(root, ctx.scope, (p, q), (t, reading.value)) == []
@@ -1173,7 +1176,9 @@ def _lacks_a_required_field(item: Node, value: Json) -> bool:
 def _reordered_partial_items(node: Node, p: Json, q: Json) -> bool:
     if isinstance(node, List) and is_list(p) and is_list(q):
         return isinstance(node.identity, Positional) and any(
-            _lacks_a_required_field(node.item, item) for item in p
+            _lacks_a_required_field(node.item, item)
+            and (len(p) != len(q) or item != q[index])
+            for index, item in enumerate(p)
         )
     if isinstance(node, List | Map) and is_dict(p) and is_dict(q):
         inner = node.item if isinstance(node, List) else node.value

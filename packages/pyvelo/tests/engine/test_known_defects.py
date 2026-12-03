@@ -867,8 +867,8 @@ def test_removing_the_first_of_two_subinterfaces_moves_the_tracked_pointer() -> 
         "filter that leaves out its action takes the action of whichever "
         "filter sits at its place, so reading the earlier document again over "
         "the composition changes that action; no save composes documents "
-        "today; the composition laws leave out a reordered list whose item "
-        "leaves out a required field"
+        "today; the composition law leaves out an earlier list item that "
+        "leaves out a required field where the later list differs"
     ),
 )
 def test_a_reordered_filter_without_an_action_keeps_its_action() -> None:
