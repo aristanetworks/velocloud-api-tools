@@ -42,6 +42,7 @@ from pyvelo.client.models.configuration.device_settings import (
 from pyvelo.client.models.configuration.device_settings.lan import (
     LanWiredInterface,
 )
+from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
 from pyvelo.client.models.configuration.device_settings.segment import (
     BgpNeighbor,
     NsdEdgeRoute,
@@ -510,6 +511,13 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                 Check(fn.__name__, fn)
                 for fn in (checks.models_block_known, checks.models_block_ports)
             ),
+            **{
+                (cls, "routed_interfaces"): tuple(
+                    Check(fn.__name__, fn, holder=True)
+                    for fn in (checks.lag_members, checks.port_in_one_list)
+                )
+                for cls in (DeviceSettingsData, ModelInterfaces)
+            },
         }
     )
 )

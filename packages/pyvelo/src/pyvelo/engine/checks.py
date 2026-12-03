@@ -15,6 +15,7 @@ type Broken = tuple[tuple[str, Mapping[str, Json]], ...]
 _ZERO_ROUTE: Final = ("0.0.0.0", 32)  # noqa: S104 (a route, not a bind address)
 _MULTIHOP_LEAST: Final = 2
 _WIRELESS: Final = "WLAN"
+_LAG: Final = "LAG"
 
 _LISTS: Final = {
     "hub": ("edgeToEdgeHub", "vpnHubs"),
@@ -316,3 +317,44 @@ def models_block_ports(models: Json) -> Broken:
             if _port_broken(name, kind, known)
         )
     return tuple(found)
+
+
+def _rows(value: Json, *steps: str) -> list[dict[str, Json]]:
+    held = _held(value, *steps)
+    return [r for r in held if is_dict(r)] if is_list(held) else []
+
+
+def _is_lag(name: Json) -> bool:
+    return isinstance(name, str) and name.rstrip("0123456789") == _LAG
+
+
+def _names(rows: list[dict[str, Json]]) -> list[str]:
+    return [n for r in rows if isinstance(n := r.get("name"), str)]
+
+
+def lag_members(holder: Json) -> Broken:
+    rows = _rows(holder, "routedInterfaces")
+    ports = {n for n in _names(rows) if not _is_lag(n)}
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    seen: set[str] = set()
+    for lag in (r for r in rows if _is_lag(r.get("name"))):
+        for name in _names(_rows(lag, "slaveInterfaces")):
+            if name not in ports:
+                found.append(("lag_member_not_a_port", {"name": name}))
+            if name in seen:
+                found.append(("lag_member_twice", {"name": name}))
+            seen.add(name)
+    return tuple(found)
+
+
+def _enabled(rows: list[dict[str, Json]]) -> list[str]:
+    return _names([r for r in rows if r.get("disabled") is not True])
+
+
+def port_in_one_list(holder: Json) -> Broken:
+    switched = set(_enabled(_ports(_held(holder, "lan"))))
+    return tuple(
+        ("port_in_two_lists", {"name": name})
+        for name in _enabled(_rows(holder, "routedInterfaces"))
+        if name in switched
+    )

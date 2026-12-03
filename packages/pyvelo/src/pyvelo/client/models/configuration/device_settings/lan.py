@@ -42,7 +42,9 @@ VisibilityMode = Literal["IP", "MAC"]
 
 class EdgeManagementTraffic(VcoModel):
     override: Annotated[bool, OverrideFlag] = True
-    source_interface: Annotated[str, EdgeOnly] = ""
+    source_interface: Annotated[
+        str, EdgeOnly, rules.RefersTo("source_interface", none=("",))
+    ] = ""
 
 
 class EdgeClientVisibility(VcoModel):

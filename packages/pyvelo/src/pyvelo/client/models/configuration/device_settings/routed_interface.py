@@ -297,7 +297,7 @@ class Lacp(VcoModel):
 
 
 class SlaveInterface(VcoModel):
-    name: str
+    name: Annotated[str, rules.RefersTo("interface")]
     port_priority: int | MISSING = MISSING
 
 
@@ -418,9 +418,9 @@ class RoutedInterfaceCell(RoutedInterfaceCommon):
 
 class RoutedInterfaceLag(RoutedInterfaceCommon):
     lacp: Lacp = Field(default_factory=Lacp)
-    slave_interfaces: Annotated[list[SlaveInterface], KeyField("name")] = Field(
-        default_factory=list
-    )
+    slave_interfaces: Annotated[
+        list[SlaveInterface], KeyField("name"), rules.Layering("edge_only")
+    ] = Field(default_factory=list)
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 

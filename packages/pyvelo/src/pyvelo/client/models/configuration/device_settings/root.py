@@ -61,7 +61,7 @@ class EdgeHaNode(VcoModel):
 # for profile, this is just an empty object - all fields missing
 class EdgeHaSettings(VcoModel):
     enabled: Annotated[bool, EdgeOnly] = False
-    interface: Annotated[str, EdgeOnly] = "GE1"
+    interface: Annotated[str, EdgeOnly, rules.RefersTo("interface", none=("",))] = "GE1"
     unique_lan_macs: Annotated[bool, Alias("vmacoverride"), EdgeOnly] = False
     unique_wan_macs: Annotated[bool, Alias("wanmacoverride"), EdgeOnly] = False
     nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, KeyField("instance_id")] = (
@@ -139,7 +139,11 @@ class Ntp(VcoModel):
     servers: Annotated[list[NtpServerEntry], KeyField("server")] = Field(
         default_factory=list
     )
-    source_interface: Annotated[str | MISSING, NoneIsMissing] = MISSING
+    source_interface: Annotated[
+        str | MISSING,
+        NoneIsMissing,
+        rules.RefersTo("source_interface", none=("",)),
+    ] = MISSING
 
 
 class Md5AuthKey(VcoModel):
