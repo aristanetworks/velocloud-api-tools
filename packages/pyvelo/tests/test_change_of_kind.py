@@ -27,8 +27,6 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigGenericIpsec,
     CssConfigZscalerIpsec,
-    NsdEdgeRoute,
-    NsdVcgRoute,
     SegmentCss,
 )
 from pyvelo.client.module_write import plan_module
@@ -37,7 +35,6 @@ from pyvelo.core import HIDDEN, Alias, ConfigContext, NewItemId, PatchError, Vco
 from pyvelo.core.kinds import changed_kind, common_base, shared_fields
 from pyvelo.testing import make_module_json
 
-from .test_list_value_reconcile import NSD_ROUTE
 from .test_module_write import desc
 
 EDGE = ConfigContext.EDGE
@@ -356,119 +353,6 @@ def test_a_rename_to_a_lag_keeps_a_field_both_kinds_declare() -> None:
 
 
 # --- NSD routes: an undeclared list ----------------------------------------------
-
-
-def nsd_routes() -> tuple[DeviceSettingsConfigurationModule, list[Any]]:
-    raw = {
-        "lan": {"networks": [], "interfaces": []},
-        "segments": [
-            {
-                "segment": desc(0, "Global Segment"),
-                "routes": {
-                    "static": [],
-                    "nsd": [
-                        {
-                            **NSD_ROUTE,
-                            "name": "by-edge",
-                            "cost": 3,
-                            "advertise": True,
-                            "metric": 9,
-                            "gateway": "PRIMARY",
-                        }
-                    ],
-                },
-            }
-        ],
-    }
-    module = DeviceSettingsConfigurationModule.model_validate(
-        make_module_json("deviceSettings", raw)
-    )
-    _ = module.data.for_edge()
-    routes = module.data.segments[0].routes
-    assert routes is not MISSING
-    return module, routes.nsd
-
-
-def test_an_nsd_route_changing_kind_keeps_its_shared_fields() -> None:
-    module, nsd = nsd_routes()
-    (by_edge,) = list(nsd)
-    assert type(by_edge) is NsdEdgeRoute
-
-    _ = module.data.merge_patch(
-        {
-            "segments": {
-                "Global Segment": {
-                    "routes": {
-                        "nsd": [{"nsd_type": "dataCenter", "next_hop": ["10.0.0.9"]}]
-                    }
-                }
-            }
-        }
-    )
-
-    (route,) = list(nsd)
-    assert type(route) is NsdVcgRoute
-    assert not route.is_added
-    shared = shared_fields(NsdEdgeRoute, NsdVcgRoute)
-    assert {"name", "cost", "advertise", "cidr_ip", "nsd_logical_id"} <= set(shared)
-    for name in shared:
-        assert getattr(route, name) == getattr(by_edge, name), name
-    assert route.next_hop == ["10.0.0.9"]
-
-
-def test_fields_only_the_old_kind_has_are_dropped() -> None:
-    module, nsd = nsd_routes()
-
-    _ = module.data.merge_patch(
-        {
-            "segments": {
-                "Global Segment": {
-                    "routes": {
-                        "nsd": [{"nsd_type": "dataCenter", "next_hop": ["10.0.0.9"]}]
-                    }
-                }
-            }
-        }
-    )
-
-    (route,) = list(nsd)
-    for name in ("metric", "gateway", "tunnel_protocol"):
-        assert name not in type(route).model_fields
-    plan = plan_module(module, level=EDGE)
-    (written,) = plan.data["segments"][0]["routes"]["nsd"]
-    assert "metric" not in written
-    assert "tunnelProtocol" not in written
-    assert "gateway" not in written
-    assert written["nsdType"] == "dataCenter"
-    assert written["cost"] == 3
-
-
-def test_fields_only_the_new_kind_has_take_the_body_or_their_defaults() -> None:
-    module, nsd = nsd_routes()
-
-    _ = module.data.merge_patch(
-        {
-            "segments": {
-                "Global Segment": {
-                    "routes": {
-                        "nsd": [{"nsd_type": "dataCenter", "next_hop": ["10.0.0.9"]}]
-                    }
-                }
-            }
-        }
-    )
-
-    (route,) = list(nsd)
-    assert isinstance(route, NsdVcgRoute)
-    assert route.next_hop == ["10.0.0.9"]
-    assert "next_hop" in route.model_fields_set
-    assert route.gateway_logical_id is None
-    assert route.gateway_name is MISSING
-    assert "gateway_logical_id" not in route.model_fields_set
-    assert "gateway_name" not in route.model_fields_set
-
-
-# --- a field typed as a union of models -------------------------------------------
 
 
 def dsl_sfp() -> DeviceSettingsConfigurationModule:

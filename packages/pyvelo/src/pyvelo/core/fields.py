@@ -556,6 +556,12 @@ class ContextDefault:
         self.profile: Any = profile
 
 
+class OptionalPath(str):
+    """A key path that reads as ``None`` in the key of an item that lacks it."""
+
+    __slots__: ClassVar[tuple[str, ...]] = ()
+
+
 class KeyField:
     """Annotated marker: the items of a list field are named by a key.
 
@@ -572,7 +578,10 @@ class KeyField:
     and the stored text of a key is never changed. *renames*: the key is a
     label, so a new name is the same item. *lasting*: the alt ID is kept for
     the item's life. *alt_form* is the text form every alt ID takes
-    ("uuid"), where one is declared. Stored as a ``KeySpec`` (``get_key_spec``).
+    ("uuid"), where one is declared. *optional* names key paths that read as
+    ``None`` inside the key when an item lacks them (a field only some kinds of
+    item have); any other absent part leaves the item with no key. Stored as a
+    ``KeySpec`` (``get_key_spec``).
     """
 
     __slots__: ClassVar[tuple[str, ...]] = (
@@ -582,6 +591,7 @@ class KeyField:
         "key_paths",
         "label",
         "lasting",
+        "optional",
         "renames",
     )
 
@@ -594,11 +604,17 @@ class KeyField:
         renames: bool = False,
         lasting: bool = False,
         alt_form: Literal["uuid"] | None = None,
+        optional: tuple[str, ...] = (),
     ) -> None:
-        """Raises ``TypeError`` when no key path is given."""
+        """Raises ``TypeError`` for no key path, or an optional path that is none."""
         if not key_paths:
             raise TypeError("KeyField needs at least one key path")
-        self.key_paths: tuple[str, ...] = key_paths
+        if unknown := [path for path in optional if path not in key_paths]:
+            raise TypeError(f"optional paths are not key paths: {unknown}")
+        self.optional: tuple[str, ...] = optional
+        self.key_paths: tuple[str, ...] = tuple(
+            OptionalPath(path) if path in optional else path for path in key_paths
+        )
         self.alt: str | None = alt
         self.label: str | None = label
         self.fold_case: bool = fold_case
@@ -614,7 +630,8 @@ class KeySpec:
     Stored in FieldInfo.metadata by _apply_vco_markers. *paths* are the key's
     paths, one per part; *alt* is the alt key's path and *label* the label's,
     if the list has them; *fold_case*, whether keys are compared ignoring
-    letter case; *renames*, *lasting* and *alt_form* as on ``KeyField``.
+    letter case; *renames*, *lasting*, *alt_form* and *optional* as on
+    ``KeyField`` (*paths* holds an ``OptionalPath`` for each optional one).
     """
 
     paths: tuple[str, ...]
@@ -624,6 +641,7 @@ class KeySpec:
     renames: bool = False
     lasting: bool = False
     alt_form: Literal["uuid"] | None = None
+    optional: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1332,6 +1350,7 @@ def _process_flag_marker(fi: FieldInfo, m: object, already: set[type]) -> bool:
                 renames=m.renames,
                 lasting=m.lasting,
                 alt_form=m.alt_form,
+                optional=m.optional,
             )
         )
         already.add(KeySpec)

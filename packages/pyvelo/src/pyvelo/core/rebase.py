@@ -76,7 +76,13 @@ from .base import (
     same_held,
     same_json,
 )
-from .fields import ConfigContext, KeySpec, get_key_spec, has_override_flag
+from .fields import (
+    ConfigContext,
+    KeySpec,
+    OptionalPath,
+    get_key_spec,
+    has_override_flag,
+)
 from .layers import Kind, field_kind
 from .owned import unwrap
 
@@ -121,16 +127,21 @@ def item_key(item: object, paths: tuple[str, ...]) -> KeyValue | None:
     The value at the one dotted path, or the tuple of the values at several (a
     composite key), each part as ``key_part`` gives it. ``""`` is a part. None
     when there are no paths, or a part, or a step to it, is absent, null or
-    ``MISSING``: the item has no key.
+    ``MISSING``: the item has no key. An ``OptionalPath`` part that is absent
+    or null is ``None`` in the tuple instead.
     """
-    parts: list[KeyScalar] = []
+    parts: list[KeyScalar | None] = []
     for path in paths:
         value: object = item
         for name in path.split("."):
             if value is None or value is MISSING:
-                return None
+                value = None
+                break
             value = unwrap(getattr(value, name, None))
         if value is None or value is MISSING:
+            if isinstance(path, OptionalPath):
+                parts.append(None)
+                continue
             return None
         parts.append(key_part(value))
     if not parts:
@@ -467,16 +478,18 @@ def _json_item_key(
     several (a composite key). None unless every part can be read
     (``read_path``). ``item_key`` is the same for a model item.
     """
-    parts: list[KeyScalar] = []
+    parts: list[KeyScalar | None] = []
     for path in paths:
         part = read_path(item, model, path)
-        if part is None:
+        if part is None and not isinstance(path, OptionalPath):
             return None
         parts.append(part)
     return parts[0] if len(parts) == 1 else tuple(parts)
 
 
-def same_key(raw_key: KeyValue, parsed_key: KeyValue) -> bool:
+def same_key(
+    raw_key: KeyScalar | KeyValue | None, parsed_key: KeyScalar | KeyValue | None
+) -> bool:
     """Whether a key read from raw JSON is the key the parse produced from it.
 
     Tolerates coercion by the parse: raw ``"0"`` or ``0.0`` is parsed key
@@ -499,12 +512,13 @@ def same_key(raw_key: KeyValue, parsed_key: KeyValue) -> bool:
     if raw_key == parsed_key:
         return True
     raw_text, parsed_text = str(raw_key), str(parsed_key)
+    raw_text = raw_text.removeprefix("gateway") if raw_text != parsed_text else raw_text
     return raw_text == parsed_text or raw_text.casefold() == parsed_text.casefold()
 
 
 def _keys(items: list[object], node: KeyedList) -> list[KeyValue | None]:
     """The key of each item, None for an item without one."""
-    return [_json_item_key(item, node.item, node.spec.paths) for item in items]
+    return [_json_item_key(item, node.item_of(item), node.spec.paths) for item in items]
 
 
 def key_forms(items: list[object], node: KeyedList) -> list[KeyForm | None]:
@@ -904,7 +918,7 @@ def _rebase_keyed_list(
     if len(raw) != len(before):
         return None
     for raw_item, before_key in zip(raw, _keys(before, node), strict=True):
-        raw_key = _json_item_key(raw_item, node.item, node.spec.paths)
+        raw_key = _json_item_key(raw_item, node.item_of(raw_item), node.spec.paths)
         if raw_key is not None and (
             before_key is None or not same_key(raw_key, before_key)
         ):

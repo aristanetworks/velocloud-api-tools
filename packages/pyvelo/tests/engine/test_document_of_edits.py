@@ -8,13 +8,12 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceSfpDsl,
 )
-from pyvelo.client.models.configuration.device_settings.segment import SegmentRoutes
 from pyvelo.core import VcoModel
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, document, nest, target
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -224,14 +223,6 @@ def test_a_change_of_variant_at_an_untagged_union_is_not_expressible() -> None:
     s: Json = {"choice": {"gamma": 1}}
     t: Json = {"choice": {"delta": 2}}
     assert refusal(LOOSE, s, t, UNSCOPED).path == Path((FieldStep("choice"),))
-
-
-def test_a_change_of_variant_the_stored_keys_still_pick_is_not_expressible() -> None:
-    root = schema_of(SegmentRoutes)
-    s: Json = {"nsd": [{"name": "a", "nextHop": ["10.0.0.1"]}]}
-    t: Json = {"nsd": [{"name": "a", "metric": 3}]}
-    error = refusal(root, s, t, Scope("edge", "deviceSettings"))
-    assert error.path == Path((FieldStep("nsd"), AtStep(0)))
 
 
 def test_a_value_set_to_null_reads_back_as_null() -> None:

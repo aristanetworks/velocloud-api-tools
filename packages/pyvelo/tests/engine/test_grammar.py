@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 
 import pytest
 from hypothesis import given
@@ -44,9 +44,6 @@ from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, QOS
 from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 from .test_document_laws import Case, cases_with_patch
-
-if TYPE_CHECKING:
-    from pyvelo.engine.text import KeyScalar
 
 DEVICE = schema_of(DeviceSettingsData)
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
@@ -581,7 +578,7 @@ def test_keyed_fills_the_key_fields_from_its_parts() -> None:
     rules = _rules()
     web = item_place(rules, ItemStep("Web"))
     body = parse_at(web, {"match": {}}, None)
-    parts: tuple[KeyScalar, ...] = key_parts("Web")
+    parts = key_parts("Web")
     filled = keyed(rules, body, parts, None, web.path)
     assert unparse(filled) == {"match": {}, "name": "Web"}
     assert isinstance(filled, Fields)

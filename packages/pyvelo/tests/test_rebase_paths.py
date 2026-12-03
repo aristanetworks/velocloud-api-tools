@@ -63,7 +63,7 @@ EXAMPLES: list[tuple[tuple[PathPart, ...], str]] = [
     (("rules", Key(True)), "rules[true]"),
     (("rules", Key(False)), "rules[false]"),
     (("rules", Key("true")), 'rules["true"]'),
-    (("rules", Key("null")), "rules[null]"),
+    (("rules", Key("null")), 'rules["null"]'),
     (("rules", Key(1.5)), "rules[1.5]"),
     (("rules", Key(1.0)), "rules[1.0]"),
     (("rules", Key(-0.25)), "rules[-0.25]"),

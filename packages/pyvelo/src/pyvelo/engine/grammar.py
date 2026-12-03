@@ -170,13 +170,15 @@ def keyed_body(  # noqa: PLR0913 (the body, its key and how parts compare)
     where: Path,
     body: dict[str, Json],
     chains: tuple[tuple[Field, ...], ...],
-    parts: tuple[KeyScalar, ...],
+    parts: tuple[KeyScalar | None, ...],
     *,
     fold: bool,
     keep: bool = False,
 ) -> dict[str, Json]:
     result = copy_json(body)
     for chain, part in zip(chains, parts, strict=True):
+        if part is None:
+            continue
         holder = result
         for parent in chain[:-1]:
             key = parent.held_key(holder) or parent.wire
@@ -196,7 +198,7 @@ def key_shown(key: KeyValue) -> str:
     return key_text(key) if isinstance(key, tuple) else str(key)
 
 
-def key_parts(key: KeyValue) -> tuple[KeyScalar, ...]:
+def key_parts(key: KeyValue) -> tuple[KeyScalar | None, ...]:
     return key if isinstance(key, tuple) else (key,)
 
 
@@ -634,7 +636,7 @@ def refusals(parsed: Parsed | Statement) -> tuple[Refused, ...]:
 def keyed(  # noqa: PLR0913 (the list place, the body, its key and where it is)
     place: Place,
     body: Statement,
-    parts: tuple[KeyScalar, ...],
+    parts: tuple[KeyScalar | None, ...],
     scope: Scope | None,
     where: Path,
     *,
@@ -651,5 +653,6 @@ def keyed(  # noqa: PLR0913 (the list place, the body, its key and where it is)
         and node.identity.fold_case
     )
     filled = keyed_body(where, printed, chains, parts, fold=fold, keep=keep)
-    step = ItemStep(parts[0] if len(parts) == 1 else parts)
+    only = parts[0] if len(parts) == 1 else None
+    step = ItemStep(only if only is not None else parts)
     return parse_at(item_place(place, step), filled, scope)

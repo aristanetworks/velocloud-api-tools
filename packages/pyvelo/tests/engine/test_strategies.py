@@ -178,7 +178,10 @@ def assert_distinct_keys(root: Object, doc: Json) -> int:
         alts: list[str] = []
         for item in items:
             parts = [read_attrs(node.item, item, path) for path in identity.key]
-            assert not any(isinstance(p, Absent) for p in parts)
+            assert not any(
+                isinstance(p, Absent) and path not in identity.optional
+                for p, path in zip(parts, identity.key, strict=True)
+            )
             keys.append(tuple(canon(p, fold=fold) for p in parts))
             alt = read_attrs(node.item, item, identity.alt) if identity.alt else ABSENT
             if not isinstance(alt, Absent):

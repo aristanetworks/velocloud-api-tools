@@ -237,13 +237,6 @@ SAMPLES: tuple[Sample, ...] = (
         UNSCOPED,
     ),
     (
-        "a change of variant the stored keys still pick",
-        ROUTES,
-        {"nsd": [{"name": "a", "nextHop": ["10.0.0.1"]}]},
-        {"nsd": [{"name": "a", "metric": 3}]},
-        EDGE_DS,
-    ),
-    (
         "a null map entry",
         LOOSE,
         {"hops": {"a": {"address": "x"}}},

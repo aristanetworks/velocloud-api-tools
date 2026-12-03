@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 type KeyScalar = str | int | float | bool
-type KeyValue = KeyScalar | tuple[KeyScalar, ...]
+type KeyValue = KeyScalar | tuple[KeyScalar | None, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +27,7 @@ type Token = Name | Bracket | Position
 _BARE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _BARE_KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 _JSON_SCALAR = re.compile(
-    r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|NaN|-?Infinity"
+    r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null|NaN|-?Infinity"
 )
 _INTEGER = re.compile(r"-?[0-9]+")
 _POSITION = re.compile(r"[0-9]+")
@@ -48,7 +48,7 @@ def _is_bare_key(value: str) -> bool:
     )
 
 
-def _render_key(value: KeyScalar) -> str:
+def _render_key(value: KeyScalar | None) -> str:
     if isinstance(value, str) and _is_bare_key(value):
         return value
     return json.dumps(value)
@@ -97,7 +97,9 @@ def _decode_string(text: str, index: int, what: str = "path") -> tuple[str, int]
     return value, end
 
 
-def _scalar(content: str) -> bool | int | float:
+def _scalar(content: str) -> bool | int | float | None:
+    if content == "null":
+        return None
     if content in ("true", "false"):
         return content == "true"
     if _INTEGER.fullmatch(content):
@@ -115,12 +117,12 @@ def _parse_name(text: str, index: int) -> tuple[Name, int]:
     return Name(found.group()), found.end()
 
 
-def _parse_key_part(text: str, index: int, what: str) -> tuple[KeyScalar, int]:
+def _parse_key_part(text: str, index: int, what: str) -> tuple[KeyScalar | None, int]:
     if text.startswith('"', index):
         return _decode_string(text, index, what)
     found = _UNQUOTED_PART.match(text, index)
     content = "" if found is None else found.group()
-    value: KeyScalar
+    value: KeyScalar | None
     if _JSON_SCALAR.fullmatch(content):
         value = _scalar(content)
     elif _BARE_KEY.fullmatch(content) and not content.isdigit():
@@ -132,8 +134,8 @@ def _parse_key_part(text: str, index: int, what: str) -> tuple[KeyScalar, int]:
 
 def _parse_key_parts(
     text: str, index: int, what: str
-) -> tuple[tuple[KeyScalar, ...], int]:
-    parts: list[KeyScalar] = []
+) -> tuple[tuple[KeyScalar | None, ...], int]:
+    parts: list[KeyScalar | None] = []
     while True:
         part, index = _parse_key_part(text, index, what)
         parts.append(part)
@@ -142,7 +144,7 @@ def _parse_key_parts(
         index += 1
 
 
-def parse_key_text(text: str) -> tuple[KeyScalar, ...]:
+def parse_key_text(text: str) -> tuple[KeyScalar | None, ...]:
     """The parts of the key that ``key_text`` writes as *text*.
 
     There is one part for a single key.
@@ -167,7 +169,8 @@ def _parse_bracket(text: str, index: int) -> tuple[Bracket | Position, int]:
         token = Position(int(text[start + 1 : end]))
     else:
         parts, end = _parse_key_parts(text, start, "path")
-        token = Bracket(parts[0] if len(parts) == 1 else parts)
+        only = parts[0] if len(parts) == 1 else None
+        token = Bracket(parts if len(parts) > 1 else "null" if only is None else only)
     if not text.startswith("]", end):
         raise _malformed(text, end, "expected ']'")
     return token, end + 1

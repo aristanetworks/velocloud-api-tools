@@ -105,15 +105,15 @@ def test_every_key_path_names_a_field() -> None:
     for name, spec, item in keyed_fields(ROOTS):
         for path in (*spec.paths, spec.alt, spec.label):
             if path is not None:
-                assert resolves(item, path), f"{name}: {path}"
+                assert resolves(item, path) or path in spec.optional, f"{name}: {path}"
 
 
 def test_list_counts() -> None:
     assert Counter(walk(ROOTS).values()) == {
-        "keyed": 46,
+        "keyed": 48,
         "value": 22,
         "positional": 23,
-        "undeclared": 22,
+        "undeclared": 20,
         "untyped": 3,
         "map": 2,
     }

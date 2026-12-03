@@ -15,6 +15,7 @@ from pydantic import (
     Discriminator,
     Field,
     RootModel,
+    SerializeAsAny,
     Tag,
     field_validator,
     model_validator,
@@ -332,10 +333,7 @@ def _same_as_outbound() -> list[str]:
     return ["sameAsOutbound"]
 
 
-type DefaultRouteFilterIds = Annotated[
-    list[str] | Literal[""],
-    DefaultingModel(list[str] | Literal[""], default_factory=_same_as_outbound),
-]
+type DefaultRouteFilterIds = list[str] | Literal[""]
 
 
 class BgpNeighbor(VcoModel):
@@ -568,6 +566,16 @@ NsdRoute = Annotated[
 ]
 
 
+NSD_KEY = KeyField(
+    "nsd_logical_id",
+    "gateway_logical_id",
+    "gateway",
+    "cidr_ip",
+    "cidr_prefix",
+    optional=("gateway_logical_id", "gateway"),
+)
+
+
 class SegmentRoutes(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
@@ -586,8 +594,12 @@ class SegmentRoutes(VcoModel):
         Alias("staticV6"),
         KeyField("destination", "cidr_prefix", "gateway", "wan_interface"),
     ] = Field(default_factory=list)
-    nsd: list[NsdRoute] = Field(default_factory=list)
-    nsd_v6: Annotated[list[NsdRoute], Alias("nsdV6")] = Field(default_factory=list)
+    nsd: Annotated[list[SerializeAsAny[NsdRoute]], NSD_KEY] = Field(
+        default_factory=list
+    )
+    nsd_v6: Annotated[list[SerializeAsAny[NsdRoute]], Alias("nsdV6"), NSD_KEY] = Field(
+        default_factory=list
+    )
 
 
 class SegmentAuthentication(VcoModel):
@@ -943,6 +955,13 @@ class SegmentCss(VcoModel):
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
     sites: Annotated[list[CssSite], EdgeOnly] = Field(default_factory=list)
+
+    @field_validator("sites")
+    @classmethod
+    def _one_kind_of_site(cls, sites: list[CssSite]) -> list[CssSite]:
+        if len({type(site) for site in sites}) > 1:
+            raise ValueError("sites are all IPsec or all GRE, never mixed")
+        return sites
 
 
 class DeviceSegment(VcoModel):

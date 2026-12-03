@@ -1948,6 +1948,8 @@ def _new_keyed_item(  # noqa: PLR0913, PLR0917 (existing: split it when it next 
     """
     parts = key if isinstance(key, tuple) else (key,)
     for key_path, part in zip(spec.key_paths, parts, strict=True):
+        if part is None:
+            continue
         given = _patch_value(item_type.fields, body, key_path)
         if given is None or str(given) != str(part):
             body = _inject_key_path(body, key_path, part)
