@@ -451,14 +451,10 @@ _RULE_MODULES: Final = tuple(
 )
 
 
-@st.composite
-def rule_cases(draw: st.DrawFn) -> RuleCase:
-    module = draw(st.sampled_from(_RULE_MODULES))
-    layer = draw(st.sampled_from(_LAYERS))
-    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = strip_secrets(root, draw(documents(root, layer)))
-    lists = list(_rule_lists(root_place(root), s, scope))
-    usable = [
+def _named_rules(
+    lists: list[tuple[Place, list[Json]]], scope: Scope
+) -> list[tuple[int, int]]:
+    return [
         (which, index)
         for which, (place, items) in enumerate(lists)
         if all(isinstance(step, ItemStep | FieldStep) for step in place.path.steps)
@@ -466,7 +462,20 @@ def rule_cases(draw: st.DrawFn) -> RuleCase:
         if isinstance(item_step(place, items, index, scope), ItemStep)
         and isinstance(cast("dict[str, Json]", items[index]).get("name"), str)
     ]
-    if not usable:
+
+
+@st.composite
+def rule_cases(draw: st.DrawFn) -> RuleCase:
+    module = draw(st.sampled_from(_RULE_MODULES))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    for _ in range(10):
+        s = strip_secrets(root, draw(documents(root, layer)))
+        lists = list(_rule_lists(root_place(root), s, scope))
+        usable = _named_rules(lists, scope)
+        if usable:
+            break
+    else:
         event("no named rule")
         return reject()
     which, index = draw(st.sampled_from(usable))
