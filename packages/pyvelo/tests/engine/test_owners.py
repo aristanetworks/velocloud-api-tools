@@ -11,6 +11,7 @@ ANNOTATIONS = f"{ENGINE}.annotations"
 SCHEMA = f"{ENGINE}.schema"
 TEXT = f"{ENGINE}.text"
 JSON = f"{ENGINE}.json"
+ORDER = f"{ENGINE}.order"
 OWNER_OF = {cls.__name__: owner for cls, owner in OWNERS.items()}
 
 
@@ -96,11 +97,13 @@ def _module_violations(module: str, source: str, *, is_package: bool) -> list[st
                     f"{where}: rule 1: only {SCHEMA} imports pyvelo.core or pydantic",
                 )
             )
-        if module in {TEXT, JSON} and any(_within(name, "pyvelo") for name in imported):
+        if module in {TEXT, JSON, ORDER} and any(
+            _within(name, "pyvelo") for name in imported
+        ):
             found.append(
                 (
                     node.lineno,
-                    f"{where}: rule 2: {TEXT} and {JSON} import nothing from pyvelo",
+                    f"{where}: rule 2: {module} imports nothing from pyvelo",
                 )
             )
         if module in {ANNOTATIONS, SCHEMA}:
@@ -148,6 +151,7 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         f"{ENGINE}.requires",
         f"{ENGINE}.schedule",
         f"{ENGINE}.configuration",
+        ORDER,
     } <= set(sources)
     assert {
         OWNER_OF["HubRole"],
@@ -242,6 +246,17 @@ def test_json_imports_nothing_of_pyvelo(source: str) -> None:
     found = owner_violations({JSON: source})
     assert found
     assert all("rule" in line and f"{JSON}:1" in line for line in found)
+    assert any("rule 2" in line for line in found)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from . import schema\n", "from pyvelo.core import base\n", "import pyvelo\n"],
+)
+def test_order_imports_nothing_of_pyvelo(source: str) -> None:
+    found = owner_violations({ORDER: source})
+    assert found
+    assert all("rule" in line and f"{ORDER}:1" in line for line in found)
     assert any("rule 2" in line for line in found)
 
 
