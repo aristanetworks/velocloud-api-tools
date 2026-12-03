@@ -612,18 +612,12 @@ class _Scheduler:
         for mark, path in _without(after.needed, before.needed, _by_place):
             for work in _covering(index, path):
                 work.needs.append((mark, path))
-        self.unbound_in(module, index, before, after)
+        self.unbound_in(module, before, after)
 
-    def unbound_in(
-        self,
-        module: str,
-        index: Mapping[_Folded, list[_Work]],
-        before: _Marks,
-        after: _Marks,
-    ) -> None:
+    def unbound_in(self, module: str, before: _Marks, after: _Marks) -> None:
         held = {(_fold(path), text, name) for path, text, name in before.unbound}
         for path, text, name in after.unbound:
-            if (_fold(path), text, name) not in held and _covering(index, path):
+            if (_fold(path), text, name) not in held:
                 data: dict[str, Json] = {"template": text, "unbound": name}
                 self.unbound.append(
                     Finding(

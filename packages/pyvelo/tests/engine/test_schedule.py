@@ -845,6 +845,23 @@ def test_a_touched_module_nothing_edits_is_written_last_at_its_stale_version() -
     ]
 
 
+def backhaul_path(segment: str) -> Path:
+    return Path(
+        (
+            FieldStep("segments"),
+            ItemStep(segment),
+            FieldStep("rules"),
+            ItemStep("New"),
+            FieldStep("action"),
+            FieldStep("edge2EdgeRouteAction"),
+            FieldStep("routeCfg"),
+            FieldStep("backhaulEdges"),
+            ItemStep(HUB_A.logical_id),
+            FieldStep("edgeLogicalId"),
+        )
+    )
+
+
 def test_a_requirement_whose_segment_cannot_be_bound_is_refused() -> None:
     held: Json = {"segment": {"name": "a", "segmentLogicalId": None}, "rules": []}
     rule = backhaul_rule("New", backhaul_entry(HUB_A, SERVICE))
@@ -856,20 +873,7 @@ def test_a_requirement_whose_segment_cannot_be_bound_is_refused() -> None:
         (
             "requirement_unbound",
             Path((FieldStep("QOS"),)),
-            Path(
-                (
-                    FieldStep("segments"),
-                    ItemStep("a"),
-                    FieldStep("rules"),
-                    ItemStep("New"),
-                    FieldStep("action"),
-                    FieldStep("edge2EdgeRouteAction"),
-                    FieldStep("routeCfg"),
-                    FieldStep("backhaulEdges"),
-                    ItemStep(HUB_A.logical_id),
-                    FieldStep("edgeLogicalId"),
-                )
-            ),
+            backhaul_path("a"),
             "refusal",
             {
                 "template": "hub_roles[$value, $config, $segment, hub]",
@@ -897,13 +901,43 @@ def test_a_hub_whose_profile_was_not_read_is_refused_as_unbound() -> None:
     units = {"deviceSettings": unit("deviceSettings", stored["deviceSettings"])}
     plan = schedule(pending, (), SimState(units, {}, unread))
     assert plan.rounds == ()
-    assert [(f.rule, f.severity, f.data) for f in plan.findings] == [
+    vpn_hubs = (FieldStep("vpn"), FieldStep("edgeToEdgeHub"), FieldStep("vpnHubs"))
+    assert [(f.rule, f.unit, f.path, f.severity, f.data) for f in plan.findings] == [
         (
             "requirement_unbound",
+            Path((FieldStep("deviceSettings"),)),
+            Path(
+                (
+                    FieldStep("segments"),
+                    ItemStep(GLOBAL[1]),
+                    *vpn_hubs,
+                    ItemStep(HUB_A.logical_id),
+                )
+            ),
             "refusal",
             {
                 "template": HUB_EDGE_TEMPLATE,
                 "unbound": "edges[$item].profile",
+            },
+        )
+    ]
+
+
+def test_an_edit_elsewhere_that_unbinds_a_requirement_is_refused() -> None:
+    rule = backhaul_rule("New", backhaul_entry(HUB_A, SERVICE))
+    held = qos_entry(GLOBAL, rules=[rule])
+    unbound = {**held, "segment": {**held["segment"], "segmentId": None}}
+    plan = plan_of({"QOS": segments(held)}, {"QOS": segments(unbound)})
+    assert plan.rounds == ()
+    assert [(f.rule, f.unit, f.path, f.severity, f.data) for f in plan.findings] == [
+        (
+            "requirement_unbound",
+            Path((FieldStep("QOS"),)),
+            backhaul_path(GLOBAL[1]),
+            "refusal",
+            {
+                "template": "hub_roles[$value, $config, $segment, hub]",
+                "unbound": "$segment",
             },
         )
     ]
