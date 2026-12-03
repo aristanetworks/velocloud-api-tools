@@ -5,7 +5,7 @@ import json
 import re
 import threading
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
@@ -15,6 +15,7 @@ from pyvelo.client.engine_save import (
     ModuleTarget,
     plan_configuration_document,
 )
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json
@@ -74,6 +75,7 @@ ORDER: Final = "<order>"
 EMPTY: Final = "<empty>"
 UPDATE: Final = "configuration/updateConfigurationModule"
 INSERT: Final = "configuration/insertConfigurationModule"
+STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 @dataclass
@@ -105,6 +107,10 @@ class Capture:
     upto: int | None = None
     in_use: str = "warn"
     refused: str | None = None
+    segments: list[dict[str, Any]] | None = None
+    answers: list[tuple[int | None, dict[int, Json]]] = field(
+        default_factory=list[tuple[int | None, dict[int, Json]]]
+    )
 
 
 def dump_pairs(table: dict[Any, Any]) -> list[list[Any]]:
@@ -225,6 +231,18 @@ def segments_served(state: dict[str, Any]) -> list[NetworkSegment]:
         )
         for segment_id, descriptor in sorted(found.items())
     ]
+
+
+def served_of(capture: Capture) -> list[NetworkSegment]:
+    assert capture.snapshot is not None
+    found = segments_served(capture.snapshot)
+    held = {segment.data.segment_id for segment in found}
+    found.extend(
+        NetworkSegment.model_validate(wire)
+        for wire in capture.segments or []
+        if wire["data"]["segmentId"] not in held
+    )
+    return found
 
 
 def _segment_objects(state: dict[str, Any]) -> dict[str, int]:
@@ -862,7 +880,77 @@ def _numbered(capture: Capture, sent: Sequence[dict[str, Json]]) -> list[_Reques
     return found
 
 
-def _bound(new: Json, old: Json, bindings: dict[str, Json]) -> Json:
+def module_versions(value: Json) -> dict[int, Json]:
+    found: dict[int, Json] = {}
+    if isinstance(value, dict):
+        number = value.get("id")
+        if (
+            isinstance(number, int)
+            and "configurationId" in value
+            and "version" in value
+        ):
+            found[number] = value["version"]
+        for below in value.values():
+            found.update(module_versions(below))
+    elif isinstance(value, list):
+        for below in value:
+            found.update(module_versions(below))
+    return found
+
+
+@dataclass(frozen=True)
+class _Versions:
+    capture: Capture
+    old: Sequence[_Request]
+    new: Sequence[_Request]
+
+    def after(self, step: int, module_id: Json) -> Json:
+        if not 0 <= step < len(self.new) or not isinstance(module_id, int):
+            return None
+        who = self.new[step].who
+        sent = next((i for i, each in enumerate(self.old) if each.who == who), None)
+        events = self.capture.answers
+        at = next((i for i, (w, _) in enumerate(events) if w == sent), None)
+        if sent is None or at is None:
+            return None
+        if module_id in events[at][1]:
+            return events[at][1][module_id]
+        end = next(
+            (i for i, (w, _) in enumerate(events) if i > at and w is not None),
+            len(events),
+        )
+        return next(
+            (
+                seen[module_id]
+                for _, seen in reversed(events[:end])
+                if module_id in seen
+            ),
+            self.as_read(module_id),
+        )
+
+    def as_read(self, module_id: int) -> Json:
+        assert self.capture.snapshot is not None
+        row = next(
+            (r for _, r in self.capture.snapshot["rows"] if r["id"] == module_id),
+            None,
+        )
+        return None if row is None else row.get("version")
+
+
+def _version_step(value: Json) -> int | None:
+    held = value.get("_placeholder") if isinstance(value, dict) else None
+    if isinstance(held, list) and len(held) == 2 and held[0] == "version":
+        step = held[1]
+        return step if isinstance(step, int) else None
+    return None
+
+
+def _bound(
+    new: Json, old: Json, bindings: dict[str, Json], versions: Callable[[int], Json]
+) -> Json:
+    step = _version_step(new)
+    if step is not None:
+        return old if same_json(versions(step), old) else new
     if _placeholder(new):
         text = json.dumps(new, sort_keys=True)
         bindings.setdefault(text, old)
@@ -870,12 +958,14 @@ def _bound(new: Json, old: Json, bindings: dict[str, Json]) -> Json:
     if isinstance(new, dict) and isinstance(old, dict):
         bound: dict[str, Json] = {}
         for key, value in new.items():
-            if _placeholder(value) and key not in old:
+            if key not in old:
+                if key != "version" or not _placeholder(value):
+                    bound[key] = value
                 continue
-            bound[key] = _bound(value, old.get(key), bindings)
+            bound[key] = _bound(value, old[key], bindings, versions)
         return bound
     if isinstance(new, list) and isinstance(old, list) and len(new) == len(old):
-        return [_bound(n, o, bindings) for n, o in zip(new, old, strict=True)]
+        return [_bound(n, o, bindings, versions) for n, o in zip(new, old, strict=True)]
     return new
 
 
@@ -910,9 +1000,16 @@ def all_lines(
     if shared_old != shared_new:
         lines.append(line("*", "requests", "order", digest(shared_old, shared_new)))
     bindings: dict[str, Json] = {}
+    versions = _Versions(capture, old, new)
     for who in cast("list[str]", shared_old):
         was, now = by_old[who], by_new[who]
-        params = _bound(now.params, was.params, bindings)
+        held = was.params.get("id") if isinstance(was.params, dict) else None
+        params = _bound(
+            now.params,
+            was.params,
+            bindings,
+            lambda step, held=held: versions.after(step, held),
+        )
         module = _module_of(was)
         if was.method in {UPDATE, INSERT} and module in MODULE_ROOTS:
             lines.extend(
@@ -951,12 +1048,18 @@ async def replay_lines(capture: Capture) -> list[Line]:
     if layer == "edge" and not capture.snapshot["stacks"]:
         return [line("-", "not_replayable", "the store holds no edge stack")]
     client = client_of(capture.snapshot)
-    served = segments_served(capture.snapshot)
+    served = served_of(capture)
 
     async def segments(_request: object) -> Sequence[NetworkSegment]:
         return served
 
     client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
+    if not client.store.stacks:
+
+        async def no_stack(_request: object) -> object:
+            raise VcoOperationError(STACK, "validationError")
+
+        client.get_edge_configuration_stack = no_stack  # pyright: ignore[reportAttributeAccessIssue]
     documents = {MODULES[each.module]: document_of(each) for each in kept}
     target = target_of(capture, client)
     try:
@@ -1009,11 +1112,11 @@ def refused_lines(
             return [("not_replayable", "the old save refused a stale state")]
         return [("slice_defect", f"old refused: {capture.refused}")]
     first = refused[0]
-    if _wire_dump(documents):
-        return [("slice_defect", "wire-dump document")]
     unserved = _unserved(first, served)
     if unserved is not None:
         return [("not_replayable", f"the harness serves no segment {unserved}")]
+    if _wire_dump(documents):
+        return [("slice_defect", f"wire-dump document: {first.rule}")]
     return [("slice_defect", f"refused: {first.rule}")]
 
 

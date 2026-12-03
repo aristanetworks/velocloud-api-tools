@@ -14,13 +14,17 @@ from engine_replay_support import (
     Capture,
     golden_lines,
     header_of,
+    module_versions,
     replay,
     rows_text,
     snapshot_of,
 )
 from pyvelo.config.pipeline import ConfigPipeline
+from pyvelo.config.resolver import ResolverContext
+from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import ConfigState
-from pyvelo.testing import ModuleStore
+from pyvelo.core.identity import SegmentIdentity
+from pyvelo.testing import ModuleStore, network_segment_wire
 from write_methods import is_write
 
 if TYPE_CHECKING:
@@ -74,6 +78,7 @@ class _Watch:
         self.starts: list[int] = []
         self.count: int = 0
         self.stores: list[ModuleStore] = []
+        self.written: int | None = None
 
     def first_write(self, store: ModuleStore, method: str, params: Any) -> None:
         capture = self.capture
@@ -89,6 +94,7 @@ class _Watch:
         body = json.loads(http_request.content)
         method = cast("str", body["method"])
         capture = self.capture
+        self.written = None
         if (
             not is_write(method)
             or store not in self.stores
@@ -100,6 +106,20 @@ class _Watch:
             self.first_write(store, method, params)
         if self.calls and self.calls[-1] == capture.call:
             capture.writes.append({"method": method, "params": copy.deepcopy(params)})
+            self.written = len(capture.writes) - 1
+
+    def answered(self, store: ModuleStore, response: httpx.Response) -> None:
+        capture = self.capture
+        written, self.written = self.written, None
+        if (
+            store not in self.stores
+            or capture.call is None
+            or not self.calls
+            or self.calls[-1] != capture.call
+        ):
+            return
+        result = cast("Json", response.json().get("result"))
+        capture.answers.append((written, module_versions(result)))
 
     def entry(
         self, state: ConfigState, store: object, kwargs: Mapping[str, Any]
@@ -154,15 +174,28 @@ class _Watch:
         _ = self.starts.pop()
 
 
+def _wire_of(segment: SegmentIdentity) -> dict[str, Any]:
+    return network_segment_wire(
+        segment.name,
+        segment.segment_id,
+        object_id=segment.object_id,
+        logical_id=segment.logical_id,
+        type_=segment.type_.value,
+    )
+
+
 def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     original_call = ModuleStore.__call__
+    original_load = SegmentResolver._load  # pyright: ignore[reportPrivateUsage]
     original_apply = ConfigPipeline.apply
     original_save = ConfigPipeline.save
     watched = _Watch(capture)
 
     def called(self: ModuleStore, http_request: httpx.Request) -> httpx.Response:
         watched.wrote(self, http_request)
-        return original_call(self, http_request)
+        response = original_call(self, http_request)
+        watched.answered(self, response)
+        return response
 
     async def applied(
         self: ConfigPipeline, state: ConfigState, **kwargs: Any
@@ -191,7 +224,13 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
         finally:
             watched.ended()
 
+    async def loaded(self: SegmentResolver, context: ResolverContext) -> None:
+        await original_load(self, context)
+        if capture.first is None and capture.refused is None:
+            capture.segments = [_wire_of(each) for each in self.identities()]
+
     monkeypatch.setattr(ModuleStore, "__call__", called)
+    monkeypatch.setattr(SegmentResolver, "_load", loaded)
     monkeypatch.setattr(ConfigPipeline, "apply", applied)
     monkeypatch.setattr(ConfigPipeline, "save", saved)
 
