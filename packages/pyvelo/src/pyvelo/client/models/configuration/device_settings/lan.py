@@ -65,7 +65,7 @@ class LanInterfaceBase(VcoModel):
     cwp: bool = False
     disabled: bool = False
     l2: InterfaceL2 = Field(default_factory=InterfaceL2)
-    vlan_ids: list[int] = Field(default_factory=list)
+    vlan_ids: Annotated[list[int], rules.RefersTo("vlan")] = Field(default_factory=list)
 
 
 WirelessSecurityMode = Literal["Open", "WPA2Enterprise", "WPA2Personal"]
@@ -92,9 +92,11 @@ class LanWiredInterface(LanInterfaceBase):
     ] = "access"
     space: str = "Corporate Network"
     type_: Annotated[Literal["wired"], Alias("type")] = "wired"
-    untagged_vlan: DropUntagged | int | None = (
-        "drop"  # may be None if interface is disabled
-    )
+    untagged_vlan: Annotated[
+        DropUntagged | int | None,
+        rules.UsedOnlyWhen("portMode", ("trunk",)),
+        rules.Related("member_of", ("untaggedVlan", "vlanIds"), none=("drop", [])),
+    ] = "drop"  # may be None if interface is disabled
 
 
 def _none_to_vcsecret(v: Any) -> Any:
@@ -103,6 +105,9 @@ def _none_to_vcsecret(v: Any) -> Any:
 
 class LanWirelessInterface(LanInterfaceBase):
     type_: Annotated[Literal["wireless"], Alias("type")] = "wireless"
+    vlan_ids: Annotated[
+        list[int], rules.RefersTo("vlan"), rules.MostItems(1, least=1)
+    ] = Field(default_factory=list)
     mac_allowlist: MacAllowList = Field(default_factory=MacAllowList)
     radius_acl_check: bool = False
     broadcast_ssid: bool = True
@@ -191,14 +196,20 @@ class LanAddressingV6(VcoModel):
     netmask: Annotated[str, Lenient(_none_to_default_netmask)] = (
         "ffff:ffff:ffff:ffff:0000:0000:0000:0000"
     )
-    tag_logical_id: uuid.UUID | None = None
+    tag_logical_id: Annotated[
+        uuid.UUID | None, rules.UsedOnlyWhen("type", ("DHCP_PD",), required=True)
+    ] = None
     type_: Annotated[IPv6AddressingType, Alias("type")] = "STATIC"
 
 
 class LanPrefixDelegationEntry(VcoModel):
     pool_name: Annotated[str, Alias("poolname")]
     prefix: str
-    prefix_length: Annotated[str | int, Alias("prefixLen")]
+    prefix_length: Annotated[
+        str | int,
+        Alias("prefixLen"),
+        rules.Related("at_most", ("prefixLen", "targetPrefixLen")),
+    ]
     target_prefix_length: Annotated[str | int, Alias("targetPrefixLen")]
 
 
@@ -317,6 +328,8 @@ class LanSettings(VcoModel):
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]], EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
-    networks: Annotated[list[LanNetwork], KeyField("vlan_id", label="name")] = Field(
-        default_factory=list
-    )
+    networks: Annotated[
+        list[LanNetwork],
+        KeyField("vlan_id", label="name"),
+        rules.Provides("vlan", key="vlan_id"),
+    ] = Field(default_factory=list)

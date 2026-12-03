@@ -10,6 +10,7 @@ from pydantic import MISSING, Field
 
 from pyvelo.core import Alias, Positional, VcoModel
 from pyvelo.core.fields import DefaultingScalar
+from pyvelo.engine import annotations as rules
 
 RadioMode = Literal["n", "ac", "ax"]
 RadioBand = Literal["2.4", "5"]
@@ -59,7 +60,11 @@ class MulticastConfiguration(VcoModel):
 class PrefixDelegationEntry(VcoModel):
     pool_name: Annotated[str, Alias("poolname")]
     prefix: str
-    prefix_length: Annotated[str | int, Alias("prefixLen")]
+    prefix_length: Annotated[
+        str | int,
+        Alias("prefixLen"),
+        rules.Related("at_most", ("prefixLen", "targetPrefixLen")),
+    ]
     target_prefix_length: Annotated[str | int, Alias("targetPrefixLen")]
 
 

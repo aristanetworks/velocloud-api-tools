@@ -228,7 +228,9 @@ def test_the_default_form_on_a_non_global_segment_passes() -> None:
 
 
 def test_multicast_on_off_the_global_segment_is_refused() -> None:
-    multicast = {**STORED_MULTICAST, "enabled": True}
+    group = {"rpAddress": "10.0.0.1", "multicastGroups": ["239.1.1.1"]}
+    rp = {"staticGroups": [group], "type": "STATIC"}
+    multicast = {**STORED_MULTICAST, "enabled": True, "rp": rp}
     raw: dict[str, Any] = {"segments": [_segment(1, multicast=multicast)]}
     assert _profile_rules(raw) == ["global_segment_only"]
 

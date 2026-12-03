@@ -150,7 +150,11 @@ class NtpServer(VcoModel):
     override: Annotated[bool, OverrideFlag] = True
     enabled: bool = False
     authentication: Literal["NONE", "MD5"] = "NONE"
-    keys: list[Md5AuthKey] = Field(default_factory=list)
+    keys: Annotated[
+        list[Md5AuthKey],
+        rules.UsedOnlyWhen("authentication", ("MD5",)),
+        rules.MostItems(least=1),
+    ] = Field(default_factory=list)
 
 
 class RadioSettingsItem(VcoModel):

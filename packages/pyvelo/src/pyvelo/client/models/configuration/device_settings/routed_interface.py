@@ -78,8 +78,10 @@ class RoutedInterfaceAddressingV6(VcoModel):
     netmask: str | None = None
     gateway: str | None = None
     interface_address: str | None = None
-    tag: str | None = None
-    tag_logical_id: uuid.UUID | None = None
+    tag: Annotated[str | None, rules.UsedOnlyWhen("type", ("DHCP_PD",))] = None
+    tag_logical_id: Annotated[
+        uuid.UUID | None, rules.UsedOnlyWhen("type", ("DHCP_PD",), required=True)
+    ] = None
 
 
 class OspfRouteFilter(VcoModel):

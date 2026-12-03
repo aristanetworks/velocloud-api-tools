@@ -281,6 +281,7 @@ class _Walk:
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
         self.provided: list[Located] = []
+        self.repeats: list[Violation] = []
 
     def value(self, place: Place, value: Json, trail: _Trail, within: _Within) -> None:
         if not _reaches(place.node):
@@ -373,7 +374,7 @@ class _Walk:
 
         if (used.values and not among(used.values)) or among(used.unless):
             return False
-        if used.required and isinstance(held, Absent):
+        if used.required and (isinstance(held, Absent) or held in (None, "")):
             self.found.append(Violation(_path(trail), "active_field_missing"))
         return True
 
@@ -422,9 +423,10 @@ class _Walk:
                 self.fixed(annotation, place, held, trail)
             case Check() if not isinstance(held, Absent):
                 path = _path(trail)
+                judged = within.holders[-1] if annotation.holder else held
                 self.found.extend(
                     Violation(path, rule, dict(data))
-                    for rule, data in annotation.fn(held)
+                    for rule, data in annotation.fn(judged)
                 )
             case MostItems() if is_list(held):
                 self.counted(annotation, held, trail)
@@ -449,8 +451,9 @@ class _Walk:
             segment = _segment_at(refers.segment_at, within)
             if segment is None:
                 return
-        if is_list(held) and isinstance(place.node, List):
-            keyed = _Keyed(place, held, self.scope)
+        chosen = variant(place, held)
+        if is_list(held) and chosen is not None and isinstance(chosen.node, List):
+            keyed = _Keyed(chosen, held, self.scope)
             values = [
                 ((*trail, functools.partial(keyed.step, i)), item)
                 for i, item in enumerate(held)
@@ -571,6 +574,11 @@ class _Walk:
     ) -> None:
         path = _path(trail)
         self.lists[path] = held if is_list(held) else None
+        if is_list(held):
+            self.repeats.extend(
+                Violation(path, "fixed_list_item_repeated", {"key": _key_json(key)})
+                for key in dict.fromkeys(_keyed(place, held, self.scope)[1])
+            )
         if self.stored is None or path not in self.stored:
             return
         before = self.stored[path]
@@ -635,6 +643,11 @@ def _frozen(sets: Mapping[SetKey, set[Member]]) -> dict[SetKey, frozenset[Member
 def provided(root: Object, data: Json, scope: Scope) -> Sets:
     """The members of each set that the ``Provides`` lists of *data* give."""
     return _frozen(_walked(root, data, scope).sets)
+
+
+def fixed_repeats(root: Object, data: Json, scope: Scope) -> tuple[Violation, ...]:
+    """Each key a fixed list of *data* holds more than once."""
+    return tuple(_walked(root, data, scope).repeats)
 
 
 def located(

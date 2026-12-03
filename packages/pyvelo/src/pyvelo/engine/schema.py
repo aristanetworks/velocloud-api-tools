@@ -39,6 +39,17 @@ from pyvelo.client.models.configuration.device_settings import (
     EdgeToEdgeHub,
     SegmentVpn,
 )
+from pyvelo.client.models.configuration.device_settings.lan import (
+    LanSettings,
+    LanWiredInterface,
+)
+from pyvelo.client.models.configuration.device_settings.segment import (
+    BgpNeighbor,
+    NsdEdgeRoute,
+    NsdVcgRoute,
+    SegmentBgp,
+    SegmentNetflow,
+)
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.core import (
@@ -453,7 +464,33 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     checks.hub_not_on_hub_list,
                     checks.hubs_need_vpn,
                 )
-            )
+            ),
+            **{
+                key: (Check(fn.__name__, fn, holder=True),)
+                for key, fn in (
+                    ((NsdEdgeRoute, "advertise"), checks.zero_route_not_advertised),
+                    ((NsdVcgRoute, "advertise"), checks.zero_route_not_advertised),
+                    ((LanWiredInterface, "vlan_ids"), checks.access_port_one_vlan),
+                    (
+                        (LanSettings, "networks"),
+                        checks.network_interfaces_mirror_ports,
+                    ),
+                    (
+                        (DeviceSettingsData, "segments"),
+                        checks.radius_needs_global_authentication,
+                    ),
+                    ((BgpNeighbor, "local_ip"), checks.multihop_with_local_ip),
+                    (
+                        (SegmentNetflow, "enabled"),
+                        checks.netflow_enabled_needs_collector,
+                    ),
+                    (
+                        (DeviceSegment, "hub_interconnect"),
+                        checks.interconnect_needs_hub_and_no_dynamic,
+                    ),
+                    ((SegmentBgp, "filters"), checks.bgp_filter_family),
+                )
+            },
         }
     )
 )

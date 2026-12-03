@@ -7,6 +7,9 @@ from pyvelo.engine.json import Json, is_dict, is_list
 type _Hub = tuple[str, str]
 type Broken = tuple[tuple[str, Mapping[str, Json]], ...]
 
+_ZERO_ROUTE: Final = ("0.0.0.0", 32)  # noqa: S104 (a route, not a bind address)
+_MULTIHOP_LEAST: Final = 2
+
 _LISTS: Final = {
     "hub": ("edgeToEdgeHub", "vpnHubs"),
     "bridge": ("edgeToEdgeDetail", "vpnHubs"),
@@ -108,3 +111,210 @@ def hubs_need_vpn(vpn: Json) -> Broken:
     if _on(vpn, ("enabled",), absent=False):
         return ()
     return _each("hubs_need_vpn", _lists(vpn))
+
+
+def _held(value: Json, *steps: str) -> Json | None:
+    found: Json = value
+    for step in steps:
+        if not is_dict(found):
+            return None
+        found = found.get(step)
+    return found
+
+
+def _whole(value: Json) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value)
+    return None
+
+
+def zero_route_not_advertised(route: Json) -> Broken:
+    zero = (_held(route, "cidrIp"), _whole(_held(route, "cidrPrefix"))) == _ZERO_ROUTE
+    return (
+        (("zero_route_not_advertised", {}),)
+        if zero and _held(route, "advertise") is True
+        else ()
+    )
+
+
+def access_port_one_vlan(port: Json) -> Broken:
+    mode = _held(port, "portMode")
+    vlans = _held(port, "vlanIds")
+    if _held(port, "disabled") is True or mode not in (None, "access"):
+        return ()
+    if not is_list(vlans) or len(vlans) == 1:
+        return ()
+    return (("access_port_one_vlan", {"vlanIds": vlans}),)
+
+
+def _ports(lan: Json) -> list[dict[str, Json]]:
+    held = _held(lan, "interfaces")
+    return [p for p in held if is_dict(p)] if is_list(held) else []
+
+
+def _names(items: Json) -> set[str]:
+    return {n for n in items if isinstance(n, str)} if is_list(items) else set()
+
+
+def _sorted(names: set[str]) -> list[Json]:
+    found: list[Json] = []
+    found.extend(sorted(names))
+    return found
+
+
+def _port_vlans(port: dict[str, Json]) -> list[Json] | None:
+    held = port.get("vlanIds")
+    return held if is_list(held) else None
+
+
+def network_interfaces_mirror_ports(lan: Json) -> Broken:
+    networks = _held(lan, "networks")
+    if _held(lan, "interfaces") is None or not is_list(networks):
+        return ()
+    ports = [(p, name) for p in _ports(lan) if isinstance(name := p.get("name"), str)]
+    names = {name for _, name in ports}
+    unknown = {
+        name
+        for p, name in ports
+        if p.get("portMode") == "trunk" and _port_vlans(p) == []
+    }
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for network in networks:
+        if not is_dict(network) or network.get("disabled") is True:
+            continue
+        vlan = network.get("vlanId")
+        expected = {
+            name
+            for p, name in ports
+            if p.get("disabled") is not True and vlan in (_port_vlans(p) or [])
+        } - unknown
+        held = (_names(network.get("interfaces")) & names) - unknown
+        if expected != held:
+            data: Mapping[str, Json] = {
+                "vlanId": vlan,
+                "missing": _sorted(expected - held),
+                "extra": _sorted(held - expected),
+            }
+            found.append(("network_interfaces_mirror_ports", data))
+    return tuple(found)
+
+
+def _radius_users(root: Json) -> list[Json]:
+    users: list[Json] = [
+        p.get("name")
+        for p in _ports(_held(root, "lan"))
+        if p.get("disabled") is not True and p.get("securityMode") == "WPA2Enterprise"
+    ]
+    networks = _held(root, "lan", "networks")
+    users.extend(
+        n.get("vlanId")
+        for n in (networks if is_list(networks) else [])
+        if is_dict(n) and _held(n, "radiusAuthentication", "enabled") is True
+    )
+    routed = _held(root, "routedInterfaces")
+    users.extend(
+        r.get("name")
+        for r in (routed if is_list(routed) else [])
+        if is_dict(r)
+        and r.get("disabled") is not True
+        and _held(r, "radiusAuthentication", "enabled") is True
+    )
+    return users
+
+
+def radius_needs_global_authentication(root: Json) -> Broken:
+    segments = _held(root, "segments")
+    found = next(
+        (
+            s
+            for s in (segments if is_list(segments) else [])
+            if _whole(_held(s, "segment", "segmentId")) == 0
+        ),
+        None,
+    )
+    authentication = _held(found, "authentication")
+    if not is_dict(authentication) or "service" not in authentication:
+        return ()
+    if authentication["service"] not in (None, ""):
+        return ()
+    users = _radius_users(root)
+    return (("radius_needs_global_authentication", {"users": users}),) if users else ()
+
+
+def multihop_with_local_ip(neighbour: Json) -> Broken:
+    hops = _whole(_held(neighbour, "maxHop"))
+    if not _held(neighbour, "localIP") or hops is None or hops >= _MULTIHOP_LEAST:
+        return ()
+    return (("multihop_with_local_ip", {"maxHop": hops}),)
+
+
+def netflow_enabled_needs_collector(netflow: Json) -> Broken:
+    collectors = _held(netflow, "collectors")
+    if _held(netflow, "enabled") is not True or (is_list(collectors) and collectors):
+        return ()
+    return (("netflow_enabled_needs_collector", {}),)
+
+
+def interconnect_needs_hub_and_no_dynamic(segment: Json) -> Broken:
+    if _held(segment, "hubInterconnect", "enabled") is not True:
+        return ()
+    vpn = _held(segment, "vpn")
+    hubs = _held(vpn, "edgeToEdgeHub", "enabled") is True
+    dynamic = _held(vpn, "edgeToEdge") is True and _held(
+        vpn, "edgeToEdgeDetail", "dynamic", "enabled"
+    ) in (None, True)
+    if hubs and not dynamic:
+        return ()
+    return (("interconnect_needs_hub_and_no_dynamic", {}),)
+
+
+def _families(bgp_filter: Json) -> set[int]:
+    rules = _held(bgp_filter, "rules")
+    found: set[int] = set()
+    for rule in rules if is_list(rules) else []:
+        match = _held(rule, "match")
+        value = _held(match, "value")
+        if _held(match, "type") in ("PREFIX", "PREFIXV6") and isinstance(value, str):
+            found.add(6 if ":" in value else 4)
+    return found
+
+
+def _named(neighbour: Json) -> list[str]:
+    lists = (
+        _held(neighbour, "inboundFilter", "ids"),
+        _held(neighbour, "outboundFilter", "ids"),
+        _held(neighbour, "defaultRouteFilterIds"),
+    )
+    return [
+        i.lower() for ids in lists if is_list(ids) for i in ids if isinstance(i, str)
+    ]
+
+
+def bgp_filter_family(bgp: Json) -> Broken:
+    filters = _held(bgp, "filters")
+    families: dict[str, set[int]] = {}
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for held in filters if is_list(filters) else []:
+        name, kinds = _held(held, "name"), _families(held)
+        if isinstance(ident := _held(held, "id"), str):
+            families[ident.lower()] = kinds
+        if len(kinds) > 1:
+            found.append(("bgp_filter_family", {"filter": name}))
+    for family, steps in ((4, ("neighbors",)), (6, ("v6Detail", "neighbors"))):
+        neighbours = _held(bgp, *steps)
+        for neighbour in neighbours if is_list(neighbours) else []:
+            other = sorted(
+                i for i in _named(neighbour) if families.get(i, {family}) - {family}
+            )
+            if other:
+                named: list[Json] = list(other)
+                data: Mapping[str, Json] = {
+                    "neighborIp": _held(neighbour, "neighborIp"),
+                    "filters": named,
+                }
+                found.append(("bgp_filter_family", data))
+    return tuple(found)

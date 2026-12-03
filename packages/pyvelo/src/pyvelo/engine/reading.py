@@ -930,6 +930,8 @@ class Reader:
         ):
             if isinstance(outcome, _Keep):
                 return _KEEP
+            if isinstance(outcome, Absent) and not isinstance(slot.old, Absent):
+                return outcome
             raise DocumentError(slot.here.path, "layer")
         if pinned:
             self.pins.append(slot.here.path)

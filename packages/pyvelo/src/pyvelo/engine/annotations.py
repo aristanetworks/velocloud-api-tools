@@ -119,6 +119,7 @@ class Check:
     fn: Callable[[Json], tuple[tuple[str, Mapping[str, Json]], ...]] = field(
         compare=False
     )
+    holder: bool = False
 
 
 @dataclass(frozen=True, slots=True)
