@@ -1,5 +1,7 @@
-from typing import Final
+import random
+from typing import Final, override
 
+import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.engine.diff import diff
@@ -11,6 +13,7 @@ from pyvelo.engine.validate import Sets, violations
 
 from .ds_typical import (
     device_settings_cases,
+    ds_typical,
     inactive_places,
     nsd_edited,
     nsd_lists,
@@ -98,3 +101,23 @@ def test_v2_an_inactive_field_changes_no_violation(
     assert violations(DS, changed, scope, sets, stored=ABSENT) == violations(
         DS, value, scope, sets, stored=ABSENT
     )
+
+
+class _ZeroIds(random.Random):
+    @override
+    def randrange(self, start: int, stop: int | None = None, step: int = 1) -> int:
+        if stop is None and start == 2**128:
+            return 0
+        return super().randrange(start, stop, step)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_builder_gives_each_bgp_filter_its_own_id(seed: int) -> None:
+    value = ds_typical(_ZeroIds(seed), "profile", "edge1000", 2)
+    assert is_dict(value)
+    held = value.get("segments")
+    for entry in held if is_list(held) else []:
+        bgp = entry.get("bgp") if is_dict(entry) else None
+        filters = bgp.get("filters") if is_dict(bgp) else None
+        ids = [f["id"] for f in filters if is_dict(f)] if is_list(filters) else []
+        assert len(ids) == len(set(ids))

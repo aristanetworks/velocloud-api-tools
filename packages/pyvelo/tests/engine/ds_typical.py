@@ -66,10 +66,6 @@ def node_at(*steps: str) -> Node:
     return node
 
 
-def _uuid(rng: Chooser) -> str:
-    return str(uuid.UUID(int=rng.randrange(2**128)))
-
-
 def _some[T](rng: Chooser, items: list[T], most: int | None = None) -> list[T]:
     pool = list(items)
     size = rng.randrange(0, (len(pool) if most is None else min(most, len(pool))) + 1)
@@ -145,6 +141,7 @@ class _Build:
     plan: _Plan
     gen: Gen = field(init=False)
     serial: int = 0
+    ids: set[str] = field(default_factory=set[str])
 
     def __post_init__(self) -> None:
         self.gen = Gen(self.rng, 4, extras=False, scope=Scope(self.layer, MODULE))
@@ -157,6 +154,13 @@ class _Build:
     def next(self) -> int:
         self.serial += 1
         return self.serial
+
+    def uuid(self) -> str:
+        found = self.rng.randrange(2**128)
+        while str(uuid.UUID(int=found)) in self.ids:
+            found = (found + 1) % 2**128
+        self.ids.add(str(uuid.UUID(int=found)))
+        return str(uuid.UUID(int=found))
 
     def segment_of(self, number: int) -> int:
         return 0 if number == -1 else number
@@ -318,7 +322,7 @@ class _Build:
                 entry[name] = self.fill("segments", "[]", name)
         authentication = entry.get("authentication")
         if is_dict(authentication) and authentication.get("service") in (None, ""):
-            authentication["service"] = _uuid(self.rng)
+            authentication["service"] = self.uuid()
 
     def segment_ospf(self, ospf: Raw, number: int) -> Raw:
         areas, areas_v6 = self.plan.areas[number], self.plan.areas_v6[number]
@@ -354,7 +358,7 @@ class _Build:
         held.update(
             {
                 "name": f"Probe {n}",
-                "logicalId": _uuid(self.rng),
+                "logicalId": self.uuid(),
                 "destinationIp": f"192.0.2.{n + 1}",
             }
         )
@@ -381,13 +385,11 @@ class _Build:
             if zero
             else ((f"2001:db8:{n + 1}::", "48") if v6 else (f"10.{n + 1}.0.0", "16"))
         )
-        held.update(
-            {"nsdLogicalId": _uuid(self.rng), "cidrIp": cidr, "cidrPrefix": prefix}
-        )
+        held.update({"nsdLogicalId": self.uuid(), "cidrIp": cidr, "cidrPrefix": prefix})
         if via_edge:
             held.update({"nsdType": "nvsViaEdgeService", "gateway": "PRIMARY"})
         else:
-            held.update({"nsdType": "dataCenter", "gatewayLogicalId": _uuid(self.rng)})
+            held.update({"nsdType": "dataCenter", "gatewayLogicalId": self.uuid()})
         if zero:
             held["advertise"] = False
         return held
@@ -434,7 +436,7 @@ class _Build:
                     match = {"type": "COMMUNITY", "value": f"65000:{r}"}
             action = self.rng.choice(["PERMIT", "DENY"])
             rules.append({"match": match, "action": {"type": action}})
-        held.update({"id": _uuid(self.rng), "name": f"Filter {n}", "rules": rules})
+        held.update({"id": self.uuid(), "name": f"Filter {n}", "rules": rules})
         return held, kind
 
     def filter_ids(self, ids: list[str]) -> Raw:
