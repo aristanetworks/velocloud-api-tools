@@ -308,6 +308,63 @@ async def test_a_name_the_loaded_names_lack_is_refused_as_names(
     assert raised.value.rule == "names"
 
 
+PRINTERS_RULE: Final[Any] = in_global(
+    "outbound",
+    {
+        "c": {
+            "action": {"allow_or_deny": "deny"},
+            "match": {"sAddressGroup": "printers"},
+        }
+    },
+)
+
+
+async def test_a_configuration_plan_loads_a_name_it_needs_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = world()
+    group = SimpleNamespace(name="printers", id_=7, logical_id=uuid.UUID(int=77))
+    asked: list[object] = []
+
+    async def groups(request: object) -> list[SimpleNamespace]:
+        asked.append(request)
+        return [group]
+
+    monkeypatch.setattr(client, "get_object_groups", groups, raising=False)
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], {"firewall": PRINTERS_RULE}
+    )
+    found = planned.plan
+    assert refusals(found.findings) == ()
+    assert len(asked) == 1
+    ((step,),) = found.rounds
+    assert isinstance(step, ModuleStep)
+    data: Any = step.data
+    added = global_rules(data, "outbound")[-1]
+    assert added["match"]["sAddressGroup"] == str(group.logical_id)
+
+
+async def test_a_configuration_plan_refuses_a_name_the_loaded_names_lack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = world()
+
+    async def no_groups(_request: object) -> list[SimpleNamespace]:
+        return []
+
+    monkeypatch.setattr(client, "get_object_groups", no_groups, raising=False)
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], {"firewall": PRINTERS_RULE}
+    )
+    (refused,) = refusals(planned.plan.findings)
+    assert (refused.rule, refused.unit, refused.data["identity"]) == (
+        "names",
+        Path((FieldStep("firewall"),)),
+        "AddressGroupIdentity",
+    )
+    assert planned.plan.rounds == ()
+
+
 @pytest.mark.parametrize("identity", IDENTITIES)
 def test_a_names_refusal_names_the_identity_the_adapter_loads(identity: type) -> None:
     assert _identity_named(identity.__name__) is identity
