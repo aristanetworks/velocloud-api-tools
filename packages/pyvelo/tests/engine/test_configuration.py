@@ -137,7 +137,12 @@ def test_a_refused_document_plans_nothing_and_says_why() -> None:
     found = plan(stored, documents)
     assert found.rounds == ()
     (refused,) = refusals(found.findings)
-    assert (refused.unit, refused.rule) == (Path((FieldStep("QOS"),)), "unknown_key")
+    assert (refused.unit, refused.path, refused.rule, refused.data) == (
+        Path((FieldStep("QOS"),)),
+        Path((FieldStep("segments"), ItemStep(GLOBAL[1]), FieldStep("no_such_key"))),
+        "unknown_key",
+        {},
+    )
 
 
 def hub_added(hub: Any) -> Json:
@@ -180,7 +185,7 @@ def test_a_hub_added_with_its_segment_is_enabled_before_its_list_is_written() ->
     assert isinstance(written, ModuleStep)
     assert written.module == "deviceSettings"
     assert written.refs is not None
-    assert len(written.refs["deviceSettings:vpn:edgeHub"]) == 1  # pyright: ignore[reportArgumentType]
+    assert len(written.refs["deviceSettings:vpn:edgeHub"]) == 1  # pyright: ignore[reportArgumentType] (refs values are Json, a list here)
 
 
 def test_a_plan_with_a_cycle_keeps_its_refusal() -> None:
@@ -349,7 +354,17 @@ def test_a_stored_hub_list_holding_a_cluster_member_warns_and_saves() -> None:
     assert refusals(found.findings) == ()
     assert modules_of(found) == ["deviceSettings"]
     (warned,) = [f for f in found.findings if f.rule == "hub_in_cluster"]
-    assert (warned.severity, warned.data) == (
+    listed = (FieldStep("vpn"), FieldStep("edgeToEdgeHub"), FieldStep("vpnHubs"))
+    assert (warned.unit, warned.path, warned.severity, warned.data) == (
+        Path((FieldStep("deviceSettings"),)),
+        Path(
+            (
+                FieldStep("segments"),
+                ItemStep(GLOBAL[1]),
+                *listed,
+                ItemStep(MEMBER.logical_id),
+            )
+        ),
         "warning",
         {"hub": MEMBER.logical_id, "name": MEMBER.name, "cluster": CLUSTER.logical_id},
     )

@@ -31,6 +31,7 @@ from engine_save_support import (
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
+from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
     IDENTITIES,
     SlicePlan,
@@ -1366,3 +1367,18 @@ async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -
     assert [(c.key, c.enable) for c in calls] == [
         (RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub"), False)
     ]
+
+
+async def test_a_configuration_read_without_an_id_is_not_planned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = world()
+    read = engine_save._read  # pyright: ignore[reportPrivateUsage] (the read the test strips the ID from)
+
+    async def without_id(*args: Any) -> Any:
+        own, profile = await read(*args)
+        return own.model_copy(update={"id_": MISSING}), profile
+
+    monkeypatch.setattr(engine_save, "_read", without_id)
+    with pytest.raises(LookupError, match="no ID"):
+        _ = await plan_configuration_document(client, TARGETS["profile"], {})

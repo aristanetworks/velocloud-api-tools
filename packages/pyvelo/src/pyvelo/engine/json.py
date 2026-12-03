@@ -28,6 +28,10 @@ def is_dict(value: object) -> TypeIs[dict[str, Json]]:
     return isinstance(value, dict)
 
 
+def whole(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def same_json(a: object, b: object) -> bool:
     """Whether *a* and *b* are one JSON value, as a save compares them."""
     if a is b:

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Final, Protocol
 
 from pyvelo.engine.facts import Facts
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.json import Json, is_dict, is_list, whole
 from pyvelo.engine.roles import ROLES, RoleKey
 from pyvelo.engine.segments import segment_id
 from pyvelo.engine.text import KeyValue
@@ -117,13 +117,9 @@ def _bound(arg: str, bindings: Bindings) -> Json:
             return int(arg) if arg.isdigit() else arg
 
 
-def _whole(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def _role_target(args: list[Json]) -> Target | None:
     hub, cfg, segment, role = args
-    number, inside = _whole(cfg), _whole(segment)
+    number, inside = whole(cfg), whole(segment)
     if not isinstance(hub, str) or not isinstance(role, str):
         return None
     if number is None or inside is None:
@@ -149,7 +145,7 @@ def _part(
         return _role_target(args)
     if head.name == "edges":
         return _edge_profile(args[0], facts)
-    segment = _whole(_bound((part[1].args or ("",))[0], bindings))
+    segment = whole(_bound((part[1].args or ("",))[0], bindings))
     if config is None or segment is None:
         return None
     return ("segments", config, segment)
@@ -172,7 +168,7 @@ def _segments_of(data: Json) -> frozenset[int]:
     if not is_list(held):
         return frozenset()
     return frozenset(
-        number for entry in held if (number := _whole(segment_id(entry))) is not None
+        number for entry in held if (number := whole(segment_id(entry))) is not None
     )
 
 

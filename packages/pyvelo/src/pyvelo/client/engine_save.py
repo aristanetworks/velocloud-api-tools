@@ -56,7 +56,7 @@ from pyvelo.engine.facts import (
     ServiceFact,
 )
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list, whole
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
@@ -467,10 +467,6 @@ async def save_module_document(
     )
 
 
-def _whole(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def _unit(stored: AnyStoredModule) -> Unit:
     version = stored.version if isinstance(stored.version, str) else None
     return Unit(
@@ -559,7 +555,7 @@ def _edge_served(
         for role in _roles_of(service.data.roles):
             key = RoleKey(hub, configuration_id, segment, role)
             found.roles[key] = _role_entry(
-                key, "edge", service.name, object_id, _whole(service.edge_id)
+                key, "edge", service.name, object_id, whole(service.edge_id)
             )
         users = _users(service)
         if users:
@@ -603,7 +599,7 @@ async def _profile_segments(
             edges[hub] = fact
             continue
         settings = _module(profile, "deviceSettings")
-        number = _whole(profile.id_)
+        number = whole(profile.id_)
         edges[hub] = replace(fact, profile=number)
         if number is not None and settings is not None:
             entries = cast("Json", settings.raw_data)
@@ -654,7 +650,9 @@ async def plan_configuration_document(
     for name in documents:
         if name not in units and name in MODULE_ROOTS:
             units[name] = Unit(name, None, None, {}, {})
-    configuration_id = _whole(own.id_) or 0
+    configuration_id = whole(own.id_)
+    if configuration_id is None:
+        raise LookupError("the configuration read has no ID to plan its save against")
     stored_roles: Mapping[RoleKey, Json] = {}
     users: Mapping[tuple[int, str], tuple[int, ...]] = {}
     if not edge and "deviceSettings" in units:

@@ -15,7 +15,7 @@ from pyvelo.engine.contracts import (
 from pyvelo.engine.diff import Add, Edit, Locator, Move, apply, place_at
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list, whole
 from pyvelo.engine.pairing import ListKeys, key_of
 from pyvelo.engine.paths import (
     AtStep,
@@ -150,10 +150,6 @@ def _scope(module: str) -> Scope:
     return Scope("profile", module)
 
 
-def _whole(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 @dataclass(slots=True)
 class _Walk:
     scope: Scope
@@ -206,7 +202,7 @@ class _Walk:
         top = path == Path((FieldStep(SEGMENTS),))
         for index, item in enumerate(value):
             at = path.child(keys.step(value, index))
-            held = _whole(segment_id(item)) if top else segment
+            held = whole(segment_id(item)) if top else segment
             self.value(item_place(place, AtStep(index)), item, at, held)
 
     def mark(
@@ -317,7 +313,7 @@ def _segment_items(
         return
     keys = ListKeys(place, held, scope)
     for index, item in enumerate(held):
-        number = _whole(segment_id(item))
+        number = whole(segment_id(item))
         if number is not None:
             yield number, Path((FieldStep(SEGMENTS), keys.step(held, index)))
 
@@ -401,7 +397,7 @@ def _data(unit: Json) -> Json:
 def _configuration(state: SimState, roles: Sequence[RoleEdit]) -> int | None:
     order = _read_order(state.units)
     for module in sorted(state.units, key=order.__getitem__):
-        found = _whole(_record(state.units[module]).get("configurationId"))
+        found = whole(_record(state.units[module]).get("configurationId"))
         if found is not None:
             return found
     keys = sorted((*state.roles, *(edit.key for edit in roles)))
@@ -449,7 +445,7 @@ def _unbound_answer(value: Json) -> RoleKey | None:
     _, _, hub, config, segment, role = held
     if not isinstance(hub, str) or role not in ROLES:
         return None
-    if _whole(config) is None or _whole(segment) is None:
+    if whole(config) is None or whole(segment) is None:
         return None
     return RoleKey(hub, cast("int", config), cast("int", segment), role)
 
@@ -1114,7 +1110,7 @@ class _Run:
         return tuple(steps)
 
     def unit_id(self, module: str) -> Json:
-        known = _whole(_record(self.units.get(module)).get("id"))
+        known = whole(_record(self.units.get(module)).get("id"))
         if known is None and module in self.inserted:
             return placeholder("answer", self.inserted[module], "id")
         return known

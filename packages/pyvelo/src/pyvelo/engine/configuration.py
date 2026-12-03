@@ -350,7 +350,7 @@ def _roles(
     after, found = hub_roles(
         root, end, config, planning.facts, layer="profile", before=unit.raw
     )
-    planning.findings.extend(found)
+    planning.findings.extend(_with_unit(DEVICE_SETTINGS, f) for f in found)
     planning.findings.extend(role_disagreements(before, stored, config))
     edits = role_edits(before, after, stored)
     planning.findings.extend(_in_use(edits, planning.facts, in_use))
