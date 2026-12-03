@@ -102,18 +102,30 @@ class Source(Protocol):
     def index_of(self, items: list[Json], item: Json, hint: int, /) -> int | None: ...
 
 
+def _always_open() -> None:
+    return None
+
+
 @final
 class _Stored:
-    __slots__: ClassVar[tuple[str, ...]] = ("_locator", "_refused", "_scope")
+    __slots__: ClassVar[tuple[str, ...]] = ("_locator", "_open", "_refused", "_scope")
 
     def __init__(
-        self, root: Object, raw: Json, scope: Scope, *, refused: bool = False
+        self,
+        root: Object,
+        raw: Json,
+        scope: Scope,
+        *,
+        refused: bool = False,
+        is_open: Callable[[], None] = _always_open,
     ) -> None:
         self._locator: Locator = Locator(root, copy_json(raw), scope)
         self._scope: Scope = scope
         self._refused: bool = refused
+        self._open: Callable[[], None] = is_open
 
     def json_at(self, path: Path) -> Value:
+        self._open()
         return self._locator.value_at(path)
 
     def keys(self, place: Place, path: Path) -> ListKeys:
@@ -123,6 +135,7 @@ class _Stored:
         return ListKeys(place, [], self._scope)
 
     def write(self, at: "At", op: Write) -> object:
+        self._open()
         path = write_path(at, op)
         if op.what == "add_segment":
             raise DocumentError(
@@ -133,6 +146,7 @@ class _Stored:
         raise ViewWriteError(op.what, path)
 
     def current(self, at: "At") -> "At":
+        self._open()
         return at
 
     def anchor(self, _parent: "At", child: "At", _item: Json, _index: int, /) -> "At":
@@ -749,10 +763,12 @@ def view[M: BaseModel](
     return cast("M", node(unit.at(_Stored(unit.root, raw, unit.scope))))
 
 
-def profile_view[M: BaseModel](cls: type[M], raw: Json) -> M:
+def profile_view[M: BaseModel](
+    cls: type[M], raw: Json, is_open: Callable[[], None]
+) -> M:
     """A profile unit's node in an edge draft: any write raises ``layer``."""
     unit = unit_of(cls, layer="profile", profile=None)
-    source = _Stored(unit.root, raw, unit.scope, refused=True)
+    source = _Stored(unit.root, raw, unit.scope, refused=True, is_open=is_open)
     return cast("M", node(unit.at(source)))
 
 

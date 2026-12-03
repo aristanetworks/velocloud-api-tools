@@ -56,7 +56,6 @@ from pyvelo.engine.schema import (
     field_json,
     item_json,
 )
-from pyvelo.engine.segments import template_entry
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -611,10 +610,9 @@ class _Unit:
             raise DocumentError(at.place.path.child(selector_step(name)), "no_item")
         held = profile[found[0]]
         descriptor = held.get("segment") if is_dict(held) else None
-        entry = template_entry(cast("str", at.scope.module), copy_json(descriptor))
+        entry = self.completed(at, {"segment": copy_json(descriptor)})
         self.refuse_held(at, entry, list_keys(at))
-        made = self.completed(at, entry)
-        _ = self.added(at, len(list_keys(at)[0]), made)
+        _ = self.added(at, len(list_keys(at)[0]), entry)
 
     def completed(self, at: At, item: Json) -> Json:
         key = key_of(at.place, item, at.scope)
@@ -838,7 +836,11 @@ class Draft:
             case Absent():
                 raise ValueError(f"{key} was given no profile")
             case held:
-                return profile_view(cls, held)
+                return profile_view(cls, held, self._open)
+
+    def _open(self) -> None:
+        if self.closed:
+            raise DraftClosed
 
     def _ended(self) -> dict[UnitKey, tuple[Edit, ...]]:
         if self._edits is None:
