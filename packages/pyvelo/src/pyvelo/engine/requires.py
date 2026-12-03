@@ -117,52 +117,75 @@ def _bound(arg: str, bindings: Bindings) -> Json:
             return int(arg) if arg.isdigit() else arg
 
 
-def _role_target(args: list[Json]) -> Target | None:
+@dataclass(frozen=True, slots=True)
+class Unbound:
+    """A requirement whose target cannot be named: *binding* has no usable value."""
+
+    binding: str
+
+
+def _part_text(part: tuple[Selector, ...]) -> str:
+    return ".".join(
+        s.name if s.args is None else f"{s.name}[{', '.join(s.args)}]" for s in part
+    )
+
+
+def _role_target(args: list[Json], names: tuple[str, ...]) -> Target | Unbound:
     hub, cfg, segment, role = args
     number, inside = whole(cfg), whole(segment)
-    if not isinstance(hub, str) or not isinstance(role, str):
-        return None
-    if number is None or inside is None:
-        return None
+    if not isinstance(hub, str):
+        return Unbound(names[0])
+    if number is None:
+        return Unbound(names[1])
+    if inside is None:
+        return Unbound(names[2])
+    if not isinstance(role, str):
+        return Unbound(names[3])
     return ("hub_roles", hub.lower(), number, inside, role)
 
 
-def _edge_profile(edge: Json, facts: Facts) -> Target | int | None:
+def _edge_profile(
+    edge: Json, part: tuple[Selector, ...], facts: Facts
+) -> Target | int | Unbound:
     if not isinstance(edge, str):
-        return None
+        return Unbound((part[0].args or ("",))[0])
     if edge.lower() in facts.clusters:
         return NOTHING
     fact = facts.edges.get(edge.lower())
-    if fact is None or fact.profile is None:
+    if fact is None:
         return ("edges", edge.lower())
+    if fact.profile is None:
+        return Unbound(_part_text(part))
     return fact.profile
 
 
 def _part(
     part: tuple[Selector, ...], bindings: Bindings, config: int | None, facts: Facts
-) -> Target | int | None:
+) -> Target | int | Unbound:
     head = part[0]
     args = [_bound(arg, bindings) for arg in head.args or ()]
     if head.name == "hub_roles":
-        return _role_target(args)
+        return _role_target(args, head.args or ())
     if head.name == "edges":
-        return _edge_profile(args[0], facts)
-    segment = whole(_bound((part[1].args or ("",))[0], bindings))
-    if config is None or segment is None:
-        return None
+        return _edge_profile(args[0], part, facts)
+    arg = (part[1].args or ("",))[0]
+    segment = whole(_bound(arg, bindings))
+    if config is None:
+        return Unbound("$config")
+    if segment is None:
+        return Unbound(arg)
     return ("segments", config, segment)
 
 
-def named(template: Template, bindings: Bindings, facts: Facts) -> Target | None:
+def named(template: Template, bindings: Bindings, facts: Facts) -> Target | Unbound:
     """What the template names once bound, ``NOTHING`` when it needs nothing."""
     config = bindings.config
-    found: Target | int | None = None
     for part in template.parts:
         found = _part(part, bindings, config, facts)
         if not isinstance(found, int):
             return found
         config = found
-    return None
+    return Unbound(_part_text(template.parts[-1]))
 
 
 def _segments_of(data: Json) -> frozenset[int]:
@@ -218,4 +241,4 @@ def present(state: Simulated, target: Target, config: int | None) -> bool:
 
 def holds(state: Simulated, template: Template, bindings: Bindings) -> bool:
     target = named(template, bindings, state.facts)
-    return target is not None and present(state, target, bindings.config)
+    return not isinstance(target, Unbound) and present(state, target, bindings.config)

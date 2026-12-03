@@ -54,7 +54,7 @@ from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.roles import RoleKey
@@ -1476,14 +1476,34 @@ async def test_an_edge_plan_adding_a_hub_its_profile_lacks_is_refused() -> None:
     } in (refused.data["waits_on"])
 
 
+HUB_EDGE_TEMPLATE = "edges[$item].profile -> device_settings.segments[$segment]"
+
+
 async def test_a_profile_plan_whose_hub_stack_read_fails_refuses_that_hub() -> None:
     client = await _profile_with_a_used_hub()
     planned = await plan_configuration_document(
         client, TARGETS["profile"], _adding_hub_b(GLOBAL_NAME)
     )
     assert stacks_read(client) == [HUB_B.id]
-    assert [(f.rule, f.data) for f in _requires_hub_b(planned.plan.findings)] == [
-        ("cycle", {"waits_on": [{"requires": f"edges[{HUB_B.logical_id}]"}]})
+    vpn_hubs = (FieldStep("vpn"), FieldStep("edgeToEdgeHub"), FieldStep("vpnHubs"))
+    refused = [f for f in planned.plan.findings if f.severity == "refusal"]
+    assert [(f.rule, f.unit, f.path, f.data) for f in refused] == [
+        (
+            "requirement_unbound",
+            Path((FieldStep("deviceSettings"),)),
+            Path(
+                (
+                    FieldStep("segments"),
+                    ItemStep(GLOBAL_NAME),
+                    *vpn_hubs,
+                    ItemStep(HUB_B.logical_id),
+                )
+            ),
+            {
+                "template": HUB_EDGE_TEMPLATE,
+                "unbound": "edges[$item].profile",
+            },
+        )
     ]
 
 

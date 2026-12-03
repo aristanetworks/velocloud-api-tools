@@ -53,6 +53,7 @@ from pyvelo.engine.requires import (
     Presence,
     Target,
     Template,
+    Unbound,
     named,
     parse_template,
 )
@@ -306,6 +307,7 @@ class _Marks:
     provided: tuple[tuple[Mark, Path], ...]
     referred: tuple[tuple[Mark, Path], ...]
     needed: tuple[tuple[Mark, Path], ...]
+    unbound: tuple[tuple[Path, str, str], ...] = ()
 
 
 def _segment_items(
@@ -330,12 +332,15 @@ def _marks(module: str, data: Json, config: int | None, facts: Facts) -> _Marks:
     provided: list[tuple[Mark, Path]] = []
     referred: list[tuple[Mark, Path]] = []
     needed: list[tuple[Mark, Path]] = []
+    unbound: list[tuple[Path, str, str]] = []
     sets, refers = located(root, data, scope)
     provided.extend((("set", *at.set, at.member), at.path) for at in sets)
     referred.extend((("set", *at.set, at.member), at.path) for at in refers)
     for found in requirements(module, data, config):
         target = named(found.template, found.bindings, facts)
-        if target is not None and target != NOTHING:
+        if isinstance(target, Unbound):
+            unbound.append((found.path, found.template.text, target.binding))
+        elif target != NOTHING:
             referred.append((target, found.path))
             needed.append((target, found.path))
     if module == DEVICE_SETTINGS and config is not None:
@@ -347,7 +352,7 @@ def _marks(module: str, data: Json, config: int | None, facts: Facts) -> _Marks:
             provided.append((("listed", *_role_mark(key)[1:]), path))
             if key.role == "hub":
                 needed.append((_role_mark(key), path))
-    return _Marks(tuple(provided), tuple(referred), tuple(needed))
+    return _Marks(tuple(provided), tuple(referred), tuple(needed), tuple(unbound))
 
 
 def _by_mark(mark: Mark, _path: Path) -> object:
@@ -527,6 +532,7 @@ class _Scheduler:
         self.places: dict[tuple[str, Path], Place | None] = {}
         self.locators: dict[str, Locator] = {}
         self.indexes: dict[tuple[str, Path], dict[object, int]] = {}
+        self.unbound: list[Finding] = []
         modules = sorted(
             (m for m in pending if m in MODULE_ROOTS), key=self.order.__getitem__
         )
@@ -559,6 +565,7 @@ class _Scheduler:
         return _marks(module, data, self.config, self.state.facts)
 
     def analyse(self) -> None:
+        self.unbound = []
         for work in self.work:
             work.needs, work.provides, work.removes, work.releases = (
                 [],
@@ -605,6 +612,28 @@ class _Scheduler:
         for mark, path in _without(after.needed, before.needed, _by_place):
             for work in _covering(index, path):
                 work.needs.append((mark, path))
+        self.unbound_in(module, index, before, after)
+
+    def unbound_in(
+        self,
+        module: str,
+        index: Mapping[_Folded, list[_Work]],
+        before: _Marks,
+        after: _Marks,
+    ) -> None:
+        held = {(_fold(path), text, name) for path, text, name in before.unbound}
+        for path, text, name in after.unbound:
+            if (_fold(path), text, name) not in held and _covering(index, path):
+                data: dict[str, Json] = {"template": text, "unbound": name}
+                self.unbound.append(
+                    Finding(
+                        Path((FieldStep(module),)),
+                        path,
+                        "requirement_unbound",
+                        "refusal",
+                        data,
+                    )
+                )
 
     def providers(self) -> dict[Mark, list[_Work]]:
         found: dict[Mark, list[_Work]] = {}
@@ -811,7 +840,10 @@ def schedule(
     touched: Collection[str] = (),
 ) -> Plan:
     """The rounds of *pending* and *roles*, with every *touched* unit written."""
-    return _Run(_Scheduler(pending, roles, state), enterprise_id, tuple(touched)).plan()
+    planned = _Scheduler(pending, roles, state)
+    if planned.unbound:
+        return Plan((), tuple(planned.unbound))
+    return _Run(planned, enterprise_id, tuple(touched)).plan()
 
 
 @dataclass(frozen=True, slots=True)

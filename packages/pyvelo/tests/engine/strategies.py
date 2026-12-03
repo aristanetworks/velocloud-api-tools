@@ -2,7 +2,7 @@ import dataclasses
 import os
 from collections.abc import Iterator, Mapping
 from itertools import count
-from typing import Any, Literal, cast, get_args
+from typing import Any, Final, Literal, cast, get_args
 
 from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
@@ -304,8 +304,29 @@ def strip_extras(value: Json) -> Json:
     return value
 
 
+_SEGMENT_ROOTS: Final = tuple(schema_of(MODULE_ROOTS[m]) for m in ("QOS", "firewall"))
+
+
+def _with_segment_id(index: int, entry: Json) -> Json:
+    segment = entry.get("segment") if is_dict(entry) else None
+    if not is_dict(entry) or not is_dict(segment):
+        return entry
+    if type(segment.get("segmentId")) is int:
+        return entry
+    return {**entry, "segment": {**segment, "segmentId": index}}
+
+
+def _with_segment_ids(raw: Json) -> Json:
+    held = raw.get("segments") if is_dict(raw) else None
+    if not is_dict(raw) or not is_list(held):
+        return raw
+    return {**raw, "segments": [_with_segment_id(i, e) for i, e in enumerate(held)]}
+
+
 def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
     raw = generate(root, rng, max_depth=max_depth, extras=True)
+    if any(root is held for held in _SEGMENT_ROOTS):
+        raw = _with_segment_ids(raw)
     return raw, edit(root, strip_extras(raw), rng)
 
 

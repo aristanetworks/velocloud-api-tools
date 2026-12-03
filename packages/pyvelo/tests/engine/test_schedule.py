@@ -843,3 +843,67 @@ def test_a_touched_module_nothing_edits_is_written_last_at_its_stale_version() -
         ("QOS", placeholder("version", 0), stored["QOS"], rows),
         ("firewall", placeholder("version", 0), stored["firewall"], rows),
     ]
+
+
+def test_a_requirement_whose_segment_cannot_be_bound_is_refused() -> None:
+    held: Json = {"segment": {"name": "a", "segmentLogicalId": None}, "rules": []}
+    rule = backhaul_rule("New", backhaul_entry(HUB_A, SERVICE))
+    stored = {"QOS": segments(held)}
+    wanted = {"QOS": segments({**held, "rules": [rule]})}
+    plan = plan_of(stored, wanted)
+    assert plan.rounds == ()
+    assert [(f.rule, f.unit, f.path, f.severity, f.data) for f in plan.findings] == [
+        (
+            "requirement_unbound",
+            Path((FieldStep("QOS"),)),
+            Path(
+                (
+                    FieldStep("segments"),
+                    ItemStep("a"),
+                    FieldStep("rules"),
+                    ItemStep("New"),
+                    FieldStep("action"),
+                    FieldStep("edge2EdgeRouteAction"),
+                    FieldStep("routeCfg"),
+                    FieldStep("backhaulEdges"),
+                    ItemStep(HUB_A.logical_id),
+                    FieldStep("edgeLogicalId"),
+                )
+            ),
+            "refusal",
+            {
+                "template": "hub_roles[$value, $config, $segment, hub]",
+                "unbound": "$segment",
+            },
+        )
+    ]
+
+
+HUB_EDGE_TEMPLATE: Final = "edges[$item].profile -> device_settings.segments[$segment]"
+
+
+def test_a_hub_whose_profile_was_not_read_is_refused_as_unbound() -> None:
+    unread = Facts(
+        segments=FACTS.segments,
+        edges={HUB_A.logical_id: EdgeFact(HUB_A.id, HUB_A.name, profile=None)},
+    )
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}
+    pending = {
+        "deviceSettings": edits(
+            "deviceSettings", stored["deviceSettings"], wanted["deviceSettings"]
+        )
+    }
+    units = {"deviceSettings": unit("deviceSettings", stored["deviceSettings"])}
+    plan = schedule(pending, (), SimState(units, {}, unread))
+    assert plan.rounds == ()
+    assert [(f.rule, f.severity, f.data) for f in plan.findings] == [
+        (
+            "requirement_unbound",
+            "refusal",
+            {
+                "template": HUB_EDGE_TEMPLATE,
+                "unbound": "edges[$item].profile",
+            },
+        )
+    ]
