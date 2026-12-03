@@ -26,6 +26,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
+from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import (
@@ -1147,7 +1148,18 @@ def c8c_outside(
         e
         for e in held.unheld(diff(root, t, again, scope))
         if not _above(e, later.places | later.items | later.merged)
+        and not _readds_a_removed_item(e, later)
     ]
+
+
+def _readds_a_removed_item(edit: Edit, later: StatedPlaces) -> bool:
+    place = later.keyed.get(edit.path) if isinstance(edit, Add) else None
+    if place is None or not isinstance(edit, Add):
+        return False
+    key = key_of(place, edit.item, later.scope)
+    return key is not None and any(
+        edit.path.child(ItemStep(k)) in later.removed for k in (key, str(key))
+    )
 
 
 def _lacks_a_required_field(item: Node, value: Json) -> bool:
@@ -1267,6 +1279,24 @@ def test_c8c_finds_a_composer_that_drops_the_earlier_levels_added_rule() -> None
         again = _read_in(PROFILE_QOS, p, t)
         found = c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again))
         assert bool(found) is dropped, found
+
+
+def test_c8c_an_item_the_later_level_deletes_may_come_back_from_the_earlier() -> None:
+    def area(n: int) -> Json:
+        return {"id": n, "name": f"Area {n}"}
+
+    def areas(value: Json) -> Json:
+        return {"segments": {'"Global Segment"': {"ospf": {"areas": value}}}}
+
+    entry: Json = {"segmentId": 0, "name": "Global Segment"}
+    ospf: Json = {"enabled": True, "areas": [area(30)]}
+    s: Json = {"segments": [{"segment": entry, "ospf": ospf}]}
+    p, q = areas([area(39), area(30)]), areas({"39": {"_op": "delete"}})
+    ds, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    t = target(ds, compose(ds, p, q), s, ctx=Context(scope))
+    again = target(ds, p, t, ctx=Context(scope))
+    assert diff(ds, t, again, scope) != ()
+    assert c8c_outside(ds, scope, (p, q), (t, again)) == []
 
 
 def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:
