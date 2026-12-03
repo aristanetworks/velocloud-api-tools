@@ -26,6 +26,7 @@ from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
+from pyvelo.engine.stated import stated
 
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -704,3 +705,26 @@ def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
     stored = _ds(_seg(0, css={"sites": sites}))
     for path, held in _absent_defaults(root, stored, scope):
         _ = read_document(root, nest(path, {"_pin": held}), stored, ctx=Context(scope))
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a profile document giving a routed interface its IPv6 details: the "
+        "reading builds them with the edge-local DHCP server and its edge "
+        "defaults, which the document never stated"
+    ),
+)
+def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    routed = {"name": "GE4", "segmentId": -1}
+    stored = _ds(
+        _seg(0),
+        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
+    )
+    v6 = {"GE4": {"v6Detail": {"addressing": {"type": "STATIC"}}}}
+    doc = cast("Json", {"models": {"edge6X0": {"routedInterfaces": v6}}})
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    assert stated(root, doc, stored, scope).unheld(edits) == []
