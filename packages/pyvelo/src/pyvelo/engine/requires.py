@@ -67,9 +67,11 @@ def _selector(text: str, step: str) -> Selector:
 def _shape(text: str, part: tuple[Selector, ...], *, first: bool, last: bool) -> None:
     names = tuple(s.name for s in part)
     follows = names[-1:] == ("profile",)
-    allowed = {("device_settings", "segments")}
-    if first:
-        allowed |= {("edges",), ("edges", "profile"), ("hub_roles",)}
+    allowed = (
+        {("edges", "profile"), ("hub_roles",)}
+        if first
+        else {("device_settings", "segments")}
+    )
     if names not in allowed or follows == last:
         raise TemplateError(f"{text!r}: no form {'.'.join(names)!r} is read")
     for selector in part:
@@ -129,17 +131,13 @@ def _role_target(args: list[Json]) -> Target | None:
     return ("hub_roles", hub.lower(), number, inside, role)
 
 
-def _edge_target(
-    part: tuple[Selector, ...], edge: Json, facts: Facts
-) -> Target | int | None:
+def _edge_profile(edge: Json, facts: Facts) -> Target | int | None:
     if not isinstance(edge, str):
         return None
     if edge.lower() in facts.clusters:
         return NOTHING
     fact = facts.edges.get(edge.lower())
-    if len(part) == 1 or fact is None:
-        return ("edges", edge.lower())
-    return fact.profile
+    return ("edges", edge.lower()) if fact is None else fact.profile
 
 
 def _part(
@@ -150,7 +148,7 @@ def _part(
     if head.name == "hub_roles":
         return _role_target(args)
     if head.name == "edges":
-        return _edge_target(part, args[0], facts)
+        return _edge_profile(args[0], facts)
     segment = _whole(_bound((part[1].args or ("",))[0], bindings))
     if config is None or segment is None:
         return None

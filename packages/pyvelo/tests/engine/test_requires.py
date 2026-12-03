@@ -84,6 +84,8 @@ def test_a_hub_role_template_reads_the_roles() -> None:
         "routes[$item]",
         "edges[$item] -> device_settings.segments[$segment]",
         "edges[$item].profile..x",
+        "edges[$item]",
+        "device_settings.segments[$segment]",
     ],
 )
 def test_unknown_bindings_are_refused(text: str) -> None:
