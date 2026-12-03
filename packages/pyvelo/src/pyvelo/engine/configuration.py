@@ -250,33 +250,38 @@ def _held_hub(
 
 
 def _hub_refs(
-    refs: dict[str, Json], roles: Mapping[RoleKey, Json], unit: Unit, facts: Facts
+    refs: dict[str, Json], edits: Sequence[RoleEdit], unit: Unit, facts: Facts
 ) -> dict[str, Json]:
-    implied = hub_rows(roles, unit.id, facts)
+    enabled = {edit.key: edit.after for edit in edits if edit.after is not None}
+    disabled = {
+        (edit.key.hub, edit.key.segment_id)
+        for edit in edits
+        if edit.after is None and edit.key.role == "hub"
+    }
+    added = hub_rows(enabled, unit.id, facts)
     served = {
         (segment, fact.logical_id.lower()): hub
         for (segment, hub), fact in facts.hub_services.items()
     }
     sent = dict(refs)
     for name in HUB_ROW_REFS.values():
-        wanted = {key: row for key, row in implied.items() if key.ref == name}
         held = refs.get(name)
         read = [] if held is None else list(held) if is_list(held) else [held]
         keys = [
             _held_hub({"ref": name, **row}, facts, served) if is_dict(row) else None
             for row in read
         ]
-        if {k for k in keys if k is not None} == set(wanted) and None not in keys:
-            continue
-        rows = [
+        kept = [
             row
             for row, key in zip(read, keys, strict=True)
-            if key is None or key in wanted
+            if key is None or (key.logical_id, key.segment_id) not in disabled
         ]
         present = {key for key in keys if key is not None}
-        rows.extend(row for key, row in wanted.items() if key not in present)
-        if rows or name in sent:
-            sent[name] = rows
+        new = [
+            row for key, row in added.items() if key.ref == name and key not in present
+        ]
+        if new or len(kept) < len(read):
+            sent[name] = [*kept, *new]
     return sent
 
 
@@ -322,12 +327,6 @@ def _record(unit: Unit, configuration_id: int, refs: Json) -> Json:
     return record
 
 
-@dataclass(frozen=True, slots=True)
-class _Roles:
-    after: Mapping[RoleKey, Json]
-    edits: tuple[RoleEdit, ...]
-
-
 def _rows(
     planning: _Planning, payloads: dict[str, Json], first: Mapping[str, RowPlan | None]
 ) -> dict[str, RowPlan]:
@@ -358,10 +357,10 @@ def _roles(
     payloads: Mapping[str, Json],
     stored: Mapping[RoleKey, Json],
     in_use: Literal["refuse", "warn"],
-) -> _Roles:
+) -> tuple[RoleEdit, ...]:
     unit = planning.units.get(DEVICE_SETTINGS)
     if unit is None or planning.kind != "profile":
-        return _Roles(_NO_ROLES, ())
+        return ()
     root, config = _root(DEVICE_SETTINGS), planning.configuration_id
     before, _ = hub_roles(
         root, unit.raw, config, planning.facts, layer="profile", before=unit.raw
@@ -374,14 +373,14 @@ def _roles(
     planning.findings.extend(role_disagreements(before, stored, config))
     edits = role_edits(before, after, stored)
     planning.findings.extend(_in_use(edits, planning.facts, in_use))
-    return _Roles(after, edits)
+    return edits
 
 
 def _records(
     planning: _Planning,
     rows: Mapping[str, RowPlan],
     payloads: Mapping[str, Json],
-    roles: _Roles,
+    roles: Sequence[RoleEdit],
 ) -> tuple[dict[str, tuple[Edit, ...]], dict[str, Json]]:
     pending: dict[str, tuple[Edit, ...]] = {}
     records: dict[str, Json] = {}
@@ -393,7 +392,7 @@ def _records(
         if found:
             pending[module] = found
         if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
-            refs = _hub_refs(dict(refs), roles.after, unit, planning.facts)
+            refs = _hub_refs(dict(refs), roles, unit, planning.facts)
         records[module] = _record(unit, planning.configuration_id, refs)
     return pending, records
 
@@ -440,7 +439,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     pending, records = _records(planning, rows, payloads, roles)
     planned = schedule(
         pending,
-        roles.edits,
+        roles,
         SimState(records, stored_roles, facts),
         enterprise_id=enterprise_id,
         touched=_refs_changed(units, rows, records),

@@ -1,9 +1,10 @@
 import time
+import uuid
 from collections.abc import Mapping
 from typing import Any, Final
 
 import pytest
-from hub_helpers import CLUSTER, HUB_A, MEMBER, ds_with_vpn
+from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, ds_with_vpn, hub_row
 from pydantic import MISSING
 from pyvelo.client.models.configuration.device_settings.root import EdgeVnfRef
 from pyvelo.client.models.configuration.device_settings.segment import (
@@ -515,6 +516,118 @@ def test_a_hub_disabled_while_edges_use_it_is_refused_or_warned(
         assert refusals(found.findings) == ()
         calls = [s for s in flat(found) if isinstance(s, CallStep)]
         assert [(c.key, c.enable) for c in calls] == [(HUB_KEY, False)]
+
+
+HUB_ROWS: Final = "deviceSettings:vpn:edgeHub"
+BACKHAUL_ON: Final[Json] = {
+    "deviceSettings": {"segments": {GLOBAL[1]: {"vpn": {"conditional_backhaul": True}}}}
+}
+
+
+def _row_of(hub: Any) -> Json:
+    service = 600 + hub.id
+    return hub_row(
+        hub,
+        service_id=service,
+        service_logical_id=str(uuid.UUID(int=service)),
+        segment=GLOBAL,
+        configuration_id=CONFIG,
+        module_id=IDS["deviceSettings"],
+    )
+
+
+def _role_of(hub: Any) -> Json:
+    return {
+        "hub": hub.logical_id,
+        "kind": "edge",
+        "name": hub.name,
+        "configurationId": CONFIG,
+        "segmentId": GLOBAL[0],
+        "segmentObjectId": GLOBAL[3],
+        "role": "hub",
+        "targetId": hub.id,
+    }
+
+
+def _settings_plan(
+    listed: tuple[Any, ...],
+    refs: Mapping[str, Json],
+    documents: Mapping[str, Json],
+    roles: Mapping[RoleKey, Json] | None = None,
+) -> Plan:
+    settings: Json = {"segments": [ds_with_vpn(GLOBAL, hubs=listed)]}
+    units = {
+        "deviceSettings": Unit(
+            "deviceSettings", IDS["deviceSettings"], 5, settings, refs
+        )
+    }
+    facts = Facts(
+        segments=FACTS.segments,
+        edges={
+            hub.logical_id: EdgeFact(hub.id, hub.name, profile=OTHER)
+            for hub in (HUB_A, HUB_B)
+        },
+        profile_segments=FACTS.profile_segments,
+    )
+    return plan_configuration(
+        "profile",
+        CONFIG,
+        units,
+        documents,
+        facts,
+        Context(route_services=facts),
+        stored_roles=roles or {},
+    )
+
+
+def _settings_written(found: Plan) -> ModuleStep:
+    assert refusals(found.findings) == ()
+    (written,) = [s for s in flat(found) if isinstance(s, ModuleStep)]
+    assert written.module == "deviceSettings"
+    return written
+
+
+def test_a_hub_row_no_list_holds_is_sent_as_read() -> None:
+    held = [_row_of(HUB_A)]
+    found = _settings_plan((), {HUB_ROWS: held}, BACKHAUL_ON)
+    written = _settings_written(found)
+    assert written.refs is not None
+    assert written.refs[HUB_ROWS] == held
+
+
+def test_a_listed_hub_with_no_row_and_no_role_gets_no_row() -> None:
+    found = _settings_plan((HUB_A,), {}, BACKHAUL_ON)
+    written = _settings_written(found)
+    assert [s for s in flat(found) if isinstance(s, CallStep)] == []
+    assert written.refs is not None
+    assert HUB_ROWS not in written.refs
+
+
+def test_a_disabled_hub_drops_its_row_and_keeps_the_others() -> None:
+    gone: Json = {HUB_A.logical_id: {"_op": "delete"}}
+    documents: Json = {
+        "deviceSettings": {
+            "segments": {GLOBAL[1]: {"vpn": {"hub_edges": {"vpn_hubs": gone}}}}
+        }
+    }
+    assert isinstance(documents, dict)
+    roles = {
+        RoleKey(hub.logical_id, CONFIG, GLOBAL[0], "hub"): _role_of(hub)
+        for hub in (HUB_A, HUB_B)
+    }
+    found = _settings_plan(
+        (HUB_A, HUB_B),
+        {HUB_ROWS: [_row_of(HUB_A), _row_of(HUB_B)]},
+        documents,
+        roles,
+    )
+    calls = [s for s in flat(found) if isinstance(s, CallStep)]
+    assert [(c.key, c.enable) for c in calls] == [
+        (RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub"), False)
+    ]
+    written = _settings_written(found)
+    assert written.refs is not None
+    assert written.refs[HUB_ROWS] == [_row_of(HUB_B)]
 
 
 def test_only_a_profile_qos_repair_is_given_the_segments_conditional_backhaul(
