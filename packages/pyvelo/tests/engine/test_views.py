@@ -1,18 +1,21 @@
+import time
 import uuid
 from typing import Any, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData, QosData
-from pyvelo.client.models.configuration.firewall import FirewallSegment
+from pyvelo.client.models.configuration.firewall import (
+    FirewallSegment,
+    FirewallServices,
+)
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MISSING
 from pyvelo.engine.views import (
-    ObjectNode,
-    OwnedNode,
     ViewWriteError,
+    effective_of,
     items,
     value_of,
     view,
@@ -93,6 +96,13 @@ def test_a_list_is_indexed_and_iterated_as_a_list() -> None:
     ]
 
 
+def test_a_list_indexed_by_a_name_points_to_items() -> None:
+    held = profile_firewall(firewall(fw_rule("Web")))
+    outbound = cast("Any", held.segment("Global Segment").outbound)
+    with pytest.raises(TypeError, match=r"items\("):
+        _ = outbound["Web"]
+
+
 def test_items_selects_by_name_by_key_and_by_position() -> None:
     raw = firewall(fw_rule("Web", ruleLogicalId=WEB_ID), fw_rule("Mail"))
     held = profile_firewall(raw)
@@ -145,11 +155,6 @@ def test_segment_selects_the_entry_by_segment_name() -> None:
     assert raised.value.rule == "no_item"
 
 
-def owned(value: object) -> OwnedNode:
-    assert isinstance(value, OwnedNode)
-    return value
-
-
 def test_an_owned_place_on_an_edge_reads_local_and_inherited() -> None:
     profile = firewall(firewall_enabled=True, syslog_forwarding=True)
     edge = view(
@@ -160,15 +165,19 @@ def test_an_owned_place_on_an_edge_reads_local_and_inherited() -> None:
     )
     assert edge.firewall_enabled.is_local
     assert edge.firewall_enabled.local is False
-    assert owned(edge.firewall_enabled).value is False
+    assert effective_of(edge.firewall_enabled) is False
     assert not edge.syslog_forwarding.is_local
     assert edge.syslog_forwarding.local is MISSING
-    assert owned(edge.syslog_forwarding).value is True
-    services = owned(edge.services).value
-    assert isinstance(services, ObjectNode)
-    assert cast("Any", services).ssh.enabled is False
+    assert effective_of(edge.syslog_forwarding) is True
+    services = effective_of(edge.services)
+    assert isinstance(services, FirewallServices)
+    ssh = services.ssh
+    assert ssh is not MISSING
+    assert ssh.enabled is False
     alone = view(FirewallData[Edge], firewall(), layer="edge")
-    assert owned(alone.syslog_forwarding).value is False
+    assert effective_of(alone.syslog_forwarding) is False
+    with pytest.raises(TypeError, match="effective_of"):
+        _ = value_of(edge.syslog_forwarding)
     with pytest.raises(TypeError):
         _ = bool(edge.firewall_enabled)
 
@@ -198,11 +207,9 @@ def test_value_of_is_a_model_copy() -> None:
 def test_a_view_does_not_follow_the_raw_json_it_was_given() -> None:
     raw = firewall(fw_rule("Web"))
     held = profile_firewall(raw)
-    kept = copy_json(raw)
     assert isinstance(raw, dict)
     raw["segments"] = []
     assert held.segment("Global Segment").outbound[0].name == "Web"
-    assert kept != raw
 
 
 def test_every_write_through_a_view_raises() -> None:
@@ -239,3 +246,72 @@ def test_a_method_of_the_model_other_than_segment_names_value_of() -> None:
     with pytest.raises(AttributeError) as raised:
         _ = cast("Any", held).no_such_field
     assert "value_of" not in str(raised.value)
+
+
+def qos_segment(**fields: Json) -> Json:
+    return {"segments": [{"segment": GLOBAL, "rules": [], **fields}]}
+
+
+def test_an_absent_default_below_an_item_reads_at_its_real_path() -> None:
+    held = view(QosData[Profile], qos_segment(webProxy={}), layer="profile")
+    segment = held.segment("Global Segment")
+    high = segment.cos_mapping.transactional.high
+    assert high.value == 20
+    assert high.ratelimit is False
+    at = Path((FieldStep("segments"), ItemStep("Global Segment")))
+    with pytest.raises(ViewWriteError) as raised:
+        high.value = 21
+    assert raised.value.path == at.child(FieldStep("cosMapping")).child(
+        FieldStep("transactional")
+    ).child(FieldStep("high"))
+    proxy = segment.web_proxy
+    assert proxy is not MISSING
+    providers = items(proxy.providers)
+    with pytest.raises(DocumentError) as missing:
+        _ = providers["Zscaler"]
+    assert missing.value.rule == "no_item"
+    assert missing.value.path == at.child(FieldStep("webProxy")).child(
+        FieldStep("providers")
+    ).child(ItemStep("Zscaler"))
+    guest = profile_firewall(firewall()).segment("Guest")
+    assert len(guest.outbound) == 0
+
+
+def big_qos_profile(count: int) -> Json:
+    rules: list[Json] = [
+        {"name": f"Rule {i}", "match": {}, "action": {}} for i in range(count)
+    ]
+    return qos_segment(rules=rules)
+
+
+def levels(high: int, normal: int) -> Json:
+    return {
+        "high": {"value": high, "ratelimit": False},
+        "normal": {"value": normal, "ratelimit": False},
+        "low": {"value": 1, "ratelimit": False},
+    }
+
+
+def test_an_owned_place_reads_the_profile_value_it_inherits() -> None:
+    mapping: Json = {
+        "transactional": levels(20, 7),
+        "realtime": levels(35, 15),
+        "bulk": levels(1, 5),
+        "lsInputType": "weight",
+    }
+    profile = qos_segment(cosMapping=mapping)
+    edge = view(QosData[Edge], qos_segment(), layer="edge", profile=profile)
+    held = edge.segment("Global Segment").cos_mapping
+    assert not held.is_local
+    assert effective_of(held).bulk.high.value == 1
+
+
+@pytest.mark.slow
+def test_reading_an_inherited_place_does_not_copy_the_profile() -> None:
+    edge = view(
+        QosData[Edge], qos_segment(), layer="edge", profile=big_qos_profile(5000)
+    )
+    start = time.perf_counter()
+    for _ in range(20):
+        _ = effective_of(edge.segment("Global Segment").cos_mapping)
+    assert time.perf_counter() - start < 0.05

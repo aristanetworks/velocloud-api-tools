@@ -81,6 +81,7 @@ from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-e
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
+from pyvelo.core.owned import Owned as Owned  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.engine import checks
 from pyvelo.engine.annotations import (
     OWNERS,

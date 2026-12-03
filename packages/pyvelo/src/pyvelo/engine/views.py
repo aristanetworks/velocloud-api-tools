@@ -1,17 +1,12 @@
+import functools
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
-from typing import ClassVar, Never, Protocol, cast, final, override
+from dataclasses import dataclass, field, replace
+from typing import ClassVar, Never, Protocol, Self, cast, final, override
 
 from pyvelo.engine.diff import Locator
 from pyvelo.engine.grammar import selector_step
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
-from pyvelo.engine.layers import (
-    inherits_here,
-    is_local,
-    profile_counterpart,
-    runs_local,
-    runs_with,
-)
+from pyvelo.engine.layers import counterpart, inherits_here, is_local, runs_with
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, Path, Step
@@ -20,7 +15,6 @@ from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
-    field_place,
     item_place,
     root_place,
     variant,
@@ -33,6 +27,7 @@ from pyvelo.engine.schema import (
     List,
     Map,
     Object,
+    Owned,
     class_layer,
     is_layered,
     model_of,
@@ -46,14 +41,26 @@ type _Profile = Callable[[], Value]
 
 
 class ViewWriteError(TypeError):
-    def __init__(self, what: str) -> None:
-        super().__init__(f"{what}: a view is read-only; change it inside edit(...)")
+    def __init__(self, what: str, path: Path) -> None:
+        super().__init__(
+            f"{what} at {path.steps}: a view is read-only; change it inside edit(...)"
+        )
+        self.path: Path = path
+
+
+@dataclass(frozen=True, slots=True)
+class Write:
+    what: str
+    args: tuple[object, ...] = ()
+    options: dict[str, object] = field(default_factory=dict[str, object])
 
 
 class _Source(Protocol):
     def json_at(self, path: Path) -> Value: ...
 
     def keys(self, place: Place, path: Path) -> ListKeys: ...
+
+    def write(self, at: "_Here", op: Write) -> object: ...
 
 
 @final
@@ -73,6 +80,9 @@ class _Stored:
             return self._locator.keys(place, items)
         return ListKeys(place, [], self._scope)
 
+    def write(self, at: "_Here", op: Write) -> object:
+        raise ViewWriteError(op.what, at.place.path)
+
 
 def _no_profile() -> Value:
     return ABSENT
@@ -85,12 +95,7 @@ class _Here:
     scope: Scope
     profile: _Profile
     owner: Object | None = None
-
-
-def _detached(owner: Object, field: Field, value: Json, scope: Scope) -> object:
-    source = _Stored(owner, {field.wire: value}, scope)
-    place = field_place(root_place(owner), field)
-    return _read(_Here(source, place, scope, _no_profile, owner), value)
+    default: Value = ABSENT
 
 
 def _node(here: _Here, chosen: Place) -> "Node | None":
@@ -108,7 +113,7 @@ def _node(here: _Here, chosen: Place) -> "Node | None":
 def _absent(here: _Here, field: Field, owner: Object) -> object:
     default = default_of(field, here.scope)
     if isinstance(default, dict | list):
-        return _detached(owner, field, default, here.scope)
+        return _read(replace(here, default=default), default)
     if isinstance(default, Absent):
         return None if field.nullable else MISSING
     return None if default is None else read_field(owner, field, default)
@@ -138,31 +143,43 @@ class Node:
     def __init__(self, at: _Here) -> None:
         object.__setattr__(self, "_at", at)
 
+    def _held(self) -> tuple[Value, bool]:
+        held = self._at.source.json_at(self._at.place.path)
+        if isinstance(held, Absent) and not isinstance(self._at.default, Absent):
+            return self._at.default, True
+        return held, False
+
     def _json(self) -> Value:
-        return self._at.source.json_at(self._at.place.path)
+        return self._held()[0]
 
     def _below(self, step: Step, edge: Json | None) -> _Profile:
         if self._at.scope.layer != "edge":
             return _no_profile
         above, place, scope = self._at.profile, self._at.place, self._at.scope
-        return lambda: profile_counterpart(place, above(), step, edge, scope)
+        return functools.cache(lambda: counterpart(place, above(), step, edge, scope))
 
-    def _child(self, place: Place, value: Value, profile: _Profile) -> object:
-        return _read(replace(self._at, place=place, profile=profile, owner=None), value)
+    def _child(
+        self, place: Place, value: Value, profile: _Profile, *, defaulted: bool
+    ) -> object:
+        default = value if defaulted else ABSENT
+        at = replace(
+            self._at, place=place, profile=profile, owner=None, default=default
+        )
+        return _read(at, value)
 
     def _copy(self) -> object:
         raise NotImplementedError
 
-    def _refuse(self, what: str) -> Never:
-        raise ViewWriteError(f"{what} at {self._at.place.path.steps}")
+    def _write(self, what: str, *args: object, **options: object) -> object:
+        return self._at.source.write(self._at, Write(what, args, options))
 
     @override
     def __setattr__(self, name: str, value: object) -> None:
-        self._refuse(f"setting {name}")
+        _ = self._write("set", name, value)
 
     @override
     def __delattr__(self, name: str) -> None:
-        self._refuse(f"deleting {name}")
+        _ = self._write("delete", name)
 
     @override
     def __repr__(self) -> str:
@@ -203,13 +220,14 @@ class ObjectNode(Node):
             if hasattr(obj.cls, attr):
                 raise AttributeError(f"{name}.{attr}: call it on value_of(node)")
             raise AttributeError(f"{name} has no field {attr!r}")
-        here = self._json()
+        here, defaulted = self._held()
         key = (field.held_key(here) if is_dict(here) else None) or field.wire
         value = here[key] if is_dict(here) and key in here else ABSENT
         step = FieldStep(key)
         place = Place(self._at.place.path.child(step), field.node, field)
         profile = self._below(FieldStep(field.wire), None)
-        at = replace(self._at, place=place, profile=profile, owner=obj)
+        default = value if defaulted else ABSENT
+        at = replace(self._at, place=place, profile=profile, owner=obj, default=default)
         if inherits_here(field, self._at.scope):
             return OwnedNode(at)
         return _read(at, value)
@@ -232,13 +250,18 @@ class ListNode(Node):
         return found if is_list(found) else []
 
     def _keys(self) -> ListKeys:
+        items, defaulted = self._held()
+        if defaulted and is_list(items):
+            return ListKeys(self._at.place, items, self._at.scope)
         return self._at.source.keys(self._at.place, self._at.place.path)
 
     def item_at(self, index: int) -> object:
-        items = self._items()
+        held, defaulted = self._held()
+        items = held if is_list(held) else []
         step = self._keys().step(items, index)
         place = item_place(self._at.place, step)
-        return self._child(place, items[index], self._below(step, items[index]))
+        profile = self._below(step, items[index])
+        return self._child(place, items[index], profile, defaulted=defaulted)
 
     def position(self, selector: str | int) -> int | None:
         items = self._items()
@@ -262,14 +285,14 @@ class ListNode(Node):
             raise DocumentError(self._at.place.path.child(step), "no_item")
         return self.item_at(index)
 
-    def add_item(self, *_: object, **_kw: object) -> object:
-        self._refuse("adding an item")
+    def add_item(self, item: object, **options: object) -> object:
+        return self._write("add", item, **options)
 
-    def move_item(self, *_: object, **_kw: object) -> None:
-        self._refuse("moving an item")
+    def move_item(self, selector: str | int, **options: object) -> None:
+        _ = self._write("move", selector, **options)
 
-    def remove_item(self, *_: object) -> None:
-        self._refuse("removing an item")
+    def remove_item(self, selector: str | int) -> None:
+        _ = self._write("remove", selector)
 
     @override
     def _copy(self) -> object:
@@ -281,7 +304,11 @@ class ListNode(Node):
     def __iter__(self) -> Iterator[object]:
         return (self.item_at(index) for index in range(len(self._items())))
 
-    def __getitem__(self, index: int | slice) -> object:
+    def __getitem__(self, index: int | slice | str) -> object:
+        if isinstance(index, str):
+            raise TypeError(
+                "a list is indexed by position; select by name in items(...)"
+            )
         if isinstance(index, slice):
             return [self.item_at(i) for i in range(len(self._items()))[index]]
         found = self.position(index)
@@ -289,38 +316,39 @@ class ListNode(Node):
             raise IndexError(index)
         return self.item_at(found)
 
-    def __setitem__(self, *_: object) -> None:
-        self._refuse("replacing an item")
+    def __setitem__(self, *args: object) -> None:
+        _ = self._write("replace", *args)
 
-    def __delitem__(self, *_: object) -> None:
-        self._refuse("removing an item")
+    def __delitem__(self, index: int | slice) -> None:
+        _ = self._write("delete", index)
 
-    def __iadd__(self, *_: object) -> Never:
-        self._refuse("extending")
+    def __iadd__(self, values: object) -> Self:
+        _ = self._write("extend", values)
+        return self
 
-    def append(self, *_: object) -> None:
-        self._refuse("appending")
+    def append(self, value: object) -> None:
+        _ = self._write("append", value)
 
-    def insert(self, *_: object) -> None:
-        self._refuse("inserting")
+    def insert(self, index: int, value: object) -> None:
+        _ = self._write("insert", index, value)
 
-    def extend(self, *_: object) -> None:
-        self._refuse("extending")
+    def extend(self, values: object) -> None:
+        _ = self._write("extend", values)
 
-    def remove(self, *_: object) -> None:
-        self._refuse("removing an item")
+    def remove(self, value: object) -> None:
+        _ = self._write("remove_value", value)
 
-    def pop(self, *_: object) -> object:
-        self._refuse("removing an item")
+    def pop(self, *args: object) -> object:
+        return self._write("pop", *args)
 
     def clear(self) -> None:
-        self._refuse("clearing")
+        _ = self._write("clear")
 
-    def sort(self, *_: object, **_kw: object) -> None:
-        self._refuse("sorting")
+    def sort(self, **options: object) -> None:
+        _ = self._write("sort", **options)
 
     def reverse(self) -> None:
-        self._refuse("reversing")
+        _ = self._write("reverse")
 
 
 class MapNode(Node):
@@ -331,12 +359,12 @@ class MapNode(Node):
         return found if is_dict(found) else {}
 
     def _entry(self, key: str | int) -> object:
-        entries = self._entries()
-        if str(key) not in entries:
+        entries, defaulted = self._held()
+        if not is_dict(entries) or str(key) not in entries:
             raise KeyError(key)
-        step = EntryStep(key)
         place = entry_place(self._at.place, key)
-        return self._child(place, entries[str(key)], self._below(step, None))
+        profile = self._below(EntryStep(key), None)
+        return self._child(place, entries[str(key)], profile, defaulted=defaulted)
 
     @override
     def _copy(self) -> object:
@@ -366,23 +394,23 @@ class MapNode(Node):
     def items(self) -> list[tuple[str, object]]:
         return [(key, self._entry(key)) for key in self._entries()]
 
-    def __setitem__(self, *_: object) -> None:
-        self._refuse("setting an entry")
+    def __setitem__(self, key: str | int, value: object) -> None:
+        _ = self._write("set_entry", key, value)
 
-    def __delitem__(self, *_: object) -> None:
-        self._refuse("removing an entry")
+    def __delitem__(self, key: str | int) -> None:
+        _ = self._write("delete_entry", key)
 
-    def pop(self, *_: object) -> object:
-        self._refuse("removing an entry")
+    def pop(self, *args: object) -> object:
+        return self._write("pop_entry", *args)
 
-    def update(self, *_: object, **_kw: object) -> None:
-        self._refuse("updating")
+    def update(self, *args: object, **entries: object) -> None:
+        _ = self._write("update", *args, **entries)
 
-    def setdefault(self, *_: object) -> object:
-        self._refuse("setting an entry")
+    def setdefault(self, *args: object) -> object:
+        return self._write("setdefault", *args)
 
     def clear(self) -> None:
-        self._refuse("clearing")
+        _ = self._write("clear")
 
 
 class OwnedNode(Node):
@@ -410,33 +438,30 @@ class OwnedNode(Node):
         held = self._json()
         return MISSING if isinstance(held, Absent) else self._here(held)
 
-    @property
-    def value(self) -> object:
-        field, edge = self._field_of(), self._json()
-        if runs_local(field, edge):
-            return self._here(edge)
-        runs = runs_with(field, edge, self._at.profile(), self._at.scope)
+    def _effective(self) -> object:
+        field = self._field_of()
+        runs = runs_with(field, self._json(), self._at.profile(), self._at.scope)
         if isinstance(runs, Absent) or runs is None:
             return None
-        if isinstance(runs, dict | list):
-            return _detached(self._owner(), field, runs, self._at.scope)
         return read_field(self._owner(), field, runs)
 
     @override
-    def _copy(self) -> object:
-        return _copied(self.value)
+    def _copy(self) -> Never:
+        raise TypeError("an owned place is copied by effective_of(...)")
 
-    def set_local(self, *_: object) -> None:
-        self._refuse("set_local")
+    def set_local(self, value: object) -> None:
+        _ = self._write("set_local", value)
 
     def inherit(self) -> None:
-        self._refuse("inherit")
+        _ = self._write("inherit")
 
     def localize(self) -> object:
-        self._refuse("localize")
+        return self._write("localize")
 
     def __bool__(self) -> bool:
-        raise TypeError("an owned place is not a condition: read is_local or value")
+        raise TypeError(
+            "an owned place is not a condition: read is_local or effective_of"
+        )
 
 
 @final
@@ -523,6 +548,13 @@ def view[M: BaseModel](
 
 def _root(at: _Here) -> object:
     return ObjectNode(at)
+
+
+def effective_of[T](o: Owned[T]) -> T:
+    """The value an owned place on an edge runs with: a copy."""
+    if not isinstance(o, OwnedNode):
+        raise TypeError(f"effective_of() takes an owned place, not {type(o).__name__}")
+    return cast("T", o._effective())  # pyright: ignore[reportPrivateUsage] (the node's own reader)
 
 
 def value_of[M](node: M) -> M:

@@ -268,18 +268,25 @@ def _field_value(place: Place, profile: dict[str, Json], wire: str) -> Value:
 def profile_counterpart(
     place: Place, profile: Value, step: Step, edge_item: Json | None, scope: Scope
 ) -> Value:
+    return copy_json(counterpart(place, profile, step, edge_item, scope))
+
+
+def counterpart(
+    place: Place, profile: Value, step: Step, edge_item: Json | None, scope: Scope
+) -> Value:
+    """The profile's value below *step*, shared with *profile*, not copied."""
     if isinstance(profile, Absent):
         return ABSENT
     chosen = variant(place, profile) or place
     match step:
         case FieldStep(wire) if is_dict(profile):
-            return copy_json(_field_value(chosen, profile, wire))
+            return _field_value(chosen, profile, wire)
         case EntryStep(key) if is_dict(profile):
-            return copy_json(profile.get(str(key), ABSENT))
+            return profile.get(str(key), ABSENT)
         case ItemStep() | AtStep() if is_list(profile) and isinstance(
             chosen.node, List
         ):
-            return copy_json(_item(chosen, profile, step, edge_item, scope))
+            return _item(chosen, profile, step, edge_item, scope)
         case _:
             return ABSENT
 
