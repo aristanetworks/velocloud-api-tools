@@ -17,8 +17,6 @@ from pydantic import MISSING, Field
 from pyvelo.client.exceptions import UnboundError
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.segment import (
-    NsdEdgeRoute,
-    NsdVcgRoute,
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
@@ -517,30 +515,6 @@ def unions() -> DeviceSettingsData:
         ],
     }
     return DeviceSettingsData.model_validate(data).for_edge()
-
-
-def test_an_nsd_route_of_another_type_changes_the_kind_of_its_partner() -> None:
-    data = unions()
-    routes = data.segments[0].routes
-    assert routes is not MISSING
-    by_edge, by_gateway = routes.nsd
-    edge_dump = by_edge.model_dump(mode="json", by_alias=False, exclude_unset=True)
-    value = [
-        {**edge_dump, "cost": 9},
-        {**edge_dump, "name": "now-by-edge", "metric": 7},
-    ]
-
-    _ = data.merge_patch({"segments": {"Global Segment": {"routes": {"nsd": value}}}})
-
-    after = routes.nsd
-    assert after[0] is by_edge
-    assert by_edge.cost == 9
-    assert isinstance(after[1], NsdEdgeRoute)
-    assert (after[1].name, after[1].metric) == ("now-by-edge", 7)
-    assert not after[1].is_added
-    assert after[1].nsd_logical_id == by_gateway.nsd_logical_id
-    assert by_gateway not in after
-    assert isinstance(by_gateway, NsdVcgRoute)
 
 
 def test_a_routed_interface_of_another_type_changes_the_kind_of_its_key() -> None:

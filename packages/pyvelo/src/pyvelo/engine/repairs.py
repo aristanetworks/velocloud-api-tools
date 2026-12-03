@@ -27,18 +27,29 @@ from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import List, NetworkServiceIdentity, Object
 from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
+from pyvelo.engine.validate import (
+    RULE_REPAIRS,
+    fixed_repeats,
+    violations,
+)
 from pyvelo.engine.writing import document
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
 )
 
+
 MISSING_ITEMS: Final[tuple[Declared, ...]] = (
     Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
 )
 
 type RepairKind = Literal[
-    "hubs_auto", "nsd_via_edge_auto", "nsd_kind_layout", "defaults_missing"
+    "hubs_auto",
+    "nsd_via_edge_auto",
+    "nsd_kind_layout",
+    "defaults_missing",
+    "wrong_layer",
+    "rule_broken",
 ]
 type Steps = tuple[str, ...]
 
@@ -385,6 +396,27 @@ def _missing_items(
     return found
 
 
+def _broken_rules(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    held = stored if is_dict(stored) else ABSENT
+    found: list[Repair] = []
+    held_now = violations(root, stored, scope, stored=held, whole=False)
+    for broken in (*held_now, *fixed_repeats(root, stored, scope)):
+        last = broken.path.steps[-1] if broken.path.steps else None
+        if broken.rule == "wrong_layer" and isinstance(last, FieldStep):
+            reason: Json = {"field": last.wire}
+            found.append(
+                Repair(broken.path, "wrong_layer", reason, nest(broken.path, None))
+            )
+        else:
+            data = {
+                "relation" if key == "rule" else key: value
+                for key, value in broken.data.items()
+            }
+            reason = {"rule": broken.rule, **data}
+            found.append(Repair(broken.path, "rule_broken", reason, None))
+    return found
+
+
 def stored_repairs(
     root: Object,
     stored: Json,
@@ -399,7 +431,11 @@ def stored_repairs(
         if row.module == scope.module and row.layer in {"both", scope.layer}:
             ahead = pattern(row.module, row.place).steps
             walk.descend(root_place(root), stored, ahead, ())
-    return (*walk.found, *_missing_items(root, stored, scope, conditional_backhaul))
+    return (
+        *walk.found,
+        *_missing_items(root, stored, scope, conditional_backhaul),
+        *(_broken_rules(root, stored, scope) if scope.module in RULE_REPAIRS else ()),
+    )
 
 
 def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:

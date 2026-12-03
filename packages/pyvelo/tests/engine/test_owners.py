@@ -1,10 +1,14 @@
 import ast
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Final
 
 import pytest
 import pyvelo.engine
-from pyvelo.engine.annotations import OWNERS
+from pyvelo.engine.annotations import OWNERS, Check
+from pyvelo.engine.schema import ROOTS, schema_of
+
+from .schema_support import reachable_classes
 
 ENGINE = "pyvelo.engine"
 ANNOTATIONS = f"{ENGINE}.annotations"
@@ -164,7 +168,18 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         f"{ENGINE}.segments",
     }
     assert {
-        OWNER_OF[name] for name in ("FixedList", "RefersTo", "Provides", "Check")
+        OWNER_OF[name]
+        for name in (
+            "FixedList",
+            "RefersTo",
+            "Provides",
+            "Check",
+            "MostItems",
+            "UsedOnlyWhen",
+            "OnlyOnGlobalSegment",
+            "Related",
+            "Unique",
+        )
     } == {f"{ENGINE}.validate"}
     assert OWNER_OF["Requires"] == f"{ENGINE}.requires"
     assert owner_violations(sources) == []
@@ -323,3 +338,34 @@ def test_violations_come_in_sources_order_then_line() -> None:
         "pyvelo.engine.b:3",
         "pyvelo.engine.a:1",
     ]
+
+
+CHECKS_NO_DECLARATION_FITS: Final = {
+    "hub_list_needs_flag": "a flag and three hub lists of one segment's VPN",
+    "hub_repeated": "a hub repeated within any of three lists",
+    "bridge_needs_hub": "two flags and a list across two objects",
+    "hub_not_on_hub_list": "two lists contained in a third",
+    "hubs_need_vpn": "three lists under one flag",
+    "zero_route_not_advertised": "two fields and a literal",
+    "access_port_one_vlan": "bound depends on a tag; one rule",
+    "radius_needs_global_authentication": "distant places of one unit",
+    "multihop_with_local_ip": "a bound under a condition; one rule",
+    "netflow_enabled_needs_collector": "non-empty condition",
+    "interconnect_needs_hub_and_no_dynamic": "three fields across two objects",
+    "bgp_filter_family": (
+        "a relation across a filter's rules and the neighbours naming it"
+    ),
+    "models_block_known": "a data table",
+    "models_block_ports": "a data table",
+}
+
+
+def test_every_check_is_listed_with_why_no_declaration_fits() -> None:
+    declared = {
+        annotation.name
+        for cls in reachable_classes(tuple(ROOTS))
+        for field in schema_of(cls).fields
+        for annotation in field.annotations
+        if isinstance(annotation, Check)
+    }
+    assert declared == set(CHECKS_NO_DECLARATION_FITS)

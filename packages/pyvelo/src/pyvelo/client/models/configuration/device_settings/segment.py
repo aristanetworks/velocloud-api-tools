@@ -15,6 +15,7 @@ from pydantic import (
     Discriminator,
     Field,
     RootModel,
+    SerializeAsAny,
     Tag,
     field_validator,
     model_validator,
@@ -48,6 +49,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.engine import annotations as rules
 from pyvelo.engine.annotations import Readded
 
 from .common import (
@@ -65,7 +67,9 @@ class BfdRuleBase(VcoModel):
     detect_multiplier: int = 3
     receive_interval: int = 300
     transmit_interval: int = 300
-    local_address: str
+    local_address: Annotated[
+        str, rules.Related("differ", ("localAddress", "peerAddress"))
+    ]
     peer_address: str
     multi_hop: bool = False
 
@@ -101,7 +105,9 @@ class SegmentEdgeDirect(VcoModel):
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )
-    providers: list[SegmentEdgeDirectProvider] = Field(default_factory=list)
+    providers: Annotated[list[SegmentEdgeDirectProvider], KeyField("logical_id")] = (
+        Field(default_factory=list)
+    )
 
 
 class SegmentHubInterconnect(VcoModel):
@@ -170,7 +176,9 @@ class EdgeToEdgeDetail(VcoModel):
     ] = Field(default_factory=list)
     auto_select_vpn_hubs: bool = False
     isolation_group_id: None = None
-    isolation_groups: list[Any] = Field(default_factory=list)
+    isolation_groups: Annotated[list[Any], rules.MostItems(0)] = Field(
+        default_factory=list
+    )
 
 
 class EdgeToEdgeHub(VcoModel):
@@ -207,21 +215,25 @@ class SegmentStaticGroup(VcoModel):
 
 class MulticastRp(VcoModel):
     type_: Annotated[Literal["STATIC"], Alias("type")] = "STATIC"
-    static_groups: Annotated[list[SegmentStaticGroup], Positional()] = Field(
-        default_factory=list
-    )
+    static_groups: Annotated[
+        list[SegmentStaticGroup], KeyField("rp_address"), rules.MostItems(least=1)
+    ] = Field(default_factory=list)
 
 
 class PimOnWanOverlay(VcoModel):
     enabled: bool = False
     type_: Annotated[Literal["SOURCE_IP"], Alias("type")] = "SOURCE_IP"
-    source_cidr_ip: str | None = None
+    source_cidr_ip: Annotated[
+        str | None, rules.UsedOnlyWhen("type", ("SOURCE_IP",))
+    ] = None
     source_interface: str | None = None
 
 
 class SegmentMulticast(VcoModel):
     enabled: bool = False
-    rp: MulticastRp = Field(default_factory=MulticastRp)
+    rp: Annotated[MulticastRp, rules.UsedOnlyWhen("enabled", (True,))] = Field(
+        default_factory=MulticastRp
+    )
     pim_on_wan_overlay: PimOnWanOverlay = Field(default_factory=PimOnWanOverlay)
     pim_keep_alive_timer_seconds: Annotated[
         int, Lenient(lambda v: 210 if v is None else v)
@@ -256,11 +268,15 @@ class SegmentOspfArea(VcoModel):
 
 
 class SegmentOspfBase(VcoModel):
-    aggregation: list[OspfAggregation] = Field(default_factory=list)
+    aggregation: Annotated[
+        list[OspfAggregation], KeyField("prefix", "prefix_length")
+    ] = Field(default_factory=list)
     enabled: bool = False
-    areas: Annotated[list[SegmentOspfArea], KeyField("id_", label="name")] = Field(
-        default_factory=list
-    )
+    areas: Annotated[
+        list[SegmentOspfArea],
+        KeyField("id_", label="name"),
+        rules.Provides("ospf6_area", key="id_", scope="segment"),
+    ] = Field(default_factory=list)
     default_routes: AdvertiseDefaultRoutes = "NONE"
     default_prefixes: bool = False
     bgp: OspfBgpConfig = Field(default_factory=OspfBgpConfig)
@@ -268,6 +284,11 @@ class SegmentOspfBase(VcoModel):
 
 
 class SegmentOspf(SegmentOspfBase):
+    areas: Annotated[
+        list[SegmentOspfArea],
+        KeyField("id_", label="name"),
+        rules.Provides("ospf_area", key="id_", scope="segment"),
+    ] = Field(default_factory=list)
     v6_detail: Annotated[SegmentOspfBase, Readded()] = Field(
         default_factory=SegmentOspfBase
     )
@@ -324,30 +345,45 @@ class BgpFilter(VcoModel):
     version: str | MISSING = MISSING
 
 
+class BgpFilterIds(VcoModel):
+    ids: Annotated[list[str], rules.RefersTo("bgp_filter", scope="segment")] = Field(
+        default_factory=list
+    )
+
+
+def _same_as_outbound() -> list[str]:
+    return ["sameAsOutbound"]
+
+
+type DefaultRouteFilterIds = list[str] | Literal[""]
+_SAME_AS_OUTBOUND_OR_FILTER = rules.RefersTo(
+    "bgp_filter", none=("sameAsOutbound",), scope="segment"
+)
+
+
 class BgpNeighbor(VcoModel):
     neighbor_ip: str
     neighbor_as: Annotated[str, Alias("neighborAS")]
-    inbound_filter: dict[str, list[str]] = Field(default_factory=lambda: {"ids": []})
-    outbound_filter: dict[str, list[str]] = Field(default_factory=lambda: {"ids": []})
+    inbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
+    outbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
     max_hop: str = "1"
-    local_ip: Annotated[str | MISSING, Alias("localIP")] = MISSING
+    local_ip: Annotated[
+        str | MISSING,
+        Alias("localIP"),
+        rules.UsedOnlyWhen("sourceInterface", ("",)),
+    ] = MISSING
     source_interface: str = ""
     uplink: bool = False
     allow_as: Annotated[bool, Alias("allowAS")] = False
     default_route: bool = False
     default_route_filter_ids: Annotated[
-        Literal[""] | tuple[Literal["sameAsOutbound"]] | tuple[uuid.UUID] | list[Any],
-        DefaultingScalar(
-            Literal[""]
-            | tuple[Literal["sameAsOutbound"]]
-            | tuple[uuid.UUID]
-            | list[Any],
-            default=("sameAsOutbound",),
-        ),
-    ] = Field(default_factory=lambda: ("sameAsOutbound",))
+        DefaultRouteFilterIds, rules.MostItems(1), _SAME_AS_OUTBOUND_OR_FILTER
+    ] = Field(default_factory=_same_as_outbound)
     enable_bfd: bool = False
     keepalive: str = "60"
-    holdtime: str = "180"
+    holdtime: Annotated[
+        str, rules.Related("at_least_times", ("holdtime", "keepalive"))
+    ] = "180"
     connect: str = "120"
     enable_md5: bool = False
     md5_password: Annotated[str, Secret()] = ""
@@ -358,15 +394,8 @@ class BgpDefaultRoute(VcoModel):
     enabled: bool = False
     advertise: Literal["CONDITIONAL"] = "CONDITIONAL"
     default_route_filter_ids: Annotated[
-        Literal[""] | tuple[Literal["sameAsOutbound"]] | tuple[uuid.UUID] | list[Any],
-        DefaultingModel(
-            tuple[Literal["sameAsOutbound"]]
-            | Literal[""]
-            | tuple[uuid.UUID]
-            | list[Any],
-            default_factory=lambda: ("sameAsOutbound",),
-        ),
-    ] = Field(default_factory=lambda: ("sameAsOutbound",))
+        DefaultRouteFilterIds, rules.MostItems(1), _SAME_AS_OUTBOUND_OR_FILTER
+    ] = Field(default_factory=_same_as_outbound)
 
 
 class BgpOspfConfig(VcoModel):
@@ -398,17 +427,24 @@ class BgpBase(VcoModel):
     neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip", alt="id_")] = Field(
         default_factory=list
     )
-    filters: Annotated[list[BgpFilter], KeyField("name", alt="id_", renames=True)] = (
-        Field(default_factory=list)
-    )
+    filters: Annotated[
+        list[BgpFilter],
+        KeyField("name", alt="id_", renames=True),
+        rules.MostItems(0),
+    ] = Field(default_factory=list)
     networks: Annotated[
         list[BgpNetwork],
         DefaultingModel(list[BgpNetwork], default_factory=list),
-        Positional(),
+        KeyField("cidr_ip", "prefix_length"),
     ] = Field(default_factory=list)
 
 
 class SegmentBgp(BgpBase):
+    filters: Annotated[
+        list[BgpFilter],
+        KeyField("name", alt="id_", renames=True),
+        rules.Provides("bgp_filter", key="id_", scope="segment"),
+    ] = Field(default_factory=list)
     enabled: bool = False
     override: Annotated[bool, OverrideFlag] = True
     asn: Annotated[str | None, Alias("ASN")] = None
@@ -416,7 +452,11 @@ class SegmentBgp(BgpBase):
     uplink_community: str | None = None
     is_edge: Annotated[bool, EdgeOnly] = True
     keepalive: Annotated[str, DefaultingScalar(str, default="60")] = "60"
-    holdtime: Annotated[str, DefaultingScalar(str, default="180")] = "180"
+    holdtime: Annotated[
+        str,
+        DefaultingScalar(str, default="180"),
+        rules.Related("at_least_times", ("holdtime", "keepalive"), factor=3),
+    ] = "180"
     enable_graceful_restart: bool = False
     gr_restart_time: Annotated[str, Alias("restarttime")] = "120"
     gr_stale_path_time: Annotated[str, Alias("stalepathtime")] = "300"
@@ -458,17 +498,26 @@ def _whole_number_to_text(value: object) -> object:
 class StaticRoute(VcoModel):
     destination: str
     netmask: str
-    source_ip: str | None = None
+    source_ip: Annotated[
+        str | None, rules.UsedOnlyWhen("vlanId", unless=(None,), required=True)
+    ] = None
     gateway: str
     cost: int = 0
     preferred: bool = True
     description: str | None = None
     cidr_prefix: Annotated[str, BeforeValidator(_whole_number_to_text)]
     wan_interface: str = ""
-    icmp_probe_logical_id: uuid.UUID | None = None
+    icmp_probe_logical_id: Annotated[
+        uuid.UUID | None,
+        rules.RefersTo("icmp_probe", none=(None,), scope="segment"),
+    ] = None
     vlan_id: int | None = None
     advertise: bool = True
     subinterface_id: int = -1
+
+
+class StaticRouteV6(StaticRoute):
+    source_ip: str | None = None
 
 
 IcmpProbeType = Literal["NONE", "802.1Q"]
@@ -480,9 +529,13 @@ class ICMPProbe(VcoModel):
     frequency_seconds: str | int
     logical_id: uuid.UUID
     name: str
-    next_hop_ip: str | None = ""
+    next_hop_ip: Annotated[
+        str | None, rules.UsedOnlyWhen("vlanId", unless=(-1,), required=True)
+    ] = ""
     probe_type: IcmpProbeType = "NONE"
-    source_ip: str | None = ""
+    source_ip: Annotated[
+        str | None, rules.UsedOnlyWhen("vlanId", unless=(-1,), required=True)
+    ] = ""
     threshold: str | int
     vlan_id: int = -1
 
@@ -568,11 +621,25 @@ NsdRoute = Annotated[
 ]
 
 
+NSD_KEY = KeyField(
+    "nsd_logical_id",
+    "gateway_logical_id",
+    "gateway",
+    "cidr_ip",
+    "cidr_prefix",
+    optional=("gateway_logical_id", "gateway"),
+)
+NSD_FIXED = rules.FixedList(editable=("cost", "preferred", "advertise"))
+
+
 class SegmentRoutes(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
     icmp_probes: Annotated[
-        list[ICMPProbe], KeyField("name", alt="logical_id", renames=True)
+        list[ICMPProbe],
+        KeyField("name", alt="logical_id", renames=True),
+        rules.Provides("icmp_probe", key="logical_id", scope="segment"),
+        rules.Unique(("vlanId", "destinationIp"), scope="segment"),
     ] = Field(default_factory=list)
     icmp_responders: Annotated[
         list[ICMPResponder], KeyField("name", alt="logical_id", renames=True)
@@ -582,12 +649,16 @@ class SegmentRoutes(VcoModel):
         KeyField("destination", "cidr_prefix", "gateway", "wan_interface"),
     ] = Field(default_factory=list)
     static_v6: Annotated[
-        list[StaticRoute],
+        list[StaticRouteV6],
         Alias("staticV6"),
         KeyField("destination", "cidr_prefix", "gateway", "wan_interface"),
     ] = Field(default_factory=list)
-    nsd: list[NsdRoute] = Field(default_factory=list)
-    nsd_v6: Annotated[list[NsdRoute], Alias("nsdV6")] = Field(default_factory=list)
+    nsd: Annotated[list[SerializeAsAny[NsdRoute]], NSD_KEY, NSD_FIXED] = Field(
+        default_factory=list
+    )
+    nsd_v6: Annotated[
+        list[SerializeAsAny[NsdRoute]], Alias("nsdV6"), NSD_KEY, NSD_FIXED
+    ] = Field(default_factory=list)
 
 
 class SegmentAuthentication(VcoModel):
@@ -688,7 +759,7 @@ class SegmentNetflowIntervals(VcoModel):
 
 
 class SegmentNetflow(VcoModel):
-    enabled: bool
+    enabled: bool = False
     override: Annotated[bool, OverrideFlag] = True
     version: int = 10
     collectors: Annotated[
@@ -722,8 +793,8 @@ SyslogRole = Literal["EDGE EVENT", "FIREWALL EVENT", "EDGE AND FIREWALL EVENT"]
 class SyslogCollector(VcoModel):
     host: str
     port: int = 514
-    roles: Annotated[list[str], Positional()] = Field(
-        default_factory=lambda: ["EDGE AND FIREWALL EVENT"]
+    roles: Annotated[list[SyslogRole], Positional(), rules.MostItems(1, least=1)] = (
+        Field(default_factory=lambda: ["EDGE AND FIREWALL EVENT"])
     )
     all_segments: bool = True
     source_interface: str = ""
@@ -736,7 +807,7 @@ class SegmentSyslog(VcoModel):
     facility_code: str = "local0"
     enabled: bool = False
     collectors: Annotated[
-        list[SyslogCollector], KeyField("host", "protocol", "port")
+        list[SyslogCollector], KeyField("host", "protocol", "port"), rules.MostItems(2)
     ] = Field(default_factory=list)
     override: Annotated[bool, OverrideFlag] = True
 
@@ -876,7 +947,7 @@ CssConfigIpsec = CssConfigZscalerIpsec | CssConfigGenericIpsec
 class CssGreProp(VcoModel):
     keepalive_interval_secs: int = 5
     keepalive_retries: int = 3
-    links: Annotated[list[str], Positional()] = Field(default_factory=list)
+    links: list[str] = Field(default_factory=list)
 
 
 class CssConfigGre(CssConfigBase):
@@ -894,8 +965,11 @@ class CssIpsecSiteData(VcoModel):
     psk_type: Literal["alpha"] = "alpha"
 
 
-class CssIpsecSite(VcoModel):
+class CssSiteBase(VcoModel):
     logical_id: uuid.UUID | MISSING = MISSING
+
+
+class CssIpsecSite(CssSiteBase):
     data: CssIpsecSiteData
 
 
@@ -914,9 +988,24 @@ class CssGreSiteData(VcoModel):
     secondary_addressing: CssGreSiteAddressing
 
 
-class CssGreSite(VcoModel):
-    logical_id: uuid.UUID | MISSING = MISSING
+class CssGreSite(CssSiteBase):
     data: CssGreSiteData
+
+
+def _css_site_kind(v: Any) -> str:
+    data = v.get("data") if isinstance(v, dict) else getattr(v, "data", None)
+    if isinstance(data, dict):
+        keys = {key.replace("_", "").lower() for key in data}
+        return "gre" if keys & _GRE_SITE_KEYS else "ipsec"
+    return "gre" if isinstance(data, CssGreSiteData) else "ipsec"
+
+
+_GRE_SITE_KEYS = {"linkinternallogicalid", "primaryaddressing", "secondaryaddressing"}
+
+CssSite = Annotated[
+    Annotated[CssIpsecSite, Tag("ipsec")] | Annotated[CssGreSite, Tag("gre")],
+    Discriminator(_css_site_kind),
+]
 
 
 class SegmentCss(VcoModel):
@@ -924,9 +1013,18 @@ class SegmentCss(VcoModel):
     override: Annotated[bool, OverrideFlag] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
-    sites: Annotated[list[CssIpsecSite] | list[CssGreSite], EdgeOnly] = Field(
-        default_factory=list
-    )
+    sites: Annotated[
+        list[SerializeAsAny[CssSite]], EdgeOnly, KeyField("logical_id")
+    ] = Field(default_factory=list)
+
+    @field_validator("sites")
+    @classmethod
+    def _one_kind_of_site(
+        cls, sites: list[SerializeAsAny[CssSite]]
+    ) -> list[SerializeAsAny[CssSite]]:
+        if len({type(site) for site in sites}) > 1:
+            raise ValueError("sites are all IPsec or all GRE, never mixed")
+        return sites
 
 
 class DeviceSegment(VcoModel):
@@ -938,7 +1036,9 @@ class DeviceSegment(VcoModel):
 
     bfd: SegmentBfd | MISSING = MISSING
     edge_direct: SegmentEdgeDirect | MISSING = MISSING
-    hub_interconnect: SegmentHubInterconnect | MISSING = MISSING
+    hub_interconnect: Annotated[
+        SegmentHubInterconnect | MISSING, rules.Layering("profile_only")
+    ] = MISSING
     handoff_controllers: Annotated[
         SegmentHandoffGateways | MISSING, Alias("handOffControllers")
     ] = MISSING
@@ -957,15 +1057,23 @@ class DeviceSegment(VcoModel):
         ),
     ]
     vrrp: SegmentVrrp | MISSING = MISSING
-    vpn: Annotated[SegmentVpn, ProfileOnly] = Field(default_factory=SegmentVpn)
-    multicast: SegmentMulticast | MISSING = MISSING
-    ospf: SegmentOspf | MISSING = MISSING
+    vpn: Annotated[SegmentVpn, ProfileOnly, rules.Layering("profile_only")] = Field(
+        default_factory=SegmentVpn
+    )
+    multicast: Annotated[SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment()] = (
+        MISSING
+    )
+    ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
     ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",))] = MISSING
-    routes: SegmentRoutes | MISSING = Field(default_factory=SegmentRoutes)
-    authentication: SegmentAuthentication | MISSING = MISSING
+    routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
+        default_factory=SegmentRoutes
+    )
+    authentication: Annotated[
+        SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
+    ] = MISSING
     nat: SegmentNat | MISSING = MISSING
     netflow: SegmentNetflow | MISSING = MISSING
     syslog: SegmentSyslog | MISSING = MISSING
-    dns: SegmentDns | MISSING = MISSING
+    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment()] = MISSING
     css: SegmentCss | MISSING = MISSING

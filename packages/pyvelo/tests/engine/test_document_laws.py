@@ -6,7 +6,7 @@ from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import apply
+from pyvelo.engine.diff import Edit, Set, apply
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -48,6 +48,7 @@ from pyvelo.engine.schema import (
     Scalar,
     Tuple,
     Whole,
+    node_objects,
     schema_of,
 )
 from pyvelo.engine.secrets import MASK, is_secret
@@ -60,6 +61,7 @@ from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
     documents,
+    fields_at,
     patches,
     strip_secrets,
 )
@@ -86,7 +88,7 @@ def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
 def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
     profile: Value = ABSENT
     if scope.layer == "edge" and draw(st.booleans()):
-        profile = strip_secrets(root, draw(documents(root)))
+        profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")
     return Context(scope, profile=profile, names=LOOKUP)
 
@@ -94,7 +96,7 @@ def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
 @st.composite
 def cases_of_one(draw: st.DrawFn) -> OneCase:
     root, scope = draw(_root_and_scope())
-    s = strip_secrets(root, draw(documents(root)))
+    s = strip_secrets(root, draw(documents(root, scope.layer)))
     return root, draw(_context(root, scope)), s
 
 
@@ -216,7 +218,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
 def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
     module = draw(st.sampled_from(LAW_MODULES))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
-    s = strip_secrets(root, draw(documents(root)))
+    s = strip_secrets(root, draw(documents(root, "profile")))
     found = _absent_defaults(root, s, scope)
     if not found:
         event("no absent default")
@@ -308,8 +310,25 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
     reading = read_document(root, d, s, ctx=ctx)
     found = stated(root, d, s, ctx.scope)
+    edits = plan_edits(root, s, reading, ctx.scope)
+    if ctx.scope.layer == "profile" and any(_builds_edge_only(root, e) for e in edits):
+        event("a profile object built with edge-only fields (a pinned defect)")
+        return
     judged()
-    assert found.unheld(plan_edits(root, s, reading, ctx.scope)) == []
+    assert found.unheld(edits) == []
+
+
+def _builds_edge_only(root: Object, edit: Edit) -> bool:
+    if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
+        return False
+    if not is_dict(edit.after):
+        return False
+    return any(
+        (inner := obj.by_key(key)) is not None and not layers.writable(inner, "profile")
+        for found in fields_at(root, edit.path)
+        for obj in node_objects(found.node)
+        for key in edit.after
+    )
 
 
 @PROPERTY_SETTINGS

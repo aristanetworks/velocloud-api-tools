@@ -13,7 +13,6 @@ from pyvelo.core import (
     Alias,
     EdgeOnly,
     NoneIsFalse,
-    Positional,
     ProfileOnly,
     Secret,
     VcoModel,
@@ -28,6 +27,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine import annotations as rules
 
 from .common import (
     DhcpServerOption,
@@ -64,7 +64,11 @@ class LanInterfaceBase(VcoModel):
     cwp: bool = False
     disabled: bool = False
     l2: InterfaceL2 = Field(default_factory=InterfaceL2)
-    vlan_ids: list[int] = Field(default_factory=list)
+    vlan_ids: Annotated[
+        list[int],
+        rules.RefersTo("vlan"),
+        rules.UsedOnlyWhen("disabled", unless=(True,)),
+    ] = Field(default_factory=list)
 
 
 WirelessSecurityMode = Literal["Open", "WPA2Enterprise", "WPA2Personal"]
@@ -91,9 +95,11 @@ class LanWiredInterface(LanInterfaceBase):
     ] = "access"
     space: str = "Corporate Network"
     type_: Annotated[Literal["wired"], Alias("type")] = "wired"
-    untagged_vlan: DropUntagged | int | None = (
-        "drop"  # may be None if interface is disabled
-    )
+    untagged_vlan: Annotated[
+        DropUntagged | int | None,
+        rules.UsedOnlyWhen("portMode", ("trunk",)),
+        rules.Related("member_of", ("untaggedVlan", "vlanIds"), none=("drop", [])),
+    ] = "drop"  # may be None if interface is disabled
 
 
 def _none_to_vcsecret(v: Any) -> Any:
@@ -102,6 +108,12 @@ def _none_to_vcsecret(v: Any) -> Any:
 
 class LanWirelessInterface(LanInterfaceBase):
     type_: Annotated[Literal["wireless"], Alias("type")] = "wireless"
+    vlan_ids: Annotated[
+        list[int],
+        rules.RefersTo("vlan"),
+        rules.MostItems(1, least=1),
+        rules.UsedOnlyWhen("disabled", unless=(True,)),
+    ] = Field(default_factory=list)
     mac_allowlist: MacAllowList = Field(default_factory=MacAllowList)
     radius_acl_check: bool = False
     broadcast_ssid: bool = True
@@ -136,9 +148,11 @@ class EdgeLanDhcp(VcoModel):
     dhcp_relay: EdgeLanDhcpRelay = Field(default_factory=EdgeLanDhcpRelay)
     enabled: bool = True
     lease_time_seconds: Annotated[int, Lenient(_none_to_default_lease_time)] = 86400
-    options: Annotated[list[DhcpServerOption], Positional()] = Field(
-        default_factory=list
-    )
+    options: Annotated[
+        list[DhcpServerOption],
+        KeyField("option"),
+        rules.Unique(("option",), scope="configuration"),
+    ] = Field(default_factory=list)
     override: Annotated[bool, OverrideFlag] = True
 
 
@@ -159,7 +173,19 @@ class LanOspf(VcoModel):
     enabled: bool = False
     override: Annotated[bool, OverrideFlag] = True
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
-    area: int | str = ""
+    area: Annotated[
+        int | str,
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
+    ] = ""
+
+
+class LanOspfV6(LanOspf):
+    area: Annotated[
+        int | str,
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
+    ] = ""
 
 
 class LanDhcpRelayV6(VcoModel):
@@ -178,22 +204,28 @@ class LanAddressingV6(VcoModel):
     netmask: Annotated[str, Lenient(_none_to_default_netmask)] = (
         "ffff:ffff:ffff:ffff:0000:0000:0000:0000"
     )
-    tag_logical_id: uuid.UUID | None = None
+    tag_logical_id: Annotated[
+        uuid.UUID | None, rules.UsedOnlyWhen("type", ("DHCP_PD",), required=True)
+    ] = None
     type_: Annotated[IPv6AddressingType, Alias("type")] = "STATIC"
 
 
 class LanPrefixDelegationEntry(VcoModel):
     pool_name: Annotated[str, Alias("poolname")]
     prefix: str
-    prefix_length: Annotated[str | int, Alias("prefixLen")]
+    prefix_length: Annotated[
+        str | int,
+        Alias("prefixLen"),
+        rules.Related("at_most", ("prefixLen", "targetPrefixLen")),
+    ]
     target_prefix_length: Annotated[str | int, Alias("targetPrefixLen")]
 
 
 class LanPrefixDelegation(VcoModel):
     enabled: bool = True
-    pd_list: Annotated[list[LanPrefixDelegationEntry], Alias("pdlist")] = Field(
-        default_factory=list
-    )
+    pd_list: Annotated[
+        list[LanPrefixDelegationEntry], Alias("pdlist"), KeyField("pool_name")
+    ] = Field(default_factory=list)
 
 
 class LanDhcpServerV6(VcoModel):
@@ -205,9 +237,11 @@ class LanDhcpServerV6(VcoModel):
     ] = Field(default_factory=list)
     lease_time_seconds: int = 86400
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 10
-    options: Annotated[list[DhcpServerOption], Positional()] = Field(
-        default_factory=list
-    )
+    options: Annotated[
+        list[DhcpServerOption],
+        KeyField("option"),
+        rules.Unique(("option",), scope="configuration"),
+    ] = Field(default_factory=list)
     prefix_delegation: LanPrefixDelegation = Field(default_factory=LanPrefixDelegation)
     static_reserved: int = 10
 
@@ -217,7 +251,7 @@ class LanV6Details(VcoModel):
     advertise: bool = True
     bind_edge_address: Literal[False] = False
     dhcp_server: LanDhcpServerV6 = Field(default_factory=LanDhcpServerV6)
-    ospf: LanOspf = Field(default_factory=LanOspf)
+    ospf: LanOspfV6 = Field(default_factory=LanOspfV6)
     override: Annotated[bool, OverrideFlag] = True
 
 
@@ -286,7 +320,11 @@ class LanNetwork(VcoModel):
     vlan_id: int
     vnf_insertion: Annotated[bool, Lenient(_none_empty_str_to_false)] = False
     secondary_ips: Annotated[
-        list[LanSecondaryIP] | MISSING, Alias("secondaryIp"), ProfileOnly, EdgeLocal
+        list[LanSecondaryIP] | MISSING,
+        Alias("secondaryIp"),
+        ProfileOnly,
+        EdgeLocal,
+        KeyField("addressing.cidr_ip", "addressing.cidr_prefix"),
     ] = MISSING
 
 
@@ -297,13 +335,15 @@ class LanManagement(VcoModel):
 
 class LanSettings(VcoModel):
     management: LanManagement = Field(default_factory=LanManagement)
-    management_traffic: EdgeManagementTraffic = Field(
-        default_factory=EdgeManagementTraffic
-    )
+    management_traffic: Annotated[
+        EdgeManagementTraffic, rules.Layering("edge_only")
+    ] = Field(default_factory=EdgeManagementTraffic)
     visibility: EdgeClientVisibility | MISSING = MISSING
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]], EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
-    networks: Annotated[list[LanNetwork], KeyField("vlan_id", label="name")] = Field(
-        default_factory=list
-    )
+    networks: Annotated[
+        list[LanNetwork],
+        KeyField("vlan_id", label="name"),
+        rules.Provides("vlan", key="vlan_id"),
+    ] = Field(default_factory=list)

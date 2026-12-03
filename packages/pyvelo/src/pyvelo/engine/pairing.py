@@ -101,18 +101,28 @@ def _part(
     return None if found is None else _scalar(*found, scope, fold=fold)
 
 
-def _key(parts: Sequence[KeyScalar | None]) -> KeyValue | None:
-    known = [part for part in parts if part is not None]
-    if len(known) < len(parts):
+def _key(
+    parts: Sequence[KeyScalar | None],
+    paths: Sequence[str],
+    optional: Sequence[str],
+) -> KeyValue | None:
+    free = [path in optional for path in paths] if paths else [False] * len(parts)
+    if any(part is None and not ok for part, ok in zip(parts, free, strict=True)):
         return None
-    return known[0] if len(known) == 1 else tuple(known)
+    if len(parts) == 1:
+        return parts[0]
+    return tuple(parts)
 
 
 def key_of(place: Place, item: Json, scope: Scope) -> KeyValue | None:
     match _identity(place):
-        case Keyed(key=paths, fold_case=fold):
+        case Keyed(key=paths, fold_case=fold, optional=optional):
             item_at = _item(place)
-            return _key([_part(item_at, item, p, scope, fold=fold) for p in paths])
+            return _key(
+                [_part(item_at, item, p, scope, fold=fold) for p in paths],
+                paths,
+                optional,
+            )
         case ByValue():
             return _scalar(_item(place), item, scope)
         case _:
@@ -140,7 +150,7 @@ def alt_of(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
     return None if path is None else _part(item_at, item, path, scope)
 
 
-def _as_held(part: KeyScalar, held: Json) -> KeyScalar:
+def _as_held(part: KeyScalar | None, held: Json) -> KeyScalar | None:
     if (
         isinstance(part, str)
         and isinstance(held, int | float)
@@ -153,7 +163,7 @@ def _as_held(part: KeyScalar, held: Json) -> KeyScalar:
 
 def _probe(place: Place, item: Json, key: KeyValue, scope: Scope) -> KeyValue | None:
     match _identity(place):
-        case Keyed(key=paths, fold_case=fold):
+        case Keyed(key=paths, fold_case=fold, optional=optional):
             parts = key if isinstance(key, tuple) else (key,)
             if len(parts) != len(paths):
                 return None
@@ -165,7 +175,9 @@ def _probe(place: Place, item: Json, key: KeyValue, scope: Scope) -> KeyValue | 
                     if read is None
                     else _scalar(read[0], _as_held(part, read[1]), scope, fold=fold)
                     for read, part in zip(reads, parts, strict=True)
-                ]
+                ],
+                paths,
+                optional,
             )
         case ByValue() if not isinstance(key, tuple):
             return _scalar(_item(place), key, scope)
@@ -173,7 +185,9 @@ def _probe(place: Place, item: Json, key: KeyValue, scope: Scope) -> KeyValue | 
             return None
 
 
-def _scalar_token(value: KeyScalar) -> Hashable:
+def _scalar_token(value: KeyScalar | None) -> Hashable:
+    if value is None:
+        return (3, 0)
     if isinstance(value, bool):
         return (0, value)
     if isinstance(value, str):
@@ -651,7 +665,9 @@ def typed_text(text: str, node: Node) -> KeyScalar:
     return text if parsed is None or isinstance(parsed, tuple) else parsed
 
 
-def _held_part(part: KeyScalar, node: Node) -> KeyScalar:
+def _held_part(part: KeyScalar | None, node: Node) -> KeyScalar | None:
+    if part is None:
+        return None
     if isinstance(part, str):
         return typed_text(part, node)
     held = any(type(part) in v.types for v in _variants(node) if isinstance(v, Scalar))
@@ -965,6 +981,8 @@ class ListKeys:
         "_keys",
         "_numbers",
         "_numeric",
+        "_optional",
+        "_paths",
         "_place",
         "_places",
         "_scalars",
@@ -978,6 +996,9 @@ class ListKeys:
         self._places: tuple[Place, ...] | None = _key_places(place)
         identity = _identity(place)
         self._fold: bool = isinstance(identity, Keyed) and identity.fold_case
+        keyed = identity if isinstance(identity, Keyed) else None
+        self._paths: tuple[str, ...] = () if keyed is None else keyed.key
+        self._optional: tuple[str, ...] = () if keyed is None else keyed.optional
         self._keys: list[KeyValue | None] = [key_of(place, i, scope) for i in items]
         self._tokens: list[Hashable | None] = [_key_token(k) for k in self._keys]
         self._numeric: list[bool] = [_holds_number(place, i) for i in items]
@@ -1000,7 +1021,9 @@ class ListKeys:
                 [
                     _scalar(at, part, self._scope, fold=self._fold)
                     for at, part in zip(places, parts, strict=True)
-                ]
+                ],
+                self._paths,
+                self._optional,
             )
         )
 

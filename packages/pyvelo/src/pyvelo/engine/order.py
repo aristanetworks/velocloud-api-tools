@@ -27,6 +27,7 @@ class Start[F: Hashable, P: Hashable]:
     exists: Callable[[F], bool]
     pointers: Mapping[F, tuple[P, ...]]
     call_targets: frozenset[str] = frozenset()
+    unused: frozenset[P] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +192,7 @@ class _Run[F: Hashable, P: Hashable]:
             found.extend(
                 StillPointedAt(fact, p)
                 for p in self.pointers.get(fact, ())
-                if (fact, p) not in job.stops_pointing
+                if (fact, p) not in job.stops_pointing and p not in self.start.unused
             )
             found.extend(
                 StillNeeded(fact, j) for j in self.needers.get(fact, ()) if j != index

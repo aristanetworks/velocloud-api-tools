@@ -1,11 +1,6 @@
-"""Edge field names, Edge and link states, HA modes and ``with`` options.
-
-``device_family_for_model`` maps an Edge model name or alias to the device family that
-keys ``deviceSettings.data.models`` in a profile.
-"""
+"""Edge field names, Edge and link states, HA modes and ``with`` options."""
 
 from enum import StrEnum
-from typing import TypedDict
 
 from pyvelo.core.enums import ModelNumber
 
@@ -99,102 +94,6 @@ class GetEnterpriseEdgeListWith(StrEnum):
     IS_ASSIGNED_GATEWAY_QUIESCED = "isAssignedGatewayQuiesced"
     WAN_LINKS = "wanLinks"
     SECURE_DEVICE_SECRETS = "secureDeviceSecrets"
-
-
-# Maps model names and aliases to their device family (profile model class).
-# The device family is the key used in profile deviceSettings.data.models.
-_ModelData = TypedDict("_ModelData", {"aliases": list[str], "class": str})
-
-_MODEL_DATA: dict[str, _ModelData] = {
-    "edge500": {"aliases": ["edge400", "pw_dev", "edge-nexcom"], "class": "edge500"},
-    "edge5X0": {
-        "aliases": ["edge520", "edge540", "edge540-poe", "edge520-v", "edge540-v"],
-        "class": "edge5X0",
-    },
-    "edge515": {"aliases": [], "class": "edge515"},
-    "edge6X0": {
-        "aliases": [
-            "edge610",
-            "edge610-n",
-            "edge620",
-            "edge620-n",
-            "edge640",
-            "edge640-n",
-            "edge680",
-            "edge680-n",
-        ],
-        "class": "edge6X0",
-    },
-    "edge610lte": {"aliases": ["edge610-lte"], "class": "edge610lte"},
-    "me6200": {"aliases": [], "class": "me6200"},
-    "edge510": {"aliases": ["edge505", "edge510-n"], "class": "edge510"},
-    "edge510lte": {"aliases": ["edge510-lte"], "class": "edge510lte"},
-    "edge710": {"aliases": [], "class": "edge710"},
-    "edge7105g": {"aliases": ["edge7105G", "edge710-5g"], "class": "edge7105g"},
-    "edge7X0": {"aliases": ["edge720", "edge740"], "class": "edge7X0"},
-    "edge840": {"aliases": [], "class": "edge840"},
-    "edge1000": {"aliases": [], "class": "edge1000"},
-    "edge1000qat": {"aliases": [], "class": "edge1000qat"},
-    "edge3X00": {"aliases": ["edge3400", "edge3800"], "class": "edge3X00"},
-    "edge3X10": {"aliases": ["edge3810"], "class": "edge3X10"},
-    "edge4100": {"aliases": [], "class": "edge4100"},
-    "edge5100": {"aliases": [], "class": "edge5100"},
-    "cloudEdge": {"aliases": ["aws", "vc_dmz_gateway"], "class": "edge500"},
-    "virtual": {
-        "aliases": [
-            "xen",
-            "kvm",
-            "ec2",
-            "azure",
-            "hyperv",
-            "vmware",
-            "aliyun",
-            "gce",
-            "orange",
-            "azureNva",
-        ],
-        "class": "virtual",
-    },
-}
-
-# Case-sensitive fixups after lowercasing
-_CASE_FIXUPS: dict[str, str] = {
-    "edge5x0": "edge5X0",
-    "edge6x0": "edge6X0",
-    "edge7x0": "edge7X0",
-    "edge7105g": "edge7105g",
-    "edge3x00": "edge3X00",
-    "edge3x10": "edge3X10",
-}
-
-
-def _normalize_model(model: str) -> str:
-    """Normalize a model string to the canonical casing."""
-    lower = model.lower()
-    return _CASE_FIXUPS.get(lower, lower)
-
-
-def device_family_for_model(model: str) -> str:
-    """Return the device family (profile model class) for a model name or alias.
-
-    The device family is the key used in ``deviceSettings.data.models``
-    within a profile configuration. Multiple specific models share the
-    same device family and therefore the same interface layout.
-
-    >>> device_family_for_model("edge620")
-    'edge6X0'
-    >>> device_family_for_model("EDGE7X0")
-    'edge7X0'
-    >>> device_family_for_model("virtual")
-    'virtual'
-    """
-    normalized = _normalize_model(model)
-    for name, data in _MODEL_DATA.items():
-        if name == normalized:
-            return data["class"]
-        if normalized in data["aliases"]:
-            return data["class"]
-    return normalized
 
 
 class ActivationState(StrEnum):

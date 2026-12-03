@@ -4,7 +4,6 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers, legacy
-from pyvelo.engine.annotations import MostItems
 from pyvelo.engine.diff import (
     differs,
 )
@@ -153,6 +152,7 @@ from pyvelo.engine.secrets import MASK, is_mask, is_secret
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
+from pyvelo.engine.validate import RULE_REPAIRS, missing_required, too_many
 
 
 def _object_variant(
@@ -930,6 +930,12 @@ class Reader:
         ):
             if isinstance(outcome, _Keep):
                 return _KEEP
+            if (
+                isinstance(outcome, Absent)
+                and not isinstance(slot.old, Absent)
+                and self.scope.module in RULE_REPAIRS
+            ):
+                return outcome
             raise DocumentError(slot.here.path, "layer")
         if pinned:
             self.pins.append(slot.here.path)
@@ -1242,6 +1248,9 @@ class Reader:
             )
             if isinstance(item, Refused):
                 raise DocumentError(at.path, item.rule)
+            if isinstance(node.identity, Positional):
+                held = ABSENT if was is None else stored[was]
+                self.refuse_incomplete(at, given[index], held)
             if was is None:
                 result.append(self.built(at, item, prof, step_text(step)))
                 self.refuse_unrecorded(here, at.path, result[-1])
@@ -1255,6 +1264,13 @@ class Reader:
                 result.append(self.item(at, item, stored[was], prof))
                 self.refuse_fixed(here, at, stored[was], result[-1])
         return list_result(old, stored, result)
+
+    def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
+        """Refuse an item stated whole dropping a required field its stored one held."""
+        held = set(missing_required(at, stored, self.scope))
+        for wire in missing_required(at, given, self.scope):
+            if wire not in held:
+                raise DocumentError(at.path, "item_incomplete", {"field": wire})
 
     def refuse_unrecorded(self, here: Place, where: Path, value: Json) -> None:
         """Refuse a new record selection whose name and ID are not one loaded record."""
@@ -1932,15 +1948,12 @@ class _Items:
 
 
 def _refuse_too_many(slot: _Slot, outcome: _Outcome) -> None:
-    most = slot.named.annotation(MostItems)
-    if (
-        most is not None
-        and is_list(outcome)
-        and len(outcome) > most.count
-        and not same_json(outcome, slot.old)
-    ):
+    if not is_list(outcome) or same_json(outcome, slot.old):
+        return
+    most = too_many(slot.named, outcome)
+    if most is not None:
         raise DocumentError(
-            slot.here.path, "invalid", {"type": "too_long", "max_length": most.count}
+            slot.here.path, "invalid", {"type": "too_long", "max_length": most}
         )
 
 

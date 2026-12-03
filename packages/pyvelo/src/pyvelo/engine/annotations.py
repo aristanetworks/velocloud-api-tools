@@ -42,7 +42,8 @@ class FixedOnceStored:
 
 @dataclass(frozen=True, slots=True)
 class MostItems:
-    count: int
+    count: int | None = None
+    least: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +103,7 @@ class RefersTo:
     set: str
     none: tuple[Json, ...] = ()
     scope: str | None = None
+    segment_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +119,35 @@ class Check:
     fn: Callable[[Json], tuple[tuple[str, Mapping[str, Json]], ...]] = field(
         compare=False
     )
+    holder: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class UsedOnlyWhen:
+    field: str
+    values: tuple[Json, ...] = ()
+    unless: tuple[Json, ...] = ()
+    required: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OnlyOnGlobalSegment:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Related:
+    rule: Literal["at_most", "at_least_times", "differ", "member_of"]
+    fields: tuple[str, ...]
+    factor: int = 1
+    none: tuple[Json, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Unique:
+    paths: tuple[str, ...]
+    scope: Literal["configuration", "segment"]
+    segment_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +244,10 @@ type Annotation = (
     | RefersTo
     | Provides
     | Check
+    | UsedOnlyWhen
+    | OnlyOnGlobalSegment
+    | Related
+    | Unique
     | RefRow
     | HubRole
     | SharedAcross
@@ -231,7 +266,7 @@ OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
     ServerOwned: "pyvelo.engine.normalize",
     FixedOnceStored: "pyvelo.engine.normalize",
-    MostItems: "pyvelo.engine.reading",
+    MostItems: "pyvelo.engine.validate",
     NewItemId: "pyvelo.engine.normalize",
     Equivalent: "pyvelo.engine.normalize",
     Readded: "pyvelo.engine.normalize",
@@ -243,6 +278,10 @@ OWNERS: Mapping[type, str] = {
     RefersTo: "pyvelo.engine.validate",
     Provides: "pyvelo.engine.validate",
     Check: "pyvelo.engine.validate",
+    UsedOnlyWhen: "pyvelo.engine.validate",
+    OnlyOnGlobalSegment: "pyvelo.engine.validate",
+    Related: "pyvelo.engine.validate",
+    Unique: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
     HubRole: "pyvelo.engine.roles",
     SharedAcross: "pyvelo.engine.segments",

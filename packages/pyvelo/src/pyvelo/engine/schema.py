@@ -37,9 +37,17 @@ from pyvelo.client.models.configuration.device_settings import (
     DeviceSegment,
     EdgeToEdgeDetail,
     EdgeToEdgeHub,
-    LoopbackOspf,
-    RoutedInterfaceOspfBase,
     SegmentVpn,
+)
+from pyvelo.client.models.configuration.device_settings.lan import (
+    LanWiredInterface,
+)
+from pyvelo.client.models.configuration.device_settings.segment import (
+    BgpNeighbor,
+    NsdEdgeRoute,
+    NsdVcgRoute,
+    SegmentBgp,
+    SegmentNetflow,
 )
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
@@ -83,7 +91,6 @@ from pyvelo.engine.annotations import (
     LegacyNormalizer,
     LegacyOverrideFlag,
     Member,
-    MostItems,
     Names,
     NewItemId,
     OwnOrder,
@@ -115,6 +122,7 @@ class Keyed:
     renames: bool = False
     lasting: bool = False
     alt_form: Literal["uuid"] | None = None
+    optional: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +300,25 @@ def fields_reaching(node: Object, kinds: tuple[type, ...]) -> tuple[Field, ...]:
     return tuple(f for f in node.fields if _carries(f, kinds) or reaches(f.node, kinds))
 
 
+def _required_items(node: Node, seen: frozenset[type]) -> bool:
+    if isinstance(node, List) and isinstance(node.identity, Positional):
+        objects = node_objects(node.item)
+        if any(f.required for obj in objects for f in obj.fields):
+            return True
+    if not isinstance(node, Object):
+        return any(_required_items(n, seen) for n in _children(node))
+    if node.cls in seen:
+        return False
+    inner = seen | {node.cls}
+    return any(_required_items(f.node, inner) for f in node.fields)
+
+
+@functools.cache
+def required_items_below(node: Node) -> bool:
+    """Whether a positional list of items with required fields is at or below *node*."""
+    return _required_items(node, frozenset())
+
+
 @functools.cache
 def schema_of(cls: type[BaseModel]) -> Object:
     origin = cls.__pydantic_generic_metadata__["origin"]
@@ -346,6 +373,7 @@ _LAYERED_ONLY: tuple[type, ...] = (
     core_layers.Authority,
 )
 _LEGACY_ONLY: tuple[type, ...] = (
+    markers.AddedKeys,
     markers.EdgeOnly,
     markers.ProfileOnly,
     markers.OverrideFlag,
@@ -455,7 +483,33 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     checks.hub_not_on_hub_list,
                     checks.hubs_need_vpn,
                 )
-            )
+            ),
+            **{
+                key: (Check(fn.__name__, fn, holder=True),)
+                for key, fn in (
+                    ((NsdEdgeRoute, "advertise"), checks.zero_route_not_advertised),
+                    ((NsdVcgRoute, "advertise"), checks.zero_route_not_advertised),
+                    ((LanWiredInterface, "vlan_ids"), checks.access_port_one_vlan),
+                    (
+                        (DeviceSettingsData, "segments"),
+                        checks.radius_needs_global_authentication,
+                    ),
+                    ((BgpNeighbor, "local_ip"), checks.multihop_with_local_ip),
+                    (
+                        (SegmentNetflow, "enabled"),
+                        checks.netflow_enabled_needs_collector,
+                    ),
+                    (
+                        (DeviceSegment, "hub_interconnect"),
+                        checks.interconnect_needs_hub_and_no_dynamic,
+                    ),
+                    ((SegmentBgp, "filters"), checks.bgp_filter_family),
+                )
+            },
+            (DeviceSettingsData, "models"): tuple(
+                Check(fn.__name__, fn)
+                for fn in (checks.models_block_known, checks.models_block_ports)
+            ),
         }
     )
 )
@@ -509,25 +563,6 @@ ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] 
         }
     )
 )
-
-
-ENGINE_MOST_ITEMS: Mapping[tuple[type[BaseModel], str], MostItems] = MappingProxyType(
-    {
-        (RoutedInterfaceOspfBase, "area"): MostItems(1),
-        (LoopbackOspf, "area"): MostItems(1),
-    }
-)
-
-
-def _most_items(cls: type[BaseModel], attr: str) -> MostItems | None:
-    return next(
-        (
-            ENGINE_MOST_ITEMS[base, attr]
-            for base in cls.__mro__
-            if (base, attr) in ENGINE_MOST_ITEMS
-        ),
-        None,
-    )
 
 
 def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | None:
@@ -724,8 +759,6 @@ def _annotations(
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))
     out.extend(ENGINE_CHECKS.get((cls, attr), ()))
     out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
-    if (most := _most_items(cls, attr)) is not None:
-        out.append(most)
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(_written_annotations(fi, where, node))
     return tuple(out)
@@ -757,6 +790,7 @@ def _field_identity(fi: FieldInfo) -> Identity | None:
                 spec.renames,
                 spec.lasting,
                 spec.alt_form,
+                spec.optional,
             )
         )
     return _LIST_IDENTITIES.get(kind) if kind is not None else None

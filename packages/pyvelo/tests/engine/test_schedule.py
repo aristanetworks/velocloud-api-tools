@@ -15,6 +15,7 @@ from hub_helpers import (
     ds_with_vpn,
     hub_entry,
 )
+from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_module
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
@@ -46,6 +47,7 @@ from pyvelo.engine.schema import (
     MODULE_ROOTS,
     schema_of,
 )
+from pyvelo.engine.validate import violations
 from segment_helpers import GLOBAL, GUEST, Segment, firewall_entry, qos_entry
 from tracked_pointers import states_of, tracked_and_read
 
@@ -1531,7 +1533,7 @@ def _subinterfaces(*items: tuple[int, int]) -> Json:
         pytest.param(_subinterfaces((3, -1), (1, -1), (2, 0)), id="added ahead"),
     ],
 )
-def test_a_subinterface_naming_a_segment_shifted_by_an_edit_ahead_of_it_is_planned(
+def test_a_keyed_subinterface_naming_a_segment_behind_an_edit_is_planned(
     wanted: Json,
 ) -> None:
     stored = _subinterfaces((1, -1), (2, 0))
@@ -1691,3 +1693,134 @@ def test_no_device_settings_write_lists_a_backhaul_or_bridge_hub_off_the_hub_lis
             for name in ("backHaulEdges",):
                 assert {h["logicalId"] for h in vpn[name]} <= hubs
             assert {h["logicalId"] for h in vpn["edgeToEdgeDetail"]["vpnHubs"]} <= hubs
+
+
+@pytest.mark.parametrize(
+    "wanted",
+    [
+        pytest.param(shifted(("b", 10)), id="removed ahead"),
+        pytest.param(shifted(("b", 10), ("a", NONE)), id="moved ahead"),
+        pytest.param(shifted(("c", NONE), ("a", NONE), ("b", 10)), id="added ahead"),
+    ],
+)
+def test_a_positional_item_naming_a_set_member_shifted_by_an_edit_ahead_is_planned(
+    wanted: Json,
+) -> None:
+    stored = shifted(("a", NONE), ("b", 10))
+    with with_shifted_module():
+        scope = Scope("profile", SHIFTED)
+        pending = {SHIFTED: diff(schema_of(ShiftedData), stored, wanted, scope)}
+        unit: Json = {"id": 11, "version": 1, "configurationId": 100, "data": stored}
+        state = SimState({SHIFTED: unit}, {}, Facts())
+        plan = schedule(pending, (), state)
+        assert refusals(plan.findings) == ()
+        assert len(plan.rounds) == 1
+        pairs = tracked_and_read(pending, (), states_of(state, plan))
+    assert pairs
+    for tracked, read in pairs:
+        assert tracked == read
+
+
+def test_disabling_ospf_on_a_routed_interface_is_sent() -> None:
+    def stored(*, enabled: bool) -> Json:
+        ospf: Json = {"enabled": enabled, "area": [0]}
+        routed: Json = {"name": "GE3", "segmentId": -1, "ospf": ospf}
+        return {
+            "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
+            "models": {"edge610lte": {"routedInterfaces": [routed]}},
+        }
+
+    raw = stored(enabled=True)
+    pending = {
+        "deviceSettings": diff(
+            schema_of(DeviceSettingsData),
+            raw,
+            stored(enabled=False),
+            Scope("profile", "deviceSettings"),
+        )
+    }
+    unit: Json = {"id": 11, "version": 1, "configurationId": CONFIG, "data": raw}
+    state = SimState(
+        {"deviceSettings": unit}, {}, Facts(profile_segments={CONFIG: frozenset({0})})
+    )
+    plan = schedule(pending, (), state)
+    assert plan.findings == ()
+    assert len(plan.rounds) == 1
+
+
+def _with_areas(ospf: Json, areas: list[int]) -> Json:
+    segment: Json = {
+        "segment": {"segmentId": 0, "name": "Global Segment"},
+        "ospf": {"enabled": True, "areas": [{"id": a, "name": f"a{a}"} for a in areas]},
+    }
+    routed: Json = {"name": "GE3", "segmentId": -1, "ospf": ospf}
+    return {
+        "segments": [segment],
+        "models": {"edge610lte": {"routedInterfaces": [routed]}},
+    }
+
+
+def _case(
+    stored: Json, wanted: Json, layer: Literal["profile", "edge"]
+) -> tuple[Any, dict[str, tuple[Edit, ...]], SimState]:
+    scope = Scope(layer, "deviceSettings")
+    pending = {
+        "deviceSettings": diff(schema_of(DeviceSettingsData), stored, wanted, scope)
+    }
+    unit: Json = {"id": 11, "version": 1, "configurationId": CONFIG, "data": stored}
+    state = SimState(
+        {"deviceSettings": unit}, {}, Facts(profile_segments={CONFIG: frozenset({0})})
+    )
+    return schedule(pending, (), state), pending, state
+
+
+def _sent(stored: Json, wanted: Json, layer: Literal["profile", "edge"]) -> None:
+    plan, pending, state = _case(stored, wanted, layer)
+    assert refusals(plan.findings) == ()
+    assert len(plan.rounds) == 1
+    pairs = tracked_and_read(pending, (), states_of(state, plan))
+    assert pairs
+    for tracked, read in pairs:
+        assert tracked == read
+
+
+def test_deleting_an_area_only_a_disabled_interface_still_lists_is_sent() -> None:
+    off: Json = {"enabled": False, "area": [1]}
+    _sent(_with_areas(off, [0, 1]), _with_areas(off, [0]), "profile")
+
+
+def test_disabling_ospf_and_deleting_its_area_in_one_save_is_sent() -> None:
+    stored = _with_areas({"enabled": True, "area": [1]}, [0, 1])
+    wanted = _with_areas({"enabled": False, "area": [1]}, [0])
+    _sent(stored, wanted, "profile")
+
+
+def test_disabling_ospf_alone_is_sent() -> None:
+    stored = _with_areas({"enabled": True, "area": [1]}, [0, 1])
+    wanted = _with_areas({"enabled": False, "area": [1]}, [0, 1])
+    _sent(stored, wanted, "profile")
+
+
+def test_enabling_ospf_on_an_area_that_is_gone_is_refused() -> None:
+    stored = _with_areas({"enabled": False, "area": [1]}, [0])
+    wanted = _with_areas({"enabled": True, "area": [1]}, [0])
+    scope = Scope("profile", "deviceSettings")
+    found = violations(schema_of(DeviceSettingsData), wanted, scope, {}, stored=stored)
+    assert [v.rule for v in found] == ["reference_unknown"]
+
+
+def _lan(*, disabled: bool, vlans: list[int]) -> Json:
+    port: Json = {"name": "GE1", "disabled": disabled, "vlanIds": [2]}
+    return {
+        "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
+        "lan": {
+            "interfaces": [port],
+            "networks": [{"vlanId": v, "name": f"v{v}", "segmentId": 0} for v in vlans],
+        },
+    }
+
+
+def test_disabling_a_port_and_deleting_a_vlan_it_lists_is_sent() -> None:
+    stored = _lan(disabled=False, vlans=[1, 2])
+    wanted = _lan(disabled=True, vlans=[1])
+    _sent(stored, wanted, "edge")

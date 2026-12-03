@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import (
@@ -7,6 +7,8 @@ from pyvelo.client.models.configuration import (
     ImageUpdateData,
 )
 from pyvelo.engine.change import three_way
+from pyvelo.engine.configuration import judge_save
+from pyvelo.engine.derive import client_refs, plan_rows
 from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff
 from pyvelo.engine.document import (
     Context,
@@ -14,14 +16,17 @@ from pyvelo.engine.document import (
     compose,
     conflicts,
     document,
+    nest,
     plan_edits,
     read_document,
     target,
 )
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
+from pyvelo.engine.stated import stated
 
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -30,7 +35,14 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 
 from .document_support import EDGE_QOS, QOS, css_config, qos
 from .test_compose import c8c_outside
+from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
+from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
+from .test_names import LOOKUP
 from .test_target_lists import rule
+from .test_three_way import _three_way, _unheld_and_unnamed  # pyright: ignore[reportPrivateUsage]
+
+if TYPE_CHECKING:
+    from .strategies import ThreeWayCase
 
 _RULE: Json = {
     "type": "source",
@@ -103,15 +115,6 @@ def _later_level_holds(scope: Scope, stored: Json, first: Json, second: Json) ->
     assert diff(DS, found, target(DS, second, found, ctx=ctx), scope) == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a composer fault: the second document's key is folded into the first "
-        "document's list value, where reading refuses it as unknown, though each "
-        "document reads"
-    ),
-)
 def test_composing_two_edge_device_settings_documents_reads() -> None:
     _later_level_holds(Scope("edge", "deviceSettings"), START, FIRST, SECOND)
 
@@ -123,15 +126,6 @@ SECOND_IN_THE_SECOND_SITE: Json = {
 }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a composer fault: the second document's key on the second item of the "
-        "first document's list value is folded into that list, where reading "
-        "refuses it as unknown"
-    ),
-)
 def test_composing_two_profile_documents_keeps_a_key_on_a_later_item() -> None:
     stored: Json = {"segments": [{"segment": {"name": "a"}, "css": {"sites": []}}]}
     scope = Scope("profile", "deviceSettings")
@@ -198,28 +192,32 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault: over two HA nodes that share an instance ID, an earlier "
-        "list value that nulls one serial number and sets the other is lost where "
-        "a later list value restates the nodes"
-    ),
-)
 def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     ctx = Context(Scope("edge", "deviceSettings"))
     stored: Json = {
         "ha": {
             "enabled": False,
-            "nodes": [{"serialNumber": "", "instanceId": 1}, {"instanceId": 1}],
+            "nodes": [
+                {"serialNumber": "", "instanceId": 1},
+                {"serialNumber": "x", "instanceId": 2},
+            ],
         }
     }
-    p: Json = {"ha": {"nodes": [{"serialNumber": None}, {"serialNumber": ""}]}}
+    p: Json = {
+        "ha": {
+            "nodes": [
+                {"instanceId": 1, "serialNumber": None},
+                {"instanceId": 2, "serialNumber": ""},
+            ]
+        }
+    }
     q: Json = {
         "ha": {
             "enabled": True,
-            "nodes": [{"serial_number": "", "instance_id": 1}, {"instance_id": 1}],
+            "nodes": [
+                {"serial_number": "", "instance_id": 1},
+                {"instance_id": 2},
+            ],
         }
     }
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
@@ -373,9 +371,9 @@ _PF: Json = {"type": "port_forwarding"}
     strict=True,
     raises=AssertionError,
     reason=(
-        "a composer fault, atypical: with a stored rule whose ruleLogicalId is "
-        "empty, a rename to a name, a delete of that name and a re-add of it read "
-        "with the empty ID kept in one bracketing and not in the other"
+        "a composer fault, atypical: a rename of a stored rule to a name, a delete "
+        "of that name and a re-add of it read with the rule's ID kept in one "
+        "bracketing and not in the other"
     ),
 )
 def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> None:
@@ -417,13 +415,6 @@ def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
     assert diff(root, apply(root, edits, held, scope), checked, scope) == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="deferred to the device-settings phase: a before that enabled netflow "
-    "with collectors, dropped by the after, keeps enabled and removes the "
-    "collectors, which is refused as invalid",
-)
 def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     root = schema_of(DeviceSettingsData)
     ctx = Context(Scope("edge", "deviceSettings"))
@@ -561,3 +552,267 @@ def test_a_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
     cast("Any", t)["segments"][0]["rules"][0]["match"]["ipVersion"] = "IPv4"
     doc = document(QOS, diff(QOS, s, t, EDGE_QOS), s, EDGE_QOS)
     assert diff(QOS, t, target(QOS, doc, s, ctx=Context(EDGE_QOS)), EDGE_QOS) == ()
+
+
+def _refused(stored: Json, ends: Json) -> set[tuple[str, str]]:
+    found = judge_save("edge", {"deviceSettings": stored}, {"deviceSettings": ends})
+    return {(render(f.path, DS, "wire"), f.rule) for f in refusals(found)}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a network with IPv6 disabled set to prefix delegation without a tag is "
+        "refused, though the VCO checks the tag only while IPv6 is on"
+    ),
+)
+def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid() -> None:
+    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
+    ends = copy_json(stored)
+    ends["lan"]["networks"][0]["v6Detail"] = {"addressing": {"type": "DHCP_PD"}}
+    refused = _refused(stored, ends)
+    assert (
+        "lan.networks[1].v6Detail.addressing.tagLogicalId",
+        "active_field_missing",
+    ) not in refused
+
+
+def test_a_disabled_wireless_interface_with_no_vlan_is_valid() -> None:
+    stored = _lan(
+        [_network(1, "WLAN1")], [_port("WLAN1", 1, ssid="s", securityMode="Open")]
+    )
+    ends = copy_json(stored)
+    ends["lan"]["interfaces"].append(
+        _port("WLAN2", ssid="t", securityMode="Open", disabled=True)
+    )
+    assert _refused(stored, ends) == set()
+
+
+def test_an_enabled_wireless_interface_with_no_vlan_is_refused() -> None:
+    stored = _lan(
+        [_network(1, "WLAN1")], [_port("WLAN1", 1, ssid="s", securityMode="Open")]
+    )
+    ends = copy_json(stored)
+    ends["lan"]["interfaces"].append(_port("WLAN2", ssid="t", securityMode="Open"))
+    assert ("lan.interfaces[WLAN2].vlanIds", "too_few_items") in _refused(stored, ends)
+
+
+def test_removing_a_network_an_enabled_interface_lists_is_refused() -> None:
+    stored = _lan([_network(1, "GE1"), _network(2)], [_port("GE1", 1, 2)])
+    ends = copy_json(stored)
+    del ends["lan"]["networks"][1]
+    refused = _refused(stored, ends)
+    assert ("lan.interfaces[GE1].vlanIds[2]", "reference_unknown") in refused
+
+
+def test_a_disabled_trunk_port_untagged_outside_its_vlans_is_valid() -> None:
+    stored = _lan([_network(1, "GE1"), _network(2)], [_port("GE1", 1)])
+    ends = copy_json(stored)
+    trunk = {"portMode": "trunk", "untaggedVlan": 2, "disabled": True}
+    ends["lan"]["interfaces"].append(_port("GE2", 1, **trunk))
+    assert _refused(stored, ends) == set()
+    trunk["disabled"] = False
+    ends["lan"]["interfaces"][-1] = _port("GE2", 1, **trunk)
+    assert ("lan.interfaces[GE2].untaggedVlan", "relation_broken") in _refused(
+        stored, ends
+    )
+
+
+def test_removing_a_network_a_disabled_interface_lists_is_valid() -> None:
+    stored = _lan(
+        [_network(1, "GE1"), _network(2)], [_port("GE1", 1, 2, disabled=True)]
+    )
+    ends = copy_json(stored)
+    del ends["lan"]["networks"][1]
+    assert _refused(stored, ends) == set()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a stored service whose ref names another kind of row: the rows planned "
+        "carry that ref, which the client does not read for device settings; the "
+        "VCO stores each service under its own kind"
+    ),
+)
+def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None:
+    root = schema_of(DeviceSettingsData)
+    service = "77777777-7777-4777-8777-777777777777"
+    authentication = {
+        "ref": "deviceSettings:segment:netflowFilters",
+        "service": service,
+    }
+    read = _ds(_seg(0, authentication=authentication))
+    payload = _ds(_seg(0))
+    planned = plan_rows(root, read, payload, {}, lambda _name, _row: None)
+    assert client_refs(root) >= {k.ref for k in planned.added | planned.removed}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a profile document stating an edge-local object (a subinterface's DHCP "
+        "server): the reading fills it with the edge's defaults, which the "
+        "document never stated"
+    ),
+)
+def test_a_profile_edge_local_object_sends_only_what_is_stated() -> None:
+    sub = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
+    routed = {"name": "SFP2", "segmentId": -1, "subinterfaces": [sub]}
+    stored = _ds(
+        _seg(0),
+        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
+    )
+    held = {**sub, "dhcpServer": {"baseDhcpAddr": 5}}
+    routes = cast("Json", {"routedInterfaces": {"SFP2": {"subinterfaces": [held]}}})
+    after: Json = {"models": {"edge6X0": routes}}
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    case: ThreeWayCase = (schema_of(DeviceSettingsData), ctx, {}, after, stored, False)
+    left, _ = _unheld_and_unnamed(case, _three_way(case).payload)
+    assert left == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a CSS sites list holding a Zscaler GRE site beside a site with empty "
+        "data: the site's IPsec defaults are offered for the GRE site, and "
+        "pinning one is refused; the VCO never stores such a list"
+    ),
+)
+def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    addressing = dict.fromkeys(
+        ("internalRouterIp", "internalRouterMask", "internalZenIp", "internalZenMask"),
+        "",
+    )
+    gre = {
+        "linkInternalLogicalId": "00000000-0000-0000-0000-000000000000",
+        "primaryAddressing": addressing,
+        "secondaryAddressing": addressing,
+    }
+    sites = [{"data": gre}, {"data": {}}]
+    stored = _ds(_seg(0, css={"sites": sites}))
+    for path, held in _absent_defaults(root, stored, scope):
+        _ = read_document(root, nest(path, {"_pin": held}), stored, ctx=Context(scope))
+
+
+_SUB: Final = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
+_V6: Final = {"v6Detail": {"addressing": {"type": "STATIC"}}}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a profile document giving a routed interface or a subinterface its "
+        "IPv6 details: the reading builds them with the edge-local DHCP server "
+        "and its edge defaults, which the document never stated; the law draws "
+        "leave new IPv6 details off profiles until edge-local fields leave "
+        "the profile"
+    ),
+)
+@pytest.mark.parametrize(
+    ("held", "stated_v6"),
+    [
+        ({}, _V6),
+        ({"subinterfaces": [_SUB]}, {"subinterfaces": [{**_SUB, **_V6}]}),
+    ],
+    ids=["routed interface", "subinterface"],
+)
+def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states(
+    held: Json, stated_v6: Json
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    routed = cast(
+        "Json", {"name": "GE4", "segmentId": -1, **cast("dict[str, Json]", held)}
+    )
+    stored = _ds(
+        _seg(0),
+        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
+    )
+    v6 = {"GE4": stated_v6}
+    doc = cast("Json", {"models": {"edge6X0": {"routedInterfaces": v6}}})
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    assert stated(root, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a document giving a BGP neighbour, named by its id, a new neighbour "
+        "address and another changed field: the change of that field is sent "
+        "under the new address, and what the document states does not hold it; "
+        "the law draws leave this shape out until it is fixed"
+    ),
+)
+def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    neighbour_id = "00000000-0000-0000-0000-000000005e3d"
+    held = {"neighborIp": "10.0.0.1", "id": neighbour_id}
+    stored = cast("Json", {"segments": [{**_seg(0), "bgp": {"neighbors": [held]}}]})
+    renamed = {"neighbor_ip": "10.0.0.2", "id_": neighbour_id, "max_hop": "5"}
+    segment = {"segment": {"name": "S0"}, "bgp": {"neighbors": [renamed]}}
+    doc = cast("Json", {"segments": [segment]})
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    assert stated(root, doc, stored, scope).unheld(edits) == []
+
+
+def test_a_reordered_filter_without_an_action_is_refused() -> None:
+    advertise: Json = {"cidrIp": "10.0.0.0", "cidrPrefix": "24", "action": "ADVERTISE"}
+    bare: Json = {"cidrIp": "10.0.1.0", "cidrPrefix": "24"}
+    learn: Json = {"cidrIp": "10.0.2.0", "cidrPrefix": "24", "action": "LEARN"}
+
+    def doc(filters: list[Json]) -> Json:
+        learning: Json = {"inboundRouteLearning": {"filters": filters}}
+        return {
+            "models": {
+                "edge500": {"routedInterfaces": {"INTERNET1": {"ospf": learning}}}
+            }
+        }
+
+    ospf = {
+        "enabled": True,
+        "area": [0],
+        "inboundRouteLearning": {"defaultAction": "LEARN"},
+    }
+    routed = {"name": "INTERNET1", "segmentId": -1, "ospf": ospf}
+    stored = cast(
+        "Json",
+        {"segments": [_seg(0)], "models": {"edge500": {"routedInterfaces": [routed]}}},
+    )
+    scope = Scope("profile", "deviceSettings")
+    p = doc([advertise, bare, learn])
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(DS, p, stored, ctx=Context(scope))
+    assert raised.value.rule == "item_incomplete"
+    assert raised.value.data == {"field": "action"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a profile document giving a segment that "
+        "holds no BGP section its BGP settings builds that section with the "
+        "edge-only isEdge and override flags, which the document never stated; "
+        "a profile always holds its BGP section, so the VCO does not store this "
+        "shape; the document laws leave out profile readings that build an "
+        "object holding edge-only fields"
+    ),
+)
+def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
+    scope = Scope("profile", "deviceSettings")
+    stored = cast("Json", {"segments": [_seg(0), _seg(1)]})
+    segment = {"segment": {"name": "S1"}, "bgp": {"enabled": False}}
+    doc = cast("Json", {"segments": [segment]})
+    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []

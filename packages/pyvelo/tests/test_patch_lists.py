@@ -720,6 +720,18 @@ def test_a_device_settings_map_refuses_an_unknown_model_class() -> None:
     assert list(data.models) == ["edge510"]
 
 
+def test_a_stored_unknown_model_class_reads_and_writes_back_unchanged() -> None:
+    stored: dict[str, object] = {
+        "lan": {"networks": [], "interfaces": []},
+        "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
+        "models": {"Edge999": {"routedInterfaces": [], "lan": {"interfaces": []}}},
+    }
+    data = DeviceSettingsData.model_validate(stored)
+    _ = data.merge_patch({"models": {"Edge999": {"lan": {"interfaces": []}}}})
+    dumped = data.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    assert dumped["models"] == stored["models"]
+
+
 def test_list_inside_a_new_item_as_add_entries() -> None:
     root = abc()
     _ = root.merge_patch(

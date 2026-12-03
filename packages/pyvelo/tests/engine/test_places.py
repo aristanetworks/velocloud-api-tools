@@ -120,18 +120,21 @@ def test_a_union_of_objects_scores_by_the_keys_a_variant_declares() -> None:
     assert picked.node is zscaler
 
 
-def test_a_union_of_lists_takes_the_list_whose_items_declare_the_most() -> None:
+def test_a_list_of_a_union_has_the_union_for_its_items() -> None:
     css = schema_of(SegmentCss)
     sites = field_place(root_place(css), css.field("sites"))
-    gre: Json = [{"data": {"linkInternalLogicalId": "x", "primaryAddressing": {}}}]
-    picked = variant(sites, gre)
+    assert isinstance(sites.node, List)
+    assert isinstance(sites.node.item, Union)
+    kinds = [cast("Object", v).cls.__name__ for v in sites.node.item.variants]
+    assert kinds == ["CssIpsecSite", "CssGreSite"]
+    below = item_place(sites, AtStep(0))
+    gre: Json = {"data": {"linkInternalLogicalId": "x", "primaryAddressing": {}}}
+    picked = variant(below, gre)
     assert picked is not None
-    assert isinstance(picked.node, List)
-    assert cast("Object", picked.node.item).cls.__name__ == "CssGreSite"
-    picked = variant(sites, [])
+    assert cast("Object", picked.node).cls.__name__ == "CssGreSite"
+    picked = variant(below, {"data": {}})
     assert picked is not None
-    assert isinstance(picked.node, List)
-    assert cast("Object", picked.node.item).cls.__name__ == "CssIpsecSite"
+    assert cast("Object", picked.node).cls.__name__ == "CssIpsecSite"
 
 
 def test_a_tie_between_objects_takes_the_first() -> None:

@@ -391,9 +391,12 @@ def _repeats_a_key(items: list[object], spec: _ListSpec) -> bool:
     """
     if spec.item_type is None:
         return False
-    variant = spec.item_type.variants[0]
+    item_type = spec.item_type
     forms = [
-        _compared_key(spec, key_form(_json_item_key(item, variant, spec.key_paths)))
+        _compared_key(
+            spec,
+            key_form(_json_item_key(item, item_type.variant_of(item), spec.key_paths)),
+        )
         for item in items
     ]
     present = [form for form in forms if form is not None]

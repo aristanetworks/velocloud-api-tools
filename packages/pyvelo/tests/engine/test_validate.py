@@ -11,12 +11,14 @@ from pyvelo.client.models.configuration.profile_segments import (
 )
 from pyvelo.config import hub_steps
 from pyvelo.engine.annotations import Check
+from pyvelo.engine.configuration import judge_save, profile_sets
 from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.document import read_document
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
-from pyvelo.engine.records import Context
+from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.segments import template_entry
@@ -149,12 +151,12 @@ def test_stored_data_that_breaks_a_rule_is_only_warned() -> None:
 
 def test_a_reference_to_nothing_is_found() -> None:
     data: dict[str, Json] = {
-        "segments": [ds_entry(GLOBAL)],
+        "segments": [{"segment": descriptor(GLOBAL)}],
         "lan": {"networks": [{"name": "Corp", "vlanId": 1, "segmentId": 7}]},
         "loopbackInterfaces": {"lo1": {"cidrIp": "10.0.0.1", "segmentId": 0}},
     }
 
-    assert violations(DS, data, PROFILE_DS, stored=ABSENT) == (
+    assert violations(DS, data, EDGE_DS, stored=ABSENT) == (
         Violation(
             Path(
                 (
@@ -202,7 +204,7 @@ def test_a_backhaul_hub_of_a_rule_is_looked_up_in_its_segment() -> None:
 def test_an_edge_network_naming_a_profile_segment_is_valid() -> None:
     profile = segments_of(ds_entry(GLOBAL), ds_entry(GUEST))
     edge: dict[str, Json] = {
-        "segments": [ds_entry(GLOBAL)],
+        "segments": [{"segment": descriptor(GLOBAL)}],
         "lan": {"networks": [{"name": "Guest", "vlanId": 2, "segmentId": GUEST[0]}]},
     }
 
@@ -563,11 +565,11 @@ def test_violations_of_a_large_configuration_take_under_200_ms() -> None:
 
 def test_a_loopback_naming_a_segment_is_found_by_its_entry() -> None:
     data: dict[str, Json] = {
-        "segments": [ds_entry(GLOBAL)],
+        "segments": [{"segment": descriptor(GLOBAL)}],
         "loopbackInterfaces": {"lo1": {"cidrIp": "10.0.0.1", "segmentId": 3}},
     }
 
-    assert violations(DS, data, PROFILE_DS, stored=ABSENT) == (
+    assert violations(DS, data, EDGE_DS, stored=ABSENT) == (
         Violation(
             Path(
                 (
@@ -618,3 +620,53 @@ def test_missing_defaults_are_placed_as_today(held: tuple[str, ...]) -> None:
 def test_violations_needs_the_stored_data_named() -> None:
     with pytest.raises(TypeError):
         _ = violations(QOS, STORED_DEFAULTS, PROFILE_QOS)  # pyright: ignore[reportCallIssue] (the missing keyword is the point)
+
+
+EDGE_QOS: Final = Scope(layer="edge", module="QOS")
+
+
+def _hub_save(profile: Mapping[str, Json] | None) -> list[tuple[str, str]]:
+    stored = {"QOS": segments_of(qos_segment(GLOBAL, None))}
+    ends = {"QOS": segments_of(qos_segment(GLOBAL, None, backhaul_rule("V", HUB_A)))}
+    inherited = None if profile is None else profile_sets(profile)
+    found = judge_save("edge", stored, ends, inherited)
+    return [(f.rule, f.severity) for f in found]
+
+
+def _profile_hubs(*hubs: Hub) -> dict[str, Json]:
+    entry = ds_with_vpn(GLOBAL, hubs=hubs, backhaul=hubs) if hubs else ds_entry(GLOBAL)
+    return {"deviceSettings": segments_of(entry)}
+
+
+def test_an_edge_backhaul_hub_its_profile_holds_passes() -> None:
+    assert _hub_save(_profile_hubs(HUB_A)) == []
+
+
+def test_an_edge_backhaul_hub_its_profile_lacks_in_the_segment_is_refused() -> None:
+    unknown = [("reference_unknown", "refusal")]
+    assert _hub_save(_profile_hubs(HUB_B)) == unknown
+    assert _hub_save(_profile_hubs()) == unknown
+
+
+def test_an_edge_backhaul_hub_without_its_profile_is_not_judged() -> None:
+    assert _hub_save(None) == []
+
+
+def _edge_defaults() -> Json:
+    return segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES[:1])))
+
+
+def test_edge_qos_defaults_are_not_judged_for_their_layer() -> None:
+    stored = _edge_defaults()
+    assert violations(QOS, stored, EDGE_QOS, stored=stored) == ()
+    ends = segments_of(
+        qos_segment(GLOBAL, rules_of(DEFAULT_NAMES[:1]), backhaul_rule("V", HUB_A))
+    )
+    assert judge_save("edge", {"QOS": stored}, {"QOS": ends}) == ()
+
+
+def test_an_edge_qos_document_deleting_stored_defaults_is_refused() -> None:
+    document: dict[str, Json] = {"segments": {GLOBAL[1]: {"defaults": None}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, document, _edge_defaults(), ctx=Context(EDGE_QOS))
+    assert raised.value.rule == "layer"

@@ -50,6 +50,7 @@ type DocumentRule = Literal[
     "name_is_another_id",
     "record",
     "both_changed",
+    "item_incomplete",
 ]
 
 

@@ -10,7 +10,7 @@ from pyvelo.engine.diff import apply, diff
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import parse, refusals, unparse
 from pyvelo.engine.json import Json, same_json
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.writing import document, document_parsed
@@ -87,8 +87,12 @@ EXPECTED: dict[str, Expected] = {
     "a change of kind": {
         "dslSettings": {"mode": "vdsl2", "properties": {"profile": "17a"}}
     },
-    "a positional list edit": {"hops": [{}, {"address": "c"}]},
-    "a positional list item added": {"hops": [{}, {"address": "c", "weight": 2}]},
+    "a positional list edit": {
+        "hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]
+    },
+    "a positional list item added": {
+        "hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]
+    },
     "a removed field with a default": {
         "qoe": {"video": {"latency": {"yellow": 25, "red": 65}}}
     },
@@ -142,10 +146,6 @@ EXPECTED: dict[str, Expected] = {
     "a change of variant at an untagged union": (
         "not_expressible",
         Path(steps=(FieldStep(wire="choice"),)),
-    ),
-    "a change of variant the stored keys still pick": (
-        "not_expressible",
-        Path(steps=(FieldStep(wire="nsd"), AtStep(index=0))),
     ),
     "a null map entry": (
         "not_expressible",

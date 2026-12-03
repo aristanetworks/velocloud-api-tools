@@ -145,8 +145,10 @@ def _identity(identity: object) -> str:
             renames=renames,
             lasting=lasting,
             alt_form=alt_form,
+            optional=optional,
         ):
             form = "" if alt_form is None else f" alt_form={alt_form!r}"
+            form += f" optional={list(optional)}" if optional else ""
             return (
                 f"keyed{list(key)} alt={alt!r} label={label!r} fold_case={fold_case}"
                 f" renames={renames} lasting={lasting}{form}"

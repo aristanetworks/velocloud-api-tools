@@ -28,6 +28,7 @@ from pyvelo.engine.json import Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.roles import RoleKey
+from pyvelo.engine.schedule import Plan
 from pyvelo.engine.templates import held_at
 
 from .backhaul_support import (
@@ -1061,7 +1062,7 @@ def _profile_roles() -> dict[RoleKey, Json]:
     }
 
 
-def test_an_edge_plan_adds_a_backhaul_rule_to_its_profiles_hubs() -> None:
+def _edge_backhaul_plan(profile: dict[str, Json] | None) -> Plan:
     facts = Facts(
         segments={
             GLOBAL.segment_id: SegmentFact(
@@ -1076,15 +1077,21 @@ def test_an_edge_plan_adds_a_backhaul_rule_to_its_profiles_hubs() -> None:
         },
         edge_profiles={EDGE_CONFIG: PROFILE_CONFIG},
     )
-    found = plan_configuration(
+    return plan_configuration(
         "edge",
         EDGE_CONFIG,
         {"QOS": Unit("QOS", 11, "v1", qos(), {})},
         {"QOS": web({"_op": "add", "match": {"appid": 5}, "network_service": HUBS})},
         facts,
         context(EDGE_QOS),
-        profile={"deviceSettings": _profile_listing_hubs(), "QOS": qos()},
+        profile=profile,
         stored_roles=_profile_roles(),
+    )
+
+
+def test_an_edge_plan_adds_a_backhaul_rule_to_its_profiles_hubs() -> None:
+    found = _edge_backhaul_plan(
+        {"deviceSettings": _profile_listing_hubs(), "QOS": qos()}
     )
     assert refusals(found.findings) == ()
     ((step,),) = found.rounds
@@ -1095,3 +1102,9 @@ def test_an_edge_plan_adds_a_backhaul_rule_to_its_profiles_hubs() -> None:
         at(rule, f"{CLOUD}.routeCfg.backhaulEdges")
         == route_config(HUBS)["backhaulEdges"]
     )
+
+
+def test_an_edge_plan_backhauling_through_a_hub_no_layer_lists_is_refused() -> None:
+    found = _edge_backhaul_plan({"deviceSettings": {"segments": []}, "QOS": qos()})
+    assert {f.rule for f in refusals(found.findings)} == {"reference_unknown"}
+    assert found.rounds == ()

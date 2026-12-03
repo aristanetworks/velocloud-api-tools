@@ -91,6 +91,34 @@ def _refused(path: Path, first: str) -> _Refusal:
     return _Refusal("compose", path, {"first": first})
 
 
+def _nat(inside: str) -> Json:
+    return {
+        "type": "source",
+        "insideCidrIp": inside,
+        "insideCidrPrefix": 24,
+        "insideNetmask": "255.255.255.0",
+        "outsideCidrIp": "10.9.9.9",
+        "outsideCidrPrefix": 32,
+        "outsideNetmask": "255.255.255.255",
+    }
+
+
+_NAT_RULES: Json = {
+    "segments": [
+        {
+            "segment": {"segmentId": 0, "name": "Global Segment"},
+            "nat": {"rules": [_nat("10.0.0.0"), _nat("10.1.0.0")]},
+        }
+    ]
+}
+_NAT_RULES_AT = _at(
+    FieldStep("segments"),
+    ItemStep("Global Segment"),
+    FieldStep("nat"),
+    FieldStep("rules"),
+)
+
+
 _KEY_Y: dict[str, Json] = {"name": "y", "segmentId": 1}
 _NAMED_X: dict[str, Json] = {"segment": {"name": "x", "segmentId": 0}}
 _NAMED_Y: dict[str, Json] = {"segment": _KEY_Y}
@@ -293,15 +321,19 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     (DOC, {"inner": {"alpha": 1}}, {"inner": [1]}, {"inner": [1]}),
     (
         DS,
-        {"ha": {"nodes": [{}, {}]}},
-        {"ha": {"nodes": {"#1": {"_position": "first"}}}},
-        _refused(_at(FieldStep("ha"), FieldStep("nodes")), "ha.nodes"),
+        _NAT_RULES,
+        {
+            "segments": {
+                "Global Segment": {"nat": {"rules": {"#1": {"_position": "first"}}}}
+            }
+        },
+        _refused(_NAT_RULES_AT, "segments[#0].nat.rules"),
     ),
     (
         DS,
-        {"ha": {"nodes": [{}, {}]}},
-        {"ha": {"nodes": {"#1": {"_op": "delete"}}}},
-        _refused(_at(FieldStep("ha"), FieldStep("nodes")), "ha.nodes"),
+        _NAT_RULES,
+        {"segments": {"Global Segment": {"nat": {"rules": {"#1": {"_op": "delete"}}}}}},
+        _refused(_NAT_RULES_AT, "segments[#0].nat.rules"),
     ),
     (
         QOS,

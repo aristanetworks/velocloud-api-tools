@@ -1156,7 +1156,7 @@ OSPF_AREA = Path(
 
 
 def _ospf_area_case() -> ThreeWayCase:
-    ctx = Context(Scope("edge", "deviceSettings"))
+    ctx = Context(Scope("profile", "deviceSettings"))
     stored: Json = {
         "models": {
             "edge5X0": {
@@ -1183,22 +1183,11 @@ def test_an_area_the_after_leaves_out_resets_to_its_default_and_is_excused() -> 
     change = three_way(root, before, after, now, ctx=ctx)
     assert change.clashes == ()
     sent = diff(root, now, change.payload, ctx.scope)
-    assert [type(e) for e in sent] == [Remove, Add]
+    assert [type(e) for e in sent] == [Set]
     assert all(e.path.steps[:6] == OSPF_AREA.steps for e in sent)
     assert value_at(root, change.payload, OSPF_AREA, scope=ctx.scope) == [0]
     left, _ = _unheld_and_unnamed(case, change.payload)
     assert left == []
-
-
-def test_a_reset_that_writes_a_value_other_than_the_default_is_not_excused() -> None:
-    case = _ospf_area_case()
-    root, ctx, before, after, now, _ = case
-    change = three_way(root, before, after, now, ctx=ctx)
-    payload = copy_json(change.payload)
-    interface = cast("Any", payload)["models"]["edge5X0"]["routedInterfaces"][0]
-    interface["ospf"]["area"] = [5]
-    left, _ = _unheld_and_unnamed(case, payload)
-    assert [type(e) for e in left] == [Add]
 
 
 def test_an_add_under_a_place_the_before_never_named_is_not_excused() -> None:

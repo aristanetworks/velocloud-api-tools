@@ -3,7 +3,18 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
-from pyvelo.engine.annotations import MostItems
+from pyvelo.engine import layers, legacy
+from pyvelo.engine.annotations import (
+    Check,
+    FixedList,
+    MostItems,
+    OnlyOnGlobalSegment,
+    Provides,
+    RefersTo,
+    Related,
+    Unique,
+    UsedOnlyWhen,
+)
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -13,6 +24,8 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.normalize import default_of
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -24,6 +37,7 @@ from pyvelo.engine.schema import (
     Scalar,
     Tuple,
     Union,
+    fields_reaching,
 )
 
 from .chooser import Chooser, chance
@@ -65,6 +79,15 @@ _WORDS = (
 _NAMED = tuple(word for word in _WORDS if word)
 _PREFIXES = ("WLAN", "LAG", "SFP", "CELL", "USB", "")
 RULE_ID = "ruleLogicalId"
+BUILT: tuple[type, ...] = (
+    RefersTo,
+    Provides,
+    FixedList,
+    Check,
+    Related,
+    Unique,
+    OnlyOnGlobalSegment,
+)
 
 
 class NoVariantError(LookupError):
@@ -184,6 +207,7 @@ class Gen:
     rng: Chooser
     max_depth: int
     extras: bool
+    scope: Scope | None = None
 
     def value(self, node: Node, depth: int, want: Want = ANY) -> Json:
         found: Json
@@ -215,24 +239,106 @@ class Gen:
         self, node: Object, depth: int, force: tuple[tuple[str, ...], ...]
     ) -> Json:
         out: dict[str, Json] = {}
+        later: list[Field] = []
         for f in node.fields:
             below = tuple(p[1:] for p in force if p and p[0] == f.attr)
-            if not self.wanted(f, depth, below):
+            if self.scope is not None and not below and self.deferred(node, f, out):
+                later.extend(() if self.left(node, f) else (f,))
                 continue
-            if f.nullable and not below and chance(self.rng, NULL):
-                out[f.wire] = None
-            else:
-                rest = Want(force=tuple(p for p in below if p))
-                found = capped(most_items(f), self.value(f.node, depth + 1, rest))
-                if found == "" and (f.wire == RULE_ID or any(not p for p in below)):
-                    found = text(self.rng, named=True)
+            found = self.field(f, depth, below)
+            if not isinstance(found, Absent):
                 out[f.wire] = found
+        for f in later:
+            self.conditional(node, out, f, depth)
         if is_qos_rule(node) and chance(self.rng, ROW):
             out = apply_row(out, self.rng)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
                 out[f"__extra_{n}"] = opaque(self.rng, 3)
         return out
+
+    def misplaced(self, f: Field) -> bool:
+        layer = None if self.scope is None else self.scope.layer
+        if layer == "profile" and legacy.is_edge_local(f):
+            return True
+        return layer is not None and layers.misplaced(f, layer)
+
+    def field(self, f: Field, depth: int, below: tuple[tuple[str, ...], ...]) -> Value:
+        if not self.wanted(f, depth, below):
+            return ABSENT
+        if f.nullable and not below and chance(self.rng, NULL):
+            return None
+        rest = Want(force=tuple(p for p in below if p))
+        found = self.counted(f, self.value(f.node, depth + 1, rest), depth)
+        if found == "" and (f.wire == RULE_ID or any(not p for p in below)):
+            return text(self.rng, named=True)
+        return found
+
+    def deferred(self, node: Object, f: Field, out: dict[str, Json]) -> bool:
+        if not self.left(node, f):
+            return f.annotation(UsedOnlyWhen) is not None
+        if f.required and not self.misplaced(f):
+            out[f.wire] = bare(f.node, self.rng)
+        return True
+
+    def left(self, node: Object, f: Field) -> bool:
+        return self.misplaced(f) or any(
+            f.attr == b.attr for b in fields_reaching(node, BUILT)
+        )
+
+    def counted(self, f: Field, found: Json, depth: int) -> Json:
+        found = capped(most_items(f), found)
+        most, node = f.annotation(MostItems), f.node
+        if self.scope is None or most is None or not is_list(found):
+            return found
+        if not isinstance(node, List):
+            return found
+        held = list(found)
+        for _ in range(ATTEMPTS):
+            if len(held) >= most.least:
+                break
+            if isinstance(node.identity, Keyed):
+                item = self.fresh(node, held, depth + 1)
+            else:
+                item = self.element(node, depth + 1)
+            if not isinstance(item, Absent) and not (
+                isinstance(node.item, Scalar) and holds(held, item)
+            ):
+                held.append(item)
+        return held
+
+    def active(self, node: Object, out: dict[str, Json], used: UsedOnlyWhen) -> bool:
+        assert self.scope is not None
+        named = node.by_wire_or_key.get(used.field)
+        now = out.get(used.field, ABSENT) if named is None else named.held_value(out)
+        if isinstance(now, Absent) and named is not None:
+            now = default_of(named, self.scope)
+
+        def among(values: tuple[Json, ...]) -> bool:
+            held = not isinstance(now, Absent)
+            return held and any(same_json(now, v) for v in values)
+
+        return not ((used.values and not among(used.values)) or among(used.unless))
+
+    def conditional(
+        self, node: Object, out: dict[str, Json], f: Field, depth: int
+    ) -> None:
+        used = f.annotation(UsedOnlyWhen)
+        assert used is not None
+        if not self.active(node, out, used):
+            return
+        if not used.required:
+            if self.wanted(f, depth, ()):
+                out[f.wire] = self.counted(f, self.value(f.node, depth + 1), depth)
+            return
+        for _ in range(ATTEMPTS):
+            if isinstance(f.node, Scalar):
+                found = scalar(f.node, self.rng, named=True)
+            else:
+                found = self.counted(f, self.value(f.node, depth + 1), depth)
+            if found not in (None, ""):
+                out[f.wire] = found
+                return
 
     def element(self, node: List, depth: int) -> Json:
         if node.item_nullable and chance(self.rng, NULL):
@@ -326,6 +432,22 @@ class Gen:
             value = {**value, named.wire: scalar(named.node, self.rng)}
         parts = [] if shape is None else [w for w, _ in key_parts(shape.key, variant)]
         yield from shapes(value, parts, self.rng)
+
+
+def bare(node: Node, rng: Chooser) -> Json:
+    match node:
+        case Object():
+            return {f.wire: bare(f.node, rng) for f in node.fields if f.required}
+        case Map():
+            return {}
+        case List() | Tuple():
+            return []
+        case Scalar():
+            return scalar(node, rng, named=True)
+        case Union():
+            return bare(node.variants[0], rng)
+        case Opaque():
+            return None
 
 
 def generate(

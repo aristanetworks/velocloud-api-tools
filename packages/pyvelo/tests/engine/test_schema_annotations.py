@@ -74,14 +74,15 @@ def test_a_qos_rule_id_is_server_owned() -> None:
     )
 
 
-def test_an_old_world_class_has_legacy_markers_and_no_layering() -> None:
+def test_an_old_world_class_has_legacy_markers_and_only_placement_layering() -> None:
     fields = [
         f
         for cls in reachable_classes((DeviceSettingsData,))
         for f in schema_of(cls).fields
     ]
     assert any(f.annotation(LegacyOverrideFlag) for f in fields)
-    assert not any(f.annotation(Layering) for f in fields)
+    layerings = {f.annotation(Layering) for f in fields} - {None}
+    assert layerings == {Layering("edge_only"), Layering("profile_only")}
 
 
 def test_a_layered_class_has_no_legacy_markers() -> None:

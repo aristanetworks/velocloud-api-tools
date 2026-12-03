@@ -65,9 +65,11 @@ from .base import (
     same_json,
 )
 from .fields import (
+    AddedKeys,
     ConfigContext,
     FixedList,
     _service_type,  # pyright: ignore[reportPrivateUsage]  # the core engines share it
+    get_added_keys,
     get_fixed_list,
     get_key_spec,
     get_name_of,
@@ -1948,6 +1950,8 @@ def _new_keyed_item(  # noqa: PLR0913, PLR0917 (existing: split it when it next 
     """
     parts = key if isinstance(key, tuple) else (key,)
     for key_path, part in zip(spec.key_paths, parts, strict=True):
+        if part is None:
+            continue
         given = _patch_value(item_type.fields, body, key_path)
         if given is None or str(given) != str(part):
             body = _inject_key_path(body, key_path, part)
@@ -2248,6 +2252,8 @@ class _ListSpec:
     """The model type of the values of a map, when it has one."""
     map_key: TypeAdapter[object] | None
     """Validates the key of a new entry of a map."""
+    added_keys: AddedKeys | None
+    """The keys a new entry of a map may take, when the map limits them."""
     name_identity: type[object] | None
     """What the one-part key of a keyed list is the ``NameOf``, if it is one."""
     fixed: FixedList | None
@@ -2290,6 +2296,7 @@ def _list_spec(field_info: FieldInfo) -> _ListSpec | None:
         element,
         map_type,
         map_key,
+        get_added_keys(field_info) if kind == "map" else None,
         _key_name_of(item_type, key_paths[0]) if len(key_paths) == 1 else None,
         get_fixed_list(field_info) if kind == "keyed" and item_type else None,
         key_spec is not None and key_spec.fold_case,
@@ -4696,7 +4703,15 @@ def _new_map_key(spec: _ListSpec, text: str, where: Path) -> object:
         )
     if spec.map_key is None:
         raise AssertionError("a map has no key adapter")
-    return _validated(spec.map_key.validate_python, text, (), where)
+    key = _validated(spec.map_key.validate_python, text, (), where)
+    if spec.added_keys is not None and key not in spec.added_keys.keys:
+        known = ", ".join(sorted(spec.added_keys.keys))
+        raise PatchError(
+            f"invalid value: {text!r} is not a key this map takes; one of {known}",
+            where,
+            "invalid_value",
+        )
+    return key
 
 
 def _body(op: ItemOp) -> dict[object, object]:

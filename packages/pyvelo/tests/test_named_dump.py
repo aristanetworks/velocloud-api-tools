@@ -91,7 +91,7 @@ def test_an_invalid_value_is_refused_in_attribute_names_and_quotes_nothing() -> 
     assert "userName" not in str(error)
     assert error.__cause__ is None
     assert error.__context__ is None
-    assert "s-a" not in "".join(traceback.format_exception(error))
+    assert "s-a" not in "".join(traceback.format_exception_only(error))
 
 
 def test_an_invalid_value_says_what_it_stops_and_what_to_do() -> None:

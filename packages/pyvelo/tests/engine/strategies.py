@@ -100,6 +100,7 @@ from .document_support import (
     qos,
     qos_rule_place,
 )
+from .ds_typical import kept_addresses, own_layer, typical_document, typical_parts
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
@@ -141,7 +142,7 @@ PROPERTY_SETTINGS = settings(
     ],
 )
 
-LAW_MODULES: tuple[str, ...] = ("QOS", "firewall")
+LAW_MODULES: tuple[str, ...] = ("QOS", "firewall", "deviceSettings")
 
 type Option = st.SearchStrategy[tuple[Step, Node]]
 
@@ -276,9 +277,19 @@ def values(node: Node, *, max_depth: int = 6) -> st.SearchStrategy[Json]:
     )
 
 
-def documents(root: Object) -> st.SearchStrategy[Json]:
+def drawn(
+    root: Object, rng: Chooser, *, max_depth: int = 6, layer: Layer | None = None
+) -> Json:
+    found = typical_document(root, rng, layer)
+    if found is None:
+        drawn = generate(root, rng, max_depth=max_depth, extras=True)
+        found = typical_parts(root, drawn)
+    return own_layer(root, found, layer)
+
+
+def documents(root: Object, layer: Layer | None = None) -> st.SearchStrategy[Json]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: generate(root, rng, extras=True)
+        lambda rng: drawn(root, rng, layer=layer)
     )
 
 
@@ -287,7 +298,7 @@ def edited(root: Object, doc: Json) -> st.SearchStrategy[Json]:
 
 
 def _document_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
-    doc = generate(root, rng, max_depth=max_depth, extras=True)
+    doc = drawn(root, rng, max_depth=max_depth)
     return doc, edit(root, doc, rng)
 
 
@@ -331,10 +342,10 @@ def _with_segment_ids(raw: Json) -> Json:
 
 
 def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
-    raw = generate(root, rng, max_depth=max_depth, extras=True)
+    raw = drawn(root, rng, max_depth=max_depth)
     if any(root is held for held in _SEGMENT_ROOTS):
         raw = _with_segment_ids(raw)
-    return raw, edit(root, strip_extras(raw), rng)
+    return raw, typical_parts(root, edit(root, strip_extras(raw), rng))
 
 
 def raw_and_edits(
@@ -768,7 +779,7 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root))
+    s = draw(documents(root, layer))
     t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
@@ -949,7 +960,8 @@ def _expressible(
     root: Object, s: Json, scope: Scope, rng: Chooser
 ) -> tuple[Json, Json] | None:
     for _ in range(_ATTEMPTS):
-        t = strip_secrets(root, edit(root, s, rng))
+        t = own_layer(root, strip_secrets(root, edit(root, s, rng)), scope.layer)
+        t = kept_addresses(root, s, t)
         try:
             return t, document(root, diff(root, s, t, scope), s, scope)
         except DocumentError as error:
@@ -966,7 +978,8 @@ def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     form = rng.randrange(1, 5)
     event(f"patch form {form}")
     if form == 1:
-        t = strip_secrets(root, edit(root, stripped, rng))
+        t = own_layer(root, strip_secrets(root, edit(root, stripped, rng)), scope.layer)
+        t = kept_addresses(root, stripped, t)
         return strip_extras(named(root, t, scope))
     found = _expressible(root, stripped, scope, rng)
     if found is None:
@@ -1491,7 +1504,7 @@ def three_way_cases(
             return ordered
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     ctx = Context(scope, names=names)
-    s = strip_secrets(root, draw(documents(root)))
+    s = own_layer(root, strip_secrets(root, draw(documents(root, layer))), layer)
     try:
         before = draw(patches(root, s, scope))
         applied = target(root, before, s, ctx=ctx)

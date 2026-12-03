@@ -5,11 +5,31 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final, final
+from typing import Final, Literal, cast, final, get_origin
 
-from pyvelo.engine.annotations import Check, FixedList, Provides, RefersTo
+from pyvelo.engine import layers
+from pyvelo.engine.annotations import (
+    Check,
+    FixedList,
+    MostItems,
+    OnlyOnGlobalSegment,
+    Provides,
+    RefersTo,
+    Related,
+    Unique,
+    UsedOnlyWhen,
+)
 from pyvelo.engine.findings import Finding, Severity
-from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list, same_json
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.engine.normalize import default_of, holds_default
 from pyvelo.engine.pairing import ListKeys, key_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
@@ -18,11 +38,24 @@ from pyvelo.engine.places import (
     entry_place,
     field_place,
     item_place,
+    object_children,
     root_place,
     tuple_place,
     variant,
 )
-from pyvelo.engine.schema import List, Map, Object, Tuple, fields_reaching, reaches
+from pyvelo.engine.schema import (
+    Field,
+    List,
+    Map,
+    Node,
+    Object,
+    Positional,
+    Scalar,
+    Tuple,
+    fields_reaching,
+    reaches,
+    required_items_below,
+)
 from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
 from pyvelo.engine.text import KeyValue, key_text
 
@@ -32,8 +65,19 @@ type Sets = Mapping[SetKey, frozenset[Member]]
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
+RULE_REPAIRS: Final = ("deviceSettings",)
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
-_MARKS: Final = (RefersTo, Provides, FixedList, Check)
+_MARKS: Final = (
+    RefersTo,
+    Provides,
+    FixedList,
+    Check,
+    MostItems,
+    UsedOnlyWhen,
+    OnlyOnGlobalSegment,
+    Related,
+    Unique,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +85,7 @@ class Located:
     path: Path
     set: SetKey
     member: Member
+    in_use: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,47 +195,128 @@ class _Pending:
     refers: RefersTo
     value: Json
     segment: int | None
+    in_use: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _Within:
+    segment: int | None
+    holders: tuple[dict[str, Json], ...] = ()
+
+
+def _segment_of(value: Json) -> int | None:
+    found = _member(value)
+    if not isinstance(found, int):
+        return None
+    return 0 if found == -1 else found
+
+
+def _segment_at(key: str, within: _Within) -> int | None:
+    held = next((h[key] for h in reversed(within.holders) if key in h), ABSENT)
+    if isinstance(held, Absent):
+        return 0 if within.segment is None else within.segment
+    return _segment_of(held)
+
+
+def _number(value: Json | Absent) -> int | None:
+    found = None if isinstance(value, Absent) else _member(value)
+    return found if isinstance(found, int) else None
+
+
+def _same_member(a: Json, b: Json) -> bool:
+    found = _member(a)
+    return same_json(a, b) if found is None else found == _member(b)
+
+
+def _broken(related: Related, values: list[Json]) -> bool:
+    first, second = values[0], values[1]
+    match related.rule:
+        case "member_of":
+            return is_list(second) and not any(_same_member(first, v) for v in second)
+        case "differ":
+            return _same_member(first, second)
+        case "at_most" | "at_least_times":
+            low, high = _number(first), _number(second)
+            if low is None or high is None:
+                return False
+            if related.rule == "at_most":
+                return low > high
+            return low < related.factor * high
+
+
+def _fixed(node: Node) -> bool:
+    return isinstance(node, Scalar) and all(
+        get_origin(t) is Literal for t in node.types
+    )
+
+
+def _dotted(item: Json, dotted: str) -> Json | Absent:
+    held: Json | Absent = item
+    for key in dotted.split("."):
+        held = held.get(key, ABSENT) if is_dict(held) else ABSENT
+    return held
+
+
+@functools.cache
+def _judged_fields(node: Object) -> tuple[Field, ...]:
+    reaching = {id(f) for f in fields_reaching(node, _MARKS)}
+    return tuple(
+        f
+        for f in node.fields
+        if id(f) in reaching
+        or layers.misplaced(f, "edge")
+        or layers.misplaced(f, "profile")
+        or layers.placed_below(f.node)
+        or required_items_below(f.node)
+    )
+
+
+def _reaches(node: Node) -> bool:
+    return (
+        reaches(node, _MARKS) or layers.placed_below(node) or required_items_below(node)
+    )
 
 
 @final
 class _Walk:
     def __init__(
-        self, scope: Scope, stored: Mapping[Path, list[Json] | None] | None = None
+        self,
+        scope: Scope,
+        stored: Mapping[Path, list[Json] | None] | None = None,
+        *,
+        inactive: bool = False,
     ) -> None:
         self.scope: Scope = scope
+        self.inactive: bool = inactive
         self.stored: Mapping[Path, list[Json] | None] | None = stored
         self.lists: dict[Path, list[Json] | None] = {}
         self.sets: dict[SetKey, set[Member]] = {}
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
         self.provided: list[Located] = []
+        self.repeats: list[Violation] = []
+        self.unused: int = 0
 
-    def value(
-        self, place: Place, value: Json, trail: _Trail, segment: int | None
-    ) -> None:
-        if not reaches(place.node, _MARKS):
+    def value(self, place: Place, value: Json, trail: _Trail, within: _Within) -> None:
+        if not _reaches(place.node):
             return
         chosen = variant(place, value)
         if chosen is None:
             return
         node = chosen.node
         if isinstance(node, Object) and is_dict(value):
-            self.fields(chosen, node, value, (trail, segment))
+            self.fields(chosen, node, value, (trail, within))
         elif isinstance(node, List) and is_list(value):
-            keyed = _Keyed(chosen, value, self.scope)
-            for index, item in enumerate(value):
-                step = functools.partial(keyed.step, index)
-                at = item_place(chosen, AtStep(index))
-                self.value(at, item, (*trail, step), segment)
+            self.items(chosen, node, value, (trail, within))
         elif isinstance(node, Map) and is_dict(value):
             for key, item in value.items():
                 self.value(
-                    entry_place(chosen, key), item, (*trail, EntryStep(key)), segment
+                    entry_place(chosen, key), item, (*trail, EntryStep(key)), within
                 )
         elif isinstance(node, Tuple) and is_list(value):
             for index, item in enumerate(value[: len(node.items)]):
                 self.value(
-                    tuple_place(chosen, index), item, (*trail, AtStep(index)), segment
+                    tuple_place(chosen, index), item, (*trail, AtStep(index)), within
                 )
 
     def fields(
@@ -198,22 +324,138 @@ class _Walk:
         place: Place,
         node: Object,
         value: dict[str, Json],
-        at: tuple[_Trail, int | None],
+        at: tuple[_Trail, _Within],
     ) -> None:
-        trail, segment = at
+        trail, outer = at
+        within = _Within(outer.segment, (*outer.holders, value))
         top = not place.path.steps
-        for found in fields_reaching(node, _MARKS):
+        for found in _judged_fields(node):
             held = found.held_value(value)
             here = field_place(place, found)
             below = (*trail, FieldStep(found.wire))
-            for annotation in found.annotations:
-                self.annotation(annotation, here, held, below, segment)
-            if isinstance(held, Absent) or not reaches(found.node, _MARKS):
+            if self.misplaced(here, held, below):
                 continue
-            if top and found.wire == SEGMENTS and is_list(held):
-                self.segments(here, held, below)
-            else:
-                self.value(here, held, below, segment)
+            if self.inactive and not self.used(found, (node, value)):
+                self.unused += 1
+                try:
+                    self.walk_field(here, (node, value), (below, within), top=top)
+                finally:
+                    self.unused -= 1
+            elif self.inactive or self.active(found, (node, value), held, below):
+                self.walk_field(here, (node, value), (below, within), top=top)
+
+    def walk_field(
+        self,
+        here: Place,
+        holder: tuple[Object, dict[str, Json]],
+        at: tuple[_Trail, _Within],
+        *,
+        top: bool,
+    ) -> None:
+        found = cast("Field", here.field)
+        held = found.held_value(holder[1])
+        below, within = at
+        for annotation in found.annotations:
+            self.annotation(annotation, here, held, below, within)
+            if isinstance(annotation, Related):
+                self.related(annotation, holder, below)
+        if isinstance(held, Absent) or not _reaches(found.node):
+            return
+        if top and found.wire == SEGMENTS and is_list(held):
+            self.segments(here, held, below)
+        else:
+            self.value(here, held, below, within)
+
+    def items(
+        self, place: Place, node: List, value: list[Json], at: tuple[_Trail, _Within]
+    ) -> None:
+        trail, within = at
+        keyed = _Keyed(place, value, self.scope)
+        positional = isinstance(node.identity, Positional)
+        for index, item in enumerate(value):
+            step = functools.partial(keyed.step, index)
+            here = item_place(place, AtStep(index))
+            if positional:
+                self.incomplete(here, item, (*trail, step))
+            self.value(here, item, (*trail, step), within)
+
+    def incomplete(self, place: Place, item: Json, trail: _Trail) -> None:
+        for wire in missing_required(place, item, self.scope):
+            self.found.append(
+                Violation(_path(trail), "item_incomplete", {"field": wire})
+            )
+
+    def misplaced(self, place: Place, held: Value, trail: _Trail) -> bool:
+        layer, found = self.scope.layer, place.field
+        if isinstance(held, Absent) or layer is None or found is None:
+            return False
+        if self.scope.module not in RULE_REPAIRS:
+            return False
+        if not layers.misplaced(found, layer):
+            return False
+        if not self.plain(place, held):
+            self.found.append(Violation(_path(trail), "wrong_layer"))
+        return True
+
+    def sibling(self, at: tuple[Object, dict[str, Json]], wire: str) -> Value:
+        node, value = at
+        named = node.by_wire_or_key.get(wire)
+        if named is None:
+            return value.get(wire, ABSENT)
+        held = named.held_value(value)
+        return default_of(named, self.scope) if isinstance(held, Absent) else held
+
+    def used(self, found: Field, at: tuple[Object, dict[str, Json]]) -> bool:
+        used = found.annotation(UsedOnlyWhen)
+        if used is None:
+            return True
+        now = self.sibling(at, used.field)
+
+        def among(values: tuple[Json, ...]) -> bool:
+            held = not isinstance(now, Absent)
+            return held and any(same_json(now, v) for v in values)
+
+        return not ((used.values and not among(used.values)) or among(used.unless))
+
+    def active(
+        self,
+        found: Field,
+        at: tuple[Object, dict[str, Json]],
+        held: Value,
+        trail: _Trail,
+    ) -> bool:
+        if not self.used(found, at):
+            return False
+        used = found.annotation(UsedOnlyWhen)
+        if (
+            used is not None
+            and used.required
+            and (isinstance(held, Absent) or held in (None, ""))
+        ):
+            self.found.append(Violation(_path(trail), "active_field_missing"))
+        return True
+
+    def related(
+        self, related: Related, at: tuple[Object, dict[str, Json]], trail: _Trail
+    ) -> None:
+        node = at[0]
+        named = [node.by_wire_or_key.get(wire) for wire in related.fields]
+        if any(f is not None and not self.used(f, at) for f in named):
+            return
+        values = [self.sibling(at, wire) for wire in related.fields]
+        held: list[Json] = [
+            v for v in values if not isinstance(v, Absent) and v is not None
+        ]
+        if len(held) < len(values) or any(
+            same_json(v, n) for v in held for n in related.none
+        ):
+            return
+        if _broken(related, held):
+            data: dict[str, Json] = {
+                "rule": related.rule,
+                "fields": list(related.fields),
+            }
+            self.found.append(Violation(_path(trail), "relation_broken", data))
 
     def segments(self, place: Place, items: list[Json], trail: _Trail) -> None:
         chosen = variant(place, items)
@@ -223,7 +465,7 @@ class _Walk:
         for index, item in enumerate(items):
             step = functools.partial(keyed.step, index)
             at = item_place(chosen, AtStep(index))
-            self.value(at, item, (*trail, step), _segment_number(item))
+            self.value(at, item, (*trail, step), _Within(_segment_number(item)))
 
     def annotation(
         self,
@@ -231,24 +473,131 @@ class _Walk:
         place: Place,
         held: Json | Absent,
         trail: _Trail,
-        segment: int | None,
+        within: _Within,
     ) -> None:
         match annotation:
             case RefersTo() if not isinstance(held, Absent) and held is not None:
-                if held not in annotation.none:
-                    self.pending.append(_Pending(trail, annotation, held, segment))
+                self.refers(annotation, place, held, trail, within)
             case Provides() if not isinstance(held, Absent):
-                self.provides(annotation, place, held, (trail, segment))
+                self.provides(annotation, place, held, (trail, within.segment))
             case FixedList():
                 self.fixed(annotation, place, held, trail)
             case Check() if not isinstance(held, Absent):
                 path = _path(trail)
+                judged = within.holders[-1] if annotation.holder else held
                 self.found.extend(
                     Violation(path, rule, dict(data))
-                    for rule, data in annotation.fn(held)
+                    for rule, data in annotation.fn(judged)
                 )
+            case MostItems() if is_list(held):
+                self.counted(annotation, held, trail)
+            case OnlyOnGlobalSegment() if not isinstance(held, Absent):
+                if within.segment not in (None, 0) and not self.plain(place, held):
+                    self.found.append(Violation(_path(trail), "global_segment_only"))
+            case Unique() if not isinstance(held, Absent):
+                self.unique(annotation, place, held, (trail, within))
             case _:
                 pass
+
+    def refers(
+        self,
+        refers: RefersTo,
+        place: Place,
+        held: Json,
+        trail: _Trail,
+        within: _Within,
+    ) -> None:
+        segment = within.segment
+        if refers.scope == "segment" and refers.segment_at is not None:
+            segment = _segment_at(refers.segment_at, within)
+            if segment is None:
+                return
+        chosen = variant(place, held)
+        if is_list(held) and chosen is not None and isinstance(chosen.node, List):
+            keyed = _Keyed(chosen, held, self.scope)
+            values = [
+                ((*trail, functools.partial(keyed.step, i)), item)
+                for i, item in enumerate(held)
+            ]
+        else:
+            values = [(trail, held)]
+        self.pending.extend(
+            _Pending(at, refers, value, segment, in_use=not self.unused)
+            for at, value in values
+            if value is not None and value not in refers.none
+        )
+
+    def counted(self, most: MostItems, held: list[Json], trail: _Trail) -> None:
+        if most.count is not None and len(held) > most.count:
+            data: dict[str, Json] = {"most": most.count}
+            self.found.append(Violation(_path(trail), "too_many_items", data))
+        if len(held) < most.least:
+            data = {"least": most.least}
+            self.found.append(Violation(_path(trail), "too_few_items", data))
+
+    def plain(self, place: Place, value: Json) -> bool:
+        """Whether *value* is its field's model default form, on any layer."""
+        model = Scope(None, self.scope.module)
+        named = place.field
+        if named is not None and not isinstance(default_of(named, model), Absent):
+            if (value is None and not named.nullable) or holds_default(
+                place, value, model
+            ):
+                return True
+            defaulted = True
+        else:
+            defaulted = False
+        chosen = variant(place, value)
+        if chosen is None:
+            return False
+        if isinstance(chosen.node, Object) and is_dict(value):
+            return all(
+                child.field is not None and self.plain(child, value[key])
+                for key, child in object_children(chosen, value)
+            )
+        if is_list(value) or is_dict(value):
+            return not value
+        return not defaulted and (value in (None, "") or _fixed(chosen.node))
+
+    def unique(
+        self,
+        unique: Unique,
+        place: Place,
+        held: Json,
+        at: tuple[_Trail, _Within],
+    ) -> None:
+        trail, within = at
+        if is_list(held):
+            keyed = _Keyed(place, held, self.scope)
+            items = [
+                (functools.partial(keyed.step, i), item) for i, item in enumerate(held)
+            ]
+        elif is_dict(held):
+            items = [(EntryStep(k), item) for k, item in held.items()]
+        else:
+            return
+        seen: set[tuple[int | None, str]] = set()
+        for step, item in items:
+            values = [_dotted(item, p) for p in unique.paths]
+            if any(isinstance(v, Absent) or v in (None, "") for v in values):
+                continue
+            segment = None
+            if unique.scope == "segment":
+                holders = (*within.holders, item) if is_dict(item) else within.holders
+                key = unique.segment_at
+                segment = (
+                    within.segment
+                    if key is None
+                    else _segment_at(key, _Within(within.segment, holders))
+                )
+                if segment is None:
+                    continue
+            shown = cast("Json", values[0] if len(values) == 1 else values)
+            text = json.dumps(shown, sort_keys=True)
+            if (segment, text) in seen:
+                data: dict[str, Json] = {"value": shown}
+                self.found.append(Violation(_path((*trail, step)), "not_unique", data))
+            seen.add((segment, text))
 
     def provides(
         self,
@@ -286,6 +635,11 @@ class _Walk:
     ) -> None:
         path = _path(trail)
         self.lists[path] = held if is_list(held) else None
+        if is_list(held):
+            self.repeats.extend(
+                Violation(path, "fixed_list_item_repeated", {"key": _key_json(key)})
+                for key in dict.fromkeys(_keyed(place, held, self.scope)[1])
+            )
         if self.stored is None or path not in self.stored:
             return
         before = self.stored[path]
@@ -316,9 +670,12 @@ class _Walk:
                     data: dict[str, Json] = {"key": _key_json(key), "field": changed}
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
 
-    def references(self, sets: Sets) -> None:
+    def references(self, sets: Sets, *, whole: bool) -> None:
+        named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
+            if not whole and refers.set not in named:
+                continue
             segment = pending.segment if refers.scope == "segment" else None
             member = _member(pending.value)
             held = sets.get((refers.set, segment), frozenset())
@@ -334,9 +691,11 @@ def _walked(
     data: Json,
     scope: Scope,
     stored: Mapping[Path, list[Json] | None] | None = None,
+    *,
+    inactive: bool = False,
 ) -> _Walk:
-    walk = _Walk(scope, stored)
-    walk.value(root_place(root), data, (), None)
+    walk = _Walk(scope, stored, inactive=inactive)
+    walk.value(root_place(root), data, (), _Within(None))
     return walk
 
 
@@ -349,11 +708,32 @@ def provided(root: Object, data: Json, scope: Scope) -> Sets:
     return _frozen(_walked(root, data, scope).sets)
 
 
+def missing_required(place: Place, item: Value, scope: Scope) -> tuple[str, ...]:
+    """The required fields an item at *place* leaves out, by wire name."""
+    chosen = variant(place, item) if is_dict(item) else None
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(item):
+        return ()
+    obj, layer = chosen.node, scope.layer
+    stated = {f.wire for key in item if (f := obj.by_key(key)) is not None}
+    return tuple(
+        f.wire
+        for f in obj.fields
+        if f.required
+        and f.wire not in stated
+        and (layer is None or not layers.misplaced(f, layer))
+    )
+
+
+def fixed_repeats(root: Object, data: Json, scope: Scope) -> tuple[Violation, ...]:
+    """Each key a fixed list of *data* holds more than once."""
+    return tuple(_walked(root, data, scope).repeats)
+
+
 def located(
     root: Object, data: Json, scope: Scope
 ) -> tuple[tuple[Located, ...], tuple[Located, ...]]:
-    """What the data provides, and what it refers to, each where it is."""
-    walk = _walked(root, data, scope)
+    """What the data provides, and what it refers to, each where it is, used or not."""
+    walk = _walked(root, data, scope, inactive=True)
     referred: list[Located] = []
     for pending in walk.pending:
         refers = pending.refers
@@ -361,7 +741,12 @@ def located(
         if member is not None:
             segment = pending.segment if refers.scope == "segment" else None
             referred.append(
-                Located(_path(pending.trail), (refers.set, segment), member)
+                Located(
+                    _path(pending.trail),
+                    (refers.set, segment),
+                    member,
+                    in_use=pending.in_use,
+                )
             )
     return tuple(walk.provided), tuple(referred)
 
@@ -400,20 +785,30 @@ def _order(found: Violation) -> tuple[tuple[tuple[int, str | int], ...], str, st
     )
 
 
-def violations(
+def violations(  # noqa: PLR0913 (whether every provider is loaded decides references)
     root: Object,
     data: Json,
     scope: Scope,
     sets: Sets = _NO_SETS,
     *,
     stored: Json | Absent,
+    whole: bool | None = None,
 ) -> tuple[Violation, ...]:
-    """Each declared rule *data* breaks; its fixed lists are compared with *stored*."""
+    """Each rule *data* breaks; a set nothing loaded holds is judged only if *whole*."""
     lists = None if isinstance(stored, Absent) else _walked(root, stored, scope).lists
     walk = _walked(root, data, scope, lists)
-    walk.references(_joined(walk.sets, sets))
+    every = scope.layer == "profile" if whole is None else whole
+    walk.references(_joined(walk.sets, sets), whole=every)
     unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
     return tuple(sorted(unique.values(), key=_order))
+
+
+def too_many(field: Field, value: Json) -> int | None:
+    """The most items *field* holds, when *value* has more."""
+    most = field.annotation(MostItems)
+    if most is None or most.count is None or not is_list(value):
+        return None
+    return most.count if len(value) > most.count else None
 
 
 def judge(

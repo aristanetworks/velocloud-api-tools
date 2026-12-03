@@ -8,13 +8,12 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceSfpDsl,
 )
-from pyvelo.client.models.configuration.device_settings.segment import SegmentRoutes
 from pyvelo.core import VcoModel
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, document, nest, target
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -157,11 +156,11 @@ def test_a_change_of_kind_writes_the_new_object_whole() -> None:
     assert doc == {"dslSettings": vdsl}
 
 
-def test_a_positional_list_edit_writes_the_list_value() -> None:
+def test_a_positional_list_edit_writes_each_item_whole() -> None:
     s: Json = {"hops": [{"address": "a", "weight": 1}, {"address": "b", "weight": 2}]}
     t: Json = {"hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]}
     doc = written(HOPS, s, t, UNSCOPED)
-    assert doc == {"hops": [{}, {"address": "c"}]}
+    assert doc == t
 
 
 def test_a_removed_field_with_a_default_writes_the_default() -> None:
@@ -224,14 +223,6 @@ def test_a_change_of_variant_at_an_untagged_union_is_not_expressible() -> None:
     s: Json = {"choice": {"gamma": 1}}
     t: Json = {"choice": {"delta": 2}}
     assert refusal(LOOSE, s, t, UNSCOPED).path == Path((FieldStep("choice"),))
-
-
-def test_a_change_of_variant_the_stored_keys_still_pick_is_not_expressible() -> None:
-    root = schema_of(SegmentRoutes)
-    s: Json = {"nsd": [{"name": "a", "nextHop": ["10.0.0.1"]}]}
-    t: Json = {"nsd": [{"name": "a", "metric": 3}]}
-    error = refusal(root, s, t, Scope("edge", "deviceSettings"))
-    assert error.path == Path((FieldStep("nsd"), AtStep(0)))
 
 
 def test_a_value_set_to_null_reads_back_as_null() -> None:
@@ -393,7 +384,7 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(("edge", "profile")))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root))
+    s = draw(documents(root, layer))
     t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:

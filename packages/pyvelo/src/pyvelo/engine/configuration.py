@@ -81,20 +81,27 @@ def _sets(
     return joined
 
 
+def profile_sets(profile: Mapping[str, Json]) -> Sets:
+    """The set members a profile's modules provide, for its edges' references."""
+    return _sets("profile", profile)
+
+
 def judge_save(
     kind: Literal["edge", "profile"],
     stored: Mapping[str, Json],
     ends: Mapping[str, Json],
-    inherited: Sets = _NO_SETS,
+    inherited: Sets | None = None,
 ) -> tuple[Finding, ...]:
     """Each rule the save breaks; one the stored data breaks too is a warning."""
-    was, now = _sets(kind, stored, inherited), _sets(kind, ends, inherited)
+    whole = kind == "profile" or inherited is not None
+    joined = _NO_SETS if inherited is None else inherited
+    was, now = _sets(kind, stored, joined), _sets(kind, ends, joined)
     found: list[Finding] = []
     for module, raw in stored.items():
         root, scope = _root(module), Scope(kind, module)
         held = raw if is_dict(raw) else ABSENT
-        before = violations(root, raw, scope, was, stored=held)
-        after = violations(root, ends[module], scope, now, stored=held)
+        before = violations(root, raw, scope, was, stored=held, whole=whole)
+        after = violations(root, ends[module], scope, now, stored=held, whole=whole)
         found.extend(judged(_unit_path(module), before, after))
     return tuple(found)
 
@@ -108,6 +115,7 @@ class _Planning:
     facts: Facts
     ctx: Context
     profile: Mapping[str, Json]
+    loaded: bool
     before: Mapping[str, Json]
     findings: list[Finding]
     bases: Mapping[str, Json]
@@ -174,7 +182,8 @@ class _Planning:
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
-        self.findings.extend(judge_save(self.kind, stored, ends, self.facts.inherited))
+        inherited = self.facts.inherited if self.loaded else None
+        self.findings.extend(judge_save(self.kind, stored, ends, inherited))
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
@@ -413,8 +422,8 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     reads: Mapping[str, RowRead] | None = None,
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
-    if kind == "edge" and profile:
-        facts = replace(facts, inherited=_sets("profile", profile))
+    if kind == "edge" and profile is not None:
+        facts = replace(facts, inherited=profile_sets(profile))
     planning = _Planning(
         kind,
         configuration_id,
@@ -423,6 +432,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         facts,
         ctx,
         profile or {},
+        profile is not None,
         before or {},
         [],
         _bases(kind, units, profile or {}),

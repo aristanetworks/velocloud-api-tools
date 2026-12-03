@@ -6,7 +6,7 @@ Zscaler, VNFs and more.
 """
 
 import uuid
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal
 
 from pydantic import MISSING, Field, PrivateAttr, SerializeAsAny
 
@@ -23,12 +23,12 @@ from pyvelo.core import (
     EdgeOnly,
     NoneIsFalse,
     NoneIsMissing,
-    Positional,
     ProfileOnly,
     Secret,
     VcoModel,
 )
 from pyvelo.core.fields import (
+    AddedKeys,
     KeyField,
     Lenient,
     OverrideFlag,
@@ -37,6 +37,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine import annotations as rules
 
 from .common import (
     DeviceSettingsRef,
@@ -45,6 +46,7 @@ from .common import (
     SnmpV3AuthenticationAlgorithm,
     SnmpV3EncryptionAlgorithm,
 )
+from .families import FAMILIES
 from .lan import LanInterface, LanSettings
 from .routed_interface import RoutedInterface
 from .segment import DeviceSegment
@@ -62,7 +64,9 @@ class EdgeHaSettings(VcoModel):
     interface: Annotated[str, EdgeOnly] = "GE1"
     unique_lan_macs: Annotated[bool, Alias("vmacoverride"), EdgeOnly] = False
     unique_wan_macs: Annotated[bool, Alias("wanmacoverride"), EdgeOnly] = False
-    nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, Positional()] = MISSING
+    nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, KeyField("instance_id")] = (
+        MISSING
+    )
     ha_graceful_switchover: Annotated[bool, EdgeOnly] = False
     ha_failover_count: Annotated[float, EdgeOnly] = 7
     preempt_switchover: Annotated[bool, Alias("preEmptSwitchover"), EdgeOnly] = False
@@ -86,14 +90,28 @@ class EdgeBfdSettings(VcoModel):
 
 class LoopbackOspf(VcoModel):
     enabled: bool = False
-    area: tuple[int | str] | list[Any] = Field(default_factory=list)
+    area: Annotated[
+        list[int | str],
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.MostItems(1, least=1),
+        rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
+    ] = Field(default_factory=list)
+
+
+class LoopbackOspfV6(LoopbackOspf):
+    area: Annotated[
+        list[int | str],
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.MostItems(1, least=1),
+        rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
+    ] = Field(default_factory=list)
 
 
 class LoopbackV6Detail(VcoModel):
     cidr_ip: str = ""
     cidr_prefix: Literal[128] = 128
     advertise: Annotated[bool, NoneIsFalse] = True
-    ospf: LoopbackOspf = Field(default_factory=LoopbackOspf)
+    ospf: LoopbackOspfV6 = Field(default_factory=LoopbackOspfV6)
 
 
 class LoopbackInterface(VcoModel):
@@ -133,7 +151,12 @@ class NtpServer(VcoModel):
     override: Annotated[bool, OverrideFlag] = True
     enabled: bool = False
     authentication: Literal["NONE", "MD5"] = "NONE"
-    keys: list[Md5AuthKey] = Field(default_factory=list)
+    keys: Annotated[
+        list[Md5AuthKey],
+        KeyField("key_number"),
+        rules.UsedOnlyWhen("authentication", ("MD5",)),
+        rules.MostItems(least=1),
+    ] = Field(default_factory=list)
 
 
 class RadioSettingsItem(VcoModel):
@@ -148,7 +171,7 @@ class RadioSettingsItem(VcoModel):
 
 class RadioSettings(VcoModel):
     country: str
-    radios: Annotated[list[RadioSettingsItem], Positional()] = Field(
+    radios: Annotated[list[RadioSettingsItem], KeyField("radio_id")] = Field(
         default_factory=list
     )
 
@@ -188,9 +211,7 @@ class GlobalIpv6Settings(VcoModel):
 class EdgeSnmpV2c(VcoModel):
     enabled: bool = False
     community: Annotated[str, Secret()] = ""
-    community_list: Annotated[list[str], Positional(), Secret()] = Field(
-        default_factory=list
-    )
+    community_list: Annotated[list[str], Secret()] = Field(default_factory=list)
     allowed_ips: Annotated[list[str], Alias("allowedIp")] = Field(default_factory=list)
 
 
@@ -211,7 +232,7 @@ class SnmpV3User(VcoModel):
 
 class EdgeSnmpV3(VcoModel):
     enabled: bool = False
-    users: Annotated[list[SnmpV3User], Positional()] = Field(default_factory=list)
+    users: Annotated[list[SnmpV3User], KeyField("name")] = Field(default_factory=list)
 
 
 class EdgeSnmp(VcoModel):
@@ -260,7 +281,9 @@ class EdgeZscaler(VcoModel):
     config_: Annotated[ZscalerConfig, Alias("config")] = Field(
         default_factory=ZscalerConfig
     )
-    deployment: dict[str, Any] | MISSING = MISSING
+    deployment: Annotated[dict[str, Any] | MISSING, rules.Layering("edge_only")] = (
+        MISSING
+    )
 
 
 class EdgeAutoSimSwitchover(VcoModel):
@@ -287,31 +310,6 @@ class ModelInterfaces(VcoModel):
     lan: ModelLanInterfaces
 
 
-EdgeModelClass = Literal[
-    "edge500",
-    "edge5X0",
-    "edge510",
-    "edge515",
-    "edge510lte",
-    "edge6X0",
-    "edge610lte",
-    "me6200",
-    "edge710",
-    "edge7105g",
-    "edge7X0",
-    "edge840",
-    "edge1000",
-    "edge1000qat",
-    "edge3X00",
-    "edge3X10",
-    "edge4100",
-    "edge5100",
-    "virtual",
-]
-
-EDGE_MODEL_CLASSES: set[str] = set(get_args(EdgeModelClass))
-
-
 def _empty_string_to_zscaler(v: Any) -> Any:
     return EdgeZscaler() if v == "" else v
 
@@ -331,9 +329,13 @@ class DeviceSettingsData(VcoModel):
         default_factory=EdgeHaSettings
     )
     lan: LanSettings
-    loopback_interfaces: Annotated[dict[str, LoopbackInterface], EdgeOnly] = Field(
-        default_factory=dict
-    )
+    loopback_interfaces: Annotated[
+        dict[str, LoopbackInterface],
+        EdgeOnly,
+        rules.Layering("edge_only"),
+        rules.Unique(("cidrIp",), scope="segment", segment_at="segmentId"),
+        rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
+    ] = Field(default_factory=dict)
     ntp: Annotated[Ntp | MISSING, ContextDefault(edge=MISSING, profile=Ntp)] = MISSING
     ntp_server: Annotated[
         NtpServer | MISSING, ContextDefault(edge=MISSING, profile=NtpServer)
@@ -352,9 +354,12 @@ class DeviceSettingsData(VcoModel):
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None, EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
-    models: Annotated[dict[EdgeModelClass, ModelInterfaces], ProfileOnly] = Field(
-        default_factory=dict
-    )
+    models: Annotated[
+        dict[str, ModelInterfaces],
+        ProfileOnly,
+        rules.Layering("profile_only"),
+        AddedKeys(FAMILIES),
+    ] = Field(default_factory=dict)
     segments: Annotated[
         list[DeviceSegment],
         KeyField("segment.name", alt="segment.segment_id", lasting=True),
@@ -366,7 +371,9 @@ class DeviceSettingsData(VcoModel):
     zscaler: Annotated[EdgeZscaler, Lenient(_empty_string_to_zscaler)] = Field(
         default_factory=EdgeZscaler
     )
-    auto_sim_switchover: Annotated[EdgeAutoSimSwitchover | MISSING, EdgeOnly] = MISSING
+    auto_sim_switchover: Annotated[
+        EdgeAutoSimSwitchover | MISSING, EdgeOnly, rules.Layering("edge_only")
+    ] = MISSING
     cc_firewall: Annotated[
         EdgeCcFirewall | MISSING, ContextDefault(edge=MISSING, profile=EdgeCcFirewall)
     ] = MISSING

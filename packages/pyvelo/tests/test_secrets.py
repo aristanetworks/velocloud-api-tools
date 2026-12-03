@@ -1495,11 +1495,16 @@ def test_snmp_users_keep_their_passphrases_and_an_edited_one_restates_its_own() 
     assert restored["snmp"]["snmpv2c"] == {"communityList": [OLD, NEW]}
     assert restored["snmp"]["snmpv3"]["users"] == [users[1], users[0]]
     shown_users[0]["privacy"] = True
+    restored = cast(
+        "dict[str, Any]", restore_secrets(DeviceSettingsData, document, stored)
+    )
+    assert restored["snmp"]["snmpv3"]["users"][0]["passphrase"] == NEW
+    shown_users[0]["name"] = "u3"
     with pytest.raises(NamedDocumentError) as caught:
         _ = restore_secrets(DeviceSettingsData, document, stored)
     assert caught.value.path == "snmp.v3.users[#0].passphrase"
     assert str(caught.value).startswith(
-        'snmp.v3.users[#0].passphrase: holds the mask "***", and the stored item'
+        'snmp.v3.users[#0].passphrase: holds the mask "***", and there is no stored'
     )
     assert OLD not in str(caught.value)
     assert NEW not in str(caught.value)

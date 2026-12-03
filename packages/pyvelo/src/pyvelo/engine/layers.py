@@ -1,3 +1,4 @@
+import functools
 from typing import Literal
 
 from pyvelo.engine import legacy
@@ -24,7 +25,17 @@ from pyvelo.engine.places import (
     object_children,
     variant,
 )
-from pyvelo.engine.schema import Field, Group, Keyed, List, Map, Object
+from pyvelo.engine.schema import (
+    Field,
+    Group,
+    Keyed,
+    List,
+    Map,
+    Node,
+    Object,
+    Tuple,
+    Union,
+)
 
 _PRESENCE = Presence()
 
@@ -62,6 +73,42 @@ def writable(field: Field, layer: Layer | None) -> bool:
             return False
         case _:
             return True
+
+
+def misplaced(field: Field, layer: Layer) -> bool:
+    """Whether the field belongs only to the other layer."""
+    found = kind(field)
+    return (found, layer) in {("edge_only", "profile"), ("profile_only", "edge")}
+
+
+_PLACED: tuple[LayerKind, ...] = ("edge_only", "profile_only")
+
+
+def _inner(node: Node) -> tuple[Node, ...]:
+    match node:
+        case List(item) | Map(_, item):
+            return (item,)
+        case Tuple(items):
+            return items
+        case Union(variants):
+            return variants
+        case _:
+            return ()
+
+
+def _placed_below(node: Node, seen: frozenset[type]) -> bool:
+    if not isinstance(node, Object):
+        return any(_placed_below(n, seen) for n in _inner(node))
+    if node.cls in seen:
+        return False
+    inner = seen | {node.cls}
+    return any(kind(f) in _PLACED or _placed_below(f.node, inner) for f in node.fields)
+
+
+@functools.cache
+def placed_below(node: Node) -> bool:
+    """Whether a field of only one layer is at or below *node*."""
+    return _placed_below(node, frozenset())
 
 
 def inherits_here(field: Field, scope: Scope) -> bool:
