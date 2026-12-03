@@ -133,7 +133,9 @@ def _edge_profile(edge: Json, facts: Facts) -> Target | int | None:
     if edge.lower() in facts.clusters:
         return NOTHING
     fact = facts.edges.get(edge.lower())
-    return ("edges", edge.lower()) if fact is None else fact.profile
+    if fact is None or fact.profile is None:
+        return ("edges", edge.lower())
+    return fact.profile
 
 
 def _part(
@@ -204,7 +206,8 @@ class Presence:
                     cfg, frozenset()
                 )
             case ("edges", str(edge)):
-                return edge in self.state.facts.edges
+                fact = self.state.facts.edges.get(edge)
+                return fact is not None and fact.profile is not None
             case _:
                 return False
 

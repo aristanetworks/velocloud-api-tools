@@ -597,7 +597,7 @@ def _settings_row(
             "deviceSettings",
             unit.raw,
             document,
-            replace(ctx, scope=Scope("profile", "deviceSettings")),
+            ctx,
             refs=dict(unit.refs),
             before=before,
             facts=facts,
@@ -696,16 +696,18 @@ async def plan_configuration_document(
     if configuration_id is None:
         raise LookupError("the configuration read has no ID to plan its save against")
     ctx = Context(names=registry, route_services=facts)
-    settings_row = (
-        None
-        if edge
-        else _settings_row(
-            units.get("deviceSettings"),
-            documents.get("deviceSettings"),
-            ctx,
-            (before or {}).get("deviceSettings"),
-            facts,
-        )
+    held = {name: unit.raw for name, unit in _units(profile).items()} if edge else None
+    scoped = replace(
+        ctx,
+        scope=Scope("edge" if edge else "profile", "deviceSettings"),
+        profile=(held or {}).get("deviceSettings", ABSENT),
+    )
+    settings_row = _settings_row(
+        units.get("deviceSettings"),
+        documents.get("deviceSettings"),
+        scoped,
+        (before or {}).get("deviceSettings"),
+        facts,
     )
     added = _hubs_added(units.get("deviceSettings"), settings_row, configuration_id)
     edges, profile_segments = await _profile_segments(client, target, facts, added)
@@ -719,7 +721,6 @@ async def plan_configuration_document(
         facts, edges=edges, profile_segments=profile_segments, hub_users=users
     )
     ctx = Context(names=registry, route_services=facts)
-    held = {name: unit.raw for name, unit in _units(profile).items()} if edge else None
     plan = plan_configuration(
         "edge" if edge else "profile",
         configuration_id,

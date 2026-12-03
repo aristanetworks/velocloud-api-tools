@@ -1393,9 +1393,11 @@ def stacks_read(client: MockVcoClient) -> list[Any]:
     ]
 
 
-async def test_an_edge_plan_reads_only_its_own_stack() -> None:
+@pytest.mark.parametrize("documents", [{}, {"deviceSettings": {}}])
+async def test_an_edge_plan_reads_only_its_own_stack(documents: Any) -> None:
     client = await _profile_with_a_used_hub()
-    _ = await plan_configuration_document(client, ModuleTarget(edge_id=BRANCH_EDGE), {})
+    target = ModuleTarget(edge_id=BRANCH_EDGE)
+    _ = await plan_configuration_document(client, target, documents)
     assert stacks_read(client) == [BRANCH_EDGE]
 
 
@@ -1408,6 +1410,81 @@ async def test_a_profile_plan_reads_the_stack_of_each_hub_it_adds() -> None:
     documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
     _ = await plan_configuration_document(client, TARGETS["profile"], documents)
     assert stacks_read(client) == [HUB_B.id]
+
+
+HUB_PROFILE: Final = 70
+HUB_CONFIG: Final = 71
+
+
+def _hub_b_on_a_profile_without_global(client: MockVcoClient) -> None:
+    (settings,) = [
+        row["data"]
+        for row in client.store.rows.values()
+        if row["name"] == "deviceSettings"
+    ]
+    client.store.add_configuration(
+        {
+            "id": HUB_PROFILE,
+            "name": "Hub profile",
+            "modules": [
+                make_module_json(
+                    "deviceSettings",
+                    {**settings, "segments": [ds_entry(GUEST)]},
+                    module_id=HUB_PROFILE + 100,
+                    configuration_id=HUB_PROFILE,
+                )
+            ],
+        }
+    )
+    client.store.add_configuration(
+        {"id": HUB_CONFIG, "name": "Edge Specific Profile of Hub-B", "modules": []}
+    )
+    client.store.add_stack(HUB_CONFIG, HUB_PROFILE, edge_id=HUB_B.id)
+
+
+def _adding_hub_b(segment: str, *, flags: bool = False) -> Any:
+    added: Any = {
+        HUB_B.logical_id: {"_op": "add", "name": HUB_B.name, "type": "edgeHub"}
+    }
+    vpn: Any = {"hub_edges": {"vpn_hubs": added}}
+    if flags:
+        vpn = {"enabled": True, "hub_edges": {"enabled": True, "vpn_hubs": added}}
+    return {"deviceSettings": {"segments": {segment: {"vpn": vpn}}}}
+
+
+def _requires_hub_b(findings: Any) -> list[Any]:
+    return [
+        f
+        for f in findings
+        if f.severity == "refusal" and HUB_B.logical_id in repr(f.data).lower()
+    ]
+
+
+async def test_an_edge_plan_adding_a_hub_its_profile_lacks_is_refused() -> None:
+    client = await _profile_with_a_used_hub()
+    _hub_b_on_a_profile_without_global(client)
+    planned = await plan_configuration_document(
+        client,
+        ModuleTarget(edge_id=BRANCH_EDGE),
+        _adding_hub_b(GLOBAL_NAME, flags=True),
+    )
+    assert stacks_read(client) == [BRANCH_EDGE, HUB_B.id]
+    (refused,) = _requires_hub_b(planned.plan.findings)
+    assert refused.rule == "cycle"
+    assert {
+        "requires": f"configurations[{HUB_PROFILE}].device_settings.segments[0]"
+    } in (refused.data["waits_on"])
+
+
+async def test_a_profile_plan_whose_hub_stack_read_fails_refuses_that_hub() -> None:
+    client = await _profile_with_a_used_hub()
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], _adding_hub_b(GLOBAL_NAME)
+    )
+    assert stacks_read(client) == [HUB_B.id]
+    assert [(f.rule, f.data) for f in _requires_hub_b(planned.plan.findings)] == [
+        ("cycle", {"waits_on": [{"requires": f"edges[{HUB_B.logical_id}]"}]})
+    ]
 
 
 async def test_a_profile_plan_reads_its_device_settings_document_once(
