@@ -416,6 +416,14 @@ async def test_a_business_policy_save_is_replayed_under_either_module_name(
     assert engine_save_parity.SEEN == {NODE: []}
 
 
+def test_a_hub_the_store_holds_no_stack_for_is_read_on_the_profile_under_save() -> None:
+    client = world()
+    client.store.stacks.clear()
+    capture = Capture(NODE, target={"layer": "profile", "profile_config_id": CONFIG})
+    support.hubs_on_the_profile(capture, client)
+    assert client.store.stacks == {None: (CONFIG, CONFIG)}
+
+
 def _call(hub: int) -> dict[str, Any]:
     return {"method": "edge/enableEdgeForEdgeHub", "params": {"id": hub}}
 

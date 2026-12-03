@@ -15,7 +15,6 @@ from pyvelo.client.engine_save import (
     ModuleTarget,
     plan_configuration_document,
 )
-from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json
@@ -75,7 +74,6 @@ ORDER: Final = "<order>"
 EMPTY: Final = "<empty>"
 UPDATE: Final = "configuration/updateConfigurationModule"
 INSERT: Final = "configuration/insertConfigurationModule"
-STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 @dataclass
@@ -1070,6 +1068,13 @@ def _module_of(request: _Request) -> str:
     )
 
 
+def hubs_on_the_profile(capture: Capture, client: MockVcoClient) -> None:
+    if capture.target["layer"] != "profile":
+        return
+    profile = capture.target["profile_config_id"]
+    _ = client.store.stacks.setdefault(None, (profile, profile))
+
+
 async def replay_lines(capture: Capture) -> list[Line]:
     reason, kept = unreplayable(capture)
     module = capture.first_module or "-"
@@ -1090,12 +1095,7 @@ async def replay_lines(capture: Capture) -> list[Line]:
         return served
 
     client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (serves the segments the old save was served)
-    if not client.store.stacks:
-
-        async def no_stack(_request: object) -> object:
-            raise VcoOperationError(STACK, "validationError")
-
-        client.get_edge_configuration_stack = no_stack  # pyright: ignore[reportAttributeAccessIssue] (answers as the VCO does for an unknown edge)
+    hubs_on_the_profile(capture, client)
     documents = {MODULES[each.module]: document_of(each) for each in kept}
     target = target_of(capture, client)
     try:
