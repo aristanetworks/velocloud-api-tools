@@ -1019,3 +1019,102 @@ def test_a_cycle_lists_deleted_facts_in_todays_order() -> None:
             },
         ),
     )
+
+
+ROLE_UNIT_PATH: Final = Path((FieldStep("hub_roles"),))
+HUB_ROLE_PATH: Final = Path((ItemStep((HUB_A.logical_id, CONFIG, GLOBAL[0], "hub")),))
+
+
+def test_a_rule_added_through_a_hub_whose_role_is_disabled_is_refused_after_the_rule() -> (  # noqa: E501 (a long test name)
+    None
+):
+    rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "QOS": segments(qos_entry(GLOBAL)),
+    }
+    wanted = {"QOS": segments(qos_entry(GLOBAL, rules=[rule]))}
+    role_key = key(HUB_A, "hub")
+    held = {role_key: entry(HUB_A, "hub")}
+    plan = plan_of(
+        stored, wanted, (RoleEdit(role_key, held[role_key], None),), held=held
+    )
+    assert [modules_of(r) for r in plan.rounds] == [["QOS"]]
+    assert plan.findings == (
+        Finding(
+            ROLE_UNIT_PATH,
+            HUB_ROLE_PATH,
+            "cycle",
+            "refusal",
+            {"waits_on": [{"referred_by": {"unit": "QOS", "path": RULE_HUB}}]},
+        ),
+    )
+
+
+def test_a_role_of_an_unknown_kind_is_refused_and_what_needs_it_waits() -> None:
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}
+    role_key = key(HUB_A, "hub")
+    other = {**entry(HUB_A, "hub"), "kind": "other"}
+    plan = plan_of(stored, wanted, (RoleEdit(role_key, None, other),))
+    assert plan.rounds == ((),)
+    hub_path = Path(
+        (
+            FieldStep("segments"),
+            ItemStep(GLOBAL[1]),
+            FieldStep("vpn"),
+            FieldStep("edgeToEdgeHub"),
+            FieldStep("vpnHubs"),
+            ItemStep(HUB_A.logical_id),
+        )
+    )
+    assert plan.findings == (
+        Finding(
+            ROLE_UNIT_PATH,
+            HUB_ROLE_PATH,
+            "role_kind_unknown",
+            "refusal",
+            {"hub": HUB_A.logical_id, "role": "hub"},
+        ),
+        Finding(
+            Path((FieldStep("deviceSettings"),)),
+            hub_path,
+            "cycle",
+            "refusal",
+            {
+                "waits_on": [
+                    {"requires": f"hub_roles[{HUB_A.logical_id}, {CONFIG}, 0, hub]"}
+                ]
+            },
+        ),
+    )
+
+
+def test_a_rule_added_before_a_stored_one_is_listed_in_list_order_when_stuck() -> None:
+    first = backhaul_rule("First", backhaul_entry(HUB_A, SERVICE))
+    first["ruleLogicalId"] = "77777777-7777-4777-8777-777777777777"
+    rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "QOS": segments(qos_entry(GLOBAL, rules=[rule])),
+    }
+    wanted = {"QOS": segments(qos_entry(GLOBAL, rules=[first, rule]))}
+    role_key = key(HUB_A, "hub")
+    held = {role_key: entry(HUB_A, "hub")}
+    plan = plan_of(
+        stored, wanted, (RoleEdit(role_key, held[role_key], None),), held=held
+    )
+    assert [modules_of(r) for r in plan.rounds] == [["QOS"]]
+    by_first: Json = {
+        "referred_by": {"unit": "QOS", "path": RULE_HUB.replace("Backhaul", "First")}
+    }
+    by_rule: Json = {"referred_by": {"unit": "QOS", "path": RULE_HUB}}
+    assert plan.findings == (
+        Finding(
+            ROLE_UNIT_PATH,
+            HUB_ROLE_PATH,
+            "cycle",
+            "refusal",
+            {"waits_on": [by_first, by_rule]},
+        ),
+    )
