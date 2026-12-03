@@ -95,6 +95,12 @@ class Source(Protocol):
 
     def write(self, at: "At", op: Write) -> object: ...
 
+    def current(self, at: "At") -> "At": ...
+
+    def anchor(self, parent: "At", child: "At", item: Json, index: int, /) -> "At": ...
+
+    def index_of(self, items: list[Json], item: Json, hint: int, /) -> int | None: ...
+
 
 @final
 class _Stored:
@@ -116,6 +122,15 @@ class _Stored:
     def write(self, at: "At", op: Write) -> object:
         raise ViewWriteError(op.what, write_path(at, op))
 
+    def current(self, at: "At") -> "At":
+        return at
+
+    def anchor(self, _parent: "At", child: "At", _item: Json, _index: int, /) -> "At":
+        return child
+
+    def index_of(self, items: list[Json], item: Json, hint: int, /) -> int | None:
+        return hint if 0 <= hint < len(items) and items[hint] is item else None
+
 
 def _no_profile() -> Value:
     return ABSENT
@@ -131,6 +146,8 @@ class At:
     default: Value = ABSENT
     defaults: tuple[tuple[Path, Json], ...] = ()
     locked: tuple[Path, PlaceRefusal] | None = None
+    anchor: object = None
+    stored: bool = False
 
 
 def held(at: At) -> tuple[Value, bool]:
@@ -207,7 +224,7 @@ def _read(here: At, value: Value) -> object:
     chosen = variant(here.place, value)
     if chosen is None:
         return None
-    node = _node(here, chosen)
+    node = _node(replace(here, stored=isinstance(here.default, Absent)), chosen)
     if node is not None:
         return node
     if field is not None and owner is not None:
@@ -216,11 +233,19 @@ def _read(here: At, value: Value) -> object:
 
 
 class Node:
-    __slots__: ClassVar[tuple[str, ...]] = ("_at",)
-    _at: At  # pyright: ignore[reportUninitializedInstanceVariable] (set through object.__setattr__)
+    __slots__: ClassVar[tuple[str, ...]] = ("_made",)
+    _made: At  # pyright: ignore[reportUninitializedInstanceVariable] (set through object.__setattr__)
 
     def __init__(self, at: At) -> None:
-        object.__setattr__(self, "_at", at)
+        object.__setattr__(self, "_made", at)
+
+    @property
+    def _at(self) -> At:
+        made = self._made
+        found = made.source.current(made)
+        if found is not made:
+            object.__setattr__(self, "_made", found)
+        return found
 
     def _held(self) -> tuple[Value, bool]:
         return held(self._at)
@@ -235,12 +260,19 @@ class Node:
         return functools.cache(lambda: counterpart(place, above(), step, edge, scope))
 
     def _child(
-        self, place: Place, value: Value, profile: _Profile, *, defaulted: bool
+        self,
+        place: Place,
+        value: Json,
+        profile: _Profile,
+        *,
+        defaulted: bool,
+        index: int = -1,
     ) -> object:
+        here = self._at
         default = value if defaulted else ABSENT
-        at = replace(
-            self._at, place=place, profile=profile, owner=None, default=default
-        )
+        at = replace(here, place=place, profile=profile, owner=None, default=default)
+        if not defaulted:
+            at = here.source.anchor(here, at, value, index)
         return _read(at, value)
 
     def _copy(self) -> object:
@@ -259,7 +291,7 @@ class Node:
 
     @override
     def __repr__(self) -> str:
-        return f"<{type(self).__name__} at {self._at.place.path.steps}>"
+        return f"<{type(self).__name__} at {self._made.place.path.steps}>"
 
 
 def _copied(value: object) -> object:
@@ -315,6 +347,7 @@ class ObjectNode(Node):
             owner=obj,
             default=default,
             locked=locked,
+            stored=False,
         )
         if inherits_here(field, self._at.scope):
             return OwnedNode(at)
@@ -346,7 +379,9 @@ class ListNode(Node):
         step = self._keys().step(items, index)
         place = item_place(self._at.place, step)
         profile = self._below(step, items[index])
-        return self._child(place, items[index], profile, defaulted=defaulted)
+        return self._child(
+            place, items[index], profile, defaulted=defaulted, index=index
+        )
 
     def position(self, selector: str | int) -> int | None:
         items = self._items()
@@ -387,7 +422,23 @@ class ListNode(Node):
         return len(self._items())
 
     def __iter__(self) -> Iterator[object]:
-        return (self.item_at(index) for index in range(len(self._items())))
+        found, defaulted = self._held()
+        held = list(found) if is_list(found) else []
+        if defaulted:
+            return (self.item_at(index) for index in range(len(held)))
+        return self._following(held)
+
+    def _following(self, held: list[Json]) -> Iterator[object]:
+        hint = 0
+        for at, item in enumerate(held):
+            if not (is_dict(item) or is_list(item)):
+                place = item_place(self._at.place, AtStep(at))
+                yield self._child(place, item, _no_profile, defaulted=False)
+                continue
+            index = self._at.source.index_of(self._items(), item, hint)
+            if index is not None:
+                hint = index + 1
+                yield self.item_at(index)
 
     def __getitem__(self, index: int | slice | str) -> object:
         if isinstance(index, str):

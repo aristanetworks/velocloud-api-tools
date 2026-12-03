@@ -1,13 +1,12 @@
 import contextlib
 from collections.abc import Callable, Generator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import cast, final
 
 from pyvelo.engine.diff import (
     Add,
     Edit,
-    EditError,
     Locator,
     Move,
     Remove,
@@ -28,7 +27,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.layers import inherits_here, refused_at
 from pyvelo.engine.pairing import ListKeys, alt_of, key_of
-from pyvelo.engine.paths import AtStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, entry_place
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
@@ -98,9 +97,59 @@ def _one_anchor(*given: object) -> None:
         raise TypeError("give at most one of before, after, first or last")
 
 
+class _Stale(Exception):  # noqa: N818 (internal signal, never raised out of the draft)
+    pass
+
+
+@dataclass(slots=True, eq=False)
+class _Anchor:
+    """An item or map entry, found by the identity of its object in the copy."""
+
+    parent: "_Anchor | None"
+    holder: tuple[FieldStep | EntryStep, ...]
+    place: Place
+    item: Json
+    key: str | int | None
+    path: tuple[Step, ...] | None
+    depth: int
+    hint: int
+    version: int
+
+
+def _moved(path: Path, depth: int, prefix: tuple[Step, ...]) -> Path:
+    return Path((*prefix[: min(len(path.steps), depth)], *path.steps[depth:]))
+
+
+def _rebased(at: At, depth: int, prefix: tuple[Step, ...]) -> At:
+    locked = (
+        None
+        if at.locked is None
+        else (_moved(at.locked[0], depth, prefix), at.locked[1])
+    )
+    return replace(
+        at,
+        place=replace(at.place, path=_moved(at.place.path, depth, prefix)),
+        defaults=tuple((_moved(p, depth, prefix), d) for p, d in at.defaults),
+        locked=locked,
+    )
+
+
+def _stale(path: Path) -> DocumentError:
+    return DocumentError(path, "no_item", {"stale": True})
+
+
 @final
 class _Unit:
-    __slots__ = ("draft", "locator", "raw", "touched", "unit")
+    __slots__ = (
+        "copies",
+        "draft",
+        "locator",
+        "raw",
+        "read",
+        "touched",
+        "unit",
+        "version",
+    )
 
     def __init__(self, draft: "Draft", unit: Unit, raw: Json) -> None:
         self.draft: Draft = draft
@@ -108,18 +157,99 @@ class _Unit:
         self.raw: Json = raw
         self.locator: Locator = Locator(unit.root, raw, unit.scope)
         self.touched: bool = False
+        self.copies: dict[int, Json] = {}
+        self.version: int = 0
+        self.read: dict[Path, Value] = {}
 
     def _open(self) -> None:
         if self.draft.closed:
             raise DraftClosed
 
+    def current(self, at: At) -> At:
+        self._open()
+        anchor = at.anchor
+        if isinstance(anchor, _Anchor):
+            try:
+                prefix = self.found(anchor)
+            except _Stale:
+                raise _stale(at.place.path) from None
+            if at.place.path.steps[: anchor.depth] != prefix:
+                at = _rebased(at, anchor.depth, prefix)
+        if at.stored and isinstance(self.json_at(at.place.path), Absent):
+            raise _stale(at.place.path)
+        return at
+
+    def found(self, anchor: _Anchor) -> tuple[Step, ...]:
+        if anchor.version == self.version:
+            if anchor.path is None:
+                raise _Stale
+            return anchor.path
+        anchor.version, anchor.path = self.version, None
+        anchor.item = self.copies.get(id(anchor.item), anchor.item)
+        if anchor.parent is None:
+            base, holder = (), self.locator.value
+        else:
+            base, holder = self.found(anchor.parent), anchor.parent.item
+        for step in anchor.holder:
+            key = step.wire if isinstance(step, FieldStep) else str(step.key)
+            if not is_dict(holder) or key not in holder:
+                raise _Stale
+            holder = holder[key]
+        anchor.path = (*base, *anchor.holder, self.step(anchor, holder))
+        return anchor.path
+
+    def step(self, anchor: _Anchor, holder: Json) -> Step:
+        if anchor.key is not None:
+            if not is_dict(holder) or holder.get(str(anchor.key)) is not anchor.item:
+                raise _Stale
+            return EntryStep(anchor.key)
+        index = (
+            self.locator.position(holder, anchor.item, anchor.hint)
+            if is_list(holder)
+            else None
+        )
+        if index is None or not is_list(holder):
+            raise _Stale
+        anchor.hint = index
+        return self.locator.keys(anchor.place, holder).step(holder, index)
+
+    def anchor(self, parent: At, child: At, item: Json, index: int) -> At:
+        if not (is_dict(item) or is_list(item)):
+            return child
+        above = parent.anchor if isinstance(parent.anchor, _Anchor) else None
+        holder = parent.place.path.steps[0 if above is None else above.depth :]
+        steps = [s for s in holder if isinstance(s, FieldStep | EntryStep)]
+        if len(steps) != len(holder):
+            return child
+        last = child.place.path.steps[-1]
+        key = last.key if isinstance(last, EntryStep) else None
+        path = child.place.path.steps
+        made = _Anchor(
+            parent=above,
+            holder=tuple(steps),
+            place=parent.place,
+            item=item,
+            key=key,
+            path=path,
+            depth=len(path),
+            hint=index,
+            version=self.version,
+        )
+        return replace(child, anchor=made)
+
+    def index_of(self, items: list[Json], item: Json, hint: int) -> int | None:
+        self._open()
+        return self.locator.position(items, self.copies.get(id(item), item), hint)
+
     def json_at(self, path: Path) -> Value:
         self._open()
-        return self.locator.value_at(path)
+        found = self.read.get(path, self)
+        if found is self:
+            found = self.read[path] = self.locator.value_at(path)
+        return cast("Value", found)
 
     def keys(self, place: Place, path: Path) -> ListKeys:
-        self._open()
-        items = self.locator.value_at(path)
+        items = self.json_at(path)
         if is_list(items):
             return self.locator.keys(place, items)
         return ListKeys(place, [], self.unit.scope)
@@ -129,15 +259,23 @@ class _Unit:
 
     def change(self, at: At, edit: Edit) -> None:
         if not self.touched:
-            self.locator = Locator(self.unit.root, copy_json(self.raw), self.unit.scope)
+            copied = copy_json(self.raw, self.copies)
+            self.locator = Locator(self.unit.root, copied, self.unit.scope)
             self.touched = True
-        for path, default in at.defaults:
-            if isinstance(self.locator.value_at(path), Absent):
-                self.locator.change(Set(path, ABSENT, default))
+        self.version += 1
+        self.read.clear()
+        done: list[Set] = []
         try:
+            for path, default in at.defaults:
+                if isinstance(self.locator.value_at(path), Absent):
+                    made = Set(path, ABSENT, default)
+                    self.locator.change(made)
+                    done.append(made)
             self.locator.change(edit)
-        except EditError:
-            raise DocumentError(edit.path, "no_item") from None
+        except BaseException:
+            for made in reversed(done):
+                self.locator.change(Set(made.path, made.after, ABSENT))
+            raise
 
     def write(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
         self._open()

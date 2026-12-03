@@ -47,9 +47,15 @@ def same_json(a: object, b: object) -> bool:
     return a == b
 
 
-def copy_json[V: Value](value: V) -> V:
+def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:
+    """A deep copy; *copies*, if given, maps each copied container's id to its copy."""
+    made: Json
     if is_list(value):
-        return cast("V", [copy_json(item) for item in value])
-    if is_dict(value):
-        return cast("V", {key: copy_json(item) for key, item in value.items()})
-    return value
+        made = [copy_json(item, copies) for item in value]
+    elif is_dict(value):
+        made = {key: copy_json(item, copies) for key, item in value.items()}
+    else:
+        return value
+    if copies is not None:
+        copies[id(value)] = made
+    return cast("V", made)

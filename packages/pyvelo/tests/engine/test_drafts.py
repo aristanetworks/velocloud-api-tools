@@ -9,7 +9,16 @@ from pyvelo.client.models.configuration.firewall import FirewallOutboundRule
 from pyvelo.client.models.enterprise import DomainAddressEntry
 from pyvelo.client.schemas.enterprise import AddressObjectGroup
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
+from pyvelo.engine.diff import (
+    Add,
+    Edit,
+    EditError,
+    Locator,
+    Move,
+    Remove,
+    Replace,
+    Set,
+)
 from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit, edit_one
 from pyvelo.engine.json import ABSENT, Json, copy_json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
@@ -357,6 +366,199 @@ def test_a_removal_no_document_can_state_is_refused() -> None:
     assert d.edits() == {
         FIREWALL: (Set(Path((FieldStep("syslog_forwarding"),)), True, ABSENT),)  # noqa: FBT003 (a stored value)
     }
+
+
+def stale(raised: pytest.ExceptionInfo[DocumentError], path: Path) -> None:
+    assert raised.value.rule == "no_item"
+    assert raised.value.path == path
+    assert raised.value.data == {"stale": True}
+
+
+def test_a_positional_node_stays_on_its_item_after_an_insert_before_it() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Web"), fw_rule("Mail"))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        second = rules[1]
+        rules.insert(0, rule("First"))
+        second.logging_enabled = True
+        assert [r.logging_enabled for r in rules] == [False, False, True, False]
+        assert second.logging_enabled is True
+    (replaced,) = d.edits()[FIREWALL]
+    assert isinstance(replaced, Replace)
+    after = cast("list[dict[str, Json]]", replaced.after)
+    assert [i.get("loggingEnabled") for i in after] == [None, None, True, None]
+
+
+def test_a_keyless_item_node_stays_on_its_item_after_an_insert_before_it() -> None:
+    raw: Json = {
+        "name": "Hosts",
+        "type": "address_group",
+        "data": [
+            {"ip": "10.0.0.1", "rule_type": "exact", "mask": "255.255.255.255"},
+            {"ip": "10.0.0.2", "rule_type": "exact", "mask": "255.255.255.255"},
+        ],
+    }
+    with edit_one(AddressObjectGroup, raw) as (group, _):
+        second = cast("Any", group.data[1])
+        group.data.insert(0, DomainAddressEntry(domain="example.com"))
+        second.mask = "255.255.255.0"
+        assert [cast("Any", e).ip for e in group.data[1:]] == ["10.0.0.1", "10.0.0.2"]
+        assert cast("Any", group.data[2]).mask == "255.255.255.0"
+        assert cast("Any", group.data[1]).mask == "255.255.255.255"
+
+
+def test_a_repeated_name_node_stays_on_its_item_after_a_move() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Web"), fw_rule("Mail"))
+    with profile_edit(raw) as (fw, _):
+        rules = fw.segment("Global Segment").outbound
+        second = rules[1]
+        first = rules[0]
+        items(rules).move("Mail", first=True)
+        second.logging_enabled = True
+        first.match.destination_ip = "10.0.0.9"
+        assert [r.logging_enabled for r in rules] == [False, False, True]
+        assert rules[1].match.destination_ip == "10.0.0.9"
+        assert rules[2].match.destination_ip == "any"
+
+
+def test_a_node_follows_its_own_rename_then_edits_that_item() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Mail"))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        web = items(rules)["Web"]
+        match = web.match
+        web.name = "Web2"
+        web.logging_enabled = True
+        match.destination_ip = "10.0.0.9"
+        assert web.name == "Web2"
+        assert items(rules)["Web2"].logging_enabled is True
+        assert items(rules)["Web2"].match.destination_ip == "10.0.0.9"
+        assert "Web" not in items(rules)
+    added = next(e for e in d.edits()[FIREWALL] if isinstance(e, Add))
+    assert cast("dict[str, Any]", added.item)["name"] == "Web2"
+    assert cast("dict[str, Any]", added.item)["loggingEnabled"] is True
+    assert cast("dict[str, Any]", added.item)["match"]["dip"] == "10.0.0.9"
+
+
+def test_a_node_of_a_deleted_item_raises_on_read_and_write() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Mail"), fw_rule("Dns"))
+    web_path = OUTBOUND.child(ItemStep("Web"))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        web = items(rules)["Web"]
+        match = web.match
+        mail = items(rules)["Mail"]
+        del items(rules)["Web"]
+        for read in (lambda: web.logging_enabled, lambda: web.name):
+            with pytest.raises(DocumentError) as raised:
+                _ = read()
+            stale(raised, web_path)
+        with pytest.raises(DocumentError) as written:
+            web.logging_enabled = True
+        stale(written, web_path)
+        with pytest.raises(DocumentError) as below:
+            _ = match.destination_ip
+        stale(below, web_path.child(FieldStep("match")))
+        rules[0] = rule("Mail2")
+        with pytest.raises(DocumentError) as replaced:
+            _ = mail.name
+        stale(replaced, OUTBOUND.child(ItemStep("Mail")))
+        assert [r.name for r in rules] == ["Mail2", "Dns"]
+    assert sorted(names(d.edits()[FIREWALL])) == ["Add", "Remove", "Remove"]
+
+
+def test_a_child_list_of_a_deleted_item_raises() -> None:
+    with profile_edit(firewall(fw_rule("Web"))) as (fw, _):
+        guest = fw.segment("Guest")
+        outbound = guest.outbound
+        del items(fw.segments)["Guest"]
+        with pytest.raises(DocumentError) as raised:
+            _ = len(outbound)
+        stale(
+            raised,
+            Path((FieldStep("segments"), ItemStep("Guest"), FieldStep("outbound"))),
+        )
+        with pytest.raises(DocumentError):
+            outbound.append(rule("Mail"))
+
+
+def test_a_map_entry_node_after_its_delete_raises() -> None:
+    raw: Json = {
+        "segments": [{"segment": GLOBAL}],
+        "loopbackInterfaces": {"lo0": {"cidrIp": "10.0.0.1"}},
+    }
+    lo0 = Path((FieldStep("loopbackInterfaces"), EntryStep("lo0")))
+    with edit_one(DeviceSettingsData, raw, layer="edge") as (ds, _):
+        loopbacks = ds.loopback_interfaces
+        kept = loopbacks["lo0"]
+        del loopbacks["lo0"]
+        with pytest.raises(DocumentError) as raised:
+            _ = kept.cidr_ip
+        stale(raised, lo0)
+        loopbacks["lo0"] = LoopbackInterface(cidr_ip="10.0.0.9")
+        with pytest.raises(DocumentError) as replaced:
+            kept.cidr_ip = "10.0.0.3"
+        stale(replaced, lo0)
+        assert loopbacks["lo0"].cidr_ip == "10.0.0.9"
+
+
+def test_a_refused_line_leaves_the_copy_and_its_keys_as_they_were(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    change = Locator.change
+
+    def fails_after_defaults(self: Locator, made: Edit) -> None:
+        if isinstance(made, Set) and made.path.steps[-1] == FieldStep("enabled"):
+            raise EditError(made, "refused for the test")
+        change(self, made)
+
+    with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        rules.append(rule("Mail"))
+        monkeypatch.setattr(Locator, "change", fails_after_defaults)
+        with pytest.raises(EditError):
+            fw.services.ssh.enabled = True
+        monkeypatch.setattr(Locator, "change", change)
+        assert items(rules)["Mail"].name == "Mail"
+        items(rules).move("Mail", first=True)
+        assert [r.name for r in rules] == ["Mail", "Web"]
+    edits = d.edits()[FIREWALL]
+    assert all(e.path.steps[0] == FieldStep("segments") for e in edits)
+
+
+def test_edits_do_not_depend_on_the_order_of_a_rename_and_a_move() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Mail"))
+    found: list[tuple[Edit, ...]] = []
+    for rename_first in (True, False):
+        with profile_edit(copy_json(raw)) as (fw, d):
+            rules = fw.segment("Global Segment").outbound
+            web = items(rules)["Web"]
+            if rename_first:
+                web.name = "Web2"
+                items(rules).move("Web2", last=True)
+            else:
+                items(rules).move("Web", last=True)
+                web.name = "Web2"
+            web.logging_enabled = True
+        found.append(d.edits()[FIREWALL])
+    assert found[0] == found[1]
+    assert sorted(names(found[0])) == ["Add", "Remove"]
+
+
+def test_deleting_while_iterating_visits_each_item_once() -> None:
+    raw = firewall(*(fw_rule(name) for name in ("A", "B", "C", "D")))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        seen: list[str] = []
+        for r in rules:
+            seen.append(r.name)
+            if r.name in {"A", "C"}:
+                del items(rules)[r.name]
+        assert seen == ["A", "B", "C", "D"]
+        for r in rules:
+            del items(rules)[r.name]
+        assert len(rules) == 0
+    assert names(d.edits()[FIREWALL]) == ["Remove"] * 4
 
 
 @pytest.mark.slow
