@@ -8,6 +8,10 @@ import uuid
 import pytest
 from pydantic import MISSING
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
+from pyvelo.client.models.configuration.device_settings.segment import (
+    NsdEdgeRoute,
+    NsdVcgRoute,
+)
 from pyvelo.core import named_path
 from pyvelo.core.rebase import (
     Key,
@@ -24,6 +28,8 @@ from pyvelo.core.rebase import (
 )
 
 from .test_rebase import Root, Rs, item, seg
+
+u8 = uuid.UUID(int=8)
 
 EXAMPLES: list[tuple[tuple[PathPart, ...], str]] = [
     ((), ""),
@@ -400,9 +406,30 @@ def test_path_segment_is_the_name_of_the_leading_segment() -> None:
     assert path_segment(Path(())) is None
 
 
-def test_a_raw_key_matches_its_parse_only_through_a_declared_text_form() -> None:
+def test_a_gateway_typed_key_part_matches_its_prefixed_text() -> None:
     held = uuid.UUID(int=62)
-    assert same_key(f"gateway{held}", str(held))
-    assert same_key(str(held).upper(), str(held))
-    assert not same_key("gatewayA", "A")
-    assert not same_key(("gatewayA", 1), ("A", 1))
+    assert same_key(f"gateway{held}", str(held), NsdVcgRoute, ("gateway_logical_id",))
+    assert same_key(
+        (str(u8), f"gateway{held}"),
+        (str(u8), str(held)),
+        NsdVcgRoute,
+        ("nsd_logical_id", "gateway_logical_id"),
+    )
+
+
+def test_a_prefixed_gateway_text_does_not_match_a_plain_uuid_or_text_key_part() -> None:
+    held = uuid.UUID(int=62)
+    assert not same_key(f"gateway{held}", str(held), NsdVcgRoute, ("nsd_logical_id",))
+    assert not same_key(f"gateway{held}", str(held), NsdVcgRoute, ("nsd",))
+    assert not same_key(f"gateway{held}", str(held), None, ("gateway_logical_id",))
+    assert not same_key(f"gateway{held}", str(held), NsdEdgeRoute, ("gateway",))
+
+
+def test_a_key_part_keeps_number_and_letter_case_tolerance() -> None:
+    held = uuid.UUID(int=62)
+    assert same_key(str(held).upper(), str(held), NsdVcgRoute, ("nsd_logical_id",))
+    assert same_key(str(held).upper(), str(held), None, ("nsd_logical_id",))
+    assert same_key("5", 5, NsdVcgRoute, ("cost",))
+    assert same_key(24, "24", NsdVcgRoute, ("cidr_prefix",))
+    assert not same_key("gatewayA", "A", NsdVcgRoute, ("gateway_logical_id",))
+    assert not same_key(("gatewayA", 1), ("A", 1), None, ("a", "b"))

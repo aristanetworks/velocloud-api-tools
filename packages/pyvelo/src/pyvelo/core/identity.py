@@ -33,7 +33,6 @@ from pydantic import BeforeValidator, PlainSerializer
 
 from pyvelo.core.enums import ModelNumber, NetworkSegmentType
 from pyvelo.core.mending import backhaul_hub_mending
-from pyvelo.core.text_forms import GATEWAY_PREFIX, parse_gateway_logical_id
 
 if TYPE_CHECKING:
     from pyvelo.core.rebase import Path
@@ -429,6 +428,19 @@ class GatewayName(IdentityKey[GatewayIdentity]):
     """The key of a Gateway by its name."""
 
     value: str
+
+
+GATEWAY_PREFIX: Final = "gateway"
+
+
+def parse_gateway_logical_id(v: Any) -> uuid.UUID:
+    """A gateway logical ID from its text, with or without the prefix."""
+    if isinstance(v, uuid.UUID):
+        return v
+    if isinstance(v, str):
+        return uuid.UUID(v.removeprefix(GATEWAY_PREFIX))
+    message = "a gateway's logical ID is text: 'gateway' followed by a UUID, or a UUID"
+    raise ValueError(message)
 
 
 type GatewayLogicalId = Annotated[

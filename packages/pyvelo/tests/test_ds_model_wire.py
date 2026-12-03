@@ -476,7 +476,7 @@ def test_a_raw_nsd_row_reads_the_same_key_as_its_model() -> None:
     raw_key = _json_item_key(raw, NsdVcgRoute, spec.paths)
     assert raw_key is not None
     assert model_key is not None
-    assert same_key(raw_key, model_key)
+    assert same_key(raw_key, model_key, NsdVcgRoute, spec.paths)
     assert _json_item_key(nsd_via_edge("10.6.0.0", None), NsdEdgeRoute, spec.paths) == (
         u(7),
         None,

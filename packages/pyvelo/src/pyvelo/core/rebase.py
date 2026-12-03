@@ -27,12 +27,12 @@ The result of ``rebase`` may share sub-objects with its inputs. Callers copy.
 
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Self, cast, get_args, get_origin, override
 
 import yaml
-from pydantic import MISSING
+from pydantic import MISSING, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
 
 from pyvelo.engine.text import (
@@ -83,9 +83,8 @@ from .fields import (
     get_key_spec,
     has_override_flag,
 )
-from .layers import Kind, field_kind
+from .layers import Kind, field_kind, inner_adapter
 from .owned import unwrap
-from .text_forms import KEY_TEXT_PARSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,40 +488,59 @@ def _json_item_key(
 
 
 def same_key(
-    raw_key: KeyScalar | KeyValue | None, parsed_key: KeyScalar | KeyValue | None
+    raw_key: KeyScalar | KeyValue | None,
+    parsed_key: KeyScalar | KeyValue | None,
+    model: type[VcoModel] | None,
+    paths: tuple[str, ...],
 ) -> bool:
-    """Whether a key read from raw JSON is the key the parse produced from it.
-
-    Tolerates coercion by the parse: raw ``"0"`` or ``0.0`` is parsed key
-    ``0``, and a raw key in another letter case is the same key (an
-    upper-case UUID string is parsed as a ``UUID``, which is lower case). A
-    composite key is compared part by part.
-
-    This compares a raw item with its own parse at the same position, so a
-    difference of case can only be the parse's. It is not how keys of
-    different items are compared: selectors and ``pair_items`` compare keys
-    exactly, in string form.
-    """
-    if isinstance(raw_key, tuple) or isinstance(parsed_key, tuple):
-        return (
-            isinstance(raw_key, tuple)
-            and isinstance(parsed_key, tuple)
-            and len(raw_key) == len(parsed_key)
-            and all(same_key(r, p) for r, p in zip(raw_key, parsed_key, strict=True))
-        )
-    if raw_key == parsed_key:
-        return True
-    raw_text, parsed_text = str(raw_key), str(parsed_key)
-    if raw_text.casefold() == parsed_text.casefold():
-        return True
-    return any(_parses_to(parse, raw_text, parsed_text) for parse in KEY_TEXT_PARSES)
-
-
-def _parses_to(parse: Callable[[str], object], raw: str, parsed: str) -> bool:
-    try:
-        return str(parse(raw)).casefold() == parsed.casefold()
-    except ValueError:
+    """Whether a raw key is its parsed key, each part read by its field's type."""
+    raw_parts = raw_key if isinstance(raw_key, tuple) else (raw_key,)
+    parsed_parts = parsed_key if isinstance(parsed_key, tuple) else (parsed_key,)
+    if isinstance(raw_key, tuple) != isinstance(parsed_key, tuple) or len(
+        raw_parts
+    ) != len(parsed_parts):
         return False
+    adapters = (
+        [_key_part_adapter(model, path) for path in paths]
+        if model is not None and len(paths) == len(raw_parts)
+        else [None] * len(raw_parts)
+    )
+    return all(
+        _same_part(raw, parsed, adapter)
+        for raw, parsed, adapter in zip(raw_parts, parsed_parts, adapters, strict=True)
+    )
+
+
+def _same_part(
+    raw: KeyScalar | None, parsed: KeyScalar | None, adapter: TypeAdapter[object] | None
+) -> bool:
+    if raw == parsed or _same_text(raw, parsed):
+        return True
+    if adapter is None or raw is None:
+        return False
+    try:
+        value = adapter.validate_python(raw, context={"patch": True})
+    except ValidationError:
+        return False
+    return value is not None and _same_text(key_part(value), parsed)
+
+
+def _same_text(raw: KeyScalar | None, parsed: KeyScalar | None) -> bool:
+    return str(raw).casefold() == str(parsed).casefold()
+
+
+def _key_part_adapter(model: type[VcoModel], path: str) -> TypeAdapter[object] | None:
+    """The validator of the field at dotted *path* of *model*, None if it has none."""
+    *steps, last = path.split(".")
+    step_model: type[VcoModel] | None = model
+    for step in steps:
+        field_info = step_model.model_fields.get(step)
+        step_model = None if field_info is None else _field_model_type(field_info)
+        if step_model is None:
+            return None
+    if last not in step_model.model_fields:
+        return None
+    return inner_adapter(step_model, last)
 
 
 def _keys(items: list[object], node: KeyedList) -> list[KeyValue | None]:
@@ -927,9 +945,11 @@ def _rebase_keyed_list(
     if len(raw) != len(before):
         return None
     for raw_item, before_key in zip(raw, _keys(before, node), strict=True):
-        raw_key = _json_item_key(raw_item, node.item_of(raw_item), node.spec.paths)
+        item_model = node.item_of(raw_item)
+        raw_key = _json_item_key(raw_item, item_model, node.spec.paths)
         if raw_key is not None and (
-            before_key is None or not same_key(raw_key, before_key)
+            before_key is None
+            or not same_key(raw_key, before_key, item_model, node.spec.paths)
         ):
             return None
     pairing = pair_items(before, after, node)

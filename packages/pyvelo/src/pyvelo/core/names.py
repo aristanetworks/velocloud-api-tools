@@ -498,12 +498,15 @@ def _own_keys(keys: list[KeyValue | None], spec: KeySpec) -> dict[_Name, int]:
 
 
 def _positions(
-    parts: tuple[ItemPart, ...], keys: list[KeyValue | None], spec: KeySpec
+    parts: tuple[ItemPart, ...],
+    keys: list[KeyValue | None],
+    spec: KeySpec,
+    side: _Keyed | None,
 ) -> list[int | None]:
     """Where each item of a JSON list is in the models of that list.
 
     *parts* are what names each item of the JSON list there (``item_parts``),
-    and *keys* the keys of the models. The model of an item is at the item's
+    and *keys* the keys of the models of *side*. The model of an item is at the item's
     position where the two lists have one length and every key that names a
     JSON item alone is the key of the model at its position (``same_key``,
     as a rebase checks a document against its parse). Where they are not (a
@@ -511,9 +514,14 @@ def _positions(
     an item is found by its key, where one model has that key; an item its
     position names is then not found, which is None.
     """
-    if len(parts) == len(keys) and all(
-        isinstance(part, int) or (key is not None and same_key(part.value, key))
-        for part, key in zip(parts, keys, strict=True)
+    models = [
+        type(item) if isinstance(item, VcoModel) else None
+        for item in ([] if side is None else side.items)
+    ]
+    if len(parts) == len(keys) == len(models) and all(
+        isinstance(part, int)
+        or (key is not None and same_key(part.value, key, model, spec.paths))
+        for part, key, model in zip(parts, keys, models, strict=True)
     ):
         return list(range(len(parts)))
     own = _own_keys(keys, spec)
@@ -642,8 +650,8 @@ def _list_names(
         read_at = _own_keys(read_keys, spec)
         partner = {i: own[name] for name, i in read_at.items() if name in own}
         return _ListNames(spec, read, edited, read_at, own, partner, own)
-    old_at = _positions(record.old_parts, read_keys, spec)
-    new_at = _positions(record.new_parts, edited_keys, spec)
+    old_at = _positions(record.old_parts, read_keys, spec, read)
+    new_at = _positions(record.new_parts, edited_keys, spec, edited)
     for part, i in zip(record.old_parts, old_at, strict=True):
         if i is not None:
             read_at[_name(part, spec)] = i
