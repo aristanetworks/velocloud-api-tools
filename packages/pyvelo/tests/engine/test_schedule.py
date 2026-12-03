@@ -761,3 +761,22 @@ def test_a_long_chain_of_new_segments_schedules_in_seconds(
     assert plan.findings == ()
     assert [len(r) for r in plan.rounds] == [1, count * per_segment, 1]
     assert took < 3
+
+
+def test_an_insert_sends_no_version() -> None:
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL)),
+        "QOS": segments(qos_entry(GLOBAL)),
+    }
+    wanted = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, enabled=False)),
+        "QOS": segments(qos_entry(GLOBAL, rules=[backhaul_rule("Plain")])),
+    }
+    units: dict[str, Json] = {
+        "deviceSettings": unit("deviceSettings", stored["deviceSettings"]),
+        "QOS": {"configurationId": CONFIG, "data": stored["QOS"]},
+    }
+    pending = {m: edits(m, stored[m], wanted[m]) for m in wanted}
+    ((ds_step, qos_step),) = schedule(pending, (), SimState(units, {}, FACTS)).rounds
+    assert isinstance(ds_step, ModuleStep)
+    assert qos_step == ModuleStep("QOS", None, None, wanted["QOS"], None, insert=True)

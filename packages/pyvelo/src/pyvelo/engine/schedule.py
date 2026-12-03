@@ -1085,13 +1085,15 @@ class _Run:
             data = apply(_root(module), edits, record.get("data"), _scope(module))
             known = self.unit_id(module)
             since = self.stale.get(module)
+            insert = known is None
             version = (
-                record.get("version")
+                None
+                if insert
+                else record.get("version")
                 if since is None
                 else placeholder("version", since)
             )
             refs = _refs(record.get("refs"), self.answered, waiting)
-            insert = known is None
             steps.append(ModuleStep(module, known, version, data, refs, insert))
             self.units[module] = {**record, "data": data}
             if insert:
