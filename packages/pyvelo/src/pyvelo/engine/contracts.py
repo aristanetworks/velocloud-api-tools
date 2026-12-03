@@ -21,7 +21,15 @@ from pyvelo.engine.diff import Clash, Edit, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_note
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.paths import Path, render
 from pyvelo.engine.records import Context, DocumentError, Reading
 from pyvelo.engine.repairs import Repair, stored_repairs
@@ -43,6 +51,16 @@ class RowRead:
     edits: tuple[Edit, ...]
     payload: Json
     change: Change | None
+    raw: Json
+    document: Json
+    before: Json | None
+
+    def made_from(self, raw: Json, document: Json, before: Json | None) -> bool:
+        return (
+            same_json(self.raw, raw)
+            and same_json(self.document, document)
+            and same_json(self.before, before)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +176,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     )
     keyed = key_of or (_no_key if facts is None else key_of_facts(facts))
     raw = with_row_values(root, raw, rows_read, keyed, layer)
-    if read is None:
+    if read is None or not read.made_from(raw, document, before):
         read = _read(root, raw, document, ctx, before)
     reading, edits, payload, change = (
         read.reading,
@@ -204,13 +222,15 @@ def _read(
     if before is None:
         reading = read_document(root, document, raw, ctx=ctx)
         edits = plan_edits(root, raw, reading, ctx.scope)
-        return RowRead(reading, edits, apply(root, edits, raw, ctx.scope), None)
+        payload = apply(root, edits, raw, ctx.scope)
+        return RowRead(reading, edits, payload, None, raw, document, before)
     change = three_way(root, before, document, raw, ctx=ctx)
     if change.clashes:
         raise _both_changed(root, change.clashes)
     payload = change.payload
     reading = Reading(payload, notes=change.notes)
-    return RowRead(reading, diff(root, raw, payload, ctx.scope), payload, change)
+    edits = diff(root, raw, payload, ctx.scope)
+    return RowRead(reading, edits, payload, change, raw, document, before)
 
 
 def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> Json:
