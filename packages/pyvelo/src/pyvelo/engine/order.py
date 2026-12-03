@@ -11,8 +11,14 @@ class Job[F: Hashable, P: Hashable]:
     creates: frozenset[F] = frozenset()
     deletes: tuple[F, ...] = ()
     stops_pointing: frozenset[tuple[F, P]] = frozenset()
-    starts_pointing: frozenset[tuple[F, P]] = frozenset()
+    starts_pointing: tuple[tuple[F, P], ...] = ()
     after: frozenset[int] = frozenset()
+
+    def __post_init__(self) -> None:
+        for name in ("needs_before", "deletes", "starts_pointing"):
+            values: tuple[Hashable, ...] = getattr(self, name)
+            if len(set(values)) != len(values):
+                raise ValueError(f"{name} repeats a value: {values!r}")
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,4 +1,5 @@
 import time
+from collections.abc import Callable
 
 import pytest
 from pyvelo.engine.order import (
@@ -144,7 +145,7 @@ def test_a_delete_waits_for_a_pending_job_that_needs_it() -> None:
 
 def test_a_pointer_a_sent_job_starts_blocks_a_later_delete() -> None:
     jobs: list[Job[Fact, str]] = [
-        Job("Q", needs_before=(F,), starts_pointing=frozenset({(F, "rule")})),
+        Job("Q", needs_before=(F,), starts_pointing=((F, "rule"),)),
         Job("R", deletes=(F,)),
     ]
     assert order(jobs, _existing(F)) == Stuck(
@@ -238,6 +239,66 @@ def test_waits_list_needs_then_each_deleted_fact_with_its_pointers_and_needers()
             2: (Missing(m),),
         },
     )
+
+
+def test_the_pointers_a_job_starts_are_listed_in_the_order_given() -> None:
+    started = ((F, "p3"), (F, "p1"), (F, "p2"))
+    jobs: list[Job[Fact, str]] = [
+        Job("Q", creates=frozenset({X}), starts_pointing=started),
+        Job("R", needs_before=(X,), deletes=(F,)),
+    ]
+    assert order(jobs, _existing(F)) == Stuck(
+        ((0,),), {1: tuple(StillPointedAt(f, p) for f, p in started)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "make"),
+    [
+        ("needs_before", lambda: Job("A", needs_before=(X, Y, X))),
+        ("deletes", lambda: Job("A", deletes=(X, X))),
+        ("starts_pointing", lambda: Job("A", starts_pointing=((X, "h"), (X, "h")))),
+    ],
+)
+def test_a_job_that_repeats_a_value_is_refused(
+    field: str, make: Callable[[], Job[Fact, str]]
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        _ = make()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a needer is never counted as waited on: in a module target not wholly "
+        "ready, it waits for its target's last round, and the delete it blocks "
+        "waits on it, so neither is sent"
+    ),
+)
+def test_a_needer_in_a_module_target_not_wholly_ready_goes_before_the_delete() -> None:
+    jobs: list[Job[int, str]] = [Job("a", needs_before=(5,)), Job("a", deletes=(5,))]
+    start: Start[int, str] = Start(lambda fact: fact == 5, {})
+    assert order(jobs, start) == Rounds(((0,), (1,)))
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "nothing orders a job that starts a pointer against one that drops it: "
+        "sent in one round, the drop applies first and the pointer stays, so a "
+        "later delete of its fact is stuck"
+    ),
+)
+def test_a_pointer_started_and_dropped_in_one_round_does_not_block_a_delete() -> None:
+    jobs: list[Job[Fact, str]] = [
+        Job("a", starts_pointing=((F, "h"),)),
+        Job("b", stops_pointing=frozenset({(F, "h")})),
+        Job("c", needs_before=(Y,), deletes=(F,)),
+        Job("a", creates=frozenset({Y})),
+    ]
+    assert isinstance(order(jobs, _existing(F)), Rounds)
 
 
 def test_a_long_chain_of_dropped_pointers_settles_in_linear_time() -> None:

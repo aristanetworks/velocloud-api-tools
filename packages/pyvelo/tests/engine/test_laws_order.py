@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from hypothesis import given
+from hypothesis import assume, event, given
 from hypothesis import strategies as st
 from pyvelo.engine.order import Job, Rounds, Start, StillNeeded, Stuck, Wait, order
 
@@ -57,7 +57,7 @@ def orders(draw: st.DrawFn) -> Case:
                 creates=frozenset(_facts(draw)),
                 deletes=_facts(draw),
                 stops_pointing=_pointings(draw),
-                starts_pointing=_pointings(draw),
+                starts_pointing=tuple(_pointings(draw)),
                 after=frozenset(draw(st.sets(st.sampled_from(kin))))
                 if kin
                 else frozenset(),
@@ -259,6 +259,28 @@ def _blocked_on_its_own(
     )
 
 
+def _settled(case: Case, state: State, pending: set[int]) -> set[int]:
+    ready = {i for i in pending if not _blocked_on_its_own(case, state, pending, i)}
+    while True:
+        dropped = {
+            i
+            for i in ready
+            if any(
+                fact in case.jobs[i].deletes
+                and (fact, pointer) not in case.jobs[i].stops_pointing
+                and not any(
+                    case.jobs[j].target == case.jobs[i].target
+                    and (fact, pointer) in case.jobs[j].stops_pointing
+                    for j in ready
+                )
+                for fact, pointer in state.pointing
+            )
+        }
+        if not dropped:
+            return ready
+        ready -= dropped
+
+
 @given(orders())
 @PROPERTY_SETTINGS
 def test_a_stuck_result_names_exactly_the_jobs_that_are_not_ready(case: Case) -> None:
@@ -268,76 +290,227 @@ def test_a_stuck_result_names_exactly_the_jobs_that_are_not_ready(case: Case) ->
         assert sent == set(range(len(case.jobs)))
         return
     pending = set(range(len(case.jobs))) - sent
-    assert set(result.waits) <= pending
     assert all(result.waits.values())
     state = replay(case, result.rounds)[-1]
-    for index in pending:
-        if _blocked_on_its_own(case, state, pending, index):
-            assert index in result.waits
+    assert set(result.waits) == pending - _settled(case, state, pending)
 
 
 def _edges(case: Case) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
     jobs = case.jobs
     strict: set[tuple[int, int]] = set()
     loose: set[tuple[int, int]] = set()
-    for t, deleter in enumerate(jobs):
-        loose.update((a, t) for a in deleter.after)
+    for t, later in enumerate(jobs):
+        loose.update((a, t) for a in later.after)
         for i, other in enumerate(jobs):
-            if other.creates & set(deleter.needs_before):
+            if other.creates & set(later.needs_before):
                 strict.add((i, t))
             if i == t:
                 continue
-            if set(other.needs_before) & set(deleter.deletes):
+            if set(other.needs_before) & set(later.deletes):
                 strict.add((i, t))
-            if any(f in deleter.deletes for f, _ in other.stops_pointing):
-                (loose if other.target == deleter.target else strict).add((i, t))
+            if any(f in later.deletes for f, _ in other.stops_pointing):
+                (loose if other.target == later.target else strict).add((i, t))
     return strict, loose
 
 
-def _no_cycle_through_a_strict_edge(case: Case) -> bool:
-    strict, loose = _edges(case)
-    size = len(case.jobs)
-    reach = [
-        [(i, j) in strict or (i, j) in loose for j in range(size)] for i in range(size)
-    ]
+def _closure(size: int, edges: set[tuple[int, int]]) -> list[list[bool]]:
+    reach = [[(i, j) in edges for j in range(size)] for i in range(size)]
     for k in range(size):
         for i in range(size):
             if reach[i][k]:
                 for j in range(size):
                     reach[i][j] = reach[i][j] or reach[k][j]
-    return not any(reach[j][i] for i, j in strict)
+    return reach
+
+
+def _reach(case: Case) -> tuple[set[tuple[int, int]], list[list[bool]]]:
+    strict, loose = _edges(case)
+    return strict, _closure(len(case.jobs), strict | loose)
+
+
+def _sole_droppers(case: Case, deleter: int) -> list[int]:
+    found: list[int] = []
+    for fact, pointer in _start_state(case).pointing:
+        if fact not in case.jobs[deleter].deletes:
+            continue
+        droppers = [
+            i
+            for i, job in enumerate(case.jobs)
+            if (fact, pointer) in job.stops_pointing
+        ]
+        if len(droppers) == 1 and droppers[0] != deleter:
+            found.append(droppers[0])
+    return found
+
+
+def _enforced(case: Case) -> tuple[set[tuple[int, int]], list[list[bool]]]:
+    jobs = case.jobs
+    strict: set[tuple[int, int]] = set()
+    loose: set[tuple[int, int]] = set()
+    for t, later in enumerate(jobs):
+        if later.target not in case.start.call_targets:
+            loose.update((a, t) for a in later.after)
+        for fact in later.needs_before:
+            makers = [i for i, job in enumerate(jobs) if fact in job.creates]
+            if fact not in case.exists and len(makers) == 1 and makers[0] != t:
+                strict.add((makers[0], t))
+        for i, other in enumerate(jobs):
+            if i != t and set(other.needs_before) & set(later.deletes):
+                strict.add((i, t))
+        for d in _sole_droppers(case, t):
+            (loose if jobs[d].target == later.target else strict).add((d, t))
+    return strict, _closure(len(jobs), strict | loose)
+
+
+def _strictly_before(
+    enforced: tuple[set[tuple[int, int]], list[list[bool]]], first: int, then: int
+) -> bool:
+    strict, reach = enforced
+    return any(
+        (first == a or reach[first][a]) and (b == then or reach[b][then])
+        for a, b in strict
+    )
+
+
+def _free_at_start(case: Case, target: str) -> bool:
+    return all(
+        set(job.needs_before) <= case.exists and not job.deletes
+        for job in case.jobs
+        if job.target == target
+    )
 
 
 def _premise(case: Case) -> bool:
     jobs = case.jobs
-    created = {f for w in jobs for f in w.creates}
+    strict, reach = _reach(case)
+    if any(reach[j][i] for i, j in strict):
+        return False
+    created = {f for job in jobs for f in job.creates}
     if any(
-        f not in case.exists and f not in created for w in jobs for f in w.needs_before
+        f not in case.exists and f not in created
+        for job in jobs
+        for f in job.needs_before
     ):
         return False
-    deleted = {f for w in jobs for f in w.deletes}
-    if any(f in deleted for w in jobs for f, _ in w.starts_pointing):
-        return False
+    dropped = {pointing for job in jobs for pointing in job.stops_pointing}
+    deleted = {f for job in jobs for f in job.deletes}
     if any(
-        set(needer.needs_before) & set(deleter.deletes)
+        f in deleted and (f, p) not in dropped for f, p in _start_state(case).pointing
+    ):
+        return False
+    enforced = _enforced(case)
+    for n, job in enumerate(jobs):
+        for fact, pointer in job.starts_pointing:
+            if fact not in deleted:
+                continue
+            if (fact, pointer) in dropped or any(
+                d != n
+                and fact in other.deletes
+                and not _strictly_before(enforced, d, n)
+                for d, other in enumerate(jobs)
+            ):
+                return False
+    return not any(
+        set(needer.needs_before) & set(job.deletes)
         and needer.target not in case.start.call_targets
+        and not _free_at_start(case, needer.target)
         for n, needer in enumerate(jobs)
-        for t, deleter in enumerate(jobs)
+        for t, job in enumerate(jobs)
         if n != t
-    ):
-        return False
-    dropped = {pointing for w in jobs for pointing in w.stops_pointing}
-    start = _start_state(case).pointing
-    if any(pointing[0] in deleted and pointing not in dropped for pointing in start):
-        return False
-    return _no_cycle_through_a_strict_edge(case)
+    )
 
 
-@given(orders())
+def _deletable(k: int, needs: list[tuple[int, ...]]) -> list[int]:
+    return [
+        f
+        for f in FACTS
+        if all(j < k for j, need in enumerate(needs) if j != k and f in need)
+    ]
+
+
+@st.composite
+def sendable(draw: st.DrawFn) -> Case:
+    calls = frozenset(draw(st.sets(st.sampled_from(TARGETS))))
+    size = draw(st.integers(2, 8))
+    targets = [draw(st.sampled_from(TARGETS)) for _ in range(size)]
+    exists = frozenset(draw(st.sets(st.sampled_from(FACTS))))
+    made = set(exists)
+    needs: list[tuple[int, ...]] = []
+    creates: list[frozenset[int]] = []
+    for _ in range(size):
+        pool = sorted(made)
+        needs.append(
+            tuple(draw(st.lists(st.sampled_from(pool), unique=True, max_size=2)))
+            if pool
+            else ()
+        )
+        needed = {f for need in needs for f in need}
+        free = [f for f in FACTS if f not in needed]
+        creates.append(
+            frozenset(draw(st.sets(st.sampled_from(free), max_size=2)))
+            if free
+            else frozenset()
+        )
+        made |= creates[-1]
+    deletes: list[tuple[int, ...]] = []
+    for k in range(size):
+        pool = _deletable(k, needs)
+        deletes.append(
+            tuple(draw(st.lists(st.sampled_from(pool), unique=True, max_size=2)))
+            if pool
+            else ()
+        )
+    pointers: dict[int, tuple[int, ...]] = {}
+    for fact in FACTS:
+        at = draw(st.lists(st.sampled_from(POINTERS), unique=True, max_size=2))
+        if at:
+            pointers[fact] = tuple(at)
+    stops: list[set[Pointing]] = [set() for _ in range(size)]
+    for k, deleted in enumerate(deletes):
+        for fact in deleted:
+            for pointer in pointers.get(fact, ()):
+                stops[draw(st.integers(0, k))].add((fact, pointer))
+    held = {(f, p) for f, ps in pointers.items() for p in ps}
+    jobs: list[Job[int, int]] = []
+    for k in range(size):
+        fresh = [
+            (f, p)
+            for f in FACTS
+            for p in POINTERS
+            if (f, p) not in held and not any(f in deletes[j] for j in range(k, size))
+        ]
+        kin = [j for j in range(k) if targets[j] == targets[k]]
+        jobs.append(
+            Job(
+                targets[k],
+                needs_before=needs[k],
+                creates=creates[k],
+                deletes=deletes[k],
+                stops_pointing=frozenset(stops[k]),
+                starts_pointing=tuple(
+                    draw(st.lists(st.sampled_from(fresh), unique=True, max_size=2))
+                )
+                if fresh
+                else (),
+                after=frozenset(draw(st.sets(st.sampled_from(kin))))
+                if kin
+                else frozenset(),
+            )
+        )
+    moved = draw(st.permutations(range(size)))
+    place = {old: new for new, old in enumerate(moved)}
+    shuffled = tuple(
+        replace(jobs[old], after=frozenset(place[a] for a in jobs[old].after))
+        for old in moved
+    )
+    return Case(shuffled, Start(exists.__contains__, pointers, calls), exists)
+
+
+@given(sendable())
 @PROPERTY_SETTINGS
 def test_every_job_is_sent_when_nothing_must_come_before_itself(case: Case) -> None:
-    if not _premise(case):
-        return
+    assume(_premise(case))
+    event(f"{len(case.jobs)} jobs")
     result = order(case.jobs, case.start)
     assert isinstance(result, Rounds)
     assert set(_round_of(result.rounds)) == set(range(len(case.jobs)))
