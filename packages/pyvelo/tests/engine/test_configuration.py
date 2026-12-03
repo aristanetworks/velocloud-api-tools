@@ -542,3 +542,46 @@ def test_only_a_profile_qos_repair_is_given_the_segments_conditional_backhaul(
         ("edge", "QOS", None),
         ("edge", "firewall", None),
     ]
+
+
+CSS: Final = "deviceSettings:css:provider"
+CSS_WEST: Final = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5"
+
+
+def test_clearing_a_css_provider_clears_its_row_and_keeps_its_stub() -> None:
+    entry = ds_entry(GLOBAL)
+    entry["css"] = {"provider": {"logicalId": CSS_WEST, "ref": CSS}}
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [entry]}
+    row: Json = {
+        "enterpriseObjectId": 710,
+        "segmentObjectId": GLOBAL[3],
+        "configurationId": CONFIG,
+        "moduleId": IDS["deviceSettings"],
+        "ref": CSS,
+        "logicalId": CSS_WEST,
+        "data": {},
+    }
+    units = units_of(stored)
+    units["deviceSettings"] = Unit(
+        "deviceSettings", IDS["deviceSettings"], 5, stored["deviceSettings"], {CSS: row}
+    )
+    facts = Facts(
+        segments=FACTS.segments,
+        services={CSS_WEST: ServiceFact(710, "cloudSecurityService")},
+    )
+    documents: dict[str, Json] = {
+        "deviceSettings": {
+            "segments": {GLOBAL[1]: {"css": {"provider": {"logical_id": ""}}}}
+        }
+    }
+    found = plan_configuration(
+        "profile", CONFIG, units, documents, facts, Context(route_services=facts)
+    )
+    assert refusals(found.findings) == ()
+    (step,) = flat(found)
+    assert step.data["segments"][0]["css"] == {
+        "provider": {"logicalId": "", "ref": CSS}
+    }
+    assert step.refs is not None
+    assert CSS not in step.refs
