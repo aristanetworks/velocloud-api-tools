@@ -2,7 +2,7 @@ import copy
 import re
 import uuid
 from types import SimpleNamespace
-from typing import Any, NamedTuple, cast
+from typing import Any, Final, NamedTuple, cast
 
 import hub_helpers
 import pytest
@@ -29,19 +29,23 @@ from engine_save_support import (
     world,
 )
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
+from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
 from pyvelo.client.engine_save import (
     IDENTITIES,
     SlicePlan,
     _identity_named,  # pyright: ignore[reportPrivateUsage]
     _unknown_segment,  # pyright: ignore[reportPrivateUsage]
+    plan_configuration_document,
     plan_module_document,
     save_module_document,
 )
 from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.schemas import NetworkSegment
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
+from pyvelo.engine.contracts import CallStep
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
@@ -49,9 +53,18 @@ from pyvelo.engine.document import named
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
+from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from refs_helpers import CONFIG, QOS_ID
-from segment_helpers import GLOBAL, GUEST, descriptor
+from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
+from refs_helpers import CONFIG, QOS_ID, segment_row
+from segment_helpers import (
+    GLOBAL,
+    GUEST,
+    descriptor,
+    ds_entry,
+    firewall_entry,
+    qos_entry,
+)
 
 type Document = dict[str, Any]
 
@@ -1267,3 +1280,89 @@ async def test_a_three_way_save_sends_the_intent_and_keeps_the_drift(
     replay = await plan_module_document(client, target, "QOS", second, before=second)
     assert replay.row.changed is False
     assert replay.drift == planned.drift
+
+
+BRANCH_EDGE: Final = 34
+BRANCH_CONFIG: Final = 50
+BRANCH_QOS: Final = 52
+
+
+async def _profile_with_a_used_hub() -> MockVcoClient:
+    service = 600 + HUB_A.id
+    refs = profile_hub_rows(
+        segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
+        segment_row(GUEST[0], GUEST[3], GUEST[2]),
+        hub_helpers.hub_row(
+            HUB_A,
+            service_id=service,
+            service_logical_id=str(uuid.UUID(int=service)),
+            segment=GLOBAL,
+        ),
+    )
+    state = await hub_profile_state(
+        [hub_helpers.ds_with_vpn(GLOBAL, hubs=(HUB_A,)), ds_entry(GUEST)],
+        [qos_entry(GLOBAL), qos_entry(GUEST)],
+        [firewall_entry(GLOBAL), firewall_entry(GUEST)],
+        ds_refs=refs,
+    )
+    pipeline, store = hub_pipeline(state)
+    store.add_edge(BRANCH_EDGE, logical_id=str(uuid.UUID(int=BRANCH_EDGE)), name="B")
+    row = {
+        "id": 9900,
+        "enterpriseObjectId": service,
+        "configurationId": BRANCH_CONFIG,
+        "moduleId": BRANCH_QOS,
+        "segmentObjectId": GLOBAL[3],
+        "ref": BACKHAUL_REF,
+    }
+    store.add_configuration(
+        {
+            "id": BRANCH_CONFIG,
+            "name": "Edge Specific Profile of B",
+            "modules": [
+                make_module_json(
+                    "QOS",
+                    {"segments": []},
+                    module_id=BRANCH_QOS,
+                    configuration_id=BRANCH_CONFIG,
+                    refs={BACKHAUL_REF: [row]},
+                )
+            ],
+        }
+    )
+    store.add_stack(BRANCH_CONFIG, CONFIG, edge_id=BRANCH_EDGE)
+    client = cast("MockVcoClient", pipeline.client)
+    served = [
+        NetworkSegment.model_validate(
+            network_segment_wire(
+                name, number, object_id=object_id, logical_id=uuid.UUID(logical)
+            )
+        )
+        for number, name, logical, object_id in (GLOBAL, GUEST)
+    ]
+
+    async def segments(_: object) -> list[NetworkSegment]:
+        return served
+
+    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (the store serves one segment of its own)
+    return client
+
+
+async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -> None:
+    client = await _profile_with_a_used_hub()
+    gone: Any = {HUB_A.logical_id: {"_op": "delete"}}
+    vpn: Any = {"hub_edges": {"enabled": False, "vpn_hubs": gone}}
+    documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], documents, in_use="warn"
+    )
+    found = planned.plan
+    (used,) = [f for f in found.findings if f.rule == "hub_in_use"]
+    assert (used.severity, used.data) == (
+        "warning",
+        {"hub": HUB_A.logical_id, "segment_id": GLOBAL[0], "edges": [BRANCH_EDGE]},
+    )
+    calls = [s for each in found.rounds for s in each if isinstance(s, CallStep)]
+    assert [(c.key, c.enable) for c in calls] == [
+        (RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub"), False)
+    ]

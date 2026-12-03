@@ -10,7 +10,7 @@ from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schedule import Plan
@@ -401,3 +401,68 @@ def test_a_new_segment_with_empty_provider_stubs_names_no_row() -> None:
         "backupProvider": {},
         "privateProviders": {},
     }
+
+
+HUB_KEY: Final = RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub")
+BRANCH: Final = 34
+
+
+def _hub_removed(in_use: Any) -> Plan:
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [ds_with_vpn(GLOBAL, hubs=(HUB_A,))]}
+    role: Json = {
+        "hub": HUB_A.logical_id,
+        "kind": "edge",
+        "name": HUB_A.name,
+        "configurationId": CONFIG,
+        "segmentId": GLOBAL[0],
+        "segmentObjectId": GLOBAL[3],
+        "role": "hub",
+        "targetId": HUB_A.id,
+    }
+    facts = Facts(
+        segments=FACTS.segments,
+        edges=FACTS.edges,
+        profile_segments=FACTS.profile_segments,
+        hub_users={(GLOBAL[3], HUB_A.logical_id): (BRANCH,)},
+    )
+    gone: Json = {HUB_A.logical_id: {"_op": "delete"}}
+    documents: dict[str, Json] = {
+        "deviceSettings": {
+            "segments": {
+                GLOBAL[1]: {"vpn": {"hub_edges": {"enabled": False, "vpn_hubs": gone}}}
+            }
+        }
+    }
+    return plan_configuration(
+        "profile",
+        CONFIG,
+        units_of(stored),
+        documents,
+        facts,
+        Context(route_services=facts),
+        stored_roles={HUB_KEY: role},
+        in_use=in_use,
+    )
+
+
+@pytest.mark.parametrize(
+    ("in_use", "severity"), [("refuse", "refusal"), ("warn", "warning")]
+)
+def test_a_hub_disabled_while_edges_use_it_is_refused_or_warned(
+    in_use: str, severity: str
+) -> None:
+    found = _hub_removed(in_use)
+    (used,) = [f for f in found.findings if f.rule == "hub_in_use"]
+    assert (used.unit, used.path, used.severity, used.data) == (
+        Path((FieldStep("hub_roles"),)),
+        Path((ItemStep((HUB_A.logical_id, CONFIG, GLOBAL[0], "hub")),)),
+        severity,
+        {"hub": HUB_A.logical_id, "segment_id": GLOBAL[0], "edges": [BRANCH]},
+    )
+    if in_use == "refuse":
+        assert found.rounds == ()
+    else:
+        assert refusals(found.findings) == ()
+        calls = [s for s in flat(found) if isinstance(s, CallStep)]
+        assert [(c.key, c.enable) for c in calls] == [(HUB_KEY, False)]
