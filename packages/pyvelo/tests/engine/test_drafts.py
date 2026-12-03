@@ -7,6 +7,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData,
 from pyvelo.client.models.configuration.device_settings.root import LoopbackInterface
 from pyvelo.client.models.configuration.firewall import FirewallOutboundRule
 from pyvelo.client.models.configuration.qos import QosSegment
+from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.enterprise import DomainAddressEntry
 from pyvelo.client.schemas.enterprise import AddressObjectGroup
 from pyvelo.core.layers import Edge, Profile
@@ -373,8 +374,9 @@ def test_a_removal_no_document_can_state_is_refused() -> None:
         del fw.syslog_forwarding
         assert fw.syslog_forwarding is False
     assert d.edits() == {
-        FIREWALL: (Set(Path((FieldStep("syslog_forwarding"),)), True, ABSENT),)  # noqa: FBT003 (a stored value)
+        FIREWALL: (Set(Path((FieldStep("syslog_forwarding"),)), True, False),)  # noqa: FBT003 (a stored value)
     }
+    drafted_reads_back(d, firewall(fw_rule("Web"), syslog_forwarding=True))
 
 
 def stale(raised: pytest.ExceptionInfo[DocumentError], path: Path) -> None:
@@ -700,5 +702,84 @@ def test_a_list_of_layered_items_set_whole_gives_its_edits() -> None:
     assert sorted(type(e).__name__ for e in d.edits()[QOS_PROFILE]) == ["Add", "Remove"]
     root = schema_of(QosData[Profile])
     scope = Scope("profile", "QOS")
+    reading = read_document(root, d.as_document(QOS_PROFILE), raw, ctx=Context(scope))
+    assert plan_edits(root, raw, reading, scope) == d.edits()[QOS_PROFILE]
+
+
+def test_a_rename_no_lasting_id_ties_is_a_new_item_completed_as_it_reads() -> None:
+    raw = firewall(fw_rule("Web"))
+    with profile_edit(raw) as (fw, d):
+        web = fw.segment("Global Segment").outbound[0]
+        web.name = "Mail"
+        web.logging_enabled = True
+    edits = d.edits()[FIREWALL]
+    assert names(edits) == ["Remove", "Add"]
+    added = cast("Add", edits[1]).item
+    assert cast("dict[str, Any]", added)["match"] != {}
+    assert cast("dict[str, Any]", added)["loggingEnabled"] is True
+    drafted_reads_back(d, raw)
+
+
+def test_a_whole_list_set_completes_its_new_items_as_the_document_reads_them() -> None:
+    raw = firewall(fw_rule("Web"))
+    with profile_edit(raw) as (fw, d):
+        fw.segment("Global Segment").outbound = [rule("Web"), rule("Mail")]
+    edits = d.edits()[FIREWALL]
+    assert names(edits) == ["Add"]
+    assert cast("dict[str, Any]", cast("Add", edits[0]).item)["match"] != {}
+    drafted_reads_back(d, raw)
+
+
+def test_a_field_set_dropping_a_key_with_a_default_holds_the_default() -> None:
+    raw: Json = {"serviceRateLimit": {"inputType": "percent", "value": 0}}
+    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
+        qos.service_rate_limit = ServiceRateLimit.model_validate(
+            {"inputType": "percent"}
+        )
+    value = Path((FieldStep("serviceRateLimit"), FieldStep("value")))
+    assert d.edits() == {QOS_PROFILE: (Set(value, 0, 1),)}
+
+
+def test_a_changed_value_fixed_once_stored_is_refused_at_the_line() -> None:
+    segment: Json = {"name": "x", "segmentId": 3}
+    raw: Json = {"segments": [{"segment": segment, "outbound": []}]}
+    with profile_edit(raw) as (fw, d):
+        with pytest.raises(DocumentError) as raised:
+            fw.segments[0].segment.name = "y"
+        assert raised.value.rule == "not_expressible"
+        assert raised.value.data == {"kind": "a_changed_value_fixed_once_stored"}
+        assert raised.value.path == Path(
+            (FieldStep("segments"), ItemStep("x"), FieldStep("segment"))
+        ).child(FieldStep("name"))
+    assert d.edits() == {}
+
+
+def test_an_added_item_the_stored_list_holds_by_id_is_refused_where_unstatable() -> (
+    None
+):
+    raw: Json = {"segments": [{"segment": {"name": "a", "segmentId": 0}}]}
+    added = QosSegment[Profile].model_validate(
+        {"segment": {"name": "b", "segmentId": 0}}
+    )
+    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
+        del items(qos.segments)["a"]
+        with pytest.raises(DocumentError) as raised:
+            qos.segments.append(added)
+        assert raised.value.rule == "not_expressible"
+        assert raised.value.path == Path(
+            (FieldStep("segments"), ItemStep("a"), FieldStep("segment"))
+        ).child(FieldStep("name"))
+    assert names(d.edits()[QOS_PROFILE]) == ["Remove"]
+
+
+def test_an_item_replaced_by_one_of_the_same_key_reads_as_its_document_states() -> None:
+    cos: Json = {"realtime": {"high": {"value": 0}, "normal": {"value": 0}}}
+    raw: Json = {"segments": [{"segment": {"name": "a"}, "cosMapping": cos}]}
+    given = QosSegment[Profile].model_validate(
+        {"segment": {"name": "a"}, "cosMapping": {}}
+    )
+    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
+        qos.segments[0] = given
+    root, scope = schema_of(QosData[Profile]), Scope("profile", "QOS")
     reading = read_document(root, d.as_document(QOS_PROFILE), raw, ctx=Context(scope))
     assert plan_edits(root, raw, reading, scope) == d.edits()[QOS_PROFILE]

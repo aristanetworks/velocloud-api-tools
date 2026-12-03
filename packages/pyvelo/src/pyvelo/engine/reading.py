@@ -2031,6 +2031,28 @@ def read_added(
     return Reader(ctx).built(at, given, prof, step_text(step), whole=False)
 
 
+def read_field(  # noqa: PLR0913 (the field's place, statement, values and context)
+    here: Place,
+    stmt: Statement,
+    old: Value,
+    profile: Value,
+    ctx: Context,
+    *,
+    pinned: bool = False,
+) -> Value:
+    """The value *stmt* gives the field at *here*, held as *old*."""
+    slot = _Slot(here, cast("Field", here.field), old, profile)
+    found = Reader(ctx).value(slot, stmt, pinned=pinned)
+    return old if isinstance(found, _Keep) else found
+
+
+def read_item(
+    here: Place, stmt: Statement, old: Json, profile: Value, ctx: Context
+) -> Json:
+    """The stored item *old* at *here* as *stmt* changes it, as a document reads it."""
+    return Reader(ctx).item(here, stmt, old, profile)
+
+
 def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes them)
     parsed: Parsed,
     stored: Json,

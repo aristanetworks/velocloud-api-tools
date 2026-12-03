@@ -36,14 +36,24 @@ from pyvelo.engine.layers import (
     localize_base,
     make_local,
     null_reads_as,
+    profile_counterpart,
     refused_at,
     runs_as,
     runs_local,
 )
-from pyvelo.engine.pairing import ListKeys, alt_of, key_of
+from pyvelo.engine.normalize import strip_owned
+from pyvelo.engine.pairing import (
+    ListKeys,
+    alt_fields,
+    alt_of,
+    key_fields,
+    key_of,
+    pair_document,
+    pair_items,
+)
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.places import Layer, Place, entry_place
-from pyvelo.engine.reading import read_added
+from pyvelo.engine.places import Layer, Place, entry_place, item_place
+from pyvelo.engine.reading import read_added, read_field, read_item
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
     BaseModel,
@@ -71,7 +81,7 @@ from pyvelo.engine.views import (
     unit_of,
     value_of,
 )
-from pyvelo.engine.writing import document, removal
+from pyvelo.engine.writing import document, removal, written_field, written_value
 
 
 class DraftClosed(RuntimeError):  # noqa: N818 (named for what happened, as the API reads)
@@ -124,6 +134,7 @@ class _Anchor:
     parent: "_Anchor | None"
     holder: tuple[FieldStep | EntryStep, ...]
     place: Place
+    profile: Callable[[], Value]
     item: Json
     key: str | int | None
     path: tuple[Step, ...] | None
@@ -198,6 +209,8 @@ class _Unit:
         "pins",
         "raw",
         "read",
+        "replaced",
+        "stored",
         "touched",
         "unit",
         "version",
@@ -208,9 +221,11 @@ class _Unit:
         self.unit: Unit = unit
         self.ctx: Context = replace(ctx, scope=unit.scope)
         self.raw: Json = raw
-        self.locator: Locator = Locator(unit.root, raw, unit.scope)
+        self.stored: Locator = Locator(unit.root, raw, unit.scope)
+        self.locator: Locator = self.stored
         self.touched: bool = False
         self.copies: dict[int, Json] = {}
+        self.replaced: list[Json] = []
         self.version: int = 0
         self.read: dict[Path, Value] = {}
         self.made: dict[_Made, tuple[Json, dict[int, Json]]] = {}
@@ -219,6 +234,12 @@ class _Unit:
     def _open(self) -> None:
         if self.draft.closed:
             raise DraftClosed
+
+    def now(self, found: Json) -> Json:
+        """*found* as the working copy holds it now: copied or completed."""
+        while (later := self.copies.get(id(found), found)) is not found:
+            found = later
+        return found
 
     def current(self, at: At) -> At:
         self._open()
@@ -240,7 +261,7 @@ class _Unit:
         anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
         if anchor is None:
             return None, path.steps
-        anchor.item = self.copies.get(id(anchor.item), anchor.item)
+        anchor.item = self.now(anchor.item)
         return id(anchor.item), path.steps[anchor.depth :]
 
     def check_defaulted(self, at: At) -> None:
@@ -266,7 +287,7 @@ class _Unit:
                 raise _Stale
             return anchor.path
         anchor.version, anchor.path = self.version, None
-        anchor.item = self.copies.get(id(anchor.item), anchor.item)
+        anchor.item = self.now(anchor.item)
         if anchor.parent is None:
             base, holder = (), self.locator.value
         else:
@@ -309,6 +330,7 @@ class _Unit:
             parent=above,
             holder=tuple(steps),
             place=parent.place,
+            profile=parent.profile,
             item=item,
             key=key,
             path=path,
@@ -320,7 +342,7 @@ class _Unit:
 
     def index_of(self, items: list[Json], item: Json, hint: int) -> int | None:
         self._open()
-        return self.locator.position(items, self.copies.get(id(item), item), hint)
+        return self.locator.position(items, self.now(item), hint)
 
     def json_at(self, path: Path) -> Value:
         self._open()
@@ -360,7 +382,20 @@ class _Unit:
         for made in done:
             self.created(at, made.path, cast("Json", made.after))
         if isinstance(edit, Set) and isinstance(edit.before, Absent):
+            self.in_stored_order(edit.path)
             self.created(at, edit.path, None)
+
+    def in_stored_order(self, path: Path) -> None:
+        """Put a key added back where the stored JSON holds it."""
+        holder = Path(path.steps[:-1])
+        found, stored = self.locator.value_at(holder), self.stored.value_at(holder)
+        if not (is_dict(found) and is_dict(stored)) or found is stored:
+            return
+        order = {key: i for i, key in enumerate(stored)}
+        ranked = sorted(found.items(), key=lambda kv: order.get(kv[0], len(order)))
+        if [k for k, _ in ranked] != list(found):
+            found.clear()
+            found.update(ranked)
 
     def write(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
         self._open()
@@ -433,7 +468,7 @@ class _Unit:
         after = _dumped(
             place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
         )
-        self.change(at, Set(place.path, self.json_at(place.path), after))
+        self.set_field(at, place, self.json_at(place.path), after)
 
     def delete_attr(self, at: At, name: str) -> None:
         field = _field(cast("Object", at.place.node), name)
@@ -445,7 +480,85 @@ class _Unit:
         _ = removal(place, at.scope)
         before = self.json_at(place.path)
         if not isinstance(before, Absent):
-            self.change(at, Set(place.path, before, ABSENT))
+            self.set_field(at, place, before, ABSENT)
+
+    def set_field(self, at: At, place: Place, before: Value, after: Value) -> None:
+        """*after* at *place* as read back, or the new item a key change makes."""
+        anchor = self.keyed(at, place)
+        if anchor is None:
+            now = self.read_back(at, place, after)
+            if not (isinstance(before, Absent) and isinstance(now, Absent)):
+                self.change(at, Set(place.path, before, now))
+            return
+        old = copy_json(self.now(anchor.item))
+        self.change(at, Set(place.path, before, after))
+        try:
+            if self.renamed(at, anchor, old):
+                return
+            now = self.read_back(at, place, after)
+        except BaseException:
+            self.change(at, Set(self.below(anchor, place.path), after, before))
+            raise
+        if not _same(now, after):
+            self.change(at, Set(self.below(anchor, place.path), after, now))
+
+    def below(self, anchor: _Anchor, path: Path) -> Path:
+        return Path((*self.found(anchor), *path.steps[anchor.depth :]))
+
+    def keyed(self, at: At, place: Place) -> "_Anchor | None":
+        """The list item *place* is a key or ID field of, if any."""
+        anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
+        if anchor is None or anchor.key is not None or anchor.path is None:
+            return None
+        list_place, item = anchor.place, self.now(anchor.item)
+        head = place.path.steps[anchor.depth : anchor.depth + 1]
+        chains = [*(key_fields(list_place) or ()), *alt_fields(list_place, item)]
+        if not head or head[0] not in {FieldStep(c[0].wire) for c in chains}:
+            return None
+        return anchor
+
+    def renamed(self, at: At, anchor: _Anchor, old: Json) -> bool:
+        list_place, scope = anchor.place, at.scope
+        prefix = self.found(anchor)
+        items = self.json_at(Path(prefix[:-1]))
+        item = self.now(anchor.item)
+        index = self.locator.position(cast("list[Json]", items), item, anchor.hint)
+        if not is_list(items) or index is None:
+            return False
+        if key_of(list_place, old, scope) == key_of(list_place, item, scope) and alt_of(
+            list_place, old, scope
+        ) == alt_of(list_place, item, scope):
+            return False
+        stored = [*items[:index], old, *items[index + 1 :]]
+        matching = pair_items(list_place, stored, items, scope)
+        if matching.whole:
+            matching = pair_document(list_place, stored, items, scope)
+        if any(j == index for _, j in matching.pairs):
+            return False
+        key = key_of(list_place, item, scope)
+        step = AtStep(index) if key is None else ItemStep(key)
+        body = strip_owned(item_place(list_place, step), item, scope)
+        new = read_added(list_place, step, body, anchor.profile(), self.ctx)
+        self.change(at, Replace(Path(prefix), item, new))
+        placed = cast("list[Json]", self.json_at(Path(prefix[:-1])))[index]
+        _paired(item, placed, self.copies)
+        self.replaced.append(item)  # keeps its id in copies from being reused
+        return True
+
+    def read_back(self, at: At, place: Place, after: Value) -> Value:
+        """*after* at the field *place* as its document reads over the stored JSON."""
+        step = FieldStep(cast("Field", place.field).wire)
+        profile = profile_counterpart(at.place, at.profile(), step, None, at.scope)
+        return self.stated(at.place, place, after, profile, pinned=False)
+
+    def stated(
+        self, parent: Place, place: Place, after: Value, profile: Value, *, pinned: bool
+    ) -> Value:
+        stored = self.stored.value_at(place.path)
+        found = written_field(parent, place, stored, after, self.unit.scope)
+        if not isinstance(found, Absent):
+            stored = read_field(place, found, stored, profile, self.ctx, pinned=pinned)
+        return stored if isinstance(stored, Absent) else copy_json(stored)
 
     def owned_at(self, at: At, field: Field) -> At:
         above, scope = at.profile, at.scope
@@ -522,10 +635,13 @@ class _Unit:
                 found.append((m, self.localized(m, group)))
         return found
 
-    def owned_changes(self, changes: list[tuple[_Owned, Value]]) -> None:
+    def owned_changes(
+        self, changes: list[tuple[_Owned, Value]], *, pinned: bool
+    ) -> None:
         done: list[tuple[_Owned, Value]] = []
         try:
-            for slot, new in changes:
+            for slot, given in changes:
+                new = self.read_owned(slot, given, pinned=pinned)
                 if _same(slot.old, new):
                     continue
                 self.change(slot.at, Set(slot.at.place.path, slot.old, new))
@@ -534,6 +650,17 @@ class _Unit:
             for slot, new in reversed(done):
                 self.change(slot.at, Set(slot.at.place.path, new, slot.old))
             raise
+
+    def read_owned(self, slot: _Owned, new: Value, *, pinned: bool) -> Value:
+        """*new* at an owned place as the document stating it reads back."""
+        at = slot.at
+        parent = Place(Path(at.place.path.steps[:-1]), cast("Object", at.owner), None)
+        profile = (
+            slot.profile
+            if isinstance(slot.profile, Absent)
+            else copy_json(slot.profile)
+        )
+        return self.stated(parent, at.place, new, profile, pinned=pinned)
 
     def pin(self, slots: list[_Owned]) -> None:
         self.pins.extend(slot.at for slot in slots)
@@ -548,7 +675,7 @@ class _Unit:
             raise _no_pin(at.place.path)
         group, mine, members = self.members(at)
         changes = self.group_local(group, mine, members, make_local(field, dumped))
-        self.owned_changes(changes)
+        self.owned_changes(changes, pinned=True)
         self.pin([slot for slot, _ in changes])
 
     def localize(self, at: At) -> None:
@@ -557,7 +684,7 @@ class _Unit:
         local = is_local(mine.field, mine.old)
         new = ABSENT if local else self.localized(mine, group)
         changes = self.group_local(group, mine, members, new)
-        self.owned_changes(changes)
+        self.owned_changes(changes, pinned=True)
         self.pin([*(slot for slot, _ in changes), mine])
 
     def inherit(self, at: At) -> None:
@@ -567,7 +694,7 @@ class _Unit:
         changes: list[tuple[_Owned, Value]] = [
             (m, inherit(m.field, m.old)) for m in members if local(m.field, m.old)
         ]
-        self.owned_changes(changes)
+        self.owned_changes(changes, pinned=False)
         gone = {m.at.place.path for m in members}
         self.pins = [p for p in self.pins if self.now_at(p) not in gone]
 
@@ -582,11 +709,12 @@ class _Unit:
         new = make_local(field, dumped)
         if is_local(field, mine.old):
             if differs(at.place, cast("Json", mine.old), new, at.scope):
-                self.owned_changes([(mine, new)])
+                self.owned_changes([(mine, new)], pinned=group is not None)
             return None
         if runs_as(at.place, mine.old, mine.profile, new, at.scope):
             return None
-        self.owned_changes(self.group_local(group, mine, members, new))
+        changes = self.group_local(group, mine, members, new)
+        self.owned_changes(changes, pinned=group is not None)
         return None
 
     def now_at(self, at: At) -> Path | None:
@@ -647,6 +775,26 @@ class _Unit:
             if any(i != skip for i in held_at):
                 raise DocumentError(at.place.path.child(ItemStep(named)), "exists")
 
+    def as_stored(self, at: At, item: Json) -> Json:
+        """*item* as its document reads where the stored list holds it by key or ID."""
+        scope, stored = at.scope, self.stored.value_at(at.place.path)
+        alt, key = alt_of(at.place, item, scope), key_of(at.place, item, scope)
+        if not is_list(stored) or (alt is None and key is None):
+            return item
+        keys = self.stored.keys(at.place, stored)
+        found = () if alt is None else keys.holding(stored, alt, by_alt=True)
+        if not found and key is not None:
+            found = keys.holding(stored, key)
+        if len(found) != 1:
+            return item
+        held = stored[found[0]]
+        here = item_place(at.place, keys.step(stored, found[0]))
+        stated = written_value(here, held, item, scope)
+        if isinstance(stated, Absent):
+            return copy_json(held)
+        profile = profile_counterpart(at.place, at.profile(), AtStep(0), item, scope)
+        return copy_json(read_item(here, stated, held, profile, self.ctx))
+
     def position(self, at: At, selector: str | int) -> int:
         found = cast("ListNode", node(at)).position(selector)
         if found is None:
@@ -659,6 +807,7 @@ class _Unit:
         return found
 
     def added(self, at: At, index: int, item: Json) -> int:
+        item = self.as_stored(at, item)
         items, keys = list_keys(at)
         after = None if index == 0 else keys.step(items, index - 1)
         self.change(at, Add(at.place.path, item, after))
@@ -759,7 +908,7 @@ class _Unit:
             return
         item = self.new_item(at, value)
         self.refuse_held(at, item, (items, keys), skip=position)
-        self.change(at, Replace(path, items[position], item))
+        self.change(at, Replace(path, items[position], self.as_stored(at, item)))
 
     def clear(self, at: At) -> None:
         self.guard(at, None)

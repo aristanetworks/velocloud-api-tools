@@ -270,13 +270,9 @@ class _Writer:
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope):
                 continue
-            after = {key: b[key]} if key in b else {}
-            if (
-                fixed_record(child.field) is not None
-                and key in a
-                and self.changed(place, {key: a[key]}, after, exact=exact)
-            ):
-                raise _refused(child.path, "a_changed_value_fixed_once_stored")
+            self.refuse_fixed(
+                place, key, child, a.get(key, ABSENT), b.get(key, ABSENT), exact=exact
+            )
             try:
                 found = self.field(
                     place,
@@ -301,6 +297,28 @@ class _Writer:
             else:
                 stated.append(unmodeled(key, unparse(found)))
         return self.choosing(place, a, b, Fields(place.path, tuple(stated)))
+
+    def refuse_fixed(  # noqa: PLR0913 (the field's place, key and both values)
+        self,
+        place: Place,
+        key: str,
+        child: Place,
+        before: Value,
+        after: Value,
+        *,
+        exact: bool,
+    ) -> None:
+        if (
+            fixed_record(child.field) is not None
+            and not isinstance(before, Absent)
+            and self.changed(
+                place,
+                {key: before},
+                {} if isinstance(after, Absent) else {key: after},
+                exact=exact,
+            )
+        ):
+            raise _refused(child.path, "a_changed_value_fixed_once_stored")
 
     def exactly(
         self,
@@ -560,6 +578,22 @@ class _Writer:
                 continue
             entries.append(entry_statement(node, key, found, place.path))
         return Entries(place.path, node, tuple(entries))
+
+
+def written_field(
+    parent: Place, child: Place, before: Value, after: Value, scope: Scope
+) -> Statement | Absent:
+    """The statement a document gives *child* changed from *before* to *after*."""
+    named, writer = cast("Field", child.field), _Writer(scope)
+    writer.refuse_fixed(parent, named.wire, child, before, after, exact=False)
+    return writer.field(parent, named.wire, child, before, after, exact=False)
+
+
+def written_value(
+    place: Place, before: Json, after: Json, scope: Scope
+) -> Statement | Absent:
+    """The statement a document gives *place* changed from *before* to *after*."""
+    return _Writer(scope).value(place, before, after)
 
 
 def _held_in(document: Json, path: Path) -> tuple[dict[str, Json], str] | None:

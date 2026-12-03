@@ -8,6 +8,8 @@ from pyvelo.client.models.configuration import (
     FirewallData,
     QosData,
 )
+from pyvelo.client.models.configuration.qos import QosSegment
+from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.diff import Add, Edit, Set
@@ -451,3 +453,55 @@ def test_an_edge_segment_with_names_loaded_reads_back_with_them() -> None:
     }
     edge_ctx = replace(ctx, scope=Scope("edge", "firewall"), profile=profile)
     named_reads_back(d, EDGE_FW, FirewallData[Edge], raw, edge_ctx)
+
+
+def test_a_set_local_dropping_a_field_no_document_states_is_refused_at_the_line() -> (
+    None
+):
+    raw: Json = {"qoe": {"eventTime": ""}}
+    with edit_one(QosData[Edge], raw, layer="edge", profile={"qoe": {}}) as (qos, d):
+        with pytest.raises(DocumentError) as raised:
+            qos.qoe.set_local(QoeSettings.model_validate({}))
+        assert raised.value.rule == "not_expressible"
+        assert raised.value.path == Path((FieldStep("qoe"), FieldStep("eventTime")))
+    assert d.edits() == {}
+
+
+def test_a_new_item_stating_a_flag_its_value_contradicts_is_refused_at_the_line() -> (
+    None
+):
+    cos: Json = {"lsInputType": "bandwidth", "override": False}
+    with edit_one(QosData[Edge], {"segments": []}, layer="edge", profile={}) as (
+        qos,
+        d,
+    ):
+        segment = {"segment": {"name": ""}, "cosMapping": cos}
+        made = [QosSegment[Edge].model_validate(segment)]
+        with pytest.raises(DocumentError) as raised:
+            qos.segments = made
+        assert raised.value.rule == "flag_contradicts"
+        assert raised.value.path == Path(
+            (FieldStep("segments"), ItemStep(""), FieldStep("cosMapping"))
+        ).child(FieldStep("override"))
+    assert d.edits() == {}
+
+
+def test_a_place_inherited_and_localized_again_reads_back_to_its_edits() -> None:
+    raw: Json = {"serviceRateLimit": {"inputType": "percent", "value": 0}, "qoe": {}}
+    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
+    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
+        video = {"video": {"latency": {"yellow": 1, "red": 2}}}
+        qos.qoe = QoeSettings.model_validate(video)
+        del qos.service_rate_limit
+        _ = qos.service_rate_limit.localize()
+    value = Path((FieldStep("serviceRateLimit"), FieldStep("value")))
+    assert by_path(d.edits()[EDGE_QOS])[value] == Set(value, 0, 1)
+    reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)
+
+
+def test_a_place_localized_and_inherited_again_leaves_its_null_as_stored() -> None:
+    raw, profile = firewall(firewall_logging_enabled=None), firewall()
+    with fw_edge(raw, profile) as (fw, d):
+        _ = fw.firewall_logging_enabled.localize()
+        del fw.firewall_logging_enabled
+    assert d.edits() == {}
