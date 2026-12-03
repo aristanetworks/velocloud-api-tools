@@ -8,7 +8,7 @@ from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job, components
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.places import Place, Scope, variant
+from pyvelo.engine.places import Layer, Place, Scope, variant
 from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 from pyvelo.engine.text import KeyValue
 
@@ -94,8 +94,8 @@ def root_of(module: str) -> Object:
     return schema_of(MODULE_ROOTS[module])
 
 
-def scope_of(module: str) -> Scope:
-    return Scope("profile", module)
+def scope_of(module: str, layer: Layer = "profile") -> Scope:
+    return Scope(layer, module)
 
 
 def added[U: Hashable](

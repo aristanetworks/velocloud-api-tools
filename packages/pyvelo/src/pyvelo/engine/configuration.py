@@ -467,7 +467,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     planned = schedule(
         pending,
         roles,
-        SimState(records, stored_roles, facts),
+        SimState(records, stored_roles, facts, kind),
         enterprise_id=enterprise_id,
         touched=_refs_changed(units, rows, records),
     )
