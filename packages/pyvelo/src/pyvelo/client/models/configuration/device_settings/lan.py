@@ -90,6 +90,7 @@ class MacAllowList(VcoModel):
 
 
 class LanWiredInterface(LanInterfaceBase):
+    name: Annotated[str, rules.RefersTo("port")]
     port_mode: Annotated[
         LanPortMode, DefaultingScalar(LanPortMode, default="access")
     ] = "access"

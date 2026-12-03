@@ -84,8 +84,10 @@ def _models(**blocks: list[str]) -> dict[str, Json]:
     }
 
 
-def _route_via(interface: str, subinterface: int) -> Json:
-    action = {"interface": interface, "subinterfaceId": subinterface}
+def _route_via(interface: str, subinterface: int | None) -> Json:
+    action: dict[str, Json] = {"interface": interface}
+    if subinterface is not None:
+        action["subinterfaceId"] = subinterface
     rule = {
         "name": "Via",
         "match": {},
@@ -241,3 +243,16 @@ def test_an_edge_plan_judges_its_rows_against_its_models_ports() -> None:
     assert ("reference_unknown", "warning", "port") in _edge_findings("edge510")
     for model in ("edge4100", "edge9999", None):
         assert ("reference_unknown", "warning", "port") not in _edge_findings(model)
+
+
+def test_a_wired_lan_row_names_a_port_and_a_wireless_one_does_not() -> None:
+    raw = _ds(lan_interfaces=["LAN42", "WLAN1"])
+    found = violations(
+        DS, raw, EDGE, port_members("edge5X0"), stored=ABSENT, whole=True
+    )
+    assert [v.data.get("value") for v in found] == ["LAN42"]
+
+
+def test_a_pair_referrer_without_its_sibling_names_the_interface() -> None:
+    sets = provided(DS, _ds(routed=[_ge("GE3")]), EDGE)
+    assert violations(QOS, _route_via("GE3", None), EDGE_QOS, sets, stored=ABSENT) == ()
