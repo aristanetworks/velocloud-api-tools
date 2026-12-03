@@ -35,10 +35,14 @@ from pyvelo.client.models.configuration import (
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.device_settings import (
     DeviceSegment,
+    EdgeToEdgeDetail,
+    EdgeToEdgeHub,
     LoopbackOspf,
     RoutedInterfaceOspfBase,
+    SegmentVpn,
 )
 from pyvelo.client.models.configuration.qos import QosRuleAction
+from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.core import (
     Layered,
     VcoModel,
@@ -86,6 +90,7 @@ from pyvelo.engine.annotations import (
     Provides,
     RefersTo,
     RefRow,
+    Requires,
     Resolve,
     Secret,
     ServerOwned,
@@ -412,6 +417,22 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
 )
 
 
+_HUB_EDGE_ON_SEGMENT = Requires(
+    "edges[$item].profile -> device_settings.segments[$segment]"
+)
+
+ENGINE_REQUIRES: Mapping[tuple[type[BaseModel], str], Requires] = MappingProxyType(
+    {
+        (EdgeToEdgeHub, "vpn_hubs"): _HUB_EDGE_ON_SEGMENT,
+        (EdgeToEdgeDetail, "vpn_hubs"): _HUB_EDGE_ON_SEGMENT,
+        (SegmentVpn, "backhaul_edges"): _HUB_EDGE_ON_SEGMENT,
+        (BackhaulEdge, "edge_logical_id"): Requires(
+            "hub_roles[$value, $config, $segment, hub]"
+        ),
+    }
+)
+
+
 ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] = (
     MappingProxyType(
         {
@@ -634,6 +655,8 @@ def _annotations(
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))
     out.extend(ENGINE_CHECKS.get((cls, attr), ()))
+    if (cls, attr) in ENGINE_REQUIRES:
+        out.append(ENGINE_REQUIRES[cls, attr])
     if (most := _most_items(cls, attr)) is not None:
         out.append(most)
     out.extend(_read_markers(_MARKER_READERS, fi))

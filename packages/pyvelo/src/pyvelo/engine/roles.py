@@ -6,7 +6,7 @@ from typing import Final, Literal, cast
 
 from pyvelo.engine.annotations import HubRole
 from pyvelo.engine.derive import RowKey
-from pyvelo.engine.facts import Facts
+from pyvelo.engine.facts import NO_FACTS, Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -244,6 +244,16 @@ def hub_roles(  # noqa: PLR0913 (the data, its configuration, the facts, its lay
         else:
             roles[listed.key] = made
     return roles, tuple(findings)
+
+
+def role_places(
+    root: Object, data: Json, configuration_id: int
+) -> Mapping[RoleKey, Path]:
+    """Where each hub list item is, in list order."""
+    places: dict[RoleKey, Path] = {}
+    for listed in _listed(root, data, configuration_id, NO_FACTS):
+        _ = places.setdefault(listed.key, listed.path)
+    return places
 
 
 def _unhubbed(key: RoleKey, removed: frozenset[RoleKey]) -> bool:

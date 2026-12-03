@@ -147,6 +147,11 @@ class InheritedItems:
 
 
 @dataclass(frozen=True, slots=True)
+class Requires:
+    template: str
+
+
+@dataclass(frozen=True, slots=True)
 class Names:
     identity: type
     attribute: str | None
@@ -197,6 +202,7 @@ type Annotation = (
     | HubRole
     | SharedAcross
     | InheritedItems
+    | Requires
     | Names
     | LegacyOverrideFlag
     | LegacyEdgeLocal
@@ -224,6 +230,7 @@ OWNERS: Mapping[type, str] = {
     HubRole: "pyvelo.engine.roles",
     SharedAcross: "pyvelo.engine.segments",
     InheritedItems: "pyvelo.engine.segments",
+    Requires: "pyvelo.engine.schedule",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
     LegacyOverrideFlag: "pyvelo.engine.legacy",

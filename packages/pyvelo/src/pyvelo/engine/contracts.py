@@ -1,5 +1,7 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from types import MappingProxyType
+from typing import Final, Literal
 
 from pyvelo.engine.change import Change, three_way
 from pyvelo.engine.derive import (
@@ -23,6 +25,7 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.paths import Path, render
 from pyvelo.engine.records import Context, DocumentError, Reading
 from pyvelo.engine.repairs import Repair, stored_repairs
+from pyvelo.engine.roles import HubKind, Role, RoleEdit, RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 MODULES: Final = ("firewall", "QOS")
@@ -179,4 +182,85 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         findings,
         sent.dropped,
         sent.built,
+    )
+
+
+def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> Json:
+    return {"_placeholder": [kind, step, *rest]}
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleStep:
+    module: str
+    id: int | None
+    version: Json
+    data: Json
+    refs: dict[str, Json] | None
+    insert: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CallStep:
+    method: str
+    params: Json
+    key: RoleKey
+    enable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Propagation:
+    cause: str
+    effect: Literal["stale", "released"]
+    targets: tuple[str, ...]
+
+
+PROPAGATION: Final = (
+    Propagation("deviceSettings", "stale", ("QOS", "firewall")),
+    Propagation("hub_roles", "stale", ("deviceSettings",)),
+    Propagation("hub_roles:disable:hub", "released", ("bridge", "backhaul")),
+)
+
+CALL_ORDER: Final[tuple[tuple[bool, Role], ...]] = (
+    (False, "backhaul"),
+    (False, "bridge"),
+    (False, "hub"),
+    (True, "hub"),
+    (True, "backhaul"),
+    (True, "bridge"),
+)
+
+_CALL_NAMES: Final[Mapping[tuple[HubKind, Role], str]] = MappingProxyType(
+    {
+        ("edge", "hub"): "edge/{}EdgeForEdgeHub",
+        ("edge", "bridge"): "edge/{}EdgeForEdgeToEdgeBridge",
+        ("edge", "backhaul"): "edge/{}EdgeForBackHaul",
+        ("cluster", "hub"): "enterprise/{}ClusterForEdgeHub",
+        ("cluster", "bridge"): "enterprise/{}ClusterForEdgeToEdgeBridge",
+        ("cluster", "backhaul"): "enterprise/{}ClusterForBackHaul",
+    }
+)
+
+
+def role_call(edit: RoleEdit, module_id: int | None) -> CallStep | None:
+    enable = edit.after is not None
+    entry = edit.after if enable else edit.before
+    if not is_dict(entry):
+        return None
+    kind: HubKind
+    match entry.get("kind"):
+        case "edge":
+            kind = "edge"
+        case "cluster":
+            kind = "cluster"
+        case _:
+            return None
+    name = _CALL_NAMES[kind, edit.key.role]
+    params: dict[str, Json] = {
+        "id": entry.get("targetId"),
+        "configurationId": edit.key.configuration_id,
+        "moduleId": module_id,
+        "segmentObjectId": entry.get("segmentObjectId"),
+    }
+    return CallStep(
+        name.format("enable" if enable else "disable"), params, edit.key, enable
     )

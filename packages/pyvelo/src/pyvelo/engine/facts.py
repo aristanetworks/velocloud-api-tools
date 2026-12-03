@@ -59,6 +59,8 @@ class Facts:
         default_factory=dict
     )
     """Every hub service, keyed by segment object ID and the service's own ID."""
+    profile_segments: Mapping[int, frozenset[int]] = field(default_factory=dict)
+    """The segment IDs each profile's device settings hold, by profile ID."""
     _by_object: Mapping[int, int] = field(init=False, repr=False, compare=False)
     _by_logical: Mapping[str, int] = field(init=False, repr=False, compare=False)
     _by_service: Mapping[tuple[int, str], HubServiceFact] = field(

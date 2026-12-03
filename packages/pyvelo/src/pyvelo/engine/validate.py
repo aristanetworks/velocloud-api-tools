@@ -37,6 +37,13 @@ _MARKS: Final = (RefersTo, Provides, FixedList, Check)
 
 
 @dataclass(frozen=True, slots=True)
+class Located:
+    path: Path
+    set: SetKey
+    member: Member
+
+
+@dataclass(frozen=True, slots=True)
 class Violation:
     path: Path
     rule: str
@@ -193,6 +200,7 @@ class _Walk:
         self.sets: dict[SetKey, set[Member]] = {}
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
+        self.provided: list[Located] = []
 
     def value(
         self, place: Place, value: Json, trail: _Trail, segment: int | None
@@ -267,7 +275,7 @@ class _Walk:
                 if held not in annotation.none:
                     self.pending.append(_Pending(trail, annotation, held, segment))
             case Provides() if not isinstance(held, Absent):
-                self.provides(annotation, place, held, segment)
+                self.provides(annotation, place, held, (trail, segment))
             case FixedList():
                 self.fixed(annotation, place, held, trail)
             case Check() if not isinstance(held, Absent):
@@ -280,25 +288,35 @@ class _Walk:
                 pass
 
     def provides(
-        self, provides: Provides, place: Place, held: Json, segment: int | None
+        self,
+        provides: Provides,
+        place: Place,
+        held: Json,
+        at: tuple[_Trail, int | None],
     ) -> None:
+        trail, segment = at
         if provides.scope == "segment" and segment is None:
             return
         key = (provides.set, segment if provides.scope == "segment" else None)
         if is_list(held):
+            keyed = _Keyed(place, held, self.scope)
             items = [
-                (item_place(place, AtStep(i)), item) for i, item in enumerate(held)
+                (item_place(place, AtStep(i)), item, functools.partial(keyed.step, i))
+                for i, item in enumerate(held)
             ]
         elif is_dict(held) and isinstance(place.node, Map):
-            items = [(entry_place(place, k), item) for k, item in held.items()]
+            items = [
+                (entry_place(place, k), item, EntryStep(k)) for k, item in held.items()
+            ]
         else:
             return
         members = self.sets.setdefault(key, set())
-        for at, item in items:
-            found = read_attr(at, item, provides.key)
+        for here, item, step in items:
+            found = read_attr(here, item, provides.key)
             member = None if found is None else _member(found[1])
             if member is not None:
                 members.add(member)
+                self.provided.append(Located(_path((*trail, step)), key, member))
 
     def fixed(
         self, fixed: FixedList, place: Place, held: Json | Absent, trail: _Trail
@@ -366,6 +384,23 @@ def _frozen(sets: Mapping[SetKey, set[Member]]) -> dict[SetKey, frozenset[Member
 def provided(root: Object, data: Json, scope: Scope) -> Sets:
     """The members of each set that the ``Provides`` lists of *data* give."""
     return _frozen(_walked(root, data, scope).sets)
+
+
+def located(
+    root: Object, data: Json, scope: Scope
+) -> tuple[tuple[Located, ...], tuple[Located, ...]]:
+    """What the data provides, and what it refers to, each where it is."""
+    walk = _walked(root, data, scope)
+    referred: list[Located] = []
+    for pending in walk.pending:
+        refers = pending.refers
+        member = _member(pending.value)
+        if member is not None:
+            segment = pending.segment if refers.scope == "segment" else None
+            referred.append(
+                Located(_path(pending.trail), (refers.set, segment), member)
+            )
+    return tuple(walk.provided), tuple(referred)
 
 
 def _joined(
