@@ -93,17 +93,15 @@ def judge_save(
     inherited: Sets | None = None,
 ) -> tuple[Finding, ...]:
     """Each rule the save breaks; one the stored data breaks too is a warning."""
-    loaded = inherited is not None
+    whole = kind == "profile" or inherited is not None
     joined = _NO_SETS if inherited is None else inherited
     was, now = _sets(kind, stored, joined), _sets(kind, ends, joined)
     found: list[Finding] = []
     for module, raw in stored.items():
         root, scope = _root(module), Scope(kind, module)
         held = raw if is_dict(raw) else ABSENT
-        before = violations(root, raw, scope, was, stored=held, profile_loaded=loaded)
-        after = violations(
-            root, ends[module], scope, now, stored=held, profile_loaded=loaded
-        )
+        before = violations(root, raw, scope, was, stored=held, whole=whole)
+        after = violations(root, ends[module], scope, now, stored=held, whole=whole)
         found.extend(judged(_unit_path(module), before, after))
     return tuple(found)
 

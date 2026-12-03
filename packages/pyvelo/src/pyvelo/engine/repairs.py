@@ -3,7 +3,6 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
-from types import MappingProxyType
 from typing import Final, Literal, cast, final
 
 from pyvelo.engine import choices
@@ -30,9 +29,7 @@ from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
-    Sets,
     fixed_repeats,
-    provided,
     violations,
 )
 from pyvelo.engine.writing import document
@@ -41,7 +38,6 @@ TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
 )
 
-_NO_SETS: Final[Sets] = MappingProxyType({})
 
 MISSING_ITEMS: Final[tuple[Declared, ...]] = (
     Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
@@ -400,19 +396,11 @@ def _missing_items(
     return found
 
 
-def _broken_rules(root: Object, stored: Json, scope: Scope, sets: Sets) -> list[Repair]:
+def _broken_rules(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     held = stored if is_dict(stored) else ABSENT
-    named = {
-        name
-        for one in (provided(root, stored, scope), sets)
-        for (name, _), members in one.items()
-        if members
-    }
     found: list[Repair] = []
-    held_now = violations(root, stored, scope, sets, stored=held)
+    held_now = violations(root, stored, scope, stored=held, whole=False)
     for broken in (*held_now, *fixed_repeats(root, stored, scope)):
-        if broken.rule == "reference_unknown" and broken.data.get("set") not in named:
-            continue
         last = broken.path.steps[-1] if broken.path.steps else None
         if broken.rule == "wrong_layer" and isinstance(last, FieldStep):
             reason: Json = {"field": last.wire}
@@ -429,14 +417,13 @@ def _broken_rules(root: Object, stored: Json, scope: Scope, sets: Sets) -> list[
     return found
 
 
-def stored_repairs(  # noqa: PLR0913 (the stored module, what it is read against, the sets it names)
+def stored_repairs(
     root: Object,
     stored: Json,
     scope: Scope,
     names: NameLookup | None = None,
     *,
     conditional_backhaul: Mapping[int, bool] | None = None,
-    sets: Sets = _NO_SETS,
 ) -> tuple[Repair, ...]:
     """The repairs a stored module needs, each with the document that fixes it."""
     walk = _Walk(scope, names)
@@ -447,11 +434,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, what it is read against
     return (
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
-        *(
-            _broken_rules(root, stored, scope, sets)
-            if scope.module in RULE_REPAIRS
-            else ()
-        ),
+        *(_broken_rules(root, stored, scope) if scope.module in RULE_REPAIRS else ()),
     )
 
 

@@ -628,7 +628,7 @@ class _Walk:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
-            if self.scope.layer == "edge" and not whole and refers.set not in named:
+            if not whole and refers.set not in named:
                 continue
             segment = pending.segment if refers.scope == "segment" else None
             member = _member(pending.value)
@@ -716,19 +716,20 @@ def _order(found: Violation) -> tuple[tuple[tuple[int, str | int], ...], str, st
     )
 
 
-def violations(  # noqa: PLR0913 (whether the profile is loaded decides edge references)
+def violations(  # noqa: PLR0913 (whether every provider is loaded decides references)
     root: Object,
     data: Json,
     scope: Scope,
     sets: Sets = _NO_SETS,
     *,
     stored: Json | Absent,
-    profile_loaded: bool = False,
+    whole: bool | None = None,
 ) -> tuple[Violation, ...]:
-    """Each declared rule *data* breaks; its fixed lists are compared with *stored*."""
+    """Each rule *data* breaks; a set nothing loaded holds is judged only if *whole*."""
     lists = None if isinstance(stored, Absent) else _walked(root, stored, scope).lists
     walk = _walked(root, data, scope, lists)
-    walk.references(_joined(walk.sets, sets), whole=profile_loaded)
+    every = scope.layer == "profile" if whole is None else whole
+    walk.references(_joined(walk.sets, sets), whole=every)
     unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
     return tuple(sorted(unique.values(), key=_order))
 
