@@ -352,7 +352,9 @@ def without_row_values(
         key = site.field.held_key(site.holder)
         if key is not None:
             del site.holder[key]
-        if site.held is not None and site.held != was.get((site.name, site.segment)):
+        if not isinstance(site.held, Absent) and site.held != was.get(
+            (site.name, site.segment)
+        ):
             _name_stub(site)
     return copied
 

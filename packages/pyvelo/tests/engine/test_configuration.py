@@ -353,3 +353,51 @@ def test_a_stored_hub_list_holding_a_cluster_member_warns_and_saves() -> None:
         "warning",
         {"hub": MEMBER.logical_id, "name": MEMBER.name, "cluster": CLUSTER.logical_id},
     )
+
+
+BACKUP: Final = "deviceSettings:dns:backupProvider"
+
+
+def test_a_new_segment_with_empty_provider_stubs_names_no_row() -> None:
+    stored = profile_of(GLOBAL)
+    settings = stored["deviceSettings"]
+    assert isinstance(settings, dict)
+    segments = settings["segments"]
+    assert isinstance(segments, list)
+    entry = segments[0]
+    assert isinstance(entry, dict)
+    entry["dns"] = {
+        "primaryProvider": {"ref": PRIMARY},
+        "backupProvider": {},
+        "privateProviders": {},
+    }
+    row: Json = {
+        "enterpriseObjectId": 701,
+        "segmentObjectId": GLOBAL[3],
+        "configurationId": CONFIG,
+        "moduleId": IDS["deviceSettings"],
+        "ref": PRIMARY,
+        "logicalId": DNS_A,
+        "data": {},
+    }
+    units = units_of(stored)
+    units["deviceSettings"] = Unit(
+        "deviceSettings", IDS["deviceSettings"], 5, settings, {PRIMARY: [row]}
+    )
+    facts = Facts(segments=FACTS.segments, services={DNS_A: ServiceFact(701, "dns")})
+    body: Json = {
+        "_op": "add",
+        **_python(ds_entry(GUEST)),
+        "dns": {"primary_provider": {}, "backup_provider": {}, "private_providers": {}},
+    }
+    documents: dict[str, Json] = {"deviceSettings": {"segments": {GUEST[1]: body}}}
+    found = plan_configuration(
+        "profile", CONFIG, units, documents, facts, Context(route_services=facts)
+    )
+    assert refusals(found.findings) == ()
+    written = next(s for s in flat(found) if s.module == "deviceSettings")
+    assert written.data["segments"][1]["dns"] == {
+        "primaryProvider": {},
+        "backupProvider": {},
+        "privateProviders": {},
+    }
