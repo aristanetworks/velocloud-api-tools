@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, cast
 
+from attribution import dropped
 from hub_helpers import Hub, backhaul_entry, backhaul_rule
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
@@ -12,7 +13,7 @@ from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Scope
-from pyvelo.engine.requires import holds
+from pyvelo.engine.requires import holds, jobs_of
 from pyvelo.engine.roles import RoleEdit, RoleKey
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -325,3 +326,10 @@ def test_the_tracked_pointers_equal_the_pointers_read_between_rounds(
     states = _states(case, plan)
     for tracked, read in tracked_and_read(case.pending, case.roles, states):
         assert tracked == read
+
+
+@PROPERTY_SETTINGS
+@given(cases())
+def test_every_difference_a_save_makes_is_given_to_a_job(case: Case) -> None:
+    made = jobs_of(case.pending, case.roles, case.state)
+    assert dropped(made, case.state.facts) == []

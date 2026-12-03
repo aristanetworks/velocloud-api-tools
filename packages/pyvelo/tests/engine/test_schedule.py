@@ -594,6 +594,74 @@ def test_a_rule_through_a_hub_new_to_the_backhaul_list_waits_for_that_list() -> 
     assert _vpn_lists(second) == ([hub_entry(HUB_B)], [hub_entry(HUB_A)])
 
 
+def hub_changed_in_place_case(*, new_hub: bool) -> Plan:
+    stored = {
+        "deviceSettings": segments(
+            ds_with_vpn(
+                GLOBAL, hubs=(HUB_A,) if new_hub else (HUB_A, HUB_B), backhaul=(HUB_A,)
+            )
+        ),
+        "QOS": segments(
+            qos_entry(
+                GLOBAL, rules=[backhaul_rule("R", backhaul_entry(HUB_A, SERVICE))]
+            )
+        ),
+    }
+    wanted = {
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_B), backhaul=(HUB_B,))
+        ),
+        "QOS": segments(
+            qos_entry(
+                GLOBAL, rules=[backhaul_rule("R", backhaul_entry(HUB_B, SERVICE))]
+            )
+        ),
+    }
+    held = {
+        key(HUB_A, "hub"): entry(HUB_A, "hub"),
+        key(HUB_A, "backhaul"): entry(HUB_A, "backhaul"),
+    }
+    roles = [
+        RoleEdit(key(HUB_A, "backhaul"), held[key(HUB_A, "backhaul")], None),
+        RoleEdit(key(HUB_B, "backhaul"), None, entry(HUB_B, "backhaul")),
+    ]
+    if new_hub:
+        roles.append(RoleEdit(key(HUB_B, "hub"), None, entry(HUB_B, "hub")))
+    else:
+        held[key(HUB_B, "hub")] = entry(HUB_B, "hub")
+    return plan_of(stored, wanted, tuple(roles), held=held)
+
+
+def test_a_rule_whose_hub_changes_in_place_waits_for_the_list_naming_the_new_hub() -> (
+    None
+):
+    plan = hub_changed_in_place_case(new_hub=False)
+    assert plan.findings == ()
+    assert [modules_of(r) for r in plan.rounds] == [
+        ["edge/enableEdgeForBackHaul", "deviceSettings"],
+        ["QOS"],
+        ["edge/disableEdgeForBackHaul"],
+        ["deviceSettings"],
+    ]
+    assert _vpn_lists(plan.rounds[0][1])[1] == [hub_entry(HUB_B), hub_entry(HUB_A)]
+    assert _vpn_lists(plan.rounds[3][0])[1] == [hub_entry(HUB_B)]
+
+
+def test_a_rule_whose_hub_changes_in_place_to_a_new_hub_waits_for_its_role() -> None:
+    plan = hub_changed_in_place_case(new_hub=True)
+    assert plan.findings == ()
+    assert [modules_of(r) for r in plan.rounds] == [
+        ["edge/enableEdgeForEdgeHub", "edge/enableEdgeForBackHaul", "deviceSettings"],
+        ["QOS"],
+        ["edge/disableEdgeForBackHaul"],
+        ["deviceSettings"],
+    ]
+    assert _vpn_lists(plan.rounds[0][2]) == (
+        [hub_entry(HUB_A)],
+        [hub_entry(HUB_B), hub_entry(HUB_A)],
+    )
+
+
 def test_a_hub_added_to_a_stored_segment_waits_for_its_role() -> None:
     stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
     wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}

@@ -3,8 +3,8 @@ from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
-from pyvelo.engine.diff import Add, Edit, Locator, Move, apply
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
+from pyvelo.engine.diff import Add, Edit, Locator, Move, Set, apply
+from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job, components
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
@@ -137,10 +137,20 @@ class _Work[F: Hashable]:
     deletes: set[F] = field(default_factory=set)
     stops: set[tuple[F, Pointer]] = field(default_factory=set)
     starts: list[tuple[F, Pointer]] = field(default_factory=list)
+    also: Path | None = None
 
     @property
     def folded(self) -> Folded:
         return fold(self.path)
+
+
+def _overlaid(item: Json, rest: Sequence[Step], value: Json) -> Json:
+    if not rest:
+        return value
+    step = rest[0]
+    if not is_dict(item) or not isinstance(step, FieldStep):
+        return item
+    return {**item, step.wire: _overlaid(item.get(step.wire), rest[1:], value)}
 
 
 def _covering[F: Hashable](
@@ -160,15 +170,54 @@ class _Module:
     start: Json
     end: Json
     lists: dict[Path, Place | None] = field(default_factory=dict)
-    indexes: dict[Path, dict[object, int]] = field(default_factory=dict)
+    indexes: dict[tuple[bool, Path], dict[object, int]] = field(default_factory=dict)
     locator: Locator | None = None
     start_locator: Locator | None = None
+    start_lists: dict[Path, Place | None] = field(default_factory=dict)
+
+    def start_place(self, path: Path) -> Place | None:
+        if path not in self.start_lists:
+            if self.start_locator is None:
+                root, scope = root_of(self.name), scope_of(self.name)
+                self.start_locator = Locator(root, self.start, scope)
+            self.start_lists[path] = self.start_locator.place_at(path)
+        return self.start_lists[path]
 
     def stored(self, path: Path) -> bool:
-        if self.start_locator is None:
-            root, scope = root_of(self.name), scope_of(self.name)
-            self.start_locator = Locator(root, self.start, scope)
-        return self.start_locator.place_at(path) is not None
+        return self.start_place(path) is not None
+
+    def renamed(self, edit: Edit) -> Path | None:
+        """The item's path at its new key, where *edit* sets a field of its key."""
+        if not isinstance(edit, Set) or isinstance(edit.after, Absent):
+            return None
+        steps = edit.path.steps
+        at = max(
+            (d for d, s in enumerate(steps) if isinstance(s, ItemStep)), default=-1
+        )
+        old, rest = (steps[at] if at >= 0 else None), steps[at + 1 :]
+        if not isinstance(old, ItemStep) or not rest:
+            return None
+        list_path = Path(steps[:at])
+        items = self.held(steps[:at], 0, self.start)
+        place = self.start_place(list_path)
+        chosen = None if place is None or not is_list(items) else variant(place, items)
+        found = (
+            None
+            if chosen is None
+            or not is_list(items)
+            or not all(isinstance(step, FieldStep) for step in rest)
+            else self.found_in(list_path, items, old.key, end=False)
+        )
+        if chosen is None or found is None or not is_list(items):
+            return None
+        new = key_of(chosen, _overlaid(items[found], rest, edit.after), self.scope)
+        if new is None or fold_key(new) == fold_key(old.key):
+            return None
+        return list_path.child(ItemStep(new))
+
+    @property
+    def scope(self) -> Scope:
+        return scope_of(self.name)
 
     def effective(self, edit: Edit) -> Path:
         if not isinstance(edit, Add):
@@ -190,8 +239,10 @@ class _Module:
             self.lists[list_path] = self.locator.place_at(list_path)
         return self.lists[list_path]
 
-    def keyed(self, list_path: Path, items: list[Json]) -> list[tuple[int, KeyValue]]:
-        place = self.place(list_path)
+    def keyed(
+        self, list_path: Path, items: list[Json], *, end: bool = True
+    ) -> list[tuple[int, KeyValue]]:
+        place = self.place(list_path) if end else self.start_place(list_path)
         chosen = None if place is None else variant(place, items)
         if chosen is None:
             return []
@@ -209,19 +260,20 @@ class _Module:
                 return index
         return None
 
-    def found_in_end(
-        self, list_path: Path, items: list[Json], key: KeyValue
+    def found_in(
+        self, list_path: Path, items: list[Json], key: KeyValue, *, end: bool
     ) -> int | None:
-        if list_path not in self.indexes:
-            self.indexes[list_path] = {
+        if (end, list_path) not in self.indexes:
+            self.indexes[end, list_path] = {
                 fold_key(found): index
-                for index, found in reversed(self.keyed(list_path, items))
+                for index, found in reversed(self.keyed(list_path, items, end=end))
             }
-        return self.indexes[list_path].get(fold_key(key))
+        return self.indexes[end, list_path].get(fold_key(key))
 
     def held(self, steps: Sequence[Step], start: int, value: Json) -> Json:
         holder = value
         end = value is self.end
+        stored = not end and value is self.start
         for depth in range(start, len(steps)):
             step = steps[depth]
             if isinstance(step, FieldStep) and is_dict(holder):
@@ -229,8 +281,8 @@ class _Module:
             elif isinstance(step, ItemStep) and is_list(holder):
                 at = Path(tuple(steps[:depth]))
                 found = (
-                    self.found_in_end(at, holder, step.key)
-                    if end
+                    self.found_in(at, holder, step.key, end=end)
+                    if end or stored
                     else self.find(at, holder, step.key)
                 )
                 holder = None if found is None else holder[found]
@@ -254,7 +306,7 @@ class _Module:
         if not is_list(holder) or not is_list(inside):
             return None
         at = self.find(list_path, holder, last.key)
-        where = self.found_in_end(list_path, inside, last.key)
+        where = self.found_in(list_path, inside, last.key, end=True)
         if at is None or where is None:
             return None
         carved = holder.pop(at)
@@ -287,6 +339,8 @@ class _Analysis[F: Hashable]:
             for work in self.works:
                 if work.module == name:
                     index.setdefault(work.folded, []).append(work)
+                    if work.also is not None:
+                        index.setdefault(fold(work.also), []).append(work)
             self.attribute(name, index)
 
     def attribute(self, name: str, index: Mapping[Folded, list[_Work[F]]]) -> None:
@@ -406,7 +460,9 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
     for position, (name, module) in enumerate(modules.items()):
         for index, edit in enumerate(pending[name]):
             path = module.effective(edit)
-            analysis.works.append(_Work((position, index), name, edit, path))
+            work = _Work((position, index), name, edit, path)
+            work.also = module.renamed(edit)
+            analysis.works.append(work)
     analysis.analyse()
     while analysis.carve():
         analysis.analyse()
