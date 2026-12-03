@@ -1,6 +1,7 @@
 import functools
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -312,9 +313,10 @@ class _Walk:
                 return
             before = list(_template_items(self.scope.module, place.field.wire))
         after = held if is_list(held) else []
-        old, _ = _keyed(place, before, self.scope)
+        old, stored_repeats = _keyed(place, before, self.scope)
         new, repeated = _keyed(place, after, self.scope)
-        added = [key for key in new if key not in old] + repeated
+        extra = Counter(repeated) - Counter(stored_repeats)
+        added = [key for key in new if key not in old] + list(extra.elements())
         self.found.extend(
             Violation(path, "fixed_list_item_added", {"key": _key_json(key)})
             for key in added

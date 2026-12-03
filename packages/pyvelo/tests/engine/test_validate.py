@@ -281,6 +281,13 @@ def test_a_repeated_default_is_refused() -> None:
     )
 
 
+def test_a_repeat_the_stored_list_already_has_is_no_violation() -> None:
+    first, *_ = rules_of(DEFAULT_NAMES)
+    repeated = segments_of(qos_segment(GLOBAL, [*rules_of(DEFAULT_NAMES), first]))
+
+    assert violations(QOS, repeated, PROFILE_QOS, stored=repeated) == ()
+
+
 def test_a_defaults_list_written_where_none_was_stored_is_checked() -> None:
     stored = segments_of(qos_segment(GLOBAL, None))
     template = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
