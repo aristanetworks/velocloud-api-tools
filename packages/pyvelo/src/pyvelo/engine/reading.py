@@ -1572,6 +1572,10 @@ class _Items:
             self.fresh(where, statement)
             return
         found = self.paired(where, statement)
+        if found.by == "name_and_id":
+            named: list[Json] = [i for i in found.positions if i not in found.by_id]
+            ids: dict[str, Json] = {"by_name": named, "by_id": [*found.by_id]}
+            raise DocumentError(where, "name_is_another_id", ids)
         if len(found.positions) > 1:
             data: dict[str, Json] = {"positions": list(found.positions)}
             raise DocumentError(where, "several_items", data)

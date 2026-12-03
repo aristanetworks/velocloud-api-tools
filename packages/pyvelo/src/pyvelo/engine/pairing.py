@@ -676,13 +676,16 @@ def written_key(place: Place, selector: str) -> KeyValue | None:
     return written[0] if len(written) == 1 else written
 
 
-type MatchedBy = Literal["key", "position", "alt", "label", "was", "stated_id"]
+type MatchedBy = Literal[
+    "key", "position", "alt", "label", "was", "stated_id", "name_and_id"
+]
 
 
 @dataclass(frozen=True, slots=True)
 class Selection:
     positions: tuple[int, ...]
     by: MatchedBy | None = None
+    by_id: tuple[int, ...] = ()
 
 
 type _Read = Callable[[Place, Json, Scope], KeyScalar | None]
@@ -773,10 +776,22 @@ def selection(
     scope: Scope,
     held: _Held | None = None,
 ) -> Selection:
-    for by, found in _readings(place, items, selector, scope, held):
-        if found:
-            return Selection(tuple(found), by)
+    readings = _readings(place, items, selector, scope, held)
+    for by, found in readings:
+        if not found:
+            continue
+        if by == "key" and _has_alt(place):
+            by_id = next((f for b, f in readings if b == "alt"), ())
+            other = tuple(i for i in by_id if i not in found)
+            if other:
+                return Selection((*found, *other), "name_and_id", other)
+        return Selection(tuple(found), by)
     return Selection(())
+
+
+def _has_alt(place: Place) -> bool:
+    identity = _identity(place)
+    return isinstance(identity, Keyed) and identity.alt is not None
 
 
 def select_all(

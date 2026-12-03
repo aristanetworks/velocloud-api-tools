@@ -260,9 +260,22 @@ def _segment_named_zero() -> Json:
     }
 
 
-def test_a_segment_selector_pairs_by_name_before_its_id() -> None:
+def test_a_segment_selector_that_is_one_segments_name_and_anothers_id_is_refused() -> (
+    None
+):
     stored = _segment_named_zero()
     document: Json = {"segments": {"0": {"rules": {"B": {"priority": "low"}}}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, document, stored, ctx=CTX)
+    assert raised.value.rule == "name_is_another_id"
+    assert raised.value.data == {"by_name": [1], "by_id": [0]}
+
+
+def test_a_segment_named_like_another_segments_id_is_edited_through_its_own_id() -> (
+    None
+):
+    stored = _segment_named_zero()
+    document: Json = {"segments": {"3": {"rules": {"B": {"priority": "low"}}}}}
     reading = read_document(QOS, document, stored, ctx=CTX)
     edits = plan_edits(QOS, stored, reading, PROFILE_QOS)
     rules = Path((FieldStep("segments"), ItemStep("0"), FieldStep("rules")))

@@ -46,6 +46,7 @@ type DocumentRule = Literal[
     "deprecated",
     "substance",
     "both_names",
+    "name_is_another_id",
     "record",
     "both_changed",
 ]
