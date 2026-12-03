@@ -1,18 +1,84 @@
-# engine_save_parity: 17 lines: old_accident 1, slice_defect 0, template 16
+# engine_save_parity: 83 lines: old_accident 29, order 0, slice_defect 6, template 48
+packages/pyvelo/tests/config/test_backhaul_apply.py::test_an_edge_rule_on_a_new_qos_module_inserts_its_backhaul_row	QOS	edge	-	slice_defect	wire-dump document
+packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_a_stray_override_key_is_dropped_when_the_module_is_written	firewall	edge	data.segments[Global Segment]	old_accident	c8a3b99b
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-edge]	firewall	edge	data.segments[Global Segment].outbound[new]	template	a225955f
 packages/pyvelo/tests/config/test_firewall_no_override_flag.py::test_apply_of_an_outbound_rule_writes_the_rule_only[add-profile]	firewall	profile	data.segments[Global Segment].outbound[new]	template	a225955f
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_edge_rules_add_delete_reorder	firewall	edge	data.segments[Global Segment].outbound[c]	template	1ed5f575
+packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_missing_module_insert_has_only_local_content	firewall	edge	data.segments[Global Segment]	template	67aea3ae
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[False-Guest]	firewall	edge	data.segments[Guest]	template	d366b119
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[False-guest]	firewall	edge	data.segments[Guest]	template	d366b119
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-Guest]	firewall	edge	data.segments[Guest]	template	d366b119
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-guest]	firewall	edge	data.segments[Guest]	template	d366b119
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_profile_target_apply_adds_a_rule	firewall	profile	data.segments[Global Segment].outbound[block]	template	735d5ff2
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_segment_key_in_another_case_edits_the_segment_it_names	firewall	edge	data.segments[Global Segment].outbound[x]	template	63555b9f
+packages/pyvelo/tests/config/test_patch_real_models.py::test_a_patch_inside_inherited_bgp_is_listed_on_the_plan_and_copies_nothing	deviceSettings	edge	data.segments[Global Segment].bgp.neighbors	slice_defect	5b334881
 packages/pyvelo/tests/config/test_pipeline_apply.py::test_once_a_save_wrote_its_entry_the_segment_is_the_edges_own	firewall	edge	data.segments[Guest]	template	88fc2361
 packages/pyvelo/tests/config/test_pipeline_e2e.py::test_full_e2e_load_apply_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
 packages/pyvelo/tests/config/test_pipeline_load.py::test_two_loads_are_two_reads_and_a_second_load_sees_the_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_saved[authentication]	deviceSettings	profile	-	slice_defect	wire-dump document
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_a_provider_in_a_new_entry_of_a_list_value_is_saved[dns]	deviceSettings	profile	-	slice_defect	wire-dump document
+packages/pyvelo/tests/config/test_profile_segment_patches.py::test_the_saved_assignment_reads_back_and_a_second_add_raises_exists	deviceSettings	profile	-	slice_defect	wire-dump document
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_rule_ids_the_vco_makes_leave_nothing_to_write	QOS	profile	data.segments[Guest].rules[New]	old_accident	ec11bbdc
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_rule_ids_the_vco_makes_leave_nothing_to_write	QOS	profile	data.segments[Guest].rules[New]	template	17769197
+packages/pyvelo/tests/config/test_revert.py::test_a_refusal_without_a_client_names_the_module_by_its_python_name	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_a_refusal_without_a_client_names_the_module_by_its_python_name	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_fails_changes_nothing_and_can_be_redone	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_fails_changes_nothing_and_can_be_redone	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_as_failed_changes_nothing[a count of 0]	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_as_failed_changes_nothing[a count of 0]	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_as_failed_changes_nothing[an error]	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_as_failed_changes_nothing[an error]	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_with_no_count_is_taken_as_done	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_a_revert_whose_delete_is_answered_with_no_count_is_taken_as_done	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_revert_deletes_a_new_module_whose_insert_was_stored	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_revert_deletes_a_new_module_whose_insert_was_stored	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_revert_deletes_a_stored_insert_whose_rule_got_its_id_from_the_vco	firewall	edge	data.segments[Global Segment]	template	17d70b38
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_module_of_the_name_not_this_states	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_module_of_the_name_not_this_states	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_another_writer_changed_when_this_plans_nothing	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_another_writer_changed_when_this_plans_nothing	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_with_more_than_the_vcos_own_ids[a value at a key the VCO does not own]	firewall	edge	data.segments[Global Segment]	template	17d70b38
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_with_more_than_the_vcos_own_ids[a whole segment only the stored module has]	firewall	edge	data.segments[Global Segment]	template	17d70b38
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_a_stored_insert_with_more_than_the_vcos_own_ids[another rule]	firewall	edge	data.segments[Global Segment]	template	17d70b38
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_another_writers_module_when_this_plans_nothing	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_revert_does_not_delete_another_writers_module_when_this_plans_nothing	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_a_new_module_that_plans_nothing_and_was_not_stored	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_a_new_module_that_plans_nothing_and_was_not_stored	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_a_new_module_whose_insert_was_not_stored_deletes_nothing	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_revert_of_a_new_module_whose_insert_was_not_stored_deletes_nothing	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_the_refusal_of_a_module_this_state_plans_nothing_for_names_it	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_the_refusal_of_a_module_this_state_plans_nothing_for_names_it	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_revert.py::test_the_refusal_of_another_writers_module_names_where_it_differs	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_revert.py::test_the_refusal_of_another_writers_module_names_where_it_differs	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_warning_of_a_plan_or_a_save_is_at_a_place_of_its_module	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_a_warning_of_a_plan_or_a_save_is_at_a_place_of_its_module	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_every_module_name_shown_is_one_apply_takes	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_every_module_name_shown_is_one_apply_takes	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_no_text_holds_a_vco_module_name_or_a_wire_key	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py::test_no_text_holds_a_vco_module_name_or_a_wire_key	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_state_plan.py::test_first_patch_to_a_module_the_edge_lacks_keeps_the_profiles_segment_order	firewall	edge	data.segments[Guest]	template	3bcdf5ee
 packages/pyvelo/tests/config/test_state_plan.py::test_rule_added_in_a_reconciled_segment	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_dry_run_after_a_lost_answer_reads_nothing_and_warns	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_dry_run_after_a_lost_answer_reads_nothing_and_warns	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_save_cancelled_while_an_insert_is_out_marks_it_unconfirmed	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_save_cancelled_while_an_insert_is_out_marks_it_unconfirmed	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_stored_insert_the_state_could_not_take_back_is_written_and_unconfirmed	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_a_stored_insert_the_state_could_not_take_back_is_written_and_unconfirmed	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_that_was_not_stored_is_sent_again_after_a_read	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_that_was_not_stored_is_sent_again_after_a_read	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_the_vco_counted_that_cannot_be_read_back_is_unconfirmed	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_the_vco_counted_that_cannot_be_read_back_is_unconfirmed	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_whose_answer_was_lost_is_not_sent_again	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_an_insert_whose_answer_was_lost_is_not_sent_again	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_edits_made_after_the_lost_answer_are_lost_edits_of_the_next_save	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_unconfirmed_insert.py::test_edits_made_after_the_lost_answer_are_lost_edits_of_the_next_save	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_write_back.py::test_a_module_inserted_is_updated_by_the_next_save	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_write_back.py::test_a_module_inserted_is_updated_by_the_next_save	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
+packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no_longer_new	QOS	edge	data.segments[Global Segment]	template	3e01e026
+packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no_longer_new	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_firewall_rule_gets_its_id_from_the_vco	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	old_accident	d78af4d3
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_an_added_rule_stored_in_another_place_is_redone_as_a_move	firewall	edge	data.segments[Global Segment].outbound[x]	template	63555b9f
+packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_the_rules_of_a_lost_added_segment_are_redone_in_it	deviceSettings	profile	-	slice_defect	refused: exists

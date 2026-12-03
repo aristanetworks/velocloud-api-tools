@@ -5,15 +5,21 @@ import json
 import re
 import threading
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
 
-from pyvelo.client.engine_save import ModuleTarget, save_module_document
+from pyvelo.client.engine_save import (
+    ConfigurationPlan,
+    ModuleTarget,
+    plan_configuration_document,
+)
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json
+from pyvelo.engine.contracts import CallStep, ModuleStep
+from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import is_dict, same_json
 from pyvelo.engine.pairing import pair_items
 from pyvelo.engine.paths import AtStep
@@ -28,6 +34,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
+    MODULE_NAMES,
     MODULE_ROOTS,
     Field,
     List,
@@ -45,7 +52,7 @@ _UUID: Final = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}
 PARITY_GOLDEN: Final = (
     Path(__file__).resolve().parent.parent / "golden" / "engine_save_parity.txt"
 )
-MODULES: Final = {"firewall": "firewall", "business_policy": "QOS", "QOS": "QOS"}
+MODULES: Final = {**MODULE_NAMES, **{name: name for name in MODULE_ROOTS}}
 STORE_DICTS: Final = (
     "rows",
     "configurations",
@@ -66,6 +73,7 @@ STORE_FLAGS: Final = (
 ORDER: Final = "<order>"
 EMPTY: Final = "<empty>"
 UPDATE: Final = "configuration/updateConfigurationModule"
+INSERT: Final = "configuration/insertConfigurationModule"
 
 
 @dataclass
@@ -92,6 +100,11 @@ class Capture:
     first: dict[str, Json] | None = None
     first_module: str | None = None
     stored_changed: bool = False
+    writes: list[dict[str, Json]] = field(default_factory=list[dict[str, Json]])
+    call: int | None = None
+    upto: int | None = None
+    in_use: str = "warn"
+    refused: str | None = None
 
 
 def dump_pairs(table: dict[Any, Any]) -> list[list[Any]]:
@@ -195,12 +208,15 @@ def segments_served(state: dict[str, Any]) -> list[NetworkSegment]:
             ):
                 found.setdefault(descriptor["segmentId"], descriptor)
     found.setdefault(0, {"name": "Global Segment", "segmentId": 0})
+    objects = _segment_objects(state)
     return [
         NetworkSegment.model_validate(
             network_segment_wire(
                 str(descriptor["name"]),
                 segment_id,
-                object_id=1000 + segment_id,
+                object_id=objects.get(
+                    str(descriptor.get("segmentLogicalId")).lower(), 1000 + segment_id
+                ),
                 logical_id=uuid.UUID(descriptor["segmentLogicalId"])
                 if descriptor.get("segmentLogicalId")
                 else None,
@@ -209,6 +225,35 @@ def segments_served(state: dict[str, Any]) -> list[NetworkSegment]:
         )
         for segment_id, descriptor in sorted(found.items())
     ]
+
+
+def _segment_objects(state: dict[str, Any]) -> dict[str, int]:
+    found: dict[str, int] = {}
+
+    def visit(value: Json) -> None:
+        if isinstance(value, dict):
+            logical, number = (
+                value.get("segmentLogicalId"),
+                value.get("segmentObjectId"),
+            )
+            if isinstance(logical, str) and isinstance(number, int):
+                found.setdefault(logical.lower(), number)
+            if value.get("object") == "NETWORK_SEGMENT":
+                logical, number = (
+                    value.get("logicalId"),
+                    value.get("enterpriseObjectId"),
+                )
+                if isinstance(logical, str) and isinstance(number, int):
+                    found.setdefault(logical.lower(), number)
+            for below in value.values():
+                visit(below)
+        elif isinstance(value, list):
+            for below in value:
+                visit(below)
+
+    for _, row in state["rows"]:
+        visit(row.get("refs"))
+    return found
 
 
 def digest(*values: Json) -> str:
@@ -517,6 +562,7 @@ def touches(sets: Sequence[Steps], difference: Difference) -> bool:
 REASONS: Final[tuple[str, ...]] = (
     "not_replayable",
     "old_accident",
+    "order",
     "slice_defect",
     "template",
 )
@@ -600,8 +646,11 @@ def reason_of(
 
 def _stored_row(capture: Capture, params: dict[str, Json]) -> dict[str, Any]:
     assert capture.snapshot is not None
-    wanted = params["id"]
-    return next(row for _, row in capture.snapshot["rows"] if row["id"] == wanted)
+    wanted = params.get("id")
+    return next(
+        (row for _, row in capture.snapshot["rows"] if row["id"] == wanted),
+        {"data": None, "refs": None},
+    )
 
 
 def _within(path: str) -> str:
@@ -613,8 +662,11 @@ def lines_of(
     module: str,
     sent: list[dict[str, Json]],
     documents: Sequence[Json],
+    *,
+    first: dict[str, Json] | None = None,
 ) -> list[Line]:
-    assert capture.first is not None
+    first = capture.first if first is None else first
+    assert first is not None
     assert capture.snapshot is not None
     layer = capture.target["layer"]
 
@@ -624,7 +676,7 @@ def lines_of(
     if not sent:
         return [line("requests", "slice_defect", "no save was sent")]
     kept = uuids_of(cast("Json", capture.snapshot["rows"]))
-    old = cast("dict[str, Json]", renumbered(cast("Json", capture.first), kept))
+    old = cast("dict[str, Json]", renumbered(cast("Json", first), kept))
     new = cast("dict[str, Json]", renumbered(cast("Json", sent[0]), kept))
     old_params = cast("dict[str, Json]", old["params"])
     new_params = cast("dict[str, Json]", new["params"])
@@ -695,21 +747,22 @@ def _enclosing_item(difference: Difference) -> str | None:
 
 
 def unreplayable(capture: Capture) -> tuple[str | None, list[Applied]]:
+    upto = len(capture.applies) if capture.upto is None else capture.upto
     saved = [
         each
-        for each in capture.applies
+        for each in capture.applies[:upto]
         if each.state == capture.saving
         and not each.after_write
-        and MODULES.get(each.module) == capture.first_module
+        and each.module in MODULES
     ]
     if any(each.unserializable for each in saved):
         return "a patch has no JSON form", saved
     kept = [each for each in saved if not each.raised]
     if not kept:
         return "no patch of this module was applied before the save", kept
-    if len(kept) > 1:
+    if len({MODULES[each.module] for each in kept}) < len(kept):
         return "several patches were applied before the save", kept
-    if not kept[0].held:
+    if not all(each.held for each in kept):
         return "the saved state is not what the store holds", kept
     return _moved(capture), kept
 
@@ -717,17 +770,176 @@ def unreplayable(capture: Capture) -> tuple[str | None, list[Applied]]:
 def _moved(capture: Capture) -> str | None:
     if capture.stored_changed:
         return "the stored module changed after the state was read"
-    assert capture.first is not None
+    if capture.first is None:
+        return None
     params = cast("dict[str, Json]", capture.first["params"])
+    if capture.first["method"] != UPDATE:
+        return None
     row = _stored_row(capture, params)
     if row.get("version") != params.get("version"):
         return "the state was read before the stored module changed"
     return None
 
 
+def _placeholder(value: Json) -> bool:
+    return isinstance(value, dict) and set(value) == {"_placeholder"}
+
+
+def requests_of(
+    planned: ConfigurationPlan, enterprise_id: int | None
+) -> list[tuple[str, dict[str, Any]]]:
+    sent: list[tuple[str, dict[str, Any]]] = []
+    for step in (step for each in planned.plan.rounds for step in each):
+        if isinstance(step, CallStep):
+            sent.append((_call_name(step), cast("dict[str, Any]", step.params)))
+            continue
+        assert isinstance(step, ModuleStep)
+        body: dict[str, Any] = {"data": step.data}
+        if step.refs is not None:
+            body["refs"] = step.refs
+        if step.insert:
+            params: dict[str, Any] = {
+                "description": "",
+                "configurationId": planned.configuration_id,
+                "type": "ENTERPRISE",
+                "returnData": True,
+                "name": step.module,
+                **body,
+            }
+        else:
+            params = {"id": step.id}
+            if step.version is not None:
+                params["version"] = step.version
+            params["_update"] = body
+            params["returnData"] = True
+        if enterprise_id is not None:
+            params["enterpriseId"] = enterprise_id
+        sent.append((INSERT if step.insert else UPDATE, params))
+    return sent
+
+
+def _call_name(step: CallStep) -> str:
+    return step.method
+
+
+@dataclass(frozen=True)
+class _Request:
+    who: str
+    method: str
+    params: Json
+
+
+def _who(capture: Capture, method: str, params: dict[str, Json]) -> str:
+    if method in {UPDATE, INSERT}:
+        if method == INSERT:
+            return str(params.get("name"))
+        assert capture.snapshot is not None
+        wanted = params.get("id")
+        found = next(
+            (row for _, row in capture.snapshot["rows"] if row["id"] == wanted), None
+        )
+        return str(params.get("id")) if found is None else str(found["name"])
+    return f"{method}({params.get('id')}, {params.get('segmentObjectId')})"
+
+
+def _as_update(method: str, params: dict[str, Json]) -> dict[str, Json]:
+    if method != INSERT:
+        return params
+    body = {k: params[k] for k in ("data", "refs") if k in params}
+    held = {k: v for k, v in params.items() if k not in body}
+    return {**held, "_update": body}
+
+
+def _numbered(capture: Capture, sent: Sequence[dict[str, Json]]) -> list[_Request]:
+    seen: dict[str, int] = {}
+    found: list[_Request] = []
+    for request in sent:
+        method = cast("str", request["method"])
+        params = cast("dict[str, Json]", request["params"])
+        who = _who(capture, method, params)
+        seen[who] = seen.get(who, 0) + 1
+        found.append(_Request(f"{who}#{seen[who]}", method, _as_update(method, params)))
+    return found
+
+
+def _bound(new: Json, old: Json, bindings: dict[str, Json]) -> Json:
+    if _placeholder(new):
+        text = json.dumps(new, sort_keys=True)
+        bindings.setdefault(text, old)
+        return old if same_json(bindings[text], old) else new
+    if isinstance(new, dict) and isinstance(old, dict):
+        bound: dict[str, Json] = {}
+        for key, value in new.items():
+            if _placeholder(value) and key not in old:
+                continue
+            bound[key] = _bound(value, old.get(key), bindings)
+        return bound
+    if isinstance(new, list) and isinstance(old, list) and len(new) == len(old):
+        return [_bound(n, o, bindings) for n, o in zip(new, old, strict=True)]
+    return new
+
+
+def all_lines(
+    capture: Capture,
+    sent: list[dict[str, Json]],
+    documents: Mapping[str, Json],
+) -> list[Line]:
+    layer = capture.target["layer"]
+    old = _numbered(capture, capture.writes)
+    new = _numbered(capture, sent)
+    by_old = {each.who: each for each in old}
+    by_new = {each.who: each for each in new}
+
+    def line(module: str, path: str, reason: str, note: str) -> Line:
+        return Line(capture.nodeid, module, layer, path, reason, note)
+
+    lines = [
+        *(
+            line(_module_of(each), "requests", "slice_defect", f"not sent: {each.who}")
+            for each in old
+            if each.who not in by_new
+        ),
+        *(
+            line(_module_of(each), "requests", "slice_defect", f"sent: {each.who}")
+            for each in new
+            if each.who not in by_old
+        ),
+    ]
+    shared_old: list[Json] = [each.who for each in old if each.who in by_new]
+    shared_new: list[Json] = [each.who for each in new if each.who in by_old]
+    if shared_old != shared_new:
+        lines.append(line("*", "requests", "order", digest(shared_old, shared_new)))
+    bindings: dict[str, Json] = {}
+    for who in cast("list[str]", shared_old):
+        was, now = by_old[who], by_new[who]
+        params = _bound(now.params, was.params, bindings)
+        module = _module_of(was)
+        if was.method in {UPDATE, INSERT} and module in MODULE_ROOTS:
+            lines.extend(
+                lines_of(
+                    capture,
+                    module,
+                    [{"method": now.method, "params": params}],
+                    [documents[module]] if module in documents else [{}],
+                    first={"method": was.method, "params": was.params},
+                )
+            )
+        elif not same_json(params, was.params):
+            lines.append(line(module, who, "slice_defect", digest(was.params, params)))
+    return lines
+
+
+def _module_of(request: _Request) -> str:
+    return (
+        request.who.rpartition("#")[0]
+        if request.method in {UPDATE, INSERT}
+        else ("hub_roles")
+    )
+
+
 async def replay_lines(capture: Capture) -> list[Line]:
     reason, kept = unreplayable(capture)
-    module = cast("str", capture.first_module)
+    module = capture.first_module or "-"
     layer = capture.target["layer"]
 
     def line(path: str, reason: str, note: str) -> Line:
@@ -736,6 +948,8 @@ async def replay_lines(capture: Capture) -> list[Line]:
     if reason is not None:
         return [line("-", "not_replayable", reason)]
     assert capture.snapshot is not None
+    if layer == "edge" and not capture.snapshot["stacks"]:
+        return [line("-", "not_replayable", "the store holds no edge stack")]
     client = client_of(capture.snapshot)
     served = segments_served(capture.snapshot)
 
@@ -743,16 +957,64 @@ async def replay_lines(capture: Capture) -> list[Line]:
         return served
 
     client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
-    documents = [document_of(each) for each in kept]
+    documents = {MODULES[each.module]: document_of(each) for each in kept}
+    target = target_of(capture, client)
     try:
-        _ = await save_module_document(
-            client, target_of(capture, client), module, documents[0]
+        planned = await plan_configuration_document(
+            client,
+            target,
+            documents,
+            in_use="refuse" if capture.in_use == "refuse" else "warn",
         )
     except DocumentError as error:
         return [line("-", "slice_defect", f"refused: {error.rule}")]
     except Exception as error:  # noqa: BLE001 (any failure of the slice is a row)
         return [line("-", "slice_defect", f"raised {type(error).__name__}")]
-    return lines_of(capture, module, writes_of(client), documents)
+    refused = refusals(planned.plan.findings)
+    if capture.refused is not None or refused:
+        found = refused_lines(capture, refused, documents, served)
+        return [line("-", *each) for each in found]
+    client.store.requests = requests_of(planned, target.enterprise_id)
+    return all_lines(capture, writes_of(client), documents)
+
+
+STALE_REFUSAL: Final = "ConfigConflictError"
+
+
+def _wire_dump(documents: Mapping[str, Json]) -> bool:
+    text = json.dumps(documents)
+    return '"segments": [' in text or '"ruleLogicalId"' in text
+
+
+def _unserved(found: Finding, served: Sequence[NetworkSegment]) -> str | None:
+    named = found.data.get("segment")
+    if found.rule != "record" or found.data.get("record") != "segment":
+        return None
+    if not isinstance(named, str):
+        return None
+    names = {segment.name.lower() for segment in served}
+    return None if named.lower() in names else named
+
+
+def refused_lines(
+    capture: Capture,
+    refused: Sequence[Finding],
+    documents: Mapping[str, Json],
+    served: Sequence[NetworkSegment],
+) -> list[tuple[str, str]]:
+    if capture.refused is not None:
+        if refused:
+            return []
+        if capture.refused == STALE_REFUSAL:
+            return [("not_replayable", "the old save refused a stale state")]
+        return [("slice_defect", f"old refused: {capture.refused}")]
+    first = refused[0]
+    if _wire_dump(documents):
+        return [("slice_defect", "wire-dump document")]
+    unserved = _unserved(first, served)
+    if unserved is not None:
+        return [("not_replayable", f"the harness serves no segment {unserved}")]
+    return [("slice_defect", f"refused: {first.rule}")]
 
 
 def replay(capture: Capture) -> list[Line]:
