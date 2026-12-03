@@ -55,6 +55,7 @@ from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.owned import parse_reset
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
@@ -1317,31 +1318,86 @@ def _dscp_in(data: dict[str, Any], name: str) -> Any:
     return found["match"]["dscp"]
 
 
-@pytest.mark.parametrize("layer", LAYERS)
-async def test_a_three_way_save_sends_the_intent_and_keeps_the_drift(
-    layer: str,
-) -> None:
-    client = world()
-    target = TARGETS[layer]
+async def _drifted(
+    client: MockVcoClient, target: ModuleTarget, layer: str
+) -> dict[str, Any]:
     nine = {"match": {"dscp": 9}}
     first = in_global("rules", {"web": nine, "voice": copy.deepcopy(nine)})
     await save_module_document(client, target, "QOS", first)
     held = client.store.rows[MODULE_IDS[layer, "QOS"]]["data"]
     (voice,) = [r for r in global_rules(held, "rules") if r["name"] == "voice"]
     voice["match"]["dscp"] = 30
+    return first
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_change_only_three_way_save_sends_the_intent_and_keeps_the_drift(
+    layer: str,
+) -> None:
+    client = world()
+    target = TARGETS[layer]
+    first = await _drifted(client, target, layer)
     second = copy.deepcopy(first)
     second["segments"][GLOBAL_NAME]["rules"]["web"] = {"match": {"dscp": 12}}
-    planned = await plan_module_document(client, target, "QOS", second, before=first)
+    planned = await plan_module_document(
+        client, target, "QOS", second, before=first, enforce=False
+    )
     assert [(e.path.steps[-1], e) for e in planned.drift] == [
         (FieldStep("dscp"), Set(planned.drift[0].path, 9, 30))
     ]
-    await save_module_document(client, target, "QOS", second, before=first)
+    await save_module_document(
+        client, target, "QOS", second, before=first, enforce=False
+    )
     _, sent = updates(client)
     data = sent["_update"]["data"]
     assert (_dscp_in(data, "web"), _dscp_in(data, "voice")) == (12, 30)
-    replay = await plan_module_document(client, target, "QOS", second, before=second)
+    replay = await plan_module_document(
+        client, target, "QOS", second, before=second, enforce=False
+    )
     assert replay.row.changed is False
     assert replay.drift == planned.drift
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_three_way_save_reverts_drift_at_a_place_the_document_states(
+    layer: str,
+) -> None:
+    client = world()
+    target = TARGETS[layer]
+    first = await _drifted(client, target, layer)
+    second = copy.deepcopy(first)
+    second["segments"][GLOBAL_NAME]["rules"]["web"] = {"match": {"dscp": 12}}
+    await save_module_document(client, target, "QOS", second, before=first)
+    _, sent = updates(client)
+    data = sent["_update"]["data"]
+    assert (_dscp_in(data, "web"), _dscp_in(data, "voice")) == (12, 9)
+    replay = await plan_module_document(client, target, "QOS", second, before=second)
+    assert (replay.row.changed, replay.drift) == (False, ())
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+async def test_a_reset_puts_an_unstated_field_back_without_the_document(
+    layer: str,
+) -> None:
+    client = world()
+    target = TARGETS[layer]
+    document = in_global("rules", {"web": {"match": {"proto": 6}}})
+    await save_module_document(client, target, "QOS", document)
+    held = client.store.rows[MODULE_IDS[layer, "QOS"]]["data"]
+    (web,) = [r for r in global_rules(held, "rules") if r["name"] == "web"]
+    web["match"]["dscp"] = 30
+    reset = parse_reset(
+        "segments[*].rules[*].match.dscp", schema_of(MODULE_ROOTS["QOS"])
+    )
+    unreset = await plan_module_document(
+        client, target, "QOS", document, before=document
+    )
+    assert unreset.row.changed is False
+    await save_module_document(
+        client, target, "QOS", document, before=document, resets=(reset,)
+    )
+    _, sent = updates(client)
+    assert _dscp_in(sent["_update"]["data"], "web") == -1
 
 
 BRANCH_EDGE: Final = 34

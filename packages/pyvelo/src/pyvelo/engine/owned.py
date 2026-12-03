@@ -220,7 +220,7 @@ def _below_inheritable(root: Object, path: Path) -> bool:
     )
 
 
-def parse_owned(text: str, root: Object, layer: Layer | None = None) -> OwnedPattern:
+def _pattern(text: str, root: Object) -> tuple[Path, OwnedPattern]:
     stars, replaced = _star_positions(text)
     path = address(root, replaced)
     steps: list[PatternStep] = []
@@ -231,11 +231,29 @@ def parse_owned(text: str, root: Object, layer: Layer | None = None) -> OwnedPat
             number += 1
         else:
             steps.append(step)
+    return path, OwnedPattern(tuple(steps))
+
+
+def parse_owned(text: str, root: Object, layer: Layer | None = None) -> OwnedPattern:
+    path, pattern = _pattern(text, root)
     if not _ownable_end(root, path) or (
         layer == "edge" and _below_inheritable(root, path)
     ):
         raise DocumentError(path, "owns_place", {"at": text})
-    return OwnedPattern(tuple(steps))
+    return pattern
+
+
+def parse_reset(text: str, root: Object) -> OwnedPattern:
+    """A pattern of fields to reset; items and lists need the record's applied state."""
+    path, pattern = _pattern(text, root)
+    ends = _ends(root, path)
+    if (
+        not _end_fields(root, path)
+        or not ends
+        or any(isinstance(end, List | Map) for end in ends)
+    ):
+        raise DocumentError(path, "reset_place", {"at": text})
+    return pattern
 
 
 def _pattern_path(pattern: OwnedPattern) -> Path:

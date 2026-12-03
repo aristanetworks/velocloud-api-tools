@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pyvelo.engine.change import Change, three_way
+from pyvelo.engine.change import Change, reset_places, three_way
 from pyvelo.engine.derive import (
     KeyOf,
     RowKey,
@@ -30,6 +30,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import Path, render
 from pyvelo.engine.records import Context, DocumentError, Reading
 from pyvelo.engine.repairs import Repair, stored_repairs
@@ -54,12 +55,21 @@ class RowRead:
     raw: Json
     document: Json
     before: Json | None
+    resets: Owns = ()
+    enforce: bool = True
 
-    def made_from(self, raw: Json, document: Json, before: Json | None) -> bool:
+    def made_from(
+        self,
+        raw: Json,
+        document: Json,
+        before: Json | None,
+        reading: tuple[Owns, bool] = ((), True),
+    ) -> bool:
         return (
             same_json(self.raw, raw)
             and same_json(self.document, document)
             and same_json(self.before, before)
+            and (self.resets, self.enforce) == reading
         )
 
 
@@ -164,6 +174,8 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     ids: RowIds | None = None,
     extra: Sequence[Edit] = (),
     read: RowRead | None = None,
+    resets: Owns = (),
+    enforce: bool = True,
 ) -> RowPlan:
     if module not in MODULE_ROOTS:
         raise ValueError(f"no contract for module {module!r}")
@@ -176,8 +188,8 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     )
     keyed = key_of or (_no_key if facts is None else key_of_facts(facts))
     raw = with_row_values(root, raw, rows_read, keyed, layer)
-    if read is None or not read.made_from(raw, document, before):
-        read = _read(root, raw, document, ctx, before)
+    if read is None or not read.made_from(raw, document, before, (resets, enforce)):
+        read = _read(root, raw, document, ctx, before, how=(resets, enforce))
     reading, edits, payload, change = (
         read.reading,
         read.edits,
@@ -216,21 +228,35 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     )
 
 
-def _read(
-    root: Object, raw: Json, document: Json, ctx: Context, before: Json | None
+def _read(  # noqa: PLR0913 (the document, what it is read against, how it is read)
+    root: Object,
+    raw: Json,
+    document: Json,
+    ctx: Context,
+    before: Json | None,
+    *,
+    how: tuple[Owns, bool] = ((), True),
 ) -> RowRead:
+    resets, enforce = how
     if before is None:
-        reading = read_document(root, document, raw, ctx=ctx)
+        owned = reset_places(root, raw, resets, ctx.scope)
+        reading = read_document(root, document, raw, owns=owned, ctx=ctx)
         edits = plan_edits(root, raw, reading, ctx.scope)
         payload = apply(root, edits, raw, ctx.scope)
-        return RowRead(reading, edits, payload, None, raw, document, before)
-    change = three_way(root, before, document, raw, ctx=ctx)
+        return RowRead(
+            reading, edits, payload, None, raw, document, before, resets, enforce
+        )
+    change = three_way(
+        root, before, document, raw, resets=resets, enforce=enforce, ctx=ctx
+    )
     if change.clashes:
         raise _both_changed(root, change.clashes)
     payload = change.payload
     reading = Reading(payload, notes=change.notes)
     edits = diff(root, raw, payload, ctx.scope)
-    return RowRead(reading, edits, payload, change, raw, document, before)
+    return RowRead(
+        reading, edits, payload, change, raw, document, before, resets, enforce
+    )
 
 
 def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> Json:
