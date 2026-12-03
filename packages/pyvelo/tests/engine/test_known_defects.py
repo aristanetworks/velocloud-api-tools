@@ -900,3 +900,25 @@ def test_a_reordered_filter_without_an_action_keeps_its_action() -> None:
     t = read_document(DS, compose(DS, p, q), stored, ctx=Context(scope)).value
     again = read_document(DS, p, t, ctx=Context(scope)).value
     assert c8c_outside(DS, scope, (p, q), (t, again)) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a profile document giving a segment that "
+        "holds no BGP section its BGP settings builds that section with the "
+        "edge-only isEdge and override flags, which the document never stated; "
+        "a profile always holds its BGP section, so the VCO does not store this "
+        "shape; the document laws leave out profile readings that build an "
+        "object holding edge-only fields"
+    ),
+)
+def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
+    scope = Scope("profile", "deviceSettings")
+    stored = cast("Json", {"segments": [_seg(0), _seg(1)]})
+    segment = {"segment": {"name": "S1"}, "bgp": {"enabled": False}}
+    doc = cast("Json", {"segments": [segment]})
+    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []
