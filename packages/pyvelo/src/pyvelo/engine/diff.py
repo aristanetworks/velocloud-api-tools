@@ -329,6 +329,17 @@ class Locator:
         except EditError:
             return None
 
+    def value_at(self, path: Path) -> Value:
+        try:
+            return self.applier.walk(
+                root_place(self.root), self.value, path.steps, Move(path, None)
+            )[1]
+        except EditError:
+            return ABSENT
+
+    def keys(self, place: Place, items: list[Json]) -> ListKeys:
+        return self.applier.keys(place, items)
+
 
 def place_at(root: Object, value: Json, path: Path, scope: Scope) -> Place | None:
     """The place a path names in a value, or None where the value lacks it."""

@@ -3,6 +3,7 @@ import functools
 import operator
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from enum import Enum
 from types import MappingProxyType, NoneType
 from typing import (
     Annotated,
@@ -17,9 +18,9 @@ from typing import (
     get_origin,
 )
 
+from pydantic import MISSING as MISSING  # noqa: PLC0414 (re-exported for the engine modules)
+from pydantic import BaseModel as BaseModel  # noqa: PLC0414 (re-exported for the engine modules)
 from pydantic import (
-    MISSING,
-    BaseModel,
     Discriminator,
     RootModel,
     TypeAdapter,
@@ -1065,6 +1066,24 @@ def _parser(
     return cls
 
 
+def is_layered(cls: type[BaseModel]) -> bool:
+    return issubclass(cls, Layered)
+
+
+_CLASS_LAYERS: Mapping[type, Literal["edge", "profile", "composed"]] = MappingProxyType(
+    {Edge: "edge", Profile: "profile", Composed: "composed"}
+)
+
+
+def class_layer(cls: type[BaseModel]) -> Literal["edge", "profile", "composed"] | None:
+    """The layer a parametrized ``Layered`` class names; None when it names none."""
+    args: tuple[object, ...] = cls.__pydantic_generic_metadata__["args"]
+    return next(
+        (_CLASS_LAYERS[a] for a in args if isinstance(a, type) and a in _CLASS_LAYERS),
+        None,
+    )
+
+
 def check_value(
     root: Object, value: Json, layer: Literal["edge", "profile"] | None
 ) -> tuple[tuple[tuple[str | int, ...], str], ...]:
@@ -1116,6 +1135,14 @@ def field_json(owner: Object, field: Field, value: object) -> Json:
     if value is None and field.nullable:
         return None
     return _value_json(inner_adapter(owner.cls, field.attr), value)
+
+
+def read_item(node: Node, value: Json) -> object:
+    try:
+        held = _item_adapter(node).validate_python(value, context={"patch": True})
+    except ValidationError as error:
+        raise _refusals(error) from None
+    return held.value if isinstance(held, Enum) else held
 
 
 def _node_type(node: Node) -> object:

@@ -158,6 +158,7 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         ORDER,
         f"{ENGINE}.jobs",
         f"{ENGINE}.emit",
+        f"{ENGINE}.views",
     } <= set(sources)
     assert {
         OWNER_OF["HubRole"],
