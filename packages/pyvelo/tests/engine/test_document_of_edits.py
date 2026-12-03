@@ -23,8 +23,9 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.reading import read_added
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -32,7 +33,16 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.text import key_text
 
-from .document_support import PROFILE_QOS, QOS, RULES, built_rule, qos
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    built_rule,
+    qos,
+    rules_of,
+    rules_place,
+)
 from .laws import judged
 from .strategies import (
     LAW_MODULES,
@@ -129,6 +139,20 @@ def test_an_add_after_a_named_item_writes_its_place() -> None:
         "_position": {"after": "Web"},
     }
     assert doc == nest(RULES, {"Voice": expected})
+
+
+@pytest.mark.parametrize("scope", [EDGE_QOS, PROFILE_QOS])
+def test_an_added_rule_stating_a_default_a_choice_sets_otherwise_reads_back_as_stated(
+    scope: Scope,
+) -> None:
+    s = qos(rule("Web"))
+    center: Json = {"routeCfg": {"backhaulEdgesAutoSelection": False}}
+    body: Json = {"name": "Voice", "action": {"edge2DataCenterRouteAction": center}}
+    added = read_added(rules_place(), AtStep(0), body, ABSENT, Context(scope))
+    t = copy_json(s)
+    rules_of(t).insert(0, added)
+    doc = document(QOS, diff(QOS, s, t, scope), s, scope)
+    assert target(QOS, doc, s, ctx=Context(scope)) == t
 
 
 def test_a_delete_writes_the_delete_op() -> None:
