@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceSfpDsl,
 )
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import Set, diff
+from pyvelo.engine.diff import Remove, Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -525,3 +525,59 @@ def test_c9_a_pinned_document_reads_back_to_its_edits_plus_the_pin() -> None:
     reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
     pin_sets = (Set(unset, ABSENT, ABSENT),)
     assert plan_edits(QOS, s, reading, PROFILE_QOS) == (*edits, *pin_sets)
+
+
+def test_a_pin_inside_a_pinned_place_is_left_to_the_pin_above_it() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    inside = WEB_MATCH.child(FieldStep("sip"))
+    doc = document(QOS, [], s, PROFILE_QOS, [WEB_MATCH, inside])
+    assert doc == nest(WEB_MATCH, {"_pin": {}})
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    assert reading.pins == (WEB_MATCH,)
+
+
+def test_a_pin_inside_an_edited_pinned_place_is_left_to_the_pin_above_it() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"))
+    t = qos(rule("Web2", ruleLogicalId="a"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    name = edits[0].path
+    inside = name.child(FieldStep("x"))
+    assert document(QOS, edits, s, PROFILE_QOS, [name, inside]) == document(
+        QOS, edits, s, PROFILE_QOS, [name]
+    )
+
+
+def test_a_pin_under_a_removed_item_is_dropped() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    t = qos(rule("Web"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    assert isinstance(edits[0], Remove)
+    mail = RULES.child(ItemStep("Mail"))
+    pins = [mail, mail.child(FieldStep("name"))]
+    doc = document(QOS, edits, s, PROFILE_QOS, pins)
+    assert doc == nest(RULES, {"Mail": {"_op": "delete"}})
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, s, reading, PROFILE_QOS) == tuple(edits)
+
+
+def test_a_pin_with_no_value_and_no_default_is_refused() -> None:
+    s = qos(rule("Web"))
+    nowhere = RULES.child(ItemStep("Nope")).child(FieldStep("name"))
+    with pytest.raises(DocumentError) as raised:
+        _ = document(QOS, [], s, PROFILE_QOS, [nowhere])
+    assert raised.value.rule == "not_expressible"
+    assert raised.value.path == nowhere
+
+
+def test_c9_a_pinned_object_reads_back_pinned() -> None:
+    s = qos(rule("Web"))
+    ctx = Context(PROFILE_QOS)
+    held = read_document(
+        QOS, document(QOS, [], s, PROFILE_QOS, [WEB_MATCH]), s, ctx=ctx
+    )
+    assert held.pins == (WEB_MATCH,)
+    assert plan_edits(QOS, s, held, PROFILE_QOS) == ()
+    qoe = Path((FieldStep("qoe"),))
+    unset = read_document(QOS, document(QOS, [], s, PROFILE_QOS, [qoe]), s, ctx=ctx)
+    fallback = default_of(QOS.field("qoe"), PROFILE_QOS)
+    assert plan_edits(QOS, s, unset, PROFILE_QOS) == (Set(qoe, ABSENT, fallback),)

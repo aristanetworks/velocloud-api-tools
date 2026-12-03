@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from pyvelo.client.models.configuration import QosData
 from pyvelo.client.models.configuration.common import SegmentMetadata
@@ -15,12 +17,20 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+LOGICAL_ID = uuid.UUID("00000000-0000-4000-9000-000000000000")
 SEGMENT: Json = {"segmentId": 0, "name": "Global Segment"}
 
 
-def test_an_enum_field_reads_as_its_enum() -> None:
+def test_a_field_reads_as_its_type() -> None:
     owner = schema_of(SegmentMetadata)
-    assert read_field(owner, owner.field("type_"), "CDE") == NetworkSegmentType.CDE
+    logical = owner.field("segment_logical_id")
+    assert read_field(owner, logical, str(LOGICAL_ID)) == LOGICAL_ID
+    kind = owner.field("type_")
+    assert read_field(owner, kind, NetworkSegmentType.CDE) == "CDE"
+    assert type(read_field(owner, kind, NetworkSegmentType.CDE)) is str
+    with pytest.raises(FieldValueError) as raised:
+        _ = read_field(owner, kind, "BOGUS")
+    assert raised.value.errors == (((), "enum"),)
 
 
 def test_a_python_value_is_written_by_its_alias_and_type() -> None:
@@ -49,8 +59,7 @@ def test_a_value_of_the_wrong_type_is_refused() -> None:
     owner = schema_of(QosRuleMatch)
     with pytest.raises(FieldValueError) as raised:
         _ = field_json(owner, owner.field("dscp"), "loud")
-    assert raised.value.errors
-    assert all(isinstance(loc, tuple) for loc, _ in raised.value.errors)
+    assert raised.value.errors == (((), "int_parsing"),)
 
 
 def test_model_of_is_a_copy() -> None:

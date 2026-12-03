@@ -6,6 +6,7 @@ from typing import cast
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Edit,
+    Remove,
     Replace,
     apply_shared,
     diff_at,
@@ -587,6 +588,20 @@ def _pin_value(
     return default_of(place.field, scope)
 
 
+def _within(path: Path, outer: Path) -> bool:
+    return path.steps[: len(outer.steps)] == outer.steps
+
+
+def _kept(pins: Sequence[Path], edits: Sequence[Edit]) -> list[Path]:
+    removed = [e.path for e in edits if isinstance(e, Remove)]
+    return [
+        pin
+        for pin in dict.fromkeys(pins)
+        if not any(_within(pin, gone) for gone in removed)
+        and not any(other != pin and _within(pin, other) for other in pins)
+    ]
+
+
 def _pinned(
     document: Json, pins: Sequence[Path], read: Callable[[Path], Json | Absent]
 ) -> Json:
@@ -600,7 +615,7 @@ def _pinned(
             continue
         value = read(pin)
         if isinstance(value, Absent):
-            continue
+            raise _refused(pin, "a_pin_with_no_value")
         document = _merged_json(document, nest(pin, pinned(copy_json(value))))
     return document
 
@@ -628,7 +643,9 @@ def document_parsed(
     shown = unparse(written)
     if pins:
         shown = _pinned(
-            shown, pins, lambda pin: _pin_value(root, base, after, pin, scope)
+            shown,
+            _kept(pins, edits),
+            lambda pin: _pin_value(root, base, after, pin, scope),
         )
     return parse(root, shown, scope)
 
