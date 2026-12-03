@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from hub_helpers import CLUSTER, HUB_A, Hub, ds_with_vpn
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
+from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, APPEND_ONLY_REF_NAMES
 from pyvelo.client.hub_services import CLUSTER_HUB_REF, EDGE_HUB_REF
 from pyvelo.client.models.configuration.common import SEGMENT_LISTS
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
@@ -18,7 +18,7 @@ from pyvelo.config.hub_steps import HubRef, HubStep
 from pyvelo.config.profile_segments import PROFILE_SEGMENT_MODULES
 from pyvelo.core import ConfigContext
 from pyvelo.core.identity import SERVICE_TYPES
-from pyvelo.engine import contracts, derive, roles, segments
+from pyvelo.engine import configuration, contracts, derive, roles, segments
 from pyvelo.engine.facts import (
     ClusterFact,
     EdgeFact,
@@ -34,6 +34,10 @@ if TYPE_CHECKING:
     from pyvelo.engine.json import Json
 
 ENGINE_ONLY = frozenset(row.name for row in ENGINE_REF_ROWS.values())
+
+
+def test_the_modules_that_always_send_refs_are_todays() -> None:
+    assert configuration.ALWAYS_SEND_REFS == ALWAYS_SEND_REFS
 
 
 def test_the_append_only_names_are_todays() -> None:

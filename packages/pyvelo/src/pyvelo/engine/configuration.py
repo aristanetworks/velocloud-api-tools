@@ -1,0 +1,400 @@
+"""One configuration's plan: each module's document read, judged and scheduled."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import Final, Literal
+
+from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
+from pyvelo.engine.derive import RowKey
+from pyvelo.engine.diff import Edit, Set, diff
+from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding, of_error, refusals
+from pyvelo.engine.json import ABSENT, Json, is_dict, is_list
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.repairs import repair_document, stored_repairs
+from pyvelo.engine.roles import (
+    HUB_ROW_REFS,
+    RoleEdit,
+    RoleKey,
+    hub_roles,
+    hub_rows,
+    role_disagreements,
+    role_edits,
+)
+from pyvelo.engine.schedule import ROLE_UNIT, Plan, SimState, schedule
+from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.segments import (
+    SEGMENTS,
+    inherited_segments,
+    segment_id,
+    shared_segments,
+)
+from pyvelo.engine.validate import Sets, provided, violations
+from pyvelo.engine.validate import judge as judged
+
+DEVICE_SETTINGS: Final = "deviceSettings"
+ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
+_NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True)
+class Unit:
+    module: str
+    id: int | None
+    version: Json
+    raw: Json
+    refs: Mapping[str, Json]
+
+
+def _root(module: str) -> Object:
+    return schema_of(MODULE_ROOTS[module])
+
+
+def _unit_path(module: str) -> Path:
+    return Path((FieldStep(module),))
+
+
+def _with_unit(module: str, found: Finding) -> Finding:
+    return replace(found, unit=_unit_path(module))
+
+
+@dataclass(slots=True)
+class _Planning:
+    kind: Literal["edge", "profile"]
+    configuration_id: int
+    units: Mapping[str, Unit]
+    documents: Mapping[str, Json]
+    facts: Facts
+    ctx: Context
+    profile: Mapping[str, Json]
+    before: Mapping[str, Json]
+    findings: list[Finding]
+
+    def ctx_of(self, module: str) -> Context:
+        held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
+        return replace(self.ctx, scope=Scope(self.kind, module), profile=held)
+
+    def row(self, module: str, extra: Sequence[Edit] = ()) -> RowPlan | None:
+        unit = self.units[module]
+        document = self.documents.get(module, {})
+        try:
+            return plan_row(
+                module,
+                unit.raw,
+                document,
+                self.ctx_of(module),
+                refs=dict(unit.refs),
+                before=self.before.get(module),
+                facts=self.facts,
+                send_refs=unit.id is not None and module in ALWAYS_SEND_REFS,
+                ids=RowIds(self.configuration_id, unit.id),
+                extra=extra,
+            )
+        except DocumentError as error:
+            self.findings.append(of_error(_unit_path(module), error))
+            return None
+
+    def derived(self, payloads: Mapping[str, Json]) -> dict[str, list[Edit]]:
+        stored = {m: u.raw for m, u in self.units.items() if is_dict(u.raw)}
+        shared, found = shared_segments(payloads, stored, Scope(self.kind))
+        self.findings.extend(found)
+        extra: dict[str, list[Edit]] = {m: list(e) for m, e in shared.items()}
+        if self.kind != "edge":
+            return extra
+        for module, payload in payloads.items():
+            held = self.profile.get(module)
+            if held is None or payload == self.units[module].raw:
+                continue
+            listed = is_dict(payload) and is_list(payload.get(SEGMENTS))
+            added, refused = inherited_segments(
+                module,
+                payload
+                if listed or not is_dict(payload)
+                else {**payload, SEGMENTS: []},
+                held,
+                Scope("edge", module),
+                before=self.units[module].raw,
+            )
+            self.findings.extend(_with_unit(module, f) for f in refused)
+            if added:
+                start = (
+                    [] if listed else [Set(Path((FieldStep(SEGMENTS),)), ABSENT, [])]
+                )
+                extra.setdefault(module, []).extend((*start, *added))
+        return extra
+
+    def judge(self, payloads: Mapping[str, Json]) -> None:
+        stored = {m: u.raw for m, u in self.units.items()}
+        ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
+        was, now = self.sets(stored), self.sets(ends)
+        for module, unit in self.units.items():
+            root, scope = _root(module), Scope(self.kind, module)
+            held = unit.raw if is_dict(unit.raw) else ABSENT
+            before = violations(root, unit.raw, scope, was, stored=held)
+            after = violations(root, ends[module], scope, now, stored=held)
+            self.findings.extend(judged(_unit_path(module), before, after))
+
+    def sets(self, data: Mapping[str, Json]) -> Sets:
+        joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
+        for module, value in data.items():
+            for key, members in provided(
+                _root(module), value, Scope(self.kind, module)
+            ).items():
+                joined[key] = joined.get(key, frozenset()) | members
+        return joined
+
+    def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
+        unit = self.units[module]
+        if unit.raw == payload:
+            return []
+        root, ctx = _root(module), self.ctx_of(module)
+        found = [
+            r
+            for r in stored_repairs(
+                root,
+                payload,
+                ctx.scope,
+                ctx.names,
+                conditional_backhaul=_conditional_backhaul(settings),
+            )
+            if r.kind == "defaults_missing" and r.fix is not None
+        ]
+        if not found:
+            return []
+        fix = repair_document(root, found)
+        reading = read_document(root, fix, payload, ctx=ctx)
+        return list(plan_edits(root, payload, reading, ctx.scope))
+
+
+def _conditional_backhaul(settings: Json) -> dict[int, bool]:
+    entries = settings.get(SEGMENTS) if is_dict(settings) else None
+    found: dict[int, bool] = {}
+    for entry in entries if is_list(entries) else []:
+        number = segment_id(entry)
+        vpn = entry.get("vpn") if is_dict(entry) else None
+        held = vpn.get("conditionalBackhaul") if is_dict(vpn) else None
+        if type(number) is int and isinstance(held, bool):
+            found[number] = held
+    return found
+
+
+def _held_hub(
+    row: Json, facts: Facts, served: Mapping[tuple[int, str], str]
+) -> RowKey | None:
+    if not is_dict(row):
+        return None
+    segment_object = row.get("segmentObjectId")
+    segment = facts.segment_of_object(segment_object)
+    name = row.get("ref")
+    data = row.get("data")
+    hub = data.get("logicalId") if is_dict(data) else None
+    if not isinstance(hub, str) and isinstance(segment_object, int):
+        own = row.get("logicalId")
+        hub = (
+            served.get((segment_object, own.lower())) if isinstance(own, str) else None
+        )
+    if segment is None or not isinstance(hub, str) or not isinstance(name, str):
+        return None
+    return RowKey(name, hub.lower(), segment)
+
+
+def _hub_refs(
+    refs: dict[str, Json], roles: Mapping[RoleKey, Json], unit: Unit, facts: Facts
+) -> dict[str, Json]:
+    implied = hub_rows(roles, unit.id, facts)
+    served = {
+        (segment, fact.logical_id.lower()): hub
+        for (segment, hub), fact in facts.hub_services.items()
+    }
+    sent = dict(refs)
+    for name in HUB_ROW_REFS.values():
+        wanted = {key: row for key, row in implied.items() if key.ref == name}
+        held = refs.get(name)
+        read = [] if held is None else list(held) if is_list(held) else [held]
+        keys = [
+            _held_hub({"ref": name, **row}, facts, served) if is_dict(row) else None
+            for row in read
+        ]
+        if {k for k in keys if k is not None} == set(wanted) and None not in keys:
+            continue
+        rows = [
+            row
+            for row, key in zip(read, keys, strict=True)
+            if key is None or key in wanted
+        ]
+        present = {key for key in keys if key is not None}
+        rows.extend(row for key, row in wanted.items() if key not in present)
+        if rows or name in sent:
+            sent[name] = rows
+    return sent
+
+
+def _in_use(
+    edits: Sequence[RoleEdit], facts: Facts, in_use: Literal["refuse", "warn"]
+) -> list[Finding]:
+    found: list[Finding] = []
+    for edit in edits:
+        entry = edit.before
+        if edit.after is not None or edit.key.role != "hub" or not is_dict(entry):
+            continue
+        segment = entry.get("segmentObjectId")
+        users = (
+            facts.hub_users.get((segment, edit.key.hub))
+            if isinstance(segment, int)
+            else None
+        )
+        if not users:
+            continue
+        key = edit.key
+        data: dict[str, Json] = {
+            "hub": key.hub,
+            "segment_id": key.segment_id,
+            "edges": list(users),
+        }
+        path = Path((ItemStep((key.hub, key.configuration_id, key.segment_id, "hub")),))
+        severity = "refusal" if in_use == "refuse" else "warning"
+        found.append(
+            Finding(Path((FieldStep(ROLE_UNIT),)), path, "hub_in_use", severity, data)
+        )
+    return found
+
+
+def _record(unit: Unit, configuration_id: int, refs: Json) -> Json:
+    record: dict[str, Json] = {
+        "id": unit.id,
+        "version": unit.version,
+        "configurationId": configuration_id,
+        "data": unit.raw,
+    }
+    if refs is not None:
+        record["refs"] = refs
+    return record
+
+
+@dataclass(frozen=True, slots=True)
+class _Roles:
+    after: Mapping[RoleKey, Json]
+    edits: tuple[RoleEdit, ...]
+
+
+def _rows(
+    planning: _Planning, payloads: dict[str, Json], first: Mapping[str, RowPlan | None]
+) -> dict[str, RowPlan]:
+    extra = planning.derived(payloads)
+    rows: dict[str, RowPlan] = {m: r for m, r in first.items() if r is not None}
+
+    def again(module: str, edits: Sequence[Edit]) -> None:
+        found = planning.row(module, edits)
+        if found is not None:
+            rows[module] = found
+            payloads[module] = found.payload
+
+    for module, edits in extra.items():
+        again(module, edits)
+    planning.judge(payloads)
+    settings = payloads.get(DEVICE_SETTINGS, _raw(planning.units, DEVICE_SETTINGS))
+    for module in list(rows):
+        repaired = planning.repairs(module, payloads[module], settings)
+        if repaired:
+            again(module, [*extra.get(module, ()), *repaired])
+    for module, row in rows.items():
+        planning.findings.extend(_with_unit(module, f) for f in row.findings)
+    return rows
+
+
+def _roles(
+    planning: _Planning,
+    payloads: Mapping[str, Json],
+    stored: Mapping[RoleKey, Json],
+    in_use: Literal["refuse", "warn"],
+) -> _Roles:
+    unit = planning.units.get(DEVICE_SETTINGS)
+    if unit is None or planning.kind != "profile":
+        return _Roles(_NO_ROLES, ())
+    root, config = _root(DEVICE_SETTINGS), planning.configuration_id
+    before, _ = hub_roles(
+        root, unit.raw, config, planning.facts, layer="profile", before=unit.raw
+    )
+    end = payloads.get(DEVICE_SETTINGS, unit.raw)
+    after, found = hub_roles(
+        root, end, config, planning.facts, layer="profile", before=unit.raw
+    )
+    planning.findings.extend(found)
+    planning.findings.extend(role_disagreements(before, stored, config))
+    edits = role_edits(before, after, stored)
+    planning.findings.extend(_in_use(edits, planning.facts, in_use))
+    return _Roles(after, edits)
+
+
+def _records(
+    planning: _Planning,
+    rows: Mapping[str, RowPlan],
+    payloads: Mapping[str, Json],
+    roles: _Roles,
+) -> tuple[dict[str, tuple[Edit, ...]], dict[str, Json]]:
+    pending: dict[str, tuple[Edit, ...]] = {}
+    records: dict[str, Json] = {}
+    for module, unit in planning.units.items():
+        row = rows.get(module)
+        refs: Json = None if row is None or row.refs is None else row.refs
+        end = payloads.get(module, unit.raw)
+        found = diff(_root(module), unit.raw, end, Scope(planning.kind, module))
+        if found:
+            pending[module] = found
+        if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
+            refs = _hub_refs(dict(refs), roles.after, unit, planning.facts)
+        records[module] = _record(unit, planning.configuration_id, refs)
+    return pending, records
+
+
+def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents and what they are read against)
+    kind: Literal["edge", "profile"],
+    configuration_id: int,
+    units: Mapping[str, Unit],
+    documents: Mapping[str, Json],
+    facts: Facts,
+    ctx: Context,
+    *,
+    profile: Mapping[str, Json] | None = None,
+    before: Mapping[str, Json] | None = None,
+    stored_roles: Mapping[RoleKey, Json] = _NO_ROLES,
+    in_use: Literal["refuse", "warn"] = "refuse",
+    enterprise_id: int | None = None,
+) -> Plan:
+    """The rounds that take *units* to their *documents*, or what refuses them."""
+    planning = _Planning(
+        kind,
+        configuration_id,
+        units,
+        documents,
+        facts,
+        ctx,
+        profile or {},
+        before or {},
+        [],
+    )
+    first = {m: planning.row(m) for m in units if m in documents}
+    if refusals(planning.findings):
+        return Plan((), tuple(planning.findings))
+    payloads = {m: row.payload for m, row in first.items() if row is not None}
+    rows = _rows(planning, payloads, first)
+    roles = _roles(planning, payloads, stored_roles, in_use)
+    if refusals(planning.findings):
+        return Plan((), tuple(planning.findings))
+    pending, records = _records(planning, rows, payloads, roles)
+    planned = schedule(
+        pending,
+        roles.edits,
+        SimState(records, stored_roles, facts),
+        enterprise_id=enterprise_id,
+    )
+    return Plan(planned.rounds, (*planning.findings, *planned.findings))
+
+
+def _raw(units: Mapping[str, Unit], module: str) -> Json:
+    unit = units.get(module)
+    return None if unit is None else unit.raw

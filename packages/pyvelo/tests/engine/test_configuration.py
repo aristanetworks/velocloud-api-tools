@@ -1,0 +1,242 @@
+import time
+from collections.abc import Mapping
+from typing import Any, Final
+
+import pytest
+from hub_helpers import HUB_A, ds_with_vpn
+from pyvelo.client.models.configuration.profile_segments import segment_template
+from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.contracts import CallStep, ModuleStep
+from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
+from pyvelo.engine.findings import refusals
+from pyvelo.engine.json import Json
+from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.records import Context
+from pyvelo.engine.roles import RoleKey
+from pyvelo.engine.schedule import Plan
+from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
+
+CONFIG: Final = 100
+OTHER: Final = 200
+IDS: Final = {"deviceSettings": 10, "QOS": 11, "firewall": 12}
+FW_RULE: Final = "99999999-9999-4999-8999-999999999999"
+FACTS: Final = Facts(
+    segments={
+        GLOBAL[0]: SegmentFact(GLOBAL[3], GLOBAL[1], GLOBAL[2]),
+        GUEST[0]: SegmentFact(GUEST[3], GUEST[1], GUEST[2]),
+    },
+    edges={HUB_A.logical_id: EdgeFact(HUB_A.id, HUB_A.name, profile=OTHER)},
+    profile_segments={OTHER: frozenset({GLOBAL[0], GUEST[0]})},
+)
+CTX: Final = Context(route_services=FACTS)
+
+
+def fw(segment: Segment) -> dict[str, Any]:
+    return firewall_entry(segment, rule_logical_id=FW_RULE)
+
+
+def units_of(stored: Mapping[str, Json]) -> dict[str, Unit]:
+    return {
+        module: Unit(module, IDS[module], 5, data, {})
+        for module, data in stored.items()
+    }
+
+
+def profile_of(*segments: Segment) -> dict[str, Json]:
+    return {
+        "deviceSettings": {"segments": [ds_entry(s) for s in segments]},
+        "QOS": {"segments": [qos_entry(s) for s in segments]},
+        "firewall": {"segments": [fw(s) for s in segments]},
+    }
+
+
+def plan(
+    stored: Mapping[str, Json],
+    documents: Mapping[str, Json],
+    *,
+    kind: Any = "profile",
+    profile: Mapping[str, Json] | None = None,
+) -> Plan:
+    return plan_configuration(
+        kind, CONFIG, units_of(stored), documents, FACTS, CTX, profile=profile
+    )
+
+
+def names_of(data: Any) -> list[str]:
+    return [entry["segment"]["name"] for entry in data["segments"]]
+
+
+def flat(found: Plan) -> list[Any]:
+    return [step for each in found.rounds for step in each]
+
+
+def modules_of(found: Plan) -> list[str]:
+    return [
+        step.module if isinstance(step, ModuleStep) else step.method
+        for step in flat(found)
+    ]
+
+
+def outbound_logged(segment: str) -> Json:
+    return {"segments": {segment: {"outbound": {"#0": {"logging_enabled": True}}}}}
+
+
+def test_an_edge_plan_writes_each_changed_module_once() -> None:
+    stored = profile_of(GLOBAL)
+    edge = {"QOS": stored["QOS"], "firewall": stored["firewall"]}
+    documents: dict[str, Json] = {
+        "QOS": {"segments": {GLOBAL[1]: {"rules": {}}}},
+        "firewall": outbound_logged(GLOBAL[1]),
+    }
+    found = plan(edge, documents, kind="edge", profile=stored)
+    assert refusals(found.findings) == ()
+    assert modules_of(found) == ["firewall"]
+    (step,) = flat(found)
+    assert step.id == IDS["firewall"]
+    assert step.version == 5
+    data = step.data
+    assert isinstance(data, dict)
+    rule = data["segments"][0]["outbound"][0]
+    assert rule["loggingEnabled"] is True
+
+
+def test_a_profile_plan_adds_the_segment_to_all_three_modules() -> None:
+    stored = profile_of(GLOBAL)
+    documents: dict[str, Json] = {
+        "deviceSettings": {
+            "segments": {GUEST[1]: {"_op": "add", **_python(ds_entry(GUEST))}}
+        }
+    }
+    found = plan(stored, documents)
+    assert refusals(found.findings) == ()
+    assert modules_of(found) == ["deviceSettings", "QOS", "firewall"]
+    (only,) = found.rounds
+    for step in only:
+        assert isinstance(step, ModuleStep)
+        assert names_of(step.data) == [GLOBAL[1], GUEST[1]], step.module
+
+
+def _python(entry: dict[str, Any]) -> dict[str, Any]:
+    descriptor = entry["segment"]
+    return {
+        "segment": {
+            "segment_id": descriptor["segmentId"],
+            "name": descriptor["name"],
+            "type": descriptor["type"],
+            "segment_logical_id": descriptor["segmentLogicalId"],
+        }
+    }
+
+
+def test_a_refused_document_plans_nothing_and_says_why() -> None:
+    stored = profile_of(GLOBAL)
+    documents: dict[str, Json] = {
+        "firewall": outbound_logged(GLOBAL[1]),
+        "QOS": {"segments": {GLOBAL[1]: {"no_such_key": 1}}},
+    }
+    found = plan(stored, documents)
+    assert found.rounds == ()
+    (refused,) = refusals(found.findings)
+    assert (refused.unit, refused.rule) == (Path((FieldStep("QOS"),)), "unknown_key")
+
+
+def hub_added(hub: Any) -> Json:
+    return {
+        "vpn": {
+            "enabled": True,
+            "hub_edges": {
+                "enabled": True,
+                "vpn_hubs": {
+                    hub.logical_id: {
+                        "_op": "add",
+                        "name": hub.name,
+                        "type": "edgeHub",
+                    }
+                },
+            },
+        }
+    }
+
+
+def test_a_hub_added_with_its_segment_is_enabled_before_its_list_is_written() -> None:
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [ds_with_vpn(GLOBAL)]}
+    added = hub_added(HUB_A)
+    assert isinstance(added, dict)
+    body = {"_op": "add", **_python(ds_with_vpn(GUEST)), **added}
+    documents: dict[str, Json] = {"deviceSettings": {"segments": {GUEST[1]: body}}}
+    found = plan(stored, documents)
+    assert refusals(found.findings) == ()
+    first, second, third = found.rounds
+    assert [s.module for s in first if isinstance(s, ModuleStep)] == [
+        "deviceSettings",
+        "QOS",
+        "firewall",
+    ]
+    (call,) = second
+    assert isinstance(call, CallStep)
+    assert call.key == RoleKey(HUB_A.logical_id, CONFIG, GUEST[0], "hub")
+    (written,) = third
+    assert isinstance(written, ModuleStep)
+    assert written.module == "deviceSettings"
+    assert written.refs is not None
+    assert len(written.refs["deviceSettings:vpn:edgeHub"]) == 1  # pyright: ignore[reportArgumentType]
+
+
+def test_a_plan_with_a_cycle_keeps_its_refusal() -> None:
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [ds_with_vpn(GLOBAL)]}
+    documents: dict[str, Json] = {
+        "deviceSettings": {"segments": {GLOBAL[1]: hub_added(HUB_A)}}
+    }
+    facts = Facts(segments=FACTS.segments, edges=FACTS.edges)
+    found = plan_configuration(
+        "profile", CONFIG, units_of(stored), documents, facts, CTX
+    )
+    assert refusals(found.findings)
+    assert {f.rule for f in refusals(found.findings)} == {"cycle"}
+
+
+def _rule(index: int) -> dict[str, Any]:
+    rule = segment_template("QOS")["rules"][0]
+    rule["name"] = f"rule-{index}"
+    rule["ruleLogicalId"] = f"{index:08d}-0000-4000-8000-000000000000"
+    return rule
+
+
+@pytest.mark.slow
+def test_a_large_profile_plans_in_seconds() -> None:
+    many = _segments(50)
+    qos: dict[str, Any] = {"segments": [qos_entry(s) for s in many]}
+    qos["segments"][0]["rules"] = [_rule(i) for i in range(1000)]
+    stored: dict[str, Json] = {
+        "deviceSettings": {"segments": [ds_entry(s) for s in many]},
+        "QOS": qos,
+        "firewall": {"segments": [fw(s) for s in many]},
+    }
+    facts = Facts(
+        segments={s[0]: SegmentFact(s[3], s[1], s[2]) for s in many},
+        edges=FACTS.edges,
+    )
+    documents: dict[str, Json] = {
+        "QOS": {
+            "segments": {GLOBAL[1]: {"rules": {"rule-500": {"match": {"dscp": 5}}}}}
+        },
+        "firewall": outbound_logged(GLOBAL[1]),
+    }
+    start = time.perf_counter()
+    found = plan_configuration(
+        "profile", CONFIG, units_of(stored), documents, facts, CTX
+    )
+    took = time.perf_counter() - start
+    assert refusals(found.findings) == ()
+    assert modules_of(found) == ["QOS", "firewall"]
+    assert took < 3
+
+
+def _segments(count: int) -> list[Segment]:
+    made: list[Segment] = [GLOBAL]
+    for number in range(1, count):
+        logical = f"{number:08d}-1111-4111-8111-111111111111"
+        made.append((number + 10, f"Segment-{number}", logical, 5000 + number))
+    return made

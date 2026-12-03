@@ -3,13 +3,14 @@
 import copy
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 from pydantic import MISSING
 
 from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, RefChange
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.hub_services import HubServiceTable
+from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
+from pyvelo.client.models.enterprise.service_data import EdgeRoles
 from pyvelo.client.module_check import ModuleWrite
 from pyvelo.client.module_write import ModulePlan, plan_module
 from pyvelo.client.operations.edge import stack_with_levels
@@ -21,6 +22,8 @@ from pyvelo.client.schemas.configuration import (
     GetConfiguration,
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+from pyvelo.client.schemas.enterprise import EdgeHubService
+from pyvelo.config.hub_calls import HubServices, read_services
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.application import ApplicationResolver
@@ -40,6 +43,7 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
 )
 from pyvelo.core.rebase import Path as PlanPath
+from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Edit
@@ -54,8 +58,12 @@ from pyvelo.engine.facts import (
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Scope
-from pyvelo.engine.records import Context, DocumentError, Note
+from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
+from pyvelo.engine.roles import HubKind, Role, RoleKey
+from pyvelo.engine.schedule import Plan
+from pyvelo.engine.schema import MODULE_ROOTS
+from pyvelo.engine.segments import segment_id
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
 
@@ -100,9 +108,9 @@ class SlicePlan:
     module: AnyStoredModule
 
     @property
-    def findings(self) -> tuple[Note, ...]:
-        """The reading's notes and what disagrees in the rows read."""
-        return (*self.row.reading.notes, *self.row.rows.findings)
+    def findings(self) -> tuple[Finding, ...]:
+        """The reading's notes, the rows that disagree, and what the rows found."""
+        return self.row.findings
 
     @property
     def repairs(self) -> tuple[Repair, ...]:
@@ -457,3 +465,218 @@ async def save_module_document(
     return await client.write_module(
         planned.module, planned.plan, enterprise_id=target.enterprise_id
     )
+
+
+def _whole(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _unit(stored: AnyStoredModule) -> Unit:
+    version = stored.version if isinstance(stored.version, str) else None
+    return Unit(
+        stored.name,
+        None if stored.is_new else stored.id_,
+        version,
+        cast("Json", stored.raw_data) if stored.raw_data is not MISSING else None,
+        _refs_read(stored),
+    )
+
+
+def _units(config: _Configuration) -> dict[str, Unit]:
+    if config.modules is MISSING:
+        return {}
+    return {
+        module.name: _unit(module)
+        for module in config.modules
+        if module.name in MODULE_ROOTS
+    }
+
+
+def _role_entry(
+    key: RoleKey, kind: HubKind, name: str, segment_object_id: int, target: int | None
+) -> Json:
+    return {
+        "hub": key.hub,
+        "kind": kind,
+        "name": name,
+        "configurationId": key.configuration_id,
+        "segmentId": key.segment_id,
+        "segmentObjectId": segment_object_id,
+        "role": key.role,
+        "targetId": target,
+    }
+
+
+_ROLE_FLAGS: Final[tuple[tuple[Role, str], ...]] = (
+    ("hub", "edge_hub"),
+    ("bridge", "edge_to_edge_bridge"),
+    ("backhaul", "back_haul_edge"),
+)
+
+
+def _roles_of(roles: EdgeRoles) -> tuple[Role, ...]:
+    return tuple(role for role, flag in _ROLE_FLAGS if getattr(roles, flag) is True)
+
+
+@dataclass(frozen=True, slots=True)
+class _Served:
+    roles: dict[RoleKey, Json]
+    users: dict[tuple[int, str], tuple[int, ...]]
+
+
+def _users(service: EdgeHubService) -> tuple[int, ...]:
+    usage = service.edge_qos_usage
+    if not isinstance(usage, list):
+        return ()
+    return tuple(
+        dict.fromkeys(
+            u.edge_id
+            for u in usage
+            if u.ref == BACKHAUL_REF and isinstance(u.edge_id, int)
+        )
+    )
+
+
+def _edge_served(
+    service: EdgeHubService,
+    configuration_id: int,
+    module_id: int | None,
+    facts: Facts,
+    found: _Served,
+) -> None:
+    hub = str(service.data.logical_id).lower()
+    held = service.configuration
+    for row in held if isinstance(held, list) else []:
+        object_id = row.segment_object_id
+        segment = facts.segment_of_object(object_id)
+        if (
+            row.id_ != configuration_id
+            or row.module_id != module_id
+            or segment is None
+            or object_id is None
+        ):
+            continue
+        for role in _roles_of(service.data.roles):
+            key = RoleKey(hub, configuration_id, segment, role)
+            found.roles[key] = _role_entry(
+                key, "edge", service.name, object_id, _whole(service.edge_id)
+            )
+        users = _users(service)
+        if users:
+            found.users[object_id, hub] = users
+
+
+def _served(
+    services: HubServices, configuration_id: int, module_id: int | None, facts: Facts
+) -> _Served:
+    found = _Served({}, {})
+    for service in services.edge_hubs:
+        _edge_served(service, configuration_id, module_id, facts, found)
+    for cluster in services.clusters:
+        hub = str(cluster.logical_id).lower()
+        for config, segment, held in cluster.data.iter_config_segment_roles():
+            fact = facts.segments.get(segment)
+            if config != configuration_id or fact is None:
+                continue
+            for role in _roles_of(held):
+                key = RoleKey(hub, configuration_id, segment, role)
+                found.roles[key] = _role_entry(
+                    key, "cluster", cluster.name, fact.object_id, cluster.id_
+                )
+    return found
+
+
+async def _profile_segments(
+    client: VcoClientProtocol, target: ModuleTarget, facts: Facts
+) -> tuple[dict[str, EdgeFact], dict[int, frozenset[int]]]:
+    edges: dict[str, EdgeFact] = {}
+    held: dict[int, frozenset[int]] = {}
+    for hub, fact in facts.edges.items():
+        request = GetEdgeConfigurationStack(edge_id=fact.id)
+        if target.enterprise_id is not None:
+            request.enterprise_id = target.enterprise_id
+        try:
+            _, profile = stack_with_levels(
+                await client.get_edge_configuration_stack(request)
+            )
+        except Exception:  # noqa: BLE001 (a hub whose profile cannot be read is not known to hold the segment)
+            edges[hub] = fact
+            continue
+        settings = _module(profile, "deviceSettings")
+        number = _whole(profile.id_)
+        edges[hub] = replace(fact, profile=number)
+        if number is not None and settings is not None:
+            entries = cast("Json", settings.raw_data)
+            found = entries.get("segments") if is_dict(entries) else None
+            held[number] = frozenset(
+                n
+                for entry in (found if is_list(found) else [])
+                if type(n := segment_id(entry)) is int
+            )
+    return edges, held
+
+
+async def _loaded(registry: ResolverRegistry, identity: type) -> None:
+    try:
+        await _load(registry, identity)
+    except Exception:  # noqa: BLE001 (a referent the VCO cannot list is refused where it is named)
+        return
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigurationPlan:
+    """A planned save of one configuration's documents."""
+
+    plan: Plan
+    units: Mapping[str, Unit]
+    configuration_id: int
+
+
+async def plan_configuration_document(
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    documents: Mapping[str, Json],
+    *,
+    before: Mapping[str, Json] | None = None,
+    in_use: Literal["refuse", "warn"] = "refuse",
+) -> ConfigurationPlan:
+    """Read the configuration, then plan every module's document in rounds."""
+    own, profile = await _read(client, target)
+    edge = target.edge_id is not None
+    registry = _registry(client, target, own)
+    for identity in (SegmentIdentity, HubIdentity, NetworkServiceIdentity):
+        await _loaded(registry, identity)
+    settings = _module(profile, "deviceSettings")
+    hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
+    facts = facts_of(registry, hubs)
+    edges, profile_segments = await _profile_segments(client, target, facts)
+    units = _units(own)
+    for name in documents:
+        if name not in units and name in MODULE_ROOTS:
+            units[name] = Unit(name, None, None, {}, {})
+    configuration_id = _whole(own.id_) or 0
+    stored_roles: Mapping[RoleKey, Json] = {}
+    users: Mapping[tuple[int, str], tuple[int, ...]] = {}
+    if not edge and "deviceSettings" in units:
+        services = await read_services(client, target.enterprise_id, qos_usage=True)
+        served = _served(services, configuration_id, units["deviceSettings"].id, facts)
+        stored_roles, users = served.roles, served.users
+    facts = replace(
+        facts, edges=edges, profile_segments=profile_segments, hub_users=users
+    )
+    ctx = Context(names=registry, route_services=facts)
+    held = {name: unit.raw for name, unit in _units(profile).items()} if edge else None
+    plan = plan_configuration(
+        "edge" if edge else "profile",
+        configuration_id,
+        units,
+        documents,
+        facts,
+        ctx,
+        profile=held,
+        before=before,
+        stored_roles=stored_roles,
+        in_use=in_use,
+        enterprise_id=target.enterprise_id,
+    )
+    return ConfigurationPlan(plan, units, configuration_id)

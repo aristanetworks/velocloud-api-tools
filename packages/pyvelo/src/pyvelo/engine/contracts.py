@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal
@@ -133,6 +133,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     facts: Facts | None = None,
     send_refs: bool = False,
     ids: RowIds | None = None,
+    extra: Sequence[Edit] = (),
 ) -> RowPlan:
     if module not in MODULE_ROOTS:
         raise ValueError(f"no contract for module {module!r}")
@@ -156,6 +157,9 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
             raise _both_changed(root, change.clashes)
         reading = Reading(change.payload, notes=change.notes)
         payload = change.payload
+        edits = diff(root, raw, payload, ctx.scope)
+    if extra:
+        payload = apply(root, extra, payload, ctx.scope)
         edits = diff(root, raw, payload, ctx.scope)
     rows = plan_rows(root, raw, payload, rows_read, keyed, layer=layer)
     repeated = repeated_keys(rows_read, client_refs(root, layer), keyed)

@@ -21,6 +21,11 @@ class Finding:
     severity: Severity
     data: Mapping[str, Json] = field(default=_NO_DATA)
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        held = self.data.get("names")
+        return tuple(str(n) for n in held) if isinstance(held, list) else ()
+
 
 def of_note(unit: Path, note: Note) -> Finding:
     severity: Severity = "warning" if note.rule in _WARNINGS else "note"

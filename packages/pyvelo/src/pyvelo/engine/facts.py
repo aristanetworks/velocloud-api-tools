@@ -61,6 +61,8 @@ class Facts:
     """Every hub service, keyed by segment object ID and the service's own ID."""
     profile_segments: Mapping[int, frozenset[int]] = field(default_factory=dict)
     """The segment IDs each profile's device settings hold, by profile ID."""
+    hub_users: Mapping[tuple[int, str], tuple[int, ...]] = field(default_factory=dict)
+    """The edges whose QoS rules use a hub, by segment object ID and hub."""
     _by_object: Mapping[int, int] = field(init=False, repr=False, compare=False)
     _by_logical: Mapping[str, int] = field(init=False, repr=False, compare=False)
     _by_service: Mapping[tuple[int, str], HubServiceFact] = field(
@@ -78,6 +80,12 @@ class Facts:
             "edges": _lower(self.edges),
             "clusters": _lower(self.clusters),
             "hub_services": hubs,
+            "hub_users": MappingProxyType(
+                {
+                    (seg, hub.lower()): users
+                    for (seg, hub), users in self.hub_users.items()
+                }
+            ),
             "_by_object": MappingProxyType(
                 {fact.object_id: sid for sid, fact in segments.items()}
             ),
