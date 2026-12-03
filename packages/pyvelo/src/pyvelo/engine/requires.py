@@ -176,23 +176,45 @@ def _segments_of(data: Json) -> frozenset[int]:
     )
 
 
+class Presence:
+    """Whether targets are present in one state; its own segments are read once."""
+
+    def __init__(self, state: Simulated, config: int | None) -> None:
+        self.state: Simulated = state
+        self.config: int | None = config
+        self.segments: frozenset[int] | None = None
+
+    def own_segments(self) -> frozenset[int] | None:
+        unit = self.state.units.get(DEVICE_SETTINGS)
+        if not is_dict(unit):
+            return None
+        if self.segments is None:
+            self.segments = _segments_of(unit.get("data"))
+        return self.segments
+
+    def __call__(self, target: Target) -> bool:
+        match target:
+            case ():
+                return True
+            case ("hub_roles", str(hub), int(cfg), int(segment), str(role)) if (
+                role in ROLES
+            ):
+                return RoleKey(hub, cfg, segment, role) in self.state.roles  # pyright: ignore[reportArgumentType] (a role, checked above)
+            case ("segments", int(cfg), int(segment)):
+                own = self.own_segments() if cfg == self.config else None
+                if own is not None:
+                    return segment in own
+                return segment in self.state.facts.profile_segments.get(
+                    cfg, frozenset()
+                )
+            case ("edges", str(edge)):
+                return edge in self.state.facts.edges
+            case _:
+                return False
+
+
 def present(state: Simulated, target: Target, config: int | None) -> bool:
-    match target:
-        case ():
-            return True
-        case ("hub_roles", str(hub), int(cfg), int(segment), str(role)) if (
-            role in ROLES
-        ):
-            return RoleKey(hub, cfg, segment, role) in state.roles  # pyright: ignore[reportArgumentType] (a role, checked above)
-        case ("segments", int(cfg), int(segment)):
-            unit = state.units.get(DEVICE_SETTINGS)
-            if cfg == config and is_dict(unit):
-                return segment in _segments_of(unit.get("data"))
-            return segment in state.facts.profile_segments.get(cfg, frozenset())
-        case ("edges", str(edge)):
-            return edge in state.facts.edges
-        case _:
-            return False
+    return Presence(state, config)(target)
 
 
 def holds(state: Simulated, template: Template, bindings: Bindings) -> bool:

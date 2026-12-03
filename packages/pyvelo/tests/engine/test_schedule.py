@@ -706,3 +706,45 @@ def test_many_segments_and_hubs_schedule_in_seconds() -> None:
     assert plan.findings == ()
     assert [len(r) for r in plan.rounds] == [1000, 1]
     assert took < 3
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("count", "per_segment"), [(400, 1), (50, 20)])
+def test_a_long_chain_of_new_segments_schedules_in_seconds(
+    count: int, per_segment: int
+) -> None:
+    hubs = tuple(
+        Hub("edge", 100 + i, f"{i:08x}-0000-4000-8000-000000000000", f"Hub {i}")
+        for i in range(per_segment)
+    )
+    many: list[Segment] = [
+        (
+            number,
+            f"Segment {number}",
+            f"{number:08x}-1111-4111-8111-111111111111",
+            900 + number,
+        )
+        for number in range(count + 1)
+    ]
+    facts = Facts(
+        segments={s[0]: SegmentFact(s[3], s[1], s[2]) for s in many},
+        edges={h.logical_id: EdgeFact(h.id, h.name, profile=OTHER) for h in hubs},
+        profile_segments={OTHER: frozenset(s[0] for s in many)},
+    )
+    stored = segments(ds_with_vpn(many[0]))
+    wanted = segments(
+        ds_with_vpn(many[0]), *(ds_with_vpn(s, hubs=hubs) for s in many[1:])
+    )
+    roles = tuple(
+        RoleEdit(key(h, "hub", s), None, entry(h, "hub", s))
+        for s in many[1:]
+        for h in hubs
+    )
+    pending = {"deviceSettings": edits("deviceSettings", stored, wanted)}
+    state = SimState({"deviceSettings": unit("deviceSettings", stored)}, {}, facts)
+    began = time.perf_counter()
+    plan = schedule(pending, roles, state)
+    took = time.perf_counter() - began
+    assert plan.findings == ()
+    assert [len(r) for r in plan.rounds] == [1, count * per_segment, 1]
+    assert took < 3

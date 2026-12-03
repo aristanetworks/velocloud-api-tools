@@ -1,5 +1,5 @@
 import functools
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal, cast
 
@@ -12,7 +12,7 @@ from pyvelo.engine.contracts import (
     placeholder,
     role_call,
 )
-from pyvelo.engine.diff import Add, Edit, Move, apply, place_at
+from pyvelo.engine.diff import Add, Edit, Locator, Move, apply, place_at
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
@@ -43,11 +43,11 @@ from pyvelo.engine.requires import (
     DEVICE_SETTINGS,
     NOTHING,
     Bindings,
+    Presence,
     Target,
     Template,
     named,
     parse_template,
-    present,
 )
 from pyvelo.engine.roles import ROLES, RoleEdit, RoleKey, role_places
 from pyvelo.engine.schema import (
@@ -518,6 +518,11 @@ class _Scheduler:
         self.end: dict[str, Json] = {}
         self.work: list[_Work] = []
         self.order: dict[str, tuple[int, int, str]] = _read_order(state.units)
+        self.known: dict[Mark, bool] = {}
+        self.presence: Presence = Presence(state, self.config)
+        self.places: dict[tuple[str, Path], Place | None] = {}
+        self.locators: dict[str, Locator] = {}
+        self.indexes: dict[tuple[str, Path], dict[object, int]] = {}
         modules = sorted(
             (m for m in pending if m in MODULE_ROOTS), key=self.order.__getitem__
         )
@@ -604,40 +609,27 @@ class _Scheduler:
                 found.setdefault(mark, []).append(work)
         return found
 
-    def unmet(self, work: _Work) -> list[tuple[Mark, Path]]:
-        return [
-            (mark, path)
-            for mark, path in work.needs
-            if not present(self.state, cast("Target", mark), self.config)
-        ]
+    def present(self, mark: Mark) -> bool:
+        if mark not in self.known:
+            self.known[mark] = self.presence(cast("Target", mark))
+        return self.known[mark]
 
-    def depends(
-        self,
-        work: _Work,
-        on: _Work,
-        providers: Mapping[Mark, list[_Work]],
-        seen: set[int],
-    ) -> bool:
-        if work is on:
-            return True
-        if id(work) in seen:
-            return False
-        seen.add(id(work))
-        return any(
-            self.depends(other, on, providers, seen)
-            for mark, _ in self.unmet(work)
-            for other in providers.get(mark, ())
-        )
+    def unmet(self, work: _Work) -> list[tuple[Mark, Path]]:
+        return [(mark, path) for mark, path in work.needs if not self.present(mark)]
 
     def carve(self) -> bool:
         providers = self.providers()
+        unmet = {id(w): self.unmet(w) for w in self.work}
+        joined = _Components(
+            lambda w: [p for mark, _ in unmet[id(w)] for p in providers.get(mark, ())]
+        ).of(self.work)
         carved: dict[int, list[_Work]] = {}
         for work in self.work:
             if not isinstance(work.edit, Add):
                 continue
-            for mark, path in self.unmet(work):
+            for mark, path in unmet[id(work)]:
                 makers = providers.get(mark, ())
-                if not any(self.depends(p, work, providers, set()) for p in makers):
+                if not any(joined[id(p)] == joined[id(work)] for p in makers):
                     continue
                 added = self.split(work, path, len(carved.get(id(work), ())))
                 if added is not None:
@@ -653,12 +645,18 @@ class _Scheduler:
         self, module: str, steps: Sequence[PathStep], start: int, value: Json
     ) -> Json:
         holder = value
+        end = value is self.end[module]
         for depth in range(start, len(steps)):
             step = steps[depth]
             if isinstance(step, FieldStep) and is_dict(holder):
                 holder = holder.get(step.wire)
             elif isinstance(step, ItemStep) and is_list(holder):
-                found = self.find(module, Path(tuple(steps[:depth])), holder, step.key)
+                at = Path(tuple(steps[:depth]))
+                found = (
+                    self.found_in_end(module, at, holder, step.key)
+                    if end
+                    else self.find(module, at, holder, step.key)
+                )
                 holder = None if found is None else holder[found]
             else:
                 return None
@@ -679,12 +677,12 @@ class _Scheduler:
         if not is_list(holder) or not is_list(inside):
             return None
         at = self.find(module, list_path, holder, last.key)
-        where = self.find(module, list_path, inside, last.key)
+        where = self.found_in_end(module, list_path, inside, last.key)
         if at is None or where is None:
             return None
         carved = holder.pop(at)
         anchor: ItemStep | None = None
-        place = place_at(_root(module), self.end[module], list_path, _scope(module))
+        place = self.place(module, list_path)
         chosen = None if place is None else variant(place, inside)
         if where > 0 and chosen is not None:
             before = key_of(chosen, inside[where - 1], _scope(module))
@@ -693,20 +691,111 @@ class _Scheduler:
         added = Add(list_path, carved, anchor)
         return _Work((*work.order, made), module, added, source)
 
+    def place(self, module: str, list_path: Path) -> Place | None:
+        at = (module, list_path)
+        if at not in self.places:
+            if module not in self.locators:
+                end = self.end[module]
+                self.locators[module] = Locator(_root(module), end, _scope(module))
+            self.places[at] = self.locators[module].place_at(list_path)
+        return self.places[at]
+
     def find(
         self, module: str, list_path: Path, items: list[Json], key: KeyValue
     ) -> int | None:
-        scope = _scope(module)
-        place = place_at(_root(module), self.end[module], list_path, scope)
-        chosen = None if place is None else variant(place, items)
-        if chosen is None:
-            return None
         wanted = _fold_key(key)
-        for index, item in enumerate(items):
-            found = key_of(chosen, item, scope)
-            if found is not None and _fold_key(found) == wanted:
+        for index, found in self.keyed(module, list_path, items):
+            if _fold_key(found) == wanted:
                 return index
         return None
+
+    def found_in_end(
+        self, module: str, list_path: Path, items: list[Json], key: KeyValue
+    ) -> int | None:
+        at = (module, list_path)
+        if at not in self.indexes:
+            self.indexes[at] = {
+                _fold_key(found): index
+                for index, found in reversed(self.keyed(module, list_path, items))
+            }
+        return self.indexes[at].get(_fold_key(key))
+
+    def keyed(
+        self, module: str, list_path: Path, items: list[Json]
+    ) -> list[tuple[int, KeyValue]]:
+        place = self.place(module, list_path)
+        chosen = None if place is None else variant(place, items)
+        if chosen is None:
+            return []
+        scope = _scope(module)
+        return [
+            (index, found)
+            for index, item in enumerate(items)
+            if (found := key_of(chosen, item, scope)) is not None
+        ]
+
+
+def _spread(found: set[int], more: Callable[[int], Iterable[int]]) -> set[int]:
+    todo = list(found)
+    while todo:
+        for other in more(todo.pop()):
+            if other not in found:
+                found.add(other)
+                todo.append(other)
+    return found
+
+
+@dataclass(slots=True)
+class _Components:
+    """Strongly connected components of the works, by Tarjan's algorithm."""
+
+    edges: Callable[[_Work], list[_Work]]
+    number: dict[int, int] = field(default_factory=dict[int, int])
+    low: dict[int, int] = field(default_factory=dict[int, int])
+    joined: dict[int, int] = field(default_factory=dict[int, int])
+    stack: list[_Work] = field(default_factory=list[_Work])
+    held: set[int] = field(default_factory=set[int])
+    todo: list[tuple[_Work, Iterator[_Work]]] = field(
+        default_factory=list[tuple[_Work, Iterator[_Work]]]
+    )
+
+    def of(self, works: Sequence[_Work]) -> dict[int, int]:
+        for root in works:
+            if id(root) not in self.number:
+                self.visit(root)
+                self.walk()
+        return self.joined
+
+    def visit(self, work: _Work) -> None:
+        self.number[id(work)] = self.low[id(work)] = len(self.number)
+        self.stack.append(work)
+        self.held.add(id(work))
+        self.todo.append((work, iter(self.edges(work))))
+
+    def walk(self) -> None:
+        while self.todo:
+            work, rest = self.todo[-1]
+            after = next(rest, None)
+            if after is None:
+                self.leave(work)
+            elif id(after) not in self.number:
+                self.visit(after)
+            elif id(after) in self.held:
+                self.low[id(work)] = min(self.low[id(work)], self.number[id(after)])
+
+    def leave(self, work: _Work) -> None:
+        _ = self.todo.pop()
+        if self.todo:
+            parent = id(self.todo[-1][0])
+            self.low[parent] = min(self.low[parent], self.low[id(work)])
+        if self.low[id(work)] != self.number[id(work)]:
+            return
+        while True:
+            done = self.stack.pop()
+            self.held.discard(id(done))
+            self.joined[id(done)] = self.number[id(work)]
+            if done is work:
+                return
 
 
 def schedule(
@@ -755,11 +844,16 @@ class _Run:
         default_factory=dict[tuple[Mark, _Source], list[_Work]]
     )
     findings: list[Finding] = field(default_factory=list[Finding])
+    known: dict[Mark, bool] = field(default_factory=dict[Mark, bool])
+    presence: Presence = field(init=False)
+    anchors: dict[int, _Work | None] = field(default_factory=dict[int, _Work | None])
+    locators: dict[str, Locator] = field(default_factory=dict[str, Locator])
 
     def __post_init__(self) -> None:
         self.units = dict(self.planned.state.units)
         self.roles = dict(self.planned.state.roles)
         self.left = list(self.planned.work)
+        self.presence = Presence(self.state, self.planned.config)
 
     @property
     def state(self) -> SimState:
@@ -774,11 +868,15 @@ class _Run:
         self.cache[module] = (data, found)
         return found
 
+    def present(self, mark: Mark) -> bool:
+        if mark not in self.known:
+            self.known[mark] = self.presence(cast("Target", mark))
+        return self.known[mark]
+
     def blockers(self, work: _Work) -> list[_Blocker]:
-        state = self.state
         found: list[_Blocker] = []
         for mark, _ in work.needs:
-            if not present(state, cast("Target", mark), self.planned.config):
+            if not self.present(mark):
                 found.append(_Blocker("requires", mark))
         folded = work.folded
         for mark in sorted(work.removes, key=repr):
@@ -802,6 +900,8 @@ class _Run:
         return self.releasing.get((blocker.mark, blocker.source), [])
 
     def round(self) -> None:
+        self.known, self.anchors, self.locators = {}, {}, {}
+        self.presence = Presence(self.state, self.planned.config)
         self.referred = {}
         for module in self.units:
             if module not in MODULE_ROOTS:
@@ -896,35 +996,46 @@ class _Run:
         return sorted(chosen, key=lambda w: w.order)
 
     def closed(self, here: list[_Work], picked: set[int]) -> set[int]:
-        while True:
-            grown = set(picked)
-            for work in here:
-                if id(work) not in grown:
-                    continue
-                grown.update(id(r) for r in self.companions(work) or ())
-                anchor = self.anchor(work)
-                if anchor is None:
-                    continue
-                if anchor in here:
-                    grown.add(id(anchor))
-                else:
-                    grown.discard(id(work))
-            if grown == picked:
-                return picked
-            picked = grown
+        ids = {id(w) for w in here}
+        goes_with: dict[int, list[_Work]] = {}
+        needed_by: dict[int, list[int]] = {}
+        cannot: set[int] = set()
+        for work in here:
+            anchor = self.anchor(work)
+            if anchor is not None and id(anchor) not in ids:
+                cannot.add(id(work))
+            goes_with[id(work)] = [
+                other
+                for other in (*(self.companions(work) or ()), anchor)
+                if other is not None and id(other) in ids
+            ]
+            for other in goes_with[id(work)]:
+                needed_by.setdefault(id(other), []).append(id(work))
+        _ = _spread(cannot, lambda i: needed_by.get(i, ()))
+        return _spread(
+            {i for i in picked if i not in cannot},
+            lambda i: [id(other) for other in goes_with[i]],
+        )
 
     def anchor(self, work: _Work) -> _Work | None:
+        if id(work) not in self.anchors:
+            self.anchors[id(work)] = self.find_anchor(work)
+        return self.anchors[id(work)]
+
+    def find_anchor(self, work: _Work) -> _Work | None:
         edit = work.edit
         if not isinstance(edit, Add | Move) or not isinstance(edit.after, ItemStep):
             return None
         list_path = edit.path if isinstance(edit, Add) else Path(edit.path.steps[:-1])
-        target = _fold(list_path.child(edit.after))
-        data = _data(self.units.get(work.unit))
-        if place_at(
-            _root(work.unit), data, list_path.child(edit.after), _scope(work.unit)
-        ):
+        target = list_path.child(edit.after)
+        if work.unit not in self.locators:
+            data = _data(self.units.get(work.unit))
+            self.locators[work.unit] = Locator(
+                _root(work.unit), data, _scope(work.unit)
+            )
+        if self.locators[work.unit].place_at(target):
             return None
-        return self.adding.get((work.unit, target))
+        return self.adding.get((work.unit, _fold(target)))
 
     def send(self, sending: list[_Work]) -> tuple[Step, ...]:
         steps: list[Step] = []
