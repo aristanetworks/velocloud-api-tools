@@ -340,12 +340,15 @@ def test_a_removal_releases_before_the_role_is_disabled() -> None:
     assert qos_step.data == segments(qos_entry(GLOBAL, rules=[]))
 
 
-def provider_case(*, released: bool) -> Plan:
+def provider_case(
+    *, released: bool, role: Literal["bridge", "backhaul"] = "backhaul"
+) -> Plan:
     rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
+    bridges = (HUB_A,) if role == "bridge" else ()
+    backhaul = (HUB_A,) if role == "backhaul" else ()
+    held_ds = ds_with_vpn(GLOBAL, hubs=(HUB_A,), bridges=bridges, backhaul=backhaul)
     stored = {
-        "deviceSettings": segments(
-            ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,))
-        ),
+        "deviceSettings": segments(held_ds),
         "QOS": segments(qos_entry(GLOBAL, rules=[rule])),
     }
     wanted = {
@@ -354,20 +357,41 @@ def provider_case(*, released: bool) -> Plan:
     }
     held = {
         key(HUB_A, "hub"): entry(HUB_A, "hub"),
-        key(HUB_A, "backhaul"): entry(HUB_A, "backhaul"),
+        key(HUB_A, role): entry(HUB_A, role),
     }
-    gone = key(HUB_A, "backhaul")
+    gone = key(HUB_A, role)
     return plan_of(stored, wanted, (RoleEdit(gone, held[gone], None),), held=held)
+
+
+@pytest.mark.parametrize(
+    ("role", "method"),
+    [
+        ("backhaul", "edge/disableEdgeForBackHaul"),
+        ("bridge", "edge/disableEdgeForEdgeToEdgeBridge"),
+    ],
+)
+def test_a_disable_waits_for_the_rules_that_use_the_hub(
+    role: Literal["bridge", "backhaul"], method: str
+) -> None:
+    released = provider_case(released=True, role=role)
+    assert released.findings == ()
+    assert [modules_of(r) for r in released.rounds] == [
+        ["QOS"],
+        [method],
+        ["deviceSettings"],
+    ]
 
 
 def test_a_provider_still_named_by_a_rule_is_released_first() -> None:
     released = provider_case(released=True)
     assert released.findings == ()
     assert [modules_of(r) for r in released.rounds] == [
-        ["edge/disableEdgeForBackHaul", "QOS"],
+        ["QOS"],
+        ["edge/disableEdgeForBackHaul"],
         ["deviceSettings"],
     ]
     refused = provider_case(released=False)
+    assert refused.rounds == ()
     ds_path = Path(
         (
             FieldStep("segments"),
@@ -377,13 +401,27 @@ def test_a_provider_still_named_by_a_rule_is_released_first() -> None:
             ItemStep(HUB_A.logical_id),
         )
     )
+    by_rule: Json = {"referred_by": {"unit": "QOS", "path": RULE_HUB}}
+    by_role: Json = {
+        "referred_by": {
+            "unit": "hub_roles",
+            "path": f"hub_roles[{HUB_A.logical_id}, {CONFIG}, {GLOBAL[0]}, backhaul]",
+        }
+    }
     assert refused.findings == (
+        Finding(
+            Path((FieldStep("hub_roles"),)),
+            Path((ItemStep((HUB_A.logical_id, CONFIG, GLOBAL[0], "backhaul")),)),
+            "cycle",
+            "refusal",
+            {"waits_on": [by_rule]},
+        ),
         Finding(
             Path((FieldStep("deviceSettings"),)),
             ds_path,
             "cycle",
             "refusal",
-            {"waits_on": [{"referred_by": {"unit": "QOS", "path": RULE_HUB}}]},
+            {"waits_on": [by_role, by_rule]},
         ),
     )
 

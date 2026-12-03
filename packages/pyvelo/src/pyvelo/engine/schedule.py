@@ -431,6 +431,12 @@ def _released(key: RoleKey) -> tuple[RoleKey, ...]:
     )
 
 
+def _hub_marks(mark: Mark) -> tuple[Mark, ...]:
+    if mark[0] != ROLE_UNIT:
+        return (mark,)
+    return tuple((*mark[:-1], role) for role in ROLES)
+
+
 def _unbound_answer(value: Json) -> RoleKey | None:
     held = value.get("_placeholder") if is_dict(value) else None
     if (
@@ -772,11 +778,14 @@ class _Run:
                 found.append(_Blocker("requires", mark))
         folded = work.folded
         for mark in sorted(work.removes, key=repr):
-            for source, path in self.referred.get(mark, ()):
-                unit, at = source
-                if unit == work.unit and at[: len(folded)] == folded:
-                    continue
-                found.append(_Blocker("referred_by", mark, source, path))
+            for held in _hub_marks(mark):
+                for source, path in self.referred.get(held, ()):
+                    unit, at = source
+                    if unit == work.unit and at[: len(folded)] == folded:
+                        continue
+                    blocker = _Blocker("referred_by", held, source, path)
+                    if blocker not in found:
+                        found.append(blocker)
             for other in self.needers.get(mark, ()):
                 if other is not work:
                     source = (other.unit, other.folded)
