@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.device_settings.families import (
     block_key,
     ports,
 )
-from pyvelo.engine import legacy
+from pyvelo.engine import layers, legacy
 from pyvelo.engine.annotations import UsedOnlyWhen
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import default_of
@@ -556,28 +556,50 @@ def typical_parts(root: Object, value: Json) -> Json:
     return _typical_parts(value) if root.cls is DS.cls else value
 
 
-def _profile_held(node: Node, value: Json) -> Json:
+def _objects(node: Node) -> tuple[Object, ...]:
+    if isinstance(node, Union):
+        return tuple(o for v in node.variants for o in _objects(v))
+    return (node,) if isinstance(node, Object) else ()
+
+
+def _builds_edge_local(field: Field) -> bool:
+    return any(
+        legacy.is_edge_local(inner) and _objects(inner.node)
+        for obj in _objects(field.node)
+        for inner in obj.fields
+    )
+
+
+def _dropped(field: Field, layer: Layer) -> bool:
+    if layers.misplaced(field, layer):
+        return True
+    return layer == "profile" and (
+        legacy.is_edge_local(field) or _builds_edge_local(field)
+    )
+
+
+def _held(node: Node, value: Json, layer: Layer) -> Json:
     if isinstance(node, Union):
         chosen = _variant(node, value)
-        return value if chosen is None else _profile_held(chosen, value)
+        return value if chosen is None else _held(chosen, value, layer)
     if isinstance(node, Object) and is_dict(value):
         return {
-            key: item if named is None else _profile_held(named.node, item)
+            key: item if named is None else _held(named.node, item, layer)
             for key, item in value.items()
             if (named := node.by_wire_or_key.get(key)) is None
-            or not legacy.is_edge_local(named)
+            or not _dropped(named, layer)
         }
     if isinstance(node, List) and is_list(value):
-        return [_profile_held(node.item, item) for item in value]
+        return [_held(node.item, item, layer) for item in value]
     if isinstance(node, Map) and is_dict(value):
-        return {key: _profile_held(node.value, item) for key, item in value.items()}
+        return {key: _held(node.value, item, layer) for key, item in value.items()}
     return value
 
 
 def own_layer(root: Object, value: Json, layer: Layer | None) -> Json:
-    if root.cls is not DS.cls or layer != "profile":
+    if root.cls is not DS.cls or layer is None:
         return value
-    return _profile_held(root, value)
+    return _held(root, value, layer)
 
 
 def typical_document(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:

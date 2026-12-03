@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import (
@@ -707,24 +707,64 @@ def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
         _ = read_document(root, nest(path, {"_pin": held}), stored, ctx=Context(scope))
 
 
+_SUB: Final = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
+_V6: Final = {"v6Detail": {"addressing": {"type": "STATIC"}}}
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason=(
-        "a profile document giving a routed interface its IPv6 details: the "
-        "reading builds them with the edge-local DHCP server and its edge "
-        "defaults, which the document never stated"
+        "a profile document giving a routed interface or a subinterface its "
+        "IPv6 details: the reading builds them with the edge-local DHCP server "
+        "and its edge defaults, which the document never stated; the law draws "
+        "leave new IPv6 details off profiles until edge-local fields leave "
+        "the profile"
     ),
 )
-def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states() -> None:
+@pytest.mark.parametrize(
+    ("held", "stated_v6"),
+    [
+        ({}, _V6),
+        ({"subinterfaces": [_SUB]}, {"subinterfaces": [{**_SUB, **_V6}]}),
+    ],
+    ids=["routed interface", "subinterface"],
+)
+def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states(
+    held: Json, stated_v6: Json
+) -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
-    routed = {"name": "GE4", "segmentId": -1}
+    routed = cast(
+        "Json", {"name": "GE4", "segmentId": -1, **cast("dict[str, Json]", held)}
+    )
     stored = _ds(
         _seg(0),
         models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
     )
-    v6 = {"GE4": {"v6Detail": {"addressing": {"type": "STATIC"}}}}
+    v6 = {"GE4": stated_v6}
     doc = cast("Json", {"models": {"edge6X0": {"routedInterfaces": v6}}})
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    assert stated(root, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a document giving a BGP neighbour, named by its id, a new neighbour "
+        "address and another changed field: the change of that field is sent "
+        "under the new address, and what the document states does not hold it"
+    ),
+)
+def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    neighbour_id = "00000000-0000-0000-0000-000000005e3d"
+    held = {"neighborIp": "10.0.0.1", "id": neighbour_id}
+    stored = cast("Json", {"segments": [{**_seg(0), "bgp": {"neighbors": [held]}}]})
+    renamed = {"neighbor_ip": "10.0.0.2", "id_": neighbour_id, "max_hop": "5"}
+    segment = {"segment": {"name": "S0"}, "bgp": {"neighbors": [renamed]}}
+    doc = cast("Json", {"segments": [segment]})
     reading = read_document(root, doc, stored, ctx=Context(scope))
     edits = plan_edits(root, stored, reading, scope)
     assert stated(root, doc, stored, scope).unheld(edits) == []
