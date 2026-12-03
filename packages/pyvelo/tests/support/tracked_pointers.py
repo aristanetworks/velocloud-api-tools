@@ -2,7 +2,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import cast
 
 from pyvelo.engine.contracts import CallStep, ModuleStep
-from pyvelo.engine.diff import Edit, Remove
+from pyvelo.engine.diff import Edit, Move, Remove
 from pyvelo.engine.jobs import Pointer, fold
 from pyvelo.engine.json import is_dict
 from pyvelo.engine.order import order
@@ -70,7 +70,7 @@ def tracked_and_read(
     return found
 
 
-def removes_before_a_pointer(
+def moves_a_pointer(
     pending: Mapping[str, tuple[Edit, ...]],
     roles: Sequence[RoleEdit],
     state: SimState,
@@ -83,15 +83,16 @@ def removes_before_a_pointer(
     for module, edits in pending.items():
         for edit in edits:
             last = edit.path.steps[-1] if edit.path.steps else None
-            if not isinstance(edit, Remove) or not isinstance(last, AtStep):
+            if not isinstance(edit, Remove | Move) or not isinstance(last, AtStep):
                 continue
             listed = fold(Path(edit.path.steps[:-1]))
+            after = -1 if isinstance(edit, Move) else last.index
             if any(
                 p.target == module
                 and p.place[: len(listed)] == listed
                 and len(p.place) > len(listed)
                 and p.place[len(listed)][0] == "a"
-                and cast("int", p.place[len(listed)][1]) > last.index
+                and cast("int", p.place[len(listed)][1]) > after
                 for p in held
             ):
                 return True

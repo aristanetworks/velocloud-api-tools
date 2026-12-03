@@ -817,8 +817,9 @@ def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
         "while the second names a segment is refused, because the second "
         "subinterface's old place is given to no job; no library save sends "
         "device settings through the engine save path today, but the engine "
-        "save functions are public; the scheduling laws skip removals ahead "
-        "of a pointer"
+        "save functions are public; moving a subinterface is refused the same "
+        "way; the scheduling laws skip removals ahead of a pointer and moves "
+        "in a list that holds one"
     ),
 )
 def test_removing_the_first_of_two_subinterfaces_moves_the_tracked_pointer() -> None:
