@@ -1248,6 +1248,8 @@ class Reader:
             )
             if isinstance(item, Refused):
                 raise DocumentError(at.path, item.rule)
+            if isinstance(node.identity, Positional):
+                self.refuse_incomplete(at, given[index])
             if was is None:
                 result.append(self.built(at, item, prof, step_text(step)))
                 self.refuse_unrecorded(here, at.path, result[-1])
@@ -1261,6 +1263,22 @@ class Reader:
                 result.append(self.item(at, item, stored[was], prof))
                 self.refuse_fixed(here, at, stored[was], result[-1])
         return list_result(old, stored, result)
+
+    def refuse_incomplete(self, at: Place, given: Json) -> None:
+        """Refuse an item of a list stated whole that leaves out a required field."""
+        chosen = place_variant(at, given) if is_dict(given) else None
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(given):
+            return
+        obj = chosen.node
+        stated = {f.wire for key in given if (f := obj.by_key(key)) is not None}
+        layer = self.scope.layer
+        for wanted in obj.fields:
+            if (
+                wanted.required
+                and wanted.wire not in stated
+                and (layer is None or not layers.misplaced(wanted, layer))
+            ):
+                raise DocumentError(at.path, "item_incomplete", {"field": wanted.wire})
 
     def refuse_unrecorded(self, here: Place, where: Path, value: Json) -> None:
         """Refuse a new record selection whose name and ID are not one loaded record."""

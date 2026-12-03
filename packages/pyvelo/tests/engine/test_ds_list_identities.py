@@ -5,6 +5,7 @@ from pyvelo.client.models.configuration.device_settings.root import DeviceSettin
 from pyvelo.engine.annotations import MostItems
 from pyvelo.engine.document import Context, DocumentError, plan_edits, read_document
 from pyvelo.engine.json import Json
+from pyvelo.engine.paths import AtStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     ByValue,
@@ -187,3 +188,49 @@ def test_a_document_repeating_a_dhcp_option_code_is_refused(options: Json) -> No
     doc: Json = {"routedInterfaces": {"GE3": {"dhcpServer": {"options": options}}}}
     with pytest.raises(DocumentError):
         _ = read_document(DS, doc, stored, ctx=Context(Scope("edge", "deviceSettings")))
+
+
+def _filters_doc(filters: Json) -> Json:
+    learning: Json = {"inboundRouteLearning": {"filters": filters}}
+    return {"routedInterfaces": {"GE3": {"ospf": learning}}}
+
+
+def _with_filters(*filters: Json) -> Raw:
+    stored = _ds(_seg(0))
+    ospf: Json = {
+        "enabled": True,
+        "area": [0],
+        "inboundRouteLearning": {"defaultAction": "LEARN", "filters": list(filters)},
+    }
+    stored["routedInterfaces"] = [{"name": "GE3", "segmentId": -1, "ospf": ospf}]
+    return stored
+
+
+_ADVERTISE: Final[Json] = {"cidrIp": "10.0.0.0", "cidrPrefix": "24", "action": "LEARN"}
+_BARE: Final[Json] = {"cidrIp": "10.0.1.0", "cidrPrefix": "24"}
+_PROFILE: Final = Scope("profile", "deviceSettings")
+
+
+def test_a_positional_list_item_leaving_out_a_required_field_is_refused() -> None:
+    stored = _with_filters(_ADVERTISE, {**_BARE, "action": "IGNORE"})
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            DS, _filters_doc([_ADVERTISE, _BARE]), stored, ctx=Context(_PROFILE)
+        )
+    assert raised.value.rule == "item_incomplete"
+    assert raised.value.data == {"field": "action"}
+    assert raised.value.path.steps[-1] == AtStep(1)
+
+
+def test_a_positional_list_item_stating_every_required_field_reads() -> None:
+    stored = _with_filters(_ADVERTISE)
+    whole: Json = [_ADVERTISE, {**_BARE, "action": "IGNORE"}]
+    reading = read_document(DS, _filters_doc(whole), stored, ctx=Context(_PROFILE))
+    assert len(plan_edits(DS, stored, reading, _PROFILE)) == 1
+
+
+def test_an_edit_of_one_positional_item_by_its_place_reads() -> None:
+    stored = _with_filters(_ADVERTISE)
+    doc = _filters_doc({"#0": {"cidrPrefix": "16"}})
+    reading = read_document(DS, doc, stored, ctx=Context(_PROFILE))
+    assert len(plan_edits(DS, stored, reading, _PROFILE)) == 1
