@@ -300,6 +300,25 @@ def fields_reaching(node: Object, kinds: tuple[type, ...]) -> tuple[Field, ...]:
     return tuple(f for f in node.fields if _carries(f, kinds) or reaches(f.node, kinds))
 
 
+def _required_items(node: Node, seen: frozenset[type]) -> bool:
+    if isinstance(node, List) and isinstance(node.identity, Positional):
+        objects = node_objects(node.item)
+        if any(f.required for obj in objects for f in obj.fields):
+            return True
+    if not isinstance(node, Object):
+        return any(_required_items(n, seen) for n in _children(node))
+    if node.cls in seen:
+        return False
+    inner = seen | {node.cls}
+    return any(_required_items(f.node, inner) for f in node.fields)
+
+
+@functools.cache
+def required_items_below(node: Node) -> bool:
+    """Whether a positional list of items with required fields is at or below *node*."""
+    return _required_items(node, frozenset())
+
+
 @functools.cache
 def schema_of(cls: type[BaseModel]) -> Object:
     origin = cls.__pydantic_generic_metadata__["origin"]

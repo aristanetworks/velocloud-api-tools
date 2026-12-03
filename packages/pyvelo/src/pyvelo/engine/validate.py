@@ -49,10 +49,12 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Positional,
     Scalar,
     Tuple,
     fields_reaching,
     reaches,
+    required_items_below,
 )
 from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
 from pyvelo.engine.text import KeyValue, key_text
@@ -265,11 +267,14 @@ def _judged_fields(node: Object) -> tuple[Field, ...]:
         or layers.misplaced(f, "edge")
         or layers.misplaced(f, "profile")
         or layers.placed_below(f.node)
+        or required_items_below(f.node)
     )
 
 
 def _reaches(node: Node) -> bool:
-    return reaches(node, _MARKS) or layers.placed_below(node)
+    return (
+        reaches(node, _MARKS) or layers.placed_below(node) or required_items_below(node)
+    )
 
 
 @final
@@ -302,11 +307,7 @@ class _Walk:
         if isinstance(node, Object) and is_dict(value):
             self.fields(chosen, node, value, (trail, within))
         elif isinstance(node, List) and is_list(value):
-            keyed = _Keyed(chosen, value, self.scope)
-            for index, item in enumerate(value):
-                step = functools.partial(keyed.step, index)
-                at = item_place(chosen, AtStep(index))
-                self.value(at, item, (*trail, step), within)
+            self.items(chosen, node, value, (trail, within))
         elif isinstance(node, Map) and is_dict(value):
             for key, item in value.items():
                 self.value(
@@ -364,6 +365,25 @@ class _Walk:
             self.segments(here, held, below)
         else:
             self.value(here, held, below, within)
+
+    def items(
+        self, place: Place, node: List, value: list[Json], at: tuple[_Trail, _Within]
+    ) -> None:
+        trail, within = at
+        keyed = _Keyed(place, value, self.scope)
+        positional = isinstance(node.identity, Positional)
+        for index, item in enumerate(value):
+            step = functools.partial(keyed.step, index)
+            here = item_place(place, AtStep(index))
+            if positional:
+                self.incomplete(here, item, (*trail, step))
+            self.value(here, item, (*trail, step), within)
+
+    def incomplete(self, place: Place, item: Json, trail: _Trail) -> None:
+        for wire in missing_required(place, item, self.scope):
+            self.found.append(
+                Violation(_path(trail), "item_incomplete", {"field": wire})
+            )
 
     def misplaced(self, place: Place, held: Value, trail: _Trail) -> bool:
         layer, found = self.scope.layer, place.field
@@ -686,6 +706,22 @@ def _frozen(sets: Mapping[SetKey, set[Member]]) -> dict[SetKey, frozenset[Member
 def provided(root: Object, data: Json, scope: Scope) -> Sets:
     """The members of each set that the ``Provides`` lists of *data* give."""
     return _frozen(_walked(root, data, scope).sets)
+
+
+def missing_required(place: Place, item: Value, scope: Scope) -> tuple[str, ...]:
+    """The required fields an item at *place* leaves out, by wire name."""
+    chosen = variant(place, item) if is_dict(item) else None
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(item):
+        return ()
+    obj, layer = chosen.node, scope.layer
+    stated = {f.wire for key in item if (f := obj.by_key(key)) is not None}
+    return tuple(
+        f.wire
+        for f in obj.fields
+        if f.required
+        and f.wire not in stated
+        and (layer is None or not layers.misplaced(f, layer))
+    )
 
 
 def fixed_repeats(root: Object, data: Json, scope: Scope) -> tuple[Violation, ...]:

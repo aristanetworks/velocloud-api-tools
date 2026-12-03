@@ -3,7 +3,12 @@ from typing import Final
 import pytest
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.engine.annotations import MostItems
+from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.diff import Add, Edit
 from pyvelo.engine.document import Context, DocumentError, plan_edits, read_document
+from pyvelo.engine.export import named
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep
 from pyvelo.engine.places import Scope
@@ -234,3 +239,71 @@ def test_an_edit_of_one_positional_item_by_its_place_reads() -> None:
     doc = _filters_doc({"#0": {"cidrPrefix": "16"}})
     reading = read_document(DS, doc, stored, ctx=Context(_PROFILE))
     assert len(plan_edits(DS, stored, reading, _PROFILE)) == 1
+
+
+_LAYERS: Final = (_PROFILE, Scope("edge", "deviceSettings"))
+_IGNORE: Final[Json] = {"cidrIp": "10.0.2.0", "cidrPrefix": "24", "action": "IGNORE"}
+
+
+def _warned(stored: Raw, doc: Json, scope: Scope) -> set[str]:
+    assert scope.layer is not None
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, stored, {})}
+    found = plan_configuration(
+        scope.layer, 100, units, {"deviceSettings": doc}, Facts(), Context(scope)
+    )
+    assert refusals(found.findings) == ()
+    return {f.rule for f in found.findings if f.severity == "warning"}
+
+
+def _edits(stored: Raw, doc: Json, scope: Scope) -> tuple[Edit, ...]:
+    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    return tuple(plan_edits(DS, stored, reading, scope))
+
+
+@pytest.mark.parametrize("scope", _LAYERS, ids=lambda s: str(s.layer))
+def test_repeating_a_stored_item_that_lacks_a_required_field_is_a_warning(
+    scope: Scope,
+) -> None:
+    stored = _with_filters(_ADVERTISE, _BARE)
+    doc = _filters_doc([_ADVERTISE, _BARE])
+    assert _edits(stored, doc, scope) == ()
+    assert "item_incomplete" in _warned(stored, doc, scope)
+
+
+@pytest.mark.parametrize("scope", _LAYERS, ids=lambda s: str(s.layer))
+def test_appending_beside_a_stored_incomplete_item_adds_one_item(
+    scope: Scope,
+) -> None:
+    stored = _with_filters(_ADVERTISE, _BARE)
+    doc = _filters_doc([_ADVERTISE, _BARE, _IGNORE])
+    (added,) = [e for e in _edits(stored, doc, scope) if isinstance(e, Add)]
+    assert added.item == _IGNORE
+    assert "item_incomplete" in _warned(stored, doc, scope)
+
+
+@pytest.mark.parametrize("scope", _LAYERS, ids=lambda s: str(s.layer))
+def test_a_named_export_of_a_stored_incomplete_item_reads_back_unchanged(
+    scope: Scope,
+) -> None:
+    stored = _with_filters(_ADVERTISE, _BARE)
+    assert _edits(stored, named(DS, stored, scope), scope) == ()
+
+
+@pytest.mark.parametrize("scope", _LAYERS, ids=lambda s: str(s.layer))
+def test_a_stored_incomplete_item_is_a_repair(scope: Scope) -> None:
+    assert scope.layer is not None
+    stored = _with_filters(_ADVERTISE, _BARE)
+    assert "item_incomplete" in _repair_rules(stored, scope.layer)
+    assert "item_incomplete" not in _repair_rules(
+        _with_filters(_ADVERTISE), scope.layer
+    )
+
+
+def test_a_new_item_leaving_out_a_required_field_is_refused() -> None:
+    stored = _with_filters(_ADVERTISE)
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            DS, _filters_doc([_ADVERTISE, _BARE]), stored, ctx=Context(_PROFILE)
+        )
+    assert raised.value.rule == "item_incomplete"
+    assert raised.value.path.steps[-1] == AtStep(1)
