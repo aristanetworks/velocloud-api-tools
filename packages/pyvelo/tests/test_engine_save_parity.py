@@ -1,5 +1,6 @@
 import copy
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, Final
 
 import engine_replay_support as support
 import engine_save_parity
@@ -20,12 +21,16 @@ from engine_replay_support import (
 from engine_save_support import EDGE_ID, MODULE_IDS, world
 from pyvelo.config import PatchError
 from pyvelo.config.pipeline import ConfigPipeline
+from pyvelo.engine.diff import Edit
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope, root_place
+from pyvelo.engine.roles import RoleEdit
+from pyvelo.engine.schedule import Plan, SimState, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import network_segment_wire
 from refs_helpers import CONFIG
+from tracked_pointers import states_of, tracked_and_read
 
 NODE = "tests/test_hook.py::test_hook"
 
@@ -623,3 +628,37 @@ def test_a_version_after_a_write_is_its_answer_and_after_a_call_the_one_read() -
     )
     versions = support._Versions(capture, requests, requests)  # pyright: ignore[reportPrivateUsage] (the binding alone)
     assert (versions.after(0, 10), versions.after(1, 10)) == ("v1", "v2")
+
+
+REPLAYED: Final = (
+    ((("firewall", CHANGED),), "edge"),
+    ((("business_policy", RULE_VALUE),), "profile"),
+    ((("QOS", RULE_VALUE),), "profile"),
+    ((("firewall", CHANGED),), "profile"),
+)
+
+
+async def test_the_tracked_pointers_equal_the_pointers_read_on_every_replayed_save(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compared: list[bool] = []
+    planned: list[Plan] = []
+
+    def watched(
+        pending: Mapping[str, tuple[Edit, ...]],
+        roles: Sequence[RoleEdit],
+        state: SimState,
+        **given: Any,
+    ) -> Plan:
+        plan = schedule(pending, roles, state, **given)
+        planned.append(plan)
+        found = tracked_and_read(pending, roles, states_of(state, plan))
+        compared.extend(tracked == read for tracked, read in found)
+        return plan
+
+    monkeypatch.setattr("pyvelo.engine.configuration.schedule", watched)
+    for patches, layer in REPLAYED:
+        engine_save_parity.finish(await _saved(monkeypatch, *patches, layer=layer))
+    assert len(planned) == len(REPLAYED)
+    assert compared
+    assert all(compared)

@@ -1,16 +1,31 @@
 import functools
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final, Protocol, cast
 
 from pyvelo.engine.annotations import Requires, SegmentBinding
-from pyvelo.engine.contracts import PROPAGATION
+from pyvelo.engine.contracts import PROPAGATION, role_call
+from pyvelo.engine.diff import Edit
 from pyvelo.engine.facts import Facts
-from pyvelo.engine.jobs import Footprint, record_of, root_of, scope_of
+from pyvelo.engine.jobs import (
+    EditJob,
+    Ends,
+    Footprint,
+    Pointer,
+    added,
+    ends_of,
+    fold,
+    module_jobs,
+    pointers_of,
+    record_of,
+    root_of,
+    scope_of,
+)
 from pyvelo.engine.json import Absent, Json, is_dict, is_list, whole
+from pyvelo.engine.order import Job, Start
 from pyvelo.engine.pairing import ListKeys, key_of
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Place,
     Scope,
@@ -284,17 +299,17 @@ def _part(
     return SegmentOn(config, segment)
 
 
-def named(template: Template, bindings: Bindings, facts: Facts) -> Fact | None:
-    """What the template names once bound, ``None`` when it needs nothing."""
+def named(template: Template, bindings: Bindings, facts: Facts) -> Fact | str | None:
+    """What the template names once bound, the binding that fails, or ``None``."""
     config = bindings.config
     for part in template.parts:
         found = _part(part, bindings, config, facts)
         if isinstance(found, _Failed):
-            return Unbound(template.text, found.binding, Path(()))
+            return found.binding
         if not isinstance(found, int):
             return found
         config = found
-    return Unbound(template.text, _part_text(template.parts[-1]), Path(()))
+    return _part_text(template.parts[-1])
 
 
 def _segments_of(data: Json) -> frozenset[int]:
@@ -344,7 +359,7 @@ def holds(state: Simulated, template: Template, bindings: Bindings) -> bool:
     target = named(template, bindings, state.facts)
     if target is None:
         return True
-    return not isinstance(target, Unbound) and Exists(state, bindings.config)(target)
+    return not isinstance(target, str) and Exists(state, bindings.config)(target)
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,8 +496,8 @@ def read_marks(
     points_at.extend((SetMember(*at.set, at.member), at.path) for at in refers)
     for found in requirements(module, data, config):
         target = named(found.template, found.bindings, facts)
-        if isinstance(target, Unbound):
-            unbound.append(replace(target, path=found.path))
+        if isinstance(target, str):
+            unbound.append(Unbound(found.template.text, target, found.path))
         elif target is not None:
             points_at.extend((pointed, found.path) for pointed in _pointed(target))
             needs.append((target, found.path))
@@ -503,7 +518,7 @@ def marks(module: str, data: Json, config: int | None, facts: Facts) -> Footprin
     return read_marks(module, data, config, facts)[0]
 
 
-def released(key: RoleKey) -> tuple[RoleKey, ...]:
+def _released(key: RoleKey) -> tuple[RoleKey, ...]:
     if key.role != "hub":
         return ()
     return tuple(
@@ -535,3 +550,154 @@ def configuration_of(state: Simulated, roles: Sequence[RoleEdit]) -> int | None:
             return found
     keys = sorted((*state.roles, *(edit.key for edit in roles)))
     return keys[0].configuration_id if keys else None
+
+
+type _Read = tuple[Footprint[Fact], tuple[Unbound, ...]]
+
+
+def _reader(config: int | None, facts: Facts) -> Callable[[str, Json], _Read]:
+    held: dict[tuple[str, int], tuple[Json, _Read]] = {}
+
+    def read(module: str, data: Json) -> _Read:
+        found = held.get((module, id(data)))
+        if found is not None and found[0] is data:
+            return found[1]
+        result = read_marks(module, data, config, facts)
+        held[module, id(data)] = (data, result)
+        return result
+
+    return read
+
+
+def role_path(key: RoleKey) -> Path:
+    return Path((ItemStep((key.hub, key.configuration_id, key.segment_id, key.role)),))
+
+
+def _role_pointer(key: RoleKey) -> tuple[Fact, Pointer]:
+    path = role_path(key)
+    return HubListed(key), Pointer(ROLE_UNIT, fold(path), path)
+
+
+def _role_job(edit: RoleEdit) -> Job[Fact, Pointer]:
+    key = edit.key
+    if edit.after is not None:
+        return Job(
+            ROLE_UNIT,
+            needs_before=(SegmentOn(key.configuration_id, key.segment_id),),
+            creates=frozenset({RoleEnabled(key)}),
+            starts_pointing=()
+            if role_call(edit, None) is None
+            else (_role_pointer(key),),
+        )
+    if role_call(edit, None) is None:
+        return Job(ROLE_UNIT)
+    gone = (key, *_released(key))
+    return Job(
+        ROLE_UNIT,
+        deletes=tuple(sorted((RoleEnabled(g) for g in gone), key=fact_order)),
+        stops_pointing=frozenset(_role_pointer(g) for g in gone),
+    )
+
+
+def role_jobs(roles: Sequence[RoleEdit]) -> tuple[EditJob[RoleEdit, Fact], ...]:
+    return tuple(
+        EditJob(edit, role_path(edit.key), _role_job(edit))
+        for edit in sorted(roles, key=lambda e: e.key)
+    )
+
+
+def _cached(exists: Exists) -> Callable[[Fact], bool]:
+    known: dict[Fact, bool] = {}
+
+    def held(fact: Fact) -> bool:
+        if fact not in known:
+            known[fact] = exists(fact)
+        return known[fact]
+
+    return held
+
+
+def _start(
+    state: Simulated,
+    config: int | None,
+    marks: Callable[[str, Json], Footprint[Fact]],
+) -> Start[Fact, Pointer]:
+    pointers = dict(pointers_of(state.units, marks))
+    for key in sorted(state.roles):
+        fact, pointer = _role_pointer(key)
+        pointers[fact] = (*pointers.get(fact, ()), pointer)
+    return Start(_cached(Exists(state, config)), pointers, frozenset({ROLE_UNIT}))
+
+
+def start_of(state: Simulated, config: int | None) -> Start[Fact, Pointer]:
+    return _start(state, config, lambda m, d: marks(m, d, config, state.facts))
+
+
+@dataclass(frozen=True, slots=True)
+class Jobs:
+    jobs: tuple[EditJob[Edit | RoleEdit, Fact], ...]
+    start: Start[Fact, Pointer]
+    ends: Mapping[str, Ends]
+    config: int | None
+    unbound: tuple[tuple[str, Unbound], ...]
+    pointers: Callable[[Mapping[str, Json]], Mapping[Fact, tuple[Pointer, ...]]]
+
+
+def _unbound(
+    ends: Mapping[str, Ends], read: Callable[[str, Json], _Read]
+) -> tuple[tuple[str, Unbound], ...]:
+    found: list[tuple[str, Unbound]] = []
+    for module, at in ends.items():
+        before, after = (
+            [((u.template, u.binding), u.path) for u in read(module, data)[1]]
+            for data in (at.start, at.end)
+        )
+        found.extend(
+            (module, Unbound(template, binding, path))
+            for (template, binding), path in added(after, before)
+        )
+    return tuple(found)
+
+
+def jobs_of(
+    pending: Mapping[str, tuple[Edit, ...]],
+    roles: Sequence[RoleEdit],
+    state: Simulated,
+) -> Jobs:
+    """The jobs of *pending* and *roles*, where they start, and what cannot be bound."""
+    config = configuration_of(state, roles)
+    read = _reader(config, state.facts)
+
+    def footprint(module: str, data: Json) -> Footprint[Fact]:
+        return read(module, data)[0]
+
+    order = read_order(state.units)
+    modules = sorted((m for m in pending if m in MODULE_ROOTS), key=order.__getitem__)
+    ends = ends_of(pending, state.units, modules)
+    start = _start(state, config, footprint)
+    calls = role_jobs(roles)
+    edited = module_jobs(
+        pending,
+        ends,
+        marks=footprint,
+        exists=start.exists,
+        ordered=fact_order,
+        others=[call.job for call in calls],
+    )
+    # A call of unknown kind is never sent, so what it creates never exists;
+    # carving still joins it to what it would create.
+    every: list[EditJob[Edit | RoleEdit, Fact]] = [
+        EditJob(call.edit, call.path, replace(call.job, creates=frozenset()))
+        if role_call(call.edit, None) is None
+        else EditJob(call.edit, call.path, call.job)
+        for call in calls
+    ]
+    every.extend(EditJob(job.edit, job.path, job.job) for job in edited)
+    return Jobs(
+        tuple(every),
+        start,
+        ends,
+        config,
+        _unbound(ends, read),
+        lambda units: pointers_of(units, footprint),
+    )

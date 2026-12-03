@@ -15,6 +15,7 @@ from pyvelo.engine.roles import RoleEdit, RoleKey
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, VOICE, Segment, firewall_entry, qos_entry
+from tracked_pointers import tracked_and_read
 
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
 
@@ -267,3 +268,14 @@ def test_a_refused_cycle_names_only_edits_that_are_not_ready(case: Case) -> None
     assert again.rounds == ()
     assert bool(again.findings) == bool(plan.findings)
     assert bool(left.pending or left.roles) == bool(plan.findings)
+
+
+@PROPERTY_SETTINGS
+@given(cases())
+def test_the_tracked_pointers_equal_the_pointers_read_between_rounds(
+    case: Case,
+) -> None:
+    plan = schedule(case.pending, case.roles, case.state)
+    states = _states(case, plan)
+    for tracked, read in tracked_and_read(case.pending, case.roles, states):
+        assert tracked == read
