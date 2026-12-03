@@ -3,7 +3,7 @@ from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
-from pyvelo.engine.diff import Add, Edit, Locator, Move, Set, apply
+from pyvelo.engine.diff import Add, Edit, Locator, Move, Remove, Set, apply
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job, components
 from pyvelo.engine.pairing import key_of
@@ -167,15 +167,37 @@ def _overlaid(item: Json, rest: Sequence[Step], value: Json) -> Json:
     return {**item, step.wire: _overlaid(item.get(step.wire), rest[1:], value)}
 
 
+type _Shifts[F: Hashable] = Mapping[Folded, list[tuple[int, _Work[F]]]]
+
+
 def _covering[F: Hashable](
-    index: Mapping[Folded, list[_Work[F]]], path: Path
+    index: Mapping[Folded, list[_Work[F]]], shifts: _Shifts[F], path: Path
 ) -> list[_Work[F]]:
     folded = fold(path)
     for end in range(len(folded), -1, -1):
         found = index.get(folded[:end])
         if found:
             return found
+        if end and folded[end - 1][0] == "a":
+            at = cast("int", folded[end - 1][1])
+            found = [w for low, w in shifts.get(folded[: end - 1], ()) if low <= at]
+            if found:
+                return found
     return []
+
+
+def _shifted_from(edit: Edit) -> int | None:
+    """The first position a positional removal or move can shift, if it is one."""
+    last = edit.path.steps[-1] if edit.path.steps else None
+    if not isinstance(last, AtStep):
+        return None
+    if isinstance(edit, Remove):
+        return last.index
+    if isinstance(edit, Move):
+        if isinstance(edit.after, AtStep):
+            return min(last.index, edit.after.index + 1)
+        return 0
+    return None
 
 
 @dataclass(slots=True)
@@ -352,34 +374,42 @@ class _Analysis[F: Hashable]:
             work.stops, work.starts = set(), []
         for name in self.modules:
             index: dict[Folded, list[_Work[F]]] = {}
+            shifts: dict[Folded, list[tuple[int, _Work[F]]]] = {}
             for work in self.works:
                 if work.module == name:
                     index.setdefault(work.folded, []).append(work)
                     if work.also is not None:
                         index.setdefault(fold(work.also), []).append(work)
-            self.attribute(name, index)
+                    low = _shifted_from(work.edit)
+                    if low is not None:
+                        listed = work.folded[:-1]
+                        shifts.setdefault(listed, []).append((low, work))
+            self.attribute(name, index, shifts)
 
     def covered(
         self,
         name: str,
         index: Mapping[Folded, list[_Work[F]]],
+        shifts: _Shifts[F],
         change: str,
         found: list[tuple[F, Path]],
     ) -> Iterator[tuple[_Work[F], F, Path]]:
         for fact, path in found:
-            covering = _covering(index, path)
+            covering = _covering(index, shifts, path)
             if not covering:
                 self.unplaced.append(Unplaced(name, change, fact, path))
             for work in covering:
                 yield work, fact, path
 
-    def attribute(self, name: str, index: Mapping[Folded, list[_Work[F]]]) -> None:
+    def attribute(
+        self, name: str, index: Mapping[Folded, list[_Work[F]]], shifts: _Shifts[F]
+    ) -> None:
         before, after = self.footprints[name]
 
         def each(
             change: str, found: list[tuple[F, Path]]
         ) -> Iterator[tuple[_Work[F], F, Path]]:
-            return self.covered(name, index, change, found)
+            return self.covered(name, index, shifts, change, found)
 
         creates = added(after.creates, before.creates, by_place=False)
         deletes = added(before.creates, after.creates, by_place=False)
