@@ -1,4 +1,3 @@
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, cast
@@ -7,10 +6,9 @@ from hub_helpers import Hub, backhaul_entry, backhaul_rule
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.engine.contracts import PROPAGATION, CallStep, ModuleStep
-from pyvelo.engine.diff import Edit, EditError, diff, place_at
+from pyvelo.engine.diff import Edit, EditError, apply, diff
 from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.paths import PathError, parse
 from pyvelo.engine.places import Scope
 from pyvelo.engine.requires import holds
 from pyvelo.engine.roles import RoleEdit, RoleKey
@@ -35,7 +33,6 @@ FACTS: Final = Facts(
     },
     profile_segments={OTHER: frozenset(SEGMENTS), CONFIG: frozenset(SEGMENTS)},
 )
-_ROLE_TEXT: Final = re.compile(r"hub_roles\[([^,]+), (\d+), (-?\d+), (\w+)\]")
 
 
 def _with_hubs(value: Json, hubs: list[str]) -> Json:
@@ -239,43 +236,34 @@ def test_the_plan_does_not_depend_on_the_order_given(case: Case) -> None:
     )
 
 
-def _still_held(state: SimState, unit: str, text: str) -> bool:
-    held = state.units.get(unit)
-    data = held.get("data") if is_dict(held) else None
-    root = schema_of(MODULE_ROOTS[unit])
-    try:
-        path = parse(text, root)
-    except PathError:
-        return False
-    return place_at(root, data, path, Scope("profile", unit)) is not None
-
-
-def _waiting(state: SimState, waits: Mapping[str, Json]) -> bool:
-    if "requires" in waits:
-        text = waits["requires"]
-        matched = _ROLE_TEXT.fullmatch(cast("str", text))
-        if matched is None:
-            return True
-        hub, config, segment, role = matched.groups()
-        return RoleKey(hub, int(config), int(segment), role) not in state.roles  # pyright: ignore[reportArgumentType] (a role read back from its text)
-    referred = waits.get("referred_by")
-    if is_dict(referred) and referred.get("unit") in MODULE_ROOTS:
-        return _still_held(
-            state, cast("str", referred["unit"]), cast("str", referred["path"])
-        )
-    return True
+def _left(case: Case, last: SimState) -> Case:
+    pending: dict[str, tuple[Edit, ...]] = {}
+    for module, edits in case.pending.items():
+        root = schema_of(MODULE_ROOTS[module])
+        scope = Scope("profile", module)
+        stored = case.state.units[module]
+        held = last.units[module]
+        assert is_dict(stored)
+        assert is_dict(held)
+        end = apply(root, edits, stored.get("data"), scope)
+        found = diff(root, held.get("data"), end, scope)
+        if found:
+            pending[module] = found
+    roles = tuple(
+        edit
+        for edit in case.roles
+        if (edit.after is not None) != (edit.key in last.roles)
+    )
+    return Case(pending, roles, last)
 
 
 @PROPERTY_SETTINGS
 @given(cases())
 def test_a_refused_cycle_names_only_edits_that_are_not_ready(case: Case) -> None:
     plan = schedule(case.pending, case.roles, case.state)
-    last = _states(case, plan)[-1]
-    for found in plan.findings:
-        assert found.rule == "cycle"
-        waits = found.data["waits_on"]
-        assert is_list(waits)
-        assert waits
-        for entry in waits:
-            assert is_dict(entry)
-            assert _waiting(last, entry)
+    left = _left(case, _states(case, plan)[-1])
+    again = schedule(left.pending, left.roles, left.state)
+    assert {found.rule for found in plan.findings} <= {"cycle"}
+    assert again.rounds == ()
+    assert bool(again.findings) == bool(plan.findings)
+    assert bool(left.pending or left.roles) == bool(plan.findings)
