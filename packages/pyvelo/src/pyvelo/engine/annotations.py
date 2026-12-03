@@ -129,6 +129,16 @@ class HubRole:
 
 
 @dataclass(frozen=True, slots=True)
+class SharedAcross:
+    modules: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class InheritedItems:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class Names:
     identity: type
     attribute: str | None
@@ -176,6 +186,8 @@ type Annotation = (
     | Provides
     | RefRow
     | HubRole
+    | SharedAcross
+    | InheritedItems
     | Names
     | LegacyOverrideFlag
     | LegacyEdgeLocal
@@ -199,7 +211,9 @@ OWNERS: Mapping[type, str] = {
     RefersTo: "pyvelo.engine.validate",
     Provides: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
-    HubRole: "pyvelo.engine.derive",
+    HubRole: "pyvelo.engine.roles",
+    SharedAcross: "pyvelo.engine.segments",
+    InheritedItems: "pyvelo.engine.segments",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
     LegacyOverrideFlag: "pyvelo.engine.legacy",

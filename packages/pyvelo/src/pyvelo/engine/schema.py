@@ -67,6 +67,7 @@ from pyvelo.engine.annotations import (
     FixedOnceStored,
     Flag,
     HubRole,
+    InheritedItems,
     Json,
     Layering,
     LegacyContextDefault,
@@ -85,6 +86,7 @@ from pyvelo.engine.annotations import (
     Resolve,
     Secret,
     ServerOwned,
+    SharedAcross,
 )
 from pyvelo.engine.json import ABSENT, Value
 
@@ -377,6 +379,18 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 )
 
 
+SEGMENT_MODULES: tuple[str, ...] = ("deviceSettings", "QOS", "firewall")
+
+ENGINE_SEGMENT_LISTS: Mapping[
+    tuple[type[BaseModel], str], tuple[SharedAcross, InheritedItems]
+] = MappingProxyType(
+    {
+        (cls, "segments"): (SharedAcross(SEGMENT_MODULES), InheritedItems())
+        for cls in (DeviceSettingsData, QosData, FirewallData)
+    }
+)
+
+
 ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] = (
     MappingProxyType(
         {
@@ -597,6 +611,7 @@ def _annotations(
         out.append(ENGINE_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
+    out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))
     if (most := _most_items(cls, attr)) is not None:
         out.append(most)
     out.extend(_read_markers(_MARKER_READERS, fi))

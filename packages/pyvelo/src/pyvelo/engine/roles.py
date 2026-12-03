@@ -1,0 +1,352 @@
+import functools
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final, Literal, cast
+
+from pyvelo.engine.annotations import HubRole
+from pyvelo.engine.derive import RowKey
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding
+from pyvelo.engine.json import Absent, Json, is_dict, is_list
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.schema import Field, List, Object, Union
+from pyvelo.engine.segments import segment_id
+
+type Role = Literal["hub", "bridge", "backhaul"]
+type HubKind = Literal["edge", "cluster"]
+
+ROLES: Final[tuple[Role, ...]] = ("hub", "bridge", "backhaul")
+HUB_KINDS: Final[Mapping[str, HubKind]] = MappingProxyType(
+    {"edgeHub": "edge", "edgeHubCluster": "cluster"}
+)
+HUB_ROW_REFS: Final[Mapping[HubKind, str]] = MappingProxyType(
+    {
+        "edge": "deviceSettings:vpn:edgeHub",
+        "cluster": "deviceSettings:vpn:edgeHubCluster",
+    }
+)
+_SEGMENTS: Final = "segments"
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class RoleKey:
+    hub: str
+    configuration_id: int
+    segment_id: int
+    role: Role
+
+
+_NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True)
+class RoleEdit:
+    key: RoleKey
+    before: Json | None
+    after: Json | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Listed:
+    key: RoleKey
+    kind: HubKind | None
+    name: str
+    path: Path
+    segment_object: int | None
+
+
+def _objects(field: Field) -> tuple[Object, ...]:
+    node = field.node
+    if isinstance(node, Union):
+        return tuple(v for v in node.variants if isinstance(v, Object))
+    return (node,) if isinstance(node, Object) else ()
+
+
+def _role_fields(
+    obj: Object, seen: frozenset[type]
+) -> Iterator[tuple[Role, tuple[Field, ...]]]:
+    for field in obj.fields:
+        marked = field.annotation(HubRole)
+        if marked is not None:
+            yield marked.role, (field,)
+            continue
+        for inner in _objects(field):
+            if inner.cls not in seen:
+                for role, trail in _role_fields(inner, seen | {inner.cls}):
+                    yield role, (field, *trail)
+
+
+@functools.cache
+def _lists(root: Object) -> tuple[tuple[Role, tuple[Field, ...]], ...]:
+    segments = root.by_wire_or_key.get(_SEGMENTS)
+    if segments is None or not isinstance(segments.node, List):
+        return ()
+    item = segments.node.item
+    if not isinstance(item, Object):
+        return ()
+    return tuple(_role_fields(item, frozenset({item.cls})))
+
+
+def _held(value: Json, trail: tuple[Field, ...]) -> Json:
+    for field in trail:
+        if not is_dict(value):
+            return None
+        found = field.held_value(value)
+        value = None if isinstance(found, Absent) else found
+    return value
+
+
+def _segment(entry: dict[str, Json]) -> tuple[int, str] | None:
+    number = segment_id(entry)
+    if type(number) is not int:
+        return None
+    held = entry.get("segment")
+    name = held.get("name") if is_dict(held) else None
+    return number, name if isinstance(name, str) else str(number)
+
+
+def _listed(
+    root: Object, data: Json, configuration_id: int, facts: Facts
+) -> Iterator[_Listed]:
+    segments = data.get(_SEGMENTS) if is_dict(data) else None
+    if not is_list(segments):
+        return
+    lists = _lists(root)
+    for entry in segments:
+        found = _segment(entry) if is_dict(entry) else None
+        if found is None:
+            continue
+        number, name = found
+        fact = facts.segments.get(number)
+        for role, trail in lists:
+            hubs = _held(entry, trail)
+            if not is_list(hubs):
+                continue
+            where = Path(
+                (
+                    FieldStep(_SEGMENTS),
+                    ItemStep(name),
+                    *(FieldStep(field.wire) for field in trail),
+                )
+            )
+            for hub in hubs:
+                if not is_dict(hub):
+                    continue
+                logical_id, listed = hub.get("logicalId"), hub.get("name")
+                if not isinstance(logical_id, str) or not logical_id:
+                    continue
+                yield _Listed(
+                    RoleKey(logical_id.lower(), configuration_id, number, role),
+                    HUB_KINDS.get(cast("str", hub.get("type"))),
+                    listed if isinstance(listed, str) else "",
+                    where.child(ItemStep(logical_id)),
+                    None if fact is None else fact.object_id,
+                )
+
+
+def _entry(
+    listed: _Listed, kind: HubKind | None, name: str, target: int | None
+) -> Json:
+    key = listed.key
+    return {
+        "hub": key.hub,
+        "kind": kind,
+        "name": name,
+        "configurationId": key.configuration_id,
+        "segmentId": key.segment_id,
+        "segmentObjectId": listed.segment_object,
+        "role": key.role,
+        "targetId": target,
+    }
+
+
+def _found(
+    listed: _Listed, facts: Facts
+) -> tuple[HubKind, str, int, str | None] | None:
+    edge = facts.edges.get(listed.key.hub)
+    if edge is not None:
+        return "edge", edge.name, edge.id, edge.cluster
+    cluster = facts.clusters.get(listed.key.hub)
+    if cluster is not None:
+        return "cluster", cluster.name, cluster.id, None
+    return None
+
+
+def _refused(listed: _Listed, rule: str, more: Mapping[str, Json]) -> Finding:
+    data: dict[str, Json] = {
+        "hub": listed.key.hub,
+        "name": listed.name,
+        **({} if rule == "hub_in_cluster" else {"kind": listed.kind}),
+        **more,
+    }
+    return Finding(Path(()), listed.path, rule, "refusal", data)
+
+
+def _looked_up(listed: _Listed, facts: Facts) -> Json | Finding:
+    found = _found(listed, facts)
+    if found is None:
+        return _refused(listed, "unknown_hub", {})
+    kind, name, target, cluster = found
+    if kind != listed.kind or name.lower() != listed.name.lower():
+        return _refused(
+            listed, "hub_mismatch", {"found_name": name, "found_kind": kind}
+        )
+    if cluster is not None:
+        return _refused(listed, "hub_in_cluster", {"cluster": cluster})
+    return _entry(listed, kind, name, target)
+
+
+def _kept(listed: _Listed, facts: Facts) -> Json:
+    found = _found(listed, facts)
+    if found is None or found[0] != listed.kind:
+        return _entry(listed, listed.kind, listed.name, None)
+    kind, name, target, _ = found
+    return _entry(listed, kind, name, target)
+
+
+def hub_roles(  # noqa: PLR0913 (the data, its configuration, the facts, its layer and what it was)
+    root: Object,
+    data: Json,
+    configuration_id: int,
+    facts: Facts,
+    *,
+    layer: str | None = None,
+    before: Json | None = None,
+) -> tuple[Mapping[RoleKey, Json], tuple[Finding, ...]]:
+    """Each hub list item's role entry; only a hub *before* lacks is looked up."""
+    if layer == "edge" or not _lists(root):
+        return _NO_ROLES, ()
+    kept = (
+        frozenset()
+        if before is None
+        else frozenset(
+            item.key for item in _listed(root, before, configuration_id, facts)
+        )
+    )
+    roles: dict[RoleKey, Json] = {}
+    findings: list[Finding] = []
+    for listed in _listed(root, data, configuration_id, facts):
+        if listed.key in roles:
+            continue
+        if listed.key in kept:
+            roles[listed.key] = _kept(listed, facts)
+            continue
+        made = _looked_up(listed, facts)
+        if isinstance(made, Finding):
+            findings.append(made)
+        else:
+            roles[listed.key] = made
+    return roles, tuple(findings)
+
+
+def _unhubbed(key: RoleKey, removed: frozenset[RoleKey]) -> bool:
+    # a hub disable clears the hub's other roles in that segment
+    return (
+        key.role != "hub"
+        and RoleKey(key.hub, key.configuration_id, key.segment_id, "hub") in removed
+    )
+
+
+def role_edits(
+    before: Mapping[RoleKey, Json],
+    after: Mapping[RoleKey, Json],
+    stored: Mapping[RoleKey, Json],
+) -> tuple[RoleEdit, ...]:
+    added = [key for key in after if key not in before and key not in stored]
+    removed = frozenset(key for key in before if key not in after and key in stored)
+    edits = [RoleEdit(key, None, after[key]) for key in added]
+    edits.extend(
+        RoleEdit(key, stored[key], None)
+        for key in removed
+        if not _unhubbed(key, removed)
+    )
+    return tuple(sorted(edits, key=lambda edit: edit.key))
+
+
+def role_disagreements(
+    before: Mapping[RoleKey, Json],
+    stored: Mapping[RoleKey, Json],
+    configuration_id: int,
+) -> tuple[Finding, ...]:
+    listed: dict[tuple[str, int], set[Role]] = {}
+    names: dict[tuple[str, int], Json] = {}
+    for key, entry in before.items():
+        if key.configuration_id == configuration_id:
+            listed.setdefault((key.hub, key.segment_id), set()).add(key.role)
+            _ = names.setdefault(
+                (key.hub, key.segment_id),
+                entry.get("name") if is_dict(entry) else None,
+            )
+    held: dict[tuple[str, int], set[Role]] = {}
+    for key in stored:
+        if key.configuration_id == configuration_id:
+            held.setdefault((key.hub, key.segment_id), set()).add(key.role)
+    findings: list[Finding] = []
+    for place in sorted(listed):
+        has = held.get(place)
+        if has is None:
+            continue
+        missing = [role for role in ROLES if role in listed[place] and role not in has]
+        extra = [
+            role
+            for role in ROLES
+            if role != "hub" and role in has and role not in listed[place]
+        ]
+        if missing or extra:
+            hub, segment_id = place
+            data: dict[str, Json] = {
+                "hub": hub,
+                "name": names[place],
+                "segmentId": segment_id,
+                "missing": list(missing),
+                "extra": list(extra),
+            }
+            findings.append(
+                Finding(Path(()), Path(()), "hub_roles_disagree", "warning", data)
+            )
+    return tuple(findings)
+
+
+def _answer(key: RoleKey) -> Json:
+    return {
+        "_placeholder": [
+            "answer",
+            "hub_roles",
+            key.hub,
+            key.configuration_id,
+            key.segment_id,
+            key.role,
+        ]
+    }
+
+
+def _service(key: RoleKey, entry: dict[str, Json], facts: Facts) -> Json:
+    if entry.get("kind") == "cluster":
+        return entry.get("targetId")
+    segment = entry.get("segmentObjectId")
+    found = (
+        facts.hub_services.get((segment, key.hub)) if isinstance(segment, int) else None
+    )
+    return _answer(key) if found is None else found.object_id
+
+
+def hub_rows(
+    roles: Mapping[RoleKey, Json], module_id: int | None, facts: Facts
+) -> Mapping[RowKey, Json]:
+    """The ref row each hub list item implies, as the VCO writes it on an enable."""
+    rows: dict[RowKey, Json] = {}
+    for key in sorted(roles):
+        entry = roles[key]
+        kind = entry.get("kind") if is_dict(entry) else None
+        if key.role != "hub" or not is_dict(entry) or kind not in HUB_ROW_REFS:
+            continue
+        ref = HUB_ROW_REFS[cast("HubKind", kind)]
+        row: dict[str, Json] = {"configurationId": key.configuration_id}
+        if module_id is not None:
+            row["moduleId"] = module_id
+        row["enterpriseObjectId"] = _service(key, entry, facts)
+        row["ref"] = ref
+        row["segmentObjectId"] = entry.get("segmentObjectId")
+        rows[RowKey(ref, key.hub, key.segment_id)] = row
+    return rows
