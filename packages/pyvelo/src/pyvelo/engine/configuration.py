@@ -162,14 +162,15 @@ class _Planning:
         if unit.raw == payload:
             return []
         root, ctx = _root(module), self.ctx_of(module)
+        backhaul = (
+            _conditional_backhaul(settings)
+            if self.kind == "profile" and module == "QOS"
+            else None
+        )
         found = [
             r
             for r in stored_repairs(
-                root,
-                payload,
-                ctx.scope,
-                ctx.names,
-                conditional_backhaul=_conditional_backhaul(settings),
+                root, payload, ctx.scope, ctx.names, conditional_backhaul=backhaul
             )
             if r.kind == "defaults_missing" and r.fix is not None
         ]

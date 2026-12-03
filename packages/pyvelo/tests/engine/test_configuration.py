@@ -12,6 +12,7 @@ from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
+from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schedule import Plan
 from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
@@ -481,3 +482,33 @@ def test_a_hub_disabled_while_edges_use_it_is_refused_or_warned(
         assert refusals(found.findings) == ()
         calls = [s for s in flat(found) if isinstance(s, CallStep)]
         assert [(c.key, c.enable) for c in calls] == [(HUB_KEY, False)]
+
+
+def test_only_a_profile_qos_repair_is_given_the_segments_conditional_backhaul(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: list[tuple[str, str | None, Any]] = []
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        scope = args[2]
+        given.append((scope.layer, scope.module, kwargs.get("conditional_backhaul")))
+        return stored_repairs(*args, **kwargs)
+
+    monkeypatch.setattr("pyvelo.engine.configuration.stored_repairs", recorded)
+    settings = ds_with_vpn(GLOBAL)
+    settings["vpn"]["conditionalBackhaul"] = True
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [settings]}
+    stored["QOS"] = {"segments": [qos_entry(GLOBAL, rules=[_rule(0)])]}
+    documents: dict[str, Json] = {
+        "QOS": {"segments": {GLOBAL[1]: {"rules": {"rule-0": {"match": {"dscp": 5}}}}}},
+        "firewall": outbound_logged(GLOBAL[1]),
+    }
+    _ = plan(stored, documents)
+    _ = plan(stored, documents, kind="edge", profile=profile_of(GLOBAL))
+    assert given == [
+        ("profile", "QOS", {GLOBAL[0]: True}),
+        ("profile", "firewall", None),
+        ("edge", "QOS", None),
+        ("edge", "firewall", None),
+    ]
