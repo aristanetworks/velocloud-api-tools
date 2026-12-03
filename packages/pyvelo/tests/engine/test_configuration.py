@@ -4,7 +4,14 @@ from typing import Any, Final
 
 import pytest
 from hub_helpers import CLUSTER, HUB_A, MEMBER, ds_with_vpn
+from pyvelo.client.models.configuration.device_settings.root import EdgeVnfRef
+from pyvelo.client.models.configuration.device_settings.segment import (
+    CssProviderRef,
+    EdgeToEdgeHub,
+    SegmentVpn,
+)
 from pyvelo.client.models.configuration.profile_segments import segment_template
+from pyvelo.core.base import VcoModel
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
@@ -268,26 +275,49 @@ def test_a_module_the_edge_lacks_is_inserted_with_the_profiles_segment_order() -
     assert [r["name"] for r in step.data["segments"][1]["outbound"]] == ["tmp"]
 
 
-def test_a_css_provider_made_on_a_segment_carries_its_ref_name() -> None:
-    stored = profile_of(GLOBAL)
-    settings = stored["deviceSettings"]
-    assert isinstance(settings, dict)
-    segments = settings["segments"]
-    assert isinstance(segments, list)
-    entry = segments[0]
-    assert isinstance(entry, dict)
+_MADE: Final[dict[str, tuple[type[VcoModel], Json, tuple[str | int, ...]]]] = {
+    "css provider": (
+        CssProviderRef,
+        {"segments": {GLOBAL[1]: {"css": {"provider": {"logical_id": ""}}}}},
+        ("segments", 0, "css", "provider"),
+    ),
+    "vpn": (
+        SegmentVpn,
+        {"segments": {GLOBAL[1]: {"vpn": {"conditional_backhaul": True}}}},
+        ("segments", 0, "vpn"),
+    ),
+    "hub list": (
+        EdgeToEdgeHub,
+        {"segments": {GLOBAL[1]: hub_added(HUB_A)}},
+        ("segments", 0, "vpn", "edgeToEdgeHub"),
+    ),
+    "vnf edge": (
+        EdgeVnfRef,
+        {"vnfs": {"edge": {"logical_id": FW_RULE}}},
+        ("vnfs", "edge"),
+    ),
+}
+
+
+@pytest.mark.parametrize("made", list(_MADE))
+def test_an_object_made_where_nothing_is_stored_carries_its_ref_name(
+    made: str,
+) -> None:
+    model, document, at = _MADE[made]
+    entry = ds_entry(GLOBAL)
     entry["css"] = {}
-    documents: dict[str, Json] = {
-        "deviceSettings": {
-            "segments": {GLOBAL[1]: {"css": {"provider": {"logical_id": ""}}}}
-        }
-    }
-    found = plan(stored, documents)
+    if model is SegmentVpn:
+        del entry["vpn"]
+    if model is EdgeToEdgeHub:
+        entry["vpn"] = {"enabled": True}
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [entry]}
+    found = plan(stored, {"deviceSettings": document})
     assert refusals(found.findings) == ()
-    (step,) = flat(found)
-    assert step.data["segments"][0]["css"] == {
-        "provider": {"logicalId": "", "ref": "deviceSettings:css:provider"}
-    }
+    held: Any = flat(found)[-1].data
+    for key in at:
+        held = held[key]
+    assert held["ref"] == model.model_fields["ref"].default
 
 
 DNS_A: Final = "d0d0d0d0-d0d0-4d0d-8d0d-d0d0d0d0d0d0"
