@@ -727,8 +727,8 @@ async def plan_configuration_document(
     lists = (inherited if edge else units).get("deviceSettings")
     stored_roles: Mapping[RoleKey, Json] = {}
     users: Mapping[tuple[int, str], tuple[int, ...]] = {}
-    if owner is not None and lists is not None:
-        services = await read_services(client, target.enterprise_id, qos_usage=True)
+    if owner is not None and lists is not None and (not edge or "QOS" in documents):
+        services = await read_services(client, target.enterprise_id, qos_usage=not edge)
         served = _served(services, owner, lists.id, facts)
         stored_roles, users = served.roles, served.users
     facts = replace(

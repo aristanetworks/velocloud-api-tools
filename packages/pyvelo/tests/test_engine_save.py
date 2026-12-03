@@ -1456,6 +1456,42 @@ async def test_an_edge_plan_adds_a_backhaul_rule_to_a_hub_of_its_profile() -> No
     assert [h["edgeLogicalId"] for h in route["backhaulEdges"]] == [HUB_A.logical_id]
 
 
+SERVICES: Final = "enterprise/getEnterpriseServices"
+
+
+def services_requests(client: MockVcoClient) -> list[dict[str, Any]]:
+    return [
+        p
+        for m, p in client.store.requests
+        if m == SERVICES and "configuration" in (p.get("with") or ())
+    ]
+
+
+async def test_an_edge_plan_of_a_firewall_document_reads_no_hub_services() -> None:
+    client = await _profile_with_a_used_hub(backhaul=True)
+    document = a_change("firewall")
+    _ = await plan_configuration_document(
+        client, ModuleTarget(edge_id=BRANCH_EDGE), {"firewall": document}
+    )
+    assert services_requests(client) == []
+
+
+async def test_an_edge_qos_plan_reads_the_services_without_qos_usage() -> None:
+    client = await _profile_with_a_used_hub(backhaul=True)
+    rule: Any = {
+        "_op": "add",
+        "match": {"appid": 5},
+        "network_service": {"backhaul": {"hubs": [HUB_A.name]}},
+    }
+    _ = await plan_configuration_document(
+        client,
+        ModuleTarget(edge_id=BRANCH_EDGE),
+        {"QOS": in_global("rules", {"web": rule})},
+    )
+    asked = services_requests(client)
+    assert [p["with"] for p in asked] == [["configuration"]]
+
+
 async def test_a_configuration_plan_refuses_a_module_name_it_does_not_know() -> None:
     client = world()
     documents: Any = {"qos": in_global("rules", {"web": {"match": {"dscp": 9}}})}
