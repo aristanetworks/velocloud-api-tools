@@ -19,6 +19,7 @@ from pyvelo.engine.grammar import (
     is_exact,
     parse,
     parse_at,
+    pinned,
     selector_at,
     selector_step,
     unmodeled,
@@ -43,6 +44,7 @@ from pyvelo.engine.normalize import (
     own_order,
     strip_owned,
 )
+from pyvelo.engine.owned import nest, step_name
 from pyvelo.engine.pairing import (
     ListKeys,
     held_key,
@@ -51,6 +53,7 @@ from pyvelo.engine.pairing import (
     key_of,
     pair_document,
     pair_items,
+    place_at,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -558,8 +561,62 @@ class _Writer:
         return Entries(place.path, node, tuple(entries))
 
 
+def _held_in(document: Json, path: Path) -> tuple[dict[str, Json], str] | None:
+    here = document
+    keys = [step_name(step) for step in path.steps]
+    for key in keys[:-1]:
+        if not is_dict(here) or key not in here:
+            return None
+        here = here[key]
+    if not is_dict(here) or keys[-1] not in here:
+        return None
+    return here, keys[-1]
+
+
+def _pin_value(
+    root: Object, stored: Json, after: Json, path: Path, scope: Scope
+) -> Json | Absent:
+    found = place_at(root, after, path, scope=scope) or place_at(
+        root, stored, path, scope=scope
+    )
+    if found is None:
+        return ABSENT
+    place, value = found
+    if not isinstance(value, Absent) or place.field is None:
+        return value
+    return default_of(place.field, scope)
+
+
+def _pinned(
+    document: Json, pins: Sequence[Path], read: Callable[[Path], Json | Absent]
+) -> Json:
+    for pin in sorted(pins, key=lambda p: -len(p.steps)):
+        if not pin.steps:
+            raise _refused(pin, "a_pin_at_the_root")
+        held = _held_in(document, pin)
+        if held is not None:
+            parent, key = held
+            parent[key] = pinned(parent[key])
+            continue
+        value = read(pin)
+        if isinstance(value, Absent):
+            continue
+        document = _merged_json(document, nest(pin, pinned(copy_json(value))))
+    return document
+
+
+def _merged_json(base: Json, over: Json) -> Json:
+    if not is_dict(base) or not is_dict(over):
+        raise _refused(Path(), "a_pin_the_document_cannot_state")
+    return _merged(base, over)
+
+
 def document_parsed(
-    root: Object, edits: Sequence[Edit], stored: Json, scope: Scope
+    root: Object,
+    edits: Sequence[Edit],
+    stored: Json,
+    scope: Scope,
+    pins: Sequence[Path] = (),
 ) -> Parsed:
     base = copy_json(stored)
     after = apply_shared(root, edits, base, scope)
@@ -568,8 +625,19 @@ def document_parsed(
         written = Fields(Path(), ())
     if not isinstance(written, Fields):
         raise _refused(Path(), "a_document_that_is_not_an_object")
-    return parse(root, unparse(written), scope)
+    shown = unparse(written)
+    if pins:
+        shown = _pinned(
+            shown, pins, lambda pin: _pin_value(root, base, after, pin, scope)
+        )
+    return parse(root, shown, scope)
 
 
-def document(root: Object, edits: Sequence[Edit], stored: Json, scope: Scope) -> Json:
-    return unparse(document_parsed(root, edits, stored, scope))
+def document(
+    root: Object,
+    edits: Sequence[Edit],
+    stored: Json,
+    scope: Scope,
+    pins: Sequence[Path] = (),
+) -> Json:
+    return unparse(document_parsed(root, edits, stored, scope, pins))

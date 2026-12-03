@@ -10,16 +10,18 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceSfpDsl,
 )
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
     document,
     nest,
+    plan_edits,
+    read_document,
     target,
 )
-from pyvelo.engine.json import Json, copy_json, same_json
+from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
@@ -479,3 +481,47 @@ def _ds_at(value: Json, *keys: str) -> dict[str, Json]:
         value = value[key]
     assert isinstance(value, dict)
     return value
+
+
+WEB_MATCH = RULES.child(ItemStep("Web")).child(FieldStep("match"))
+
+
+def test_a_pinned_place_with_an_edit_is_written_as_a_pin() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"))
+    t = qos(rule("Web2", ruleLogicalId="a"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    pin = edits[0].path
+    doc = document(QOS, edits, s, PROFILE_QOS, [pin])
+    assert doc == nest(pin, {"_pin": "Web2"})
+    assert document(QOS, edits, s, PROFILE_QOS) == nest(pin, "Web2")
+
+
+def test_a_pinned_place_no_edit_reaches_states_its_value_as_a_pin() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    held = RULES.child(ItemStep("Web")).child(FieldStep("name"))
+    assert document(QOS, [], s, PROFILE_QOS, [held]) == nest(held, {"_pin": "Web"})
+    unset = WEB_MATCH.child(FieldStep("sip"))
+    assert document(QOS, [], s, PROFILE_QOS, [unset]) == nest(unset, {"_pin": "any"})
+
+
+def test_a_pin_beside_an_edit_is_merged_into_the_same_document() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    t = qos(rule("Web"))
+    unset = WEB_MATCH.child(FieldStep("sip"))
+    doc = document(QOS, diff(QOS, s, t, PROFILE_QOS), s, PROFILE_QOS, [unset])
+    assert doc == nest(
+        RULES,
+        {"Mail": {"_op": "delete"}, "Web": {"match": {"sip": {"_pin": "any"}}}},
+    )
+
+
+def test_c9_a_pinned_document_reads_back_to_its_edits_plus_the_pin() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"), rule("Mail", ruleLogicalId="b"))
+    t = qos(rule("Web2", ruleLogicalId="a"), rule("Mail", ruleLogicalId="b"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    unset = WEB_MATCH.child(FieldStep("sip"))
+    pins = [edits[0].path, unset]
+    doc = document(QOS, edits, s, PROFILE_QOS, pins)
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    pin_sets = (Set(unset, ABSENT, ABSENT),)
+    assert plan_edits(QOS, s, reading, PROFILE_QOS) == (*edits, *pin_sets)

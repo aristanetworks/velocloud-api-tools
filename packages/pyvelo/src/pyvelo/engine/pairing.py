@@ -1259,6 +1259,32 @@ def _below_item(place: Place, value: Json, step: ItemStep, scope: Scope) -> _Bel
     return None if index is None else (item_place(place, step), value[index])
 
 
+def place_at(
+    root: Object,
+    doc: Json,
+    path: Path,
+    *,
+    scope: Scope = _UNSCOPED,
+) -> tuple[Place, Value] | None:
+    place = root_place(root)
+    value: Value = doc
+    for step in path.steps:
+        if isinstance(value, Absent):
+            return None
+        chosen = variant(place, value)
+        if chosen is None:
+            return None
+        found = (
+            _below_item(chosen, value, step, scope)
+            if isinstance(step, ItemStep)
+            else _below(chosen, value, step)
+        )
+        if found is None:
+            return None
+        place, value = found
+    return place, value
+
+
 def value_at(
     root: Object,
     doc: Json,
@@ -1266,20 +1292,5 @@ def value_at(
     *,
     scope: Scope = _UNSCOPED,
 ) -> Value:
-    place = root_place(root)
-    value: Value = doc
-    for step in path.steps:
-        if isinstance(value, Absent):
-            return ABSENT
-        chosen = variant(place, value)
-        if chosen is None:
-            return ABSENT
-        found = (
-            _below_item(chosen, value, step, scope)
-            if isinstance(step, ItemStep)
-            else _below(chosen, value, step)
-        )
-        if found is None:
-            return ABSENT
-        place, value = found
-    return value
+    found = place_at(root, doc, path, scope=scope)
+    return ABSENT if found is None else found[1]

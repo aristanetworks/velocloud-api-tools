@@ -1,5 +1,6 @@
 import dataclasses
 import functools
+import operator
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType, NoneType
@@ -16,7 +17,14 @@ from typing import (
     get_origin,
 )
 
-from pydantic import MISSING, BaseModel, Discriminator, RootModel, ValidationError
+from pydantic import (
+    MISSING,
+    BaseModel,
+    Discriminator,
+    RootModel,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
@@ -1065,3 +1073,84 @@ def check_value(
     except ValidationError as error:
         return tuple((tuple(e["loc"]), e["type"]) for e in error.errors())
     return ()
+
+
+type _Errors = tuple[tuple[tuple[str | int, ...], str], ...]
+
+
+class FieldValueError(ValueError):
+    errors: _Errors
+
+    def __init__(self, errors: _Errors) -> None:
+        super().__init__(errors)
+        self.errors = errors
+
+
+def _refusals(error: ValidationError) -> FieldValueError:
+    return FieldValueError(tuple((tuple(e["loc"]), e["type"]) for e in error.errors()))
+
+
+def _value_json(adapter: TypeAdapter[object], value: object) -> Json:
+    try:
+        held = adapter.validate_python(value, context={"patch": True})
+    except ValidationError as error:
+        raise _refusals(error) from None
+    return cast(
+        "Json",
+        adapter.dump_python(
+            held, mode="json", by_alias=True, exclude_unset=True, warnings=False
+        ),
+    )
+
+
+def read_field(owner: Object, field: Field, value: Json) -> object:
+    try:
+        return inner_adapter(owner.cls, field.attr).validate_python(
+            value, context={"patch": True}
+        )
+    except ValidationError as error:
+        raise _refusals(error) from None
+
+
+def field_json(owner: Object, field: Field, value: object) -> Json:
+    if value is None and field.nullable:
+        return None
+    return _value_json(inner_adapter(owner.cls, field.attr), value)
+
+
+def _node_type(node: Node) -> object:
+    match node:
+        case Scalar(types=types):
+            return functools.reduce(operator.or_, types)
+        case Opaque() | Object():
+            return Any
+        case List(item=item):
+            return list[_node_type(item)]  # pyright: ignore[reportGeneralTypeIssues] (a type built at run time)
+        case Tuple(items=items):
+            return tuple[tuple(_node_type(i) for i in items)]  # pyright: ignore[reportGeneralTypeIssues] (a type built at run time)
+        case Map(key=key, value=value):
+            return dict[_node_type(key), _node_type(value)]  # pyright: ignore[reportGeneralTypeIssues] (a type built at run time)
+        case Union(variants=variants):
+            return functools.reduce(operator.or_, (_node_type(v) for v in variants))
+
+
+@functools.cache
+def _item_adapter(node: Node) -> TypeAdapter[object]:
+    return TypeAdapter[object](_node_type(node))  # pyright: ignore[reportArgumentType] (a type built at run time)
+
+
+def item_json(node: Node, value: object) -> Json:
+    objects = node_objects(node)
+    if isinstance(value, BaseModel):
+        if not any(isinstance(value, o.cls) for o in objects):
+            raise FieldValueError((((), "model_type"),))
+        return _value_json(_item_adapter(Opaque()), value)
+    if objects and len(objects) == len(node_variants(node)):
+        raise FieldValueError((((), "model_type"),))
+    return _value_json(_item_adapter(node), value)
+
+
+def model_of(
+    root: Object, value: Json, layer: Literal["edge", "profile"] | None
+) -> BaseModel:
+    return _parser(root.cls, layer).model_validate(value)
