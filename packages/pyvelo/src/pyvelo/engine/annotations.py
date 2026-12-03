@@ -147,6 +147,11 @@ class InheritedItems:
 
 
 @dataclass(frozen=True, slots=True)
+class SegmentBinding:
+    reader: Literal["enclosing_item"]
+
+
+@dataclass(frozen=True, slots=True)
 class Requires:
     template: str
 
@@ -202,6 +207,7 @@ type Annotation = (
     | HubRole
     | SharedAcross
     | InheritedItems
+    | SegmentBinding
     | Requires
     | Names
     | LegacyOverrideFlag
@@ -230,7 +236,8 @@ OWNERS: Mapping[type, str] = {
     HubRole: "pyvelo.engine.roles",
     SharedAcross: "pyvelo.engine.segments",
     InheritedItems: "pyvelo.engine.segments",
-    Requires: "pyvelo.engine.schedule",
+    SegmentBinding: "pyvelo.engine.requires",
+    Requires: "pyvelo.engine.requires",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
     LegacyOverrideFlag: "pyvelo.engine.legacy",

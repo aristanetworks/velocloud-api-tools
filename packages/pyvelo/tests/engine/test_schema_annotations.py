@@ -26,6 +26,7 @@ from pyvelo.engine.annotations import (
     Presence,
     Readded,
     Resolve,
+    SegmentBinding,
     ServerOwned,
 )
 from pyvelo.engine.schema import (
@@ -224,3 +225,9 @@ def test_every_module_has_its_root() -> None:
         "managementPlane",
     }
     assert all(cls in ROOTS for cls in MODULE_ROOTS.values())
+
+
+@pytest.mark.parametrize("cls", [DeviceSettingsData, QosData, FirewallData])
+def test_the_three_segment_lists_bind_the_segment(cls: type[VcoModel]) -> None:
+    found = schema_of(cls).field("segments").annotation(SegmentBinding)
+    assert found == SegmentBinding("enclosing_item")

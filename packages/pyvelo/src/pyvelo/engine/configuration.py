@@ -23,6 +23,7 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import repair_document, stored_repairs
 from pyvelo.engine.roles import (
     HUB_ROW_REFS,
+    ROLE_UNIT,
     RoleEdit,
     RoleKey,
     hub_roles,
@@ -30,7 +31,7 @@ from pyvelo.engine.roles import (
     role_disagreements,
     role_edits,
 )
-from pyvelo.engine.schedule import ROLE_UNIT, Plan, SimState, schedule
+from pyvelo.engine.schedule import Plan, SimState, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.segments import (
     SEGMENTS,

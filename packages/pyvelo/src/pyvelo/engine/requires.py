@@ -1,21 +1,47 @@
+import functools
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Final, Protocol
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Final, Protocol, cast
 
+from pyvelo.engine.annotations import Requires, SegmentBinding
+from pyvelo.engine.contracts import PROPAGATION
 from pyvelo.engine.facts import Facts
-from pyvelo.engine.json import Json, is_dict, is_list, whole
-from pyvelo.engine.roles import ROLES, RoleKey
-from pyvelo.engine.segments import segment_id
+from pyvelo.engine.jobs import Footprint, record_of, root_of, scope_of
+from pyvelo.engine.json import Absent, Json, is_dict, is_list, whole
+from pyvelo.engine.pairing import ListKeys, key_of
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, Path
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    field_place,
+    item_place,
+    root_place,
+    tuple_place,
+    variant,
+)
+from pyvelo.engine.roles import ROLE_UNIT, ROLES, Role, RoleEdit, RoleKey, role_places
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    List,
+    Map,
+    Object,
+    Tuple,
+    fields_reaching,
+    reaches,
+)
+from pyvelo.engine.segments import SEGMENTS, segment_id
 from pyvelo.engine.text import KeyValue
-
-type Target = tuple[str | int, ...]
+from pyvelo.engine.validate import located
 
 BINDINGS: Final = frozenset({"$item", "$value", "$segment", "$config"})
 DEVICE_SETTINGS: Final = "deviceSettings"
-NOTHING: Final[Target] = ()
 _STEP: Final = re.compile(r"([a-z_]+)(?:\[([^\[\]]*)\])?")
 _ARGS: Final = {"edges": 1, "hub_roles": 4, "segments": 1}
+_REQUIRES: Final = (Requires,)
+_USED_BY_RULES: Final[tuple[Role, ...]] = ("hub", "backhaul")
+_ORDER: Final = tuple(MODULE_ROOTS)
 
 
 class Simulated(Protocol):
@@ -118,9 +144,90 @@ def _bound(arg: str, bindings: Bindings) -> Json:
 
 
 @dataclass(frozen=True, slots=True)
+class SetMember:
+    set: str
+    segment: int | None
+    member: str | int
+
+
+@dataclass(frozen=True, slots=True)
+class SegmentOn:
+    configuration: int
+    segment: int
+
+
+@dataclass(frozen=True, slots=True)
+class RoleEnabled:
+    key: RoleKey
+
+
+@dataclass(frozen=True, slots=True)
+class HubListed:
+    key: RoleKey
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeKnown:
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Unbound:
     """A requirement whose target cannot be named: *binding* has no usable value."""
 
+    template: str
+    binding: str
+    path: Path
+
+
+type Fact = SetMember | SegmentOn | RoleEnabled | HubListed | EdgeKnown | Unbound
+
+
+def _role_text(key: RoleKey) -> str:
+    return f"{key.hub}, {key.configuration_id}, {key.segment_id}, {key.role}"
+
+
+def shown(fact: Fact) -> str:
+    match fact:
+        case SetMember():
+            return f"{fact.set}[{fact.segment}, {fact.member}]"
+        case SegmentOn():
+            return (
+                f"configurations[{fact.configuration}]"
+                f".device_settings.segments[{fact.segment}]"
+            )
+        case HubListed():
+            return f"hub_lists[{_role_text(fact.key)}]"
+        case RoleEnabled():
+            return f"hub_roles[{_role_text(fact.key)}]"
+        case EdgeKnown():
+            return f"edges[{fact.name}]"
+        case Unbound():
+            return fact.template
+
+
+def _role_fields(key: RoleKey) -> tuple[object, ...]:
+    return (key.hub, key.configuration_id, key.segment_id, key.role)
+
+
+def fact_order(fact: Fact) -> tuple[int, str]:
+    match fact:
+        case EdgeKnown():
+            return (0, repr((fact.name,)))
+        case RoleEnabled():
+            return (1, repr(_role_fields(fact.key)))
+        case HubListed():
+            return (2, repr(_role_fields(fact.key)))
+        case SegmentOn():
+            return (3, repr((fact.configuration, fact.segment)))
+        case SetMember():
+            return (4, repr((fact.set, fact.segment, fact.member)))
+        case Unbound():
+            return (5, repr((fact.template, fact.binding, fact.path)))
+
+
+@dataclass(frozen=True, slots=True)
+class _Failed:
     binding: str
 
 
@@ -130,38 +237,38 @@ def _part_text(part: tuple[Selector, ...]) -> str:
     )
 
 
-def _role_target(args: list[Json], names: tuple[str, ...]) -> Target | Unbound:
+def _role_target(args: list[Json], names: tuple[str, ...]) -> RoleEnabled | _Failed:
     hub, cfg, segment, role = args
     number, inside = whole(cfg), whole(segment)
     if not isinstance(hub, str):
-        return Unbound(names[0])
+        return _Failed(names[0])
     if number is None:
-        return Unbound(names[1])
+        return _Failed(names[1])
     if inside is None:
-        return Unbound(names[2])
+        return _Failed(names[2])
     if not isinstance(role, str):
-        return Unbound(names[3])
-    return ("hub_roles", hub.lower(), number, inside, role)
+        return _Failed(names[3])
+    return RoleEnabled(RoleKey(hub.lower(), number, inside, cast("Role", role)))
 
 
 def _edge_profile(
     edge: Json, part: tuple[Selector, ...], facts: Facts
-) -> Target | int | Unbound:
+) -> EdgeKnown | int | _Failed | None:
     if not isinstance(edge, str):
-        return Unbound((part[0].args or ("",))[0])
+        return _Failed((part[0].args or ("",))[0])
     if edge.lower() in facts.clusters:
-        return NOTHING
+        return None
     fact = facts.edges.get(edge.lower())
     if fact is None:
-        return ("edges", edge.lower())
+        return EdgeKnown(edge.lower())
     if fact.profile is None:
-        return Unbound(_part_text(part))
+        return _Failed(_part_text(part))
     return fact.profile
 
 
 def _part(
     part: tuple[Selector, ...], bindings: Bindings, config: int | None, facts: Facts
-) -> Target | int | Unbound:
+) -> Fact | int | _Failed | None:
     head = part[0]
     args = [_bound(arg, bindings) for arg in head.args or ()]
     if head.name == "hub_roles":
@@ -171,25 +278,27 @@ def _part(
     arg = (part[1].args or ("",))[0]
     segment = whole(_bound(arg, bindings))
     if config is None:
-        return Unbound("$config")
+        return _Failed("$config")
     if segment is None:
-        return Unbound(arg)
-    return ("segments", config, segment)
+        return _Failed(arg)
+    return SegmentOn(config, segment)
 
 
-def named(template: Template, bindings: Bindings, facts: Facts) -> Target | Unbound:
-    """What the template names once bound, ``NOTHING`` when it needs nothing."""
+def named(template: Template, bindings: Bindings, facts: Facts) -> Fact | None:
+    """What the template names once bound, ``None`` when it needs nothing."""
     config = bindings.config
     for part in template.parts:
         found = _part(part, bindings, config, facts)
+        if isinstance(found, _Failed):
+            return Unbound(template.text, found.binding, Path(()))
         if not isinstance(found, int):
             return found
         config = found
-    return Unbound(_part_text(template.parts[-1]))
+    return Unbound(template.text, _part_text(template.parts[-1]), Path(()))
 
 
 def _segments_of(data: Json) -> frozenset[int]:
-    held = data.get("segments") if is_dict(data) else None
+    held = data.get(SEGMENTS) if is_dict(data) else None
     if not is_list(held):
         return frozenset()
     return frozenset(
@@ -197,8 +306,8 @@ def _segments_of(data: Json) -> frozenset[int]:
     )
 
 
-class Presence:
-    """Whether targets are present in one state; its own segments are read once."""
+class Exists:
+    """Whether facts exist in one state; its own segments are read once."""
 
     def __init__(self, state: Simulated, config: int | None) -> None:
         self.state: Simulated = state
@@ -213,32 +322,216 @@ class Presence:
             self.segments = _segments_of(unit.get("data"))
         return self.segments
 
-    def __call__(self, target: Target) -> bool:
-        match target:
-            case ():
-                return True
-            case ("hub_roles", str(hub), int(cfg), int(segment), str(role)) if (
-                role in ROLES
-            ):
-                return RoleKey(hub, cfg, segment, role) in self.state.roles  # pyright: ignore[reportArgumentType] (a role, checked above)
-            case ("segments", int(cfg), int(segment)):
+    def __call__(self, fact: Fact) -> bool:
+        match fact:
+            case RoleEnabled(key=key):
+                return key.role in ROLES and key in self.state.roles
+            case SegmentOn(configuration=cfg, segment=segment):
                 own = self.own_segments() if cfg == self.config else None
                 if own is not None:
                     return segment in own
                 return segment in self.state.facts.profile_segments.get(
                     cfg, frozenset()
                 )
-            case ("edges", str(edge)):
-                fact = self.state.facts.edges.get(edge)
-                return fact is not None and fact.profile is not None
+            case EdgeKnown(name=edge):
+                found = self.state.facts.edges.get(edge)
+                return found is not None and found.profile is not None
             case _:
                 return False
 
 
-def present(state: Simulated, target: Target, config: int | None) -> bool:
-    return Presence(state, config)(target)
-
-
 def holds(state: Simulated, template: Template, bindings: Bindings) -> bool:
     target = named(template, bindings, state.facts)
-    return not isinstance(target, Unbound) and present(state, target, bindings.config)
+    if target is None:
+        return True
+    return not isinstance(target, Unbound) and Exists(state, bindings.config)(target)
+
+
+@dataclass(frozen=True, slots=True)
+class Requirement:
+    path: Path
+    template: Template
+    bindings: Bindings
+
+
+@functools.cache
+def _template(text: str) -> Template:
+    return parse_template(text)
+
+
+@dataclass(slots=True)
+class _Walk:
+    scope: Scope
+    config: int | None
+    found: list[Requirement] = field(default_factory=list[Requirement])
+
+    def value(self, place: Place, value: Json, path: Path, segment: int | None) -> None:
+        if not reaches(place.node, _REQUIRES):
+            return
+        chosen = variant(place, value)
+        if chosen is None:
+            return
+        node = chosen.node
+        if isinstance(node, Object) and is_dict(value):
+            self.fields(chosen, node, value, (path, segment))
+        elif isinstance(node, List) and is_list(value):
+            self.items(chosen, value, path, segment)
+        elif isinstance(node, Map) and is_dict(value):
+            for key, item in value.items():
+                at = path.child(EntryStep(key))
+                self.value(entry_place(chosen, key), item, at, segment)
+        elif isinstance(node, Tuple) and is_list(value):
+            for index, item in enumerate(value[: len(node.items)]):
+                at = path.child(AtStep(index))
+                self.value(tuple_place(chosen, index), item, at, segment)
+
+    def fields(
+        self,
+        place: Place,
+        node: Object,
+        value: dict[str, Json],
+        at: tuple[Path, int | None],
+    ) -> None:
+        path, segment = at
+        for found in fields_reaching(node, _REQUIRES):
+            held = found.held_value(value)
+            if isinstance(held, Absent):
+                continue
+            here = field_place(place, found)
+            below = path.child(FieldStep(found.wire))
+            marked = found.annotation(Requires)
+            if marked is not None:
+                self.mark(marked, here, held, (below, segment))
+            self.value(here, held, below, segment)
+
+    def items(
+        self, place: Place, value: list[Json], path: Path, segment: int | None
+    ) -> None:
+        keys = ListKeys(place, value, self.scope)
+        found = None if place.field is None else place.field.annotation(SegmentBinding)
+        binds = found is not None and found.reader == "enclosing_item"
+        for index, item in enumerate(value):
+            at = path.child(keys.step(value, index))
+            held = whole(segment_id(item)) if binds else segment
+            self.value(item_place(place, AtStep(index)), item, at, held)
+
+    def mark(
+        self, marked: Requires, place: Place, held: Json, at: tuple[Path, int | None]
+    ) -> None:
+        path, segment = at
+        template = _template(marked.template)
+        chosen = variant(place, held)
+        if chosen is not None and isinstance(chosen.node, List) and is_list(held):
+            keys = ListKeys(chosen, held, self.scope)
+            for index, item in enumerate(held):
+                bound = Bindings(
+                    key_of(chosen, item, self.scope), None, segment, self.config
+                )
+                step = keys.step(held, index)
+                self.found.append(Requirement(path.child(step), template, bound))
+            return
+        bound = Bindings(None, held, segment, self.config)
+        self.found.append(Requirement(path, template, bound))
+
+
+def requirements(
+    module: str, data: Json, configuration_id: int | None
+) -> tuple[Requirement, ...]:
+    if module not in MODULE_ROOTS:
+        return ()
+    root = root_of(module)
+    walk = _Walk(scope_of(module), configuration_id)
+    walk.value(root_place(root), data, Path(()), None)
+    return tuple(walk.found)
+
+
+def _segment_items(data: Json, scope: Scope, root: Object) -> list[tuple[int, Path]]:
+    held = data.get(SEGMENTS) if is_dict(data) else None
+    found = root.by_wire_or_key.get(SEGMENTS)
+    if not is_list(held) or found is None:
+        return []
+    place = variant(field_place(root_place(root), found), held)
+    if place is None or not isinstance(place.node, List):
+        return []
+    keys = ListKeys(place, held, scope)
+    return [
+        (number, Path((FieldStep(SEGMENTS), keys.step(held, index))))
+        for index, item in enumerate(held)
+        if (number := whole(segment_id(item))) is not None
+    ]
+
+
+def _pointed(target: Fact) -> tuple[Fact, ...]:
+    if not isinstance(target, RoleEnabled) or target.key.role not in _USED_BY_RULES:
+        return (target,)
+    return tuple(RoleEnabled(replace(target.key, role=r)) for r in _USED_BY_RULES)
+
+
+def read_marks(
+    module: str, data: Json, config: int | None, facts: Facts
+) -> tuple[Footprint[Fact], tuple[Unbound, ...]]:
+    """The module data's footprint, and the requirements it cannot bind."""
+    root, scope = root_of(module), scope_of(module)
+    creates: list[tuple[Fact, Path]] = []
+    points_at: list[tuple[Fact, Path]] = []
+    needs: list[tuple[Fact, Path]] = []
+    unbound: list[Unbound] = []
+    sets, refers = located(root, data, scope)
+    creates.extend((SetMember(*at.set, at.member), at.path) for at in sets)
+    points_at.extend((SetMember(*at.set, at.member), at.path) for at in refers)
+    for found in requirements(module, data, config):
+        target = named(found.template, found.bindings, facts)
+        if isinstance(target, Unbound):
+            unbound.append(replace(target, path=found.path))
+        elif target is not None:
+            points_at.extend((pointed, found.path) for pointed in _pointed(target))
+            needs.append((target, found.path))
+    if module == DEVICE_SETTINGS and config is not None:
+        creates.extend(
+            (SegmentOn(config, number), path)
+            for number, path in _segment_items(data, scope, root)
+        )
+        for key, path in role_places(root, data, config).items():
+            creates.append((HubListed(key), path))
+            if key.role == "hub":
+                needs.append((RoleEnabled(key), path))
+    footprint = Footprint(tuple(creates), tuple(points_at), tuple(needs))
+    return footprint, tuple(unbound)
+
+
+def marks(module: str, data: Json, config: int | None, facts: Facts) -> Footprint[Fact]:
+    return read_marks(module, data, config, facts)[0]
+
+
+def released(key: RoleKey) -> tuple[RoleKey, ...]:
+    if key.role != "hub":
+        return ()
+    return tuple(
+        RoleKey(key.hub, key.configuration_id, key.segment_id, role)
+        for row in PROPAGATION
+        if row.effect == "released" and row.cause == f"{ROLE_UNIT}:disable:hub"
+        for role in row.targets
+        if role in ROLES
+    )
+
+
+def read_order(units: Mapping[str, Json]) -> dict[str, tuple[int, int, str]]:
+    read = list(units)
+    return {
+        module: (
+            module != DEVICE_SETTINGS,
+            read.index(module) if module in read else len(read) + _ORDER.index(module),
+            module,
+        )
+        for module in (*read, *_ORDER)
+    }
+
+
+def configuration_of(state: Simulated, roles: Sequence[RoleEdit]) -> int | None:
+    order = read_order(state.units)
+    for module in sorted(state.units, key=order.__getitem__):
+        found = whole(record_of(state.units[module]).get("configurationId"))
+        if found is not None:
+            return found
+    keys = sorted((*state.roles, *(edit.key for edit in roles)))
+    return keys[0].configuration_id if keys else None

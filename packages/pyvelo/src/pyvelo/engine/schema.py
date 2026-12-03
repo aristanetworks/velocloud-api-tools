@@ -93,6 +93,7 @@ from pyvelo.engine.annotations import (
     Requires,
     Resolve,
     Secret,
+    SegmentBinding,
     ServerOwned,
     SharedAcross,
 )
@@ -426,13 +427,17 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 
 SEGMENT_MODULES: tuple[str, ...] = ("deviceSettings", "QOS", "firewall")
 
-ENGINE_SEGMENT_LISTS: Mapping[
-    tuple[type[BaseModel], str], tuple[SharedAcross, InheritedItems]
-] = MappingProxyType(
-    {
-        (cls, "segments"): (SharedAcross(SEGMENT_MODULES), InheritedItems())
-        for cls in (DeviceSettingsData, QosData, FirewallData)
-    }
+ENGINE_SEGMENT_LISTS: Mapping[tuple[type[BaseModel], str], tuple[Annotation, ...]] = (
+    MappingProxyType(
+        {
+            (cls, "segments"): (
+                SharedAcross(SEGMENT_MODULES),
+                InheritedItems(),
+                SegmentBinding("enclosing_item"),
+            )
+            for cls in (DeviceSettingsData, QosData, FirewallData)
+        }
+    )
 )
 
 

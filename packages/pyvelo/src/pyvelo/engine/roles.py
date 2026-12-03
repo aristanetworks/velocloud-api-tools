@@ -16,6 +16,7 @@ from pyvelo.engine.segments import segment_id
 type Role = Literal["hub", "bridge", "backhaul"]
 type HubKind = Literal["edge", "cluster"]
 
+ROLE_UNIT: Final = "hub_roles"
 ROLES: Final[tuple[Role, ...]] = ("hub", "bridge", "backhaul")
 HUB_KINDS: Final[Mapping[str, HubKind]] = MappingProxyType(
     {"edgeHub": "edge", "edgeHubCluster": "cluster"}
