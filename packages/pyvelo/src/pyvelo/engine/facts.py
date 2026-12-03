@@ -69,6 +69,8 @@ class Facts:
         default_factory=dict
     )
     """The set members an edge's profile provides, by set and segment."""
+    models: Mapping[int, str] = field(default_factory=dict)
+    """The hardware model of each edge configuration, by configuration ID."""
     _by_object: Mapping[int, int] = field(init=False, repr=False, compare=False)
     _by_logical: Mapping[str, int] = field(init=False, repr=False, compare=False)
     _by_service: Mapping[tuple[int, str], HubServiceFact] = field(

@@ -19,6 +19,7 @@ from pyvelo.client.models.configuration.common import (
 from pyvelo.core import Alias, NameOf, Normalizer, ServerOwned, VcoModel
 from pyvelo.core.fields import KeyField, OwnsRef, RefersTo, Resolvable
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, HubService
+from pyvelo.engine import annotations as rules
 
 from .common import (
     BackhaulEdgeType,
@@ -164,7 +165,10 @@ class RouteConfig(VcoModel):
 
 
 class RouteAction(VcoModel):
-    interface: str = "auto"
+    interface: Annotated[
+        str,
+        rules.RefersTo("interface", none=("auto", ""), beside="subinterfaceId"),
+    ] = "auto"
     subinterface_id: int = -1
     link_internal_logical_id: uuid.UUID | Literal["auto"] = "auto"
     link_policy: QosLinkPolicy = "auto"

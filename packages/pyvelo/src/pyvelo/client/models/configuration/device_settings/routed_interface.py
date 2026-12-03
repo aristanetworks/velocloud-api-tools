@@ -348,7 +348,7 @@ class RoutedSubInterface(RoutedInterfaceBase):
 
 
 class RoutedInterfaceCommon(RoutedInterfaceBase):
-    name: str
+    name: Annotated[str, rules.RefersTo("port")]
     overlay_preference: OverlayAddressPreferenceType = "IPv4"
     wan_overlay: WanOverlay = "AUTO_DISCOVERED"
     encrypt_overlay: bool = True
@@ -358,7 +358,9 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
     )
     underlay_accounting: bool = True
     subinterfaces: Annotated[
-        list[RoutedSubInterface] | MISSING, KeyField("subinterface_id")
+        list[RoutedSubInterface] | MISSING,
+        KeyField("subinterface_id"),
+        rules.Provides("interface", key="subinterface_id", under="name"),
     ] = MISSING
 
 

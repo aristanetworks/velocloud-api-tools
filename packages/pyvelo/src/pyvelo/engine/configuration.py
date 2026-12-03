@@ -16,7 +16,8 @@ from pyvelo.engine.diff import Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
-from pyvelo.engine.json import ABSENT, Json, is_dict, is_list
+from pyvelo.engine.inventory import block_view, port_members
+from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
@@ -81,9 +82,12 @@ def _sets(
     return joined
 
 
-def profile_sets(profile: Mapping[str, Json]) -> Sets:
-    """The set members a profile's modules provide, for its edges' references."""
-    return _sets("profile", profile)
+def profile_sets(profile: Mapping[str, Json], model: str | None = None) -> Sets:
+    """The set members a profile's modules provide, for its edges of *model*."""
+    held = profile.get(DEVICE_SETTINGS, ABSENT)
+    if isinstance(held, Absent):
+        return _sets("profile", profile)
+    return _sets("profile", {**profile, DEVICE_SETTINGS: block_view(held, model)})
 
 
 def judge_save(
@@ -91,9 +95,13 @@ def judge_save(
     stored: Mapping[str, Json],
     ends: Mapping[str, Json],
     inherited: Sets | None = None,
+    *,
+    whole: bool | None = None,
 ) -> tuple[Finding, ...]:
     """Each rule the save breaks; one the stored data breaks too is a warning."""
-    whole = kind == "profile" or inherited is not None
+    if whole is None:
+        whole = inherited is not None
+    whole = whole or kind == "profile"
     joined = _NO_SETS if inherited is None else inherited
     was, now = _sets(kind, stored, joined), _sets(kind, ends, joined)
     found: list[Finding] = []
@@ -182,8 +190,10 @@ class _Planning:
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
-        inherited = self.facts.inherited if self.loaded else None
-        self.findings.extend(judge_save(self.kind, stored, ends, inherited))
+        inherited = self.facts.inherited if self.kind == "edge" else None
+        self.findings.extend(
+            judge_save(self.kind, stored, ends, inherited, whole=self.loaded)
+        )
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
@@ -422,8 +432,10 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     reads: Mapping[str, RowRead] | None = None,
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
-    if kind == "edge" and profile is not None:
-        facts = replace(facts, inherited=profile_sets(profile))
+    if kind == "edge":
+        model = facts.models.get(configuration_id)
+        own = facts.inherited if profile is None else profile_sets(profile, model)
+        facts = replace(facts, inherited={**own, **port_members(model)})
     planning = _Planning(
         kind,
         configuration_id,

@@ -553,7 +553,7 @@ def read_marks(
     needs: list[tuple[Fact, Path]] = []
     at_write: list[tuple[Fact, Path]] = []
     unbound: list[Unbound] = []
-    sets, refers = located(root, data, scope)
+    sets, refers = located(root, data, scope, given=facts.inherited)
     creates.extend((SetMember(*at.set, at.member), at.path) for at in sets)
     referred = [(SetMember(*at.set, at.member), at.path) for at in refers]
     points_at.extend(referred)

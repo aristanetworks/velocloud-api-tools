@@ -372,7 +372,9 @@ class BgpNeighbor(VcoModel):
         Alias("localIP"),
         rules.UsedOnlyWhen("sourceInterface", ("",)),
     ] = MISSING
-    source_interface: str = ""
+    source_interface: Annotated[
+        str, rules.RefersTo("loopback", none=("",), scope="segment")
+    ] = ""
     uplink: bool = False
     allow_as: Annotated[bool, Alias("allowAS")] = False
     default_route: bool = False
@@ -797,7 +799,9 @@ class SyslogCollector(VcoModel):
         Field(default_factory=lambda: ["EDGE AND FIREWALL EVENT"])
     )
     all_segments: bool = True
-    source_interface: str = ""
+    source_interface: Annotated[str, rules.RefersTo("source_interface", none=("",))] = (
+        ""
+    )
     protocol: Literal["UDP", "TCP"] = "UDP"
     severity: SyslogSeverity = "INFO"
     tag: str = ""

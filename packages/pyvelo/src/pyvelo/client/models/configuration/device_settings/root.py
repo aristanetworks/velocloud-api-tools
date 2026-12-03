@@ -300,12 +300,19 @@ class EdgeWirelessLinkManagement(VcoModel):
 
 
 class ModelLanInterfaces(VcoModel):
-    interfaces: Annotated[list[SerializeAsAny[LanInterface]], KeyField("name")]
+    interfaces: Annotated[
+        list[SerializeAsAny[LanInterface]],
+        KeyField("name"),
+        rules.Provides("interface", key="name"),
+    ]
 
 
 class ModelInterfaces(VcoModel):
     routed_interfaces: Annotated[
-        list[SerializeAsAny[RoutedInterface]], KeyField("name")
+        list[SerializeAsAny[RoutedInterface]],
+        KeyField("name"),
+        rules.Provides("interface", key="name"),
+        rules.Provides("source_interface", key="name"),
     ]
     lan: ModelLanInterfaces
 
@@ -333,6 +340,8 @@ class DeviceSettingsData(VcoModel):
         dict[str, LoopbackInterface],
         EdgeOnly,
         rules.Layering("edge_only"),
+        rules.Provides("loopback", key=None, scope="segment", segment_at="segmentId"),
+        rules.Provides("source_interface", key=None),
         rules.Unique(("cidrIp",), scope="segment", segment_at="segmentId"),
         rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=dict)
@@ -352,7 +361,11 @@ class DeviceSettingsData(VcoModel):
         ContextDefault(edge=MISSING, profile=GlobalIpv6Settings),
     ] = MISSING
     routed_interfaces: Annotated[
-        list[SerializeAsAny[RoutedInterface]] | None, EdgeOnly, KeyField("name")
+        list[SerializeAsAny[RoutedInterface]] | None,
+        EdgeOnly,
+        KeyField("name"),
+        rules.Provides("interface", key="name"),
+        rules.Provides("source_interface", key="name"),
     ] = Field(default_factory=list)
     models: Annotated[
         dict[str, ModelInterfaces],
