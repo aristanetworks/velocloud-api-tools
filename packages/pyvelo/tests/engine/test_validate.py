@@ -13,7 +13,7 @@ from pyvelo.config import hub_steps
 from pyvelo.engine.annotations import Check
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
@@ -140,9 +140,9 @@ def test_a_violation_as_read_is_a_warning_and_a_new_one_a_refusal() -> None:
 
 def test_stored_data_that_breaks_a_rule_is_only_warned() -> None:
     stored = segments_of(ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_A)))
-    before = violations(DS, stored, PROFILE_DS)
+    before = violations(DS, stored, PROFILE_DS, stored=ABSENT)
 
-    found = judge(UNIT, before, violations(DS, stored, PROFILE_DS))
+    found = judge(UNIT, before, violations(DS, stored, PROFILE_DS, stored=ABSENT))
 
     assert [(f.rule, f.severity) for f in found] == [("hub_repeated", "warning")]
 
@@ -154,7 +154,7 @@ def test_a_reference_to_nothing_is_found() -> None:
         "loopbackInterfaces": {"lo1": {"cidrIp": "10.0.0.1", "segmentId": 0}},
     }
 
-    assert violations(DS, data, PROFILE_DS) == (
+    assert violations(DS, data, PROFILE_DS, stored=ABSENT) == (
         Violation(
             Path(
                 (
@@ -176,7 +176,7 @@ def test_a_value_the_reference_says_names_nothing_is_no_violation() -> None:
         "routedInterfaces": [{"name": "GE1", "segmentId": -1}],
     }
 
-    assert violations(DS, data, PROFILE_DS) == ()
+    assert violations(DS, data, PROFILE_DS, stored=ABSENT) == ()
 
 
 def test_a_backhaul_hub_of_a_rule_is_looked_up_in_its_segment() -> None:
@@ -190,7 +190,9 @@ def test_a_backhaul_hub_of_a_rule_is_looked_up_in_its_segment() -> None:
     )
     sets = provided(DS, ds, PROFILE_DS)
 
-    (found,) = violations(QOS, qos, Scope(layer="edge", module="QOS"), sets)
+    (found,) = violations(
+        QOS, qos, Scope(layer="edge", module="QOS"), sets, stored=ABSENT
+    )
 
     assert found.rule == "reference_unknown"
     assert found.data == {"set": "backhaul_hub", "value": HUB_A.logical_id}
@@ -204,8 +206,10 @@ def test_an_edge_network_naming_a_profile_segment_is_valid() -> None:
         "lan": {"networks": [{"name": "Guest", "vlanId": 2, "segmentId": GUEST[0]}]},
     }
 
-    alone = violations(DS, edge, EDGE_DS)
-    composed = violations(DS, edge, EDGE_DS, provided(DS, profile, PROFILE_DS))
+    alone = violations(DS, edge, EDGE_DS, stored=ABSENT)
+    composed = violations(
+        DS, edge, EDGE_DS, provided(DS, profile, PROFILE_DS), stored=ABSENT
+    )
 
     assert [v.rule for v in alone] == ["reference_unknown"]
     assert composed == ()
@@ -268,6 +272,28 @@ def test_changing_a_defaults_match_is_refused() -> None:
     assert finding.data == {"key": DEFAULT_NAMES[0], "field": "match"}
 
 
+def test_a_repeated_default_is_refused() -> None:
+    first, *_ = rules_of(DEFAULT_NAMES)
+    data = segments_of(qos_segment(GLOBAL, [*rules_of(DEFAULT_NAMES), first]))
+
+    assert fixed_violations(data) == (
+        Violation(defaults_path(), "fixed_list_item_added", {"key": DEFAULT_NAMES[0]}),
+    )
+
+
+def test_a_defaults_list_written_where_none_was_stored_is_checked() -> None:
+    stored = segments_of(qos_segment(GLOBAL, None))
+    template = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
+    short = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES[1:])))
+
+    assert violations(QOS, template, PROFILE_QOS, stored=stored) == ()
+    assert violations(QOS, short, PROFILE_QOS, stored=stored) == (
+        Violation(
+            defaults_path(), "fixed_list_item_removed", {"key": DEFAULT_NAMES[0]}
+        ),
+    )
+
+
 def test_changing_a_defaults_action_is_allowed() -> None:
     assert fixed_violations(with_first_default(action={"routeType": "edge2Any"})) == ()
 
@@ -275,7 +301,7 @@ def test_changing_a_defaults_action_is_allowed() -> None:
 def test_a_fixed_list_the_stored_data_lacks_is_not_checked() -> None:
     data = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
 
-    assert violations(QOS, data, PROFILE_QOS) == ()
+    assert violations(QOS, data, PROFILE_QOS, stored=ABSENT) == ()
     assert violations(QOS, data, PROFILE_QOS, stored=segments_of()) == ()
 
 
@@ -290,24 +316,26 @@ def test_a_fixed_list_gone_loses_each_item() -> None:
 def test_a_segment_with_no_defaults_list_is_not_checked() -> None:
     data = segments_of(qos_segment(GLOBAL, None))
 
-    assert violations(QOS, data, Scope(layer="edge", module="QOS")) == ()
-    assert violations(QOS, data, PROFILE_QOS) == ()
+    assert violations(QOS, data, Scope(layer="edge", module="QOS"), stored=ABSENT) == ()
+    assert violations(QOS, data, PROFILE_QOS, stored=ABSENT) == ()
     assert stored_repairs(QOS, data, PROFILE_QOS) == ()
 
 
 def hub_rules(entry: dict[str, Any]) -> list[str]:
-    return [v.rule for v in violations(DS, segments_of(entry), PROFILE_DS)]
+    return [
+        v.rule for v in violations(DS, segments_of(entry), PROFILE_DS, stored=ABSENT)
+    ]
 
 
 def test_a_hub_list_needs_its_flag() -> None:
     added_while_off = ds_with_vpn(GLOBAL, hubs=(HUB_A,), hub_list_enabled=False)
     on_and_empty = ds_with_vpn(GLOBAL, hub_list_enabled=True)
 
-    assert violations(DS, segments_of(added_while_off), PROFILE_DS) == (
+    assert violations(DS, segments_of(added_while_off), PROFILE_DS, stored=ABSENT) == (
         Violation(
             vpn_path(),
             "hub_list_needs_flag",
-            {"list": "hub", "hubs": [HUB_A.logical_id]},
+            {"list": "hub", "type": "edgeHub", "hubs": [HUB_A.logical_id]},
         ),
     )
     assert hub_rules(on_and_empty) == ["hub_flag_needs_list"]
@@ -346,15 +374,43 @@ def test_hubs_need_the_vpn_on() -> None:
 def test_a_hub_added_to_a_segment_already_breaking_a_rule_is_refused() -> None:
     stored = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)))
     added = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A, HUB_B)))
-    before = violations(DS, stored, PROFILE_DS)
+    before = violations(DS, stored, PROFILE_DS, stored=ABSENT)
 
-    as_read = judge(UNIT, before, violations(DS, stored, PROFILE_DS))
-    found = judge(UNIT, before, violations(DS, added, PROFILE_DS))
+    as_read = judge(UNIT, before, violations(DS, stored, PROFILE_DS, stored=ABSENT))
+    found = judge(UNIT, before, violations(DS, added, PROFILE_DS, stored=ABSENT))
 
     assert [(f.rule, f.severity) for f in as_read] == [("hubs_need_vpn", "warning")]
     assert [(f.rule, f.severity, f.data) for f in found] == [
-        ("hubs_need_vpn", "warning", {"list": "hub", "hubs": [HUB_A.logical_id]}),
-        ("hubs_need_vpn", "refusal", {"list": "hub", "hubs": [HUB_B.logical_id]}),
+        (
+            "hubs_need_vpn",
+            "warning",
+            {"list": "hub", "type": "edgeHub", "hubs": [HUB_A.logical_id]},
+        ),
+        (
+            "hubs_need_vpn",
+            "refusal",
+            {"list": "hub", "type": "edgeHub", "hubs": [HUB_B.logical_id]},
+        ),
+    ]
+
+
+def test_a_hub_retyped_in_a_segment_already_breaking_a_rule_is_refused() -> None:
+    stored = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)))
+    retyped = ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,))
+    retyped["vpn"]["edgeToEdgeHub"]["vpnHubs"][0]["type"] = "edgeHubCluster"
+
+    found = judge(
+        UNIT,
+        violations(DS, stored, PROFILE_DS, stored=ABSENT),
+        violations(DS, segments_of(retyped), PROFILE_DS, stored=ABSENT),
+    )
+
+    assert [(f.rule, f.severity, f.data) for f in found] == [
+        (
+            "hubs_need_vpn",
+            "refusal",
+            {"list": "hub", "type": "edgeHubCluster", "hubs": [HUB_A.logical_id]},
+        )
     ]
 
 
@@ -363,7 +419,9 @@ def test_a_hub_removed_from_a_segment_already_breaking_a_rule_is_a_warning() -> 
     fewer = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)))
 
     found = judge(
-        UNIT, violations(DS, stored, PROFILE_DS), violations(DS, fewer, PROFILE_DS)
+        UNIT,
+        violations(DS, stored, PROFILE_DS, stored=ABSENT),
+        violations(DS, fewer, PROFILE_DS, stored=ABSENT),
     )
 
     assert [f.severity for f in found] == ["warning"]
@@ -484,10 +542,13 @@ def test_violations_of_a_large_configuration_take_under_200_ms() -> None:
         *(qos_segment(s, rules_of(DEFAULT_NAMES)) for s in segments[1:]),
     )
 
-    _ = violations(DS, ds, PROFILE_DS)
+    _ = violations(DS, ds, PROFILE_DS, stored=ABSENT)
     start = time.perf_counter()
     sets = provided(DS, ds, PROFILE_DS)
-    found = (*violations(DS, ds, PROFILE_DS), *violations(QOS, qos, PROFILE_QOS, sets))
+    found = (
+        *violations(DS, ds, PROFILE_DS, stored=ABSENT),
+        *violations(QOS, qos, PROFILE_QOS, sets, stored=ABSENT),
+    )
     took = time.perf_counter() - start
 
     assert found == ()
@@ -500,7 +561,7 @@ def test_a_loopback_naming_a_segment_is_found_by_its_entry() -> None:
         "loopbackInterfaces": {"lo1": {"cidrIp": "10.0.0.1", "segmentId": 3}},
     }
 
-    assert violations(DS, data, PROFILE_DS) == (
+    assert violations(DS, data, PROFILE_DS, stored=ABSENT) == (
         Violation(
             Path(
                 (
@@ -546,3 +607,8 @@ def test_missing_defaults_are_placed_as_today(held: tuple[str, ...]) -> None:
     )
 
     assert defaults_of(payload) == today
+
+
+def test_violations_needs_the_stored_data_named() -> None:
+    with pytest.raises(TypeError):
+        _ = violations(QOS, STORED_DEFAULTS, PROFILE_QOS)  # pyright: ignore[reportCallIssue] (the missing keyword is the point)

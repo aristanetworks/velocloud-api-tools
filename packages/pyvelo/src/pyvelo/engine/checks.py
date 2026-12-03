@@ -42,7 +42,9 @@ def _text(value: Json) -> str:
 def _key(hub: Json) -> _Hub:
     if not is_dict(hub):
         return "", _text(hub)
-    return _text(hub.get("type")), _text(hub.get("logicalId"))
+    kind = hub.get("type")
+    written = kind if isinstance(kind, str) else json.dumps(kind)
+    return written, _text(hub.get("logicalId"))
 
 
 def _lists(vpn: Json) -> dict[str, list[_Hub]]:
@@ -50,13 +52,13 @@ def _lists(vpn: Json) -> dict[str, list[_Hub]]:
 
 
 def _data(role: str, hub: _Hub) -> Mapping[str, Json]:
-    return {"list": role, "hubs": [hub[1]]}
+    return {"list": role, "type": hub[0], "hubs": [hub[1]]}
 
 
 def _each(rule: str, listed: dict[str, list[_Hub]]) -> Broken:
-    found = {(role, hub[1]): hub for role, hubs in listed.items() for hub in hubs}
+    found = {(role, hub[1], hub[0]) for role, hubs in listed.items() for hub in hubs}
     return tuple(
-        (rule, _data(role, found[role, logical])) for role, logical in sorted(found)
+        (rule, _data(role, (kind, logical))) for role, logical, kind in sorted(found)
     )
 
 
