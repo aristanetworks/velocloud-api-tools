@@ -856,3 +856,46 @@ def test_removing_the_first_of_two_subinterfaces_moves_the_tracked_pointer() -> 
     assert pairs
     for tracked, read in pairs:
         assert tracked == read
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer and reading fault, atypical: two documents state the OSPF "
+        "inbound filters of one routed interface in different orders, and a "
+        "filter that leaves out its action takes the action of whichever "
+        "filter sits at its place, so reading the earlier document again over "
+        "the composition changes that action; no save composes documents "
+        "today; the composition laws leave out a reordered list whose item "
+        "leaves out a required field"
+    ),
+)
+def test_a_reordered_filter_without_an_action_keeps_its_action() -> None:
+    advertise: Json = {"cidrIp": "10.0.0.0", "cidrPrefix": "24", "action": "ADVERTISE"}
+    bare: Json = {"cidrIp": "10.0.1.0", "cidrPrefix": "24"}
+    learn: Json = {"cidrIp": "10.0.2.0", "cidrPrefix": "24", "action": "LEARN"}
+
+    def doc(filters: list[Json]) -> Json:
+        learning: Json = {"inboundRouteLearning": {"filters": filters}}
+        return {
+            "models": {
+                "edge500": {"routedInterfaces": {"INTERNET1": {"ospf": learning}}}
+            }
+        }
+
+    ospf = {
+        "enabled": True,
+        "area": [0],
+        "inboundRouteLearning": {"defaultAction": "LEARN"},
+    }
+    routed = {"name": "INTERNET1", "segmentId": -1, "ospf": ospf}
+    stored = cast(
+        "Json",
+        {"segments": [_seg(0)], "models": {"edge500": {"routedInterfaces": [routed]}}},
+    )
+    scope = Scope("profile", "deviceSettings")
+    p, q = doc([advertise, bare, learn]), doc([learn, advertise, bare])
+    t = read_document(DS, compose(DS, p, q), stored, ctx=Context(scope)).value
+    again = read_document(DS, p, t, ctx=Context(scope)).value
+    assert c8c_outside(DS, scope, (p, q), (t, again)) == []

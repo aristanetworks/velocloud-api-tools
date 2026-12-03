@@ -25,10 +25,19 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
-from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    List,
+    Map,
+    Node,
+    Object,
+    Positional,
+    node_objects,
+    schema_of,
+)
 from pyvelo.engine.stated import StatedPlaces, stated
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
@@ -1098,6 +1107,9 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
     if not _idempotent(reading):
         event("the earlier level is not idempotent")
         return
+    if _reordered_partial_items(root, p, q):
+        event("a reordered positional item missing a required field (a pinned defect)")
+        return
     judged()
     assert c8c_outside(root, ctx.scope, (p, q), (t, reading.value)) == []
 
@@ -1136,6 +1148,36 @@ def c8c_outside(
         for e in held.unheld(diff(root, t, again, scope))
         if not _above(e, later.places | later.items | later.merged)
     ]
+
+
+def _lacks_a_required_field(item: Node, value: Json) -> bool:
+    return is_dict(value) and any(
+        f.required and f.held_key(value) is None
+        for obj in node_objects(item)
+        for f in obj.fields
+    )
+
+
+def _reordered_partial_items(node: Node, p: Json, q: Json) -> bool:
+    if isinstance(node, List) and is_list(p) and is_list(q):
+        return isinstance(node.identity, Positional) and any(
+            _lacks_a_required_field(node.item, item) for item in p
+        )
+    if isinstance(node, List | Map) and is_dict(p) and is_dict(q):
+        inner = node.item if isinstance(node, List) else node.value
+        return any(
+            _reordered_partial_items(inner, value, q[key])
+            for key, value in p.items()
+            if key in q
+        )
+    if not (is_dict(p) and is_dict(q)):
+        return False
+    return any(
+        _reordered_partial_items(named.node, value, q[key])
+        for obj in node_objects(node)
+        for key, value in p.items()
+        if key in q and (named := obj.by_key(key)) is not None
+    )
 
 
 def _above(edit: Edit, places: frozenset[Path]) -> bool:
