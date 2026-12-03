@@ -19,7 +19,7 @@ from pyvelo.engine.contracts import (
     placeholder,
     role_call,
 )
-from pyvelo.engine.diff import Edit, Remove, diff
+from pyvelo.engine.diff import Edit, Remove, Replace, diff
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
@@ -941,3 +941,81 @@ def test_an_edit_elsewhere_that_unbinds_a_requirement_is_refused() -> None:
             },
         )
     ]
+
+
+def test_a_rule_naming_a_hub_in_upper_case_still_points_at_its_role() -> None:
+    rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
+    route = rule["action"]["edge2EdgeRouteAction"]["routeCfg"]
+    route["backhaulEdges"][0]["edgeLogicalId"] = HUB_A.logical_id.upper()
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "QOS": segments(qos_entry(GLOBAL, rules=[rule])),
+    }
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL)), "QOS": stored["QOS"]}
+    role_key = key(HUB_A, "hub")
+    held = {role_key: entry(HUB_A, "hub")}
+    plan = plan_of(
+        stored, wanted, (RoleEdit(role_key, held[role_key], None),), held=held
+    )
+    assert plan.rounds == ()
+    upper = RULE_HUB.replace(HUB_A.logical_id, HUB_A.logical_id.upper())
+    assert (
+        Finding(
+            Path((FieldStep("hub_roles"),)),
+            Path((ItemStep((HUB_A.logical_id, CONFIG, GLOBAL[0], "hub")),)),
+            "cycle",
+            "refusal",
+            {"waits_on": [{"referred_by": {"unit": "QOS", "path": upper}}]},
+        )
+        in plan.findings
+    )
+    assert {f.rule for f in plan.findings} == {"cycle"}
+
+
+TEN: Final[Segment] = (10, "Ten", "10101010-1010-4010-8010-101010101010", 510)
+
+
+def test_a_cycle_lists_deleted_facts_in_todays_order() -> None:
+    rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
+    both = (GUEST, TEN)
+    held_ds = [ds_with_vpn(s, hubs=(HUB_A,), backhaul=(HUB_A,)) for s in both]
+    wanted_ds = [ds_with_vpn(s, hubs=(HUB_A,)) for s in both]
+    stored = {
+        "deviceSettings": segments(*held_ds),
+        "QOS": segments(*(qos_entry(s, rules=[rule]) for s in both)),
+    }
+    at = Path((FieldStep("segments"),))
+    replace = Replace(at, list(held_ds), list(wanted_ds))
+    units = {module: unit(module, data) for module, data in stored.items()}
+    held = {
+        key(HUB_A, role, s): entry(HUB_A, role, s)
+        for s in both
+        for role in ("hub", "backhaul")
+    }
+    plan = schedule({"deviceSettings": (replace,)}, (), SimState(units, held, FACTS))
+    assert plan.rounds == ()
+
+    def by_role(segment: Segment) -> Json:
+        shown = f"hub_roles[{HUB_A.logical_id}, {CONFIG}, {segment[0]}, backhaul]"
+        return {"referred_by": {"unit": "hub_roles", "path": shown}}
+
+    def by_rule(segment: Segment) -> Json:
+        shown = RULE_HUB.replace('"Global Segment"', segment[1])
+        return {"referred_by": {"unit": "QOS", "path": shown}}
+
+    assert plan.findings == (
+        Finding(
+            Path((FieldStep("deviceSettings"),)),
+            at,
+            "cycle",
+            "refusal",
+            {
+                "waits_on": [
+                    by_role(TEN),
+                    by_role(GUEST),
+                    by_rule(TEN),
+                    by_rule(GUEST),
+                ]
+            },
+        ),
+    )

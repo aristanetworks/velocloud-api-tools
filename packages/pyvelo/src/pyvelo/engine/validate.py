@@ -22,7 +22,7 @@ from pyvelo.engine.places import (
     tuple_place,
     variant,
 )
-from pyvelo.engine.schema import Field, List, Map, Node, Object, Tuple, Union
+from pyvelo.engine.schema import List, Map, Object, Tuple, fields_reaching, reaches
 from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
 from pyvelo.engine.text import KeyValue, key_text
 
@@ -48,43 +48,6 @@ class Violation:
     path: Path
     rule: str
     data: Mapping[str, Json] = field(default=_NO_DATA)
-
-
-def _marked(found: Field) -> bool:
-    return any(isinstance(a, _MARKS) for a in found.annotations)
-
-
-def _children(node: Node) -> tuple[Node, ...]:
-    match node:
-        case List():
-            return (node.item,)
-        case Map():
-            return (node.value,)
-        case Tuple():
-            return node.items
-        case Union():
-            return node.variants
-        case _:
-            return ()
-
-
-def _below(node: Node, seen: frozenset[type]) -> bool:
-    if not isinstance(node, Object):
-        return any(_below(n, seen) for n in _children(node))
-    if node.cls in seen:
-        return False
-    inner = seen | {node.cls}
-    return any(_marked(f) or _below(f.node, inner) for f in node.fields)
-
-
-@functools.cache
-def _reaches(node: Node) -> bool:
-    return _below(node, frozenset())
-
-
-@functools.cache
-def _relevant(node: Object) -> tuple[Field, ...]:
-    return tuple(f for f in node.fields if _marked(f) or _reaches(f.node))
 
 
 def _member(value: Json) -> Member | None:
@@ -205,7 +168,7 @@ class _Walk:
     def value(
         self, place: Place, value: Json, trail: _Trail, segment: int | None
     ) -> None:
-        if not _reaches(place.node):
+        if not reaches(place.node, _MARKS):
             return
         chosen = variant(place, value)
         if chosen is None:
@@ -239,13 +202,13 @@ class _Walk:
     ) -> None:
         trail, segment = at
         top = not place.path.steps
-        for found in _relevant(node):
+        for found in fields_reaching(node, _MARKS):
             held = found.held_value(value)
             here = field_place(place, found)
             below = (*trail, FieldStep(found.wire))
             for annotation in found.annotations:
                 self.annotation(annotation, here, held, below, segment)
-            if isinstance(held, Absent) or not _reaches(found.node):
+            if isinstance(held, Absent) or not reaches(found.node, _MARKS):
                 continue
             if top and found.wire == SEGMENTS and is_list(held):
                 self.segments(here, held, below)

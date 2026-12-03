@@ -60,13 +60,12 @@ from pyvelo.engine.requires import (
 from pyvelo.engine.roles import ROLES, RoleEdit, RoleKey, role_places
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
-    Field,
     List,
     Map,
-    Node,
     Object,
     Tuple,
-    Union,
+    fields_reaching,
+    reaches,
     schema_of,
 )
 from pyvelo.engine.segments import SEGMENTS, segment_id
@@ -82,6 +81,7 @@ ROLE_UNIT: Final = "hub_roles"
 _ANSWER_PARTS: Final = 6
 _USED_BY_RULES: Final = ("hub", "backhaul")
 _ORDER: Final = tuple(MODULE_ROOTS)
+_REQUIRES: Final = (Requires,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,44 +106,6 @@ class Requirement:
     bindings: Bindings
 
 
-def _children(node: Node) -> tuple[Node, ...]:
-    match node:
-        case List():
-            return (node.item,)
-        case Map():
-            return (node.value,)
-        case Tuple():
-            return node.items
-        case Union():
-            return node.variants
-        case _:
-            return ()
-
-
-def _below(node: Node, seen: frozenset[type]) -> bool:
-    if isinstance(node, Object):
-        if node.cls in seen:
-            return False
-        inner = seen | {node.cls}
-        return any(
-            f.annotation(Requires) is not None or _below(f.node, inner)
-            for f in node.fields
-        )
-    return any(_below(n, seen) for n in _children(node))
-
-
-@functools.cache
-def _reaches(node: Node) -> bool:
-    return _below(node, frozenset())
-
-
-@functools.cache
-def _relevant(node: Object) -> tuple[Field, ...]:
-    return tuple(
-        f for f in node.fields if f.annotation(Requires) is not None or _reaches(f.node)
-    )
-
-
 @functools.cache
 def _template(text: str) -> Template:
     return parse_template(text)
@@ -165,7 +127,7 @@ class _Walk:
     found: list[Requirement] = field(default_factory=list[Requirement])
 
     def value(self, place: Place, value: Json, path: Path, segment: int | None) -> None:
-        if not _reaches(place.node):
+        if not reaches(place.node, _REQUIRES):
             return
         chosen = variant(place, value)
         if chosen is None:
@@ -192,7 +154,7 @@ class _Walk:
         at: tuple[Path, int | None],
     ) -> None:
         path, segment = at
-        for found in _relevant(node):
+        for found in fields_reaching(node, _REQUIRES):
             held = found.held_value(value)
             if isinstance(held, Absent):
                 continue

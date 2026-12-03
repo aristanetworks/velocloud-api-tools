@@ -252,6 +252,43 @@ def node_objects(node: Node) -> list[Object]:
     return [v for v in node_variants(node) if isinstance(v, Object)]
 
 
+def _children(node: Node) -> tuple[Node, ...]:
+    match node:
+        case List():
+            return (node.item,)
+        case Map():
+            return (node.value,)
+        case Tuple():
+            return node.items
+        case Union():
+            return node.variants
+        case _:
+            return ()
+
+
+def _carries(found: Field, kinds: tuple[type, ...]) -> bool:
+    return any(isinstance(a, kinds) for a in found.annotations)
+
+
+def _below(node: Node, kinds: tuple[type, ...], seen: frozenset[type]) -> bool:
+    if not isinstance(node, Object):
+        return any(_below(n, kinds, seen) for n in _children(node))
+    if node.cls in seen:
+        return False
+    inner = seen | {node.cls}
+    return any(_carries(f, kinds) or _below(f.node, kinds, inner) for f in node.fields)
+
+
+@functools.cache
+def reaches(node: Node, kinds: tuple[type, ...]) -> bool:
+    return _below(node, kinds, frozenset())
+
+
+@functools.cache
+def fields_reaching(node: Object, kinds: tuple[type, ...]) -> tuple[Field, ...]:
+    return tuple(f for f in node.fields if _carries(f, kinds) or reaches(f.node, kinds))
+
+
 @functools.cache
 def schema_of(cls: type[BaseModel]) -> Object:
     origin = cls.__pydantic_generic_metadata__["origin"]
