@@ -264,7 +264,9 @@ def _part_text(part: tuple[Selector, ...]) -> str:
     )
 
 
-def _role_target(args: list[Json], names: tuple[str, ...]) -> RoleEnabled | _Failed:
+def _role_target(
+    args: list[Json], names: tuple[str, ...], facts: Facts
+) -> RoleEnabled | _Failed:
     hub, cfg, segment, role = args
     number, inside = whole(cfg), whole(segment)
     if not isinstance(hub, str):
@@ -275,7 +277,8 @@ def _role_target(args: list[Json], names: tuple[str, ...]) -> RoleEnabled | _Fai
         return _Failed(names[2])
     if not isinstance(role, str):
         return _Failed(names[3])
-    return RoleEnabled(RoleKey(hub.lower(), number, inside, cast("Role", role)))
+    key = RoleKey(hub.lower(), facts.roles_of(number), inside, cast("Role", role))
+    return RoleEnabled(key)
 
 
 def _edge_profile(
@@ -299,7 +302,7 @@ def _part(
     head = part[0]
     args = [_bound(arg, bindings) for arg in head.args or ()]
     if head.name == "hub_roles":
-        return _role_target(args, head.args or ())
+        return _role_target(args, head.args or (), facts)
     if head.name == "edges":
         return _edge_profile(args[0], part, facts)
     arg = (part[1].args or ("",))[0]
@@ -374,8 +377,9 @@ class Exists:
             case EdgeKnown(name=edge):
                 found = self.state.facts.edges.get(edge)
                 return found is not None and found.profile is not None
-            case SetMember():
-                return fact in self.created_members()
+            case SetMember(set=name, segment=segment, member=member):
+                inherited = self.state.facts.inherited.get((name, segment), ())
+                return member in inherited or fact in self.created_members()
             case _:
                 return False
 

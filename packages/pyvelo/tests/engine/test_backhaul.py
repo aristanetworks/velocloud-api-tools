@@ -6,7 +6,8 @@ from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine import choices, pairing, repairs
-from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.contracts import ModuleStep, plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
@@ -20,10 +21,13 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
+from pyvelo.engine.facts import Facts, HubServiceFact, SegmentFact
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.grammar import parse, unparse
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
+from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.templates import held_at
 
 from .backhaul_support import (
@@ -1015,3 +1019,79 @@ def test_a_stored_rule_to_an_nsd_via_edge_exports_its_name_which_reads_back(
         QOS, web({"network_service": VIA_EDGE_SS}), held, ctx=via_edge_ctx(scope)
     )
     assert diff(QOS, held, again, scope) == ()
+
+
+PROFILE_CONFIG = 100
+EDGE_CONFIG = 555
+
+
+def _profile_listing_hubs() -> dict[str, Json]:
+    descriptor: dict[str, Json] = {
+        "segmentId": GLOBAL.segment_id,
+        "name": GLOBAL.name,
+        "segmentLogicalId": str(GLOBAL.logical_id),
+        "type": "REGULAR",
+    }
+    hubs: list[Json] = [
+        {"logicalId": str(h.logical_id), "name": h.name, "type": "edgeHub"}
+        for h in (H1, H2)
+    ]
+    vpn: dict[str, Json] = {
+        "enabled": True,
+        "edgeToEdgeHub": {"enabled": True, "vpnHubs": hubs},
+        "backHaulEdges": list(hubs),
+    }
+    return {"segments": [{"segment": descriptor, "vpn": vpn}]}
+
+
+def _profile_roles() -> dict[RoleKey, Json]:
+    return {
+        RoleKey(str(h.logical_id), PROFILE_CONFIG, GLOBAL.segment_id, role): {
+            "hub": str(h.logical_id),
+            "kind": "edge",
+            "name": h.name,
+            "configurationId": PROFILE_CONFIG,
+            "segmentId": GLOBAL.segment_id,
+            "segmentObjectId": GLOBAL.object_id,
+            "role": role,
+            "targetId": h.edge_id,
+        }
+        for h in (H1, H2)
+        for role in ("hub", "backhaul")
+    }
+
+
+def test_an_edge_plan_adds_a_backhaul_rule_to_its_profiles_hubs() -> None:
+    facts = Facts(
+        segments={
+            GLOBAL.segment_id: SegmentFact(
+                GLOBAL.object_id, GLOBAL.name, str(GLOBAL.logical_id)
+            )
+        },
+        hub_services_by_id={
+            (GLOBAL.object_id, str(SERVED[h.logical_id])): HubServiceFact(
+                number, str(SERVED[h.logical_id]), "edge", h.name
+            )
+            for number, h in enumerate((H1, H2), start=301)
+        },
+        edge_profiles={EDGE_CONFIG: PROFILE_CONFIG},
+    )
+    found = plan_configuration(
+        "edge",
+        EDGE_CONFIG,
+        {"QOS": Unit("QOS", 11, "v1", qos(), {})},
+        {"QOS": web({"_op": "add", "match": {"appid": 5}, "network_service": HUBS})},
+        facts,
+        context(EDGE_QOS),
+        profile={"deviceSettings": _profile_listing_hubs(), "QOS": qos()},
+        stored_roles=_profile_roles(),
+    )
+    assert refusals(found.findings) == ()
+    ((step,),) = found.rounds
+    assert isinstance(step, ModuleStep)
+    assert step.module == "QOS"
+    (rule,) = rules_of(step.data)
+    assert (
+        at(rule, f"{CLOUD}.routeCfg.backhaulEdges")
+        == route_config(HUBS)["backhaulEdges"]
+    )

@@ -696,7 +696,8 @@ async def plan_configuration_document(
     if configuration_id is None:
         raise LookupError("the configuration read has no ID to plan its save against")
     ctx = Context(names=registry, route_services=facts)
-    held = {name: unit.raw for name, unit in _units(profile).items()} if edge else None
+    inherited = _units(profile) if edge else {}
+    held = {name: unit.raw for name, unit in inherited.items()} if edge else None
     scoped = replace(
         ctx,
         scope=Scope("edge" if edge else "profile", "deviceSettings"),
@@ -711,14 +712,20 @@ async def plan_configuration_document(
     )
     added = _hubs_added(units.get("deviceSettings"), settings_row, configuration_id)
     edges, profile_segments = await _profile_segments(client, target, facts, added)
+    owner = whole(profile.id_) if edge else configuration_id
+    lists = (inherited if edge else units).get("deviceSettings")
     stored_roles: Mapping[RoleKey, Json] = {}
     users: Mapping[tuple[int, str], tuple[int, ...]] = {}
-    if not edge and "deviceSettings" in units:
+    if owner is not None and lists is not None:
         services = await read_services(client, target.enterprise_id, qos_usage=True)
-        served = _served(services, configuration_id, units["deviceSettings"].id, facts)
+        served = _served(services, owner, lists.id, facts)
         stored_roles, users = served.roles, served.users
     facts = replace(
-        facts, edges=edges, profile_segments=profile_segments, hub_users=users
+        facts,
+        edges=edges,
+        profile_segments=profile_segments,
+        hub_users=users,
+        edge_profiles={configuration_id: owner} if edge and owner is not None else {},
     )
     ctx = Context(names=registry, route_services=facts)
     plan = plan_configuration(

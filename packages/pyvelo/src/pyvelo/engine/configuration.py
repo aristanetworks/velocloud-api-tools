@@ -45,6 +45,7 @@ from pyvelo.engine.validate import judge as judged
 DEVICE_SETTINGS: Final = "deviceSettings"
 ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
+_NO_SETS: Sets = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,8 +69,12 @@ def _with_unit(module: str, found: Finding) -> Finding:
     return replace(found, unit=_unit_path(module))
 
 
-def _sets(kind: Literal["edge", "profile"], data: Mapping[str, Json]) -> Sets:
-    joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
+def _sets(
+    kind: Literal["edge", "profile"],
+    data: Mapping[str, Json],
+    inherited: Sets = _NO_SETS,
+) -> Sets:
+    joined: dict[tuple[str, int | None], frozenset[str | int]] = dict(inherited)
     for module, value in data.items():
         for key, members in provided(_root(module), value, Scope(kind, module)).items():
             joined[key] = joined.get(key, frozenset()) | members
@@ -80,9 +85,10 @@ def judge_save(
     kind: Literal["edge", "profile"],
     stored: Mapping[str, Json],
     ends: Mapping[str, Json],
+    inherited: Sets = _NO_SETS,
 ) -> tuple[Finding, ...]:
     """Each rule the save breaks; one the stored data breaks too is a warning."""
-    was, now = _sets(kind, stored), _sets(kind, ends)
+    was, now = _sets(kind, stored, inherited), _sets(kind, ends, inherited)
     found: list[Finding] = []
     for module, raw in stored.items():
         root, scope = _root(module), Scope(kind, module)
@@ -168,7 +174,7 @@ class _Planning:
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
-        self.findings.extend(judge_save(self.kind, stored, ends))
+        self.findings.extend(judge_save(self.kind, stored, ends, self.facts.inherited))
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
@@ -408,6 +414,8 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     reads: Mapping[str, RowRead] | None = None,
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
+    if kind == "edge" and profile:
+        facts = replace(facts, inherited=_sets("profile", profile))
     planning = _Planning(
         kind,
         configuration_id,

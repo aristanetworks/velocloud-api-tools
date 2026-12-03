@@ -49,11 +49,12 @@ from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine import contracts
-from pyvelo.engine.contracts import CallStep
+from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
@@ -1291,7 +1292,7 @@ BRANCH_CONFIG: Final = 50
 BRANCH_QOS: Final = 52
 
 
-async def _profile_with_a_used_hub() -> MockVcoClient:
+async def _profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
     service = 600 + HUB_A.id
     refs = profile_hub_rows(
         segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
@@ -1301,10 +1302,14 @@ async def _profile_with_a_used_hub() -> MockVcoClient:
             service_id=service,
             service_logical_id=str(uuid.UUID(int=service)),
             segment=GLOBAL,
+            roles=("hub", "backhaul") if backhaul else ("hub",),
         ),
     )
+    listed = hub_helpers.ds_with_vpn(
+        GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,) if backhaul else ()
+    )
     state = await hub_profile_state(
-        [hub_helpers.ds_with_vpn(GLOBAL, hubs=(HUB_A,)), ds_entry(GUEST)],
+        [listed, ds_entry(GUEST)],
         [qos_entry(GLOBAL), qos_entry(GUEST)],
         [firewall_entry(GLOBAL), firewall_entry(GUEST)],
         ds_refs=refs,
@@ -1370,6 +1375,28 @@ async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -
     assert [(c.key, c.enable) for c in calls] == [
         (RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub"), False)
     ]
+
+
+async def test_an_edge_plan_adds_a_backhaul_rule_to_a_hub_of_its_profile() -> None:
+    client = await _profile_with_a_used_hub(backhaul=True)
+    rule: Any = {
+        "_op": "add",
+        "match": {"appid": 5},
+        "network_service": {"backhaul": {"hubs": [HUB_A.name]}},
+    }
+    documents: Any = {"QOS": in_global("rules", {"web": rule})}
+    planned = await plan_configuration_document(
+        client, ModuleTarget(edge_id=BRANCH_EDGE), documents
+    )
+    found = planned.plan
+    assert refusals(found.findings) == ()
+    ((step,),) = found.rounds
+    assert isinstance(step, ModuleStep)
+    assert (step.module, step.id) == ("QOS", BRANCH_QOS)
+    data: Any = step.data
+    (added,) = [r for r in global_rules(data, "rules") if r["name"] == "web"]
+    route = added["action"]["edge2CloudRouteAction"]["routeCfg"]
+    assert [h["edgeLogicalId"] for h in route["backhaulEdges"]] == [HUB_A.logical_id]
 
 
 async def test_a_configuration_read_without_an_id_is_not_planned(

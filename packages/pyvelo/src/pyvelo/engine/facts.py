@@ -63,6 +63,12 @@ class Facts:
     """The segment IDs each profile's device settings hold, by profile ID."""
     hub_users: Mapping[tuple[int, str], tuple[int, ...]] = field(default_factory=dict)
     """The edges whose QoS rules use a hub, by segment object ID and hub."""
+    edge_profiles: Mapping[int, int] = field(default_factory=dict)
+    """The profile of each edge configuration, whose hub roles the edge's data names."""
+    inherited: Mapping[tuple[str, int | None], frozenset[str | int]] = field(
+        default_factory=dict
+    )
+    """The set members an edge's profile provides, by set and segment."""
     _by_object: Mapping[int, int] = field(init=False, repr=False, compare=False)
     _by_logical: Mapping[str, int] = field(init=False, repr=False, compare=False)
     _by_service: Mapping[tuple[int, str], HubServiceFact] = field(
@@ -111,6 +117,9 @@ class Facts:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
+
+    def roles_of(self, configuration_id: int) -> int:
+        return self.edge_profiles.get(configuration_id, configuration_id)
 
     def segment_of_object(self, object_id: object) -> int | None:
         return self._by_object.get(object_id) if isinstance(object_id, int) else None
