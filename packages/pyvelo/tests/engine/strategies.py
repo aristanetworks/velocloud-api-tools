@@ -100,7 +100,7 @@ from .document_support import (
     qos,
     qos_rule_place,
 )
-from .ds_typical import own_layer, typical_document, typical_parts
+from .ds_typical import kept_addresses, own_layer, typical_document, typical_parts
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
@@ -961,6 +961,7 @@ def _expressible(
 ) -> tuple[Json, Json] | None:
     for _ in range(_ATTEMPTS):
         t = own_layer(root, strip_secrets(root, edit(root, s, rng)), scope.layer)
+        t = kept_addresses(root, s, t)
         try:
             return t, document(root, diff(root, s, t, scope), s, scope)
         except DocumentError as error:
@@ -978,6 +979,7 @@ def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     event(f"patch form {form}")
     if form == 1:
         t = own_layer(root, strip_secrets(root, edit(root, stripped, rng)), scope.layer)
+        t = kept_addresses(root, stripped, t)
         return strip_extras(named(root, t, scope))
     found = _expressible(root, stripped, scope, rng)
     if found is None:

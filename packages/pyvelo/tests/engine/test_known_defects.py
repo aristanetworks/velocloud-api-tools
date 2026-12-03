@@ -754,7 +754,8 @@ def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states(
     reason=(
         "a document giving a BGP neighbour, named by its id, a new neighbour "
         "address and another changed field: the change of that field is sent "
-        "under the new address, and what the document states does not hold it"
+        "under the new address, and what the document states does not hold it; "
+        "the law draws leave this shape out until it is fixed"
     ),
 )
 def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:

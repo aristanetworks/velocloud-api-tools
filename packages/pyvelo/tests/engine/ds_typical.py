@@ -602,6 +602,38 @@ def own_layer(root: Object, value: Json, layer: Layer | None) -> Json:
     return _held(root, value, layer)
 
 
+def _neighbours(value: Json) -> Iterator[dict[str, Json]]:
+    held = value.get("segments") if is_dict(value) else None
+    for entry in held if is_list(held) else []:
+        bgp = entry.get("bgp") if is_dict(entry) else None
+        if not is_dict(bgp):
+            continue
+        six = bgp.get("v6Detail")
+        for found in (
+            bgp.get("neighbors"),
+            six.get("neighbors") if is_dict(six) else None,
+        ):
+            yield from (n for n in (found if is_list(found) else []) if is_dict(n))
+
+
+def _without_address(neighbour: dict[str, Json]) -> dict[str, Json]:
+    return {key: item for key, item in neighbour.items() if key != "neighborIp"}
+
+
+def kept_addresses(root: Object, s: Json, t: Json) -> Json:
+    if root.cls is not DS.cls:
+        return t
+    stored = {n["id"]: n for n in _neighbours(s) if isinstance(n.get("id"), str)}
+    t = copy_json(t)
+    for n in _neighbours(t):
+        held = stored.get(n.get("id")) if isinstance(n.get("id"), str) else None
+        if held is None or n.get("neighborIp") == held.get("neighborIp"):
+            continue
+        if _without_address(n) != _without_address(held):
+            n["neighborIp"] = held.get("neighborIp")
+    return t
+
+
 def typical_document(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
     if root.cls is not DS.cls or not chance(rng, TYPICAL):
         return None
