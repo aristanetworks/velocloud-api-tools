@@ -182,6 +182,7 @@ class _Site:
     holder: dict[str, Json]
     held: Value
     segment: int | None
+    stub: Field | None = None
 
 
 def _stub_name(node: Object, value: dict[str, Json], row: RefRow) -> str:
@@ -212,7 +213,15 @@ def _fields(
         row = _owned(field)
         site = None
         if row is not None and _at_level(row, layer):
-            site = _Site(row, _stub_name(node, value, row), field, value, held, segment)
+            site = _Site(
+                row,
+                _stub_name(node, value, row),
+                field,
+                value,
+                held,
+                segment,
+                node.by_wire_or_key.get("ref"),
+            )
         yield site, field, held
 
 
@@ -326,18 +335,32 @@ def with_row_values(
     return copied
 
 
-def without_row_values(root: Object, value: Json, layer: str | None = None) -> Json:
-    """The value with every field only a ref row says left out, as the wire holds it."""
+def without_row_values(
+    root: Object, value: Json, layer: str | None = None, *, before: Json = None
+) -> Json:
+    """The value with every field only a ref row says left out, as the wire holds it.
+
+    A value set where *before* held another names its row in the holder's stub.
+    """
     if not any(
         not isinstance(s.held, Absent) for s in _row_only_sites(root, value, layer)
     ):
         return value
+    was = {(s.name, s.segment): s.held for s in _row_only_sites(root, before, layer)}
     copied = copy_json(value)
     for site in _row_only_sites(root, copied, layer):
         key = site.field.held_key(site.holder)
         if key is not None:
             del site.holder[key]
+        if site.held is not None and site.held != was.get((site.name, site.segment)):
+            _name_stub(site)
     return copied
+
+
+def _name_stub(site: _Site) -> None:
+    stub = site.stub
+    if stub is not None and stub.held_key(site.holder) is None:
+        site.holder[stub.wire] = site.name
 
 
 def repeated_keys(

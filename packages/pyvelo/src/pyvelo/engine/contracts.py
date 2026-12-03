@@ -164,7 +164,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     rows = plan_rows(root, raw, payload, rows_read, keyed, layer=layer)
     repeated = repeated_keys(rows_read, client_refs(root, layer), keyed)
     repairs = stored_repairs(root, raw, ctx.scope, ctx.names)
-    payload = without_row_values(root, payload, layer)
+    payload = without_row_values(root, payload, layer, before=raw)
     sent = _Rows(None, (), (), ())
     if facts is not None and ids is not None and edits:
         send = send_refs and _with_segments(payload)

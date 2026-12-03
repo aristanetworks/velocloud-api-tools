@@ -7,7 +7,7 @@ from hub_helpers import HUB_A, ds_with_vpn
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
-from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
+from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
@@ -282,3 +282,42 @@ def test_a_css_provider_made_on_a_segment_carries_its_ref_name() -> None:
     assert step.data["segments"][0]["css"] == {
         "provider": {"logicalId": "", "ref": "deviceSettings:css:provider"}
     }
+
+
+DNS_A: Final = "d0d0d0d0-d0d0-4d0d-8d0d-d0d0d0d0d0d0"
+PRIMARY: Final = "deviceSettings:dns:primaryProvider"
+
+
+@pytest.mark.parametrize("stub", [{"ref": PRIMARY}, {}], ids=["named", "empty"])
+def test_a_provider_set_on_its_stored_stub_writes_its_row_and_names_it(
+    stub: dict[str, Json],
+) -> None:
+    stored = profile_of(GLOBAL)
+    settings = stored["deviceSettings"]
+    assert isinstance(settings, dict)
+    segments = settings["segments"]
+    assert isinstance(segments, list)
+    entry = segments[0]
+    assert isinstance(entry, dict)
+    entry["dns"] = {"primaryProvider": stub}
+    facts = Facts(segments=FACTS.segments, services={DNS_A: ServiceFact(701, "dns")})
+    documents: dict[str, Json] = {
+        "deviceSettings": {
+            "segments": {GLOBAL[1]: {"dns": {"primary_provider": {"service": DNS_A}}}}
+        }
+    }
+    found = plan_configuration(
+        "profile",
+        CONFIG,
+        units_of(stored),
+        documents,
+        facts,
+        Context(route_services=facts),
+    )
+    assert refusals(found.findings) == ()
+    (step,) = flat(found)
+    assert (step.module, step.version) == ("deviceSettings", 5)
+    assert step.data["segments"][0]["dns"] == {"primaryProvider": {"ref": PRIMARY}}
+    assert step.refs is not None
+    (row,) = step.refs[PRIMARY]
+    assert (row["enterpriseObjectId"], row["segmentObjectId"]) == (701, GLOBAL[3])
