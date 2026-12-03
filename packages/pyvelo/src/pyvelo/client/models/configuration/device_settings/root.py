@@ -23,7 +23,6 @@ from pyvelo.core import (
     EdgeOnly,
     NoneIsFalse,
     NoneIsMissing,
-    Positional,
     ProfileOnly,
     Secret,
     VcoModel,
@@ -154,6 +153,7 @@ class NtpServer(VcoModel):
     authentication: Literal["NONE", "MD5"] = "NONE"
     keys: Annotated[
         list[Md5AuthKey],
+        KeyField("key_number"),
         rules.UsedOnlyWhen("authentication", ("MD5",)),
         rules.MostItems(least=1),
     ] = Field(default_factory=list)
@@ -171,7 +171,7 @@ class RadioSettingsItem(VcoModel):
 
 class RadioSettings(VcoModel):
     country: str
-    radios: Annotated[list[RadioSettingsItem], Positional()] = Field(
+    radios: Annotated[list[RadioSettingsItem], KeyField("radio_id")] = Field(
         default_factory=list
     )
 
@@ -211,9 +211,7 @@ class GlobalIpv6Settings(VcoModel):
 class EdgeSnmpV2c(VcoModel):
     enabled: bool = False
     community: Annotated[str, Secret()] = ""
-    community_list: Annotated[list[str], Positional(), Secret()] = Field(
-        default_factory=list
-    )
+    community_list: Annotated[list[str], Secret()] = Field(default_factory=list)
     allowed_ips: Annotated[list[str], Alias("allowedIp")] = Field(default_factory=list)
 
 
@@ -234,7 +232,7 @@ class SnmpV3User(VcoModel):
 
 class EdgeSnmpV3(VcoModel):
     enabled: bool = False
-    users: Annotated[list[SnmpV3User], Positional()] = Field(default_factory=list)
+    users: Annotated[list[SnmpV3User], KeyField("name")] = Field(default_factory=list)
 
 
 class EdgeSnmp(VcoModel):

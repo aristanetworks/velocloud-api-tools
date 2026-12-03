@@ -15,7 +15,6 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.client.models.configuration.device_settings.root import (
     ModelLanInterfaces,
-    NtpServer,
 )
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     AdslSettings,
@@ -24,6 +23,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
+    SegmentDns,
     SegmentMulticast,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
@@ -115,8 +115,9 @@ def test_wan_links_are_keyed_by_two_fields_with_a_label() -> None:
 
 
 def test_an_undeclared_list_of_models_is_positional_not_declared() -> None:
-    keys = schema_of(NtpServer).field("keys")
-    assert cast("List", keys.node).identity == Positional(declared=False)
+    providers = schema_of(SegmentDns).field("private_providers")
+    listed = cast("Union", providers.node).variants[1]
+    assert cast("List", listed).identity == Positional(declared=False)
 
 
 def test_a_field_is_read_under_every_key() -> None:

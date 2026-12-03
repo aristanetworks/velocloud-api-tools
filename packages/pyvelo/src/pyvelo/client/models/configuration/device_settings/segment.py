@@ -105,7 +105,9 @@ class SegmentEdgeDirect(VcoModel):
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )
-    providers: list[SegmentEdgeDirectProvider] = Field(default_factory=list)
+    providers: Annotated[list[SegmentEdgeDirectProvider], KeyField("logical_id")] = (
+        Field(default_factory=list)
+    )
 
 
 class SegmentHubInterconnect(VcoModel):
@@ -174,7 +176,9 @@ class EdgeToEdgeDetail(VcoModel):
     ] = Field(default_factory=list)
     auto_select_vpn_hubs: bool = False
     isolation_group_id: None = None
-    isolation_groups: list[Any] = Field(default_factory=list)
+    isolation_groups: Annotated[list[Any], rules.MostItems(0)] = Field(
+        default_factory=list
+    )
 
 
 class EdgeToEdgeHub(VcoModel):
@@ -212,7 +216,7 @@ class SegmentStaticGroup(VcoModel):
 class MulticastRp(VcoModel):
     type_: Annotated[Literal["STATIC"], Alias("type")] = "STATIC"
     static_groups: Annotated[
-        list[SegmentStaticGroup], Positional(), rules.MostItems(least=1)
+        list[SegmentStaticGroup], KeyField("rp_address"), rules.MostItems(least=1)
     ] = Field(default_factory=list)
 
 
@@ -264,7 +268,9 @@ class SegmentOspfArea(VcoModel):
 
 
 class SegmentOspfBase(VcoModel):
-    aggregation: list[OspfAggregation] = Field(default_factory=list)
+    aggregation: Annotated[
+        list[OspfAggregation], KeyField("prefix", "prefix_length")
+    ] = Field(default_factory=list)
     enabled: bool = False
     areas: Annotated[
         list[SegmentOspfArea],
@@ -429,7 +435,7 @@ class BgpBase(VcoModel):
     networks: Annotated[
         list[BgpNetwork],
         DefaultingModel(list[BgpNetwork], default_factory=list),
-        Positional(),
+        KeyField("cidr_ip", "prefix_length"),
     ] = Field(default_factory=list)
 
 
@@ -941,7 +947,7 @@ CssConfigIpsec = CssConfigZscalerIpsec | CssConfigGenericIpsec
 class CssGreProp(VcoModel):
     keepalive_interval_secs: int = 5
     keepalive_retries: int = 3
-    links: Annotated[list[str], Positional()] = Field(default_factory=list)
+    links: list[str] = Field(default_factory=list)
 
 
 class CssConfigGre(CssConfigBase):
@@ -1007,11 +1013,15 @@ class SegmentCss(VcoModel):
     override: Annotated[bool, OverrideFlag] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
-    sites: Annotated[list[CssSite], EdgeOnly] = Field(default_factory=list)
+    sites: Annotated[
+        list[SerializeAsAny[CssSite]], EdgeOnly, KeyField("logical_id")
+    ] = Field(default_factory=list)
 
     @field_validator("sites")
     @classmethod
-    def _one_kind_of_site(cls, sites: list[CssSite]) -> list[CssSite]:
+    def _one_kind_of_site(
+        cls, sites: list[SerializeAsAny[CssSite]]
+    ) -> list[SerializeAsAny[CssSite]]:
         if len({type(site) for site in sites}) > 1:
             raise ValueError("sites are all IPsec or all GRE, never mixed")
         return sites

@@ -195,31 +195,39 @@ def test_a_later_choice_replaces_the_row_of_the_earlier_value_alone() -> None:
     assert not choices.replaced(was.place, scope, was.fields, was.fields, was.held)
 
 
-def _addressing(**more: Json) -> Json:
-    return {"addressing": {"cidrIp": "", "cidrPrefix": 0, "netmask": "", **more}}
+def _nat(inside: str, **more: Json) -> Json:
+    return {
+        "type": "source",
+        "insideCidrIp": inside,
+        "insideCidrPrefix": 24,
+        "insideNetmask": "255.255.255.0",
+        "outsideCidrIp": "10.9.9.9",
+        "outsideCidrPrefix": 32,
+        "outsideNetmask": "255.255.255.255",
+        **more,
+    }
+
+
+def _nat_segment(*rules: Json) -> Json:
+    return {"segments": [{"segment": {"name": "a"}, "nat": {"rules": list(rules)}}]}
+
+
+_NAT_RULES = Path(
+    (FieldStep("segments"), ItemStep("a"), FieldStep("nat"), FieldStep("rules"))
+)
 
 
 def test_a_list_value_over_a_positional_list_states_each_item_by_index() -> None:
     root = schema_of(DeviceSettingsData)
     scope = Scope("edge", "deviceSettings")
-    networks = Path((FieldStep("lan"), FieldStep("networks")))
-    at = networks.child(ItemStep(0)).child(FieldStep("secondaryIp"))
-    s: Json = {"lan": {"networks": [{"vlanId": 0, "secondaryIp": [_addressing()]}]}}
-    doc: Json = {
-        "lan": {
-            "networks": [
-                {"vlan_id": 0, "secondary_ips": [{"addressing": {"cidr_ip": "1"}}]}
-            ]
-        }
-    }
+    s = _nat_segment(_nat("10.0.0.0", description="kept"))
+    doc: Json = {"segments": {"a": {"nat": {"rules": [_nat("10.1.0.0")]}}}}
     found = stated(root, doc, s, scope)
-    item = at.child(AtStep(0)).child(FieldStep("addressing"))
-    assert at in found.lists
-    assert found.holds(Set(item.child(FieldStep("cidrIp")), "", "1"))
-    assert not found.holds(Set(item.child(FieldStep("netmask")), "", "8"))
-    assert not found.holds(
-        Set(at.child(AtStep(0)).child(FieldStep("override")), ABSENT, after=True)
-    )
+    item = _NAT_RULES.child(AtStep(0))
+    assert _NAT_RULES in found.lists
+    assert found.holds(Set(item.child(FieldStep("insideCidrIp")), "", "10.1.0.0"))
+    assert not found.holds(Set(item.child(FieldStep("description")), "kept", "x"))
+    assert not found.holds(Set(item.child(FieldStep("insidePort")), ABSENT, after=80))
 
 
 def test_stated_keys_each_list_once() -> None:
@@ -241,21 +249,19 @@ def test_stated_keys_each_list_once() -> None:
     assert calls < 4 * size
 
 
-def _secondary(ip: str) -> Json:
-    return {"addressing": {"cidrIp": ip, "cidrPrefix": 24, "netmask": "255.255.255.0"}}
-
-
 def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
-    s: Json = {"lan": {"networks": [{"vlanId": 0, "secondaryIp": [_secondary("a")]}]}}
-    given: Json = {"cidr_ip": "b", "cidr_prefix": 24, "netmask": "255.255.255.0"}
-    doc: Json = {
-        "lan": {
-            "networks": {
-                "0": {"secondary_ips": {"+": {"_op": "add", "addressing": given}}}
-            }
-        }
+    s = _nat_segment(_nat("10.0.0.0"))
+    given = {
+        "type": "source",
+        "inside_cidr_ip": "10.1.0.0",
+        "inside_cidr_prefix": 24,
+        "inside_netmask": "255.255.255.0",
+        "outside_cidr_ip": "10.9.9.9",
+        "outside_cidr_prefix": 32,
+        "outside_netmask": "255.255.255.255",
     }
+    doc: Json = {"segments": {"a": {"nat": {"rules": {"+": {"_op": "add", **given}}}}}}
     reading = read_document(root, doc, s, ctx=Context(scope))
     edits = plan_edits(root, s, reading, scope)
     found = stated(root, doc, s, scope)
@@ -263,7 +269,7 @@ def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
     assert found.unheld(edits) == []
     (add,) = edits
     assert isinstance(add, Add)
-    assert not found.holds(Add(add.path, _secondary("6.6.6.6"), None))
+    assert not found.holds(Add(add.path, _nat("6.6.6.6"), None))
     assert found.unheld([add, add]) == [add]
 
 

@@ -118,15 +118,6 @@ def _later_level_holds(scope: Scope, stored: Json, first: Json, second: Json) ->
     assert diff(DS, found, target(DS, second, found, ctx=ctx), scope) == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a composer fault: the second document's key is folded into the first "
-        "document's list value, where reading refuses it as unknown, though each "
-        "document reads"
-    ),
-)
 def test_composing_two_edge_device_settings_documents_reads() -> None:
     _later_level_holds(Scope("edge", "deviceSettings"), START, FIRST, SECOND)
 
@@ -138,15 +129,6 @@ SECOND_IN_THE_SECOND_SITE: Json = {
 }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a composer fault: the second document's key on the second item of the "
-        "first document's list value is folded into that list, where reading "
-        "refuses it as unknown"
-    ),
-)
 def test_composing_two_profile_documents_keeps_a_key_on_a_later_item() -> None:
     stored: Json = {"segments": [{"segment": {"name": "a"}, "css": {"sites": []}}]}
     scope = Scope("profile", "deviceSettings")
@@ -809,19 +791,6 @@ def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
     assert stated(root, doc, stored, scope).unheld(edits) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a scheduling fault, typical: removing the first of two subinterfaces "
-        "while the second names a segment is refused, because the second "
-        "subinterface's old place is given to no job; no library save sends "
-        "device settings through the engine save path today, but the engine "
-        "save functions are public; moving a subinterface is refused the same "
-        "way; the scheduling laws skip removals ahead of a pointer and moves "
-        "in a list that holds one"
-    ),
-)
 def test_removing_the_first_of_two_subinterfaces_moves_the_tracked_pointer() -> None:
     def stored(subinterfaces: list[Json]) -> Json:
         routed: Json = {"name": "GE3", "segmentId": -1, "subinterfaces": subinterfaces}

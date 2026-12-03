@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import MISSING, Field
 
 from pyvelo.core import Alias, Positional, VcoModel
-from pyvelo.core.fields import DefaultingScalar
+from pyvelo.core.fields import DefaultingScalar, KeyField
 from pyvelo.engine import annotations as rules
 
 RadioMode = Literal["n", "ac", "ax"]
@@ -70,9 +70,9 @@ class PrefixDelegationEntry(VcoModel):
 
 class PrefixDelegation(VcoModel):
     enabled: bool = True
-    pd_list: Annotated[list[PrefixDelegationEntry], Alias("pdlist")] = Field(
-        default_factory=list
-    )
+    pd_list: Annotated[
+        list[PrefixDelegationEntry], Alias("pdlist"), KeyField("pool_name")
+    ] = Field(default_factory=list)
 
 
 DhcpOptionDataType = Literal[
@@ -132,7 +132,9 @@ class MacBypassEntry(VcoModel):
 
 class RadiusAuthentication(VcoModel):
     enabled: bool = False
-    mac_bypass: list[MacBypassEntry] = Field(default_factory=list)
+    mac_bypass: Annotated[list[MacBypassEntry], KeyField("address")] = Field(
+        default_factory=list
+    )
     acl_check: bool = False
 
 

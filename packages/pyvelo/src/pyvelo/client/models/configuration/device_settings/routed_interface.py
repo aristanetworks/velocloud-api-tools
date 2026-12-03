@@ -164,7 +164,11 @@ class RoutedInterfaceDhcpServerV6(VcoModel):
     enabled: bool = False
     lease_time_seconds: int = 3600
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 10
-    options: Annotated[list[DhcpServerOption] | None, Positional()] = None
+    options: Annotated[
+        list[DhcpServerOption] | None,
+        KeyField("option"),
+        rules.Unique(("option",), scope="configuration"),
+    ] = None
     static_reserved: int = 10
     prefix_delegation: PrefixDelegation = Field(default_factory=PrefixDelegation)
 
@@ -273,9 +277,12 @@ class RoutedInterfaceDhcpServer(VcoModel):
     dhcp_address_count: Annotated[
         int, Alias("numDhcpAddr"), NoneIsZero, ContextDefault(profile=MISSING)
     ] = 10
-    options: Annotated[list[DhcpServerOption] | None, EdgeOnly, Positional()] = Field(
-        default_factory=list
-    )
+    options: Annotated[
+        list[DhcpServerOption] | None,
+        EdgeOnly,
+        KeyField("option"),
+        rules.Unique(("option",), scope="configuration"),
+    ] = Field(default_factory=list)
     static_reserved: Annotated[int, EdgeOnly] = 10
     dhcp_relay: RoutedInterfaceDhcpRelay | MISSING = MISSING
 
@@ -350,7 +357,9 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
         default_factory=RadiusAuthentication
     )
     underlay_accounting: bool = True
-    subinterfaces: list[RoutedSubInterface] | MISSING = MISSING
+    subinterfaces: Annotated[
+        list[RoutedSubInterface] | MISSING, KeyField("subinterface_id")
+    ] = MISSING
 
 
 class RoutedInterfacePort(RoutedInterfaceCommon):

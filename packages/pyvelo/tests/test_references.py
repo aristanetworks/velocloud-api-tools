@@ -111,7 +111,7 @@ def test_each_declared_field_is_found() -> None:
     found = {str(r.path): r for r in references("deviceSettings", data)}
     expected = {
         "routed_interfaces[GE3].segment_id",
-        "routed_interfaces[GE3].subinterfaces[#0].segment_id",
+        "routed_interfaces[GE3].subinterfaces[1].segment_id",
         "lan.networks[100].segment_id",
         "loopback_interfaces.LO1.segment_id",
     }

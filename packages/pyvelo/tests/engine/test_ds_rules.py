@@ -339,7 +339,7 @@ RULES: Final = (
             "ospf",
             value={"enabled": True, "area": [7]},
         ),
-        "routedInterfaces[GE3].subinterfaces[#0].ospf.area[#0]",
+        "routedInterfaces[GE3].subinterfaces[10].ospf.area[#0]",
         "reference_unknown",
     ),
     RuleCase(
@@ -631,7 +631,7 @@ RULES: Final = (
                 }
             },
         ),
-        "routedInterfaces[GE3].v6Detail.dhcpServer.prefixDelegation.pdlist[#0].prefixLen",
+        "routedInterfaces[GE3].v6Detail.dhcpServer.prefixDelegation.pdlist[p].prefixLen",
         "relation_broken",
         "edge",
     ),

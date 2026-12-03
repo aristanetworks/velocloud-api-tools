@@ -91,24 +91,31 @@ def _refused(path: Path, first: str) -> _Refusal:
     return _Refusal("compose", path, {"first": first})
 
 
-_BGP_NETWORKS: Json = {
+def _nat(inside: str) -> Json:
+    return {
+        "type": "source",
+        "insideCidrIp": inside,
+        "insideCidrPrefix": 24,
+        "insideNetmask": "255.255.255.0",
+        "outsideCidrIp": "10.9.9.9",
+        "outsideCidrPrefix": 32,
+        "outsideNetmask": "255.255.255.255",
+    }
+
+
+_NAT_RULES: Json = {
     "segments": [
         {
             "segment": {"segmentId": 0, "name": "Global Segment"},
-            "bgp": {
-                "networks": [
-                    {"cidrIp": "10.0.0.0", "cidrPrefix": 8},
-                    {"cidrIp": "10.1.0.0", "cidrPrefix": 16},
-                ]
-            },
+            "nat": {"rules": [_nat("10.0.0.0"), _nat("10.1.0.0")]},
         }
     ]
 }
-_BGP_NETWORKS_AT = _at(
+_NAT_RULES_AT = _at(
     FieldStep("segments"),
     ItemStep("Global Segment"),
-    FieldStep("bgp"),
-    FieldStep("networks"),
+    FieldStep("nat"),
+    FieldStep("rules"),
 )
 
 
@@ -314,23 +321,19 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     (DOC, {"inner": {"alpha": 1}}, {"inner": [1]}, {"inner": [1]}),
     (
         DS,
-        _BGP_NETWORKS,
+        _NAT_RULES,
         {
             "segments": {
-                "Global Segment": {"bgp": {"networks": {"#1": {"_position": "first"}}}}
+                "Global Segment": {"nat": {"rules": {"#1": {"_position": "first"}}}}
             }
         },
-        _refused(_BGP_NETWORKS_AT, "segments[#0].bgp.networks"),
+        _refused(_NAT_RULES_AT, "segments[#0].nat.rules"),
     ),
     (
         DS,
-        _BGP_NETWORKS,
-        {
-            "segments": {
-                "Global Segment": {"bgp": {"networks": {"#1": {"_op": "delete"}}}}
-            }
-        },
-        _refused(_BGP_NETWORKS_AT, "segments[#0].bgp.networks"),
+        _NAT_RULES,
+        {"segments": {"Global Segment": {"nat": {"rules": {"#1": {"_op": "delete"}}}}}},
+        _refused(_NAT_RULES_AT, "segments[#0].nat.rules"),
     ),
     (
         QOS,
