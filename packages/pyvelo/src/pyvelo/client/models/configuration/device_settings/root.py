@@ -37,6 +37,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine import annotations as rules
 
 from .common import (
     DeviceSettingsRef,
@@ -88,14 +89,28 @@ class EdgeBfdSettings(VcoModel):
 
 class LoopbackOspf(VcoModel):
     enabled: bool = False
-    area: list[int | str] = Field(default_factory=list)
+    area: Annotated[
+        list[int | str],
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.MostItems(1, least=1),
+        rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
+    ] = Field(default_factory=list)
+
+
+class LoopbackOspfV6(LoopbackOspf):
+    area: Annotated[
+        list[int | str],
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.MostItems(1, least=1),
+        rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
+    ] = Field(default_factory=list)
 
 
 class LoopbackV6Detail(VcoModel):
     cidr_ip: str = ""
     cidr_prefix: Literal[128] = 128
     advertise: Annotated[bool, NoneIsFalse] = True
-    ospf: LoopbackOspf = Field(default_factory=LoopbackOspf)
+    ospf: LoopbackOspfV6 = Field(default_factory=LoopbackOspfV6)
 
 
 class LoopbackInterface(VcoModel):
@@ -262,7 +277,9 @@ class EdgeZscaler(VcoModel):
     config_: Annotated[ZscalerConfig, Alias("config")] = Field(
         default_factory=ZscalerConfig
     )
-    deployment: dict[str, Any] | MISSING = MISSING
+    deployment: Annotated[dict[str, Any] | MISSING, rules.Layering("edge_only")] = (
+        MISSING
+    )
 
 
 class EdgeAutoSimSwitchover(VcoModel):
@@ -333,9 +350,13 @@ class DeviceSettingsData(VcoModel):
         default_factory=EdgeHaSettings
     )
     lan: LanSettings
-    loopback_interfaces: Annotated[dict[str, LoopbackInterface], EdgeOnly] = Field(
-        default_factory=dict
-    )
+    loopback_interfaces: Annotated[
+        dict[str, LoopbackInterface],
+        EdgeOnly,
+        rules.Layering("edge_only"),
+        rules.Unique(("cidrIp",), scope="segment", segment_at="segmentId"),
+        rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
+    ] = Field(default_factory=dict)
     ntp: Annotated[Ntp | MISSING, ContextDefault(edge=MISSING, profile=Ntp)] = MISSING
     ntp_server: Annotated[
         NtpServer | MISSING, ContextDefault(edge=MISSING, profile=NtpServer)
@@ -354,9 +375,9 @@ class DeviceSettingsData(VcoModel):
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None, EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
-    models: Annotated[dict[str, ModelInterfaces], ProfileOnly] = Field(
-        default_factory=dict
-    )
+    models: Annotated[
+        dict[str, ModelInterfaces], ProfileOnly, rules.Layering("profile_only")
+    ] = Field(default_factory=dict)
     segments: Annotated[
         list[DeviceSegment],
         KeyField("segment.name", alt="segment.segment_id", lasting=True),
@@ -368,7 +389,9 @@ class DeviceSettingsData(VcoModel):
     zscaler: Annotated[EdgeZscaler, Lenient(_empty_string_to_zscaler)] = Field(
         default_factory=EdgeZscaler
     )
-    auto_sim_switchover: Annotated[EdgeAutoSimSwitchover | MISSING, EdgeOnly] = MISSING
+    auto_sim_switchover: Annotated[
+        EdgeAutoSimSwitchover | MISSING, EdgeOnly, rules.Layering("edge_only")
+    ] = MISSING
     cc_firewall: Annotated[
         EdgeCcFirewall | MISSING, ContextDefault(edge=MISSING, profile=EdgeCcFirewall)
     ] = MISSING

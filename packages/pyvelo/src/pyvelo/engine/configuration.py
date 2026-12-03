@@ -81,6 +81,11 @@ def _sets(
     return joined
 
 
+def profile_sets(profile: Mapping[str, Json]) -> Sets:
+    """The set members a profile's modules provide, for its edges' references."""
+    return _sets("profile", profile)
+
+
 def judge_save(
     kind: Literal["edge", "profile"],
     stored: Mapping[str, Json],
@@ -414,7 +419,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
     if kind == "edge" and profile:
-        facts = replace(facts, inherited=_sets("profile", profile))
+        facts = replace(facts, inherited=profile_sets(profile))
     planning = _Planning(
         kind,
         configuration_id,

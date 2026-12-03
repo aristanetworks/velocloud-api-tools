@@ -4,7 +4,6 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers, legacy
-from pyvelo.engine.annotations import MostItems
 from pyvelo.engine.diff import (
     differs,
 )
@@ -153,6 +152,7 @@ from pyvelo.engine.secrets import MASK, is_mask, is_secret
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
+from pyvelo.engine.validate import too_many
 
 
 def _object_variant(
@@ -1932,15 +1932,12 @@ class _Items:
 
 
 def _refuse_too_many(slot: _Slot, outcome: _Outcome) -> None:
-    most = slot.named.annotation(MostItems)
-    if (
-        most is not None
-        and is_list(outcome)
-        and len(outcome) > most.count
-        and not same_json(outcome, slot.old)
-    ):
+    if not is_list(outcome) or same_json(outcome, slot.old):
+        return
+    most = too_many(slot.named, outcome)
+    if most is not None:
         raise DocumentError(
-            slot.here.path, "invalid", {"type": "too_long", "max_length": most.count}
+            slot.here.path, "invalid", {"type": "too_long", "max_length": most}
         )
 
 

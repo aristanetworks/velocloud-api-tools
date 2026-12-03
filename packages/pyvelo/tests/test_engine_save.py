@@ -1639,15 +1639,7 @@ def _adding_hub_b(segment: str, *, flags: bool = False) -> Any:
     return {"deviceSettings": {"segments": {segment: {"vpn": vpn}}}}
 
 
-def _requires_hub_b(findings: Any) -> list[Any]:
-    return [
-        f
-        for f in findings
-        if f.severity == "refusal" and HUB_B.logical_id in repr(f.data).lower()
-    ]
-
-
-async def test_an_edge_plan_adding_a_hub_its_profile_lacks_is_refused() -> None:
+async def test_an_edge_plan_adding_a_hub_is_refused_as_a_profile_section() -> None:
     client = await _profile_with_a_used_hub()
     _hub_b_on_a_profile_without_global(client)
     planned = await plan_configuration_document(
@@ -1655,12 +1647,11 @@ async def test_an_edge_plan_adding_a_hub_its_profile_lacks_is_refused() -> None:
         ModuleTarget(edge_id=BRANCH_EDGE),
         _adding_hub_b(GLOBAL_NAME, flags=True),
     )
-    assert stacks_read(client) == [BRANCH_EDGE, HUB_B.id]
-    (refused,) = _requires_hub_b(planned.plan.findings)
-    assert refused.rule == "cycle"
-    assert {
-        "requires": f"configurations[{HUB_PROFILE}].device_settings.segments[0]"
-    } in (refused.data["waits_on"])
+    assert stacks_read(client) == [BRANCH_EDGE]
+    vpn = Path((FieldStep("segments"), ItemStep(GLOBAL_NAME), FieldStep("vpn")))
+    assert [(f.rule, f.severity, f.path) for f in planned.plan.findings] == [
+        ("layer", "refusal", vpn)
+    ]
 
 
 HUB_EDGE_TEMPLATE = "edges[$item].profile -> device_settings.segments[$segment]"

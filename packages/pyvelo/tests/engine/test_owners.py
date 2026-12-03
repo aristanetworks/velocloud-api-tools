@@ -164,7 +164,18 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         f"{ENGINE}.segments",
     }
     assert {
-        OWNER_OF[name] for name in ("FixedList", "RefersTo", "Provides", "Check")
+        OWNER_OF[name]
+        for name in (
+            "FixedList",
+            "RefersTo",
+            "Provides",
+            "Check",
+            "MostItems",
+            "UsedOnlyWhen",
+            "OnlyOnGlobalSegment",
+            "Related",
+            "Unique",
+        )
     } == {f"{ENGINE}.validate"}
     assert OWNER_OF["Requires"] == f"{ENGINE}.requires"
     assert owner_violations(sources) == []

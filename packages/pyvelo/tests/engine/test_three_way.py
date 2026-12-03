@@ -1156,7 +1156,7 @@ OSPF_AREA = Path(
 
 
 def _ospf_area_case() -> ThreeWayCase:
-    ctx = Context(Scope("edge", "deviceSettings"))
+    ctx = Context(Scope("profile", "deviceSettings"))
     stored: Json = {
         "models": {
             "edge5X0": {

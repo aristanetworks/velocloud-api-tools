@@ -34,6 +34,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import Lenient, RefersTo
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine import annotations as rules
 
 from .common import (
     DhcpServerOption,
@@ -103,14 +104,33 @@ def _normalize_ospf_area(v: Any) -> Any:
     return v
 
 
+def _one_area(v: object) -> object:
+    return [0] if v in ("", "0", 0, [], [0]) else v
+
+
+OspfAreaV4 = Annotated[
+    list[int | str],
+    BeforeValidator(_normalize_ospf_area),
+    Normalizer(_one_area),
+    Positional(),
+    rules.UsedOnlyWhen("enabled", (True,)),
+    rules.MostItems(1, least=1),
+    rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
+]
+OspfAreaV6 = Annotated[
+    list[int | str],
+    BeforeValidator(_normalize_ospf_area),
+    Normalizer(_one_area),
+    Positional(),
+    rules.UsedOnlyWhen("enabled", (True,)),
+    rules.MostItems(1, least=1),
+    rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
+]
+
+
 class RoutedInterfaceOspfBase(VcoModel):
     enabled: bool = False
-    area: Annotated[
-        list[int | str],
-        BeforeValidator(_normalize_ospf_area),
-        Normalizer(lambda v: [0] if v in ("", "0", 0, [], [0]) else v),
-        Positional(),
-    ] = Field(default_factory=lambda: [0])
+    area: OspfAreaV6 = Field(default_factory=lambda: [0])
     hello_timer: int = 10
     dead_timer: int = 40
     mode: OspfMode = "BCAST"
@@ -130,6 +150,7 @@ class RoutedInterfaceOspfBase(VcoModel):
 
 
 class RoutedInterfaceOspf(RoutedInterfaceOspfBase):
+    area: OspfAreaV4 = Field(default_factory=lambda: [0])
     authentication: bool = False
     authentication_id: Annotated[int | str, Alias("authId")] = 0
     authentication_passphrase: Annotated[str, Alias("authPassphrase"), Secret()] = ""
@@ -309,6 +330,10 @@ class RoutedInterfaceBase(VcoModel):
 
 
 class RoutedSubInterface(RoutedInterfaceBase):
+    ospf: Annotated[
+        RoutedInterfaceOspf,
+        rules.UsedOnlyWhen("subinterfaceType", ("SUB_INTERFACE",)),
+    ] = Field(default_factory=RoutedInterfaceOspf)
     subinterface_id: int
     subinterface_type: SubInterfaceType | MISSING
 

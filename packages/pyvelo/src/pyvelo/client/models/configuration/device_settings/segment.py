@@ -49,6 +49,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.engine import annotations as rules
 from pyvelo.engine.annotations import Readded
 
 from .common import (
@@ -259,9 +260,11 @@ class SegmentOspfArea(VcoModel):
 class SegmentOspfBase(VcoModel):
     aggregation: list[OspfAggregation] = Field(default_factory=list)
     enabled: bool = False
-    areas: Annotated[list[SegmentOspfArea], KeyField("id_", label="name")] = Field(
-        default_factory=list
-    )
+    areas: Annotated[
+        list[SegmentOspfArea],
+        KeyField("id_", label="name"),
+        rules.Provides("ospf6_area", key="id_", scope="segment"),
+    ] = Field(default_factory=list)
     default_routes: AdvertiseDefaultRoutes = "NONE"
     default_prefixes: bool = False
     bgp: OspfBgpConfig = Field(default_factory=OspfBgpConfig)
@@ -269,6 +272,11 @@ class SegmentOspfBase(VcoModel):
 
 
 class SegmentOspf(SegmentOspfBase):
+    areas: Annotated[
+        list[SegmentOspfArea],
+        KeyField("id_", label="name"),
+        rules.Provides("ospf_area", key="id_", scope="segment"),
+    ] = Field(default_factory=list)
     v6_detail: Annotated[SegmentOspfBase, Readded()] = Field(
         default_factory=SegmentOspfBase
     )
@@ -352,7 +360,9 @@ class BgpNeighbor(VcoModel):
     )
     enable_bfd: bool = False
     keepalive: str = "60"
-    holdtime: str = "180"
+    holdtime: Annotated[
+        str, rules.Related("at_least_times", ("holdtime", "keepalive"))
+    ] = "180"
     connect: str = "120"
     enable_md5: bool = False
     md5_password: Annotated[str, Secret()] = ""
@@ -414,7 +424,11 @@ class SegmentBgp(BgpBase):
     uplink_community: str | None = None
     is_edge: Annotated[bool, EdgeOnly] = True
     keepalive: Annotated[str, DefaultingScalar(str, default="60")] = "60"
-    holdtime: Annotated[str, DefaultingScalar(str, default="180")] = "180"
+    holdtime: Annotated[
+        str,
+        DefaultingScalar(str, default="180"),
+        rules.Related("at_least_times", ("holdtime", "keepalive"), factor=3),
+    ] = "180"
     enable_graceful_restart: bool = False
     gr_restart_time: Annotated[str, Alias("restarttime")] = "120"
     gr_stale_path_time: Annotated[str, Alias("stalepathtime")] = "300"
@@ -973,7 +987,9 @@ class DeviceSegment(VcoModel):
 
     bfd: SegmentBfd | MISSING = MISSING
     edge_direct: SegmentEdgeDirect | MISSING = MISSING
-    hub_interconnect: SegmentHubInterconnect | MISSING = MISSING
+    hub_interconnect: Annotated[
+        SegmentHubInterconnect | MISSING, rules.Layering("profile_only")
+    ] = MISSING
     handoff_controllers: Annotated[
         SegmentHandoffGateways | MISSING, Alias("handOffControllers")
     ] = MISSING
@@ -992,15 +1008,23 @@ class DeviceSegment(VcoModel):
         ),
     ]
     vrrp: SegmentVrrp | MISSING = MISSING
-    vpn: Annotated[SegmentVpn, ProfileOnly] = Field(default_factory=SegmentVpn)
-    multicast: SegmentMulticast | MISSING = MISSING
-    ospf: SegmentOspf | MISSING = MISSING
+    vpn: Annotated[SegmentVpn, ProfileOnly, rules.Layering("profile_only")] = Field(
+        default_factory=SegmentVpn
+    )
+    multicast: Annotated[SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment()] = (
+        MISSING
+    )
+    ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
     ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",))] = MISSING
-    routes: SegmentRoutes | MISSING = Field(default_factory=SegmentRoutes)
-    authentication: SegmentAuthentication | MISSING = MISSING
+    routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
+        default_factory=SegmentRoutes
+    )
+    authentication: Annotated[
+        SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
+    ] = MISSING
     nat: SegmentNat | MISSING = MISSING
     netflow: SegmentNetflow | MISSING = MISSING
     syslog: SegmentSyslog | MISSING = MISSING
-    dns: SegmentDns | MISSING = MISSING
+    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment()] = MISSING
     css: SegmentCss | MISSING = MISSING

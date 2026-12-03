@@ -28,6 +28,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine import annotations as rules
 
 from .common import (
     DhcpServerOption,
@@ -159,7 +160,19 @@ class LanOspf(VcoModel):
     enabled: bool = False
     override: Annotated[bool, OverrideFlag] = True
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
-    area: int | str = ""
+    area: Annotated[
+        int | str,
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
+    ] = ""
+
+
+class LanOspfV6(LanOspf):
+    area: Annotated[
+        int | str,
+        rules.UsedOnlyWhen("enabled", (True,)),
+        rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
+    ] = ""
 
 
 class LanDhcpRelayV6(VcoModel):
@@ -217,7 +230,7 @@ class LanV6Details(VcoModel):
     advertise: bool = True
     bind_edge_address: Literal[False] = False
     dhcp_server: LanDhcpServerV6 = Field(default_factory=LanDhcpServerV6)
-    ospf: LanOspf = Field(default_factory=LanOspf)
+    ospf: LanOspfV6 = Field(default_factory=LanOspfV6)
     override: Annotated[bool, OverrideFlag] = True
 
 
@@ -297,9 +310,9 @@ class LanManagement(VcoModel):
 
 class LanSettings(VcoModel):
     management: LanManagement = Field(default_factory=LanManagement)
-    management_traffic: EdgeManagementTraffic = Field(
-        default_factory=EdgeManagementTraffic
-    )
+    management_traffic: Annotated[
+        EdgeManagementTraffic, rules.Layering("edge_only")
+    ] = Field(default_factory=EdgeManagementTraffic)
     visibility: EdgeClientVisibility | MISSING = MISSING
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]], EdgeOnly, KeyField("name")
