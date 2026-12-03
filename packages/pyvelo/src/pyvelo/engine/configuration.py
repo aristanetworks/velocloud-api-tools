@@ -8,6 +8,7 @@ from typing import Final, Literal
 from pyvelo.engine.contracts import (
     RowIds,
     RowPlan,
+    RowRead,
     plan_row,
 )
 from pyvelo.engine.derive import RowKey
@@ -78,6 +79,7 @@ class _Planning:
     before: Mapping[str, Json]
     findings: list[Finding]
     bases: Mapping[str, Json]
+    reads: dict[str, RowRead]
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
@@ -87,7 +89,7 @@ class _Planning:
         unit = self.units[module]
         document = self.documents.get(module, {})
         try:
-            return plan_row(
+            found = plan_row(
                 module,
                 self.bases.get(module, unit.raw),
                 document,
@@ -98,10 +100,14 @@ class _Planning:
                 send_refs=unit.id is not None and module in ALWAYS_SEND_REFS,
                 ids=RowIds(self.configuration_id, unit.id),
                 extra=extra,
+                read=self.reads.get(module),
             )
         except DocumentError as error:
             self.findings.append(of_error(_unit_path(module), error))
             return None
+        if found.read is not None:
+            self.reads[module] = found.read
+        return found
 
     def derived(self, payloads: Mapping[str, Json]) -> dict[str, list[Edit]]:
         stored = {m: u.raw for m, u in self.units.items() if is_dict(u.raw)}
@@ -388,6 +394,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     stored_roles: Mapping[RoleKey, Json] = _NO_ROLES,
     in_use: Literal["refuse", "warn"] = "refuse",
     enterprise_id: int | None = None,
+    reads: Mapping[str, RowRead] | None = None,
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
     planning = _Planning(
@@ -401,6 +408,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         before or {},
         [],
         _bases(kind, units, profile or {}),
+        dict(reads or {}),
     )
     first = {m: planning.row(m) for m in units if m in documents}
     if refusals(planning.findings):

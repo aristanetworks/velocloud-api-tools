@@ -583,25 +583,33 @@ def _served(
     return found
 
 
-def _hubs_added(
+def _settings_row(
     unit: Unit | None,
     document: Json | None,
     ctx: Context,
     before: Json | None,
-    configuration_id: int,
-) -> frozenset[str]:
+    facts: Facts,
+) -> RowPlan | None:
     if unit is None or document is None:
-        return frozenset()
+        return None
     try:
-        row = plan_row(
+        return plan_row(
             "deviceSettings",
             unit.raw,
             document,
             replace(ctx, scope=Scope("profile", "deviceSettings")),
             refs=dict(unit.refs),
             before=before,
+            facts=facts,
         )
     except DocumentError:
+        return None
+
+
+def _hubs_added(
+    unit: Unit | None, row: RowPlan | None, configuration_id: int
+) -> frozenset[str]:
+    if unit is None or row is None:
         return frozenset()
     root = schema_of(MODULE_ROOTS["deviceSettings"])
     held = role_places(root, unit.raw, configuration_id)
@@ -688,17 +696,18 @@ async def plan_configuration_document(
     if configuration_id is None:
         raise LookupError("the configuration read has no ID to plan its save against")
     ctx = Context(names=registry, route_services=facts)
-    added = (
-        frozenset()
+    settings_row = (
+        None
         if edge
-        else _hubs_added(
+        else _settings_row(
             units.get("deviceSettings"),
             documents.get("deviceSettings"),
             ctx,
             (before or {}).get("deviceSettings"),
-            configuration_id,
+            facts,
         )
     )
+    added = _hubs_added(units.get("deviceSettings"), settings_row, configuration_id)
     edges, profile_segments = await _profile_segments(client, target, facts, added)
     stored_roles: Mapping[RoleKey, Json] = {}
     users: Mapping[tuple[int, str], tuple[int, ...]] = {}
@@ -723,5 +732,10 @@ async def plan_configuration_document(
         stored_roles=stored_roles,
         in_use=in_use,
         enterprise_id=target.enterprise_id,
+        reads=(
+            {}
+            if settings_row is None or settings_row.read is None
+            else {"deviceSettings": settings_row.read}
+        ),
     )
     return ConfigurationPlan(plan, units, configuration_id)

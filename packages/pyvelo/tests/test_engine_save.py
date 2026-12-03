@@ -48,11 +48,12 @@ from pyvelo.client.schemas import NetworkSegment
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
+from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
-from pyvelo.engine.document import named
+from pyvelo.engine.document import named, read_document
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
@@ -1407,3 +1408,23 @@ async def test_a_profile_plan_reads_the_stack_of_each_hub_it_adds() -> None:
     documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
     _ = await plan_configuration_document(client, TARGETS["profile"], documents)
     assert stacks_read(client) == [HUB_B.id]
+
+
+async def test_a_profile_plan_reads_its_device_settings_document_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = await _profile_with_a_used_hub()
+    added: Any = {
+        HUB_B.logical_id: {"_op": "add", "name": HUB_B.name, "type": "edgeHub"}
+    }
+    vpn: Any = {"hub_edges": {"vpn_hubs": added}}
+    documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
+    read: list[object] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        read.append(args[1])
+        return read_document(*args, **kwargs)
+
+    monkeypatch.setattr(contracts, "read_document", counted)
+    _ = await plan_configuration_document(client, TARGETS["profile"], documents)
+    assert read == [documents["deviceSettings"]]

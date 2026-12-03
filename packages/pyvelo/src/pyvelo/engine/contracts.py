@@ -36,6 +36,16 @@ UNIT: Final = Path(())
 
 
 @dataclass(frozen=True, slots=True)
+class RowRead:
+    """A document read against its stored data, before derived edits."""
+
+    reading: Reading
+    edits: tuple[Edit, ...]
+    payload: Json
+    change: Change | None
+
+
+@dataclass(frozen=True, slots=True)
 class RowPlan:
     reading: Reading
     edits: tuple[Edit, ...]
@@ -48,6 +58,7 @@ class RowPlan:
     findings: tuple[Finding, ...] = ()
     dropped: tuple[tuple[RowKey, Json], ...] = ()
     built: tuple[tuple[RowKey, Json], ...] = ()
+    read: RowRead | None = None
 
 
 def _no_key(_name: str, _row: Json) -> None:
@@ -134,6 +145,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     send_refs: bool = False,
     ids: RowIds | None = None,
     extra: Sequence[Edit] = (),
+    read: RowRead | None = None,
 ) -> RowPlan:
     if module not in MODULE_ROOTS:
         raise ValueError(f"no contract for module {module!r}")
@@ -146,18 +158,14 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     )
     keyed = key_of or (_no_key if facts is None else key_of_facts(facts))
     raw = with_row_values(root, raw, rows_read, keyed, layer)
-    change: Change | None = None
-    if before is None:
-        reading = read_document(root, document, raw, ctx=ctx)
-        edits = plan_edits(root, raw, reading, ctx.scope)
-        payload = apply(root, edits, raw, ctx.scope)
-    else:
-        change = three_way(root, before, document, raw, ctx=ctx)
-        if change.clashes:
-            raise _both_changed(root, change.clashes)
-        reading = Reading(change.payload, notes=change.notes)
-        payload = change.payload
-        edits = diff(root, raw, payload, ctx.scope)
+    if read is None:
+        read = _read(root, raw, document, ctx, before)
+    reading, edits, payload, change = (
+        read.reading,
+        read.edits,
+        read.payload,
+        read.change,
+    )
     if extra:
         payload = apply(root, extra, payload, ctx.scope)
         edits = diff(root, raw, payload, ctx.scope)
@@ -186,7 +194,23 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         findings,
         sent.dropped,
         sent.built,
+        read,
     )
+
+
+def _read(
+    root: Object, raw: Json, document: Json, ctx: Context, before: Json | None
+) -> RowRead:
+    if before is None:
+        reading = read_document(root, document, raw, ctx=ctx)
+        edits = plan_edits(root, raw, reading, ctx.scope)
+        return RowRead(reading, edits, apply(root, edits, raw, ctx.scope), None)
+    change = three_way(root, before, document, raw, ctx=ctx)
+    if change.clashes:
+        raise _both_changed(root, change.clashes)
+    payload = change.payload
+    reading = Reading(payload, notes=change.notes)
+    return RowRead(reading, diff(root, raw, payload, ctx.scope), payload, change)
 
 
 def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> Json:
