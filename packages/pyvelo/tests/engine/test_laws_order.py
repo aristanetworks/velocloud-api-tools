@@ -54,6 +54,7 @@ def orders(draw: st.DrawFn) -> Case:
             Job(
                 target,
                 needs_before=_facts(draw),
+                needs_at_write=_facts(draw),
                 creates=frozenset(_facts(draw)),
                 deletes=_facts(draw),
                 stops_pointing=_pointings(draw),
@@ -150,7 +151,13 @@ def test_each_jobs_needs_exist_before_its_round(case: Case) -> None:
     states = replay(case, rounds)
     for r, sent in enumerate(rounds):
         for i in sent:
-            assert set(case.jobs[i].needs_before) <= states[r].exists
+            job = case.jobs[i]
+            assert set(job.needs_before) <= states[r].exists
+            for fact in job.needs_at_write:
+                assert fact in states[r].exists or any(
+                    case.jobs[j].target == job.target and fact in case.jobs[j].creates
+                    for j in sent
+                )
 
 
 @given(orders())
@@ -198,7 +205,7 @@ def _waited_in(
         i
         for i in here
         if any(
-            case.jobs[i].creates & set(w.needs_before)
+            case.jobs[i].creates & {*w.needs_before, *w.needs_at_write}
             or any(f in w.deletes for f, _ in case.jobs[i].stops_pointing)
             for w in later
         )
@@ -213,6 +220,7 @@ def _waited_in(
             if any(
                 i in case.jobs[j].after
                 or any(f in case.jobs[j].deletes for f, _ in job.stops_pointing)
+                or job.creates & set(case.jobs[j].needs_at_write)
                 for j in waited
             ):
                 waited.add(i)
@@ -238,11 +246,32 @@ def test_a_module_job_nothing_waits_on_goes_in_its_targets_last_round(
             assert {i for i in sent if case.jobs[i].target == target} <= waited
 
 
+def _unmet_at_write(case: Case, state: State, index: int) -> list[int]:
+    job = case.jobs[index]
+    return [
+        f
+        for f in job.needs_at_write
+        if f not in job.needs_before and f not in state.exists
+    ]
+
+
+def _given_by(case: Case, index: int, fact: int, among: set[int]) -> bool:
+    return any(
+        case.jobs[j].target == case.jobs[index].target and fact in case.jobs[j].creates
+        for j in among
+    )
+
+
 def _blocked_on_its_own(
     case: Case, state: State, pending: set[int], index: int
 ) -> bool:
     job = case.jobs[index]
     if any(f not in state.exists for f in job.needs_before):
+        return True
+    if any(
+        not _given_by(case, index, f, pending)
+        for f in _unmet_at_write(case, state, index)
+    ):
         return True
     for fact, pointer in state.pointing:
         if fact not in job.deletes or (fact, pointer) in job.stops_pointing:
@@ -275,6 +304,10 @@ def _settled(case: Case, state: State, pending: set[int]) -> set[int]:
                 )
                 for fact, pointer in state.pointing
             )
+            or any(
+                not _given_by(case, i, f, ready)
+                for f in _unmet_at_write(case, state, i)
+            )
         }
         if not dropped:
             return ready
@@ -306,6 +339,8 @@ def _edges(case: Case) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
                 strict.add((i, t))
             if i == t:
                 continue
+            if other.creates & set(later.needs_at_write):
+                (loose if other.target == later.target else strict).add((i, t))
             if set(other.needs_before) & set(later.deletes):
                 strict.add((i, t))
             if any(f in later.deletes for f, _ in other.stops_pointing):
@@ -354,6 +389,11 @@ def _enforced(case: Case) -> tuple[set[tuple[int, int]], list[list[bool]]]:
             makers = [i for i, job in enumerate(jobs) if fact in job.creates]
             if fact not in case.exists and len(makers) == 1 and makers[0] != t:
                 strict.add((makers[0], t))
+        for fact in later.needs_at_write:
+            makers = [i for i, job in enumerate(jobs) if fact in job.creates]
+            if fact not in case.exists and len(makers) == 1 and makers[0] != t:
+                same = jobs[makers[0]].target == later.target
+                (loose if same else strict).add((makers[0], t))
         for i, other in enumerate(jobs):
             if i != t and set(other.needs_before) & set(later.deletes):
                 strict.add((i, t))
@@ -373,10 +413,13 @@ def _strictly_before(
 
 
 def _free_at_start(case: Case, target: str) -> bool:
+    own = [job for job in case.jobs if job.target == target]
+    given = case.exists | {f for job in own for f in job.creates}
     return all(
-        set(job.needs_before) <= case.exists and not job.deletes
-        for job in case.jobs
-        if job.target == target
+        set(job.needs_before) <= case.exists
+        and set(job.needs_at_write) <= given
+        and not job.deletes
+        for job in own
     )
 
 
@@ -389,11 +432,13 @@ def _premise(case: Case) -> bool:
     if any(
         f not in case.exists and f not in created
         for job in jobs
-        for f in job.needs_before
+        for f in (*job.needs_before, *job.needs_at_write)
     ):
         return False
     dropped = {pointing for job in jobs for pointing in job.stops_pointing}
     deleted = {f for job in jobs for f in job.deletes}
+    if any(f in deleted for job in jobs for f in job.needs_at_write):
+        return False
     if any(
         f in deleted and (f, p) not in dropped for f, p in _start_state(case).pointing
     ):
@@ -420,11 +465,14 @@ def _premise(case: Case) -> bool:
     )
 
 
-def _deletable(k: int, needs: list[tuple[int, ...]]) -> list[int]:
+def _deletable(
+    k: int, needs: list[tuple[int, ...]], at_write: list[tuple[int, ...]]
+) -> list[int]:
     return [
         f
         for f in FACTS
         if all(j < k for j, need in enumerate(needs) if j != k and f in need)
+        and not any(f in need for need in at_write)
     ]
 
 
@@ -436,15 +484,17 @@ def sendable(draw: st.DrawFn) -> Case:
     exists = frozenset(draw(st.sets(st.sampled_from(FACTS))))
     made = set(exists)
     needs: list[tuple[int, ...]] = []
+    at_write: list[tuple[int, ...]] = []
     creates: list[frozenset[int]] = []
     for _ in range(size):
         pool = sorted(made)
-        needs.append(
-            tuple(draw(st.lists(st.sampled_from(pool), unique=True, max_size=2)))
-            if pool
-            else ()
-        )
-        needed = {f for need in needs for f in need}
+        for drawn in (needs, at_write):
+            drawn.append(
+                tuple(draw(st.lists(st.sampled_from(pool), unique=True, max_size=2)))
+                if pool
+                else ()
+            )
+        needed = {f for need in (*needs, *at_write) for f in need}
         free = [f for f in FACTS if f not in needed]
         creates.append(
             frozenset(draw(st.sets(st.sampled_from(free), max_size=2)))
@@ -454,7 +504,7 @@ def sendable(draw: st.DrawFn) -> Case:
         made |= creates[-1]
     deletes: list[tuple[int, ...]] = []
     for k in range(size):
-        pool = _deletable(k, needs)
+        pool = _deletable(k, needs, at_write)
         deletes.append(
             tuple(draw(st.lists(st.sampled_from(pool), unique=True, max_size=2)))
             if pool
@@ -484,6 +534,7 @@ def sendable(draw: st.DrawFn) -> Case:
             Job(
                 targets[k],
                 needs_before=needs[k],
+                needs_at_write=at_write[k],
                 creates=creates[k],
                 deletes=deletes[k],
                 stops_pointing=frozenset(stops[k]),

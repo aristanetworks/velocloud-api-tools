@@ -3,11 +3,13 @@ from dataclasses import dataclass
 from typing import Final, cast
 
 from hub_helpers import Hub, backhaul_entry, backhaul_rule
-from hypothesis import given
+from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import PROPAGATION, CallStep, ModuleStep
 from pyvelo.engine.diff import Edit, EditError, apply, diff
 from pyvelo.engine.facts import EdgeFact, Facts
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.requires import holds
@@ -218,14 +220,58 @@ def _shuffled(case: Case) -> Case:
     )
 
 
+def _data(units: Mapping[str, Json]) -> dict[str, Json]:
+    return {
+        module: unit.get("data") if is_dict(unit) else None
+        for module, unit in units.items()
+    }
+
+
+def _ends(case: Case, stored: Mapping[str, Json]) -> dict[str, Json]:
+    return {
+        module: apply(
+            schema_of(MODULE_ROOTS[module]),
+            case.pending.get(module, ()),
+            data,
+            Scope("profile", module),
+        )
+        for module, data in stored.items()
+    }
+
+
+def precondition(case: Case) -> str | None:
+    stored = _data(case.state.units)
+    broken = judge_save("profile", stored, stored)
+    if broken:
+        return f"stored breaks {broken[0].rule}"
+    if _unmet(case.state):
+        return "stored breaks a requirement"
+    refused = refusals(judge_save("profile", stored, _ends(case, stored)))
+    if refused:
+        return f"refused: {refused[0].rule}"
+    return None
+
+
+@st.composite
+def valid_cases(draw: st.DrawFn) -> Case:
+    case = draw(cases())
+    reason = precondition(case)
+    if reason is not None:
+        event(f"invalid: {reason}")
+        reject()
+    event("valid")
+    return case
+
+
 @PROPERTY_SETTINGS
-@given(cases())
-def test_every_requirement_holds_between_rounds(case: Case) -> None:
+@given(valid_cases())
+def test_every_requirement_and_reference_holds_after_every_round(case: Case) -> None:
     plan = schedule(case.pending, case.roles, case.state)
-    states = _states(case, plan)
-    before = _unmet(states[0])
-    for state in states[1:]:
-        assert _unmet(state) <= before
+    stored = _data(case.state.units)
+    for state in _states(case, plan):
+        assert _unmet(state) == set()
+        found = judge_save("profile", stored, _data(state.units))
+        assert [f for f in found if f.rule == "reference_unknown"] == []
 
 
 @PROPERTY_SETTINGS

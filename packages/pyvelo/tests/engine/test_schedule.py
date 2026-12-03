@@ -816,6 +816,58 @@ def test_a_long_chain_of_new_segments_schedules_in_seconds(
     assert took < 3
 
 
+@pytest.mark.slow
+def test_a_thousand_rules_through_hubs_new_to_the_backhaul_lists_schedule_in_seconds() -> (  # noqa: E501 (a long test name)
+    None
+):
+    hubs = tuple(
+        Hub("edge", 100 + i, f"{i:08x}-0000-4000-8000-000000000000", f"Hub {i}")
+        for i in range(20)
+    )
+    many: list[Segment] = [
+        (
+            number,
+            f"Segment {number}",
+            f"{number:08x}-1111-4111-8111-111111111111",
+            900 + number,
+        )
+        for number in range(50)
+    ]
+    facts = Facts(
+        segments={s[0]: SegmentFact(s[3], s[1], s[2]) for s in many},
+        edges={h.logical_id: EdgeFact(h.id, h.name, profile=OTHER) for h in hubs},
+        profile_segments={OTHER: frozenset(s[0] for s in many)},
+    )
+
+    def rules(segment: Segment) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for index, hub in enumerate(hubs):
+            rule = backhaul_rule(f"Rule {index}", backhaul_entry(hub, SERVICE))
+            rule["ruleLogicalId"] = (
+                f"00000000-0000-4000-8000-{segment[0]:04d}{index:08d}"
+            )
+            found.append(rule)
+        return found
+
+    stored = {
+        "deviceSettings": segments(*(ds_with_vpn(s) for s in many)),
+        "QOS": segments(*(qos_entry(s) for s in many)),
+    }
+    wanted = {
+        "deviceSettings": segments(*(ds_with_vpn(s, backhaul=hubs) for s in many)),
+        "QOS": segments(*(qos_entry(s, rules=rules(s)) for s in many)),
+    }
+    held = {key(h, "hub", s): entry(h, "hub", s) for s in many for h in hubs}
+    pending = {m: edits(m, stored[m], wanted[m]) for m in wanted}
+    units = {m: unit(m, data) for m, data in stored.items()}
+    began = time.perf_counter()
+    plan = schedule(pending, (), SimState(units, held, facts))
+    took = time.perf_counter() - began
+    assert plan.findings == ()
+    assert [modules_of(r) for r in plan.rounds] == [["deviceSettings"], ["QOS"]]
+    assert took < 3
+
+
 def test_an_insert_sends_no_version() -> None:
     stored = {
         "deviceSettings": segments(ds_with_vpn(GLOBAL)),
