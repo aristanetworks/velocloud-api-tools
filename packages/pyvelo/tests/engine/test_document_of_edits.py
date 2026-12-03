@@ -156,11 +156,11 @@ def test_a_change_of_kind_writes_the_new_object_whole() -> None:
     assert doc == {"dslSettings": vdsl}
 
 
-def test_a_positional_list_edit_writes_the_list_value() -> None:
+def test_a_positional_list_edit_writes_each_item_whole() -> None:
     s: Json = {"hops": [{"address": "a", "weight": 1}, {"address": "b", "weight": 2}]}
     t: Json = {"hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]}
     doc = written(HOPS, s, t, UNSCOPED)
-    assert doc == {"hops": [{}, {"address": "c"}]}
+    assert doc == t
 
 
 def test_a_removed_field_with_a_default_writes_the_default() -> None:

@@ -87,8 +87,12 @@ EXPECTED: dict[str, Expected] = {
     "a change of kind": {
         "dslSettings": {"mode": "vdsl2", "properties": {"profile": "17a"}}
     },
-    "a positional list edit": {"hops": [{}, {"address": "c"}]},
-    "a positional list item added": {"hops": [{}, {"address": "c", "weight": 2}]},
+    "a positional list edit": {
+        "hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]
+    },
+    "a positional list item added": {
+        "hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]
+    },
     "a removed field with a default": {
         "qoe": {"video": {"latency": {"yellow": 25, "red": 65}}}
     },

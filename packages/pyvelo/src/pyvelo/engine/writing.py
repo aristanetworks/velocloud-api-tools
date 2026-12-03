@@ -86,6 +86,7 @@ from pyvelo.engine.schema import (
     List,
     Map,
     Object,
+    Positional,
     Union,
     Whole,
     node_objects,
@@ -512,6 +513,10 @@ class _Writer:
             inner = self.value(self.keyed_at(place, keys, a, i), a[i], b[j])
             shown = {} if isinstance(inner, Absent) else unparse(inner)
             if not is_dict(shown):
+                continue
+            held = bodies[j]
+            if isinstance(node.identity, Positional) and is_dict(held):
+                bodies[j] = _merged(held, shown)
                 continue
             item_at = item_place(place, AtStep(j))
             identity: dict[str, Json] = {}
