@@ -578,30 +578,31 @@ def _role_pointer(key: RoleKey) -> tuple[Fact, Pointer]:
     return HubListed(key), Pointer(ROLE_UNIT, fold(path), path)
 
 
-def _role_job(edit: RoleEdit) -> Job[Fact, Pointer]:
+def _role_job(edit: RoleEdit, *, sent: bool) -> Job[Fact, Pointer]:
+    """A role call's job; one never *sent* waits as a call would but changes no role."""
     key = edit.key
     if edit.after is not None:
         return Job(
             ROLE_UNIT,
             needs_before=(SegmentOn(key.configuration_id, key.segment_id),),
-            creates=frozenset({RoleEnabled(key)}),
-            starts_pointing=()
-            if role_call(edit, None) is None
-            else (_role_pointer(key),),
+            creates=frozenset({RoleEnabled(key)} if sent else ()),
+            starts_pointing=(_role_pointer(key),) if sent else (),
         )
-    if role_call(edit, None) is None:
-        return Job(ROLE_UNIT)
     gone = (key, *_released(key))
     return Job(
         ROLE_UNIT,
         deletes=tuple(sorted((RoleEnabled(g) for g in gone), key=fact_order)),
-        stops_pointing=frozenset(_role_pointer(g) for g in gone),
+        stops_pointing=frozenset(_role_pointer(g) for g in gone if sent),
     )
 
 
 def role_jobs(roles: Sequence[RoleEdit]) -> tuple[EditJob[RoleEdit, Fact], ...]:
     return tuple(
-        EditJob(edit, role_path(edit.key), _role_job(edit))
+        EditJob(
+            edit,
+            role_path(edit.key),
+            _role_job(edit, sent=role_call(edit, None) is not None),
+        )
         for edit in sorted(roles, key=lambda e: e.key)
     )
 
@@ -682,15 +683,10 @@ def jobs_of(
         marks=footprint,
         exists=start.exists,
         ordered=fact_order,
-        others=[call.job for call in calls],
+        others=[_role_job(call.edit, sent=True) for call in calls],
     )
-    # A call of unknown kind is never sent, so what it creates never exists;
-    # carving still joins it to what it would create.
     every: list[EditJob[Edit | RoleEdit, Fact]] = [
-        EditJob(call.edit, call.path, replace(call.job, creates=frozenset()))
-        if role_call(call.edit, None) is None
-        else EditJob(call.edit, call.path, call.job)
-        for call in calls
+        EditJob(call.edit, call.path, call.job) for call in calls
     ]
     every.extend(EditJob(job.edit, job.path, job.job) for job in edited)
     return Jobs(

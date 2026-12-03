@@ -1094,3 +1094,81 @@ def test_a_rule_added_before_a_stored_one_is_listed_in_list_order_when_stuck() -
             {"waits_on": [by_first, by_rule]},
         ),
     )
+
+
+DS_HUB_PATH: Final = Path(
+    (
+        FieldStep("segments"),
+        ItemStep(GLOBAL[1]),
+        FieldStep("vpn"),
+        FieldStep("edgeToEdgeHub"),
+        FieldStep("vpnHubs"),
+        ItemStep(HUB_A.logical_id),
+    )
+)
+
+
+def unknown_disable_case(*, hub_kept: bool, rule_kept: bool) -> Plan:
+    rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "QOS": segments(qos_entry(GLOBAL, rules=[rule])),
+    }
+    wanted = {"QOS": segments(qos_entry(GLOBAL, rules=[rule] if rule_kept else []))}
+    if not hub_kept:
+        wanted["deviceSettings"] = segments(ds_with_vpn(GLOBAL))
+    role_key = key(HUB_A, "hub")
+    other = {**entry(HUB_A, "hub"), "kind": "other"}
+    return plan_of(
+        stored, wanted, (RoleEdit(role_key, other, None),), held={role_key: other}
+    )
+
+
+def by_rule_cycle() -> Finding:
+    return Finding(
+        ROLE_UNIT_PATH,
+        HUB_ROLE_PATH,
+        "cycle",
+        "refusal",
+        {"waits_on": [{"referred_by": {"unit": "QOS", "path": RULE_HUB}}]},
+    )
+
+
+def by_role_cycle() -> Finding:
+    shown = f"hub_roles[{HUB_A.logical_id}, {CONFIG}, {GLOBAL[0]}, hub]"
+    return Finding(
+        Path((FieldStep("deviceSettings"),)),
+        DS_HUB_PATH,
+        "cycle",
+        "refusal",
+        {"waits_on": [{"referred_by": {"unit": "hub_roles", "path": shown}}]},
+    )
+
+
+def test_a_disable_of_unknown_kind_waits_on_a_rule_that_uses_the_hub() -> None:
+    plan = unknown_disable_case(hub_kept=True, rule_kept=True)
+    assert plan.rounds == ()
+    assert plan.findings == (by_rule_cycle(),)
+
+
+def test_a_hub_whose_disable_is_of_unknown_kind_stays_listed_while_a_rule_uses_it() -> (
+    None
+):
+    plan = unknown_disable_case(hub_kept=False, rule_kept=True)
+    assert plan.rounds == ()
+    assert plan.findings == (by_rule_cycle(), by_role_cycle())
+
+
+def test_a_disable_of_unknown_kind_is_refused_and_keeps_its_hub_listed() -> None:
+    plan = unknown_disable_case(hub_kept=False, rule_kept=False)
+    assert [modules_of(r) for r in plan.rounds] == [["QOS"], []]
+    assert plan.findings == (
+        Finding(
+            ROLE_UNIT_PATH,
+            HUB_ROLE_PATH,
+            "role_kind_unknown",
+            "refusal",
+            {"hub": HUB_A.logical_id, "role": "hub"},
+        ),
+        by_role_cycle(),
+    )
