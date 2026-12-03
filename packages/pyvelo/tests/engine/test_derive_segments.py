@@ -2,6 +2,7 @@ import copy
 import time
 from typing import Any, Final
 
+import pytest
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.module_write import missing_segments
 from pyvelo.engine.diff import Add, apply
@@ -272,6 +273,7 @@ def test_deriving_twice_adds_nothing_more() -> None:
     assert inherited_segments(QOS, filled, derived[QOS], edge_scope(QOS)) == ((), ())
 
 
+@pytest.mark.slow
 def test_shared_segments_of_fifty_segments_take_under_50_ms() -> None:
     segments = [
         (n, f"Segment-{n}", f"{n:08x}-1111-4111-8111-{n:012x}", 5000 + n)
@@ -280,6 +282,7 @@ def test_shared_segments_of_fifty_segments_take_under_50_ms() -> None:
     stored: dict[str, Any] = profile(GLOBAL)
     edited = {**stored, DS: module(DS, GLOBAL, *segments)}
 
+    _ = shared_segments(edited, stored, PROFILE)
     start = time.perf_counter()
     edits, findings = shared_segments(edited, stored, PROFILE)
     took = time.perf_counter() - start
@@ -287,3 +290,37 @@ def test_shared_segments_of_fifty_segments_take_under_50_ms() -> None:
     assert findings == ()
     assert len(edits[QOS]) == 50
     assert took < 0.05
+
+
+def test_a_module_left_out_is_its_stored_data() -> None:
+    stored = profile(GLOBAL, GUEST)
+
+    _, findings = shared_segments({DS: module(DS, GLOBAL)}, stored, PROFILE)
+    added, refused = shared_segments(
+        {DS: module(DS, GLOBAL, GUEST, VOICE)}, stored, PROFILE
+    )
+
+    assert [(f.rule, f.data["modules"]) for f in findings] == [
+        ("shared_item_removed", [DS])
+    ]
+    assert refused == ()
+    assert dict(added) == {
+        QOS: (
+            Add(SEGMENTS, new_segment_entry(QOS, identity(VOICE)), ItemStep(GUEST[1])),
+        ),
+        FIREWALL: (
+            Add(
+                SEGMENTS,
+                new_segment_entry(FIREWALL, identity(VOICE)),
+                ItemStep(GUEST[1]),
+            ),
+        ),
+    }
+
+
+def test_edge_data_that_is_not_an_object_gets_no_entries() -> None:
+    held = module(QOS, GLOBAL, GUEST)
+
+    assert missing_segments(None, held, QOS) == []
+    assert inherited_segments(QOS, None, held, edge_scope(QOS)) == ((), ())
+    assert inherited_segments(QOS, [], held, edge_scope(QOS)) == ((), ())

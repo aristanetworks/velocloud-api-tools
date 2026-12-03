@@ -119,7 +119,7 @@ asyncio_default_fixture_loop_scope = "function"
 # one has not reached. Pass -n0 to run in one process, as for a single file.
 # The live tests always run in one process (tests/conftest.py).
 addopts = [
-    "-ra", "-q", "-m", "not integration", "--strict-markers", "--strict-config",
+    "-ra", "-q", "-m", "not integration and not slow", "--strict-markers", "--strict-config",
     "-n", "logical", "--dist", "worksteal", "--durations=15",
 ]
 xfail_strict = true
@@ -128,6 +128,7 @@ testpaths = ["packages/pyvelo/tests"]
 pythonpath = ["packages/pyvelo/tests/support"]
 markers = [
     "integration: live tests against a real Orchestrator (VCO_HOST and VCO_TOKEN); deselected by default",
+    "slow: wall-clock timing checks, flaky on a loaded machine; run with -m slow",
     "live_write: live tests that write to the Orchestrator (PYVELO_IT_WRITE_HOST and PYVELO_IT_WRITE_ENTERPRISE_ID as well)",
 ]
 

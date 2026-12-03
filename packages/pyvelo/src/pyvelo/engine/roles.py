@@ -184,6 +184,12 @@ def _refused(listed: _Listed, rule: str, more: Mapping[str, Json]) -> Finding:
 
 
 def _looked_up(listed: _Listed, facts: Facts) -> Json | Finding:
+    if listed.segment_object is None:
+        data: dict[str, Json] = {
+            "hub": listed.key.hub,
+            "segment_id": listed.key.segment_id,
+        }
+        return Finding(Path(()), listed.path, "unknown_segment", "refusal", data)
     found = _found(listed, facts)
     if found is None:
         return _refused(listed, "unknown_hub", {})

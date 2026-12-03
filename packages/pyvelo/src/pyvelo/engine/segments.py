@@ -14,8 +14,8 @@ from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Field, schema_of
+from pyvelo.engine.templates import PACKAGE
 
-PACKAGE: Final = "pyvelo.client.models.configuration"
 TEMPLATE_FILE: Final = "new_segment_templates.json"
 TEMPLATE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
     {"deviceSettings": "deviceSettings", "QOS": "qos", "firewall": "firewall"}
@@ -220,7 +220,12 @@ def shared_segments(
     if scope.layer == "edge" or not group:
         return _NO_EDITS, ()
     source = group[0]
-    now = {m: _held(modules[m]) for m in group if m in modules}
+    given = {
+        m: modules[m] if m in modules else stored[m]
+        for m in group
+        if m in modules or m in stored
+    }
+    now = {m: _held(value) for m, value in given.items()}
     was = {m: _held(stored[m]) for m in group if m in stored}
     findings = [
         *_disagreements(was),
@@ -235,7 +240,7 @@ def shared_segments(
     ]
     edits: dict[str, tuple[Edit, ...]] = {}
     for module in group[1:]:
-        items = _items(modules.get(module))
+        items = _items(given.get(module))
         if module not in now or items is None:
             continue
         wanted = (
@@ -263,12 +268,13 @@ def _changes(before: Json, edge: Json, profile: list[int]) -> list[Finding]:
     ]
     # a save writes the segments the edge lacked as read after its own, in profile order
     placed = [n for n in profile if n in now and n not in was]
-    order = list(now)
-    wanted = [n for n in order if n not in placed] + placed
+    lacked = frozenset(placed)
+    at = {number: index for index, number in enumerate(now)}
+    wanted = [n for n in now if n not in lacked] + placed
     found.extend(
         _change(now[number][0], number, "move")
-        for number in placed
-        if order.index(number) != wanted.index(number)
+        for index, number in enumerate(wanted)
+        if number in lacked and at[number] != index
     )
     return found
 
@@ -291,7 +297,7 @@ def inherited_segments(
     ):
         return (), ()
     items, held = _items(edge), _items(profile)
-    if items is None or held is None:
+    if not is_dict(edge) or not is_dict(profile) or items is None or held is None:
         return (), ()
     if any(
         is_dict(e) and is_dict(e.get("segment")) and type(segment_id(e)) is not int

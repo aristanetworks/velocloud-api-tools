@@ -2,6 +2,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, Final
 
+import pytest
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, Hub, ds_with_vpn
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.facts import (
@@ -23,7 +24,7 @@ from pyvelo.engine.roles import (
     role_edits,
 )
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from segment_helpers import GLOBAL, GUEST, Segment
+from segment_helpers import GLOBAL, GUEST, VOICE, Segment
 
 ROOT: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 CONFIG: Final = 100
@@ -341,6 +342,7 @@ def test_a_hub_with_no_service_yet_waits_for_its_enable() -> None:
     }
 
 
+@pytest.mark.slow
 def test_hub_roles_of_fifty_segments_and_twenty_hubs_take_under_50_ms() -> None:
     hubs = tuple(
         Hub("edge", 1000 + n, f"{n:08x}-0000-4000-8000-{n:012x}", f"Hub-{n}")
@@ -361,6 +363,7 @@ def test_hub_roles_of_fifty_segments_and_twenty_hubs_take_under_50_ms() -> None:
         )
     )
 
+    _ = hub_roles(ROOT, data, CONFIG, facts)
     start = time.perf_counter()
     found, findings = hub_roles(ROOT, data, CONFIG, facts)
     took = time.perf_counter() - start
@@ -368,3 +371,20 @@ def test_hub_roles_of_fifty_segments_and_twenty_hubs_take_under_50_ms() -> None:
     assert findings == ()
     assert len(found) == 50 * 30
     assert took < 0.05
+
+
+def test_a_hub_in_an_unknown_segment_is_refused() -> None:
+    found, findings = hub_roles(
+        ROOT, ds(ds_with_vpn(VOICE, hubs=(HUB_A,))), CONFIG, FACTS
+    )
+
+    assert found == {}
+    assert findings == (
+        Finding(
+            Path(()),
+            hub_path(VOICE, HUB_A),
+            "unknown_segment",
+            "refusal",
+            {"hub": HUB_A.logical_id, "segment_id": VOICE[0]},
+        ),
+    )

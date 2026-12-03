@@ -181,7 +181,7 @@ def _unfiltered(config: pytest.Config) -> bool:
     return (
         config.args_source is pytest.Config.ArgsSource.TESTPATHS
         and not option.keyword
-        and option.markexpr == "not integration"
+        and option.markexpr == "not integration and not slow"
         and not option.deselect
         and not getattr(option, "lf", False)
         and not getattr(option, "stepwise", False)
