@@ -240,3 +240,24 @@ def _segments(count: int) -> list[Segment]:
         logical = f"{number:08d}-1111-4111-8111-111111111111"
         made.append((number + 10, f"Segment-{number}", logical, 5000 + number))
     return made
+
+
+def test_a_module_the_edge_lacks_is_inserted_with_the_profiles_segment_order() -> None:
+    stored = profile_of(GLOBAL, GUEST)
+    units = {
+        "QOS": Unit("QOS", IDS["QOS"], 5, stored["QOS"], {}),
+        "firewall": Unit("firewall", None, None, {}, {}),
+    }
+    rule: Json = {"_op": "add", "action": {"allow_or_deny": "deny"}, "match": {}}
+    documents: dict[str, Json] = {
+        "firewall": {"segments": {GUEST[1]: {"outbound": {"tmp": rule}}}}
+    }
+    found = plan_configuration(
+        "edge", CONFIG, units, documents, FACTS, CTX, profile=stored
+    )
+    assert refusals(found.findings) == ()
+    (step,) = flat(found)
+    assert step.insert
+    assert names_of(step.data) == [GLOBAL[1], GUEST[1]]
+    assert [r["name"] for r in step.data["segments"][1]["outbound"]] == ["tmp"]
+

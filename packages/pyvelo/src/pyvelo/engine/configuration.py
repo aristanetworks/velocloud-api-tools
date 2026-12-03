@@ -7,7 +7,7 @@ from typing import Final, Literal
 
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
-from pyvelo.engine.diff import Edit, Set, diff
+from pyvelo.engine.diff import Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
@@ -73,6 +73,7 @@ class _Planning:
     profile: Mapping[str, Json]
     before: Mapping[str, Json]
     findings: list[Finding]
+    bases: Mapping[str, Json]
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
@@ -84,7 +85,7 @@ class _Planning:
         try:
             return plan_row(
                 module,
-                unit.raw,
+                self.bases.get(module, unit.raw),
                 document,
                 self.ctx_of(module),
                 refs=dict(unit.refs),
@@ -107,7 +108,8 @@ class _Planning:
             return extra
         for module, payload in payloads.items():
             held = self.profile.get(module)
-            if held is None or payload == self.units[module].raw:
+            base = self.bases.get(module, self.units[module].raw)
+            if held is None or payload == base:
                 continue
             listed = is_dict(payload) and is_list(payload.get(SEGMENTS))
             added, refused = inherited_segments(
@@ -117,7 +119,7 @@ class _Planning:
                 else {**payload, SEGMENTS: []},
                 held,
                 Scope("edge", module),
-                before=self.units[module].raw,
+                before=base,
             )
             self.findings.extend(_with_unit(module, f) for f in refused)
             if added:
@@ -168,6 +170,23 @@ class _Planning:
         fix = repair_document(root, found)
         reading = read_document(root, fix, payload, ctx=ctx)
         return list(plan_edits(root, payload, reading, ctx.scope))
+
+
+def _bases(
+    kind: str, units: Mapping[str, Unit], profile: Mapping[str, Json]
+) -> dict[str, Json]:
+    found: dict[str, Json] = {}
+    for module, unit in units.items():
+        held = profile.get(module)
+        if kind != "edge" or unit.id is not None or held is None:
+            continue
+        empty: Json = (
+            {**unit.raw, SEGMENTS: []} if is_dict(unit.raw) else {SEGMENTS: []}
+        )
+        added, _ = inherited_segments(module, empty, held, Scope("edge", module))
+        if added:
+            found[module] = apply(_root(module), added, empty, Scope("edge", module))
+    return found
 
 
 def _conditional_backhaul(settings: Json) -> dict[int, bool]:
@@ -376,6 +395,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         profile or {},
         before or {},
         [],
+        _bases(kind, units, profile or {}),
     )
     first = {m: planning.row(m) for m in units if m in documents}
     if refusals(planning.findings):
