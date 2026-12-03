@@ -596,14 +596,6 @@ def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid() -
     ) not in refused
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a disabled wireless interface with no VLAN is refused, though the VCO "
-        "checks the VLANs of enabled interfaces only"
-    ),
-)
 def test_a_disabled_wireless_interface_with_no_vlan_is_valid() -> None:
     stored = _lan(
         [_network(1, "WLAN1")], [_port("WLAN1", 1, ssid="s", securityMode="Open")]
@@ -612,26 +604,46 @@ def test_a_disabled_wireless_interface_with_no_vlan_is_valid() -> None:
     ends["lan"]["interfaces"].append(
         _port("WLAN2", ssid="t", securityMode="Open", disabled=True)
     )
+    assert _refused(stored, ends) == set()
+
+
+def test_an_enabled_wireless_interface_with_no_vlan_is_refused() -> None:
+    stored = _lan(
+        [_network(1, "WLAN1")], [_port("WLAN1", 1, ssid="s", securityMode="Open")]
+    )
+    ends = copy_json(stored)
+    ends["lan"]["interfaces"].append(_port("WLAN2", ssid="t", securityMode="Open"))
+    assert ("lan.interfaces[WLAN2].vlanIds", "too_few_items") in _refused(stored, ends)
+
+
+def test_removing_a_network_an_enabled_interface_lists_is_refused() -> None:
+    stored = _lan([_network(1, "GE1"), _network(2)], [_port("GE1", 1, 2)])
+    ends = copy_json(stored)
+    del ends["lan"]["networks"][1]
     refused = _refused(stored, ends)
-    assert ("lan.interfaces[WLAN2].vlanIds", "too_few_items") not in refused
+    assert ("lan.interfaces[GE1].vlanIds[2]", "reference_unknown") in refused
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "removing a network that a disabled interface still lists is refused, "
-        "though the VCO checks the VLANs of enabled interfaces only"
-    ),
-)
+def test_a_disabled_trunk_port_untagged_outside_its_vlans_is_valid() -> None:
+    stored = _lan([_network(1, "GE1"), _network(2)], [_port("GE1", 1)])
+    ends = copy_json(stored)
+    trunk = {"portMode": "trunk", "untaggedVlan": 2, "disabled": True}
+    ends["lan"]["interfaces"].append(_port("GE2", 1, **trunk))
+    assert _refused(stored, ends) == set()
+    trunk["disabled"] = False
+    ends["lan"]["interfaces"][-1] = _port("GE2", 1, **trunk)
+    assert ("lan.interfaces[GE2].untaggedVlan", "relation_broken") in _refused(
+        stored, ends
+    )
+
+
 def test_removing_a_network_a_disabled_interface_lists_is_valid() -> None:
     stored = _lan(
         [_network(1, "GE1"), _network(2)], [_port("GE1", 1, 2, disabled=True)]
     )
     ends = copy_json(stored)
     del ends["lan"]["networks"][1]
-    refused = _refused(stored, ends)
-    assert ("lan.interfaces[GE1].vlanIds[2]", "reference_unknown") not in refused
+    assert _refused(stored, ends) == set()
 
 
 @pytest.mark.xfail(

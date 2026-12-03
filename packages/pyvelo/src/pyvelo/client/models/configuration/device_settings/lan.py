@@ -65,7 +65,11 @@ class LanInterfaceBase(VcoModel):
     cwp: bool = False
     disabled: bool = False
     l2: InterfaceL2 = Field(default_factory=InterfaceL2)
-    vlan_ids: Annotated[list[int], rules.RefersTo("vlan")] = Field(default_factory=list)
+    vlan_ids: Annotated[
+        list[int],
+        rules.RefersTo("vlan"),
+        rules.UsedOnlyWhen("disabled", unless=(True,)),
+    ] = Field(default_factory=list)
 
 
 WirelessSecurityMode = Literal["Open", "WPA2Enterprise", "WPA2Personal"]
@@ -106,7 +110,10 @@ def _none_to_vcsecret(v: Any) -> Any:
 class LanWirelessInterface(LanInterfaceBase):
     type_: Annotated[Literal["wireless"], Alias("type")] = "wireless"
     vlan_ids: Annotated[
-        list[int], rules.RefersTo("vlan"), rules.MostItems(1, least=1)
+        list[int],
+        rules.RefersTo("vlan"),
+        rules.MostItems(1, least=1),
+        rules.UsedOnlyWhen("disabled", unless=(True,)),
     ] = Field(default_factory=list)
     mac_allowlist: MacAllowList = Field(default_factory=MacAllowList)
     radius_acl_check: bool = False

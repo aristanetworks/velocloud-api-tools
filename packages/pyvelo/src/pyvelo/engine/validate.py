@@ -359,13 +359,7 @@ class _Walk:
         held = named.held_value(value)
         return default_of(named, self.scope) if isinstance(held, Absent) else held
 
-    def active(
-        self,
-        found: Field,
-        at: tuple[Object, dict[str, Json]],
-        held: Value,
-        trail: _Trail,
-    ) -> bool:
+    def used(self, found: Field, at: tuple[Object, dict[str, Json]]) -> bool:
         used = found.annotation(UsedOnlyWhen)
         if used is None:
             return True
@@ -375,15 +369,33 @@ class _Walk:
             held = not isinstance(now, Absent)
             return held and any(same_json(now, v) for v in values)
 
-        if (used.values and not among(used.values)) or among(used.unless):
+        return not ((used.values and not among(used.values)) or among(used.unless))
+
+    def active(
+        self,
+        found: Field,
+        at: tuple[Object, dict[str, Json]],
+        held: Value,
+        trail: _Trail,
+    ) -> bool:
+        if not self.used(found, at):
             return False
-        if used.required and (isinstance(held, Absent) or held in (None, "")):
+        used = found.annotation(UsedOnlyWhen)
+        if (
+            used is not None
+            and used.required
+            and (isinstance(held, Absent) or held in (None, ""))
+        ):
             self.found.append(Violation(_path(trail), "active_field_missing"))
         return True
 
     def related(
         self, related: Related, at: tuple[Object, dict[str, Json]], trail: _Trail
     ) -> None:
+        node = at[0]
+        named = [node.by_wire_or_key.get(wire) for wire in related.fields]
+        if any(f is not None and not self.used(f, at) for f in named):
+            return
         values = [self.sibling(at, wire) for wire in related.fields]
         held: list[Json] = [
             v for v in values if not isinstance(v, Absent) and v is not None
