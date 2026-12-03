@@ -21,15 +21,12 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
-from pyvelo.engine.schedule import SimState, schedule
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
-from tracked_pointers import states_of, tracked_and_read
 
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -789,43 +786,6 @@ def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
     reading = read_document(root, doc, stored, ctx=Context(scope))
     edits = plan_edits(root, stored, reading, scope)
     assert stated(root, doc, stored, scope).unheld(edits) == []
-
-
-def test_removing_the_first_of_two_subinterfaces_moves_the_tracked_pointer() -> None:
-    def stored(subinterfaces: list[Json]) -> Json:
-        routed: Json = {"name": "GE3", "segmentId": -1, "subinterfaces": subinterfaces}
-        return {
-            "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
-            "models": {"edge1000qat": {"routedInterfaces": [routed]}},
-        }
-
-    first: Json = {
-        "subinterfaceId": 1,
-        "segmentId": -1,
-        "subinterfaceType": "SUB_INTERFACE",
-    }
-    second: Json = {
-        "subinterfaceId": 2,
-        "segmentId": 0,
-        "subinterfaceType": "SUB_INTERFACE",
-    }
-    raw = stored([first, second])
-    pending = {
-        "deviceSettings": diff(
-            DS, raw, stored([second]), Scope("profile", "deviceSettings")
-        )
-    }
-    unit: Json = {"id": 11, "version": 1, "configurationId": 100, "data": raw}
-    state = SimState(
-        {"deviceSettings": unit}, {}, Facts(profile_segments={100: frozenset({0})})
-    )
-    plan = schedule(pending, (), state)
-    assert plan.rounds
-    assert refusals(plan.findings) == ()
-    pairs = tracked_and_read(pending, (), states_of(state, plan))
-    assert pairs
-    for tracked, read in pairs:
-        assert tracked == read
 
 
 def test_a_reordered_filter_without_an_action_is_refused() -> None:

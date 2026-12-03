@@ -15,6 +15,7 @@ from hub_helpers import (
     ds_with_vpn,
     hub_entry,
 )
+from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_module
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
@@ -47,6 +48,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from segment_helpers import GLOBAL, GUEST, Segment, firewall_entry, qos_entry
+from tracked_pointers import states_of, tracked_and_read
 
 CONFIG: Final = 100
 OTHER: Final = 200
@@ -1530,7 +1532,7 @@ def _subinterfaces(*items: tuple[int, int]) -> Json:
         pytest.param(_subinterfaces((3, -1), (1, -1), (2, 0)), id="added ahead"),
     ],
 )
-def test_a_subinterface_naming_a_segment_shifted_by_an_edit_ahead_of_it_is_planned(
+def test_a_keyed_subinterface_naming_a_segment_behind_an_edit_is_planned(
     wanted: Json,
 ) -> None:
     stored = _subinterfaces((1, -1), (2, 0))
@@ -1690,6 +1692,32 @@ def test_no_device_settings_write_lists_a_backhaul_or_bridge_hub_off_the_hub_lis
             for name in ("backHaulEdges",):
                 assert {h["logicalId"] for h in vpn[name]} <= hubs
             assert {h["logicalId"] for h in vpn["edgeToEdgeDetail"]["vpnHubs"]} <= hubs
+
+
+@pytest.mark.parametrize(
+    "wanted",
+    [
+        pytest.param(shifted(("b", 10)), id="removed ahead"),
+        pytest.param(shifted(("b", 10), ("a", NONE)), id="moved ahead"),
+        pytest.param(shifted(("c", NONE), ("a", NONE), ("b", 10)), id="added ahead"),
+    ],
+)
+def test_a_positional_item_naming_a_set_member_shifted_by_an_edit_ahead_is_planned(
+    wanted: Json,
+) -> None:
+    stored = shifted(("a", NONE), ("b", 10))
+    with with_shifted_module():
+        scope = Scope("profile", SHIFTED)
+        pending = {SHIFTED: diff(schema_of(ShiftedData), stored, wanted, scope)}
+        unit: Json = {"id": 11, "version": 1, "configurationId": 100, "data": stored}
+        state = SimState({SHIFTED: unit}, {}, Facts())
+        plan = schedule(pending, (), state)
+        assert refusals(plan.findings) == ()
+        assert len(plan.rounds) == 1
+        pairs = tracked_and_read(pending, (), states_of(state, plan))
+    assert pairs
+    for tracked, read in pairs:
+        assert tracked == read
 
 
 def test_disabling_ospf_on_a_routed_interface_is_sent() -> None:

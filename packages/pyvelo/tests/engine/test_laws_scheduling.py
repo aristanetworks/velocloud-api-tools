@@ -1,11 +1,13 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, cast
 
+import pytest
 from attribution import dropped
 from hub_helpers import Hub, backhaul_entry, backhaul_rule
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from positional_module import NONE, SHIFTED, shifted, with_shifted_module
 from pyvelo.client.models.configuration.device_settings.families import FAMILIES
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
@@ -13,6 +15,7 @@ from pyvelo.engine.diff import Edit, EditError, apply, diff
 from pyvelo.engine.emit import Step, emit
 from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.jobs import root_of
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import order
 from pyvelo.engine.places import Scope
@@ -25,13 +28,11 @@ from pyvelo.engine.roles import (
     removed_with,
 )
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
-from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import (
     GLOBAL,
     GUEST,
     VOICE,
     Segment,
-    ds_entry,
     firewall_entry,
     qos_entry,
 )
@@ -42,7 +43,7 @@ from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
 
 CONFIG: Final = 100
 DS: Final = "deviceSettings"
-SCHEDULED: Final = (*LAW_MODULES, DS)
+SCHEDULED: Final = (*LAW_MODULES, DS, SHIFTED)
 OTHER: Final = 200
 HUBS: Final = (
     "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1",
@@ -141,27 +142,21 @@ def _hubbed(draw: st.DrawFn) -> Mapping[int, Mapping[int, str]]:
     }
 
 
-def _routed(subinterfaces: Sequence[tuple[int, int]]) -> Json:
-    items: list[Json] = [
-        {"subinterfaceId": n, "segmentId": s, "subinterfaceType": "SUB_INTERFACE"}
-        for n, s in subinterfaces
-    ]
-    routed: Json = {"name": "GE3", "segmentId": -1, "subinterfaces": items}
-    return {
-        "segments": [ds_entry(segment) for segment in TYPED],
-        "models": {"edge1000qat": {"routedInterfaces": [routed]}},
-    }
+@pytest.fixture(autouse=True, scope="module")
+def _shifted_module() -> Iterator[None]:
+    with with_shifted_module():
+        yield
 
 
 @st.composite
-def _shuffled_subinterfaces(draw: st.DrawFn) -> tuple[Json, Json]:
-    named = st.sampled_from((-1, *SEGMENTS))
-    numbers = draw(st.lists(st.integers(1, 6), max_size=5, unique=True))
-    held = [(n, draw(named)) for n in numbers]
+def _shuffled_items(draw: st.DrawFn) -> tuple[Json, Json]:
+    named = st.sampled_from((NONE, 10, 20))
+    names = draw(st.lists(st.sampled_from("abcdef"), max_size=5, unique=True))
+    held = [(n, draw(named)) for n in names]
     kept = [item for item in held if draw(st.booleans())]
-    added = [(n, draw(named)) for n in range(7, 7 + draw(st.integers(0, 2)))]
+    added = [(n, draw(named)) for n in ("x", "y")[: draw(st.integers(0, 2))]]
     wanted = draw(st.permutations([*kept, *added]))
-    return _routed(held), _routed(wanted)
+    return shifted(*held), shifted(*wanted)
 
 
 def _network_renamed(value: Json) -> Json:
@@ -175,9 +170,9 @@ def _network_renamed(value: Json) -> Json:
 
 @st.composite
 def _typical(draw: st.DrawFn, module: str) -> tuple[Json, Json]:
+    if module == SHIFTED:
+        return draw(_shuffled_items())
     if module == DS:
-        if draw(st.booleans()):
-            return draw(_shuffled_subinterfaces())
         rng = draw(st.randoms(use_true_random=False))
         family = draw(st.sampled_from(sorted(FAMILIES)))
         raw = ds_typical(rng, "profile", family, draw(st.integers(0, 2)))
@@ -195,8 +190,8 @@ def cases(draw: st.DrawFn) -> Case:
     units: dict[str, Json] = {}
     pending: dict[str, tuple[Edit, ...]] = {}
     for index, module in enumerate(modules):
-        root = schema_of(MODULE_ROOTS[module])
-        if module == DS or draw(st.booleans()):
+        root = root_of(module)
+        if module in {DS, SHIFTED} or draw(st.booleans()):
             raw, edited = draw(_typical(module))
         else:
             raw, edited = draw(raw_and_edits(root, max_depth=5))
@@ -279,7 +274,7 @@ def _data(units: Mapping[str, Json]) -> dict[str, Json]:
 def _ends(case: Case, stored: Mapping[str, Json]) -> dict[str, Json]:
     return {
         module: apply(
-            schema_of(MODULE_ROOTS[module]),
+            root_of(module),
             case.pending.get(module, ()),
             data,
             Scope("profile", module),
@@ -335,7 +330,7 @@ def test_the_plan_does_not_depend_on_the_order_given(case: Case) -> None:
 def _left(case: Case, last: SimState) -> Case:
     pending: dict[str, tuple[Edit, ...]] = {}
     for module, edits in case.pending.items():
-        root = schema_of(MODULE_ROOTS[module])
+        root = root_of(module)
         scope = Scope("profile", module)
         stored = case.state.units[module]
         held = last.units[module]
