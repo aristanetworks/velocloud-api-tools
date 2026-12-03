@@ -371,29 +371,6 @@ _PF: Json = {"type": "port_forwarding"}
     strict=True,
     raises=AssertionError,
     reason=(
-        "a reading fault, atypical: with a firewall rule named as another rule's "
-        "ruleLogicalId, a delete of that name removes the named rule on the first "
-        "read and the other rule by its ID on the second"
-    ),
-)
-def test_a_delete_of_a_name_another_rule_holds_as_its_id_reads_twice_alike() -> None:
-    root, scope = schema_of(FirewallData), Scope("profile", "firewall")
-    held: Json = {
-        "inboundV6": [
-            {"name": "b", "match": {}, "action": _PF, "ruleLogicalId": "a"},
-            {"name": "a", "match": {}, "action": _PF},
-        ]
-    }
-    doc: Json = {"inboundV6": {"a": {"_op": "delete"}}}
-    ctx = Context(scope)
-    once = target(root, doc, held, ctx=ctx)
-    assert diff(root, once, target(root, doc, once, ctx=ctx), scope) == ()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
         "a composer fault, atypical: a rename of a stored rule to a name, a delete "
         "of that name and a re-add of it read with the rule's ID kept in one "
         "bracketing and not in the other"

@@ -140,10 +140,6 @@ def admits(node: List, siblings: Sequence[Json], item: Json) -> bool:
         other_key, other_alt = _identity_of(node, sibling)
         if other_key == key or (alt is not None and other_alt == alt):
             return False
-        if (alt is not None and (alt,) == other_key) or (
-            other_alt is not None and (other_alt,) == key
-        ):
-            return False
     return True
 
 
