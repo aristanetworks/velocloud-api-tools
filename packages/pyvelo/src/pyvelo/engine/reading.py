@@ -741,6 +741,7 @@ class Reader:
         result = self.chosen(place, fields, stored, result)
         if result is None:
             return stored if is_dict(stored) else {}
+        result = self.stubbed(obj, original, result)
         turned = (
             result
             if self.building
@@ -752,6 +753,15 @@ class Reader:
                 if flag.wire in stated and result.get(flag.wire) is not True:
                     raise DocumentError(at, "flag_contradicts")
         return turned
+
+    def stubbed(
+        self, obj: Object, original: Value, result: dict[str, Json]
+    ) -> dict[str, Json]:
+        stub = obj.by_wire_or_key.get("ref")
+        if is_dict(original) or stub is None or stub.held_key(result) is not None:
+            return result
+        name = default_of(stub, self.scope)
+        return {**result, stub.wire: name} if isinstance(name, str) and name else result
 
     def cleared(
         self, place: Place, obj: Object, fields: Fields, stored: Value

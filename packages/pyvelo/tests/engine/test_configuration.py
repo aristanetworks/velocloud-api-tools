@@ -261,3 +261,24 @@ def test_a_module_the_edge_lacks_is_inserted_with_the_profiles_segment_order() -
     assert names_of(step.data) == [GLOBAL[1], GUEST[1]]
     assert [r["name"] for r in step.data["segments"][1]["outbound"]] == ["tmp"]
 
+
+def test_a_css_provider_made_on_a_segment_carries_its_ref_name() -> None:
+    stored = profile_of(GLOBAL)
+    settings = stored["deviceSettings"]
+    assert isinstance(settings, dict)
+    segments = settings["segments"]
+    assert isinstance(segments, list)
+    entry = segments[0]
+    assert isinstance(entry, dict)
+    entry["css"] = {}
+    documents: dict[str, Json] = {
+        "deviceSettings": {
+            "segments": {GLOBAL[1]: {"css": {"provider": {"logical_id": ""}}}}
+        }
+    }
+    found = plan(stored, documents)
+    assert refusals(found.findings) == ()
+    (step,) = flat(found)
+    assert step.data["segments"][0]["css"] == {
+        "provider": {"logicalId": "", "ref": "deviceSettings:css:provider"}
+    }
