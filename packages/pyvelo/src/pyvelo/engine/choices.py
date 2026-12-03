@@ -1663,12 +1663,36 @@ def deprecated_refused(
         given = _at(stated, entry.at)
         if isinstance(given, Pin):
             given = given.value
-        if (
-            isinstance(given, Given)
-            and same_json(given.value, entry.value)
-            and not _is(held_at(obj, stored, entry.at), entry.value)
-        ):
+        if isinstance(given, Given) and _newly(obj, entry, given.value, stored):
             raise DocumentError(given.path, "deprecated", entry.data)
+
+
+def _newly(obj: Object, entry: Deprecated, given: Value, stored: Value) -> bool:
+    return _is(given, entry.value) and not _is(
+        held_at(obj, stored, entry.at), entry.value
+    )
+
+
+def deprecated_set(
+    place: Place, scope: Scope | None, at: Path, value: Value, stored: Value
+) -> None:
+    """Refuse a set at *at*, in the item at *place*, that gives a deprecated value."""
+    table = _table(place, scope)
+    if table is None:
+        return
+    obj = cast("Object", place.node)
+    below = at.steps[len(place.path.steps) :]
+    for entry in table.deprecated:
+        steps = tuple(FieldStep(key) for key in entry.at)
+        if steps[: len(below)] != below:
+            continue
+        given: Value = value
+        for key in entry.at[len(below) :]:
+            given = given.get(key, ABSENT) if is_dict(given) else ABSENT
+        if _newly(obj, entry, given, stored):
+            raise DocumentError(
+                Path((*place.path.steps, *steps)), "deprecated", entry.data
+            )
 
 
 def hub_object(place: Place, scope: Scope | None) -> Object | None:

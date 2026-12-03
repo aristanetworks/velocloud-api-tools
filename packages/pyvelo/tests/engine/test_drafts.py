@@ -31,6 +31,9 @@ from pyvelo.engine.schema import List, Object, schema_of
 from pyvelo.engine.templates import template_for
 from pyvelo.engine.views import items, value_of
 
+from .document_support import qos
+from .test_target_lists import rule as target_rule
+
 GLOBAL: Json = {"segmentId": 0, "name": "Global Segment"}
 GUEST: Json = {"segmentId": 1, "name": "Guest"}
 SEGMENT = Path((FieldStep("segments"), ItemStep("Global Segment")))
@@ -38,6 +41,7 @@ OUTBOUND = SEGMENT.child(FieldStep("outbound"))
 FIREWALL = UnitKey("firewall", "profile")
 PROFILE_FW = Scope("profile", "firewall")
 QOS_PROFILE = UnitKey("QOS", "profile")
+AUTO_HUBS = "backhaulEdgesAutoSelection"
 
 
 def fw_rule(name: str, **extra: Json) -> dict[str, Json]:
@@ -153,6 +157,41 @@ def test_append_insert_and_add_before_give_add_edits_in_place() -> None:
     assert [
         cast("dict[str, Json]", e.item)["name"] for e in edits if isinstance(e, Add)
     ] == ["First", "Before Mail", "Last"]
+
+
+def test_a_rename_onto_a_name_another_item_holds_is_refused() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Mail"))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        with pytest.raises(DocumentError) as raised:
+            items(rules)["Web"].name = "Mail"
+        assert raised.value.rule == "exists"
+        assert raised.value.path == OUTBOUND.child(ItemStep("Mail"))
+        assert [r.name for r in rules] == ["Web", "Mail"]
+    assert d.edits() == {}
+
+
+def test_a_rename_onto_the_name_of_an_added_rule_is_refused_and_reads_back() -> None:
+    raw = firewall(fw_rule("Web"))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        _ = items(rules).add(rule(""), before="Web")
+        with pytest.raises(DocumentError) as raised:
+            items(rules)["Web"].name = ""
+        assert raised.value.rule == "exists"
+        assert raised.value.path == OUTBOUND.child(ItemStep(""))
+    assert names(d.edits()[FIREWALL]) == ["Add"]
+    drafted_reads_back(d, raw)
+
+
+def test_a_segment_id_another_segment_holds_is_refused() -> None:
+    with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
+        with pytest.raises(DocumentError) as raised:
+            fw.segment("Guest").segment.segment_id = 0
+        assert raised.value.rule == "exists"
+        assert raised.value.path == Path((FieldStep("segments"), ItemStep(0)))
+        assert fw.segment("Guest").segment.segment_id == 1
+    assert d.edits() == {}
 
 
 def test_adding_an_item_whose_key_exists_is_refused() -> None:
@@ -692,6 +731,22 @@ def test_a_partial_rule_put_in_place_of_another_is_completed() -> None:
     assert is_dict(added.item)
     assert set(template) <= set(added.item)
     drafted_reads_back(d, raw)
+
+
+def test_a_deprecated_choice_value_is_refused_at_the_line() -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
+        route = items(q.segment("Global Segment").rules)["a"].action
+        cfg = route.edge_to_cloud_route_action.route_cfg
+        with pytest.raises(DocumentError) as raised:
+            cfg.backhaul_edges_auto_selection = True
+        at = SEGMENT.child(FieldStep("rules")).child(ItemStep("a"))
+        for step in ("action", "edge2CloudRouteAction", "routeCfg", AUTO_HUBS):
+            at = at.child(FieldStep(step))
+        assert raised.value.rule == "deprecated"
+        assert raised.value.path == at
+        assert cfg.backhaul_edges_auto_selection is False
+    assert d.edits() == {}
 
 
 def test_a_list_of_layered_items_set_whole_gives_its_edits() -> None:

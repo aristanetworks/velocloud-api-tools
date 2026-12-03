@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import cast, final
 
+from pyvelo.engine import choices
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -52,7 +53,7 @@ from pyvelo.engine.pairing import (
     pair_items,
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.places import Layer, Place, entry_place, item_place
+from pyvelo.engine.places import Layer, Place, Scope, entry_place, item_place
 from pyvelo.engine.reading import read_added, read_field, read_item
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
@@ -196,6 +197,22 @@ def _same(a: Value, b: Value) -> bool:
 
 def _no_pin(path: Path) -> DocumentError:
     return DocumentError(path, "not_expressible", {"kind": "a_pin_with_no_value"})
+
+
+def _refuse_held(
+    place: Place,
+    scope: Scope,
+    item: Json,
+    held_by: tuple[list[Json], ListKeys],
+    skip: int = -1,
+) -> None:
+    items, index = held_by
+    key, alt = key_of(place, item, scope), alt_of(place, item, scope)
+    for named, by_alt in ((key, False), (alt, True)):
+        if named is None:
+            continue
+        if any(i != skip for i in index.holding(items, named, by_alt=by_alt)):
+            raise DocumentError(place.path.child(ItemStep(named)), "exists")
 
 
 @final
@@ -487,12 +504,14 @@ class _Unit:
         anchor = self.keyed(at, place)
         if anchor is None:
             now = self.read_back(at, place, after)
+            self.refuse_deprecated(at, place.path, now)
             if not (isinstance(before, Absent) and isinstance(now, Absent)):
                 self.change(at, Set(place.path, before, now))
             return
         old = copy_json(self.now(anchor.item))
         self.change(at, Set(place.path, before, after))
         try:
+            self.refuse_rename(at, anchor)
             if self.renamed(at, anchor, old):
                 return
             now = self.read_back(at, place, after)
@@ -501,6 +520,16 @@ class _Unit:
             raise
         if not _same(now, after):
             self.change(at, Set(self.below(anchor, place.path), after, now))
+
+    def refuse_deprecated(self, at: At, path: Path, value: Value) -> None:
+        anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
+        while anchor is not None:
+            if anchor.key is None:
+                found = Path(self.found(anchor))
+                item = Place(found, cast("List", anchor.place.node).item, None)
+                stored = self.stored.value_at(found)
+                choices.deprecated_set(item, at.scope, path, value, stored)
+            anchor = anchor.parent
 
     def below(self, anchor: _Anchor, path: Path) -> Path:
         return Path((*self.found(anchor), *path.steps[anchor.depth :]))
@@ -516,6 +545,16 @@ class _Unit:
         if not head or head[0] not in {FieldStep(c[0].wire) for c in chains}:
             return None
         return anchor
+
+    def refuse_rename(self, at: At, anchor: _Anchor) -> None:
+        items = self.json_at(Path(self.found(anchor)[:-1]))
+        item = self.now(anchor.item)
+        if not is_list(items):
+            return
+        index = self.locator.position(items, item, anchor.hint)
+        if index is not None:
+            keys = ListKeys(anchor.place, items, at.scope)
+            _refuse_held(anchor.place, at.scope, item, (items, keys), index)
 
     def renamed(self, at: At, anchor: _Anchor, old: Json) -> bool:
         list_place, scope = anchor.place, at.scope
@@ -766,14 +805,7 @@ class _Unit:
     def refuse_held(
         self, at: At, item: Json, held_by: tuple[list[Json], ListKeys], skip: int = -1
     ) -> None:
-        items, index = held_by
-        key, alt = key_of(at.place, item, at.scope), alt_of(at.place, item, at.scope)
-        for named, by_alt in ((key, False), (alt, True)):
-            if named is None:
-                continue
-            held_at = index.holding(items, named, by_alt=by_alt)
-            if any(i != skip for i in held_at):
-                raise DocumentError(at.place.path.child(ItemStep(named)), "exists")
+        _refuse_held(at.place, at.scope, item, held_by, skip)
 
     def as_stored(self, at: At, item: Json) -> Json:
         """*item* as its document reads where the stored list holds it by key or ID."""

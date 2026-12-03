@@ -116,6 +116,7 @@ __all__ = [
     "choice_cases",
     "choice_documents",
     "completed",
+    "completed_at",
     "conforms",
     "documents",
     "documents_and_edits",
@@ -449,6 +450,10 @@ def _one_family(
 
 def completed(root: Object, value: Json, scope: Scope, held: Value = ABSENT) -> Json:
     return _completed(root_place(root), value, scope, held)
+
+
+def completed_at(place: Place, value: Json, scope: Scope, held: Value = ABSENT) -> Json:
+    return _completed(place, value, scope, held)
 
 
 def _required(named: Field | None) -> bool:
