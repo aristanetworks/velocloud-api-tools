@@ -1,8 +1,9 @@
 import functools
-from typing import Literal
+from typing import Literal, cast
 
 from pyvelo.engine import legacy
 from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
+from pyvelo.engine.diff import differs
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -25,6 +26,7 @@ from pyvelo.engine.places import (
     object_children,
     variant,
 )
+from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     Field,
     Group,
@@ -224,6 +226,36 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     if not isinstance(default, Absent):
         return strip_owned(place, default, scope)
     return {}
+
+
+def runs_as(place: Place, edge: Value, profile: Value, new: Json, scope: Scope) -> bool:
+    """Whether the edge already runs with *new* at the inheritable field *place*."""
+    field = cast("Field", place.field)
+    runs = runs_with(field, edge, profile, scope)
+    if isinstance(runs, Absent):
+        return False
+    was, now = make_local(field, runs), make_local(field, new)
+    return not differs(place, was, now, scope)
+
+
+def group_source(
+    place: Place, edge: Value, profile: Value, scope: Scope, group: Group
+) -> Json:
+    """The value a member of *group* is made local with when the group becomes local."""
+    field = cast("Field", place.field)
+    source = runs_with(field, edge, profile, scope)
+    if source is None or isinstance(source, Absent):
+        source = _display_default(field, scope)
+    if source is None or isinstance(source, Absent):
+        raise DocumentError(place.path, "layer", {"group": group.name})
+    return source
+
+
+def group_copy(
+    place: Place, edge: Value, profile: Value, scope: Scope, group: Group
+) -> Json:
+    source = group_source(place, edge, profile, scope, group)
+    return make_local(cast("Field", place.field), strip_owned(place, source, scope))
 
 
 def group_of(obj: Object, field: Field) -> Group | None:

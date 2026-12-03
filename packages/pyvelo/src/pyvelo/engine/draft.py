@@ -29,6 +29,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.layers import (
     counterpart,
+    group_copy,
     group_of,
     inherit,
     inherits_here,
@@ -37,8 +38,8 @@ from pyvelo.engine.layers import (
     make_local,
     null_reads_as,
     refused_at,
+    runs_as,
     runs_local,
-    runs_with,
 )
 from pyvelo.engine.pairing import ListKeys, alt_of, key_of, value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
@@ -493,12 +494,12 @@ class _Unit:
         self.guard(at, at.place)
 
     def localized(self, slot: _Owned, group: Group | None) -> Json:
-        base = localize_base(slot.at.place, slot.old, slot.profile, slot.at.scope)
+        place, scope = slot.at.place, slot.at.scope
+        if group is not None:
+            return group_copy(place, slot.old, slot.profile, scope, group)
+        base = localize_base(place, slot.old, slot.profile, scope)
         if isinstance(base, Absent) or base is None:
-            if group is not None:
-                path = slot.at.place.path
-                raise DocumentError(path, "layer", {"group": group.name})
-            raise _no_pin(slot.at.place.path)
+            raise _no_pin(place.path)
         return make_local(slot.field, base)
 
     def group_local(
@@ -566,28 +567,18 @@ class _Unit:
         gone = {m.at.place.path for m in members}
         self.pins = [p for p in self.pins if self.now_at(p) not in gone]
 
-    def runs_as(self, slot: _Owned, new: Json) -> bool:
-        runs = runs_with(slot.field, slot.old, slot.profile, slot.at.scope)
-        if isinstance(runs, Absent):
-            return False
-        was = make_local(slot.field, runs)
-        now = make_local(slot.field, new)
-        return not differs(slot.at.place, was, now, slot.at.scope)
-
     def assign(self, at: At, value: object) -> None:
         obj, field = cast("Object", at.owner), cast("Field", at.place.field)
-        dumped = _dumped(at.place.path, lambda v: field_json(obj, field, v), value)
-        if dumped is None and null_reads_as(field, at.scope) == "inherit":
+        if value is None and null_reads_as(field, at.scope) == "inherit":
             return self.inherit(at)
+        dumped = _dumped(at.place.path, lambda v: field_json(obj, field, v), value)
         group, mine, members = self.members(at)
         new = make_local(field, dumped)
         if is_local(field, mine.old):
-            if isinstance(mine.old, Absent) or differs(
-                at.place, mine.old, new, at.scope
-            ):
+            if differs(at.place, cast("Json", mine.old), new, at.scope):
                 self.owned_changes([(mine, new)])
             return None
-        if self.runs_as(mine, new):
+        if runs_as(at.place, mine.old, mine.profile, new, at.scope):
             return None
         self.owned_changes(self.group_local(group, mine, members, new))
         return None

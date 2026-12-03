@@ -162,6 +162,24 @@ def test_a_place_inherited_after_its_pin_and_made_local_again_is_not_pinned() ->
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
+def test_a_none_on_a_local_place_inherits() -> None:
+    raw, profile = firewall(syslog_forwarding=False), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        syslog = fw.syslog_forwarding
+        fw.syslog_forwarding = None
+        assert not syslog.is_local
+    assert d.edits() == {EDGE_FW: (Set(SYSLOG, before=False, after=ABSENT),)}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_none_on_an_inheriting_place_is_no_edit() -> None:
+    raw, profile = firewall(), firewall(syslog_forwarding=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.syslog_forwarding = None
+    assert d.edits() == {}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
 def test_a_group_member_set_local_makes_the_group_local() -> None:
     raw, profile = firewall(), firewall(atp_enabled=True)
     security = default_of(
@@ -176,6 +194,22 @@ def test_a_group_member_set_local_makes_the_group_local() -> None:
         SECURITY: Set(SECURITY, ABSENT, after=security),
     }
     assert set(d.pins()[EDGE_FW]) == {ATP, SECURITY}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_group_member_whose_profile_holds_null_copies_the_profile_default() -> None:
+    raw = firewall()
+    profile = firewall(atp_enabled=True, securityFeatures=None)
+    security = default_of(
+        schema_of(FirewallData[Edge]).field("security_features"),
+        Scope("profile", "firewall"),
+    )
+    with fw_edge(raw, profile) as (fw, d):
+        fw.atp_enabled.set_local(False)
+    assert by_path(d.edits()[EDGE_FW]) == {
+        ATP: Set(ATP, ABSENT, after=False),
+        SECURITY: Set(SECURITY, ABSENT, after=security),
+    }
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
