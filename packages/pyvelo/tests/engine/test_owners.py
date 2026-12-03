@@ -143,6 +143,8 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         f"{ENGINE}.derive",
         f"{ENGINE}.roles",
         f"{ENGINE}.segments",
+        f"{ENGINE}.validate",
+        f"{ENGINE}.checks",
     } <= set(sources)
     assert {
         OWNER_OF["HubRole"],
@@ -152,6 +154,9 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         f"{ENGINE}.roles",
         f"{ENGINE}.segments",
     }
+    assert {
+        OWNER_OF[name] for name in ("FixedList", "RefersTo", "Provides", "Check")
+    } == {f"{ENGINE}.validate"}
     assert owner_violations(sources) == []
 
 

@@ -34,6 +34,7 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.device_settings import (
+    DeviceSegment,
     LoopbackOspf,
     RoutedInterfaceOspfBase,
 )
@@ -58,9 +59,11 @@ from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-e
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
+from pyvelo.engine import checks
 from pyvelo.engine.annotations import (
     OWNERS,
     Annotation,
+    Check,
     Default,
     Encoding,
     FixedList,
@@ -391,6 +394,24 @@ ENGINE_SEGMENT_LISTS: Mapping[
 )
 
 
+ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
+    MappingProxyType(
+        {
+            (DeviceSegment, "vpn"): tuple(
+                Check(fn.__name__, fn)
+                for fn in (
+                    checks.hub_list_needs_flag,
+                    checks.hub_repeated,
+                    checks.bridge_needs_hub,
+                    checks.hub_not_on_hub_list,
+                    checks.hubs_need_vpn,
+                )
+            )
+        }
+    )
+)
+
+
 ENGINE_FIXED_ONCE_STORED: Mapping[tuple[type[BaseModel], str], FixedOnceStored] = (
     MappingProxyType(
         {
@@ -612,6 +633,7 @@ def _annotations(
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))
+    out.extend(ENGINE_CHECKS.get((cls, attr), ()))
     if (most := _most_items(cls, attr)) is not None:
         out.append(most)
     out.extend(_read_markers(_MARKER_READERS, fi))

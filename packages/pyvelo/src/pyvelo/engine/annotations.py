@@ -111,6 +111,12 @@ class Provides:
 
 
 @dataclass(frozen=True, slots=True)
+class Check:
+    name: str
+    fn: Callable[[Json], tuple[str, ...]] = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class RefRow:
     name: str | None
     row_only: bool
@@ -184,6 +190,7 @@ type Annotation = (
     | FixedList
     | RefersTo
     | Provides
+    | Check
     | RefRow
     | HubRole
     | SharedAcross
@@ -210,6 +217,7 @@ OWNERS: Mapping[type, str] = {
     FixedList: "pyvelo.engine.validate",
     RefersTo: "pyvelo.engine.validate",
     Provides: "pyvelo.engine.validate",
+    Check: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
     HubRole: "pyvelo.engine.roles",
     SharedAcross: "pyvelo.engine.segments",

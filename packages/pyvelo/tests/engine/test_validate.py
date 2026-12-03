@@ -1,0 +1,484 @@
+import time
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Final
+
+import pytest
+from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn, hub_entry
+from pyvelo.client.models.configuration.device_settings import DeviceSegment
+from pyvelo.client.models.configuration.profile_segments import (
+    insert_defaults,
+    repaired_entry,
+)
+from pyvelo.config import hub_steps
+from pyvelo.engine.annotations import Check
+from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.findings import Finding
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list
+from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.records import Context
+from pyvelo.engine.repairs import stored_repairs
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.segments import template_entry
+from pyvelo.engine.validate import Violation, judge, provided, violations
+from segment_helpers import GLOBAL, GUEST, Segment, descriptor, ds_entry
+
+if TYPE_CHECKING:
+    from pyvelo.client.models.configuration.device_settings.segment import VpnHub
+
+DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
+QOS: Final = schema_of(MODULE_ROOTS["QOS"])
+PROFILE_DS: Final = Scope(layer="profile", module="deviceSettings")
+EDGE_DS: Final = Scope(layer="edge", module="deviceSettings")
+PROFILE_QOS: Final = Scope(layer="profile", module="QOS")
+UNIT: Final = Path((FieldStep("profile"),))
+DEFAULT_NAMES: Final = (
+    "Default-Internet-UDP",
+    "Default-Internet-Other",
+    "Default-Any-UDP",
+    "Default-Any-Other",
+)
+
+
+def vpn_path(segment: Segment = GLOBAL) -> Path:
+    return Path((FieldStep("segments"), ItemStep(segment[1]), FieldStep("vpn")))
+
+
+def segments_of(*entries: dict[str, Any]) -> Json:
+    return {"segments": list(entries)}
+
+
+def rules_of(names: tuple[str, ...]) -> list[Json]:
+    by_name = {rule["name"]: rule for rule in defaults_template()}
+    return [copy_json(by_name[name]) for name in names]
+
+
+def renamed(name: str, **changed: Json) -> Json:
+    rule = defaults_template()[0]
+    return {**rule, "name": name, **changed}
+
+
+def defaults_template() -> list[dict[str, Json]]:
+    entry = template_entry("QOS", descriptor(GLOBAL))
+    assert is_dict(entry)
+    held = entry["defaults"]
+    assert is_list(held)
+    return [rule for rule in held if is_dict(rule)]
+
+
+def defaults_of(payload: Json) -> list[dict[str, Json]]:
+    assert is_dict(payload)
+    segments = payload["segments"]
+    assert is_list(segments)
+    segment = segments[0]
+    assert is_dict(segment)
+    held = segment["defaults"]
+    assert is_list(held)
+    return [rule for rule in held if is_dict(rule)]
+
+
+def qos_segment(
+    segment: Segment, defaults: list[Json] | None, *rules: Json
+) -> dict[str, Json]:
+    entry: dict[str, Json] = {"segment": descriptor(segment), "rules": list(rules)}
+    if defaults is not None:
+        entry["defaults"] = defaults
+    return entry
+
+
+def defaults_path(segment: Segment = GLOBAL) -> Path:
+    return Path((FieldStep("segments"), ItemStep(segment[1]), FieldStep("defaults")))
+
+
+def backhaul_rule(name: str, hub: Hub) -> Json:
+    return {
+        "name": name,
+        "match": {},
+        "action": {
+            "routeType": "edge2Cloud",
+            "edge2CloudRouteAction": {
+                "routePolicy": "gateway",
+                "routeCfg": {
+                    "backhaulEdges": [
+                        {"type": hub.type_, "edgeLogicalId": hub.logical_id}
+                    ]
+                },
+            },
+        },
+    }
+
+
+def test_a_violation_as_read_is_a_warning_and_a_new_one_a_refusal() -> None:
+    kept = Violation(vpn_path(), "hub_repeated")
+    other_data = Violation(
+        vpn_path(), "reference_unknown", {"set": "segment", "value": 9}
+    )
+    as_read = Violation(vpn_path(), "reference_unknown", {"set": "segment", "value": 8})
+    moved = Violation(vpn_path(GUEST), "hub_repeated")
+
+    found = judge(UNIT, [kept, as_read], [kept, other_data, moved, as_read])
+
+    assert found == (
+        Finding(UNIT, vpn_path(), "hub_repeated", "warning"),
+        Finding(
+            UNIT,
+            vpn_path(),
+            "reference_unknown",
+            "refusal",
+            {"set": "segment", "value": 9},
+        ),
+        Finding(UNIT, vpn_path(GUEST), "hub_repeated", "refusal"),
+        Finding(
+            UNIT,
+            vpn_path(),
+            "reference_unknown",
+            "warning",
+            {"set": "segment", "value": 8},
+        ),
+    )
+
+
+def test_stored_data_that_breaks_a_rule_is_only_warned() -> None:
+    stored = segments_of(ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_A)))
+    before = violations(DS, stored, PROFILE_DS)
+
+    found = judge(UNIT, before, violations(DS, stored, PROFILE_DS))
+
+    assert [(f.rule, f.severity) for f in found] == [("hub_repeated", "warning")]
+
+
+def test_a_reference_to_nothing_is_found() -> None:
+    data: dict[str, Json] = {
+        "segments": [ds_entry(GLOBAL)],
+        "lan": {"networks": [{"name": "Corp", "vlanId": 1, "segmentId": 7}]},
+        "loopbackInterfaces": {"lo1": {"cidrIp": "10.0.0.1", "segmentId": 0}},
+    }
+
+    assert violations(DS, data, PROFILE_DS) == (
+        Violation(
+            Path(
+                (
+                    FieldStep("lan"),
+                    FieldStep("networks"),
+                    ItemStep(1),
+                    FieldStep("segmentId"),
+                )
+            ),
+            "reference_unknown",
+            {"set": "segment", "value": 7},
+        ),
+    )
+
+
+def test_a_value_the_reference_says_names_nothing_is_no_violation() -> None:
+    data: dict[str, Json] = {
+        "segments": [ds_entry(GLOBAL)],
+        "routedInterfaces": [{"name": "GE1", "segmentId": -1}],
+    }
+
+    assert violations(DS, data, PROFILE_DS) == ()
+
+
+def test_a_backhaul_hub_of_a_rule_is_looked_up_in_its_segment() -> None:
+    ds = segments_of(
+        ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,)),
+        ds_with_vpn(GUEST, hubs=(HUB_B,), backhaul=(HUB_B,)),
+    )
+    qos = segments_of(
+        qos_segment(GLOBAL, None, backhaul_rule("Via-A", HUB_A)),
+        qos_segment(GUEST, None, backhaul_rule("Via-A", HUB_A)),
+    )
+    sets = provided(DS, ds, PROFILE_DS)
+
+    (found,) = violations(QOS, qos, Scope(layer="edge", module="QOS"), sets)
+
+    assert found.rule == "reference_unknown"
+    assert found.data == {"set": "backhaul_hub", "value": HUB_A.logical_id}
+    assert found.path.steps[:2] == (FieldStep("segments"), ItemStep(GUEST[1]))
+
+
+def test_an_edge_network_naming_a_profile_segment_is_valid() -> None:
+    profile = segments_of(ds_entry(GLOBAL), ds_entry(GUEST))
+    edge: dict[str, Json] = {
+        "segments": [ds_entry(GLOBAL)],
+        "lan": {"networks": [{"name": "Guest", "vlanId": 2, "segmentId": GUEST[0]}]},
+    }
+
+    alone = violations(DS, edge, EDGE_DS)
+    composed = violations(DS, edge, EDGE_DS, provided(DS, profile, PROFILE_DS))
+
+    assert [v.rule for v in alone] == ["reference_unknown"]
+    assert composed == ()
+
+
+def test_the_template_defaults_break_no_rule() -> None:
+    data = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
+
+    assert violations(QOS, data, PROFILE_QOS) == ()
+
+
+def test_a_fixed_list_item_added_is_found() -> None:
+    extra = renamed("Mine")
+    data = segments_of(qos_segment(GLOBAL, [*rules_of(DEFAULT_NAMES), extra]))
+
+    assert violations(QOS, data, PROFILE_QOS) == (
+        Violation(defaults_path(), "fixed_list_item_added", {"key": "Mine"}),
+    )
+
+
+def test_a_fixed_list_item_removed_is_found() -> None:
+    data = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES[1:])))
+
+    assert violations(QOS, data, PROFILE_QOS) == (
+        Violation(
+            defaults_path(), "fixed_list_item_removed", {"key": DEFAULT_NAMES[0]}
+        ),
+    )
+
+
+def test_a_fixed_list_moved_is_found() -> None:
+    swapped = (DEFAULT_NAMES[1], DEFAULT_NAMES[0], *DEFAULT_NAMES[2:])
+    data = segments_of(qos_segment(GLOBAL, rules_of(swapped)))
+
+    assert violations(QOS, data, PROFILE_QOS) == (
+        Violation(defaults_path(), "fixed_list_order"),
+    )
+
+
+def test_a_segment_with_no_defaults_list_is_not_checked() -> None:
+    data = segments_of(qos_segment(GLOBAL, None))
+
+    assert violations(QOS, data, Scope(layer="edge", module="QOS")) == ()
+    assert violations(QOS, data, PROFILE_QOS) == ()
+    assert stored_repairs(QOS, data, PROFILE_QOS) == ()
+
+
+def hub_rules(entry: dict[str, Any]) -> list[str]:
+    return [v.rule for v in violations(DS, segments_of(entry), PROFILE_DS)]
+
+
+def test_a_hub_list_needs_its_flag() -> None:
+    added_while_off = ds_with_vpn(GLOBAL, hubs=(HUB_A,), hub_list_enabled=False)
+    on_and_empty = ds_with_vpn(GLOBAL, hub_list_enabled=True)
+
+    assert violations(DS, segments_of(added_while_off), PROFILE_DS) == (
+        Violation(vpn_path(), "hub_list_needs_flag"),
+    )
+    assert hub_rules(on_and_empty) == ["hub_flag_needs_list"]
+
+
+def test_no_hub_is_repeated() -> None:
+    assert hub_rules(ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_A))) == ["hub_repeated"]
+
+
+def test_a_bridge_needs_a_hub_when_edges_meet_through_hubs() -> None:
+    no_bridge = ds_with_vpn(
+        GLOBAL, hubs=(HUB_A,), edge_to_edge=True, cloud_gateway=False
+    )
+    bridged = ds_with_vpn(
+        GLOBAL, hubs=(HUB_A,), bridges=(HUB_A,), edge_to_edge=True, cloud_gateway=False
+    )
+
+    assert hub_rules(no_bridge) == ["bridge_needs_hub"]
+    assert hub_rules(bridged) == []
+
+
+def test_a_backhaul_or_bridge_hub_is_on_the_hub_list() -> None:
+    backhaul = ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_B,))
+    bridge = ds_with_vpn(GLOBAL, hubs=(HUB_A,), bridges=(HUB_B,))
+
+    assert hub_rules(backhaul) == ["hub_not_on_hub_list"]
+    assert hub_rules(bridge) == ["hub_not_on_hub_list"]
+
+
+def test_hubs_need_the_vpn_on() -> None:
+    off = ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,))
+
+    assert hub_rules(off) == ["hubs_need_vpn"]
+
+
+def test_a_segment_with_no_vpn_is_not_checked() -> None:
+    entry = ds_entry(GLOBAL)
+    del entry["vpn"]
+
+    assert hub_rules(entry) == []
+
+
+OLD_RULES: Final[Mapping[tuple[object, ...], str]] = {
+    (1, "filled"): "hub_list_needs_flag",
+    (1, "empty"): "hub_flag_needs_list",
+    (2,): "hub_repeated",
+    (3,): "bridge_needs_hub",
+    (4,): "hub_not_on_hub_list",
+    (5,): "hubs_need_vpn",
+}
+
+OLD_EXAMPLES: Final[Mapping[tuple[object, ...], dict[str, Any]]] = {
+    (1, "filled"): ds_with_vpn(GLOBAL, hubs=(HUB_A,), hub_list_enabled=False),
+    (1, "empty"): ds_with_vpn(GLOBAL, hub_list_enabled=True),
+    (2,): ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_A)),
+    (3,): ds_with_vpn(GLOBAL, hubs=(HUB_A,), edge_to_edge=True, cloud_gateway=False),
+    (4,): ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_B,)),
+    (5,): ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)),
+}
+
+
+def old_rules(entry: dict[str, Any]) -> list[tuple[object, ...]]:
+    segment = DeviceSegment.model_validate(entry)
+    vpn = segment.vpn
+    lists: dict[hub_steps.Role, list[VpnHub]] = {
+        "hub": vpn.hub_edges.vpn_hubs,
+        "bridge": vpn.edge_to_edge_detail.vpn_hubs,
+        "backhaul": vpn.backhaul_edges,
+    }
+    broken = hub_steps._broken_rules(segment, lists, None)  # pyright: ignore[reportPrivateUsage] (the old rules have no public name)
+    return [p.key[:2] if p.key[0] == 1 else p.key[:1] for p in broken]
+
+
+@pytest.mark.parametrize("old", list(OLD_RULES), ids=str)
+def test_each_old_hub_rule_has_a_check(old: tuple[object, ...]) -> None:
+    entry = OLD_EXAMPLES[old]
+
+    assert old_rules(entry) == [old]
+    assert hub_rules(entry) == [OLD_RULES[old]]
+
+
+def test_the_hub_checks_are_the_old_rules() -> None:
+    vpn = schema_of(DeviceSegment).by_wire_or_key["vpn"]
+    names = tuple(a.name for a in vpn.annotations if isinstance(a, Check))
+
+    assert names == (
+        "hub_list_needs_flag",
+        "hub_repeated",
+        "bridge_needs_hub",
+        "hub_not_on_hub_list",
+        "hubs_need_vpn",
+    )
+    assert set(OLD_RULES.values()) == {*names, "hub_flag_needs_list"}
+
+
+def test_missing_defaults_are_a_repair() -> None:
+    held = segments_of(
+        qos_segment(GLOBAL, rules_of((DEFAULT_NAMES[1], DEFAULT_NAMES[3])))
+    )
+
+    (repair,) = stored_repairs(QOS, held, PROFILE_QOS)
+    plan = plan_row("QOS", held, repair.fix, Context(PROFILE_QOS))
+
+    assert (repair.kind, repair.path) == ("defaults_missing", defaults_path())
+    assert repair.reason == {"missing": [DEFAULT_NAMES[0], DEFAULT_NAMES[2]]}
+    assert plan.changed
+    assert violations(QOS, plan.payload, PROFILE_QOS) == ()
+    assert stored_repairs(QOS, plan.payload, PROFILE_QOS) == ()
+    assert (
+        judge(
+            UNIT,
+            violations(QOS, held, PROFILE_QOS),
+            violations(QOS, plan.payload, PROFILE_QOS),
+        )
+        == ()
+    )
+
+
+def test_missing_defaults_take_the_segments_conditional_backhaul() -> None:
+    held = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES[1:])))
+
+    (repair,) = stored_repairs(
+        QOS, held, PROFILE_QOS, conditional_backhaul={GLOBAL[0]: True}
+    )
+    plan = plan_row("QOS", held, repair.fix, Context(PROFILE_QOS))
+    first = defaults_of(plan.payload)[0]
+    action = first["action"]
+
+    assert first["name"] == DEFAULT_NAMES[0]
+    assert is_dict(action)
+    assert action["allowConditionalBh"] is True
+
+
+def test_defaults_the_template_does_not_know_are_found_and_not_fixed() -> None:
+    extra = renamed("Mine", match={"dport_low": 1})
+    held = segments_of(qos_segment(GLOBAL, [*rules_of(DEFAULT_NAMES[1:]), extra]))
+
+    (repair,) = stored_repairs(QOS, held, PROFILE_QOS)
+
+    assert repair.kind == "defaults_missing"
+    assert repair.fix is None
+
+
+@pytest.mark.slow
+def test_violations_of_a_large_configuration_take_under_200_ms() -> None:
+    segments = [
+        (n, f"Segment-{n}", f"{n:08x}-1111-4111-8111-{n:012x}", 5000 + n)
+        for n in range(50)
+    ]
+    ds = segments_of(
+        *(ds_with_vpn(s, hubs=(HUB_A, HUB_B), backhaul=(HUB_A,)) for s in segments)
+    )
+    rules = [backhaul_rule(f"Rule-{n}", HUB_A) for n in range(1000)]
+    qos = segments_of(
+        qos_segment(segments[0], rules_of(DEFAULT_NAMES), *rules),
+        *(qos_segment(s, rules_of(DEFAULT_NAMES)) for s in segments[1:]),
+    )
+
+    _ = violations(DS, ds, PROFILE_DS)
+    start = time.perf_counter()
+    sets = provided(DS, ds, PROFILE_DS)
+    found = (*violations(DS, ds, PROFILE_DS), *violations(QOS, qos, PROFILE_QOS, sets))
+    took = time.perf_counter() - start
+
+    assert found == ()
+    assert took < 0.2
+
+
+def test_a_loopback_naming_a_segment_is_found_by_its_entry() -> None:
+    data: dict[str, Json] = {
+        "segments": [ds_entry(GLOBAL)],
+        "loopbackInterfaces": {"lo1": {"cidrIp": "10.0.0.1", "segmentId": 3}},
+    }
+
+    assert violations(DS, data, PROFILE_DS) == (
+        Violation(
+            Path(
+                (
+                    FieldStep("loopbackInterfaces"),
+                    EntryStep("lo1"),
+                    FieldStep("segmentId"),
+                )
+            ),
+            "reference_unknown",
+            {"set": "segment", "value": 3},
+        ),
+    )
+
+
+def test_a_hub_named_in_another_case_is_the_same_hub() -> None:
+    upper = {**hub_entry(HUB_A), "logicalId": HUB_A.logical_id.upper()}
+    entry = ds_with_vpn(GLOBAL, hubs=(HUB_A,))
+    entry["vpn"]["backHaulEdges"] = [upper]
+
+    assert hub_rules(entry) == []
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        DEFAULT_NAMES[1:],
+        DEFAULT_NAMES[:3],
+        (DEFAULT_NAMES[0], DEFAULT_NAMES[3]),
+        (DEFAULT_NAMES[2],),
+        (),
+    ],
+    ids=str,
+)
+def test_missing_defaults_are_placed_as_today(held: tuple[str, ...]) -> None:
+    items = rules_of(held)
+    data = segments_of(qos_segment(GLOBAL, items))
+    missing = [n for n in DEFAULT_NAMES if n not in held]
+
+    (repair,) = stored_repairs(QOS, data, PROFILE_QOS)
+    payload = plan_row("QOS", data, repair.fix, Context(PROFILE_QOS)).payload
+    today = insert_defaults(
+        list(items), [repaired_entry(n, conditional_backhaul=None) for n in missing]
+    )
+
+    assert defaults_of(payload) == today
