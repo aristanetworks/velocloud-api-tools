@@ -202,22 +202,18 @@ def test_a_profile_gets_no_inherited_entries() -> None:
     )
 
 
-def test_deleting_an_inherited_entry_is_refused() -> None:
+def test_deleting_an_inherited_entry_leaves_an_empty_one() -> None:
     held = module(QOS, GLOBAL, GUEST)
     before = module(QOS, GLOBAL, GUEST)
     edited = module(QOS, GLOBAL)
 
-    _, findings = inherited_segments(QOS, edited, held, edge_scope(QOS), before=before)
-
-    assert findings == (
-        Finding(
-            Path(()),
-            at(GUEST[1]),
-            "inherited_item",
-            "refusal",
-            {"segment": GUEST[1], "segment_id": GUEST[0], "change": "delete"},
-        ),
+    edits, findings = inherited_segments(
+        QOS, edited, held, edge_scope(QOS), before=before
     )
+
+    assert findings == ()
+    assert [e.item for e in edits] == missing_segments(edited, held, QOS)
+    assert [e.after for e in edits] == [ItemStep(GLOBAL[1])]
 
 
 def test_moving_an_inherited_entry_is_refused() -> None:

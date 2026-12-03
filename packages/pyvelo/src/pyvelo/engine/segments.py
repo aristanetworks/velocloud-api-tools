@@ -261,22 +261,16 @@ def _change(name: str, number: int, change: str) -> Finding:
 
 def _changes(before: Json, edge: Json, profile: list[int]) -> list[Finding]:
     was, now = _held(before), _held(edge)
-    found = [
-        _change(name, number, "delete")
-        for number, (name, _) in was.items()
-        if number in profile and number not in now
-    ]
     # a save writes the segments the edge lacked as read after its own, in profile order
     placed = [n for n in profile if n in now and n not in was]
     lacked = frozenset(placed)
     at = {number: index for index, number in enumerate(now)}
     wanted = [n for n in now if n not in lacked] + placed
-    found.extend(
+    return [
         _change(now[number][0], number, "move")
         for index, number in enumerate(wanted)
         if number in lacked and at[number] != index
-    )
-    return found
+    ]
 
 
 def inherited_segments(
