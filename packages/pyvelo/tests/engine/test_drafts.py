@@ -561,6 +561,60 @@ def test_deleting_while_iterating_visits_each_item_once() -> None:
     assert names(d.edits()[FIREWALL]) == ["Remove"] * 4
 
 
+BGP_EDGE: Json = {
+    "segments": [
+        {
+            "segment": GLOBAL,
+            "bgp": {
+                "enabled": True,
+                "ASN": "65000",
+                "neighbors": [{"neighborIp": "10.0.0.1", "neighborAS": "65001"}],
+            },
+        }
+    ]
+}
+INBOUND_IDS = Path(
+    (
+        FieldStep("segments"),
+        ItemStep("Global Segment"),
+        FieldStep("bgp"),
+        FieldStep("neighbors"),
+        ItemStep("10.0.0.1"),
+        FieldStep("inboundFilter"),
+        FieldStep("ids"),
+    )
+)
+
+
+def test_a_field_read_from_a_default_object_then_deleted_raises() -> None:
+    with edit_one(DeviceSettingsData, copy_json(BGP_EDGE), layer="edge") as (ds, _):
+        neighbor = cast("Any", ds.segments[0]).bgp.neighbors[0]
+        ids = neighbor.inbound_filter.ids
+        ids.append("f1")
+        assert list(ids) == ["f1"]
+        del neighbor.inbound_filter.ids
+        with pytest.raises(DocumentError) as read:
+            _ = list(ids)
+        stale(read, INBOUND_IDS)
+        with pytest.raises(DocumentError) as written:
+            ids.append("f2")
+        stale(written, INBOUND_IDS)
+
+
+def test_a_node_under_a_default_whose_container_is_written_then_deleted_raises() -> (
+    None
+):
+    with edit_one(DeviceSettingsData, copy_json(BGP_EDGE), layer="edge") as (ds, _):
+        neighbor = cast("Any", ds.segments[0]).bgp.neighbors[0]
+        ids = neighbor.inbound_filter.ids
+        neighbor.inbound_filter = cast("Any", {"ids": ["f1"]})
+        assert list(ids) == ["f1"]
+        del neighbor.inbound_filter.ids
+        with pytest.raises(DocumentError) as read:
+            _ = len(ids)
+        stale(read, INBOUND_IDS)
+
+
 @pytest.mark.slow
 def test_operations_on_a_5000_rule_list_do_not_rescan_it() -> None:
     raw = firewall(*(fw_rule(f"R{i}") for i in range(5000)))

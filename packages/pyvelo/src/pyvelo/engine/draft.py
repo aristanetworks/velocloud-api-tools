@@ -134,6 +134,21 @@ def _rebased(at: At, depth: int, prefix: tuple[Step, ...]) -> At:
     )
 
 
+def _paired(default: Json, placed: Json, found: dict[int, Json]) -> None:
+    if is_dict(default) and is_dict(placed):
+        found[id(default)] = placed
+        for key, value in default.items():
+            if key in placed:
+                _paired(value, placed[key], found)
+    elif is_list(default) and is_list(placed) and len(default) == len(placed):
+        found[id(default)] = placed
+        for value, held in zip(default, placed, strict=True):
+            _paired(value, held, found)
+
+
+type _Made = tuple[int | None, tuple[Step, ...]]
+
+
 def _stale(path: Path) -> DocumentError:
     return DocumentError(path, "no_item", {"stale": True})
 
@@ -144,6 +159,7 @@ class _Unit:
         "copies",
         "draft",
         "locator",
+        "made",
         "raw",
         "read",
         "touched",
@@ -160,6 +176,7 @@ class _Unit:
         self.copies: dict[int, Json] = {}
         self.version: int = 0
         self.read: dict[Path, Value] = {}
+        self.made: dict[_Made, tuple[Json, dict[int, Json]]] = {}
 
     def _open(self) -> None:
         if self.draft.closed:
@@ -177,7 +194,33 @@ class _Unit:
                 at = _rebased(at, anchor.depth, prefix)
         if at.stored and isinstance(self.json_at(at.place.path), Absent):
             raise _stale(at.place.path)
+        if at.defaults and not isinstance(at.default, Absent):
+            self.check_defaulted(at)
         return at
+
+    def made_key(self, at: At, path: Path) -> _Made:
+        anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
+        if anchor is None:
+            return None, path.steps
+        anchor.item = self.copies.get(id(anchor.item), anchor.item)
+        return id(anchor.item), path.steps[anchor.depth :]
+
+    def check_defaulted(self, at: At) -> None:
+        made = self.made.get(self.made_key(at, at.defaults[0][0]))
+        if made is None:
+            return
+        found = self.json_at(at.place.path)
+        real = made[1].get(id(at.default))
+        if isinstance(found, Absent) or (real is not None and found is not real):
+            raise _stale(at.place.path)
+
+    def created(self, at: At, path: Path, default: Json | None) -> None:
+        anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
+        found: dict[int, Json] = {}
+        if default is not None:
+            _paired(default, cast("Json", self.locator.value_at(path)), found)
+        key = self.made_key(at, path)
+        self.made[key] = (None if anchor is None else anchor.item, found)
 
     def found(self, anchor: _Anchor) -> tuple[Step, ...]:
         if anchor.version == self.version:
@@ -276,6 +319,10 @@ class _Unit:
             for made in reversed(done):
                 self.locator.change(Set(made.path, made.after, ABSENT))
             raise
+        for made in done:
+            self.created(at, made.path, cast("Json", made.after))
+        if isinstance(edit, Set) and isinstance(edit.before, Absent):
+            self.created(at, edit.path, None)
 
     def write(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
         self._open()
