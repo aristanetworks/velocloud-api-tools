@@ -83,6 +83,7 @@ class Located:
     path: Path
     set: SetKey
     member: Member
+    in_use: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +193,7 @@ class _Pending:
     refers: RefersTo
     value: Json
     segment: int | None
+    in_use: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +290,7 @@ class _Walk:
         self.found: list[Violation] = []
         self.provided: list[Located] = []
         self.repeats: list[Violation] = []
+        self.unused: int = 0
 
     def value(self, place: Place, value: Json, trail: _Trail, within: _Within) -> None:
         if not _reaches(place.node):
@@ -329,20 +332,38 @@ class _Walk:
             held = found.held_value(value)
             here = field_place(place, found)
             below = (*trail, FieldStep(found.wire))
-            if self.misplaced(here, held, below) or not (
-                self.inactive or self.active(found, (node, value), held, below)
-            ):
+            if self.misplaced(here, held, below):
                 continue
-            for annotation in found.annotations:
-                self.annotation(annotation, here, held, below, within)
-                if isinstance(annotation, Related):
-                    self.related(annotation, (node, value), below)
-            if isinstance(held, Absent) or not _reaches(found.node):
-                continue
-            if top and found.wire == SEGMENTS and is_list(held):
-                self.segments(here, held, below)
-            else:
-                self.value(here, held, below, within)
+            if self.inactive and not self.used(found, (node, value)):
+                self.unused += 1
+                try:
+                    self.walk_field(here, (node, value), (below, within), top=top)
+                finally:
+                    self.unused -= 1
+            elif self.inactive or self.active(found, (node, value), held, below):
+                self.walk_field(here, (node, value), (below, within), top=top)
+
+    def walk_field(
+        self,
+        here: Place,
+        holder: tuple[Object, dict[str, Json]],
+        at: tuple[_Trail, _Within],
+        *,
+        top: bool,
+    ) -> None:
+        found = cast("Field", here.field)
+        held = found.held_value(holder[1])
+        below, within = at
+        for annotation in found.annotations:
+            self.annotation(annotation, here, held, below, within)
+            if isinstance(annotation, Related):
+                self.related(annotation, holder, below)
+        if isinstance(held, Absent) or not _reaches(found.node):
+            return
+        if top and found.wire == SEGMENTS and is_list(held):
+            self.segments(here, held, below)
+        else:
+            self.value(here, held, below, within)
 
     def misplaced(self, place: Place, held: Value, trail: _Trail) -> bool:
         layer, found = self.scope.layer, place.field
@@ -481,7 +502,7 @@ class _Walk:
         else:
             values = [(trail, held)]
         self.pending.extend(
-            _Pending(at, refers, value, segment)
+            _Pending(at, refers, value, segment, in_use=not self.unused)
             for at, value in values
             if value is not None and value not in refers.none
         )
@@ -684,7 +705,12 @@ def located(
         if member is not None:
             segment = pending.segment if refers.scope == "segment" else None
             referred.append(
-                Located(_path(pending.trail), (refers.set, segment), member)
+                Located(
+                    _path(pending.trail),
+                    (refers.set, segment),
+                    member,
+                    in_use=pending.in_use,
+                )
             )
     return tuple(walk.provided), tuple(referred)
 

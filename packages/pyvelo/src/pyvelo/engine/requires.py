@@ -688,12 +688,24 @@ def _start(
     state: Simulated,
     config: int | None,
     marks: Callable[[str, Json], Footprint[Fact]],
+    unused: frozenset[Pointer] | None = None,
 ) -> Start[Fact, Pointer]:
     pointers = dict(pointers_of(state.units, marks))
     for key in sorted(state.roles):
         fact, pointer = _role_pointer(key)
         pointers[fact] = (*pointers.get(fact, ()), pointer)
-    return Start(_cached(Exists(state, config)), pointers, frozenset({ROLE_UNIT}))
+    exists = _cached(Exists(state, config))
+    return Start(exists, pointers, frozenset({ROLE_UNIT}), unused or frozenset())
+
+
+def _unused_at_end(ends: Mapping[str, Ends]) -> frozenset[Pointer]:
+    """The pointers each module's end state holds in fields it leaves unused."""
+    return frozenset(
+        Pointer(module, fold(at.path), at.path)
+        for module, at_end in ends.items()
+        for at in located(root_of(module), at_end.end, scope_of(module))[1]
+        if not at.in_use
+    )
 
 
 def start_of(state: Simulated, config: int | None) -> Start[Fact, Pointer]:
@@ -742,7 +754,7 @@ def jobs_of(
     order = read_order(state.units)
     modules = sorted((m for m in pending if m in MODULE_ROOTS), key=order.__getitem__)
     ends = ends_of(pending, state.units, modules)
-    start = _start(state, config, footprint)
+    start = _start(state, config, footprint, _unused_at_end(ends))
     calls = role_jobs(roles)
     edited = module_jobs(
         pending,
