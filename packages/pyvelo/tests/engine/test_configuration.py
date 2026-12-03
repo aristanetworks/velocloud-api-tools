@@ -4,6 +4,7 @@ from typing import Any, Final
 
 import pytest
 from hub_helpers import CLUSTER, HUB_A, MEMBER, ds_with_vpn
+from pydantic import MISSING
 from pyvelo.client.models.configuration.device_settings.root import EdgeVnfRef
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssProviderRef,
@@ -18,10 +19,12 @@ from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, Servi
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schedule import Plan
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
 
 CONFIG: Final = 100
@@ -541,6 +544,80 @@ def test_only_a_profile_qos_repair_is_given_the_segments_conditional_backhaul(
         ("profile", "firewall", None),
         ("edge", "QOS", None),
         ("edge", "firewall", None),
+    ]
+
+
+QOS_ROOT: Final = schema_of(MODULE_ROOTS["QOS"])
+DEFAULT_NAMES: Final = [
+    "Default-Internet-UDP",
+    "Default-Internet-Other",
+    "Default-Any-UDP",
+    "Default-Any-Other",
+]
+
+
+def _qos_with_defaults(held: Any) -> dict[str, Json]:
+    return {"segments": [qos_entry(GLOBAL, defaults=held, rules=[_rule(0)])]}
+
+
+def _qos_written(found: Plan) -> dict[str, Any]:
+    (step,) = [s for s in flat(found) if isinstance(s, ModuleStep)]
+    assert step.module == "QOS"
+    data: Any = step.data
+    return data["segments"][0]
+
+
+RULE_CHANGED: Final[Json] = {
+    "segments": {GLOBAL[1]: {"rules": {"rule-0": {"match": {"dscp": 5}}}}}
+}
+
+
+@pytest.mark.parametrize("held", [MISSING, None], ids=["absent", "null"])
+def test_a_profile_qos_segment_with_no_defaults_gets_all_four(held: Any) -> None:
+    stored = profile_of(GLOBAL)
+    stored["QOS"] = _qos_with_defaults(held)
+
+    repairs = stored_repairs(QOS_ROOT, stored["QOS"], Scope("profile", "QOS"))
+    found = plan(stored, {"QOS": RULE_CHANGED})
+
+    assert [(r.kind, r.path, r.reason) for r in repairs] == [
+        (
+            "defaults_missing",
+            Path((FieldStep("segments"), ItemStep(GLOBAL[1]), FieldStep("defaults"))),
+            {"missing": DEFAULT_NAMES},
+        )
+    ]
+    assert refusals(found.findings) == ()
+    assert [d["name"] for d in _qos_written(found)["defaults"]] == DEFAULT_NAMES
+
+
+def test_an_edge_qos_segment_with_no_defaults_is_not_repaired() -> None:
+    edge = {"QOS": _qos_with_defaults(MISSING)}
+
+    repairs = stored_repairs(QOS_ROOT, edge["QOS"], Scope("edge", "QOS"))
+    found = plan(edge, {"QOS": RULE_CHANGED}, kind="edge", profile=profile_of(GLOBAL))
+
+    assert repairs == ()
+    assert refusals(found.findings) == ()
+    assert "defaults" not in _qos_written(found)
+
+
+def test_a_document_removing_a_default_is_refused() -> None:
+    stored = profile_of(GLOBAL)
+    removed: Json = {
+        "segments": {GLOBAL[1]: {"defaults": {DEFAULT_NAMES[3]: {"_op": "delete"}}}}
+    }
+
+    found = plan(stored, {"QOS": removed})
+
+    assert found.rounds == ()
+    assert [(f.rule, f.unit, f.path, f.data) for f in refusals(found.findings)] == [
+        (
+            "fixed_list_item_removed",
+            Path((FieldStep("QOS"),)),
+            Path((FieldStep("segments"), ItemStep(GLOBAL[1]), FieldStep("defaults"))),
+            {"key": DEFAULT_NAMES[3]},
+        )
     ]
 
 

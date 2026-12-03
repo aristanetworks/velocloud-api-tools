@@ -1,4 +1,4 @@
-# engine_save_parity: 119 lines: old_accident 35, order 0, slice_defect 33, template 51
+# engine_save_parity: 118 lines: old_accident 34, order 0, slice_defect 33, template 51
 packages/pyvelo/tests/config/test_backhaul_apply.py::test_an_edge_rule_on_a_new_qos_module_inserts_its_backhaul_row	QOS	edge	-	slice_defect	wire-dump document: server_owned
 packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	QOS	edge	data.segments[Global Segment]	template	3e01e026
 packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
@@ -33,7 +33,6 @@ packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lo
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[complete defaults: a conflict]	QOS	profile	data.segments[Guest].rules[Box].action.edge2EdgeRouteAction.linkInnerDscpTag	slice_defect	6d9695b0
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[complete defaults: a conflict]	QOS	profile	data.segments[Guest].rules[Box].action.edge2EdgeRouteAction.linkOuterDscpTag	slice_defect	6d9695b0
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[complete defaults: a conflict]	QOS	profile	data.segments[Guest].rules[Video]	old_accident	454bd2db
-packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[repaired defaults: not applied]	QOS	profile	data.segments[Global Segment]	old_accident	8e2ed719
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[repaired defaults: not applied]	QOS	profile	data.segments[Guest]	template	710ad759
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[repaired defaults: not applied]	QOS	profile	data.segments[Guest].rules[Box].action.edge2CloudRouteAction.linkCosLogicalId	slice_defect	6d9695b0
 packages/pyvelo/tests/config/test_profile_segment_save.py::test_the_redo_of_a_lost_added_segment_assigns_it_again[repaired defaults: not applied]	QOS	profile	data.segments[Guest].rules[Box].action.edge2CloudRouteAction.linkInnerDscpTag	slice_defect	6d9695b0

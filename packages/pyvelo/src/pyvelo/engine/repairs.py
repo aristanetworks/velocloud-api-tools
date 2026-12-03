@@ -338,6 +338,8 @@ class _MissingItems:
         if not is_dict(value):
             return
         items = value.get(self.wire)
+        if items is None:
+            items = []
         if not is_list(items):
             return
         paired = _pairs(items, self.template)

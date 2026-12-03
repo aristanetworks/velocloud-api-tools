@@ -325,7 +325,6 @@ def test_a_segment_with_no_defaults_list_is_not_checked() -> None:
 
     assert violations(QOS, data, Scope(layer="edge", module="QOS"), stored=ABSENT) == ()
     assert violations(QOS, data, PROFILE_QOS, stored=ABSENT) == ()
-    assert stored_repairs(QOS, data, PROFILE_QOS) == ()
 
 
 def hub_rules(entry: dict[str, Any]) -> list[str]:
