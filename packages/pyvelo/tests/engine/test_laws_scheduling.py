@@ -25,12 +25,22 @@ from pyvelo.engine.roles import (
 )
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from segment_helpers import GLOBAL, GUEST, VOICE, Segment, firewall_entry, qos_entry
+from segment_helpers import (
+    GLOBAL,
+    GUEST,
+    VOICE,
+    Segment,
+    ds_entry,
+    firewall_entry,
+    qos_entry,
+)
 from tracked_pointers import tracked_and_read
 
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
 
 CONFIG: Final = 100
+DS: Final = "deviceSettings"
+SCHEDULED: Final = (*LAW_MODULES, DS)
 OTHER: Final = 200
 HUBS: Final = (
     "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1",
@@ -129,8 +139,33 @@ def _hubbed(draw: st.DrawFn) -> Mapping[int, Mapping[int, str]]:
     }
 
 
+def _routed(subinterfaces: Sequence[tuple[int, int]]) -> Json:
+    items: list[Json] = [
+        {"subinterfaceId": n, "segmentId": s, "subinterfaceType": "SUB_INTERFACE"}
+        for n, s in subinterfaces
+    ]
+    routed: Json = {"name": "GE3", "segmentId": -1, "subinterfaces": items}
+    return {
+        "segments": [ds_entry(segment) for segment in TYPED],
+        "models": {"edge1000qat": {"routedInterfaces": [routed]}},
+    }
+
+
+@st.composite
+def _shuffled_subinterfaces(draw: st.DrawFn) -> tuple[Json, Json]:
+    named = st.sampled_from((-1, *SEGMENTS))
+    numbers = draw(st.lists(st.integers(1, 6), max_size=5, unique=True))
+    held = [(n, draw(named)) for n in numbers]
+    kept = [item for item in held if draw(st.booleans())]
+    added = [(n, draw(named)) for n in range(7, 7 + draw(st.integers(0, 2)))]
+    wanted = draw(st.permutations([*kept, *added]))
+    return _routed(held), _routed(wanted)
+
+
 @st.composite
 def _typical(draw: st.DrawFn, module: str) -> tuple[Json, Json]:
+    if module == DS:
+        return draw(_shuffled_subinterfaces())
     if module == "QOS":
         return _qos(draw(_hubbed())), _qos(draw(_hubbed()))
     pick = st.dictionaries(st.sampled_from(SEGMENTS), st.sampled_from(HUBS))
@@ -139,13 +174,13 @@ def _typical(draw: st.DrawFn, module: str) -> tuple[Json, Json]:
 
 @st.composite
 def cases(draw: st.DrawFn) -> Case:
-    modules = draw(st.lists(st.sampled_from(LAW_MODULES), min_size=1, unique=True))
+    modules = draw(st.lists(st.sampled_from(SCHEDULED), min_size=1, unique=True))
     hubs: list[str] = draw(st.lists(st.sampled_from(HUBS), min_size=1, max_size=3))
     units: dict[str, Json] = {}
     pending: dict[str, tuple[Edit, ...]] = {}
     for index, module in enumerate(modules):
         root = schema_of(MODULE_ROOTS[module])
-        if draw(st.booleans()):
+        if module == DS or draw(st.booleans()):
             raw, edited = draw(_typical(module))
         else:
             raw, edited = draw(raw_and_edits(root, max_depth=5))

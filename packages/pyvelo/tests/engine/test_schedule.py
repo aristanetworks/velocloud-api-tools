@@ -29,7 +29,7 @@ from pyvelo.engine.contracts import (
 from pyvelo.engine.diff import Edit, Replace, diff
 from pyvelo.engine.emit import Exclusive
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
-from pyvelo.engine.findings import Finding
+from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -47,6 +47,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from segment_helpers import GLOBAL, GUEST, Segment, firewall_entry, qos_entry
+from tracked_pointers import states_of, tracked_and_read
 
 CONFIG: Final = 100
 OTHER: Final = 200
@@ -1506,3 +1507,48 @@ def test_a_disable_of_unknown_kind_is_refused_and_keeps_its_hub_listed() -> None
         ),
         by_role_cycle(),
     )
+
+
+def _subinterfaces(*items: tuple[int, int]) -> Json:
+    subinterfaces: list[Json] = [
+        {
+            "subinterfaceId": number,
+            "segmentId": segment,
+            "subinterfaceType": "SUB_INTERFACE",
+        }
+        for number, segment in items
+    ]
+    routed: Json = {"name": "GE3", "segmentId": -1, "subinterfaces": subinterfaces}
+    return {
+        "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
+        "models": {"edge1000qat": {"routedInterfaces": [routed]}},
+    }
+
+
+@pytest.mark.parametrize(
+    "wanted",
+    [
+        pytest.param(_subinterfaces((2, 0)), id="removed ahead"),
+        pytest.param(_subinterfaces((2, 0), (1, -1)), id="moved ahead"),
+        pytest.param(_subinterfaces((3, -1), (1, -1), (2, 0)), id="added ahead"),
+    ],
+)
+def test_a_subinterface_naming_a_segment_shifted_by_an_edit_ahead_of_it_is_planned(
+    wanted: Json,
+) -> None:
+    stored = _subinterfaces((1, -1), (2, 0))
+    ds = schema_of(DeviceSettingsData)
+    pending = {
+        "deviceSettings": diff(ds, stored, wanted, Scope("profile", "deviceSettings"))
+    }
+    unit: Json = {"id": 11, "version": 1, "configurationId": 100, "data": stored}
+    state = SimState(
+        {"deviceSettings": unit}, {}, Facts(profile_segments={100: frozenset({0})})
+    )
+    plan = schedule(pending, (), state)
+    assert refusals(plan.findings) == ()
+    assert len(plan.rounds) == 1
+    pairs = tracked_and_read(pending, (), states_of(state, plan))
+    assert pairs
+    for tracked, read in pairs:
+        assert tracked == read

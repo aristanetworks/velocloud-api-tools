@@ -2,7 +2,7 @@ import copy
 from typing import Any, Final
 
 from hub_helpers import backhaul_rule
-from pyvelo.engine.diff import Add, Edit, Replace, diff
+from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, diff
 from pyvelo.engine.jobs import (
     EditJob,
     Footprint,
@@ -13,7 +13,7 @@ from pyvelo.engine.jobs import (
 )
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.order import Job
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, Segment, qos_entry
@@ -164,3 +164,81 @@ def test_an_add_whose_inner_item_needs_what_its_own_component_creates_is_split()
     assert inner.edit.after == ItemStep("A")
     assert (whole.job.creates, whole.job.needs_before) == (frozenset({"A", "C"}), ())
     assert (inner.job.creates, inner.job.needs_before) == (frozenset({"B"}), ("Z",))
+
+
+DS: Final = "deviceSettings"
+SUBINTERFACES: Final = Path(
+    (
+        FieldStep("models"),
+        EntryStep("edge1000qat"),
+        FieldStep("routedInterfaces"),
+        ItemStep("GE3"),
+        FieldStep("subinterfaces"),
+    )
+)
+
+
+def subinterfaces(*held: tuple[int, int]) -> Json:
+    items: list[Json] = [{"subinterfaceId": n, "segmentId": s} for n, s in held]
+    routed: Json = {"name": "GE3", "subinterfaces": items}
+    return {"models": {"edge1000qat": {"routedInterfaces": [routed]}}}
+
+
+def segment_at(index: int) -> Path:
+    return SUBINTERFACES.child(AtStep(index)).child(FieldStep("segmentId"))
+
+
+def ds_marks(module: str, data: Json) -> Footprint[str]:
+    assert module == DS
+    models = data.get("models") if is_dict(data) else None
+    model = models.get("edge1000qat") if is_dict(models) else None
+    routed = model.get("routedInterfaces") if is_dict(model) else None
+    first = routed[0] if is_list(routed) and routed else None
+    items = first.get("subinterfaces") if is_dict(first) else None
+    points_at = tuple(
+        (f"segment {item['segmentId']}", segment_at(index))
+        for index, item in enumerate(items if is_list(items) else [])
+        if is_dict(item) and item["segmentId"] != -1
+    )
+    return Footprint((), points_at, ())
+
+
+def ds_jobs(stored: Json, wanted: Json) -> tuple[EditJob[Edit, str], ...]:
+    pending = diff(schema_of(MODULE_ROOTS[DS]), stored, wanted, Scope("profile", DS))
+    units: dict[str, Json] = {DS: {"id": 11, "version": 1, "data": stored}}
+    made = module_jobs(
+        {DS: pending},
+        ends_of({DS: pending}, units, [DS]),
+        marks=ds_marks,
+        exists=lambda _: False,
+        ordered=lambda fact: (fact,),
+        others=(),
+    )
+    assert made.unplaced == ()
+    return made.jobs
+
+
+def ds_pointer(index: int) -> tuple[str, Pointer]:
+    return "segment 0", Pointer(DS, fold(segment_at(index)), segment_at(index))
+
+
+def test_a_positional_removal_moves_the_pointer_after_it() -> None:
+    (removal,) = ds_jobs(subinterfaces((1, -1), (2, 0)), subinterfaces((2, 0)))
+    assert isinstance(removal.edit, Remove)
+    assert removal.job.stops_pointing == frozenset({ds_pointer(1)})
+    assert removal.job.starts_pointing == (ds_pointer(0),)
+
+
+def test_a_positional_move_to_the_front_moves_the_pointer_it_passes() -> None:
+    stored = subinterfaces((1, -1), (2, 0), (3, -1))
+    (move,) = ds_jobs(stored, subinterfaces((3, -1), (1, -1), (2, 0)))
+    assert isinstance(move.edit, Move)
+    assert move.job.stops_pointing == frozenset({ds_pointer(1)})
+    assert move.job.starts_pointing == (ds_pointer(2),)
+
+
+def test_a_positional_move_behind_a_pointer_leaves_it_in_place() -> None:
+    stored = subinterfaces((1, 0), (2, -1), (3, -1))
+    (move,) = ds_jobs(stored, subinterfaces((1, 0), (3, -1), (2, -1)))
+    assert isinstance(move.edit, Move)
+    assert (move.job.stops_pointing, move.job.starts_pointing) == (frozenset(), ())
