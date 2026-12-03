@@ -111,6 +111,14 @@ class Provides:
 
 
 @dataclass(frozen=True, slots=True)
+class Check:
+    name: str
+    fn: Callable[[Json], tuple[tuple[str, Mapping[str, Json]], ...]] = field(
+        compare=False
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class RefRow:
     name: str | None
     row_only: bool
@@ -126,6 +134,21 @@ class RefRow:
 @dataclass(frozen=True, slots=True)
 class HubRole:
     role: Literal["hub", "bridge", "backhaul"]
+
+
+@dataclass(frozen=True, slots=True)
+class SharedAcross:
+    modules: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class InheritedItems:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Requires:
+    template: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,8 +197,12 @@ type Annotation = (
     | FixedList
     | RefersTo
     | Provides
+    | Check
     | RefRow
     | HubRole
+    | SharedAcross
+    | InheritedItems
+    | Requires
     | Names
     | LegacyOverrideFlag
     | LegacyEdgeLocal
@@ -198,8 +225,12 @@ OWNERS: Mapping[type, str] = {
     FixedList: "pyvelo.engine.validate",
     RefersTo: "pyvelo.engine.validate",
     Provides: "pyvelo.engine.validate",
+    Check: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
-    HubRole: "pyvelo.engine.derive",
+    HubRole: "pyvelo.engine.roles",
+    SharedAcross: "pyvelo.engine.segments",
+    InheritedItems: "pyvelo.engine.segments",
+    Requires: "pyvelo.engine.schedule",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
     LegacyOverrideFlag: "pyvelo.engine.legacy",

@@ -9,13 +9,13 @@ from engine_save_support import (
     qos_rule,
 )
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
-from pyvelo.engine.contracts import MODULES, RowPlan, plan_row
+from pyvelo.engine.contracts import MODULES, RowPlan, RowRead, plan_row
 from pyvelo.engine.derive import RowKey, RowsPlanned, client_refs
 from pyvelo.engine.diff import Add, Set
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.records import Context, Note
+from pyvelo.engine.records import Context, DocumentError, Note
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 ROUTE = "edge2EdgeRouteAction"
@@ -63,6 +63,36 @@ def test_a_firewall_document_gives_its_reading_edits_and_payload() -> None:
     assert plan.reading.value == plan.payload
 
 
+def outcome(document: Json, before: Json | None, read: RowRead | None = None) -> object:
+    try:
+        plan = plan_row(
+            "firewall", FIREWALL, document, ctx("firewall"), before=before, read=read
+        )
+    except DocumentError as error:
+        return error.rule
+    return plan.payload, plan.edits
+
+
+@pytest.mark.parametrize("stale", ["raw", "document", "before"])
+def test_a_read_made_against_other_inputs_is_read_again(stale: str) -> None:
+    deny = in_global(
+        "outbound", {"c": {"action": {"allow_or_deny": "deny"}, "match": {}}}
+    )
+    allow = in_global(
+        "outbound", {"c": {"action": {"allow_or_deny": "allow"}, "match": {}}}
+    )
+    other: Json = {"segments": []}
+    raw, document = FIREWALL, deny
+    if stale == "raw":
+        raw = other
+    elif stale == "document":
+        document = allow
+    read = plan_row("firewall", raw, document, ctx("firewall")).read
+    wanted = other if stale == "before" else None
+
+    assert outcome(deny, wanted, read) == outcome(deny, wanted)
+
+
 def test_a_document_the_module_already_holds_changes_nothing() -> None:
     document = in_global("outbound", {"b": {"action": {"allow_or_deny": "allow"}}})
     plan = plan_row("firewall", FIREWALL, document, ctx("firewall"))
@@ -88,8 +118,8 @@ def test_the_stored_data_is_not_changed(module: str) -> None:
 
 
 def test_a_module_with_no_contract_is_refused() -> None:
-    with pytest.raises(ValueError, match="deviceSettings"):
-        _ = plan_row("deviceSettings", {}, {}, ctx("deviceSettings"))
+    with pytest.raises(ValueError, match="analytics"):
+        _ = plan_row("analytics", {}, {}, ctx("analytics"))
 
 
 OTHER_SERVICE = "b7b7b7b7-b7b7-4b7b-8b7b-b7b7b7b7b7b7"

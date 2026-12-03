@@ -93,6 +93,18 @@ def capped(most: int | None, value: Json) -> Json:
     return value[:most]
 
 
+def distinct(values: Iterator[Json]) -> list[Json]:
+    kept: list[Json] = []
+    for value in values:
+        if not holds(kept, value):
+            kept.append(value)
+    return kept
+
+
+def holds(items: Sequence[Json], value: Json) -> bool:
+    return any(same_json(item, value) for item in items)
+
+
 def scalar(node: Scalar, rng: Chooser, *, named: bool = False) -> Json:
     if not node.types:
         return None
@@ -231,6 +243,8 @@ class Gen:
         if depth >= self.max_depth:
             return []
         size = self.rng.randrange(0, 5)
+        if isinstance(node.item, Scalar):
+            return distinct(self.element(node, depth) for _ in range(size))
         if not isinstance(node.identity, Keyed):
             return [self.element(node, depth) for _ in range(size)]
         items: list[Json] = []

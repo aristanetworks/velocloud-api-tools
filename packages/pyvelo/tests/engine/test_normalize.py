@@ -319,7 +319,9 @@ def test_server_owned_matching_does_not_grow_with_rule_count(
         return matches(parts, pattern)
 
     monkeypatch.setattr(normalize_module, "_matches", counted)
+    normalize(QOS, qos(*_rules(10)), PROFILE_QOS)
     normalize_module._owned_at.cache_clear()  # pyright: ignore[reportPrivateUsage]
+    calls[0] = 0
     normalize(QOS, qos(*_rules(10)), PROFILE_QOS)
     c10, calls[0] = calls[0], 0
     normalize(QOS, qos(*_rules(500)), PROFILE_QOS)

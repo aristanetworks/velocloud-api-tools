@@ -8,6 +8,7 @@ from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.schema import Object, schema_of
+from pyvelo.engine.segments import template_entry
 from pyvelo.engine.templates import template_for
 
 QOS = schema_of(QosData)
@@ -19,9 +20,13 @@ EDGE_FW = Scope(layer="edge", module="firewall")
 
 
 def _segment(*rules: dict[str, Json]) -> dict[str, Json]:
+    descriptor: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
+    held = template_entry("QOS", descriptor)
+    defaults = held.get("defaults") if is_dict(held) else None
     return {
-        "segment": {"segmentId": 0, "name": "Global Segment"},
+        "segment": descriptor,
         "rules": list(rules),
+        "defaults": copy_json(defaults),
     }
 
 

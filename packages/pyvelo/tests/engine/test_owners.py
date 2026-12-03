@@ -135,7 +135,32 @@ def owner_violations(sources: Mapping[str, str]) -> list[str]:
 
 def test_the_engine_reads_markers_only_where_it_should() -> None:
     sources = engine_sources()
-    assert {ANNOTATIONS, SCHEMA, TEXT, f"{ENGINE}.paths"} <= set(sources)
+    assert {
+        ANNOTATIONS,
+        SCHEMA,
+        TEXT,
+        f"{ENGINE}.paths",
+        f"{ENGINE}.derive",
+        f"{ENGINE}.roles",
+        f"{ENGINE}.segments",
+        f"{ENGINE}.validate",
+        f"{ENGINE}.checks",
+        f"{ENGINE}.requires",
+        f"{ENGINE}.schedule",
+        f"{ENGINE}.configuration",
+    } <= set(sources)
+    assert {
+        OWNER_OF["HubRole"],
+        OWNER_OF["SharedAcross"],
+        OWNER_OF["InheritedItems"],
+    } == {
+        f"{ENGINE}.roles",
+        f"{ENGINE}.segments",
+    }
+    assert {
+        OWNER_OF[name] for name in ("FixedList", "RefersTo", "Provides", "Check")
+    } == {f"{ENGINE}.validate"}
+    assert OWNER_OF["Requires"] == f"{ENGINE}.schedule"
     assert owner_violations(sources) == []
 
 

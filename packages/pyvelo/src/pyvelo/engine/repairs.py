@@ -1,12 +1,13 @@
 import functools
 import json
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast, final
 
 from pyvelo.engine import choices
 from pyvelo.engine.compose import compose
+from pyvelo.engine.diff import diff
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -24,13 +25,21 @@ from pyvelo.engine.places import Place, Scope, field_place, item_place, root_pla
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import List, NetworkServiceIdentity, Object
+from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
+from pyvelo.engine.writing import document
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
 )
 
-type RepairKind = Literal["hubs_auto", "nsd_via_edge_auto", "nsd_kind_layout"]
+MISSING_ITEMS: Final[tuple[Declared, ...]] = (
+    Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
+)
+
+type RepairKind = Literal[
+    "hubs_auto", "nsd_via_edge_auto", "nsd_kind_layout", "defaults_missing"
+]
 type Steps = tuple[str, ...]
 
 
@@ -198,9 +207,15 @@ type _Trail = tuple[Step | Callable[[], Step], ...]
 
 @final
 class _Walk:
-    def __init__(self, scope: Scope, names: NameLookup | None) -> None:
+    def __init__(
+        self,
+        scope: Scope,
+        names: NameLookup | None,
+        at: Callable[[Place, Json, _Trail], None] | None = None,
+    ) -> None:
         self.scope: Scope = scope
         self.names: NameLookup | None = names
+        self.at: Callable[[Place, Json, _Trail], None] = at or self.items
         self.found: list[Repair] = []
 
     def descend(
@@ -210,7 +225,7 @@ class _Walk:
         if chosen is None:
             return
         if not ahead:
-            self.items(chosen, value, trail)
+            self.at(chosen, value, trail)
         elif isinstance(head := ahead[0], FieldStep):
             self.field(chosen, value, head, (ahead[1:], trail))
         elif isinstance(chosen.node, List) and is_list(value):
@@ -252,8 +267,131 @@ class _Walk:
                 self.found.append(Repair(path, found.kind, reason, fixed))
 
 
+def _pairs(items: list[Json], template: Sequence[dict[str, Json]]) -> dict[str, int]:
+    paired: dict[str, int] = {}
+    taken: set[int] = set()
+    for by_name in (True, False):
+        for entry in template:
+            name = cast("str", entry["name"])
+            if name in paired:
+                continue
+            for position, item in enumerate(items):
+                if position in taken or not is_dict(item):
+                    continue
+                if not same_json(item.get("match", ABSENT), entry["match"]):
+                    continue
+                if by_name and item.get("name") != name:
+                    continue
+                paired[name] = position
+                taken.add(position)
+                break
+    return paired
+
+
+def _added(
+    items: list[Json],
+    template: Sequence[dict[str, Json]],
+    paired: dict[str, int],
+    *,
+    backhaul: bool | None,
+) -> list[Json]:
+    result = list(items)
+    at = 0
+    for entry in template:
+        name = cast("str", entry["name"])
+        if name in paired:
+            held = items[paired[name]]
+            at = next(i for i, item in enumerate(result) if item is held) + 1
+            continue
+        body = copy_json(entry)
+        action = body.get("action")
+        if backhaul is not None and is_dict(action):
+            action["allowConditionalBh"] = backhaul
+        result.insert(at, body)
+        at += 1
+    return result
+
+
+@final
+class _MissingItems:
+    def __init__(
+        self,
+        root: Object,
+        scope: Scope,
+        wires: tuple[str, str],
+        backhaul: Mapping[int, bool] | None,
+    ) -> None:
+        module = cast("str", scope.module)
+        held = template_entry(module, {})
+        self.root: Object = root
+        self.scope: Scope = scope
+        self.holder: str = wires[0]
+        self.wire: str = wires[1]
+        items = held.get(self.wire) if is_dict(held) else None
+        self.template: tuple[dict[str, Json], ...] = tuple(
+            item for item in (items if is_list(items) else []) if is_dict(item)
+        )
+        self.backhaul: Mapping[int, bool] = backhaul or {}
+        self.found: list[Repair] = []
+
+    def segment(self, _place: Place, value: Json, trail: _Trail) -> None:
+        if not is_dict(value):
+            return
+        items = value.get(self.wire)
+        if items is None:
+            items = []
+        if not is_list(items):
+            return
+        paired = _pairs(items, self.template)
+        missing: list[Json] = [
+            name for e in self.template if (name := e["name"]) not in paired
+        ]
+        if not missing:
+            return
+        steps = tuple(s() if callable(s) else s for s in trail)
+        path = Path((*steps, FieldStep(self.wire)))
+        unknown = len(paired) < len(items)
+        clash = any(is_dict(i) and i.get("name") in missing for i in items)
+        fix = None if unknown or clash else self.fix(value, items, paired)
+        self.found.append(Repair(path, "defaults_missing", {"missing": missing}, fix))
+
+    def fix(
+        self, value: dict[str, Json], items: list[Json], paired: dict[str, int]
+    ) -> Json:
+        number = segment_id(value)
+        backhaul = self.backhaul.get(number) if isinstance(number, int) else None
+        added = _added(items, self.template, paired, backhaul=backhaul)
+        before: Json = {self.holder: [value]}
+        after: Json = {self.holder: [{**value, self.wire: added}]}
+        edits = diff(self.root, before, after, self.scope)
+        return document(self.root, edits, before, self.scope)
+
+
+def _missing_items(
+    root: Object, stored: Json, scope: Scope, backhaul: Mapping[int, bool] | None
+) -> list[Repair]:
+    found: list[Repair] = []
+    for row in MISSING_ITEMS:
+        if row.module != scope.module or row.layer not in {"both", scope.layer}:
+            continue
+        *ahead, last = pattern(row.module, row.place).steps
+        head = ahead[0] if ahead else None
+        if not isinstance(last, FieldStep) or not isinstance(head, FieldStep):
+            continue
+        items = _MissingItems(root, scope, (head.wire, last.wire), backhaul)
+        walk = _Walk(scope, None, items.segment)
+        walk.descend(root_place(root), stored, tuple(ahead), ())
+        found.extend(items.found)
+    return found
+
+
 def stored_repairs(
-    root: Object, stored: Json, scope: Scope, names: NameLookup | None = None
+    root: Object,
+    stored: Json,
+    scope: Scope,
+    names: NameLookup | None = None,
+    *,
+    conditional_backhaul: Mapping[int, bool] | None = None,
 ) -> tuple[Repair, ...]:
     """The repairs a stored module needs, each with the document that fixes it."""
     walk = _Walk(scope, names)
@@ -261,7 +399,7 @@ def stored_repairs(
         if row.module == scope.module and row.layer in {"both", scope.layer}:
             ahead = pattern(row.module, row.place).steps
             walk.descend(root_place(root), stored, ahead, ())
-    return tuple(walk.found)
+    return (*walk.found, *_missing_items(root, stored, scope, conditional_backhaul))
 
 
 def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:

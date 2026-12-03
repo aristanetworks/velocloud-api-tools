@@ -3,17 +3,23 @@ from typing import Any, Final, cast
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import (
     RowKey,
     RowsPlanned,
     client_refs,
     derive,
+    key_of_facts,
+    new_row,
     plan_rows,
     rows_sent,
 )
+from pyvelo.engine.facts import Facts, HubServiceFact, SegmentFact, ServiceFact
+from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import Path
-from pyvelo.engine.records import Note
+from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.records import Context, Note
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 from .laws import judged
@@ -451,3 +457,263 @@ def test_a_note_names_the_ref_and_the_logical_id() -> None:
         module(entry(0, [rule("a", **nsd(NSDS[1]))])),
     )
     assert found.findings == (Note(Path(()), "ref_row_disagrees", (NSD, NSDS[1])),)
+
+
+DS: Final = "deviceSettings"
+DS_ROOT: Final = schema_of(MODULE_ROOTS[DS])
+PRIMARY: Final = "deviceSettings:dns:primaryProvider"
+CSS: Final = "deviceSettings:css:provider"
+SEGMENT_REF: Final = "deviceSettings:segment"
+VNF: Final = "deviceSettings:vnfs:edge"
+GLOBAL: Final = "Global Segment"
+SEGMENT_LOGICAL: Final = "5e5e5e5e-0000-4000-8000-000000000000"
+DNS_SERVICE: Final = "d1d1d1d1-0000-4000-8000-111111111111"
+AUTH_SERVICE: Final = "a1a1a1a1-0000-4000-8000-111111111111"
+FACTS: Final = Facts(
+    segments={0: SegmentFact(501, GLOBAL, SEGMENT_LOGICAL)},
+    services={
+        DNS_SERVICE.upper(): ServiceFact(701, "dns"),
+        AUTH_SERVICE: ServiceFact(702, "authentication"),
+    },
+    hub_services={
+        (501, HUBS[0]): HubServiceFact(901, HUBS[1], "edge", "hub-1"),
+    },
+)
+IDS: Final = RowIds(100, 10)
+SEGMENT_ROW: Final[Json] = {
+    "ref": SEGMENT_REF,
+    "enterpriseObjectId": 501,
+    "data": {"segmentId": 0},
+}
+
+SEGMENTS_READ: Final[dict[str, Json]] = {SEGMENT_REF: [SEGMENT_ROW]}
+
+
+def ds_raw(**primary: Any) -> Json:
+    dns: dict[str, Any] = {
+        "primaryProvider": {"ref": PRIMARY, **primary},
+        "backupProvider": {"ref": "deviceSettings:dns:backupProvider"},
+        "privateProviders": {},
+        "override": True,
+    }
+    segment = {"segmentId": 0, "name": GLOBAL, "segmentLogicalId": SEGMENT_LOGICAL}
+    found: dict[str, Any] = {"segments": [{"segment": segment, "dns": dns}]}
+    return found
+
+
+def dns_doc(**fields: Any) -> Json:
+    return {"segments": {GLOBAL: {"dns": fields}}}
+
+
+def provider_row(service: str = DNS_SERVICE, serial: int = 1) -> dict[str, Json]:
+    return {
+        "id": serial,
+        "ref": PRIMARY,
+        "logicalId": service,
+        "enterpriseObjectId": 701,
+        "segmentObjectId": 501,
+    }
+
+
+def plan_ds(
+    document: Json, refs: dict[str, Json], *, layer: Layer = "profile"
+) -> RowPlan:
+    return plan_row(
+        DS,
+        ds_raw(),
+        document,
+        Context(scope=Scope(layer, DS)),
+        refs=refs,
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+
+
+def test_a_new_provider_adds_its_row() -> None:
+    plan = plan_ds(dns_doc(primaryProvider={"service": DNS_SERVICE}), SEGMENTS_READ)
+    assert plan.rows.added == {RowKey(PRIMARY, DNS_SERVICE, 0)}
+    assert plan.refs == {
+        SEGMENT_REF: [SEGMENT_ROW],
+        PRIMARY: [
+            {
+                "configurationId": 100,
+                "moduleId": 10,
+                "enterpriseObjectId": 701,
+                "ref": PRIMARY,
+                "segmentObjectId": 501,
+            }
+        ],
+    }
+    assert plan.findings == ()
+
+
+def test_a_removed_provider_loses_its_row() -> None:
+    old = provider_row()
+    refs: dict[str, Json] = {SEGMENT_REF: [SEGMENT_ROW], PRIMARY: [old]}
+    plan = plan_ds(dns_doc(primaryProvider={"service": None}), refs)
+    assert plan.rows.removed == {RowKey(PRIMARY, DNS_SERVICE, 0)}
+    assert plan.refs == {SEGMENT_REF: [SEGMENT_ROW]}
+    assert plan.dropped == ((RowKey(PRIMARY, DNS_SERVICE, 0), old),)
+
+
+def test_a_row_read_is_not_added_twice() -> None:
+    old = provider_row()
+    refs: dict[str, Json] = {SEGMENT_REF: [SEGMENT_ROW], PRIMARY: [old]}
+    document = dns_doc(primaryProvider={"service": DNS_SERVICE}, sourceInterface="x")
+    plan = plan_ds(document, refs)
+    assert plan.changed
+    assert (plan.rows.added, plan.rows.removed) == (frozenset(), frozenset())
+    assert plan.refs == refs
+    held = derive(DS_ROOT, ds_raw(), "profile")
+    sent = rows_sent(
+        refs,
+        RowsPlanned(frozenset({RowKey(PRIMARY, DNS_SERVICE, 0)}), frozenset(), ()),
+        key_of_facts(FACTS),
+        lambda _: {"built": True},
+    )
+    assert sent.rows == refs
+    assert sent.built == ()
+    assert held == {RowKey(SEGMENT_REF, "0", 0)}
+
+
+def test_rows_that_disagree_as_read_are_warned_and_kept() -> None:
+    orphan: Json = {"ref": CSS, "logicalId": DNS_SERVICE, "segmentObjectId": 501}
+    refs: dict[str, Json] = {
+        SEGMENT_REF: [SEGMENT_ROW],
+        PRIMARY: [provider_row(), provider_row(serial=2)],
+        CSS: [orphan],
+    }
+    plan = plan_ds(dns_doc(sourceInterface="x"), refs)
+    assert plan.findings == (
+        Finding(
+            Path(()),
+            Path(()),
+            "ref_row_disagrees",
+            "warning",
+            {"names": [CSS, DNS_SERVICE]},
+        ),
+        Finding(
+            Path(()),
+            Path(()),
+            "rows_repeated",
+            "warning",
+            {"ref": PRIMARY, "logical_id": DNS_SERVICE},
+        ),
+    )
+    assert plan.refs == refs
+
+
+def test_an_unedited_module_sends_no_refs() -> None:
+    refs: dict[str, Json] = {SEGMENT_REF: [SEGMENT_ROW], PRIMARY: [provider_row()]}
+    plan = plan_ds(dns_doc(primaryProvider={"service": DNS_SERVICE}), refs)
+    assert not plan.changed
+    assert plan.refs is None
+    qos = module(entry(0, [rule("a", **css(CLOUD[0]))]))
+    edited: Json = {"segments": {GLOBAL: {}}}
+    found = plan_row(
+        "QOS",
+        qos,
+        edited,
+        Context(scope=Scope("profile", "QOS")),
+        refs={},
+        facts=FACTS,
+        ids=IDS,
+    )
+    assert found.refs is None
+
+
+def test_device_settings_send_refs_always() -> None:
+    refs: dict[str, Json] = {SEGMENT_REF: [SEGMENT_ROW], PRIMARY: [provider_row()]}
+    plan = plan_ds(dns_doc(sourceInterface="x"), refs)
+    assert plan.changed
+    assert (plan.rows.added, plan.rows.removed) == (frozenset(), frozenset())
+    assert plan.refs == refs
+    assert plan.refs is not refs
+
+
+def test_append_only_rows_are_never_sent() -> None:
+    vnf: Json = [{"ref": VNF, "logicalId": "v", "segmentObjectId": 501}]
+    refs: dict[str, Json] = {SEGMENT_REF: [SEGMENT_ROW], VNF: vnf}
+    plan = plan_ds(dns_doc(primaryProvider={"service": DNS_SERVICE}), refs)
+    assert plan.refs is not None
+    assert VNF not in plan.refs
+    assert set(plan.refs) == {SEGMENT_REF, PRIMARY}
+
+
+def test_an_unknown_service_is_refused() -> None:
+    unknown = "e1e1e1e1-0000-4000-8000-111111111111"
+    plan = plan_ds(dns_doc(primaryProvider={"service": unknown}), SEGMENTS_READ)
+    assert plan.refs is None
+    assert plan.findings == (
+        Finding(
+            Path(()),
+            Path(()),
+            "unknown_referent",
+            "refusal",
+            {"ref": PRIMARY, "value": unknown},
+        ),
+    )
+    wrong = plan_ds(dns_doc(primaryProvider={"service": AUTH_SERVICE}), SEGMENTS_READ)
+    assert wrong.findings == (
+        Finding(
+            Path(()),
+            Path(()),
+            "wrong_service_type",
+            "refusal",
+            {"wanted": "dns", "found": "authentication"},
+        ),
+    )
+
+
+def test_a_row_in_a_segment_the_facts_lack_is_refused() -> None:
+    found = new_row(RowKey(PRIMARY, DNS_SERVICE, 7), 100, 10, FACTS)
+    assert found == Finding(
+        Path(()), Path(()), "unknown_referent", "refusal", {"ref": PRIMARY, "value": 7}
+    )
+
+
+def test_a_hub_row_names_its_hub_service() -> None:
+    assert new_row(RowKey(HUB_REF, HUBS[1], 0), 100, None, FACTS) == {
+        "configurationId": 100,
+        "enterpriseObjectId": 901,
+        "ref": HUB_REF,
+        "segmentObjectId": 501,
+    }
+    assert new_row(RowKey(HUB_REF, HUBS[0], 0), 100, None, FACTS) == Finding(
+        Path(()),
+        Path(()),
+        "hub_service_missing",
+        "refusal",
+        {"hub": HUBS[0], "segment": GLOBAL},
+    )
+
+
+def test_a_profile_segment_has_a_segment_row_and_an_edge_segment_none() -> None:
+    assert derive(DS_ROOT, ds_raw(), "profile") == {RowKey(SEGMENT_REF, "0", 0)}
+    assert derive(DS_ROOT, ds_raw(), "edge") == frozenset()
+    assert new_row(RowKey(SEGMENT_REF, "0", 0), 100, 10, FACTS) == {
+        "configurationId": 100,
+        "moduleId": 10,
+        "enterpriseObjectId": 501,
+        "ref": SEGMENT_REF,
+    }
+    key_of = key_of_facts(FACTS)
+    assert key_of(SEGMENT_REF, SEGMENT_ROW) == RowKey(SEGMENT_REF, "0", 0)
+    assert key_of(PRIMARY, provider_row()) == RowKey(PRIMARY, DNS_SERVICE, 0)
+
+
+def test_a_provider_named_by_its_stub_takes_the_stubs_name() -> None:
+    value = ds_raw(service=DNS_SERVICE)
+    segment = cast("dict[str, Any]", value)["segments"][0]
+    segment["dns"]["primaryProvider"]["ref"] = "deviceSettings:dns:privateProviders"
+    assert RowKey("deviceSettings:dns:privateProviders", DNS_SERVICE, 0) in derive(
+        DS_ROOT, value, "edge"
+    )
+
+
+def test_a_provider_read_from_its_row_is_sent_without_its_field() -> None:
+    refs: dict[str, Json] = {SEGMENT_REF: [SEGMENT_ROW], PRIMARY: [provider_row()]}
+    plan = plan_ds(dns_doc(sourceInterface="x"), refs)
+    sent = cast("dict[str, Any]", plan.payload)["segments"][0]["dns"]
+    assert sent["primaryProvider"] == {"ref": PRIMARY}

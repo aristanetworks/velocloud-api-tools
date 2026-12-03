@@ -20,8 +20,11 @@ from engine_replay_support import (
 from engine_save_support import EDGE_ID, MODULE_IDS, world
 from pyvelo.config import PatchError
 from pyvelo.config.pipeline import ConfigPipeline
+from pyvelo.engine.findings import Finding
+from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.testing import network_segment_wire
 from refs_helpers import CONFIG
 
 NODE = "tests/test_hook.py::test_hook"
@@ -272,6 +275,28 @@ def test_a_rule_in_an_added_segment_is_compared_with_the_template_of_a_rule() ->
     assert _reasons(stored, old, new, document) == [("data.segments[G]", "template")]
 
 
+def test_a_rule_new_to_a_list_value_sets_only_the_keys_it_states() -> None:
+    stored = _outbound()
+    old: Any = _outbound(
+        {"name": "a", "match": {"sip": "1.1.1.1"}},
+        {"name": "b", "match": {"sip": "1.1.1.1", "vlan": 5}},
+    )
+    new = _outbound(
+        {"name": "a", "match": {"sip": "1.1.1.1", "ssm": "255.255.255.255"}},
+        {"name": "b", "match": {"sip": "2.2.2.2"}},
+    )
+    stated: Any = [
+        {"name": "a", "match": {"sip": "1.1.1.1"}},
+        {"name": "b", "match": {"sip": "1.1.1.1"}},
+    ]
+    document: Any = {"segments": {"G": {"outbound": stated}}}
+    assert sorted(_reasons(stored, old, new, document)) == [
+        ("data.segments[G].outbound[a]", "template"),
+        ("data.segments[G].outbound[b]", "old_accident"),
+        ("data.segments[G].outbound[b].match.sip", "slice_defect"),
+    ]
+
+
 def test_a_value_other_than_the_templates_at_a_template_key_is_a_slice_defect() -> None:
     stored: Any = {"segments": []}
     old: Any = _outbound({"name": "a", "match": {"ssm": "any"}})
@@ -391,6 +416,38 @@ async def test_a_business_policy_save_is_replayed_under_either_module_name(
     assert engine_save_parity.SEEN == {NODE: []}
 
 
+def test_a_hub_the_store_holds_no_stack_for_is_read_on_the_profile_under_save() -> None:
+    client = world()
+    client.store.stacks.clear()
+    capture = Capture(NODE, target={"layer": "profile", "profile_config_id": CONFIG})
+    support.hubs_on_the_profile(capture, client)
+    assert client.store.stacks == {None: (CONFIG, CONFIG)}
+
+
+def _call(hub: int) -> dict[str, Any]:
+    return {"method": "edge/enableEdgeForEdgeHub", "params": {"id": hub}}
+
+
+@pytest.mark.parametrize("raised", [None, "ConfigConflictError"])
+def test_a_request_past_the_old_saves_last_write_is_not_replayable_when_it_raised(
+    raised: str | None,
+) -> None:
+    capture = Capture(NODE, target={"layer": "profile"}, snapshot={"rows": []})
+    capture.writes = [_call(31)]
+    capture.raised = raised
+    lines = support.all_lines(capture, [_call(31), _call(32)], {})
+    who = "edge/enableEdgeForEdgeHub(32, None)#1"
+    note = (
+        f"sent: {who}"
+        if raised is None
+        else f"the old save raised {raised} before {who}"
+    )
+    reason = "slice_defect" if raised is None else "not_replayable"
+    assert [(line.module, line.path, line.reason, line.note) for line in lines] == [
+        ("hub_roles", "requests", reason, note)
+    ]
+
+
 def test_a_first_write_that_is_not_a_firewall_or_qos_update_is_not_replayed() -> None:
     capture = Capture(NODE)
     capture.snapshot = {}
@@ -492,3 +549,77 @@ async def test_a_request_the_slice_changes_is_a_slice_defect_in_the_replay(
         "data.segments[Global Segment].outbound[b].action.allow_or_deny",
         "slice_defect",
     ]
+
+
+def test_a_record_refusal_for_a_segment_not_served_is_not_replayable_first() -> None:
+    capture = Capture("t")
+    found = Finding(
+        Path(()),
+        Path(()),
+        "record",
+        "refusal",
+        {"record": "segment", "segment": "Guest"},
+    )
+    dump: Any = {"deviceSettings": {"segments": []}}
+    assert support.refused_lines(capture, [found], dump, []) == [
+        ("not_replayable", "the harness serves no segment Guest")
+    ]
+    other = Finding(Path(()), Path(()), "server_owned", "refusal", {})
+    assert support.refused_lines(capture, [other], dump, []) == [
+        ("slice_defect", "wire-dump document: server_owned")
+    ]
+
+
+def test_a_segment_the_old_save_was_served_is_served_to_the_replay() -> None:
+    capture = Capture("t", snapshot={"rows": []})
+    guest = network_segment_wire("Guest", 2, object_id=502)
+    capture.segments = [guest]
+    served = support.served_of(capture)
+    assert [(s.name, s.data.segment_id, s.id_) for s in served] == [
+        ("Global Segment", 0, 1000),
+        ("Guest", 2, 502),
+    ]
+
+
+def _version(step: int) -> Any:
+    return {"_placeholder": ["version", step]}
+
+
+def test_a_version_placeholder_binds_only_to_the_version_its_step_answered() -> None:
+    def answered(step: int) -> Any:
+        return {0: "v2"}.get(step)
+
+    old: Any = {"id": 10, "version": "v2"}
+    assert support._bound({"id": 10, "version": _version(0)}, old, {}, answered) == old  # pyright: ignore[reportPrivateUsage] (the binding alone)
+    read: Any = {"id": 10, "version": "v1"}
+    assert support._bound({"id": 10, "version": _version(0)}, read, {}, answered) == {  # pyright: ignore[reportPrivateUsage] (the binding alone)
+        "id": 10,
+        "version": _version(0),
+    }
+
+
+def test_only_a_version_the_old_request_lacks_is_dropped() -> None:
+    def answered(_: int) -> Any:
+        return None
+
+    made: Any = {"_placeholder": ["answer", 0, "id"]}
+    new: Any = {"id": 10, "version": _version(0), "configurationId": made}
+    assert support._bound(new, {"id": 10}, {}, answered) == {  # pyright: ignore[reportPrivateUsage] (the binding alone)
+        "id": 10,
+        "configurationId": made,
+    }
+
+
+def test_a_version_after_a_write_is_its_answer_and_after_a_call_the_one_read() -> None:
+    call, write = "edge/enableEdgeForEdgeHub", support.UPDATE
+    requests = [
+        support._Request("call#1", call, {}),  # pyright: ignore[reportPrivateUsage] (the binding alone)
+        support._Request("ds#1", write, {"id": 10}),  # pyright: ignore[reportPrivateUsage] (the binding alone)
+    ]
+    capture = Capture(
+        "t",
+        snapshot={"rows": [[10, {"id": 10, "version": "v1"}]]},
+        answers=[(0, {}), (None, {}), (1, {10: "v2"})],
+    )
+    versions = support._Versions(capture, requests, requests)  # pyright: ignore[reportPrivateUsage] (the binding alone)
+    assert (versions.after(0, 10), versions.after(1, 10)) == ("v1", "v2")

@@ -18,7 +18,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
@@ -28,8 +28,9 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lasting_ids,
 )
 
-from .document_support import css_config
+from .document_support import EDGE_QOS, QOS, css_config, qos
 from .test_compose import c8c_outside
+from .test_target_lists import rule
 
 _RULE: Json = {
     "type": "source",
@@ -528,3 +529,35 @@ def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again
     first = read_document(root, d, s, ctx=ctx)
     t = apply(root, plan_edits(root, s, first, scope), s, scope)
     assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=EditError,
+    reason="a list of plain values with repeats: a move pairs a repeated value "
+    "with itself",
+)
+def test_a_list_of_plain_values_with_repeats_applies_three_way() -> None:
+    root, ctx = schema_of(FirewallData), Context(Scope("edge", "firewall"))
+    before: Json = {"services": {"snmp": {"allowSelectedIpV6": ["1", "", "b", "a"]}}}
+    after: Json = {
+        "services": {"snmp": {"allowSelectedIpV6": ["1", "1", "b", "", "b"]}}
+    }
+    now = target(root, before, {}, ctx=ctx)
+    cast("Any", now)["services"]["snmp"]["allowSelectedIpV6"] = ["", "b", "a"]
+    _ = three_way(root, before, after, now, ctx=ctx)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a rule moved to one address family that keeps an address of the "
+    "other, which the VCO refuses: the reading drops the address the document "
+    "does not state",
+)
+def test_a_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
+    s = qos(rule("a", match={"sipV6": ""}))
+    t = copy_json(s)
+    cast("Any", t)["segments"][0]["rules"][0]["match"]["ipVersion"] = "IPv4"
+    doc = document(QOS, diff(QOS, s, t, EDGE_QOS), s, EDGE_QOS)
+    assert diff(QOS, t, target(QOS, doc, s, ctx=Context(EDGE_QOS)), EDGE_QOS) == ()

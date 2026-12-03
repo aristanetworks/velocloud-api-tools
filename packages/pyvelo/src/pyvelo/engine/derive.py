@@ -1,14 +1,42 @@
-from collections.abc import Callable, Mapping
+import functools
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
 
 from pyvelo.engine.annotations import RefRow
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.paths import Path
 from pyvelo.engine.records import Note
-from pyvelo.engine.schema import List, Map, Node, Object, Tuple, Union
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Field,
+    HubService,
+    List,
+    Map,
+    Node,
+    Object,
+    SegmentIdentity,
+    Tuple,
+    Union,
+    schema_of,
+)
 
 SEGMENTS = "segments"
 SEGMENT_ID_AT = "segment.segmentId"
+NO_SEGMENT: Final = -1
+
+SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "deviceSettings:dns:primaryProvider": "dns",
+        "deviceSettings:dns:backupProvider": "dns",
+        "deviceSettings:authentication": "authentication",
+        "deviceSettings:css:provider": "cloudSecurityService",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -33,16 +61,30 @@ class RowsPlanned:
 class RowsSent:
     rows: dict[str, Json]
     dropped: tuple[tuple[RowKey, Json], ...]
+    built: tuple[tuple[RowKey, Json], ...] = ()
 
 
-def _declared(node: Node, seen: frozenset[type]) -> frozenset[str]:
+def _at_level(row: RefRow, layer: str | None) -> bool:
+    return row.level is None or row.level == layer
+
+
+def _scoped(row: RefRow) -> bool:
+    return row.row_only or row.scope == "segment"
+
+
+def _owned(field: Field) -> RefRow | None:
+    row = field.annotation(RefRow)
+    return row if row is not None and row.name is not None else None
+
+
+def _declared(node: Node, seen: frozenset[type]) -> frozenset[RefRow]:
     match node:
         case Object(cls) as obj if cls not in seen:
-            found: set[str] = set()
+            found: set[RefRow] = set()
             for field in obj.fields:
-                row = field.annotation(RefRow)
-                if row is not None and not row.row_only and row.name is not None:
-                    found.add(row.name)
+                row = _owned(field)
+                if row is not None:
+                    found.add(row)
                 found |= _declared(field.node, seen | {cls})
             return frozenset(found)
         case List(item) | Map(_, item):
@@ -55,8 +97,26 @@ def _declared(node: Node, seen: frozenset[type]) -> frozenset[str]:
             return frozenset()
 
 
-def client_refs(root: Object) -> frozenset[str]:
-    return _declared(root, frozenset())
+@functools.cache
+def _rows_below(node: Node) -> frozenset[RefRow]:
+    return _declared(node, frozenset())
+
+
+def client_refs(root: Object, layer: str | None = None) -> frozenset[str]:
+    return frozenset(
+        row.name
+        for row in _rows_below(root)
+        if row.name is not None and _at_level(row, layer)
+    )
+
+
+@functools.cache
+def declaration(name: str) -> RefRow:
+    for cls in MODULE_ROOTS.values():
+        for row in _rows_below(schema_of(cls)):
+            if row.name == name:
+                return row
+    return RefRow(name, row_only=True)
 
 
 def _at(value: Value, dotted: str) -> Value:
@@ -67,20 +127,68 @@ def _at(value: Value, dotted: str) -> Value:
     return value
 
 
-def _logical_id(row: RefRow, held: Value) -> str | None:
+def _step(node: Node, value: Value, step: str) -> tuple[Node, Value]:
+    if not is_dict(value):
+        return node, ABSENT
+    objects = [node] if isinstance(node, Object) else []
+    if isinstance(node, Union):
+        objects = [v for v in node.variants if isinstance(v, Object)]
+    for obj in objects:
+        found = obj.by_wire_or_key.get(step) or next(
+            (f for f in obj.fields if f.attr == step), None
+        )
+        if found is not None:
+            return found.node, found.held_value(value)
+    return node, value.get(step, ABSENT)
+
+
+def _text(found: Value) -> tuple[str, int | None] | None:
+    if isinstance(found, str) and found:
+        return found.lower(), None
+    if isinstance(found, int) and not isinstance(found, bool):
+        return str(found), found
+    return None
+
+
+def _identity(row: RefRow, node: Node, held: Value) -> tuple[str, int | None] | None:
     holder: Value = ABSENT
     found = held
     if row.value is not None:
-        head, _, leaf = row.value.rpartition(".")
-        holder = _at(held, head) if head else held
-        found = holder.get(leaf, ABSENT) if is_dict(holder) else ABSENT
-    if not isinstance(found, str) or not found:
-        return None
+        for step in row.value.split("."):
+            holder = found
+            node, found = _step(node, found, step)
     if row.types is not None and (
         not is_dict(holder) or holder.get("type") not in row.types
     ):
         return None
-    return found.lower()
+    return _text(found)
+
+
+def _referent(row: RefRow) -> str:
+    if row.identity is SegmentIdentity:
+        return "segment"
+    return "hub_service" if row.identity is HubService else "service"
+
+
+def _names_segment(row: RefRow) -> bool:
+    return row.row is not None and row.row.rpartition(".")[2] == "segmentId"
+
+
+@dataclass(frozen=True, slots=True)
+class _Site:
+    row: RefRow
+    name: str
+    field: Field
+    holder: dict[str, Json]
+    held: Value
+    segment: int | None
+    stub: Field | None = None
+
+
+def _stub_name(node: Object, value: dict[str, Json], row: RefRow) -> str:
+    stub = node.by_wire_or_key.get("ref")
+    held = None if stub is None else stub.held_value(value)
+    return held if isinstance(held, str) and held else row.name or ""
 
 
 def _below(node: Node, value: Value) -> list[tuple[Node, Value]]:
@@ -97,42 +205,177 @@ def _below(node: Node, value: Value) -> list[tuple[Node, Value]]:
             return []
 
 
-def _keys_of(node: Node, value: Value, segment: int, out: set[RowKey]) -> None:
-    if not isinstance(node, Object) or not is_dict(value):
-        for child, held in _below(node, value):
-            _keys_of(child, held, segment, out)
-        return
+def _fields(
+    node: Object, value: dict[str, Json], segment: int | None, layer: str | None
+) -> Iterator[tuple[_Site | None, Field, Value]]:
     for field in node.fields:
         held = field.held_value(value)
-        if isinstance(held, Absent):
-            continue
-        row = field.annotation(RefRow)
-        if row is not None and not row.row_only and row.name is not None:
-            logical_id = _logical_id(row, held)
-            if logical_id is not None:
-                out.add(RowKey(row.name, logical_id, segment))
-        _keys_of(field.node, held, segment, out)
+        row = _owned(field)
+        site = None
+        if row is not None and _at_level(row, layer):
+            site = _Site(
+                row,
+                _stub_name(node, value, row),
+                field,
+                value,
+                held,
+                segment,
+                node.by_wire_or_key.get("ref"),
+            )
+        yield site, field, held
 
 
-def derive(root: Object, value: Json) -> frozenset[RowKey]:
-    field = root.by_wire_or_key.get(SEGMENTS)
-    if field is None or not isinstance(field.node, List) or not is_dict(value):
-        return frozenset()
-    entries = field.held_value(value)
-    if not is_list(entries):
-        return frozenset()
-    found: set[RowKey] = set()
-    for entry in entries:
-        segment = _at(entry, SEGMENT_ID_AT)
-        if isinstance(segment, int) and not isinstance(segment, bool):
-            _keys_of(field.node.item, entry, segment, found)
-    return frozenset(found)
+def _walk(
+    node: Node, value: Value, segment: int | None, layer: str | None
+) -> Iterator[_Site]:
+    if not _rows_below(node):
+        return
+    if not isinstance(node, Object) or not is_dict(value):
+        for child, held in _below(node, value):
+            yield from _walk(child, held, segment, layer)
+        return
+    for site, field, held in _fields(node, value, segment, layer):
+        if site is not None:
+            yield site
+        if not isinstance(held, Absent):
+            yield from _walk(field.node, held, segment, layer)
+
+
+def _sites(root: Object, value: Value, layer: str | None) -> Iterator[_Site]:
+    if not is_dict(value):
+        return
+    for site, field, held in _fields(root, value, None, layer):
+        if site is not None:
+            yield site
+        if field.wire == SEGMENTS and isinstance(field.node, List) and is_list(held):
+            for entry in held:
+                found = _at(entry, SEGMENT_ID_AT)
+                segment = _text(found)
+                number = None if segment is None else segment[1]
+                yield from _walk(field.node.item, entry, number, layer)
+        elif not isinstance(held, Absent):
+            yield from _walk(field.node, held, None, layer)
+
+
+def _key(site: _Site) -> RowKey | None:
+    found = _identity(site.row, site.field.node, site.held)
+    if found is None:
+        return None
+    text, number = found
+    if _scoped(site.row):
+        if site.segment is None:
+            return None
+        return RowKey(site.name, text, site.segment)
+    segment = number if number is not None and _names_segment(site.row) else None
+    return RowKey(site.name, text, NO_SEGMENT if segment is None else segment)
+
+
+def derive(root: Object, value: Json, layer: str | None = None) -> frozenset[RowKey]:
+    return frozenset(
+        key for site in _sites(root, value, layer) if (key := _key(site)) is not None
+    )
+
+
+def key_of_facts(facts: Facts) -> KeyOf:
+    def key_of(name: str, row: Json) -> RowKey | None:
+        if not is_dict(row):
+            return None
+        held = declaration(name)
+        found = _text(_at(row, held.row or "logicalId"))
+        if found is None:
+            return None
+        text, number = found
+        if not _scoped(held):
+            if number is not None and _names_segment(held):
+                return RowKey(name, text, number)
+            return RowKey(name, text, NO_SEGMENT)
+        object_id = row.get("segmentObjectId")
+        segment = facts.segment_of_object(object_id)
+        if segment is None and object_id is None:
+            segment = facts.segment_of_logical(row.get("segmentLogicalId"))
+        return None if segment is None else RowKey(name, text, segment)
+
+    return key_of
 
 
 def _rows(held: Json | None) -> list[Json]:
     if held is None:
         return []
     return list(held) if is_list(held) else [held]
+
+
+def _row_only_sites(root: Object, value: Json, layer: str | None) -> list[_Site]:
+    if not any(row.row_only for row in _rows_below(root)):
+        return []
+    return [site for site in _sites(root, value, layer) if site.row.row_only]
+
+
+def with_row_values(
+    root: Object,
+    value: Json,
+    rows_read: Mapping[str, Json],
+    key_of: KeyOf,
+    layer: str | None = None,
+) -> Json:
+    """The value with each field only a ref row says filled from its segment's row."""
+    names = {site.name for site in _row_only_sites(root, value, layer)}
+    held: dict[tuple[str, int], str] = {}
+    for name in names:
+        for row in _rows(rows_read.get(name)):
+            key = key_of(name, row)
+            if key is not None:
+                _ = held.setdefault((name, key.segment_id), key.logical_id)
+    if not held:
+        return value
+    copied = copy_json(value)
+    for site in _row_only_sites(root, copied, layer):
+        found = None if site.segment is None else held.get((site.name, site.segment))
+        if found is not None and isinstance(site.held, Absent):
+            site.holder[site.field.wire] = found
+    return copied
+
+
+def without_row_values(
+    root: Object, value: Json, layer: str | None = None, *, before: Json = None
+) -> Json:
+    """The value with every field only a ref row says left out, as the wire holds it.
+
+    A value set where *before* held another names its row in the holder's stub.
+    """
+    if not any(
+        not isinstance(s.held, Absent) for s in _row_only_sites(root, value, layer)
+    ):
+        return value
+    was = {(s.name, s.segment): s.held for s in _row_only_sites(root, before, layer)}
+    copied = copy_json(value)
+    for site in _row_only_sites(root, copied, layer):
+        key = site.field.held_key(site.holder)
+        if key is not None:
+            del site.holder[key]
+        if not isinstance(site.held, Absent) and site.held != was.get(
+            (site.name, site.segment)
+        ):
+            _name_stub(site)
+    return copied
+
+
+def _name_stub(site: _Site) -> None:
+    stub = site.stub
+    if stub is not None and stub.held_key(site.holder) is None:
+        site.holder[stub.wire] = site.name
+
+
+def repeated_keys(
+    rows_read: Mapping[str, Json], names: frozenset[str], key_of: KeyOf
+) -> tuple[RowKey, ...]:
+    """The keys that more than one row as read holds, in key order."""
+    counts = Counter(
+        key
+        for name in names
+        for row in _rows(rows_read.get(name))
+        if (key := key_of(name, row)) is not None
+    )
+    return tuple(sorted(key for key, count in counts.items() if count > 1))
 
 
 def _held_keys(
@@ -142,17 +385,19 @@ def _held_keys(
     return frozenset(key for key in keys if key is not None)
 
 
-def plan_rows(
+def plan_rows(  # noqa: PLR0913 (the two values, the rows read, how a row is keyed, the layer)
     root: Object,
     read: Json,
     payload: Json,
     rows_read: Mapping[str, Json],
     key_of: KeyOf,
+    *,
+    layer: str | None = None,
 ) -> RowsPlanned:
-    before = derive(root, read)
-    after = derive(root, payload)
+    before = derive(root, read, layer)
+    after = derive(root, payload, layer)
     added, removed = after - before, before - after
-    held = _held_keys(rows_read, client_refs(root), key_of)
+    held = _held_keys(rows_read, client_refs(root, layer), key_of)
     findings = tuple(
         Note(Path(()), "ref_row_disagrees", (key.ref, key.logical_id))
         for key in sorted((before ^ held) - added - removed)
@@ -170,6 +415,7 @@ def rows_sent(
     changed = {key.ref for key in planned.added | planned.removed}
     sent: dict[str, Json] = {}
     dropped: list[tuple[RowKey, Json]] = []
+    built: list[tuple[RowKey, Json]] = []
     present: set[RowKey] = set()
     for name, held in rows_read.items():
         if name not in changed:
@@ -188,6 +434,62 @@ def rows_sent(
             sent[name] = kept
     for key in sorted(planned.added):
         if key not in present:
-            sent[key.ref] = [*_rows(sent.get(key.ref)), build(key)]
+            row = build(key)
+            built.append((key, row))
+            sent[key.ref] = [*_rows(sent.get(key.ref)), row]
             present.add(key)
-    return RowsSent(sent, tuple(dropped))
+    return RowsSent(sent, tuple(dropped), tuple(built))
+
+
+def _refused(rule: str, data: dict[str, Json]) -> Finding:
+    return Finding(Path(()), Path(()), rule, "refusal", data)
+
+
+def _object_id(
+    key: RowKey, row: RefRow, segment_object: int | None, facts: Facts
+) -> int | Finding:
+    if _referent(row) == "segment" and segment_object is not None:
+        return segment_object
+    if _referent(row) == "hub_service":
+        found = (
+            None
+            if segment_object is None
+            else facts.hub_service_named(segment_object, key.logical_id)
+        )
+        if found is None:
+            fact = facts.segments.get(key.segment_id)
+            segment = str(key.segment_id) if fact is None else fact.name
+            data: dict[str, Json] = {"hub": key.logical_id, "segment": segment}
+            return _refused("hub_service_missing", data)
+        return found.object_id
+    service = facts.services.get(key.logical_id)
+    if service is None:
+        return _refused("unknown_referent", {"ref": key.ref, "value": key.logical_id})
+    wanted = SERVICE_TYPES.get(key.ref)
+    if wanted is not None and service.type != wanted:
+        return _refused("wrong_service_type", {"wanted": wanted, "found": service.type})
+    return service.id
+
+
+def new_row(
+    key: RowKey, configuration_id: int | None, module_id: int | None, facts: Facts
+) -> Json | Finding:
+    held = declaration(key.ref)
+    segment_object: int | None = None
+    if _scoped(held) or _referent(held) == "segment":
+        segment = facts.segments.get(key.segment_id)
+        if segment is None:
+            data: dict[str, Json] = {"ref": key.ref, "value": key.segment_id}
+            return _refused("unknown_referent", data)
+        segment_object = segment.object_id
+    object_id = _object_id(key, held, segment_object, facts)
+    if isinstance(object_id, Finding):
+        return object_id
+    row: dict[str, Json] = {"configurationId": configuration_id}
+    if module_id is not None:
+        row["moduleId"] = module_id
+    row["enterpriseObjectId"] = object_id
+    row["ref"] = key.ref
+    if _scoped(held):
+        row["segmentObjectId"] = segment_object
+    return row

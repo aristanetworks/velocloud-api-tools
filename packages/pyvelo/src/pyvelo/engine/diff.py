@@ -312,13 +312,27 @@ def apply_shared(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -
     return work
 
 
+class Locator:
+    """Places in one value, its list keys read once; the value must not change."""
+
+    def __init__(self, root: Object, value: Json, scope: Scope) -> None:
+        self.root: Object = root
+        self.value: Json = value
+        self.applier: _Applier = _Applier(scope)
+
+    def place_at(self, path: Path) -> Place | None:
+        edit = Move(path, None)
+        try:
+            return self.applier.walk(
+                root_place(self.root), self.value, path.steps, edit
+            )[0]
+        except EditError:
+            return None
+
+
 def place_at(root: Object, value: Json, path: Path, scope: Scope) -> Place | None:
     """The place a path names in a value, or None where the value lacks it."""
-    edit = Move(path, None)
-    try:
-        return _Applier(scope).walk(root_place(root), value, path.steps, edit)[0]
-    except EditError:
-        return None
+    return Locator(root, value, scope).place_at(path)
 
 
 _ITEM_FIELD = 2

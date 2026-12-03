@@ -135,6 +135,9 @@ def _engine_save_parity(
     yield
     if request.node.stash.get(_CALL_PASSED, False):
         engine_save_parity.finish(capture)
+        unlisted = engine_save_parity.unlisted_of(capture.nodeid)
+        if unlisted and not engine_save_parity.updating():
+            pytest.fail("engine save parity: unlisted " + "; ".join(unlisted))
 
 
 @pytest.fixture(autouse=True)
@@ -181,7 +184,7 @@ def _unfiltered(config: pytest.Config) -> bool:
     return (
         config.args_source is pytest.Config.ArgsSource.TESTPATHS
         and not option.keyword
-        and option.markexpr == "not integration"
+        and option.markexpr == "not integration and not slow"
         and not option.deselect
         and not getattr(option, "lf", False)
         and not getattr(option, "stepwise", False)

@@ -2,7 +2,7 @@ import dataclasses
 import os
 from collections.abc import Iterator, Mapping
 from itertools import count
-from typing import Any, Literal, cast, get_args
+from typing import Any, Final, Literal, cast, get_args
 
 from hypothesis import HealthCheck, event, reject, settings
 from hypothesis import strategies as st
@@ -78,7 +78,14 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import is_secret
-from pyvelo.engine.templates import held_at, templated
+from pyvelo.engine.templates import (
+    TABLE,
+    declaration,
+    family_changed,
+    held_at,
+    loaded,
+    templated,
+)
 from pyvelo.engine.text import KeyScalar
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
@@ -304,8 +311,29 @@ def strip_extras(value: Json) -> Json:
     return value
 
 
+_SEGMENT_ROOTS: Final = tuple(schema_of(MODULE_ROOTS[m]) for m in ("QOS", "firewall"))
+
+
+def _with_segment_id(index: int, entry: Json) -> Json:
+    segment = entry.get("segment") if is_dict(entry) else None
+    if not is_dict(entry) or not is_dict(segment):
+        return entry
+    if type(segment.get("segmentId")) is int:
+        return entry
+    return {**entry, "segment": {**segment, "segmentId": index}}
+
+
+def _with_segment_ids(raw: Json) -> Json:
+    held = raw.get("segments") if is_dict(raw) else None
+    if not is_dict(raw) or not is_list(held):
+        return raw
+    return {**raw, "segments": [_with_segment_id(i, e) for i, e in enumerate(held)]}
+
+
 def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
     raw = generate(root, rng, max_depth=max_depth, extras=True)
+    if any(root is held for held in _SEGMENT_ROOTS):
+        raw = _with_segment_ids(raw)
     return raw, edit(root, strip_extras(raw), rng)
 
 
@@ -364,7 +392,9 @@ def _completed(place: Place, value: Json, scope: Scope, held: Value) -> Json:
             key: _completed(child, value[key], scope, before.get(key, ABSENT))
             for key, child in object_children(chosen, value)
         }
-        return done if is_dict(held) else templated(chosen, scope, done)
+        if is_dict(held):
+            return _one_family(chosen, scope, done, held)
+        return templated(chosen, scope, done)
     if isinstance(node, List) and is_list(value):
         before = held if is_list(held) else []
         matching = pair_items(chosen, before, value, scope)
@@ -379,6 +409,28 @@ def _completed(place: Place, value: Json, scope: Scope, held: Value) -> Json:
             for index, item in enumerate(value)
         ]
     return value
+
+
+def _one_family(
+    place: Place, scope: Scope, value: dict[str, Json], held: dict[str, Json]
+) -> dict[str, Json]:
+    row = declaration(TABLE, place, scope)
+    if row is None or not isinstance(place.node, Object):
+        return value
+    template = loaded(row.file)
+    family = held_at(place.node, value, template.switch)
+    change = template.family_change
+    if (
+        change is None
+        or not isinstance(family, str)
+        or same_json(family, held_at(place.node, held, template.switch))
+    ):
+        return value
+    dropped = change.drop.get(family, ())
+    result, _ = family_changed(
+        place, scope, value, family, lambda steps: steps not in dropped
+    )
+    return result
 
 
 def completed(root: Object, value: Json, scope: Scope, held: Value = ABSENT) -> Json:

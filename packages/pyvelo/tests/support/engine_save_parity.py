@@ -9,20 +9,22 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 from engine_replay_support import (
-    MODULES,
     PARITY_GOLDEN,
-    UPDATE,
     Applied,
     Capture,
     golden_lines,
     header_of,
+    module_versions,
     replay,
     rows_text,
     snapshot_of,
 )
 from pyvelo.config.pipeline import ConfigPipeline
+from pyvelo.config.resolver import ResolverContext
+from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import ConfigState
-from pyvelo.testing import ModuleStore
+from pyvelo.core.identity import SegmentIdentity
+from pyvelo.testing import ModuleStore, network_segment_wire
 from write_methods import is_write
 
 if TYPE_CHECKING:
@@ -61,52 +63,152 @@ def _held(state: ConfigState, store: ModuleStore, module: object) -> bool:
     return _text(found.raw_data) == _text(row.get("data"))
 
 
-def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
-    original_call = ModuleStore.__call__
-    original_apply = ConfigPipeline.apply
-    original_save = ConfigPipeline.save
-    saving: list[int] = []
-    stores: list[ModuleStore] = []
+def _patch_of(kwargs: Mapping[str, Any]) -> tuple[Any, bool]:
+    try:
+        return json.loads(json.dumps(kwargs.get("patch"))), False
+    except TypeError:
+        return None, True
 
-    def called(self: ModuleStore, http_request: httpx.Request) -> httpx.Response:
+
+class _Watch:
+    def __init__(self, capture: Capture) -> None:
+        self.capture: Capture = capture
+        self.saving: list[int] = []
+        self.calls: list[int] = []
+        self.starts: list[int] = []
+        self.count: int = 0
+        self.stores: list[ModuleStore] = []
+        self.written: int | None = None
+
+    def first_write(self, store: ModuleStore, method: str, params: Any) -> None:
+        capture = self.capture
+        row = store.rows.get(cast("int", params.get("id")))
+        capture.first = {"method": method, "params": copy.deepcopy(params)}
+        capture.first_module = params.get("name") if row is None else row.get("name")
+        capture.stored_changed = capture.rows_before != rows_text(store)
+        capture.saving = self.saving[-1] if self.saving else None
+        capture.call = self.calls[-1] if self.calls else None
+        capture.upto = self.starts[-1] if self.starts else None
+
+    def wrote(self, store: ModuleStore, http_request: httpx.Request) -> None:
         body = json.loads(http_request.content)
         method = cast("str", body["method"])
-        if is_write(method) and capture.first is None and self in stores:
-            params = body.get("params") or {}
-            row = self.rows.get(cast("int", params.get("id")))
-            capture.first = {"method": method, "params": copy.deepcopy(params)}
-            capture.first_module = None if row is None else row.get("name")
-            capture.stored_changed = capture.rows_before != rows_text(self)
-            capture.saving = saving[-1] if saving else None
-        return original_call(self, http_request)
+        capture = self.capture
+        self.written = None
+        if (
+            not is_write(method)
+            or store not in self.stores
+            or capture.refused is not None
+        ):
+            return
+        params = body.get("params") or {}
+        if capture.first is None:
+            self.first_write(store, method, params)
+        if self.calls and self.calls[-1] == capture.call:
+            capture.writes.append({"method": method, "params": copy.deepcopy(params)})
+            self.written = len(capture.writes) - 1
 
-    async def applied(
-        self: ConfigPipeline, state: ConfigState, **kwargs: Any
-    ) -> ConfigState:
-        store = getattr(self._client, "store", None)  # pyright: ignore[reportPrivateUsage]
-        if isinstance(store, ModuleStore) and not stores:
-            stores.append(store)
+    def answered(self, store: ModuleStore, response: httpx.Response) -> None:
+        capture = self.capture
+        written, self.written = self.written, None
+        if (
+            store not in self.stores
+            or capture.call is None
+            or not self.calls
+            or self.calls[-1] != capture.call
+        ):
+            return
+        result = cast("Json", response.json().get("result"))
+        capture.answers.append((written, module_versions(result)))
+
+    def entry(
+        self, state: ConfigState, store: object, kwargs: Mapping[str, Any]
+    ) -> Applied:
+        capture = self.capture
+        if isinstance(store, ModuleStore) and not self.stores:
+            self.stores.append(store)
             capture.snapshot = snapshot_of(store)
             capture.rows_before = rows_text(store)
             capture.target = _target_of(state)
         held = not isinstance(store, ModuleStore) or _held(
             state, store, kwargs.get("module")
         )
-        try:
-            patch = json.loads(json.dumps(kwargs.get("patch")))
-            unserializable = False
-        except TypeError:
-            patch, unserializable = None, True
-        entry = Applied(
+        patch, unserializable = _patch_of(kwargs)
+        path = kwargs.get("path")
+        return Applied(
             state=id(state),
             module=str(kwargs.get("module")),
             segment=kwargs.get("segment"),
-            path=None if kwargs.get("path") is None else str(kwargs["path"]),
+            path=None if path is None else str(path),
             patch=patch,
             unserializable=unserializable,
             after_write=True,
             held=held,
         )
+
+    def starting(self, state: ConfigState, kwargs: Mapping[str, Any]) -> None:
+        self.count += 1
+        self.saving.append(id(state))
+        self.calls.append(self.count)
+        self.starts.append(len(self.capture.applies))
+        if self.capture.first is None and self.capture.refused is None:
+            self.capture.in_use = str(kwargs.get("on_hub_in_use", "warn"))
+
+    def failed(
+        self, state: ConfigState, error: Exception, kwargs: Mapping[str, Any]
+    ) -> None:
+        capture = self.capture
+        if (
+            capture.first is not None
+            and capture.raised is None
+            and self.calls
+            and self.calls[-1] == capture.call
+        ):
+            capture.raised = type(error).__name__
+        if (
+            capture.first is None
+            and capture.refused is None
+            and self.stores
+            and not kwargs.get("dry_run")
+        ):
+            capture.refused = type(error).__name__
+            capture.saving = id(state)
+            capture.upto = self.starts[-1]
+
+    def ended(self) -> None:
+        _ = self.saving.pop()
+        _ = self.calls.pop()
+        _ = self.starts.pop()
+
+
+def _wire_of(segment: SegmentIdentity) -> dict[str, Any]:
+    return network_segment_wire(
+        segment.name,
+        segment.segment_id,
+        object_id=segment.object_id,
+        logical_id=segment.logical_id,
+        type_=segment.type_.value,
+    )
+
+
+def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
+    original_call = ModuleStore.__call__
+    original_load = SegmentResolver._load  # pyright: ignore[reportPrivateUsage] (wrapped to record the segments the old save loads)
+    original_apply = ConfigPipeline.apply
+    original_save = ConfigPipeline.save
+    watched = _Watch(capture)
+
+    def called(self: ModuleStore, http_request: httpx.Request) -> httpx.Response:
+        watched.wrote(self, http_request)
+        response = original_call(self, http_request)
+        watched.answered(self, response)
+        return response
+
+    async def applied(
+        self: ConfigPipeline, state: ConfigState, **kwargs: Any
+    ) -> ConfigState:
+        store = getattr(self._client, "store", None)  # pyright: ignore[reportPrivateUsage] (the pipeline's client holds the mock store)
+        entry = watched.entry(state, store, kwargs)
         capture.applies.append(entry)
         try:
             result = await original_apply(self, state, **kwargs)
@@ -120,24 +222,31 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     async def saved(
         self: ConfigPipeline, state: ConfigState, *args: Any, **kwargs: Any
     ) -> Any:
-        saving.append(id(state))
+        watched.starting(state, kwargs)
         try:
             return await original_save(self, state, *args, **kwargs)
+        except Exception as error:
+            watched.failed(state, error, kwargs)
+            raise
         finally:
-            _ = saving.pop()
+            watched.ended()
+
+    async def loaded(self: SegmentResolver, context: ResolverContext) -> None:
+        await original_load(self, context)
+        if capture.first is None and capture.refused is None:
+            capture.segments = [_wire_of(each) for each in self.identities()]
 
     monkeypatch.setattr(ModuleStore, "__call__", called)
+    monkeypatch.setattr(SegmentResolver, "_load", loaded)
     monkeypatch.setattr(ConfigPipeline, "apply", applied)
     monkeypatch.setattr(ConfigPipeline, "save", saved)
 
 
 def qualifies(capture: Capture) -> bool:
     return (
-        capture.first is not None
-        and capture.snapshot is not None
+        (capture.first is not None or capture.refused is not None)
+        and bool(capture.snapshot)
         and capture.saving is not None
-        and capture.first["method"] == UPDATE
-        and capture.first_module in set(MODULES.values())
     )
 
 
@@ -155,6 +264,11 @@ def _golden_by_node() -> dict[str, list[str]]:
     for line in golden_lines():
         held.setdefault(line.split("\t")[0], []).append(line)
     return held
+
+
+def unlisted_of(nodeid: str) -> list[str]:
+    held = _golden_by_node().get(nodeid, [])
+    return [line for line in listed(SEEN.get(nodeid, [])) if line not in held]
 
 
 def listed(lines: Collection[str]) -> list[str]:
