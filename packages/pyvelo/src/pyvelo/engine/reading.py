@@ -631,10 +631,7 @@ class Reader:
         """What a stored field the before stated and the after leaves out reads as."""
         if isinstance(named.held_value(within.held), Absent):
             return None
-        if is_owned(there, self.scope) or (
-            layers.kind(named) != "unconverted"
-            and not layers.writable(named, self.scope.layer)
-        ):
+        if layers.refused_at(there, self.scope) is not None:
             return None
         if self.scope.layer == "edge" and (
             layers.group_of(within.obj, named) is not None

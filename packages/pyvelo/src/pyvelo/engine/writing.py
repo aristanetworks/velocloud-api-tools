@@ -103,7 +103,7 @@ def _refused(path: Path, kind: str) -> DocumentError:
     return DocumentError(path, "not_expressible", {"kind": kind})
 
 
-def _removal(child: Place, scope: Scope) -> Json:
+def removal(child: Place, scope: Scope) -> Json:
     named = child.field
     if named is None:
         raise _refused(child.path, "a_stored_key_the_model_does_not_know")
@@ -249,7 +249,7 @@ class _Writer:
                 continue
             child = field_place(now, new)
             if new.wire not in stated and not is_owned(child, self.scope):
-                out[new.wire] = _removal(child, self.scope)
+                out[new.wire] = removal(child, self.scope)
         return out
 
     def within(self, place: Place, a: Json, b: Json, *, exact: bool) -> Statement:
@@ -355,12 +355,12 @@ class _Writer:
             place, {key: before}, {}, exact=exact
         ):
             return ABSENT
-        removal = _removal(child, self.scope)
-        if is_dict(before) and is_dict(removal):
-            found = self.value(child, before, removal, exact=exact)
+        removed = removal(child, self.scope)
+        if is_dict(before) and is_dict(removed):
+            found = self.value(child, before, removed, exact=exact)
             if not isinstance(found, Absent):
                 return found
-        return parse_at(child, removal, self.scope)
+        return parse_at(child, removed, self.scope)
 
     def inheritable(  # noqa: PLR0913 (as field)
         self,

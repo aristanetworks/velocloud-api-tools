@@ -263,7 +263,7 @@ def test_an_absent_default_below_an_item_reads_at_its_real_path() -> None:
         high.value = 21
     assert raised.value.path == at.child(FieldStep("cosMapping")).child(
         FieldStep("transactional")
-    ).child(FieldStep("high"))
+    ).child(FieldStep("high")).child(FieldStep("value"))
     proxy = segment.web_proxy
     assert proxy is not MISSING
     providers = items(proxy.providers)

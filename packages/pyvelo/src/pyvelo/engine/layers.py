@@ -13,7 +13,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, strip_owned
+from pyvelo.engine.normalize import default_of, is_owned, strip_owned
 from pyvelo.engine.pairing import index_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
 from pyvelo.engine.places import (
@@ -109,6 +109,19 @@ def _placed_below(node: Node, seen: frozenset[type]) -> bool:
 def placed_below(node: Node) -> bool:
     """Whether a field of only one layer is at or below *node*."""
     return _placed_below(node, frozenset())
+
+
+type PlaceRefusal = Literal["server_owned", "layer"]
+
+
+def refused_at(place: Place, scope: Scope) -> PlaceRefusal | None:
+    """Why no document may write a place, if none may."""
+    if is_owned(place, scope):
+        return "server_owned"
+    field = place.field
+    if field is not None and kind(field) != "unconverted":
+        return None if writable(field, scope.layer) else "layer"
+    return None
 
 
 def inherits_here(field: Field, scope: Scope) -> bool:

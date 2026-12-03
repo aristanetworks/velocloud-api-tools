@@ -313,7 +313,7 @@ def apply_shared(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -
 
 
 class Locator:
-    """Places in one value, its list keys read once; the value must not change."""
+    """Places in one value, its list keys read once and kept as its edits change it."""
 
     def __init__(self, root: Object, value: Json, scope: Scope) -> None:
         self.root: Object = root
@@ -339,6 +339,11 @@ class Locator:
 
     def keys(self, place: Place, items: list[Json]) -> ListKeys:
         return self.applier.keys(place, items)
+
+    def change(self, edit: Edit) -> None:
+        self.value = self.applier.run(
+            root_place(self.root), self.value, edit.path.steps, edit
+        )
 
 
 def place_at(root: Object, value: Json, path: Path, scope: Scope) -> Place | None:
