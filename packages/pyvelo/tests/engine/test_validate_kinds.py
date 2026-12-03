@@ -8,10 +8,12 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 from pyvelo.core.base import VcoModel
 from pyvelo.engine.annotations import Related, UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save, profile_sets
+from pyvelo.engine.document import Context, read_document
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.layers import misplaced
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import Violation, judge, provided, too_many, violations
 
@@ -377,3 +379,20 @@ def test_a_stored_break_is_a_warning_and_a_new_one_a_refusal() -> None:
         ("global_segment_only", "warning"),
         ("global_segment_only", "refusal"),
     ]
+
+
+def test_a_wrong_layer_value_in_its_default_form_passes() -> None:
+    plain: dict[str, Any] = {"lan": {"managementTraffic": {}}}
+    assert violations(DS, plain, PROFILE, stored=ABSENT) == ()
+    changed: dict[str, Any] = {"lan": {"managementTraffic": {"sourceInterface": "GE3"}}}
+    assert _rules(violations(DS, changed, PROFILE, stored=ABSENT)) == ["wrong_layer"]
+
+
+def test_a_document_changing_a_profiles_default_form_is_refused() -> None:
+    stored: dict[str, Any] = {"lan": {"managementTraffic": {}}, "segments": []}
+    document: dict[str, Any] = {
+        "lan": {"management_traffic": {"source_interface": "GE3"}}
+    }
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(DS, document, stored, ctx=Context(PROFILE))
+    assert raised.value.rule == "layer"

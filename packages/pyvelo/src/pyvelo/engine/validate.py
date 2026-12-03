@@ -315,7 +315,7 @@ class _Walk:
             held = found.held_value(value)
             here = field_place(place, found)
             below = (*trail, FieldStep(found.wire))
-            if self.misplaced(found, held, below) or not self.active(
+            if self.misplaced(here, held, below) or not self.active(
                 found, (node, value), held, below
             ):
                 continue
@@ -330,13 +330,14 @@ class _Walk:
             else:
                 self.value(here, held, below, within)
 
-    def misplaced(self, found: Field, held: Value, trail: _Trail) -> bool:
-        layer = self.scope.layer
-        if isinstance(held, Absent) or layer is None:
+    def misplaced(self, place: Place, held: Value, trail: _Trail) -> bool:
+        layer, found = self.scope.layer, place.field
+        if isinstance(held, Absent) or layer is None or found is None:
             return False
         if not layers.misplaced(found, layer):
             return False
-        self.found.append(Violation(_path(trail), "wrong_layer"))
+        if not self.plain(place, held):
+            self.found.append(Violation(_path(trail), "wrong_layer"))
         return True
 
     def sibling(self, at: tuple[Object, dict[str, Json]], wire: str) -> Value:
@@ -464,10 +465,12 @@ class _Walk:
             self.found.append(Violation(_path(trail), "too_few_items", data))
 
     def plain(self, place: Place, value: Json) -> bool:
+        """Whether *value* is its field's model default form, on any layer."""
+        model = Scope(None, self.scope.module)
         named = place.field
-        if named is not None and not isinstance(default_of(named, self.scope), Absent):
+        if named is not None and not isinstance(default_of(named, model), Absent):
             if (value is None and not named.nullable) or holds_default(
-                place, value, self.scope
+                place, value, model
             ):
                 return True
             defaulted = True
