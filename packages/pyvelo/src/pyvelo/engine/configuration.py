@@ -437,7 +437,12 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         enterprise_id=enterprise_id,
         touched=_refs_changed(units, rows, records),
     )
-    return Plan(planned.rounds, (*planning.findings, *planned.findings))
+    return Plan(
+        planned.rounds,
+        (*planning.findings, *planned.findings),
+        planned.must_precede,
+        planned.exclusive,
+    )
 
 
 def _refs_changed(

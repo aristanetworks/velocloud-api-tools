@@ -2,7 +2,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyvelo.engine.diff import Edit
-from pyvelo.engine.emit import Step, emit, unbound_refusals
+from pyvelo.engine.emit import Exclusive, Step, emit, unbound_refusals
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
@@ -25,6 +25,8 @@ class SimState:
 class Plan:
     rounds: tuple[tuple[Step, ...], ...]
     findings: tuple[Finding, ...]
+    must_precede: tuple[tuple[tuple[int, int], ...], ...] = ()
+    exclusive: tuple[tuple[Exclusive, ...], ...] = ()
 
 
 def schedule(
@@ -49,4 +51,6 @@ def schedule(
         touched=touched,
         reread=made.pointers,
     )
-    return Plan(emitted.rounds, emitted.findings)
+    return Plan(
+        emitted.rounds, emitted.findings, emitted.must_precede, emitted.exclusive
+    )

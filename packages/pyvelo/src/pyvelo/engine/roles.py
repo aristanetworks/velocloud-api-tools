@@ -5,15 +5,15 @@ from types import MappingProxyType
 from typing import Final, Literal, cast
 
 from pyvelo.engine.annotations import HubRole
+from pyvelo.engine.annotations import Role as Role  # noqa: PLC0414 (its home for the engine)
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.facts import NO_FACTS, Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.schema import Field, List, Object, Union
+from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, Union, schema_of
 from pyvelo.engine.segments import segment_id
 
-type Role = Literal["hub", "bridge", "backhaul"]
 type HubKind = Literal["edge", "cluster"]
 
 ROLE_UNIT: Final = "hub_roles"
@@ -66,11 +66,11 @@ def _objects(field: Field) -> tuple[Object, ...]:
 
 def _role_fields(
     obj: Object, seen: frozenset[type]
-) -> Iterator[tuple[Role, tuple[Field, ...]]]:
+) -> Iterator[tuple[HubRole, tuple[Field, ...]]]:
     for field in obj.fields:
         marked = field.annotation(HubRole)
         if marked is not None:
-            yield marked.role, (field,)
+            yield marked, (field,)
             continue
         for inner in _objects(field):
             if inner.cls not in seen:
@@ -79,7 +79,7 @@ def _role_fields(
 
 
 @functools.cache
-def _lists(root: Object) -> tuple[tuple[Role, tuple[Field, ...]], ...]:
+def _lists(root: Object) -> tuple[tuple[HubRole, tuple[Field, ...]], ...]:
     segments = root.by_wire_or_key.get(_SEGMENTS)
     if segments is None or not isinstance(segments.node, List):
         return ()
@@ -120,7 +120,7 @@ def _listed(
             continue
         number, name = found
         fact = facts.segments.get(number)
-        for role, trail in lists:
+        for marked, trail in lists:
             hubs = _held(entry, trail)
             if not is_list(hubs):
                 continue
@@ -138,7 +138,7 @@ def _listed(
                 if not isinstance(logical_id, str) or not logical_id:
                     continue
                 yield _Listed(
-                    RoleKey(logical_id.lower(), configuration_id, number, role),
+                    RoleKey(logical_id.lower(), configuration_id, number, marked.role),
                     HUB_KINDS.get(cast("str", hub.get("type"))),
                     listed if isinstance(listed, str) else "",
                     where.child(ItemStep(logical_id)),
@@ -266,12 +266,30 @@ def role_places(
     return places
 
 
-def _unhubbed(key: RoleKey, removed: frozenset[RoleKey]) -> bool:
-    # a hub disable clears the hub's other roles in that segment
-    return (
-        key.role != "hub"
-        and RoleKey(key.hub, key.configuration_id, key.segment_id, "hub") in removed
-    )
+def declares_roles(root: Object) -> bool:
+    return bool(_lists(root))
+
+
+@functools.cache
+def _declared() -> Mapping[Role, HubRole]:
+    return {
+        marked.role: marked
+        for cls in MODULE_ROOTS.values()
+        for marked, _ in _lists(schema_of(cls))
+    }
+
+
+def removed_with(key: RoleKey) -> tuple[RoleKey, ...]:
+    marked = _declared().get(key.role)
+    gone = () if marked is None else marked.disable_removes
+    return tuple(replace(key, role=role) for role in gone)
+
+
+def enable_needs(key: RoleKey) -> RoleKey | None:
+    marked = _declared().get(key.role)
+    if marked is None or marked.enable_needs is None:
+        return None
+    return replace(key, role=marked.enable_needs)
 
 
 def role_edits(
@@ -281,11 +299,10 @@ def role_edits(
 ) -> tuple[RoleEdit, ...]:
     added = [key for key in after if key not in before and key not in stored]
     removed = frozenset(key for key in before if key not in after and key in stored)
+    covered = {gone for key in removed for gone in removed_with(key)}
     edits = [RoleEdit(key, None, after[key]) for key in added]
     edits.extend(
-        RoleEdit(key, stored[key], None)
-        for key in removed
-        if not _unhubbed(key, removed)
+        RoleEdit(key, stored[key], None) for key in removed if key not in covered
     )
     return tuple(sorted(edits, key=lambda edit: edit.key))
 

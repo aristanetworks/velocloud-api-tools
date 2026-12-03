@@ -15,6 +15,7 @@ from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import ByPresence, EdgeLocal, Layered, VcoModel, get_key_spec
 from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
+    AlsoChanges,
     Default,
     Equivalent,
     Layering,
@@ -39,6 +40,7 @@ from pyvelo.engine.schema import (
     Scalar,
     SchemaError,
     Union,
+    check_also_changes,
     schema_of,
 )
 
@@ -231,3 +233,13 @@ def test_every_module_has_its_root() -> None:
 def test_the_three_segment_lists_bind_the_segment(cls: type[VcoModel]) -> None:
     found = schema_of(cls).field("segments").annotation(SegmentBinding)
     assert found == SegmentBinding("enclosing_item")
+
+
+def test_a_cycle_of_also_changes_is_refused_at_load() -> None:
+    with pytest.raises(SchemaError, match="cycle"):
+        check_also_changes(
+            {
+                DeviceSettingsData: AlsoChanges(("QOS",)),
+                QosData: AlsoChanges(("deviceSettings",)),
+            }
+        )

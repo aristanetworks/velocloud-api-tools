@@ -255,28 +255,6 @@ class CallStep:
     enable: bool
 
 
-@dataclass(frozen=True, slots=True)
-class Propagation:
-    cause: str
-    effect: Literal["stale", "released"]
-    targets: tuple[str, ...]
-
-
-PROPAGATION: Final = (
-    Propagation("deviceSettings", "stale", ("QOS", "firewall")),
-    Propagation("hub_roles", "stale", ("deviceSettings",)),
-    Propagation("hub_roles:disable:hub", "released", ("bridge", "backhaul")),
-)
-
-CALL_ORDER: Final[tuple[tuple[bool, Role], ...]] = (
-    (False, "backhaul"),
-    (False, "bridge"),
-    (False, "hub"),
-    (True, "hub"),
-    (True, "backhaul"),
-    (True, "bridge"),
-)
-
 _CALL_NAMES: Final[Mapping[tuple[HubKind, Role], str]] = MappingProxyType(
     {
         ("edge", "hub"): "edge/{}EdgeForEdgeHub",

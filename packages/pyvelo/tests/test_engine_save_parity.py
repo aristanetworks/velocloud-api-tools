@@ -603,6 +603,20 @@ def test_a_version_placeholder_binds_only_to_the_version_its_step_answered() -> 
     }
 
 
+def test_a_version_placeholder_naming_several_steps_binds_to_the_last_of_them() -> None:
+    def answered(step: int) -> Any:
+        return {0: "v2", 2: "v4"}.get(step)
+
+    several: Any = {"_placeholder": ["version", 0, 2]}
+    old: Any = {"id": 10, "version": "v4"}
+    assert support._bound({"id": 10, "version": several}, old, {}, answered) == old  # pyright: ignore[reportPrivateUsage] (the binding alone)
+    early: Any = {"id": 10, "version": "v2"}
+    assert support._bound({"id": 10, "version": several}, early, {}, answered) == {  # pyright: ignore[reportPrivateUsage] (the binding alone)
+        "id": 10,
+        "version": several,
+    }
+
+
 def test_only_a_version_the_old_request_lacks_is_dropped() -> None:
     def answered(_: int) -> Any:
         return None

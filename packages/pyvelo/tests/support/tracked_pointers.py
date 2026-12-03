@@ -1,26 +1,15 @@
 from collections.abc import Collection, Mapping, Sequence
 
-from pyvelo.engine.contracts import PROPAGATION, CallStep, ModuleStep
+from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.jobs import Pointer
 from pyvelo.engine.json import is_dict
 from pyvelo.engine.order import order
 from pyvelo.engine.requires import Fact, jobs_of, start_of
-from pyvelo.engine.roles import RoleEdit, RoleKey
+from pyvelo.engine.roles import RoleEdit, removed_with
 from pyvelo.engine.schedule import Plan, SimState
 
 type Held = dict[Fact, frozenset[tuple[str, object]]]
-
-
-def _released(key: RoleKey) -> tuple[RoleKey, ...]:
-    row = next(r for r in PROPAGATION if r.effect == "released")
-    if key.role != "hub":
-        return ()
-    return tuple(
-        RoleKey(key.hub, key.configuration_id, key.segment_id, role)
-        for role in row.targets
-        if role in ("bridge", "backhaul")
-    )
 
 
 def after_round(state: SimState, sent: tuple[ModuleStep | CallStep, ...]) -> SimState:
@@ -36,7 +25,7 @@ def after_round(state: SimState, sent: tuple[ModuleStep | CallStep, ...]) -> Sim
         elif step.enable:
             roles[step.key] = None
         else:
-            for gone in (step.key, *_released(step.key)):
+            for gone in (step.key, *removed_with(step.key)):
                 _ = roles.pop(gone, None)
     return SimState(units, roles, state.facts)
 

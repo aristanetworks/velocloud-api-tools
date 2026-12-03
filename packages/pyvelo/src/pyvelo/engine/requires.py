@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import Final, Protocol, cast
 
 from pyvelo.engine.annotations import Requires, SegmentBinding
-from pyvelo.engine.contracts import PROPAGATION, role_call
+from pyvelo.engine.contracts import role_call
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.jobs import (
@@ -37,13 +37,24 @@ from pyvelo.engine.places import (
     tuple_place,
     variant,
 )
-from pyvelo.engine.roles import ROLE_UNIT, ROLES, Role, RoleEdit, RoleKey, role_places
+from pyvelo.engine.roles import (
+    ROLE_UNIT,
+    ROLES,
+    Role,
+    RoleEdit,
+    RoleKey,
+    declares_roles,
+    enable_needs,
+    removed_with,
+    role_places,
+)
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     List,
     Map,
     Object,
     Tuple,
+    also_changed_by,
     fields_reaching,
     reaches,
 )
@@ -381,6 +392,7 @@ class Requirement:
     path: Path
     template: Template
     bindings: Bindings
+    blocks_delete: bool = True
 
 
 @functools.cache
@@ -428,9 +440,9 @@ class _Walk:
                 continue
             here = field_place(place, found)
             below = path.child(FieldStep(found.wire))
-            marked = found.annotation(Requires)
-            if marked is not None:
-                self.mark(marked, here, held, (below, segment))
+            for marked in found.annotations:
+                if isinstance(marked, Requires):
+                    self.mark(marked, here, held, (below, segment))
             self.value(here, held, below, segment)
 
     def items(
@@ -457,10 +469,12 @@ class _Walk:
                     key_of(chosen, item, self.scope), None, segment, self.config
                 )
                 step = keys.step(held, index)
-                self.found.append(Requirement(path.child(step), template, bound))
+                self.found.append(
+                    Requirement(path.child(step), template, bound, marked.blocks_delete)
+                )
             return
         bound = Bindings(None, held, segment, self.config)
-        self.found.append(Requirement(path, template, bound))
+        self.found.append(Requirement(path, template, bound, marked.blocks_delete))
 
 
 def requirements(
@@ -514,17 +528,18 @@ def read_marks(
         if isinstance(target, str):
             unbound.append(Unbound(found.template.text, target, found.path))
         elif target is not None:
-            points_at.extend((pointed, found.path) for pointed in _pointed(target))
+            if found.blocks_delete:
+                points_at.extend((p, found.path) for p in _pointed(target))
             needs.append((target, found.path))
     if module == DEVICE_SETTINGS and config is not None:
         creates.extend(
             (SegmentOn(config, number), path)
             for number, path in _segment_items(data, scope, root)
         )
-        for key, path in role_places(root, data, config).items():
-            creates.append((HubListed(key), path))
-            if key.role == "hub":
-                needs.append((RoleEnabled(key), path))
+        creates.extend(
+            (HubListed(key), path)
+            for key, path in role_places(root, data, config).items()
+        )
     footprint = Footprint(
         tuple(creates), tuple(points_at), tuple(needs), tuple(referred)
     )
@@ -535,16 +550,11 @@ def marks(module: str, data: Json, config: int | None, facts: Facts) -> Footprin
     return read_marks(module, data, config, facts)[0]
 
 
-def _released(key: RoleKey) -> tuple[RoleKey, ...]:
-    if key.role != "hub":
-        return ()
-    return tuple(
-        RoleKey(key.hub, key.configuration_id, key.segment_id, role)
-        for row in PROPAGATION
-        if row.effect == "released" and row.cause == f"{ROLE_UNIT}:disable:hub"
-        for role in row.targets
-        if role in ROLES
-    )
+@functools.cache
+def changes(target: str) -> frozenset[str]:
+    if target == ROLE_UNIT:
+        return frozenset(m for m in MODULE_ROOTS if declares_roles(root_of(m)))
+    return frozenset({target, *also_changed_by(target)})
 
 
 def read_order(units: Mapping[str, Json]) -> dict[str, tuple[int, int, str]]:
@@ -599,13 +609,15 @@ def _role_job(edit: RoleEdit, *, sent: bool) -> Job[Fact, Pointer]:
     """A role call's job; one never *sent* waits as a call would but changes no role."""
     key = edit.key
     if edit.after is not None:
+        needed = enable_needs(key)
         return Job(
             ROLE_UNIT,
             needs_before=(SegmentOn(key.configuration_id, key.segment_id),),
+            needs_at_write=() if needed is None else (RoleEnabled(needed),),
             creates=frozenset({RoleEnabled(key)} if sent else ()),
             starts_pointing=(_role_pointer(key),) if sent else (),
         )
-    gone = (key, *_released(key))
+    gone = (key, *removed_with(key))
     return Job(
         ROLE_UNIT,
         deletes=tuple(sorted((RoleEnabled(g) for g in gone), key=fact_order)),

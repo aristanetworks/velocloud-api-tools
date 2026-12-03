@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, cast
 
@@ -7,14 +7,22 @@ from hub_helpers import Hub, backhaul_entry, backhaul_rule
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pyvelo.engine.configuration import judge_save
-from pyvelo.engine.contracts import PROPAGATION, CallStep, ModuleStep
+from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.diff import Edit, EditError, apply, diff
+from pyvelo.engine.emit import Step, emit
 from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.order import order
 from pyvelo.engine.places import Scope
-from pyvelo.engine.requires import holds, jobs_of
-from pyvelo.engine.roles import RoleEdit, RoleKey
+from pyvelo.engine.requires import changes, holds, jobs_of
+from pyvelo.engine.roles import (
+    ROLE_UNIT,
+    RoleEdit,
+    RoleKey,
+    enable_needs,
+    removed_with,
+)
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, VOICE, Segment, firewall_entry, qos_entry
@@ -166,17 +174,6 @@ def cases(draw: st.DrawFn) -> Case:
     return Case(pending, roles, SimState(units, held, FACTS))
 
 
-def _released(role_key: RoleKey) -> tuple[RoleKey, ...]:
-    row = next(r for r in PROPAGATION if r.effect == "released")
-    if role_key.role != "hub":
-        return ()
-    return tuple(
-        RoleKey(role_key.hub, role_key.configuration_id, role_key.segment_id, role)
-        for role in row.targets
-        if role in ("bridge", "backhaul")
-    )
-
-
 def _after(state: SimState, step_round: tuple[ModuleStep | CallStep, ...]) -> SimState:
     units = dict(state.units)
     roles = dict(state.roles)
@@ -189,7 +186,7 @@ def _after(state: SimState, step_round: tuple[ModuleStep | CallStep, ...]) -> Si
         elif step.enable:
             roles[step.key] = None
         else:
-            for gone in (step.key, *_released(step.key)):
+            for gone in (step.key, *removed_with(step.key)):
                 _ = roles.pop(gone, None)
     return SimState(units, roles, state.facts)
 
@@ -333,3 +330,219 @@ def test_the_tracked_pointers_equal_the_pointers_read_between_rounds(
 def test_every_difference_a_save_makes_is_given_to_a_job(case: Case) -> None:
     made = jobs_of(case.pending, case.roles, case.state)
     assert dropped(made, case.state.facts) == []
+
+
+def _target(step: Step) -> str:
+    return step.module if isinstance(step, ModuleStep) else ROLE_UNIT
+
+
+def _identity(step: Step) -> str:
+    if isinstance(step, ModuleStep):
+        return repr(("write", step.module))
+    return repr(("call", step.key, step.enable))
+
+
+def _renamed(value: Json, names: Mapping[int, str]) -> Json:
+    if is_dict(value):
+        held = value.get("_placeholder")
+        if is_list(held) and held and held[0] == "version":
+            named: list[Json] = [*sorted(names[cast("int", s)] for s in held[1:])]
+            return {"_placeholder": ["version", named]}
+        if is_list(held) and held and held[0] == "answer":
+            return {"_placeholder": ["answer", names[cast("int", held[1])], *held[2:]]}
+        return {key: _renamed(item, names) for key, item in value.items()}
+    if is_list(value):
+        return [_renamed(item, names) for item in value]
+    return value
+
+
+def _requests(rounds: Sequence[Sequence[Step]]) -> list[dict[str, Json]]:
+    names: dict[int, str] = {}
+    for at, (number, step) in enumerate(
+        (number, step) for number, sent in enumerate(rounds) for step in sent
+    ):
+        names[at] = f"{number}:{_identity(step)}"
+    found: list[dict[str, Json]] = []
+    for sent in rounds:
+        shown: dict[str, Json] = {}
+        for step in sent:
+            fields: Json = (
+                {
+                    "id": step.id,
+                    "version": step.version,
+                    "data": step.data,
+                    "refs": step.refs,
+                    "insert": step.insert,
+                }
+                if isinstance(step, ModuleStep)
+                else {"method": step.method, "params": step.params}
+            )
+            shown[_identity(step)] = _renamed(fields, names)
+        found.append(shown)
+    return found
+
+
+def _extensions(
+    count: int, pairs: Sequence[tuple[int, int]], limit: int = 24
+) -> list[list[int]]:
+    found: list[list[int]] = []
+
+    def walk(prefix: list[int], left: frozenset[int]) -> None:
+        if len(found) >= limit:
+            return
+        if not left:
+            found.append(prefix)
+            return
+        for at in sorted(left):
+            if all(a not in left for a, b in pairs if b == at):
+                walk([*prefix, at], left - {at})
+
+    walk([], frozenset(range(count)))
+    return found
+
+
+@PROPERTY_SETTINGS
+@given(valid_cases())
+def test_every_order_of_a_round_that_keeps_its_must_precede_sends_the_same_requests(
+    case: Case,
+) -> None:
+    made = jobs_of(case.pending, case.roles, case.state)
+    if made.unbound:
+        return
+    result = order([each.job for each in made.jobs], made.start)
+
+    def emitted(orders: Mapping[int, Sequence[int]]) -> list[dict[str, Json]]:
+        found = emit(
+            result,
+            made.jobs,
+            case.state.units,
+            ends=made.ends,
+            config=made.config,
+            enterprise_id=None,
+            touched=(),
+            reread=made.pointers,
+            orders=orders,
+        )
+        return _requests(found.rounds)
+
+    first = emit(
+        result,
+        made.jobs,
+        case.state.units,
+        ends=made.ends,
+        config=made.config,
+        enterprise_id=None,
+        touched=(),
+        reread=made.pointers,
+    )
+    every = [
+        _extensions(len(sent), pairs)
+        for sent, pairs in zip(first.rounds, first.must_precede, strict=True)
+    ]
+    event(f"orders of the widest round: {max((len(e) for e in every), default=1)}")
+    wanted = _requests(first.rounds)
+    for chosen in range(max((len(e) for e in every), default=0)):
+        orders = {r: found[chosen % len(found)] for r, found in enumerate(every)}
+        assert emitted(orders) == wanted
+
+
+def _closure(pairs: Sequence[tuple[int, int]]) -> set[tuple[int, int]]:
+    found = set(pairs)
+    while True:
+        more = {(a, d) for a, b in found for c, d in found if b == c} - found
+        if not more:
+            return found
+        found |= more
+
+
+def _lock(step: Step) -> tuple[str | int, ...]:
+    if isinstance(step, ModuleStep):
+        return (step.module,)
+    key = step.key
+    changed = tuple(sorted(changes(ROLE_UNIT)))
+    return (*changed, key.hub, key.configuration_id, key.segment_id)
+
+
+@PROPERTY_SETTINGS
+@given(valid_cases())
+def test_each_round_orders_every_change_before_its_write_and_no_shared_exclusive_is_left_free(  # noqa: E501 (a long test name)
+    case: Case,
+) -> None:
+    plan = schedule(case.pending, case.roles, case.state)
+    assert len(plan.must_precede) == len(plan.exclusive) == len(plan.rounds)
+    for sent, pairs, exclusive in zip(
+        plan.rounds, plan.must_precede, plan.exclusive, strict=True
+    ):
+        assert all(a < b for a, b in pairs)
+        ordered = _closure(pairs)
+        writes = {
+            s.module: at for at, s in enumerate(sent) if isinstance(s, ModuleStep)
+        }
+        enables = {
+            s.key: at
+            for at, s in enumerate(sent)
+            if isinstance(s, CallStep) and s.enable
+        }
+        for at, step in enumerate(sent):
+            for target in changes(_target(step)):
+                later = writes.get(target)
+                if later is not None and later != at:
+                    assert (at, later) in ordered
+            needed = enable_needs(step.key) if isinstance(step, CallStep) else None
+            if isinstance(step, CallStep) and step.enable and needed in enables:
+                assert (enables[needed], at) in ordered
+        held = {lock.key: set(lock.steps) for lock in exclusive}
+        assert sorted(at for lock in exclusive for at in lock.steps) == list(
+            range(len(sent))
+        )
+        for at, step in enumerate(sent):
+            assert at in held[_lock(step)]
+
+
+@PROPERTY_SETTINGS
+@given(valid_cases())
+def test_a_writes_version_names_exactly_the_last_changes_of_its_target(
+    case: Case,
+) -> None:
+    plan = schedule(case.pending, case.roles, case.state)
+    flat = [
+        (number, at, step)
+        for number, sent in enumerate(plan.rounds)
+        for at, step in enumerate(sent)
+    ]
+    ordered = [_closure(pairs) for pairs in plan.must_precede]
+    for index, (number, _, step) in enumerate(flat):
+        if not isinstance(step, ModuleStep):
+            continue
+        module = step.module
+        written = [
+            i
+            for i in range(index)
+            if isinstance(flat[i][2], ModuleStep)
+            and cast("ModuleStep", flat[i][2]).module == module
+        ]
+        since = written[-1] if written else 0
+        changed = [
+            i for i in range(since, index) if module in changes(_target(flat[i][2]))
+        ]
+        last = [
+            c
+            for c in changed
+            if not any(
+                flat[d][0] > flat[c][0]
+                or (
+                    flat[d][0] == flat[c][0]
+                    and (flat[c][1], flat[d][1]) in ordered[flat[c][0]]
+                )
+                for d in changed
+            )
+        ]
+        unit = case.state.units.get(module)
+        stored = unit.get("version") if is_dict(unit) else None
+        assert number == flat[index][0]
+        if step.insert:
+            assert step.version is None
+        elif last:
+            assert step.version == placeholder("version", *last)
+        else:
+            assert step.version == stored

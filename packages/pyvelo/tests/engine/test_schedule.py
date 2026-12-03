@@ -15,31 +15,37 @@ from hub_helpers import (
     ds_with_vpn,
     hub_entry,
 )
+from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.config import hub_calls, hub_steps
+from pyvelo.engine.annotations import AlsoChanges, HubRole
 from pyvelo.engine.contracts import (
-    CALL_ORDER,
-    PROPAGATION,
     CallStep,
     ModuleStep,
-    Propagation,
     placeholder,
     role_call,
 )
 from pyvelo.engine.diff import Edit, Replace, diff
+from pyvelo.engine.emit import Exclusive
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
-from pyvelo.engine.roles import RoleEdit, RoleKey
+from pyvelo.engine.requires import changes
+from pyvelo.engine.roles import ROLE_UNIT, RoleEdit, RoleKey, role_edits
 from pyvelo.engine.schedule import (
     Plan,
     SimState,
     schedule,
 )
-from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.schema import (
+    ENGINE_ALSO_CHANGES,
+    ENGINE_HUB_ROLES,
+    MODULE_ROOTS,
+    schema_of,
+)
 from segment_helpers import GLOBAL, GUEST, Segment, firewall_entry, qos_entry
 
 CONFIG: Final = 100
@@ -677,12 +683,16 @@ def test_a_hub_added_to_a_stored_segment_waits_for_its_role() -> None:
     assert ds_step.data == wanted["deviceSettings"]
 
 
-def test_the_propagation_rows_are_data() -> None:
-    assert (
-        Propagation("deviceSettings", "stale", ("QOS", "firewall")),
-        Propagation("hub_roles", "stale", ("deviceSettings",)),
-        Propagation("hub_roles:disable:hub", "released", ("bridge", "backhaul")),
-    ) == PROPAGATION
+def test_the_order_declarations_are_data() -> None:
+    assert dict(ENGINE_HUB_ROLES) == {
+        "hub": HubRole("hub", disable_removes=("backhaul", "bridge")),
+        "backhaul": HubRole("backhaul", enable_needs="hub"),
+        "bridge": HubRole("bridge", enable_needs="hub"),
+    }
+    assert dict(ENGINE_ALSO_CHANGES) == {
+        DeviceSettingsData: AlsoChanges(("QOS", "firewall"))
+    }
+    assert changes(ROLE_UNIT) == {"deviceSettings"}
 
 
 class _Recorder:
@@ -776,10 +786,102 @@ def test_an_operator_save_names_the_enterprise_in_its_calls() -> None:
     assert call.params["enterpriseId"] == 7
 
 
-def test_the_call_order_is_todays() -> None:
-    assert (
-        tuple((action == "enable", role) for action, role in vars(hub_steps)["_ORDER"])
-        == CALL_ORDER
+type _Role = Literal["hub", "bridge", "backhaul"]
+
+ROLES_IN_ORDER: Final[tuple[_Role, ...]] = ("hub", "backhaul", "bridge")
+
+
+def _enables(
+    *found: tuple[Hub, _Role],
+) -> tuple[RoleEdit, ...]:
+    return tuple(RoleEdit(key(h, r), None, entry(h, r)) for h, r in found)
+
+
+def _place(step_round: tuple[Any, ...], hub: Hub, role: _Role) -> int:
+    return next(
+        at
+        for at, step in enumerate(step_round)
+        if isinstance(step, CallStep) and step.key == key(hub, role)
+    )
+
+
+def test_a_hub_enable_must_precede_the_same_hubs_backhaul_and_bridge_enables() -> None:
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_A,), bridges=(HUB_A,), backhaul=(HUB_A,))
+        )
+    }
+    roles = _enables((HUB_A, "hub"), (HUB_A, "backhaul"), (HUB_A, "bridge"))
+    plan = plan_of(stored, wanted, roles)
+    assert plan.findings == ()
+    first = plan.rounds[0]
+    assert len(first) == 3
+    assert all(isinstance(step, CallStep) for step in first)
+    hub, backhaul, bridge = (_place(first, HUB_A, r) for r in ROLES_IN_ORDER)
+    assert set(plan.must_precede[0]) == {(hub, backhaul), (hub, bridge)}
+
+
+def test_a_hub_disable_sends_no_disable_for_the_roles_it_removes() -> None:
+    held = {key(HUB_A, r): entry(HUB_A, r) for r in ROLES_IN_ORDER}
+    assert role_edits(held, {}, held) == (
+        RoleEdit(key(HUB_A, "hub"), held[key(HUB_A, "hub")], None),
+    )
+
+
+def test_role_calls_for_different_hubs_share_no_exclusive_and_are_both_named_by_the_next_version() -> (  # noqa: E501 (a long test name)
+    None
+):
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_B)))}
+    plan = plan_of(stored, wanted, _enables((HUB_A, "hub"), (HUB_B, "hub")))
+    assert plan.findings == ()
+    calls, (ds_step,) = plan.rounds
+    assert [modules_of(calls)] == [["edge/enableEdgeForEdgeHub"] * 2]
+    assert isinstance(ds_step, ModuleStep)
+    assert ds_step.version == placeholder("version", 0, 1)
+    assert plan.must_precede[0] == ()
+    assert set(plan.exclusive[0]) == {
+        Exclusive(("deviceSettings", HUB_A.logical_id, CONFIG, GLOBAL[0]), (0,)),
+        Exclusive(("deviceSettings", HUB_B.logical_id, CONFIG, GLOBAL[0]), (1,)),
+    }
+
+
+def test_role_calls_on_one_hub_place_share_an_exclusive() -> None:
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}
+    held = {key(HUB_B, "hub"): entry(HUB_B, "hub")}
+    roles = (
+        *_enables((HUB_A, "hub"), (HUB_A, "backhaul")),
+        RoleEdit(key(HUB_B, "hub"), held[key(HUB_B, "hub")], None),
+    )
+    plan = plan_of(stored, wanted, roles, held=held)
+    first = plan.rounds[0]
+    hub, backhaul = _place(first, HUB_A, "hub"), _place(first, HUB_A, "backhaul")
+    other = _place(first, HUB_B, "hub")
+    place_a = ("deviceSettings", HUB_A.logical_id, CONFIG, GLOBAL[0])
+    place_b = ("deviceSettings", HUB_B.logical_id, CONFIG, GLOBAL[0])
+    assert set(plan.exclusive[0]) == {
+        Exclusive(place_a, tuple(sorted((hub, backhaul)))),
+        Exclusive(place_b, (other,)),
+    }
+
+
+def test_the_device_settings_write_must_precede_the_qos_write_it_also_changes() -> None:
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL)),
+        "QOS": segments(qos_entry(GLOBAL)),
+    }
+    wanted = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, enabled=False)),
+        "QOS": segments(qos_entry(GLOBAL, rules=[backhaul_rule("Plain")])),
+    }
+    plan = plan_of(stored, wanted)
+    (only,) = plan.rounds
+    assert modules_of(only) == ["deviceSettings", "QOS"]
+    assert plan.must_precede == (((0, 1),),)
+    assert plan.exclusive == (
+        (Exclusive(("deviceSettings",), (0,)), Exclusive(("QOS",), (1,))),
     )
 
 

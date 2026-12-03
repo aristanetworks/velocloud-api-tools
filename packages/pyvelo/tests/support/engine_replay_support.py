@@ -963,10 +963,12 @@ class _Versions:
 
 def _version_step(value: Json) -> int | None:
     held = value.get("_placeholder") if isinstance(value, dict) else None
-    if isinstance(held, list) and len(held) == 2 and held[0] == "version":
-        step = held[1]
-        return step if isinstance(step, int) else None
-    return None
+    if not isinstance(held, list) or len(held) < 2 or held[0] != "version":
+        return None
+    steps = held[1:]
+    if not all(isinstance(step, int) for step in steps):
+        return None
+    return max(cast("list[int]", steps))
 
 
 def _bound(

@@ -5,6 +5,7 @@ from typing import Literal
 from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
 
 type LayerName = Literal["edge", "profile", "composed"]
+type Role = Literal["hub", "bridge", "backhaul"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +134,9 @@ class RefRow:
 
 @dataclass(frozen=True, slots=True)
 class HubRole:
-    role: Literal["hub", "bridge", "backhaul"]
+    role: Role
+    enable_needs: Role | None = None
+    disable_removes: tuple[Role, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +157,12 @@ class SegmentBinding:
 @dataclass(frozen=True, slots=True)
 class Requires:
     template: str
+    blocks_delete: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class AlsoChanges:
+    modules: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +218,7 @@ type Annotation = (
     | InheritedItems
     | SegmentBinding
     | Requires
+    | AlsoChanges
     | Names
     | LegacyOverrideFlag
     | LegacyEdgeLocal
@@ -238,6 +248,7 @@ OWNERS: Mapping[type, str] = {
     InheritedItems: "pyvelo.engine.segments",
     SegmentBinding: "pyvelo.engine.requires",
     Requires: "pyvelo.engine.requires",
+    AlsoChanges: "pyvelo.engine.requires",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
     LegacyOverrideFlag: "pyvelo.engine.legacy",
