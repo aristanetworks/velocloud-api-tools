@@ -211,17 +211,22 @@ def test_an_edge_network_naming_a_profile_segment_is_valid() -> None:
     assert composed == ()
 
 
-def test_the_template_defaults_break_no_rule() -> None:
-    data = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
+STORED_DEFAULTS: Final = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
 
-    assert violations(QOS, data, PROFILE_QOS) == ()
+
+def fixed_violations(after: Json) -> tuple[Violation, ...]:
+    return violations(QOS, after, PROFILE_QOS, stored=STORED_DEFAULTS)
+
+
+def test_unchanged_defaults_break_no_rule() -> None:
+    assert fixed_violations(STORED_DEFAULTS) == ()
 
 
 def test_a_fixed_list_item_added_is_found() -> None:
-    extra = renamed("Mine")
+    extra = renamed("Mine", match={"dport_low": 1})
     data = segments_of(qos_segment(GLOBAL, [*rules_of(DEFAULT_NAMES), extra]))
 
-    assert violations(QOS, data, PROFILE_QOS) == (
+    assert fixed_violations(data) == (
         Violation(defaults_path(), "fixed_list_item_added", {"key": "Mine"}),
     )
 
@@ -229,7 +234,7 @@ def test_a_fixed_list_item_added_is_found() -> None:
 def test_a_fixed_list_item_removed_is_found() -> None:
     data = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES[1:])))
 
-    assert violations(QOS, data, PROFILE_QOS) == (
+    assert fixed_violations(data) == (
         Violation(
             defaults_path(), "fixed_list_item_removed", {"key": DEFAULT_NAMES[0]}
         ),
@@ -240,9 +245,46 @@ def test_a_fixed_list_moved_is_found() -> None:
     swapped = (DEFAULT_NAMES[1], DEFAULT_NAMES[0], *DEFAULT_NAMES[2:])
     data = segments_of(qos_segment(GLOBAL, rules_of(swapped)))
 
-    assert violations(QOS, data, PROFILE_QOS) == (
-        Violation(defaults_path(), "fixed_list_order"),
+    assert fixed_violations(data) == (Violation(defaults_path(), "fixed_list_order"),)
+
+
+def with_first_default(**changed: Json) -> Json:
+    first, *rest = rules_of(DEFAULT_NAMES)
+    assert is_dict(first)
+    return segments_of(qos_segment(GLOBAL, [{**first, **changed}, *rest]))
+
+
+def test_changing_a_defaults_match_is_refused() -> None:
+    after = with_first_default(match={"dport_low": 53})
+    before = violations(QOS, STORED_DEFAULTS, PROFILE_QOS, stored=STORED_DEFAULTS)
+
+    (finding,) = judge(UNIT, before, fixed_violations(after))
+
+    assert (finding.rule, finding.severity, finding.path) == (
+        "fixed_list_item_changed",
+        "refusal",
+        defaults_path(),
     )
+    assert finding.data == {"key": DEFAULT_NAMES[0], "field": "match"}
+
+
+def test_changing_a_defaults_action_is_allowed() -> None:
+    assert fixed_violations(with_first_default(action={"routeType": "edge2Any"})) == ()
+
+
+def test_a_fixed_list_the_stored_data_lacks_is_not_checked() -> None:
+    data = segments_of(qos_segment(GLOBAL, rules_of(DEFAULT_NAMES)))
+
+    assert violations(QOS, data, PROFILE_QOS) == ()
+    assert violations(QOS, data, PROFILE_QOS, stored=segments_of()) == ()
+
+
+def test_a_fixed_list_gone_loses_each_item() -> None:
+    data = segments_of(qos_segment(GLOBAL, None))
+
+    assert [v.data for v in fixed_violations(data)] == [
+        {"key": name} for name in sorted(DEFAULT_NAMES)
+    ]
 
 
 def test_a_segment_with_no_defaults_list_is_not_checked() -> None:
@@ -262,7 +304,11 @@ def test_a_hub_list_needs_its_flag() -> None:
     on_and_empty = ds_with_vpn(GLOBAL, hub_list_enabled=True)
 
     assert violations(DS, segments_of(added_while_off), PROFILE_DS) == (
-        Violation(vpn_path(), "hub_list_needs_flag"),
+        Violation(
+            vpn_path(),
+            "hub_list_needs_flag",
+            {"list": "hub", "hubs": [HUB_A.logical_id]},
+        ),
     )
     assert hub_rules(on_and_empty) == ["hub_flag_needs_list"]
 
@@ -295,6 +341,32 @@ def test_hubs_need_the_vpn_on() -> None:
     off = ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,))
 
     assert hub_rules(off) == ["hubs_need_vpn"]
+
+
+def test_a_hub_added_to_a_segment_already_breaking_a_rule_is_refused() -> None:
+    stored = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)))
+    added = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A, HUB_B)))
+    before = violations(DS, stored, PROFILE_DS)
+
+    as_read = judge(UNIT, before, violations(DS, stored, PROFILE_DS))
+    found = judge(UNIT, before, violations(DS, added, PROFILE_DS))
+
+    assert [(f.rule, f.severity) for f in as_read] == [("hubs_need_vpn", "warning")]
+    assert [(f.rule, f.severity, f.data) for f in found] == [
+        ("hubs_need_vpn", "warning", {"list": "hub", "hubs": [HUB_A.logical_id]}),
+        ("hubs_need_vpn", "refusal", {"list": "hub", "hubs": [HUB_B.logical_id]}),
+    ]
+
+
+def test_a_hub_removed_from_a_segment_already_breaking_a_rule_is_a_warning() -> None:
+    stored = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A, HUB_B)))
+    fewer = segments_of(ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)))
+
+    found = judge(
+        UNIT, violations(DS, stored, PROFILE_DS), violations(DS, fewer, PROFILE_DS)
+    )
+
+    assert [f.severity for f in found] == ["warning"]
 
 
 def test_a_segment_with_no_vpn_is_not_checked() -> None:
@@ -368,16 +440,8 @@ def test_missing_defaults_are_a_repair() -> None:
     assert (repair.kind, repair.path) == ("defaults_missing", defaults_path())
     assert repair.reason == {"missing": [DEFAULT_NAMES[0], DEFAULT_NAMES[2]]}
     assert plan.changed
-    assert violations(QOS, plan.payload, PROFILE_QOS) == ()
+    assert violations(QOS, plan.payload, PROFILE_QOS, stored=plan.payload) == ()
     assert stored_repairs(QOS, plan.payload, PROFILE_QOS) == ()
-    assert (
-        judge(
-            UNIT,
-            violations(QOS, held, PROFILE_QOS),
-            violations(QOS, plan.payload, PROFILE_QOS),
-        )
-        == ()
-    )
 
 
 def test_missing_defaults_take_the_segments_conditional_backhaul() -> None:

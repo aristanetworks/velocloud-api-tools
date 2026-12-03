@@ -113,7 +113,9 @@ class Provides:
 @dataclass(frozen=True, slots=True)
 class Check:
     name: str
-    fn: Callable[[Json], tuple[str, ...]] = field(compare=False)
+    fn: Callable[[Json], tuple[tuple[str, Mapping[str, Json]], ...]] = field(
+        compare=False
+    )
 
 
 @dataclass(frozen=True, slots=True)

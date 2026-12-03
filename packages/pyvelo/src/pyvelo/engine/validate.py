@@ -8,7 +8,7 @@ from typing import Final, final
 
 from pyvelo.engine.annotations import Check, FixedList, Provides, RefersTo
 from pyvelo.engine.findings import Finding, Severity
-from pyvelo.engine.json import Absent, Json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import ListKeys, key_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
@@ -22,7 +22,7 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.schema import Field, List, Map, Node, Object, Tuple, Union
-from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
+from pyvelo.engine.segments import SEGMENTS, segment_id
 from pyvelo.engine.text import KeyValue, key_text
 
 type Member = str | int
@@ -100,13 +100,39 @@ def _segment_number(entry: Json) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
-@functools.cache
-def _template_items(module: str | None, wire: str) -> tuple[Json, ...]:
-    if module is None or module not in TEMPLATE_KEYS:
-        return ()
-    entry = template_entry(module, {})
-    held = entry.get(wire) if is_dict(entry) else None
-    return tuple(held) if is_list(held) else ()
+def _keyed(
+    place: Place, items: list[Json], scope: Scope
+) -> dict[KeyValue | int, tuple[int, Json]]:
+    found: dict[KeyValue | int, tuple[int, Json]] = {}
+    for index, item in enumerate(items):
+        key = key_of(place, item, scope)
+        _ = found.setdefault(index if key is None else key, (index, item))
+    return found
+
+
+def _key_json(key: KeyValue | int) -> Json:
+    return key_text(key) if isinstance(key, str | tuple) else key
+
+
+def _changed(
+    fixed: FixedList, place: Place, index: int, items: tuple[Json, Json]
+) -> str | None:
+    old, new = items
+    if not is_dict(old) or not is_dict(new):
+        return None if same_json(old, new) else ""
+    chosen = variant(item_place(place, AtStep(index)), new)
+    node = None if chosen is None else chosen.node
+    fields = node.fields if isinstance(node, Object) else ()
+    editable = {
+        key for f in fields if f.attr in fixed.editable for key in (f.wire, *f.keys)
+    }
+    for key in {**old, **new}:
+        if key in editable:
+            continue
+        if not same_json(old.get(key, ABSENT), new.get(key, ABSENT)):
+            named = node.by_wire_or_key.get(key) if isinstance(node, Object) else None
+            return key if named is None else named.attr
+    return None
 
 
 type _Trail = tuple[Step | Callable[[], Step], ...]
@@ -140,8 +166,12 @@ class _Pending:
 
 @final
 class _Walk:
-    def __init__(self, scope: Scope) -> None:
+    def __init__(
+        self, scope: Scope, stored: Mapping[Path, list[Json]] | None = None
+    ) -> None:
         self.scope: Scope = scope
+        self.stored: Mapping[Path, list[Json]] | None = stored
+        self.lists: dict[Path, list[Json]] = {}
         self.sets: dict[SetKey, set[Member]] = {}
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
@@ -221,10 +251,13 @@ class _Walk:
             case Provides() if not isinstance(held, Absent):
                 self.provides(annotation, place, held, segment)
             case FixedList():
-                self.fixed(place, held, trail)
+                self.fixed(annotation, place, held, trail)
             case Check() if not isinstance(held, Absent):
                 path = _path(trail)
-                self.found.extend(Violation(path, rule) for rule in annotation.fn(held))
+                self.found.extend(
+                    Violation(path, rule, dict(data))
+                    for rule, data in annotation.fn(held)
+                )
             case _:
                 pass
 
@@ -249,37 +282,36 @@ class _Walk:
             if member is not None:
                 members.add(member)
 
-    def fixed(self, place: Place, held: Json | Absent, trail: _Trail) -> None:
-        items = held if is_list(held) else None
-        if items is None or place.field is None:
-            return
-        template = [
-            k
-            for item in _template_items(self.scope.module, place.field.wire)
-            if (k := key_of(place, item, self.scope)) is not None
-        ]
-        if not template:
-            return
-        keys = [key_of(place, item, self.scope) for item in items]
+    def fixed(
+        self, fixed: FixedList, place: Place, held: Json | Absent, trail: _Trail
+    ) -> None:
         path = _path(trail)
-        wanted = set(template)
-        seen: set[KeyValue] = set()
-        for key in keys:
-            if key is None or key not in wanted or key in seen:
-                text: Json = None if key is None else key_text(key)
-                self.found.append(
-                    Violation(path, "fixed_list_item_added", {"key": text})
-                )
-            else:
-                seen.add(key)
+        if is_list(held):
+            self.lists[path] = held
+        before = None if self.stored is None else self.stored.get(path)
+        if before is None:
+            return
+        after = held if is_list(held) else []
+        old = _keyed(place, before, self.scope)
+        new = _keyed(place, after, self.scope)
         self.found.extend(
-            Violation(path, "fixed_list_item_removed", {"key": key_text(key)})
-            for key in template
-            if key not in seen
+            Violation(path, "fixed_list_item_added", {"key": _key_json(key)})
+            for key in new
+            if key not in old
         )
-        held_order = [k for k in dict.fromkeys(keys) if k in wanted]
-        if held_order != [k for k in template if k in seen]:
+        self.found.extend(
+            Violation(path, "fixed_list_item_removed", {"key": _key_json(key)})
+            for key in old
+            if key not in new
+        )
+        if [k for k in new if k in old] != [k for k in old if k in new]:
             self.found.append(Violation(path, "fixed_list_order"))
+        for key, (index, item) in new.items():
+            if key in old:
+                changed = _changed(fixed, place, index, (old[key][1], item))
+                if changed is not None:
+                    data: dict[str, Json] = {"key": _key_json(key), "field": changed}
+                    self.found.append(Violation(path, "fixed_list_item_changed", data))
 
     def references(self, sets: Sets) -> None:
         for pending in self.pending:
@@ -294,8 +326,13 @@ class _Walk:
                 )
 
 
-def _walked(root: Object, data: Json, scope: Scope) -> _Walk:
-    walk = _Walk(scope)
+def _walked(
+    root: Object,
+    data: Json,
+    scope: Scope,
+    stored: Mapping[Path, list[Json]] | None = None,
+) -> _Walk:
+    walk = _Walk(scope, stored)
     walk.value(root_place(root), data, (), None)
     return walk
 
@@ -344,10 +381,16 @@ def _order(found: Violation) -> tuple[tuple[tuple[int, str | int], ...], str, st
 
 
 def violations(
-    root: Object, data: Json, scope: Scope, sets: Sets = _NO_SETS
+    root: Object,
+    data: Json,
+    scope: Scope,
+    sets: Sets = _NO_SETS,
+    *,
+    stored: Json = None,
 ) -> tuple[Violation, ...]:
-    """Each declared rule *data* breaks, naming a member of its own sets or *sets*."""
-    walk = _walked(root, data, scope)
+    """Each declared rule *data* breaks; its fixed lists are compared with *stored*."""
+    lists = None if stored is None else _walked(root, stored, scope).lists
+    walk = _walked(root, data, scope, lists)
     walk.references(_joined(walk.sets, sets))
     unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
     return tuple(sorted(unique.values(), key=_order))
