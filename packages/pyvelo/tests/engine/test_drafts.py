@@ -6,6 +6,7 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData, QosData
 from pyvelo.client.models.configuration.device_settings.root import LoopbackInterface
 from pyvelo.client.models.configuration.firewall import FirewallOutboundRule
+from pyvelo.client.models.configuration.qos import QosSegment
 from pyvelo.client.models.enterprise import DomainAddressEntry
 from pyvelo.client.schemas.enterprise import AddressObjectGroup
 from pyvelo.core.layers import Edge, Profile
@@ -35,6 +36,7 @@ SEGMENT = Path((FieldStep("segments"), ItemStep("Global Segment")))
 OUTBOUND = SEGMENT.child(FieldStep("outbound"))
 FIREWALL = UnitKey("firewall", "profile")
 PROFILE_FW = Scope("profile", "firewall")
+QOS_PROFILE = UnitKey("QOS", "profile")
 
 
 def fw_rule(name: str, **extra: Json) -> dict[str, Json]:
@@ -688,3 +690,15 @@ def test_a_partial_rule_put_in_place_of_another_is_completed() -> None:
     assert is_dict(added.item)
     assert set(template) <= set(added.item)
     drafted_reads_back(d, raw)
+
+
+def test_a_list_of_layered_items_set_whole_gives_its_edits() -> None:
+    raw: Json = {"segments": [{"segment": GLOBAL, "rules": []}]}
+    guest = QosSegment[Profile].model_validate({"segment": GUEST, "rules": []})
+    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
+        qos.segments = [guest]
+    assert sorted(type(e).__name__ for e in d.edits()[QOS_PROFILE]) == ["Add", "Remove"]
+    root = schema_of(QosData[Profile])
+    scope = Scope("profile", "QOS")
+    reading = read_document(root, d.as_document(QOS_PROFILE), raw, ctx=Context(scope))
+    assert plan_edits(root, raw, reading, scope) == d.edits()[QOS_PROFILE]

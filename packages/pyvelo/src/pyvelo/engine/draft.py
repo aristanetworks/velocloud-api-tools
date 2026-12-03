@@ -430,7 +430,9 @@ class _Unit:
         if inherits_here(field, at.scope):
             self.assign(self.owned_at(at, field), value)
             return
-        after = _dumped(place.path, lambda v: field_json(obj, field, v), value)
+        after = _dumped(
+            place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
+        )
         self.change(at, Set(place.path, self.json_at(place.path), after))
 
     def delete_attr(self, at: At, name: str) -> None:
@@ -539,7 +541,9 @@ class _Unit:
     def set_local(self, at: At, value: object) -> None:
         self.intent(at)
         obj, field = cast("Object", at.owner), cast("Field", at.place.field)
-        dumped = _dumped(at.place.path, lambda v: field_json(obj, field, v), value)
+        dumped = _dumped(
+            at.place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
+        )
         if dumped is None:
             raise _no_pin(at.place.path)
         group, mine, members = self.members(at)
@@ -571,7 +575,9 @@ class _Unit:
         obj, field = cast("Object", at.owner), cast("Field", at.place.field)
         if value is None and null_reads_as(field, at.scope) == "inherit":
             return self.inherit(at)
-        dumped = _dumped(at.place.path, lambda v: field_json(obj, field, v), value)
+        dumped = _dumped(
+            at.place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
+        )
         group, mine, members = self.members(at)
         new = make_local(field, dumped)
         if is_local(field, mine.old):

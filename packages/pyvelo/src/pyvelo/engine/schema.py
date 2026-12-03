@@ -1132,10 +1132,15 @@ def read_field(owner: Object, field: Field, value: Json) -> object:
         raise _refusals(error) from None
 
 
-def field_json(owner: Object, field: Field, value: object) -> Json:
+def field_json(
+    owner: Object,
+    field: Field,
+    value: object,
+    layer: Literal["edge", "profile"] | None = None,
+) -> Json:
     if value is None and field.nullable:
         return None
-    return _value_json(inner_adapter(owner.cls, field.attr), value)
+    return _value_json(inner_adapter(_parser(owner.cls, layer), field.attr), value)
 
 
 def read_item(node: Node, value: Json) -> object:
