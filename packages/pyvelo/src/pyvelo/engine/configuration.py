@@ -6,12 +6,8 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 from pyvelo.engine.contracts import (
-    PROPAGATION,
-    CallStep,
-    ModuleStep,
     RowIds,
     RowPlan,
-    placeholder,
     plan_row,
 )
 from pyvelo.engine.derive import RowKey
@@ -33,7 +29,7 @@ from pyvelo.engine.roles import (
     role_disagreements,
     role_edits,
 )
-from pyvelo.engine.schedule import ROLE_UNIT, Plan, SimState, Step, schedule
+from pyvelo.engine.schedule import ROLE_UNIT, Plan, SimState, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.segments import (
     SEGMENTS,
@@ -420,60 +416,29 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         roles.edits,
         SimState(records, stored_roles, facts),
         enterprise_id=enterprise_id,
+        touched=_refs_changed(units, rows, records),
     )
-    findings = (*planning.findings, *planned.findings)
-    if refusals(findings):
-        return Plan(planned.rounds, findings)
-    rounds = _with_rows_only(planned.rounds, units, rows, pending, records)
-    return Plan(rounds, findings)
+    return Plan(planned.rounds, (*planning.findings, *planned.findings))
 
 
-def _staled_at(module: str, steps: Sequence[Step]) -> int | None:
-    causes = {
-        row.cause
-        for row in PROPAGATION
-        if row.effect == "stale" and module in row.targets
-    }
-    return max(
-        (
-            at
-            for at, step in enumerate(steps)
-            if (isinstance(step, CallStep) and ROLE_UNIT in causes)
-            or (isinstance(step, ModuleStep) and step.module in causes)
-        ),
-        default=None,
-    )
-
-
-def _with_rows_only(
-    rounds: tuple[tuple[Step, ...], ...],
+def _refs_changed(
     units: Mapping[str, Unit],
     rows: Mapping[str, RowPlan],
-    pending: Mapping[str, tuple[Edit, ...]],
     records: Mapping[str, Json],
-) -> tuple[tuple[Step, ...], ...]:
-    steps = [step for each in rounds for step in each]
-    written = {step.module for step in steps if isinstance(step, ModuleStep)}
-    added: list[Step] = []
+) -> tuple[str, ...]:
+    found: list[str] = []
     for module, unit in units.items():
         row, record = rows.get(module), records.get(module)
         refs = record.get("refs") if is_dict(record) else None
         if (
-            module in pending
-            or module in written
-            or unit.id is None
-            or row is None
-            or not row.changed
-            or not is_dict(refs)
-            or refs == unit.refs
+            unit.id is not None
+            and row is not None
+            and row.changed
+            and is_dict(refs)
+            and refs != unit.refs
         ):
-            continue
-        since = _staled_at(module, [*steps, *added])
-        version = unit.version if since is None else placeholder("version", since)
-        added.append(
-            ModuleStep(module, unit.id, version, unit.raw, dict(refs), insert=False)
-        )
-    return (*rounds, tuple(added)) if added else rounds
+            found.append(module)
+    return tuple(found)
 
 
 def _raw(units: Mapping[str, Unit], module: str) -> Json:

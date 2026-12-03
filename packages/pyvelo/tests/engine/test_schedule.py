@@ -808,3 +808,38 @@ def test_a_long_release_chain_settles_in_linear_time() -> None:
     took = time.perf_counter() - began
     assert ready == []
     assert took < 0.1
+
+
+def test_a_touched_module_nothing_edits_is_written_last_at_its_stale_version() -> None:
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL)),
+        "QOS": segments(qos_entry(GLOBAL)),
+        "firewall": segments(fw(GLOBAL)),
+    }
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, enabled=False))}
+    rows: Json = {"deviceSettings:segment": []}
+    pending = {
+        "deviceSettings": edits(
+            "deviceSettings", stored["deviceSettings"], wanted["deviceSettings"]
+        )
+    }
+    units = {
+        module: unit(module, data, rows if module != "deviceSettings" else None)
+        for module, data in stored.items()
+    }
+    plan = schedule(
+        pending,
+        (),
+        SimState(units, {}, FACTS),
+        touched=("firewall", "deviceSettings", "QOS"),
+    )
+    assert plan.findings == ()
+    (first,), last = plan.rounds
+    assert isinstance(first, ModuleStep)
+    assert first.module == "deviceSettings"
+    assert [
+        (s.module, s.version, s.data, s.refs) for s in last if isinstance(s, ModuleStep)
+    ] == [
+        ("QOS", placeholder("version", 0), stored["QOS"], rows),
+        ("firewall", placeholder("version", 0), stored["firewall"], rows),
+    ]

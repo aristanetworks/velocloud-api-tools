@@ -1,5 +1,12 @@
 import functools
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from typing import Final, Literal, cast
 
@@ -801,8 +808,10 @@ def schedule(
     state: SimState,
     *,
     enterprise_id: int | None = None,
+    touched: Collection[str] = (),
 ) -> Plan:
-    return _Run(_Scheduler(pending, roles, state), enterprise_id).plan()
+    """The rounds of *pending* and *roles*, with every *touched* unit written."""
+    return _Run(_Scheduler(pending, roles, state), enterprise_id, tuple(touched)).plan()
 
 
 @dataclass(frozen=True, slots=True)
@@ -817,6 +826,8 @@ class _Blocker:
 class _Run:
     planned: _Scheduler
     enterprise_id: int | None
+    touched: tuple[str, ...] = ()
+    written: set[str] = field(default_factory=set[str])
     units: dict[str, Json] = field(default_factory=dict[str, Json])
     roles: dict[RoleKey, Json] = field(default_factory=dict[RoleKey, Json])
     left: list[_Work] = field(default_factory=list[_Work])
@@ -938,6 +949,12 @@ class _Run:
             rounds.append(self.send(sending))
             sent = {id(w) for w in sending}
             self.left = [w for w in self.left if id(w) not in sent]
+        last = sorted(
+            (m for m in set(self.touched) - self.written if m in self.units),
+            key=self.planned.order.__getitem__,
+        )
+        if last:
+            rounds.append(tuple(self.write(m, [], frozenset()) for m in last))
         return Plan(tuple(rounds), tuple(self.findings))
 
     def companions(self, work: _Work) -> list[_Work] | None:
@@ -1087,27 +1104,33 @@ class _Run:
                 for w in sending
                 if w.unit == module and not isinstance(w.edit, RoleEdit)
             ]
-            record = _record(self.units.get(module))
-            data = apply(_root(module), edits, record.get("data"), _scope(module))
-            known = self.unit_id(module)
-            since = self.stale.get(module)
-            insert = known is None
-            version = (
-                None
-                if insert
-                else record.get("version")
-                if since is None
-                else placeholder("version", since)
-            )
-            refs = _refs(record.get("refs"), self.answered, waiting)
-            steps.append(ModuleStep(module, known, version, data, refs, insert))
-            self.units[module] = {**record, "data": data}
-            if insert:
-                self.inserted[module] = self.steps
-            self.stale[module] = self.steps
-            self.staled(module)
-            self.steps += 1
+            steps.append(self.write(module, edits, waiting))
         return tuple(steps)
+
+    def write(
+        self, module: str, edits: Sequence[Edit], waiting: frozenset[RoleKey]
+    ) -> ModuleStep:
+        record = _record(self.units.get(module))
+        data = apply(_root(module), edits, record.get("data"), _scope(module))
+        known = self.unit_id(module)
+        since = self.stale.get(module)
+        insert = known is None
+        version = (
+            None
+            if insert
+            else record.get("version")
+            if since is None
+            else placeholder("version", since)
+        )
+        refs = _refs(record.get("refs"), self.answered, waiting)
+        self.units[module] = {**record, "data": data}
+        self.written.add(module)
+        if insert:
+            self.inserted[module] = self.steps
+        self.stale[module] = self.steps
+        self.staled(module)
+        self.steps += 1
+        return ModuleStep(module, known, version, data, refs, insert)
 
     def unit_id(self, module: str) -> Json:
         known = whole(_record(self.units.get(module)).get("id"))
