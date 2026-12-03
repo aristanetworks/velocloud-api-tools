@@ -229,8 +229,13 @@ def test_a_new_segment_with_a_hub_takes_three_rounds() -> None:
     assert plan.findings == ()
     first, second, third = plan.rounds
     assert modules_of(first) == ["deviceSettings", "QOS", "firewall"]
-    ds_first = first[0]
+    ds_first, qos_first, fw_first = first
     assert isinstance(ds_first, ModuleStep)
+    assert isinstance(qos_first, ModuleStep)
+    assert isinstance(fw_first, ModuleStep)
+    assert ds_first.version == 5
+    assert qos_first.version == placeholder("version", 0)
+    assert fw_first.version == placeholder("version", 0)
     assert ds_first.data == segments(
         ds_with_vpn(GLOBAL), ds_with_vpn(GUEST, hub_list_enabled=True)
     )
@@ -254,17 +259,63 @@ def test_a_new_segment_with_a_hub_takes_three_rounds() -> None:
         ds_with_vpn(GLOBAL), ds_with_vpn(GUEST, hubs=(HUB_A,))
     )
     assert ds_third.refs == {EDGE_HUB_REF: [hub_row(answer(3, role_key), GUEST)]}
+    assert ds_third.version == placeholder("version", 3)
 
 
 def test_a_second_write_uses_the_first_writes_version() -> None:
-    first, _, third = three_round_case().rounds
-    ds_first, ds_third = first[0], third[0]
+    gone = backhaul_rule("Gone", backhaul_entry(HUB_A, SERVICE))
+    new = backhaul_rule("New", backhaul_entry(HUB_B, SERVICE))
+    new["ruleLogicalId"] = "88888888-8888-4888-8888-888888888888"
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "QOS": segments(qos_entry(GLOBAL, rules=[gone])),
+    }
+    wanted = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_B,))),
+        "QOS": segments(qos_entry(GLOBAL, rules=[new])),
+    }
+    held = {key(HUB_A, "hub"): entry(HUB_A, "hub")}
+    roles = (
+        RoleEdit(key(HUB_A, "hub"), held[key(HUB_A, "hub")], None),
+        RoleEdit(key(HUB_B, "hub"), None, entry(HUB_B, "hub")),
+    )
+    plan = plan_of(stored, wanted, roles, held=held)
+    assert plan.findings == ()
+    flat = [step for step_round in plan.rounds for step in step_round]
+    qos_steps = [
+        (index, step)
+        for index, step in enumerate(flat)
+        if isinstance(step, ModuleStep) and step.module == "QOS"
+    ]
+    (first, first_step), (_, second_step) = qos_steps
+    assert first_step.version == 5
+    assert second_step.version == placeholder("version", first)
+    assert (first_step.insert, second_step.insert) == (False, False)
+
+
+def test_a_write_after_a_propagating_step_names_that_step() -> None:
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}
+    role_key = key(HUB_A, "hub")
+    plan = plan_of(stored, wanted, (RoleEdit(role_key, None, entry(HUB_A, "hub")),))
+    (_,), (ds_step,) = plan.rounds
+    assert isinstance(ds_step, ModuleStep)
+    assert ds_step.version == placeholder("version", 0)
+    same_round = plan_of(
+        {
+            "deviceSettings": segments(ds_with_vpn(GLOBAL)),
+            "QOS": segments(qos_entry(GLOBAL)),
+        },
+        {
+            "deviceSettings": segments(ds_with_vpn(GLOBAL, enabled=False)),
+            "QOS": segments(qos_entry(GLOBAL, rules=[backhaul_rule("Plain")])),
+        },
+    )
+    ((ds_first, qos_after),) = same_round.rounds
     assert isinstance(ds_first, ModuleStep)
-    assert isinstance(ds_third, ModuleStep)
+    assert isinstance(qos_after, ModuleStep)
     assert ds_first.version == 5
-    assert ds_third.version == placeholder("version", 0)
-    assert (ds_first.insert, ds_third.insert) == (False, False)
-    assert ds_third.id == IDS["deviceSettings"]
+    assert qos_after.version == placeholder("version", 0)
 
 
 def hub_in_use_case(*, released: bool) -> Plan:
@@ -334,7 +385,7 @@ def test_a_removal_releases_before_the_role_is_disabled() -> None:
     (ds_step,) = ds_round
     assert isinstance(ds_step, ModuleStep)
     assert ds_step.data == segments(ds_with_vpn(GLOBAL))
-    assert ds_step.version == 5
+    assert ds_step.version == placeholder("version", 1)
     (qos_step,) = qos_round
     assert isinstance(qos_step, ModuleStep)
     assert qos_step.data == segments(qos_entry(GLOBAL, rules=[]))

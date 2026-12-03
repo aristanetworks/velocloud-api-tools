@@ -733,6 +733,7 @@ class _Run:
     left: list[_Work] = field(default_factory=list[_Work])
     steps: int = 0
     written: dict[str, int] = field(default_factory=dict[str, int])
+    stale: dict[str, int] = field(default_factory=dict[str, int])
     answered: dict[RoleKey, int] = field(default_factory=dict[RoleKey, int])
     cache: dict[str, tuple[Json, _Marks]] = field(
         default_factory=dict[str, tuple[Json, _Marks]]
@@ -944,6 +945,7 @@ class _Run:
                 for gone in (edit.key, *_released(edit.key)):
                     _ = self.roles.pop(gone, None)
             steps.append(call)
+            self.staled(ROLE_UNIT)
             self.steps += 1
         sent = {id(w) for w in sending}
         waiting = frozenset(
@@ -967,18 +969,26 @@ class _Run:
             data = apply(_root(module), edits, record.get("data"), _scope(module))
             known = _whole(record.get("id"))
             earlier = self.written.get(module)
+            since = self.stale.get(module)
             version = (
                 record.get("version")
-                if earlier is None
-                else placeholder("version", earlier)
+                if since is None
+                else placeholder("version", since)
             )
             refs = _refs(record.get("refs"), self.answered, waiting)
             insert = known is None and earlier is None
             steps.append(ModuleStep(module, known, version, data, refs, insert))
             self.units[module] = {**record, "data": data}
             self.written[module] = self.steps
+            self.stale[module] = self.steps
+            self.staled(module)
             self.steps += 1
         return tuple(steps)
+
+    def staled(self, cause: str) -> None:
+        for row in PROPAGATION:
+            if row.effect == "stale" and row.cause == cause:
+                self.stale.update(dict.fromkeys(row.targets, self.steps))
 
     def call_order(self, work: _Work) -> tuple[int, int, RoleKey]:
         edit = cast("RoleEdit", work.edit)
