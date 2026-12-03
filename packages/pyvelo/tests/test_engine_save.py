@@ -49,11 +49,12 @@ from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine import contracts
-from pyvelo.engine.contracts import CallStep
+from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
@@ -305,6 +306,63 @@ async def test_a_name_the_loaded_names_lack_is_refused_as_names(
     with pytest.raises(DocumentError) as raised:
         await plan_module_document(client, TARGETS["profile"], "firewall", document)
     assert raised.value.rule == "names"
+
+
+PRINTERS_RULE: Final[Any] = in_global(
+    "outbound",
+    {
+        "c": {
+            "action": {"allow_or_deny": "deny"},
+            "match": {"sAddressGroup": "printers"},
+        }
+    },
+)
+
+
+async def test_a_configuration_plan_loads_a_name_it_needs_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = world()
+    group = SimpleNamespace(name="printers", id_=7, logical_id=uuid.UUID(int=77))
+    asked: list[object] = []
+
+    async def groups(request: object) -> list[SimpleNamespace]:
+        asked.append(request)
+        return [group]
+
+    monkeypatch.setattr(client, "get_object_groups", groups, raising=False)
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], {"firewall": PRINTERS_RULE}
+    )
+    found = planned.plan
+    assert refusals(found.findings) == ()
+    assert len(asked) == 1
+    ((step,),) = found.rounds
+    assert isinstance(step, ModuleStep)
+    data: Any = step.data
+    added = global_rules(data, "outbound")[-1]
+    assert added["match"]["sAddressGroup"] == str(group.logical_id)
+
+
+async def test_a_configuration_plan_refuses_a_name_the_loaded_names_lack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = world()
+
+    async def no_groups(_request: object) -> list[SimpleNamespace]:
+        return []
+
+    monkeypatch.setattr(client, "get_object_groups", no_groups, raising=False)
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], {"firewall": PRINTERS_RULE}
+    )
+    (refused,) = refusals(planned.plan.findings)
+    assert (refused.rule, refused.unit, refused.data["identity"]) == (
+        "names",
+        Path((FieldStep("firewall"),)),
+        "AddressGroupIdentity",
+    )
+    assert planned.plan.rounds == ()
 
 
 @pytest.mark.parametrize("identity", IDENTITIES)
@@ -1291,7 +1349,7 @@ BRANCH_CONFIG: Final = 50
 BRANCH_QOS: Final = 52
 
 
-async def _profile_with_a_used_hub() -> MockVcoClient:
+async def _profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
     service = 600 + HUB_A.id
     refs = profile_hub_rows(
         segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
@@ -1301,10 +1359,14 @@ async def _profile_with_a_used_hub() -> MockVcoClient:
             service_id=service,
             service_logical_id=str(uuid.UUID(int=service)),
             segment=GLOBAL,
+            roles=("hub", "backhaul") if backhaul else ("hub",),
         ),
     )
+    listed = hub_helpers.ds_with_vpn(
+        GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,) if backhaul else ()
+    )
     state = await hub_profile_state(
-        [hub_helpers.ds_with_vpn(GLOBAL, hubs=(HUB_A,)), ds_entry(GUEST)],
+        [listed, ds_entry(GUEST)],
         [qos_entry(GLOBAL), qos_entry(GUEST)],
         [firewall_entry(GLOBAL), firewall_entry(GUEST)],
         ds_refs=refs,
@@ -1370,6 +1432,75 @@ async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -
     assert [(c.key, c.enable) for c in calls] == [
         (RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub"), False)
     ]
+
+
+async def test_an_edge_plan_adds_a_backhaul_rule_to_a_hub_of_its_profile() -> None:
+    client = await _profile_with_a_used_hub(backhaul=True)
+    rule: Any = {
+        "_op": "add",
+        "match": {"appid": 5},
+        "network_service": {"backhaul": {"hubs": [HUB_A.name]}},
+    }
+    documents: Any = {"QOS": in_global("rules", {"web": rule})}
+    planned = await plan_configuration_document(
+        client, ModuleTarget(edge_id=BRANCH_EDGE), documents
+    )
+    found = planned.plan
+    assert refusals(found.findings) == ()
+    ((step,),) = found.rounds
+    assert isinstance(step, ModuleStep)
+    assert (step.module, step.id) == ("QOS", BRANCH_QOS)
+    data: Any = step.data
+    (added,) = [r for r in global_rules(data, "rules") if r["name"] == "web"]
+    route = added["action"]["edge2CloudRouteAction"]["routeCfg"]
+    assert [h["edgeLogicalId"] for h in route["backhaulEdges"]] == [HUB_A.logical_id]
+
+
+SERVICES: Final = "enterprise/getEnterpriseServices"
+
+
+def services_requests(client: MockVcoClient) -> list[dict[str, Any]]:
+    return [
+        p
+        for m, p in client.store.requests
+        if m == SERVICES and "configuration" in (p.get("with") or ())
+    ]
+
+
+async def test_an_edge_plan_of_a_firewall_document_reads_no_hub_services() -> None:
+    client = await _profile_with_a_used_hub(backhaul=True)
+    document = a_change("firewall")
+    _ = await plan_configuration_document(
+        client, ModuleTarget(edge_id=BRANCH_EDGE), {"firewall": document}
+    )
+    assert services_requests(client) == []
+
+
+async def test_an_edge_qos_plan_reads_the_services_without_qos_usage() -> None:
+    client = await _profile_with_a_used_hub(backhaul=True)
+    rule: Any = {
+        "_op": "add",
+        "match": {"appid": 5},
+        "network_service": {"backhaul": {"hubs": [HUB_A.name]}},
+    }
+    _ = await plan_configuration_document(
+        client,
+        ModuleTarget(edge_id=BRANCH_EDGE),
+        {"QOS": in_global("rules", {"web": rule})},
+    )
+    asked = services_requests(client)
+    assert [p["with"] for p in asked] == [["configuration"]]
+
+
+async def test_a_configuration_plan_refuses_a_module_name_it_does_not_know() -> None:
+    client = world()
+    documents: Any = {"qos": in_global("rules", {"web": {"match": {"dscp": 9}}})}
+    planned = await plan_configuration_document(client, TARGETS["profile"], documents)
+    assert planned.plan.rounds == ()
+    assert [
+        (f.unit, f.path, f.rule, f.data) for f in refusals(planned.plan.findings)
+    ] == [(Path((FieldStep("qos"),)), Path(()), "unknown_module", {"module": "qos"})]
+    assert updates(client) == []
 
 
 async def test_a_configuration_read_without_an_id_is_not_planned(

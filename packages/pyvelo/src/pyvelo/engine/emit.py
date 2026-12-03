@@ -1,0 +1,500 @@
+import heapq
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import groupby
+from typing import Final, cast
+
+from pyvelo.engine.contracts import (
+    CallStep,
+    ModuleStep,
+    placeholder,
+    role_call,
+)
+from pyvelo.engine.diff import Edit, apply
+from pyvelo.engine.findings import Finding
+from pyvelo.engine.jobs import (
+    EditJob,
+    Ends,
+    Pointer,
+    Unplaced,
+    record_of,
+    root_of,
+    scope_of,
+)
+from pyvelo.engine.json import Json, is_dict, is_list, whole
+from pyvelo.engine.order import (
+    Missing,
+    Rounds,
+    StillNeeded,
+    StillPointedAt,
+    Stuck,
+    Wait,
+)
+from pyvelo.engine.paths import FieldStep, Path, PathError, render
+from pyvelo.engine.requires import (
+    DEVICE_SETTINGS,
+    Fact,
+    HubListed,
+    RoleEnabled,
+    Unbound,
+    changes,
+    read_order,
+    shown,
+)
+from pyvelo.engine.roles import ROLE_UNIT, ROLES, RoleEdit, RoleKey, role_places
+from pyvelo.engine.schema import MODULE_ROOTS
+
+type Step = ModuleStep | CallStep
+type Reread = Callable[[Mapping[str, Json]], Mapping[Fact, Sequence[Pointer]]]
+
+_ANSWER_PARTS: Final = 6
+
+
+@dataclass(frozen=True, slots=True)
+class Exclusive:
+    key: tuple[str | int, ...]
+    steps: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Emitted:
+    rounds: tuple[tuple[Step, ...], ...]
+    findings: tuple[Finding, ...]
+    must_precede: tuple[tuple[tuple[int, int], ...], ...]
+    exclusive: tuple[tuple[Exclusive, ...], ...]
+
+
+def _unbound_answer(value: Json) -> RoleKey | None:
+    held = value.get("_placeholder") if is_dict(value) else None
+    if (
+        not is_list(held)
+        or len(held) != _ANSWER_PARTS
+        or held[:2] != ["answer", ROLE_UNIT]
+    ):
+        return None
+    _, _, hub, config, segment, role = held
+    if not isinstance(hub, str) or role not in ROLES:
+        return None
+    if whole(config) is None or whole(segment) is None:
+        return None
+    return RoleKey(hub, cast("int", config), cast("int", segment), role)
+
+
+class _Waiting(Exception):  # noqa: N818 (a row whose answer is not given yet)
+    pass
+
+
+def _bound(
+    value: Json, answered: Mapping[RoleKey, int], waiting: frozenset[RoleKey]
+) -> Json:
+    key = _unbound_answer(value)
+    if key is not None:
+        if key in answered:
+            return placeholder(
+                "answer",
+                answered[key],
+                ROLE_UNIT,
+                key.hub,
+                key.configuration_id,
+                key.segment_id,
+                key.role,
+            )
+        if key in waiting:
+            raise _Waiting
+        return value
+    if is_dict(value):
+        return {k: _bound(v, answered, waiting) for k, v in value.items()}
+    if is_list(value):
+        return [_bound(v, answered, waiting) for v in value]
+    return value
+
+
+def _refs(
+    refs: Json, answered: Mapping[RoleKey, int], waiting: frozenset[RoleKey]
+) -> dict[str, Json] | None:
+    if not is_dict(refs):
+        return None
+    sent: dict[str, Json] = {}
+    for name, rows in refs.items():
+        if not is_list(rows):
+            try:
+                sent[name] = _bound(rows, answered, waiting)
+            except _Waiting:
+                sent[name] = None
+            continue
+        kept: list[Json] = []
+        for row in rows:
+            try:
+                kept.append(_bound(row, answered, waiting))
+            except _Waiting:
+                continue
+        sent[name] = kept
+    return sent
+
+
+def _listed(ends: Ends | None, config: int | None, *, end: bool) -> dict[RoleKey, int]:
+    if ends is None or config is None:
+        return {}
+    data = ends.end if end else ends.start
+    found = role_places(root_of(DEVICE_SETTINGS), data, config)
+    return {key: index for index, key in enumerate(found)}
+
+
+def _where(target: str, path: Path, fact: Fact) -> str:
+    if target not in MODULE_ROOTS:
+        return shown(RoleEnabled(fact.key) if isinstance(fact, HubListed) else fact)
+    try:
+        return render(path, root_of(target))
+    except PathError:
+        return repr(path)
+
+
+def unbound_refusals(unbound: Sequence[tuple[str, Unbound]]) -> tuple[Finding, ...]:
+    return tuple(
+        Finding(
+            Path((FieldStep(module),)),
+            found.path,
+            "requirement_unbound",
+            "refusal",
+            {"template": found.template, "unbound": found.binding},
+        )
+        for module, found in unbound
+    )
+
+
+def unplaced_refusals(unplaced: Sequence[Unplaced[Fact]]) -> tuple[Finding, ...]:
+    return tuple(
+        Finding(
+            Path((FieldStep(found.module),)),
+            found.path,
+            "reference_unordered",
+            "refusal",
+            {"change": found.change, "fact": shown(found.fact)},
+        )
+        for found in dict.fromkeys(unplaced)
+    )
+
+
+type _Tie = tuple[int, int, int, str, int, int, str]
+
+
+@dataclass(frozen=True, slots=True)
+class _Item:
+    target: str
+    tie: _Tie
+    lock: tuple[str | int, ...]
+    jobs: tuple[int, ...]
+    call: CallStep | None = None
+    edits: tuple[Edit, ...] = ()
+
+
+def _sequence(ties: Sequence[_Tie], pairs: Collection[tuple[int, int]]) -> list[int]:
+    after: dict[int, list[int]] = {}
+    count = [0] * len(ties)
+    for earlier, later in pairs:
+        after.setdefault(earlier, []).append(later)
+        count[later] += 1
+    ready = [(tie, i) for i, tie in enumerate(ties) if count[i] == 0]
+    heapq.heapify(ready)
+    found: list[int] = []
+    while ready:
+        _, index = heapq.heappop(ready)
+        found.append(index)
+        for later in after.get(index, ()):
+            count[later] -= 1
+            if count[later] == 0:
+                heapq.heappush(ready, (ties[later], later))
+    if len(found) != len(ties):
+        raise ValueError("the steps of a round must precede each other in a cycle")
+    return found
+
+
+def _last(
+    changed: Sequence[int], after: Mapping[int, Sequence[int]], count: int
+) -> tuple[int, ...]:
+    marked = set(changed)
+    followed = [False] * count
+    for at in reversed(range(count)):
+        followed[at] = any(n in marked or followed[n] for n in after.get(at, ()))
+    return tuple(at for at in changed if not followed[at])
+
+
+@dataclass(slots=True)
+class _Emitter:
+    jobs: Sequence[EditJob[Edit | RoleEdit, Fact]]
+    enterprise_id: int | None
+    order: dict[str, tuple[int, int, str]]
+    positions: tuple[dict[RoleKey, int], dict[RoleKey, int]]
+    units: dict[str, Json]
+    orders: Mapping[int, Sequence[int]]
+    left: set[int] = field(default_factory=set[int])
+    written: set[str] = field(default_factory=set[str])
+    steps: int = 0
+    inserted: dict[str, int] = field(default_factory=dict[str, int])
+    since: dict[str, tuple[int, ...]] = field(
+        default_factory=dict[str, tuple[int, ...]]
+    )
+    answered: dict[RoleKey, int] = field(default_factory=dict[RoleKey, int])
+    findings: list[Finding] = field(default_factory=list[Finding])
+    must_precede: list[tuple[tuple[int, int], ...]] = field(
+        default_factory=list[tuple[tuple[int, int], ...]]
+    )
+    exclusive: list[tuple[Exclusive, ...]] = field(
+        default_factory=list[tuple[Exclusive, ...]]
+    )
+
+    def call_tie(self, key: RoleKey, *, enable: bool) -> _Tie:
+        places = self.positions[enable]
+        at = places.get(key, len(places))
+        return (0, enable, at, key.hub, key.configuration_id, key.segment_id, key.role)
+
+    def write_item(self, module: str, jobs: Sequence[int]) -> _Item:
+        first, read, name = self.order[module]
+        edits = tuple(cast("Edit", self.jobs[i].edit) for i in jobs)
+        return _Item(
+            module,
+            (1, first, read, name, 0, 0, ""),
+            (module,),
+            tuple(jobs),
+            edits=edits,
+        )
+
+    def send(self, sending: Sequence[int]) -> tuple[Step, ...]:
+        module_id = self.unit_id(DEVICE_SETTINGS)
+        items: list[_Item] = []
+        calls: list[tuple[_Tie, int, RoleEdit]] = []
+        for index in sending:
+            edit = self.jobs[index].edit
+            if isinstance(edit, RoleEdit):
+                tie = self.call_tie(edit.key, enable=edit.after is not None)
+                calls.append((tie, index, edit))
+        lock = tuple(sorted(changes(ROLE_UNIT)))
+        for tie, index, edit in sorted(calls):
+            call = role_call(edit, module_id, self.enterprise_id)
+            if call is None:
+                about: dict[str, Json] = {"hub": edit.key.hub, "role": edit.key.role}
+                unit = Path((FieldStep(ROLE_UNIT),))
+                path = self.jobs[index].path
+                self.findings.append(
+                    Finding(unit, path, "role_kind_unknown", "refusal", about)
+                )
+                continue
+            key = edit.key
+            place = (*lock, key.hub, key.configuration_id, key.segment_id)
+            items.append(_Item(ROLE_UNIT, tie, place, (index,), call))
+        self.left.difference_update(sending)
+        waiting = frozenset(
+            edit.key
+            for i in self.left
+            if isinstance(edit := self.jobs[i].edit, RoleEdit)
+            and edit.after is not None
+        )
+        edited: dict[str, list[int]] = {}
+        for index in sending:
+            if not isinstance(self.jobs[index].edit, RoleEdit):
+                edited.setdefault(self.jobs[index].job.target, []).append(index)
+        items.extend(self.write_item(module, jobs) for module, jobs in edited.items())
+        return self.round(items, waiting)
+
+    def pairs(self, items: Sequence[_Item]) -> set[tuple[int, int]]:
+        found: set[tuple[int, int]] = set()
+        written = {item.target: i for i, item in enumerate(items) if item.call is None}
+        creators: dict[tuple[str, Fact], list[int]] = {}
+        for i, item in enumerate(items):
+            for target in changes(item.target):
+                later = written.get(target)
+                if later is not None and later != i:
+                    found.add((i, later))
+            for job in item.jobs:
+                for fact in self.jobs[job].job.creates:
+                    creators.setdefault((item.target, fact), []).append(i)
+        for i, item in enumerate(items):
+            for job in item.jobs:
+                for fact in self.jobs[job].job.needs_at_write:
+                    found.update(
+                        (j, i) for j in creators.get((item.target, fact), ()) if j != i
+                    )
+        return found
+
+    def round(
+        self, items: Sequence[_Item], waiting: frozenset[RoleKey]
+    ) -> tuple[Step, ...]:
+        pairs = self.pairs(items)
+        sequence = _sequence([item.tie for item in items], pairs)
+        chosen = self.orders.get(len(self.must_precede))
+        if chosen is not None:
+            sequence = [sequence[k] for k in chosen]
+        at = {item: place for place, item in enumerate(sequence)}
+        after: dict[int, list[int]] = {}
+        for earlier, later in pairs:
+            after.setdefault(at[earlier], []).append(at[later])
+        count = len(sequence)
+        begin = self.steps
+        fresh: dict[str, list[int]] = {}
+        steps: list[Step] = []
+        for place, index in enumerate(sequence):
+            item = items[index]
+            step: Step
+            if item.call is not None:
+                step = item.call
+                if step.enable:
+                    self.answered[step.key] = self.steps
+            else:
+                changed = fresh.get(item.target)
+                since = (
+                    tuple(begin + c for c in _last(changed, after, count))
+                    if changed
+                    else self.since.get(item.target)
+                )
+                step = self.write(item.target, item.edits, waiting, since)
+                fresh[item.target] = []
+            for target in changes(item.target):
+                fresh.setdefault(target, []).append(place)
+            steps.append(step)
+            self.steps += 1
+        for target, changed in fresh.items():
+            self.since[target] = tuple(begin + c for c in _last(changed, after, count))
+        self.must_precede.append(tuple(sorted((at[i], at[j]) for i, j in pairs)))
+        locks: dict[tuple[str | int, ...], list[int]] = {}
+        for place, index in enumerate(sequence):
+            locks.setdefault(items[index].lock, []).append(place)
+        self.exclusive.append(
+            tuple(Exclusive(lock, tuple(held)) for lock, held in locks.items())
+        )
+        return tuple(steps)
+
+    def write(
+        self,
+        module: str,
+        edits: Sequence[Edit],
+        waiting: frozenset[RoleKey],
+        since: tuple[int, ...] | None,
+    ) -> ModuleStep:
+        record = record_of(self.units.get(module))
+        data = apply(root_of(module), edits, record.get("data"), scope_of(module))
+        known = self.unit_id(module)
+        insert = known is None
+        version = (
+            None
+            if insert
+            else record.get("version")
+            if not since
+            else placeholder("version", *since)
+        )
+        refs = _refs(record.get("refs"), self.answered, waiting)
+        self.units[module] = {**record, "data": data}
+        self.written.add(module)
+        if insert:
+            self.inserted[module] = self.steps
+        return ModuleStep(module, known, version, data, refs, insert)
+
+    def unit_id(self, module: str) -> Json:
+        known = whole(record_of(self.units.get(module)).get("id"))
+        if known is None and module in self.inserted:
+            return placeholder("answer", self.inserted[module], "id")
+        return known
+
+    def last(self, touched: Collection[str]) -> tuple[Step, ...]:
+        modules = [m for m in set(touched) - self.written if m in self.units]
+        if not modules:
+            return ()
+        return self.round([self.write_item(m, ()) for m in modules], frozenset())
+
+    def waited(self, wait: Wait[Fact, Pointer]) -> Json:
+        match wait:
+            case Missing(fact=fact):
+                return {"requires": shown(fact)}
+            case StillPointedAt(fact=fact, pointer=pointer):
+                where = _where(pointer.target, pointer.path, fact)
+                return {"referred_by": {"unit": pointer.target, "path": where}}
+            case StillNeeded(fact=fact, job=job):
+                other = self.jobs[job]
+                where = _where(other.job.target, other.path, fact)
+                return {"needed_by": {"unit": other.job.target, "path": where}}
+
+    def cycle(
+        self, stuck: Stuck[Fact, Pointer], reread: Reread | None
+    ) -> list[Finding]:
+        now = None if reread is None else reread(self.units)
+        found: list[Finding] = []
+        for index in sorted(stuck.waits):
+            waits: list[Json] = []
+            for wait in _in_data_order(stuck.waits[index], now):
+                shown_wait = self.waited(wait)
+                if shown_wait not in waits:
+                    waits.append(shown_wait)
+            stuck_job = self.jobs[index]
+            found.append(
+                Finding(
+                    Path((FieldStep(stuck_job.job.target),)),
+                    stuck_job.path,
+                    "cycle",
+                    "refusal",
+                    {"waits_on": waits},
+                )
+            )
+        return found
+
+
+def _in_data_order(
+    waits: Sequence[Wait[Fact, Pointer]],
+    now: Mapping[Fact, Sequence[Pointer]] | None,
+) -> list[Wait[Fact, Pointer]]:
+    if now is None:
+        return list(waits)
+    found: list[Wait[Fact, Pointer]] = []
+    for (fact, pointed), group in groupby(
+        waits, key=lambda w: (w.fact, isinstance(w, StillPointedAt))
+    ):
+        held = list(group)
+        if pointed:
+            ranks = {p: r for r, p in reversed(list(enumerate(now.get(fact, ()))))}
+            held.sort(
+                key=lambda w: ranks.get(
+                    cast("StillPointedAt[Fact, Pointer]", w).pointer, len(ranks)
+                )
+            )
+        found.extend(held)
+    return found
+
+
+def emit(  # noqa: PLR0913 (what the steps are made from)
+    result: Rounds | Stuck[Fact, Pointer],
+    jobs: Sequence[EditJob[Edit | RoleEdit, Fact]],
+    units: Mapping[str, Json],
+    *,
+    ends: Mapping[str, Ends],
+    config: int | None,
+    enterprise_id: int | None,
+    touched: Collection[str],
+    reread: Reread | None = None,
+    orders: Mapping[int, Sequence[int]] | None = None,
+) -> Emitted:
+    """The steps of each round, or the rounds sent and why the rest are stuck."""
+    held = ends.get(DEVICE_SETTINGS)
+    emitter = _Emitter(
+        jobs,
+        enterprise_id,
+        read_order(units),
+        (_listed(held, config, end=False), _listed(held, config, end=True)),
+        dict(units),
+        orders or {},
+        set(range(len(jobs))),
+    )
+    rounds = [emitter.send(sent) for sent in result.rounds]
+    if isinstance(result, Stuck):
+        # A stuck job's pointers are listed in the order the data now holds them.
+        again = reread if result.rounds else None
+        stuck = emitter.cycle(result, again)
+        findings = (*emitter.findings, *stuck)
+    else:
+        last = emitter.last(touched)
+        if last:
+            rounds.append(last)
+        findings = tuple(emitter.findings)
+    return Emitted(
+        tuple(rounds),
+        findings,
+        tuple(emitter.must_precede),
+        tuple(emitter.exclusive),
+    )

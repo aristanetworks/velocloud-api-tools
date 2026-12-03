@@ -269,10 +269,22 @@ def _ids(stored: AnyStoredModule) -> RowIds:
     )
 
 
+async def _loaded_for(
+    registry: ResolverRegistry, loaded: set[type], rule: str, data: Mapping[str, Json]
+) -> bool:
+    """Load the identity a ``names`` refusal lacks, once; whether one was loaded."""
+    identity = _identity_named(data.get("identity"))
+    if rule != "names" or identity is None or identity in loaded:
+        return False
+    loaded.add(identity)
+    await _load(registry, identity)
+    return True
+
+
 async def _row(
     basis: _Basis, module: str, document: Json, ctx: Context, before: Json | None
 ) -> RowPlan:
-    loaded = {SegmentIdentity}
+    loaded: set[type] = {SegmentIdentity}
     raw = cast("Json", basis.stored.raw_data)
     send = not basis.stored.is_new and module in ALWAYS_SEND_REFS
     while True:
@@ -289,11 +301,8 @@ async def _row(
                 ids=_ids(basis.stored),
             )
         except DocumentError as error:
-            identity = _identity_named(error.data.get("identity"))
-            if error.rule != "names" or identity is None or identity in loaded:
+            if not await _loaded_for(basis.registry, loaded, error.rule, error.data):
                 raise
-            loaded.add(identity)
-            await _load(basis.registry, identity)
 
 
 def _unknown_service(key: RowKey) -> ResolutionError:
@@ -683,8 +692,10 @@ async def plan_configuration_document(
     own, profile = await _read(client, target)
     edge = target.edge_id is not None
     registry = _registry(client, target, own)
-    for identity in (SegmentIdentity, HubIdentity, NetworkServiceIdentity):
+    preloaded = (SegmentIdentity, HubIdentity, NetworkServiceIdentity)
+    for identity in preloaded:
         await _loaded(registry, identity)
+    loaded: set[type] = set(preloaded)
     settings = _module(profile, "deviceSettings")
     hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
     facts = facts_of(registry, hubs)
@@ -696,7 +707,8 @@ async def plan_configuration_document(
     if configuration_id is None:
         raise LookupError("the configuration read has no ID to plan its save against")
     ctx = Context(names=registry, route_services=facts)
-    held = {name: unit.raw for name, unit in _units(profile).items()} if edge else None
+    inherited = _units(profile) if edge else {}
+    held = {name: unit.raw for name, unit in inherited.items()} if edge else None
     scoped = replace(
         ctx,
         scope=Scope("edge" if edge else "profile", "deviceSettings"),
@@ -711,32 +723,44 @@ async def plan_configuration_document(
     )
     added = _hubs_added(units.get("deviceSettings"), settings_row, configuration_id)
     edges, profile_segments = await _profile_segments(client, target, facts, added)
+    owner = whole(profile.id_) if edge else configuration_id
+    lists = (inherited if edge else units).get("deviceSettings")
     stored_roles: Mapping[RoleKey, Json] = {}
     users: Mapping[tuple[int, str], tuple[int, ...]] = {}
-    if not edge and "deviceSettings" in units:
-        services = await read_services(client, target.enterprise_id, qos_usage=True)
-        served = _served(services, configuration_id, units["deviceSettings"].id, facts)
+    if owner is not None and lists is not None and (not edge or "QOS" in documents):
+        services = await read_services(client, target.enterprise_id, qos_usage=not edge)
+        served = _served(services, owner, lists.id, facts)
         stored_roles, users = served.roles, served.users
     facts = replace(
-        facts, edges=edges, profile_segments=profile_segments, hub_users=users
+        facts,
+        edges=edges,
+        profile_segments=profile_segments,
+        hub_users=users,
+        edge_profiles={configuration_id: owner} if edge and owner is not None else {},
     )
     ctx = Context(names=registry, route_services=facts)
-    plan = plan_configuration(
-        "edge" if edge else "profile",
-        configuration_id,
-        units,
-        documents,
-        facts,
-        ctx,
-        profile=held,
-        before=before,
-        stored_roles=stored_roles,
-        in_use=in_use,
-        enterprise_id=target.enterprise_id,
-        reads=(
-            {}
-            if settings_row is None or settings_row.read is None
-            else {"deviceSettings": settings_row.read}
-        ),
-    )
-    return ConfigurationPlan(plan, units, configuration_id)
+    while True:
+        plan = plan_configuration(
+            "edge" if edge else "profile",
+            configuration_id,
+            units,
+            documents,
+            facts,
+            ctx,
+            profile=held,
+            before=before,
+            stored_roles=stored_roles,
+            in_use=in_use,
+            enterprise_id=target.enterprise_id,
+            reads=(
+                {}
+                if settings_row is None or settings_row.read is None
+                else {"deviceSettings": settings_row.read}
+            ),
+        )
+        lacking = [
+            await _loaded_for(registry, loaded, f.rule, f.data)
+            for f in refusals(plan.findings)
+        ]
+        if not any(lacking):
+            return ConfigurationPlan(plan, units, configuration_id)

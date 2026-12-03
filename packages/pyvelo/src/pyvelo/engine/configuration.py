@@ -23,6 +23,7 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import repair_document, stored_repairs
 from pyvelo.engine.roles import (
     HUB_ROW_REFS,
+    ROLE_UNIT,
     RoleEdit,
     RoleKey,
     hub_roles,
@@ -30,7 +31,7 @@ from pyvelo.engine.roles import (
     role_disagreements,
     role_edits,
 )
-from pyvelo.engine.schedule import ROLE_UNIT, Plan, SimState, schedule
+from pyvelo.engine.schedule import Plan, SimState, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.segments import (
     SEGMENTS,
@@ -44,6 +45,7 @@ from pyvelo.engine.validate import judge as judged
 DEVICE_SETTINGS: Final = "deviceSettings"
 ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
+_NO_SETS: Sets = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +67,36 @@ def _unit_path(module: str) -> Path:
 
 def _with_unit(module: str, found: Finding) -> Finding:
     return replace(found, unit=_unit_path(module))
+
+
+def _sets(
+    kind: Literal["edge", "profile"],
+    data: Mapping[str, Json],
+    inherited: Sets = _NO_SETS,
+) -> Sets:
+    joined: dict[tuple[str, int | None], frozenset[str | int]] = dict(inherited)
+    for module, value in data.items():
+        for key, members in provided(_root(module), value, Scope(kind, module)).items():
+            joined[key] = joined.get(key, frozenset()) | members
+    return joined
+
+
+def judge_save(
+    kind: Literal["edge", "profile"],
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    inherited: Sets = _NO_SETS,
+) -> tuple[Finding, ...]:
+    """Each rule the save breaks; one the stored data breaks too is a warning."""
+    was, now = _sets(kind, stored, inherited), _sets(kind, ends, inherited)
+    found: list[Finding] = []
+    for module, raw in stored.items():
+        root, scope = _root(module), Scope(kind, module)
+        held = raw if is_dict(raw) else ABSENT
+        before = violations(root, raw, scope, was, stored=held)
+        after = violations(root, ends[module], scope, now, stored=held)
+        found.extend(judged(_unit_path(module), before, after))
+    return tuple(found)
 
 
 @dataclass(slots=True)
@@ -142,22 +174,7 @@ class _Planning:
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
-        was, now = self.sets(stored), self.sets(ends)
-        for module, unit in self.units.items():
-            root, scope = _root(module), Scope(self.kind, module)
-            held = unit.raw if is_dict(unit.raw) else ABSENT
-            before = violations(root, unit.raw, scope, was, stored=held)
-            after = violations(root, ends[module], scope, now, stored=held)
-            self.findings.extend(judged(_unit_path(module), before, after))
-
-    def sets(self, data: Mapping[str, Json]) -> Sets:
-        joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
-        for module, value in data.items():
-            for key, members in provided(
-                _root(module), value, Scope(self.kind, module)
-            ).items():
-                joined[key] = joined.get(key, frozenset()) | members
-        return joined
+        self.findings.extend(judge_save(self.kind, stored, ends, self.facts.inherited))
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
@@ -233,33 +250,38 @@ def _held_hub(
 
 
 def _hub_refs(
-    refs: dict[str, Json], roles: Mapping[RoleKey, Json], unit: Unit, facts: Facts
+    refs: dict[str, Json], edits: Sequence[RoleEdit], unit: Unit, facts: Facts
 ) -> dict[str, Json]:
-    implied = hub_rows(roles, unit.id, facts)
+    enabled = {edit.key: edit.after for edit in edits if edit.after is not None}
+    disabled = {
+        (edit.key.hub, edit.key.segment_id)
+        for edit in edits
+        if edit.after is None and edit.key.role == "hub"
+    }
+    added = hub_rows(enabled, unit.id, facts)
     served = {
         (segment, fact.logical_id.lower()): hub
         for (segment, hub), fact in facts.hub_services.items()
     }
     sent = dict(refs)
     for name in HUB_ROW_REFS.values():
-        wanted = {key: row for key, row in implied.items() if key.ref == name}
         held = refs.get(name)
         read = [] if held is None else list(held) if is_list(held) else [held]
         keys = [
             _held_hub({"ref": name, **row}, facts, served) if is_dict(row) else None
             for row in read
         ]
-        if {k for k in keys if k is not None} == set(wanted) and None not in keys:
-            continue
-        rows = [
+        kept = [
             row
             for row, key in zip(read, keys, strict=True)
-            if key is None or key in wanted
+            if key is None or (key.logical_id, key.segment_id) not in disabled
         ]
         present = {key for key in keys if key is not None}
-        rows.extend(row for key, row in wanted.items() if key not in present)
-        if rows or name in sent:
-            sent[name] = rows
+        new = [
+            row for key, row in added.items() if key.ref == name and key not in present
+        ]
+        if new or len(kept) < len(read):
+            sent[name] = [*kept, *new]
     return sent
 
 
@@ -305,12 +327,6 @@ def _record(unit: Unit, configuration_id: int, refs: Json) -> Json:
     return record
 
 
-@dataclass(frozen=True, slots=True)
-class _Roles:
-    after: Mapping[RoleKey, Json]
-    edits: tuple[RoleEdit, ...]
-
-
 def _rows(
     planning: _Planning, payloads: dict[str, Json], first: Mapping[str, RowPlan | None]
 ) -> dict[str, RowPlan]:
@@ -341,10 +357,10 @@ def _roles(
     payloads: Mapping[str, Json],
     stored: Mapping[RoleKey, Json],
     in_use: Literal["refuse", "warn"],
-) -> _Roles:
+) -> tuple[RoleEdit, ...]:
     unit = planning.units.get(DEVICE_SETTINGS)
     if unit is None or planning.kind != "profile":
-        return _Roles(_NO_ROLES, ())
+        return ()
     root, config = _root(DEVICE_SETTINGS), planning.configuration_id
     before, _ = hub_roles(
         root, unit.raw, config, planning.facts, layer="profile", before=unit.raw
@@ -357,14 +373,14 @@ def _roles(
     planning.findings.extend(role_disagreements(before, stored, config))
     edits = role_edits(before, after, stored)
     planning.findings.extend(_in_use(edits, planning.facts, in_use))
-    return _Roles(after, edits)
+    return edits
 
 
 def _records(
     planning: _Planning,
     rows: Mapping[str, RowPlan],
     payloads: Mapping[str, Json],
-    roles: _Roles,
+    roles: Sequence[RoleEdit],
 ) -> tuple[dict[str, tuple[Edit, ...]], dict[str, Json]]:
     pending: dict[str, tuple[Edit, ...]] = {}
     records: dict[str, Json] = {}
@@ -376,7 +392,7 @@ def _records(
         if found:
             pending[module] = found
         if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
-            refs = _hub_refs(dict(refs), roles.after, unit, planning.facts)
+            refs = _hub_refs(dict(refs), roles, unit, planning.facts)
         records[module] = _record(unit, planning.configuration_id, refs)
     return pending, records
 
@@ -397,6 +413,8 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     reads: Mapping[str, RowRead] | None = None,
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
+    if kind == "edge" and profile:
+        facts = replace(facts, inherited=_sets("profile", profile))
     planning = _Planning(
         kind,
         configuration_id,
@@ -410,6 +428,11 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         _bases(kind, units, profile or {}),
         dict(reads or {}),
     )
+    planning.findings.extend(
+        Finding(_unit_path(m), Path(()), "unknown_module", "refusal", {"module": m})
+        for m in documents
+        if m not in MODULE_ROOTS
+    )
     first = {m: planning.row(m) for m in units if m in documents}
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings))
@@ -421,12 +444,17 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     pending, records = _records(planning, rows, payloads, roles)
     planned = schedule(
         pending,
-        roles.edits,
+        roles,
         SimState(records, stored_roles, facts),
         enterprise_id=enterprise_id,
         touched=_refs_changed(units, rows, records),
     )
-    return Plan(planned.rounds, (*planning.findings, *planned.findings))
+    return Plan(
+        planned.rounds,
+        (*planning.findings, *planned.findings),
+        planned.must_precede,
+        planned.exclusive,
+    )
 
 
 def _refs_changed(

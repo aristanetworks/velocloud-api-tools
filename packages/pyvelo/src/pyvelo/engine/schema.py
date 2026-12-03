@@ -66,6 +66,7 @@ from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.engine import checks
 from pyvelo.engine.annotations import (
     OWNERS,
+    AlsoChanges,
     Annotation,
     Check,
     Default,
@@ -93,10 +94,12 @@ from pyvelo.engine.annotations import (
     Requires,
     Resolve,
     Secret,
+    SegmentBinding,
     ServerOwned,
     SharedAcross,
 )
 from pyvelo.engine.json import ABSENT, Value
+from pyvelo.engine.order import components
 
 
 class SchemaError(TypeError):
@@ -252,6 +255,43 @@ def node_objects(node: Node) -> list[Object]:
     return [v for v in node_variants(node) if isinstance(v, Object)]
 
 
+def _children(node: Node) -> tuple[Node, ...]:
+    match node:
+        case List():
+            return (node.item,)
+        case Map():
+            return (node.value,)
+        case Tuple():
+            return node.items
+        case Union():
+            return node.variants
+        case _:
+            return ()
+
+
+def _carries(found: Field, kinds: tuple[type, ...]) -> bool:
+    return any(isinstance(a, kinds) for a in found.annotations)
+
+
+def _below(node: Node, kinds: tuple[type, ...], seen: frozenset[type]) -> bool:
+    if not isinstance(node, Object):
+        return any(_below(n, kinds, seen) for n in _children(node))
+    if node.cls in seen:
+        return False
+    inner = seen | {node.cls}
+    return any(_carries(f, kinds) or _below(f.node, kinds, inner) for f in node.fields)
+
+
+@functools.cache
+def reaches(node: Node, kinds: tuple[type, ...]) -> bool:
+    return _below(node, kinds, frozenset())
+
+
+@functools.cache
+def fields_reaching(node: Object, kinds: tuple[type, ...]) -> tuple[Field, ...]:
+    return tuple(f for f in node.fields if _carries(f, kinds) or reaches(f.node, kinds))
+
+
 @functools.cache
 def schema_of(cls: type[BaseModel]) -> Object:
     origin = cls.__pydantic_generic_metadata__["origin"]
@@ -389,13 +429,17 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 
 SEGMENT_MODULES: tuple[str, ...] = ("deviceSettings", "QOS", "firewall")
 
-ENGINE_SEGMENT_LISTS: Mapping[
-    tuple[type[BaseModel], str], tuple[SharedAcross, InheritedItems]
-] = MappingProxyType(
-    {
-        (cls, "segments"): (SharedAcross(SEGMENT_MODULES), InheritedItems())
-        for cls in (DeviceSettingsData, QosData, FirewallData)
-    }
+ENGINE_SEGMENT_LISTS: Mapping[tuple[type[BaseModel], str], tuple[Annotation, ...]] = (
+    MappingProxyType(
+        {
+            (cls, "segments"): (
+                SharedAcross(SEGMENT_MODULES),
+                InheritedItems(),
+                SegmentBinding("enclosing_item"),
+            )
+            for cls in (DeviceSettingsData, QosData, FirewallData)
+        }
+    )
 )
 
 
@@ -421,14 +465,29 @@ _HUB_EDGE_ON_SEGMENT = Requires(
     "edges[$item].profile -> device_settings.segments[$segment]"
 )
 
-ENGINE_REQUIRES: Mapping[tuple[type[BaseModel], str], Requires] = MappingProxyType(
+ENGINE_REQUIRES: Mapping[tuple[type[BaseModel], str], tuple[Requires, ...]] = (
+    MappingProxyType(
+        {
+            (EdgeToEdgeHub, "vpn_hubs"): (
+                _HUB_EDGE_ON_SEGMENT,
+                Requires(
+                    "hub_roles[$item, $config, $segment, hub]", blocks_delete=False
+                ),
+            ),
+            (EdgeToEdgeDetail, "vpn_hubs"): (_HUB_EDGE_ON_SEGMENT,),
+            (SegmentVpn, "backhaul_edges"): (_HUB_EDGE_ON_SEGMENT,),
+            (BackhaulEdge, "edge_logical_id"): (
+                Requires("hub_roles[$value, $config, $segment, hub]"),
+            ),
+        }
+    )
+)
+
+ENGINE_HUB_ROLES: Mapping[str, HubRole] = MappingProxyType(
     {
-        (EdgeToEdgeHub, "vpn_hubs"): _HUB_EDGE_ON_SEGMENT,
-        (EdgeToEdgeDetail, "vpn_hubs"): _HUB_EDGE_ON_SEGMENT,
-        (SegmentVpn, "backhaul_edges"): _HUB_EDGE_ON_SEGMENT,
-        (BackhaulEdge, "edge_logical_id"): Requires(
-            "hub_roles[$value, $config, $segment, hub]"
-        ),
+        "hub": HubRole("hub", disable_removes=("backhaul", "bridge")),
+        "backhaul": HubRole("backhaul", enable_needs="hub"),
+        "bridge": HubRole("bridge", enable_needs="hub"),
     }
 )
 
@@ -576,7 +635,7 @@ _MARKER_READERS: tuple[_Reader, ...] = (
     ),
     _marker(markers.get_owns_ref, _owned_row),
     _marker(markers.get_ref_only, lambda m: RefRow(m.default, row_only=True)),
-    _marker(markers.get_hub_role, lambda m: HubRole(m.role)),
+    _marker(markers.get_hub_role, lambda m: ENGINE_HUB_ROLES[m.role]),
     _marker(markers.get_resolvable, lambda m: Names(m.identity_type, m.attribute)),
     _marker(markers.get_name_of, lambda m: Names(m, None)),
 )
@@ -655,8 +714,7 @@ def _annotations(
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))
     out.extend(ENGINE_CHECKS.get((cls, attr), ()))
-    if (cls, attr) in ENGINE_REQUIRES:
-        out.append(ENGINE_REQUIRES[cls, attr])
+    out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
     if (most := _most_items(cls, attr)) is not None:
         out.append(most)
     out.extend(_read_markers(_MARKER_READERS, fi))
@@ -886,6 +944,37 @@ MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
         "managementPlane": ManagementPlaneData,
     }
 )
+
+
+ENGINE_ALSO_CHANGES: Mapping[type[BaseModel], AlsoChanges] = MappingProxyType(
+    {DeviceSettingsData: AlsoChanges(("QOS", "firewall"))}
+)
+
+
+def check_also_changes(table: Mapping[type[BaseModel], AlsoChanges]) -> None:
+    named = {cls: module for module, cls in MODULE_ROOTS.items()}
+    edges: dict[str, tuple[str, ...]] = {}
+    for cls, also in table.items():
+        if cls not in named:
+            raise SchemaError(f"AlsoChanges on {cls.__qualname__}, not a module root")
+        unknown = [m for m in also.modules if m not in MODULE_ROOTS]
+        if unknown:
+            raise SchemaError(f"AlsoChanges names no module {unknown[0]!r}")
+        edges[named[cls]] = also.modules
+    joined = components(list(edges), lambda m: edges.get(m, ()))
+    for module, also in edges.items():
+        caught = [m for m in also if m == module or joined.get(m) == joined[module]]
+        if caught:
+            raise SchemaError(f"AlsoChanges cycle: {module} -> {caught[0]}")
+
+
+check_also_changes(ENGINE_ALSO_CHANGES)
+
+
+def also_changed_by(module: str) -> tuple[str, ...]:
+    cls = MODULE_ROOTS.get(module)
+    found = None if cls is None else ENGINE_ALSO_CHANGES.get(cls)
+    return () if found is None else found.modules
 
 
 def module_of(root: Object) -> str | None:
