@@ -233,6 +233,40 @@ def test_multicast_on_off_the_global_segment_is_refused() -> None:
     assert _profile_rules(raw) == ["global_segment_only"]
 
 
+SERVICE: Final = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+
+
+def test_a_dns_provider_service_off_the_global_segment_is_refused() -> None:
+    primary = {**DNS_STUBS["primaryProvider"], "service": SERVICE}
+    dns = {**DNS_STUBS, "primaryProvider": primary}
+    raw: dict[str, Any] = {"segments": [_segment(0, dns=dns), _segment(1, dns=dns)]}
+    assert _profile_rules(raw) == ["global_segment_only"]
+
+
+def test_an_authentication_service_off_the_global_segment_is_refused() -> None:
+    authentication = {"ref": "deviceSettings:authentication", "service": SERVICE}
+    raw: dict[str, Any] = {"segments": [_segment(1, authentication=authentication)]}
+    assert _profile_rules(raw) == ["global_segment_only"]
+
+
+def test_the_stored_default_form_on_segment_one_passes() -> None:
+    sections: dict[str, Json] = {
+        "dns": {
+            **DNS_STUBS,
+            "primaryProvider": {**DNS_STUBS["primaryProvider"], "service": None},
+        },
+        "authentication": {"ref": "deviceSettings:authentication", "service": ""},
+        "multicast": STORED_MULTICAST,
+    }
+    raw: dict[str, Any] = {"segments": [_segment(1, **sections)]}
+    assert violations(DS, raw, PROFILE, stored=ABSENT) == ()
+
+
+def test_an_edge_hub_interconnect_enabled_is_wrong_layer() -> None:
+    raw: dict[str, Any] = {"segments": [_segment(0, hubInterconnect={"enabled": True})]}
+    assert _rules(violations(DS, raw, EDGE, stored=ABSENT)) == ["wrong_layer"]
+
+
 def _bgp(**bgp: Any) -> dict[str, Any]:
     return {"segments": [_segment(0, bgp=bgp)]}
 

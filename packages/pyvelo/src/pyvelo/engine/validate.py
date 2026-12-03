@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final, cast, final
+from typing import Final, Literal, cast, final, get_origin
 
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import (
@@ -49,6 +49,7 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Scalar,
     Tuple,
     fields_reaching,
     reaches,
@@ -236,6 +237,12 @@ def _broken(related: Related, values: list[Json]) -> bool:
             if related.rule == "at_most":
                 return low > high
             return low < related.factor * high
+
+
+def _fixed(node: Node) -> bool:
+    return isinstance(node, Scalar) and all(
+        get_origin(t) is Literal for t in node.types
+    )
 
 
 def _dotted(item: Json, dotted: str) -> Json | Absent:
@@ -486,7 +493,7 @@ class _Walk:
             )
         if is_list(value) or is_dict(value):
             return not value
-        return not defaulted
+        return not defaulted and (value in (None, "") or _fixed(chosen.node))
 
     def unique(
         self,
