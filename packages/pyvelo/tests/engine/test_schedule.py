@@ -47,7 +47,6 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from segment_helpers import GLOBAL, GUEST, Segment, firewall_entry, qos_entry
-from tracked_pointers import states_of, tracked_and_read
 
 CONFIG: Final = 100
 OTHER: Final = 200
