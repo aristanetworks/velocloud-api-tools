@@ -1824,3 +1824,47 @@ def test_disabling_a_port_and_deleting_a_vlan_it_lists_is_sent() -> None:
     stored = _lan(disabled=False, vlans=[1, 2])
     wanted = _lan(disabled=True, vlans=[1])
     _sent(stored, wanted, "edge")
+
+
+def _lan_and_vlan(*, vlan: int, disabled: bool, hubs: tuple[Hub, ...]) -> Json:
+    port: dict[str, Json] = {
+        "name": "LAN1",
+        "type": "wired",
+        "portMode": "trunk",
+        "vlanIds": [20],
+        "disabled": disabled,
+    }
+    return {
+        "segments": [ds_with_vpn(GLOBAL, hubs=hubs)],
+        "routedInterfaces": [{"name": "GE3", "vlanId": vlan}],
+        "lan": {"interfaces": [port], "networks": []},
+    }
+
+
+def test_a_delete_never_goes_before_the_write_that_unuses_its_pointer() -> None:
+    rule: Json = {
+        "name": "Match",
+        "match": {"svlan": 30},
+        "action": {"allow_or_deny": "allow"},
+    }
+    matching = fw(GLOBAL)
+    matching["outbound"] = [rule, *matching["outbound"]]
+    stored = {
+        "deviceSettings": _lan_and_vlan(vlan=20, disabled=False, hubs=()),
+        "firewall": segments(fw(GLOBAL)),
+    }
+    wanted = {
+        "deviceSettings": _lan_and_vlan(vlan=30, disabled=True, hubs=(HUB_A,)),
+        "firewall": segments(matching),
+    }
+    role = RoleEdit(key(HUB_A, "hub"), None, entry(HUB_A, "hub"))
+    plan = plan_of(stored, wanted, (role,))
+    assert refusals(plan.findings) == ()
+    assert len(plan.rounds) >= 2
+    for each in plan.rounds:
+        for step in each:
+            if isinstance(step, ModuleStep) and step.module == "deviceSettings":
+                data: Any = step.data
+                (ge3,) = data["routedInterfaces"]
+                (lan1,) = data["lan"]["interfaces"]
+                assert ge3["vlanId"] == 20 or lan1["disabled"] is True

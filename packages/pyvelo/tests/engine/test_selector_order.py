@@ -5,10 +5,11 @@ from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan
 from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry, qos_entry
+
+type Raw = dict[str, Any]
 
 CONFIG: Final = 100
 IDS: Final = {"deviceSettings": 10, "QOS": 11, "firewall": 12}
@@ -17,11 +18,9 @@ FACTS: Final = Facts(
     segments={GLOBAL[0]: SegmentFact(GLOBAL[3], GLOBAL[1], GLOBAL[2])},
     models={CONFIG: "edge6X0"},
 )
-PROFILE: Final[dict[str, Json]] = {"deviceSettings": {"segments": [ds_entry(GLOBAL)]}}
+PROFILE: Final[Raw] = {"deviceSettings": {"segments": [ds_entry(GLOBAL)]}}
 SEGMENT: Final = GLOBAL[1]
-DELETE: Final[Json] = {"_op": "delete"}
-
-type Raw = dict[str, Any]
+DELETE: Final[Raw] = {"_op": "delete"}
 
 
 def _network(vlan: int) -> Raw:
@@ -35,7 +34,7 @@ def _edge(
     probes: bool = False,
     qos: list[Raw] | None = None,
     firewall: list[Raw] | None = None,
-) -> dict[str, Json]:
+) -> Raw:
     segment: Raw = {"segment": descriptor(GLOBAL)}
     if probes:
         probe = {
@@ -87,25 +86,25 @@ def _matching(**match: Any) -> list[Raw]:
     return [{"name": "Match", "match": match, "action": action}]
 
 
-def _drop_subinterface(interface: str, subinterface: int) -> Json:
+def _drop_subinterface(interface: str, subinterface: int) -> Raw:
     subinterfaces = {"subinterfaces": {str(subinterface): DELETE}}
     return {"routedInterfaces": {interface: subinterfaces}}
 
 
-def _drop_vlan(vlan: int) -> Json:
+def _drop_vlan(vlan: int) -> Raw:
     return {"lan": {"networks": {str(vlan): DELETE}}}
 
 
-def _add_vlan(vlan: int) -> Json:
+def _add_vlan(vlan: int) -> Raw:
     return {"lan": {"networks": {str(vlan): {"_op": "add", **_network(vlan)}}}}
 
 
-def _drop_probe() -> Json:
+def _drop_probe() -> Raw:
     probes = {"icmpProbes": {"p": DELETE}}
     return {"segments": {SEGMENT: {"routes": probes}}}
 
 
-def _add_probe() -> Json:
+def _add_probe() -> Raw:
     probe = {
         "_op": "add",
         "name": "p",
@@ -118,30 +117,30 @@ def _add_probe() -> Json:
     return {"segments": {SEGMENT: {"routes": {"icmpProbes": {"p": probe}}}}}
 
 
-def _add_watching_rule() -> Json:
+def _add_watching_rule() -> Raw:
     (rule,) = _watching(PROBE)
     return {"segments": {SEGMENT: {"rules": {"Via": {"_op": "add", **rule}}}}}
 
 
-def _drop_rule(name: str = "Via") -> Json:
+def _drop_rule(name: str = "Via") -> Raw:
     return {"segments": {SEGMENT: {"rules": {name: DELETE}}}}
 
 
-def _drop_firewall_rule() -> Json:
+def _drop_firewall_rule() -> Raw:
     return {"segments": {SEGMENT: {"outbound": {"Match": DELETE}}}}
 
 
-def _add_firewall_rule(**match: Any) -> Json:
+def _add_firewall_rule(**match: Any) -> Raw:
     (rule,) = _matching(**match)
     return {"segments": {SEGMENT: {"outbound": {"Match": {"_op": "add", **rule}}}}}
 
 
 def _plan(
-    stored: Mapping[str, Json],
-    documents: Mapping[str, Json],
+    stored: Mapping[str, Any],
+    documents: Mapping[str, Any],
     *,
     kind: Any = "edge",
-    profile: Mapping[str, Json] | None = PROFILE,
+    profile: Mapping[str, Any] | None = PROFILE,
 ) -> Plan:
     units = {m: Unit(m, IDS[m], 5, data, {}) for m, data in stored.items()}
     return plan_configuration(
@@ -249,5 +248,78 @@ def test_a_profile_write_naming_a_loopback_is_never_held() -> None:
         documents={"deviceSettings": {"segments": {SEGMENT: bgp}}},
         kind="profile",
         profile=None,
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_a_rule_moved_to_another_subinterface_of_its_port_is_one_qos_write() -> None:
+    moved = {"action": {"edge2CloudRouteAction": {"subinterfaceId": 11}}}
+    plan = _plan(
+        stored=_edge(subinterfaces={"GE3": [10, 11]}, qos=_route_via("GE3", 10)),
+        documents={"QOS": {"segments": {SEGMENT: {"rules": {"Via": moved}}}}},
+    )
+    assert _rounds(plan) == [["QOS"]]
+
+
+def test_a_subinterface_given_another_vlan_is_one_settings_write() -> None:
+    stored = _edge(subinterfaces={"GE3": [10]})
+    stored["deviceSettings"]["routedInterfaces"][0]["subinterfaces"][0]["vlanId"] = 100
+    retagged = {"subinterfaces": {"10": {"vlan_id": 101}}}
+    plan = _plan(
+        stored=stored,
+        documents={"deviceSettings": {"routedInterfaces": {"GE3": retagged}}},
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
+
+
+def _looped(*, neighbour: bool = False) -> Raw:
+    stored = _edge()
+    settings = stored["deviceSettings"]
+    settings["loopbackInterfaces"] = {"LO1": {"cidrIp": "10.255.1.1", "segmentId": 0}}
+    if neighbour:
+        held = {
+            "neighborIp": "10.0.0.2",
+            "neighborAS": "65000",
+            "sourceInterface": "LO1",
+        }
+        settings["segments"][0]["bgp"] = {"neighbors": [held]}
+    return stored
+
+
+def test_an_edge_neighbour_and_collector_naming_its_loopback_are_one_write() -> None:
+    neighbour = {
+        "_op": "add",
+        "neighbor_ip": "10.0.0.2",
+        "neighbor_as": "65000",
+        "source_interface": "LO1",
+    }
+    collector = {"host": "10.0.0.5", "protocol": "UDP", "port": 514}
+    syslog = {"enabled": True, "collectors": [{**collector, "sourceInterface": "LO1"}]}
+    sections = {"bgp": {"neighbors": {"10.0.0.2": neighbour}}, "syslog": syslog}
+    plan = _plan(
+        stored=_looped(),
+        documents={"deviceSettings": {"segments": {SEGMENT: sections}}},
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_a_loopback_and_the_neighbour_naming_it_go_in_one_write() -> None:
+    dropped = {"bgp": {"neighbors": {"10.0.0.2": DELETE}}}
+    plan = _plan(
+        stored=_looped(neighbour=True),
+        documents={
+            "deviceSettings": {
+                "loopbackInterfaces": {"LO1": DELETE},
+                "segments": {SEGMENT: dropped},
+            }
+        },
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_an_edge_given_a_port_of_its_family_is_one_write() -> None:
+    rows = [{"name": "GE3"}, {"name": "GE4"}]
+    plan = _plan(
+        stored=_edge(), documents={"deviceSettings": {"routedInterfaces": rows}}
     )
     assert _rounds(plan) == [["deviceSettings"]]
