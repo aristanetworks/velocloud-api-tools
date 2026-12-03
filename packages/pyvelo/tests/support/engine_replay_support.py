@@ -107,6 +107,7 @@ class Capture:
     upto: int | None = None
     in_use: str = "warn"
     refused: str | None = None
+    raised: str | None = None
     segments: list[dict[str, Any]] | None = None
     answers: list[tuple[int | None, dict[int, Json]]] = field(
         default_factory=list[tuple[int | None, dict[int, Json]]]
@@ -482,6 +483,9 @@ def _field_of(node: Node | None, key: str) -> Field | None:
 def _walk_patch(
     node: Node | None, patch: Json, old: Json, stored: Json, steps: Steps
 ) -> Iterator[Steps]:
+    if isinstance(node, List) and isinstance(patch, list):
+        yield from _walk_list_value(node, patch, stored, steps)
+        return
     if not isinstance(patch, dict):
         yield steps
         return
@@ -518,6 +522,28 @@ def _walk_patch(
             stored_dict.get(found.held_key(stored_dict) or found.wire),
             (*steps, wire),
         )
+
+
+def _walk_list_value(
+    node: List, patch: list[Json], stored: Json, steps: Steps
+) -> Iterator[Steps]:
+    held = _keyed(stored) if isinstance(stored, list) and stored else {}
+    keys = [_key_of(item) for item in patch]
+    if held is None or None in keys or len(set(keys)) != len(keys):
+        yield steps
+        return
+    yield (*steps, ORDER)
+    stated = cast("list[str]", keys)
+    for key in held:
+        if key not in stated:
+            yield (*steps, _item(key))
+    for key, item in zip(stated, patch, strict=True):
+        at = (*steps, _item(key))
+        if key in held or not isinstance(item, dict):
+            yield at
+            continue
+        yield (*at, "name")
+        yield from _walk_patch(node.item, item, None, None, at)
 
 
 def _walk_items(
@@ -983,6 +1009,7 @@ def all_lines(
     def line(module: str, path: str, reason: str, note: str) -> Line:
         return Line(capture.nodeid, module, layer, path, reason, note)
 
+    last = max((i for i, each in enumerate(new) if each.who in by_old), default=-1)
     lines = [
         *(
             line(_module_of(each), "requests", "slice_defect", f"not sent: {each.who}")
@@ -990,8 +1017,8 @@ def all_lines(
             if each.who not in by_new
         ),
         *(
-            line(_module_of(each), "requests", "slice_defect", f"sent: {each.who}")
-            for each in new
+            line(_module_of(each), "requests", *_unsent(capture, each, at, last))
+            for at, each in enumerate(new)
             if each.who not in by_old
         ),
     ]
@@ -1024,6 +1051,15 @@ def all_lines(
         elif not same_json(params, was.params):
             lines.append(line(module, who, "slice_defect", digest(was.params, params)))
     return lines
+
+
+def _unsent(capture: Capture, request: _Request, at: int, last: int) -> tuple[str, str]:
+    if capture.raised is not None and at > last:
+        return (
+            "not_replayable",
+            f"the old save raised {capture.raised} before {request.who}",
+        )
+    return "slice_defect", f"sent: {request.who}"
 
 
 def _module_of(request: _Request) -> str:

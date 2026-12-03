@@ -159,6 +159,13 @@ class _Watch:
     ) -> None:
         capture = self.capture
         if (
+            capture.first is not None
+            and capture.raised is None
+            and self.calls
+            and self.calls[-1] == capture.call
+        ):
+            capture.raised = type(error).__name__
+        if (
             capture.first is None
             and capture.refused is None
             and self.stores

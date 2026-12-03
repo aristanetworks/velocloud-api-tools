@@ -275,6 +275,28 @@ def test_a_rule_in_an_added_segment_is_compared_with_the_template_of_a_rule() ->
     assert _reasons(stored, old, new, document) == [("data.segments[G]", "template")]
 
 
+def test_a_rule_new_to_a_list_value_sets_only_the_keys_it_states() -> None:
+    stored = _outbound()
+    old: Any = _outbound(
+        {"name": "a", "match": {"sip": "1.1.1.1"}},
+        {"name": "b", "match": {"sip": "1.1.1.1", "vlan": 5}},
+    )
+    new = _outbound(
+        {"name": "a", "match": {"sip": "1.1.1.1", "ssm": "255.255.255.255"}},
+        {"name": "b", "match": {"sip": "2.2.2.2"}},
+    )
+    stated: Any = [
+        {"name": "a", "match": {"sip": "1.1.1.1"}},
+        {"name": "b", "match": {"sip": "1.1.1.1"}},
+    ]
+    document: Any = {"segments": {"G": {"outbound": stated}}}
+    assert sorted(_reasons(stored, old, new, document)) == [
+        ("data.segments[G].outbound[a]", "template"),
+        ("data.segments[G].outbound[b]", "old_accident"),
+        ("data.segments[G].outbound[b].match.sip", "slice_defect"),
+    ]
+
+
 def test_a_value_other_than_the_templates_at_a_template_key_is_a_slice_defect() -> None:
     stored: Any = {"segments": []}
     old: Any = _outbound({"name": "a", "match": {"ssm": "any"}})
@@ -392,6 +414,30 @@ async def test_a_business_policy_save_is_replayed_under_either_module_name(
     capture = await _saved(monkeypatch, (module, RULE_VALUE), layer="profile")
     engine_save_parity.finish(capture)
     assert engine_save_parity.SEEN == {NODE: []}
+
+
+def _call(hub: int) -> dict[str, Any]:
+    return {"method": "edge/enableEdgeForEdgeHub", "params": {"id": hub}}
+
+
+@pytest.mark.parametrize("raised", [None, "ConfigConflictError"])
+def test_a_request_past_the_old_saves_last_write_is_not_replayable_when_it_raised(
+    raised: str | None,
+) -> None:
+    capture = Capture(NODE, target={"layer": "profile"}, snapshot={"rows": []})
+    capture.writes = [_call(31)]
+    capture.raised = raised
+    lines = support.all_lines(capture, [_call(31), _call(32)], {})
+    who = "edge/enableEdgeForEdgeHub(32, None)#1"
+    note = (
+        f"sent: {who}"
+        if raised is None
+        else f"the old save raised {raised} before {who}"
+    )
+    reason = "slice_defect" if raised is None else "not_replayable"
+    assert [(line.module, line.path, line.reason, line.note) for line in lines] == [
+        ("hub_roles", "requests", reason, note)
+    ]
 
 
 def test_a_first_write_that_is_not_a_firewall_or_qos_update_is_not_replayed() -> None:
