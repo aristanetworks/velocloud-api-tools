@@ -38,6 +38,20 @@ class EditJob[E, F: Hashable]:
 
 
 @dataclass(frozen=True, slots=True)
+class Unplaced[F: Hashable]:
+    module: str
+    change: str
+    fact: F
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleJobs[E, F: Hashable]:
+    jobs: tuple[EditJob[E, F], ...]
+    unplaced: tuple[Unplaced[F], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Ends:
     start: Json
     end: Json
@@ -328,8 +342,10 @@ class _Analysis[F: Hashable]:
     exists: Callable[[F], bool]
     others: Sequence[Job[F, Pointer]]
     works: list[_Work[F]] = field(default_factory=list)
+    unplaced: list[Unplaced[F]] = field(default_factory=list)
 
     def analyse(self) -> None:
+        self.unplaced = []
         for work in self.works:
             work.needs, work.at_write = [], []
             work.creates, work.deletes = set(), set()
@@ -343,26 +359,48 @@ class _Analysis[F: Hashable]:
                         index.setdefault(fold(work.also), []).append(work)
             self.attribute(name, index)
 
+    def covered(
+        self,
+        name: str,
+        index: Mapping[Folded, list[_Work[F]]],
+        change: str,
+        found: list[tuple[F, Path]],
+    ) -> Iterator[tuple[_Work[F], F, Path]]:
+        for fact, path in found:
+            covering = _covering(index, path)
+            if not covering:
+                self.unplaced.append(Unplaced(name, change, fact, path))
+            for work in covering:
+                yield work, fact, path
+
     def attribute(self, name: str, index: Mapping[Folded, list[_Work[F]]]) -> None:
         before, after = self.footprints[name]
 
-        def each(found: list[tuple[F, Path]]) -> Iterator[tuple[_Work[F], F, Path]]:
-            for fact, path in found:
-                for work in _covering(index, path):
-                    yield work, fact, path
+        def each(
+            change: str, found: list[tuple[F, Path]]
+        ) -> Iterator[tuple[_Work[F], F, Path]]:
+            return self.covered(name, index, change, found)
 
-        for work, fact, _ in each(added(after.creates, before.creates, by_place=False)):
+        creates = added(after.creates, before.creates, by_place=False)
+        deletes = added(before.creates, after.creates, by_place=False)
+        for work, fact, _ in each("creates", creates):
             work.creates.add(fact)
-        for work, fact, _ in each(added(before.creates, after.creates, by_place=False)):
+        for work, fact, _ in each("deletes", deletes):
             work.deletes.add(fact)
-        for work, fact, path in each(added(before.points_at, after.points_at)):
+        for work, fact, path in each(
+            "stops_pointing", added(before.points_at, after.points_at)
+        ):
             work.stops.add((fact, Pointer(name, fold(path), path)))
-        for work, fact, path in each(added(after.points_at, before.points_at)):
+        for work, fact, path in each(
+            "starts_pointing", added(after.points_at, before.points_at)
+        ):
             work.starts.append((fact, Pointer(name, fold(path), path)))
-        for work, fact, path in each(added(after.needs_before, before.needs_before)):
+        for work, fact, path in each(
+            "needs_before", added(after.needs_before, before.needs_before)
+        ):
             work.needs.append((fact, path))
         for work, fact, path in each(
-            added(after.needs_at_write, before.needs_at_write)
+            "needs_at_write", added(after.needs_at_write, before.needs_at_write)
         ):
             work.at_write.append((fact, path))
 
@@ -450,8 +488,8 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
     exists: Callable[[F], bool],
     ordered: Callable[[F], tuple[object, ...]],
     others: Sequence[Job[F, Pointer]],
-) -> tuple[EditJob[Edit, F], ...]:
-    """One job per edit of each module in *ends*, numbered after *others*."""
+) -> ModuleJobs[Edit, F]:
+    """A job per edit in *ends*, numbered after *others*; changes no edit covers."""
     modules = {name: _Module(name, at.start, at.end) for name, at in ends.items()}
     footprints = {
         name: (marks(name, at.start), marks(name, at.end)) for name, at in ends.items()
@@ -470,7 +508,7 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
     anchors = analysis.anchors()
     works = sorted(analysis.works, key=lambda w: w.order)
     number = {id(work): at for at, work in enumerate(works, start=len(others))}
-    return tuple(
+    jobs = tuple(
         EditJob(
             work.edit,
             work.path,
@@ -489,3 +527,4 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
         )
         for work in works
     )
+    return ModuleJobs(jobs, tuple(analysis.unplaced))

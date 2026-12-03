@@ -72,7 +72,7 @@ def jobs_of(
     others: tuple[Job[str, Pointer], ...] = (),
 ) -> tuple[EditJob[Edit, str], ...]:
     units: dict[str, Json] = {QOS: {"id": 11, "version": 1, "data": stored}}
-    return module_jobs(
+    made = module_jobs(
         {QOS: pending},
         ends_of({QOS: pending}, units, [QOS]),
         marks=marks,
@@ -80,6 +80,8 @@ def jobs_of(
         ordered=lambda fact: (fact,),
         others=others,
     )
+    assert made.unplaced == ()
+    return made.jobs
 
 
 def edits(stored: Json, wanted: Json) -> tuple[Edit, ...]:

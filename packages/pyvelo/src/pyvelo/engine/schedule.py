@@ -2,7 +2,13 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyvelo.engine.diff import Edit
-from pyvelo.engine.emit import Exclusive, Step, emit, unbound_refusals
+from pyvelo.engine.emit import (
+    Exclusive,
+    Step,
+    emit,
+    unbound_refusals,
+    unplaced_refusals,
+)
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
@@ -41,6 +47,8 @@ def schedule(
     made = jobs_of(pending, roles, state)
     if made.unbound:
         return Plan((), unbound_refusals(made.unbound))
+    if made.unplaced:
+        return Plan((), unplaced_refusals(made.unplaced))
     emitted = emit(
         order([each.job for each in made.jobs], made.start),
         made.jobs,

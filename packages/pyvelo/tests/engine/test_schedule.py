@@ -668,6 +668,65 @@ def test_a_rule_whose_hub_changes_in_place_to_a_new_hub_waits_for_its_role() -> 
     )
 
 
+def replaced_hub_plan(*, rename_rule: bool) -> Plan:
+    old_rule = backhaul_rule("R", backhaul_entry(HUB_A, SERVICE))
+    new_rule = backhaul_rule(
+        "R2" if rename_rule else "R", backhaul_entry(HUB_B, SERVICE)
+    )
+    stored_ds = segments(ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_B), backhaul=(HUB_A,)))
+    wanted_ds = segments(ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_B), backhaul=(HUB_B,)))
+    rules = Path((FieldStep("segments"), ItemStep(GLOBAL[1]), FieldStep("rules")))
+    if rename_rule:
+        replaced = Replace(rules.child(ItemStep("R")), old_rule, new_rule)
+    else:
+        backhaul = ("action", "edge2EdgeRouteAction", "routeCfg", "backhaulEdges")
+        at = rules.child(ItemStep("R"))
+        for wire in backhaul:
+            at = at.child(FieldStep(wire))
+        replaced = Replace(
+            at.child(ItemStep(HUB_A.logical_id)),
+            backhaul_entry(HUB_A, SERVICE),
+            backhaul_entry(HUB_B, SERVICE),
+        )
+    held = {
+        key(HUB_A, "hub"): entry(HUB_A, "hub"),
+        key(HUB_B, "hub"): entry(HUB_B, "hub"),
+        key(HUB_A, "backhaul"): entry(HUB_A, "backhaul"),
+    }
+    roles = (
+        RoleEdit(key(HUB_A, "backhaul"), held[key(HUB_A, "backhaul")], None),
+        RoleEdit(key(HUB_B, "backhaul"), None, entry(HUB_B, "backhaul")),
+    )
+    stored = {
+        "deviceSettings": stored_ds,
+        "QOS": segments(qos_entry(GLOBAL, rules=[old_rule])),
+    }
+    pending = {
+        "deviceSettings": edits("deviceSettings", stored_ds, wanted_ds),
+        "QOS": (replaced,),
+    }
+    units = {module: unit(module, data) for module, data in stored.items()}
+    return schedule(pending, roles, SimState(units, held, FACTS))
+
+
+def assert_refused_unordered(plan: Plan) -> None:
+    assert plan.rounds == ()
+    assert {f.rule for f in plan.findings} == {"reference_unordered"}
+    assert (
+        Path((FieldStep("QOS"),)),
+        "refusal",
+        "starts_pointing",
+    ) in {(f.unit, f.severity, f.data.get("change")) for f in plan.findings}
+
+
+def test_a_hub_replaced_under_a_rule_by_a_key_change_is_refused() -> None:
+    assert_refused_unordered(replaced_hub_plan(rename_rule=False))
+
+
+def test_a_rule_replaced_with_a_new_name_and_hub_is_refused() -> None:
+    assert_refused_unordered(replaced_hub_plan(rename_rule=True))
+
+
 def test_a_hub_added_to_a_stored_segment_waits_for_its_role() -> None:
     stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
     wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}

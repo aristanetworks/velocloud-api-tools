@@ -13,6 +13,7 @@ from pyvelo.engine.jobs import (
     Ends,
     Footprint,
     Pointer,
+    Unplaced,
     added,
     data_of,
     ends_of,
@@ -674,6 +675,7 @@ class Jobs:
     ends: Mapping[str, Ends]
     config: int | None
     unbound: tuple[tuple[str, Unbound], ...]
+    unplaced: tuple[Unplaced[Fact], ...]
     pointers: Callable[[Mapping[str, Json]], Mapping[Fact, tuple[Pointer, ...]]]
 
 
@@ -721,12 +723,13 @@ def jobs_of(
     every: list[EditJob[Edit | RoleEdit, Fact]] = [
         EditJob(call.edit, call.path, call.job) for call in calls
     ]
-    every.extend(EditJob(job.edit, job.path, job.job) for job in edited)
+    every.extend(EditJob(job.edit, job.path, job.job) for job in edited.jobs)
     return Jobs(
         tuple(every),
         start,
         ends,
         config,
         _unbound(ends, read),
+        edited.unplaced,
         lambda units: pointers_of(units, footprint),
     )

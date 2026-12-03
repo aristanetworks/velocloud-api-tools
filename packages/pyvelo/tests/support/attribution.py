@@ -20,7 +20,7 @@ def _missing[T: Hashable](
 
 
 def dropped(made: Jobs, facts: Facts) -> list[Dropped]:
-    if made.unbound:
+    if made.unbound or made.unplaced:
         return []
     found: list[Dropped] = []
     for module, at in made.ends.items():

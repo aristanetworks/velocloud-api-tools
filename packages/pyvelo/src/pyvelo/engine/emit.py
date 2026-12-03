@@ -12,7 +12,15 @@ from pyvelo.engine.contracts import (
 )
 from pyvelo.engine.diff import Edit, apply
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.jobs import EditJob, Ends, Pointer, record_of, root_of, scope_of
+from pyvelo.engine.jobs import (
+    EditJob,
+    Ends,
+    Pointer,
+    Unplaced,
+    record_of,
+    root_of,
+    scope_of,
+)
 from pyvelo.engine.json import Json, is_dict, is_list, whole
 from pyvelo.engine.order import (
     Missing,
@@ -151,6 +159,19 @@ def unbound_refusals(unbound: Sequence[tuple[str, Unbound]]) -> tuple[Finding, .
             {"template": found.template, "unbound": found.binding},
         )
         for module, found in unbound
+    )
+
+
+def unplaced_refusals(unplaced: Sequence[Unplaced[Fact]]) -> tuple[Finding, ...]:
+    return tuple(
+        Finding(
+            Path((FieldStep(found.module),)),
+            found.path,
+            "reference_unordered",
+            "refusal",
+            {"change": found.change, "fact": shown(found.fact)},
+        )
+        for found in dict.fromkeys(unplaced)
     )
 
 
