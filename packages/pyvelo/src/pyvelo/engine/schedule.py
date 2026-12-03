@@ -72,6 +72,7 @@ type _Source = tuple[str, _Folded]
 
 ROLE_UNIT: Final = "hub_roles"
 _ANSWER_PARTS: Final = 6
+_USED_BY_RULES: Final = ("hub", "backhaul")
 _ORDER: Final = tuple(MODULE_ROOTS)
 
 
@@ -432,9 +433,9 @@ def _released(key: RoleKey) -> tuple[RoleKey, ...]:
 
 
 def _hub_marks(mark: Mark) -> tuple[Mark, ...]:
-    if mark[0] != ROLE_UNIT:
+    if mark[0] != ROLE_UNIT or mark[-1] not in _USED_BY_RULES:
         return (mark,)
-    return tuple((*mark[:-1], role) for role in ROLES)
+    return tuple((*mark[:-1], role) for role in _USED_BY_RULES)
 
 
 def _unbound_answer(value: Json) -> RoleKey | None:
@@ -875,6 +876,7 @@ class _Run:
 
     def blockers(self, work: _Work) -> list[_Blocker]:
         found: list[_Blocker] = []
+        seen: set[_Blocker] = set()
         for mark, _ in work.needs:
             if not self.present(mark):
                 found.append(_Blocker("requires", mark))
@@ -886,7 +888,8 @@ class _Run:
                     if unit == work.unit and at[: len(folded)] == folded:
                         continue
                     blocker = _Blocker("referred_by", held, source, path)
-                    if blocker not in found:
+                    if blocker not in seen:
+                        seen.add(blocker)
                         found.append(blocker)
             for other in self.needers.get(mark, ()):
                 if other is not work:

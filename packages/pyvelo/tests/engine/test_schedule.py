@@ -447,18 +447,31 @@ def provider_case(
 @pytest.mark.parametrize(
     ("role", "method"),
     [
+        ("hub", "edge/disableEdgeForEdgeHub"),
         ("backhaul", "edge/disableEdgeForBackHaul"),
-        ("bridge", "edge/disableEdgeForEdgeToEdgeBridge"),
     ],
 )
 def test_a_disable_waits_for_the_rules_that_use_the_hub(
-    role: Literal["bridge", "backhaul"], method: str
+    role: Literal["hub", "backhaul"], method: str
 ) -> None:
-    released = provider_case(released=True, role=role)
+    released = (
+        hub_in_use_case(released=True)
+        if role == "hub"
+        else provider_case(released=True, role=role)
+    )
     assert released.findings == ()
     assert [modules_of(r) for r in released.rounds] == [
         ["QOS"],
         [method],
+        ["deviceSettings"],
+    ]
+
+
+def test_a_bridge_drop_does_not_wait_on_rules_that_use_the_hub() -> None:
+    plan = provider_case(released=False, role="bridge")
+    assert plan.findings == ()
+    assert [modules_of(r) for r in plan.rounds] == [
+        ["edge/disableEdgeForEdgeToEdgeBridge"],
         ["deviceSettings"],
     ]
 
