@@ -37,6 +37,7 @@ type DocumentRule = Literal[
     "nothing_to_delete",
     "close_name",
     "owns_place",
+    "reset_place",
     "address",
     "compose",
     "not_expressible",

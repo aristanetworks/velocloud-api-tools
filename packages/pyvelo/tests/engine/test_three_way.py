@@ -36,7 +36,7 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import default_of, own_order
-from pyvelo.engine.owned import OwnedPlace
+from pyvelo.engine.owned import OwnedPlace, parse_reset
 from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
@@ -93,8 +93,10 @@ def _changed(value: Json, name: str, **match: Json) -> Json:
     return changed
 
 
-def _qos(before: Json | None, after: Json, now: Json) -> Change:
-    return three_way(QOS, before, after, now, ctx=CTX)
+def _qos(
+    before: Json | None, after: Json, now: Json, *, enforce: bool = True
+) -> Change:
+    return three_way(QOS, before, after, now, enforce=enforce, ctx=CTX)
 
 
 def _fw_rule(name: str, **extra: Json) -> dict[str, Json]:
@@ -119,12 +121,14 @@ def _fw_names(value: Any) -> list[Any]:
     return [r["name"] for r in segment["outbound"]]
 
 
-def test_drift_at_a_place_both_documents_state_alike_is_reported_and_kept() -> None:
+def test_change_only_drift_at_a_place_both_documents_state_is_reported_and_kept() -> (
+    None
+):
     before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
     after = _rules({"Web": {"match": {"dscp": 12}}, "Mail": {"match": {"dscp": 10}}})
     applied = _applied(before, qos(rule("Web"), rule("Mail")))
     now = _changed(applied, "Mail", dscp=20)
-    change = _qos(before, after, now)
+    change = _qos(before, after, now, enforce=False)
     sets = [cast("Set", e) for e in (*change.intent, *change.drift)]
     assert [(type(e), e.after) for e in sets[:1]] == [(Set, 12)]
     assert [(e.path.steps[-3], e.before, e.after) for e in sets[1:]] == [
@@ -331,19 +335,19 @@ def test_a_rename_in_the_vco_and_another_in_the_after_clash(
     assert diff(QOS, now, change.payload, PROFILE_QOS) == ()
 
 
-def test_an_item_deleted_in_the_vco_that_both_documents_state_is_drift_only() -> None:
+def test_change_only_an_item_deleted_in_the_vco_both_documents_state_is_drift() -> None:
     before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
     after = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
     applied = _applied(before, qos(rule("Web"), rule("Mail")))
     now = copy_json(applied)
     del qos_rules(now)[1]
-    first = _qos(before, after, now)
+    first = _qos(before, after, now, enforce=False)
     assert (first.intent, first.clashes) == ((), ())
     assert [(type(e), e.path.steps[-1]) for e in first.drift] == [
         (Remove, ItemStep("Mail"))
     ]
     assert first.payload == now
-    second = _qos(after, after, first.payload)
+    second = _qos(after, after, first.payload, enforce=False)
     assert second.intent == ()
     assert second.drift == first.drift
     assert second.payload == now
@@ -426,7 +430,9 @@ def test_a_move_both_the_change_and_the_vco_made_is_no_clash() -> None:
     assert change.payload == now
 
 
-def test_an_unpositioned_add_beside_a_rule_the_vco_deleted_goes_last() -> None:
+def test_change_only_an_unpositioned_add_beside_a_rule_the_vco_deleted_goes_last() -> (
+    None
+):
     before = _rules({"Web": {"match": {"dscp": 1}}, "Mail": {"match": {"dscp": 2}}})
     now = _applied(before, qos(rule("Web"), rule("Mail")))
     del qos_rules(now)[1]
@@ -437,7 +443,7 @@ def test_an_unpositioned_add_beside_a_rule_the_vco_deleted_goes_last() -> None:
             "New": {"match": {"dscp": 3}},
         }
     )
-    change = _qos(before, after, now)
+    change = _qos(before, after, now, enforce=False)
     assert change.clashes == ()
     assert _names(change.payload) == ["Web", "New"]
 
@@ -489,7 +495,7 @@ def test_a_scalar_list_value_the_change_edits_is_sent_whole() -> None:
         {"services": {"ssh": {"enabled": False}}},
     ],
 )
-def test_a_scalar_list_value_the_change_leaves_alone_keeps_its_drift(
+def test_change_only_a_scalar_list_value_the_change_leaves_alone_keeps_its_drift(
     after: dict[str, Any],
 ) -> None:
     ssh: dict[str, Json] = {"enabled": True, "allow_selected_ip": ["1"]}
@@ -499,7 +505,12 @@ def test_a_scalar_list_value_the_change_leaves_alone_keeps_its_drift(
     services = {**after.get("services", {})}
     services["ssh"] = {**ssh, **services.get("ssh", {})}
     change = three_way(
-        FIREWALL, before, {**after, "services": services}, now, ctx=FW_CTX
+        FIREWALL,
+        before,
+        {**after, "services": services},
+        now,
+        enforce=False,
+        ctx=FW_CTX,
     )
     assert change.clashes == ()
     assert change.reverting == ()
@@ -523,12 +534,12 @@ def test_a_list_value_the_change_edits_reverts_an_item_added_in_the_vco() -> Non
     assert _dscp(change.payload, "Web") == 12
 
 
-def test_a_list_value_the_change_leaves_alone_keeps_an_item_added_in_the_vco() -> None:
+def test_change_only_a_list_value_left_alone_keeps_an_item_added_in_the_vco() -> None:
     before = _outbound([_fw_rule("Web"), _fw_rule("Mail")])
     after = {**_outbound([_fw_rule("Web"), _fw_rule("Mail")]), "atp_enabled": True}
     now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
     cast("Any", now)["segments"][0]["outbound"].append(_fw_rule("Voice"))
-    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    change = three_way(FIREWALL, before, after, now, enforce=False, ctx=FW_CTX)
     assert change.clashes == ()
     assert change.reverting == ()
     assert [type(e) for e in change.drift] == [Add]
@@ -649,10 +660,10 @@ def test_the_three_way_reading_is_imported_by_the_row_contract_alone() -> None:
         assert "pyvelo.engine.repairs" not in _imports(sources[module])
 
 
-def _three_way(case: ThreeWayCase) -> Change:
+def _three_way(case: ThreeWayCase, *, enforce: bool = True) -> Change:
     root, ctx, before, after, now, _ = case
     try:
-        return three_way(root, before, after, now, ctx=_counted(ctx))
+        return three_way(root, before, after, now, enforce=enforce, ctx=_counted(ctx))
     except DocumentError as error:
         refused = error
     event(f"refused: {refused.rule}")
@@ -974,11 +985,11 @@ def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
 
 @PROPERTY_SETTINGS
 @given(three_way_cases(LOOKUP))
-def test_t4_outside_the_intent_and_exact_places_the_payload_is_as_stored(
+def test_t4_change_only_outside_the_intent_and_exact_places_the_payload_is_as_stored(
     case: ThreeWayCase,
 ) -> None:
     root, ctx, _, _, now, _ = case
-    change = _three_way(case)
+    change = _three_way(case, enforce=False)
     assume(not change.clashes)
     exact = _exact(case, change)
     goal = _goal(case)
@@ -989,6 +1000,39 @@ def test_t4_outside_the_intent_and_exact_places_the_payload_is_as_stored(
         ), edit
     for edit in diff(root, change.payload, goal, ctx.scope):
         assert not any(_under(edit.path, at) for at in exact), edit
+
+
+def _stated_by(case: ThreeWayCase, value: Json, edit: Edit) -> bool:
+    root, ctx, _, after, now, _ = case
+    said = stated(root, after, now, ctx.scope)
+    named = said.items | said.created | said.places
+    if any(_under(edit.path, at) for at in said.list_values):
+        return True
+    if isinstance(edit, Add):
+        place = place_at(root, value, edit.path, ctx.scope)
+        key = None if place is None else pairing.key_of(place, edit.item, ctx.scope)
+        return key is not None and edit.path.child(ItemStep(key)) in named
+    return said.says(edit.path) or edit.path in named
+
+
+@PROPERTY_SETTINGS
+@given(three_way_cases(LOOKUP))
+def test_t6_enforce_changes_only_places_the_after_states_and_holds_them(
+    case: ThreeWayCase,
+) -> None:
+    root, ctx, _, _, _, _ = case
+    loose = _three_way(case, enforce=False)
+    enforced = _three_way(case)
+    assume(not loose.clashes and not enforced.clashes)
+    judged()
+    assert (enforced.intent, enforced.drift) == (loose.intent, loose.drift)
+    for edit in diff(root, loose.payload, enforced.payload, ctx.scope):
+        assert _stated_by(case, loose.payload, edit), edit
+    goal = _goal(case)
+    for edit in diff(root, enforced.payload, goal, ctx.scope):
+        assert isinstance(edit, Move) or not _stated_by(case, enforced.payload, edit), (
+            edit
+        )
 
 
 @PROPERTY_SETTINGS
@@ -1195,3 +1239,94 @@ def test_a_checked_apply_finds_each_item_once(monkeypatch: pytest.MonkeyPatch) -
     small, large = _calls(monkeypatch, 2500), _calls(monkeypatch, 5000)
     assert small > 0
     assert large <= 2 * small + 10, (small, large)
+
+
+def test_drift_at_a_place_both_documents_state_is_reverted() -> None:
+    document = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    now = _changed(_applied(document, qos(rule("Web"), rule("Mail"))), "Mail", dscp=20)
+    change = _qos(document, document, now)
+    assert change.intent == ()
+    assert [(type(e), cast("Set", e).after) for e in change.drift] == [(Set, 20)]
+    assert [
+        (type(e), e.path.steps[-3], cast("Set", e).after) for e in change.reverting
+    ] == [(Set, ItemStep("Mail"), 10)]
+    assert _dscp(change.payload, "Mail") == 10
+
+
+def test_drift_at_an_unstated_field_of_a_stated_rule_is_kept() -> None:
+    document = _rules({"Web": {"match": {"dscp": 10}}})
+    now = _changed(_applied(document, qos(rule("Web"))), "Web", proto=6)
+    change = _qos(document, document, now)
+    assert (change.intent, change.reverting) == ((), ())
+    assert change.payload == now
+
+
+def test_a_rule_both_documents_state_and_the_vco_deleted_is_added_again() -> None:
+    document = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 2}}})
+    now = _applied(document, qos(rule("Web"), rule("Mail")))
+    del qos_rules(now)[1]
+    change = _qos(document, document, now)
+    assert [type(e) for e in change.reverting] == [Add]
+    assert _names(change.payload) == ["Web", "Mail"]
+    assert _dscp(change.payload, "Mail") == 2
+
+
+def test_a_rule_added_in_the_vco_beside_rules_named_by_key_is_kept() -> None:
+    document = _rules({"Web": {"match": {"dscp": 10}}})
+    now = _applied(document, qos(rule("Web")))
+    qos_rules(now).append(rule("Voice"))
+    change = _qos(document, document, now)
+    assert change.reverting == ()
+    assert _names(change.payload) == ["Web", "Voice"]
+
+
+def test_a_list_value_the_change_leaves_alone_drops_an_item_added_in_the_vco() -> None:
+    before = _outbound([_fw_rule("Web"), _fw_rule("Mail")])
+    after = {**before, "atp_enabled": True}
+    now = target(FIREWALL, before, _firewall(), ctx=FW_CTX)
+    cast("Any", now)["segments"][0]["outbound"].append(_fw_rule("Voice"))
+    change = three_way(FIREWALL, before, after, now, ctx=FW_CTX)
+    assert [(type(e), e.path.steps[-1]) for e in change.reverting] == [
+        (Remove, ItemStep("Voice"))
+    ]
+    assert _fw_names(change.payload) == ["Web", "Mail"]
+
+
+DSCP_RESET = parse_reset("segments[*].rules[*].match.dscp", QOS)
+
+
+@pytest.mark.parametrize("before", [None, "stated"])
+def test_a_reset_puts_an_unstated_field_back_to_its_default(before: str | None) -> None:
+    document = _rules({"Web": {"match": {"proto": 6}}})
+    now = _changed(_applied(document, qos(rule("Web"))), "Web", dscp=20)
+    applied = None if before is None else document
+    change = three_way(QOS, applied, document, now, resets=(DSCP_RESET,), ctx=CTX)
+    assert _dscp(change.payload, "Web") == -1
+    assert _rule_at(change.payload, "Web")["match"]["proto"] == 6
+    assert three_way(QOS, applied, document, now, ctx=CTX).payload == now
+
+
+def test_a_reset_leaves_a_place_the_after_states() -> None:
+    document = _rules({"Web": {"match": {"dscp": 12}}})
+    now = _changed(_applied(document, qos(rule("Web"))), "Web", dscp=12)
+    change = three_way(QOS, document, document, now, resets=(DSCP_RESET,), ctx=CTX)
+    assert _dscp(change.payload, "Web") == 12
+
+
+def test_a_reset_on_an_edge_inherits() -> None:
+    ctx = Context(Scope("edge", "firewall"))
+    now = target(FIREWALL, {"syslog_forwarding": True}, _firewall(), ctx=ctx)
+    reset = parse_reset("syslog_forwarding", FIREWALL)
+    change = three_way(FIREWALL, {}, {}, now, resets=(reset,), ctx=ctx)
+    inherited = target(FIREWALL, {"syslog_forwarding": None}, now, ctx=ctx)
+    assert change.payload != now
+    assert diff(FIREWALL, inherited, change.payload, ctx.scope) == ()
+
+
+@pytest.mark.parametrize(
+    "text", ["segments[*].rules[*]", "segments[*].rules", "segments"]
+)
+def test_a_reset_of_items_or_lists_is_refused(text: str) -> None:
+    with pytest.raises(DocumentError) as refused:
+        parse_reset(text, QOS)
+    assert refused.value.rule == "reset_place"

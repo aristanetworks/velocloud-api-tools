@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from typing import cast
 
@@ -6,6 +7,7 @@ from pyvelo.engine.diff import (
     Add,
     Clash,
     Edit,
+    Move,
     Remove,
     Set,
     apply,
@@ -14,13 +16,29 @@ from pyvelo.engine.diff import (
     place_at,
 )
 from pyvelo.engine.document import plan_edits, read_document
-from pyvelo.engine.json import Json
-from pyvelo.engine.owned import OwnedPattern, OwnedPlace, Owns, covers
-from pyvelo.engine.pairing import key_fields, key_of
+from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.owned import (
+    OwnedPattern,
+    OwnedPlace,
+    Owns,
+    covers,
+    matches,
+    under,
+)
+from pyvelo.engine.pairing import ListKeys, key_fields, key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    variant,
+)
 from pyvelo.engine.reading import NO_CONTEXT
 from pyvelo.engine.records import Context, DocumentError, Note
-from pyvelo.engine.schema import Keyed, List, Object
+from pyvelo.engine.schema import Keyed, List, Map, Object
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
 
@@ -68,6 +86,56 @@ def _exact(
             if above in lists:
                 found[above] = None
     return tuple(found)
+
+
+def _matching(
+    place: Place, value: Json, pattern: OwnedPattern, scope: Scope
+) -> Iterator[Path]:
+    if not under(place.path, pattern):
+        return
+    if matches(pattern, place.path):
+        yield place.path
+        return
+    here = variant(place, value)
+    if here is None:
+        return
+    if isinstance(here.node, Object) and is_dict(value):
+        for key, child in object_children(here, value):
+            yield from _matching(child, value[key], pattern, scope)
+    elif isinstance(here.node, List) and is_list(value):
+        keys = ListKeys(here, value, scope)
+        for index, item in enumerate(value):
+            step = keys.step(value, index)
+            yield from _matching(item_place(here, step), item, pattern, scope)
+    elif isinstance(here.node, Map) and is_dict(value):
+        for key, item in value.items():
+            yield from _matching(entry_place(here, key), item, pattern, scope)
+
+
+def reset_places(root: Object, now: Json, resets: Owns, scope: Scope) -> Owns:
+    """Each stored field a reset names, owned so it takes its unset value."""
+    found: dict[Path, None] = {}
+    for reset in resets:
+        if isinstance(reset, OwnedPlace):
+            found[reset.path] = None
+        else:
+            found.update(dict.fromkeys(_matching(root_place(root), now, reset, scope)))
+    return tuple(OwnedPlace(path) for path in found)
+
+
+def _stated_edit(root: Object, value: Json, edit: Edit, after: StatedPlaces) -> bool:
+    named = after.items | after.created | after.places
+    if any(_at_or_under(edit.path, at) for at in after.list_values):
+        return True
+    match edit:
+        case Move():
+            return False
+        case Add(path=at, item=item):
+            place = place_at(root, value, at, after.scope)
+            key = None if place is None else key_of(place, item, after.scope)
+            return key is not None and at.child(ItemStep(key)) in named
+        case _:
+            return after.says(edit.path) or edit.path in named
 
 
 def _renames(place: object) -> bool:
@@ -138,6 +206,8 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     now: Json,
     *,
     owns: Owns = (),
+    resets: Owns = (),
+    enforce: bool = True,
     ctx: Context = NO_CONTEXT,
 ) -> Change:
     """Read a document against the one applied before it and what is stored now."""
@@ -153,7 +223,11 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
         data = {**error.data, "document": "before"}
         raise DocumentError(error.path, error.rule, data) from error
     base = read.value
-    places = (*owns, *(OwnedPlace(p) for p in held.owned))
+    places = (
+        *owns,
+        *(OwnedPlace(p) for p in held.owned),
+        *reset_places(root, now, resets, scope),
+    )
     goal = read_document(
         root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
     )
@@ -182,6 +256,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
             for edit in diff(root, partial, goal.value, scope)
             if any(covers(p, edit.path) for p in patterns)
             or any(_at_or_under(edit.path, at) for at in exact)
+            or (enforce and _stated_edit(root, partial, edit, stating))
         )
         payload = apply(root, reverting, partial, scope)
     again = (n for n in read.notes if n.rule == "not_idempotent")
