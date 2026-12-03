@@ -956,19 +956,29 @@ class _Run:
 
     def settle(self) -> list[_Work]:
         ready = [w for w in self.left if self.companions(w) is not None]
-        while True:
-            chosen = {id(w) for w in ready}
-            kept = [
-                w
-                for w in ready
-                if all(
-                    any(id(r) in chosen for r in self.releasers(b))
-                    for b in self.blocked[id(w)]
-                )
-            ]
-            if len(kept) == len(ready):
-                return ready
-            ready = kept
+        ids = {id(w) for w in ready}
+        held: dict[tuple[int, int], int] = {}
+        supports: dict[int, list[tuple[int, int]]] = {}
+        dropped: set[int] = set()
+        for work in ready:
+            for index, blocker in enumerate(self.blocked[id(work)]):
+                by = {id(r) for r in self.releasers(blocker)} & ids
+                held[id(work), index] = len(by)
+                for releaser in by:
+                    supports.setdefault(releaser, []).append((id(work), index))
+                if not by:
+                    dropped.add(id(work))
+
+        def unsupported(gone: int) -> list[int]:
+            fallen: list[int] = []
+            for at in supports.get(gone, ()):
+                held[at] -= 1
+                if held[at] == 0:
+                    fallen.append(at[0])
+            return fallen
+
+        dropped = _spread(dropped, unsupported)
+        return [w for w in ready if id(w) not in dropped]
 
     def waited(self, ready: list[_Work]) -> set[int]:
         providers = self.planned.providers()

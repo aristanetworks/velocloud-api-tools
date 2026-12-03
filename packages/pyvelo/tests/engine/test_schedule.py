@@ -19,14 +19,23 @@ from pyvelo.engine.contracts import (
     placeholder,
     role_call,
 )
-from pyvelo.engine.diff import Edit, diff
+from pyvelo.engine.diff import Edit, Remove, diff
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.roles import RoleEdit, RoleKey
-from pyvelo.engine.schedule import Plan, SimState, schedule
+from pyvelo.engine.schedule import (
+    Mark,
+    Plan,
+    SimState,
+    _Blocker,  # pyright: ignore[reportPrivateUsage] (times the settling alone)
+    _Run,  # pyright: ignore[reportPrivateUsage] (times the settling alone)
+    _Scheduler,  # pyright: ignore[reportPrivateUsage] (times the settling alone)
+    _Work,  # pyright: ignore[reportPrivateUsage] (times the settling alone)
+    schedule,
+)
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, Segment, firewall_entry, qos_entry
 
@@ -780,3 +789,22 @@ def test_an_insert_sends_no_version() -> None:
     ((ds_step, qos_step),) = schedule(pending, (), SimState(units, {}, FACTS)).rounds
     assert isinstance(ds_step, ModuleStep)
     assert qos_step == ModuleStep("QOS", None, None, wanted["QOS"], None, insert=True)
+
+
+@pytest.mark.slow
+def test_a_long_release_chain_settles_in_linear_time() -> None:
+    run = _Run(_Scheduler({}, (), SimState({}, {}, FACTS)), None)
+    paths = [rule_path(str(index)) for index in range(1000)]
+    works = [_Work((1, 0, i), "QOS", Remove(p, None), p) for i, p in enumerate(paths)]
+    run.left = works
+    for index, work in enumerate(works):
+        mark: Mark = ("set", "chain", index)
+        source = ("QOS", (("i", index),))
+        run.blocked[id(work)] = [_Blocker("referred_by", mark, source)]
+        if index + 1 < len(works):
+            run.releasing[mark, source] = [works[index + 1]]
+    began = time.perf_counter()
+    ready = run.settle()
+    took = time.perf_counter() - began
+    assert ready == []
+    assert took < 0.1
