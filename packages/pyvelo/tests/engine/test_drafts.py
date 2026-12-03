@@ -19,10 +19,14 @@ from pyvelo.engine.diff import (
     Replace,
     Set,
 )
+from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit, edit_one
-from pyvelo.engine.json import ABSENT, Json, copy_json
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
+from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.schema import List, Object, schema_of
+from pyvelo.engine.templates import template_for
 from pyvelo.engine.views import items, value_of
 
 GLOBAL: Json = {"segmentId": 0, "name": "Global Segment"}
@@ -30,6 +34,7 @@ GUEST: Json = {"segmentId": 1, "name": "Guest"}
 SEGMENT = Path((FieldStep("segments"), ItemStep("Global Segment")))
 OUTBOUND = SEGMENT.child(FieldStep("outbound"))
 FIREWALL = UnitKey("firewall", "profile")
+PROFILE_FW = Scope("profile", "firewall")
 
 
 def fw_rule(name: str, **extra: Json) -> dict[str, Json]:
@@ -142,9 +147,9 @@ def test_append_insert_and_add_before_give_add_edits_in_place() -> None:
         ]
     edits = d.edits()[FIREWALL]
     assert names(edits) == ["Add", "Add", "Add"]
-    assert [e.item for e in edits if isinstance(e, Add)] == [
-        fw_rule(name) for name in ("First", "Before Mail", "Last")
-    ]
+    assert [
+        cast("dict[str, Json]", e.item)["name"] for e in edits if isinstance(e, Add)
+    ] == ["First", "Before Mail", "Last"]
 
 
 def test_adding_an_item_whose_key_exists_is_refused() -> None:
@@ -211,7 +216,9 @@ def test_a_positional_replace_and_delete() -> None:
         OUTBOUND.child(ItemStep("Web")),
         OUTBOUND.child(ItemStep("Dns")),
     }
-    assert [e.item for e in edits if isinstance(e, Add)] == [fw_rule("Www")]
+    assert [
+        cast("dict[str, Json]", e.item)["name"] for e in edits if isinstance(e, Add)
+    ] == ["Www"]
 
 
 def test_list_plus_equals_adds_the_items_once() -> None:
@@ -386,7 +393,7 @@ def test_a_positional_node_stays_on_its_item_after_an_insert_before_it() -> None
     (replaced,) = d.edits()[FIREWALL]
     assert isinstance(replaced, Replace)
     after = cast("list[dict[str, Json]]", replaced.after)
-    assert [i.get("loggingEnabled") for i in after] == [None, None, True, None]
+    assert [i.get("loggingEnabled") for i in after] == [False, None, True, None]
 
 
 def test_a_keyless_item_node_stays_on_its_item_after_an_insert_before_it() -> None:
@@ -631,3 +638,53 @@ def test_operations_on_a_5000_rule_list_do_not_rescan_it() -> None:
         spent = time.perf_counter() - started
     assert spent < 0.5
     assert len(d.edits()[FIREWALL]) > 250
+
+
+def drafted_reads_back(d: Draft, raw: Json) -> None:
+    root = schema_of(FirewallData[Profile])
+    scope = Scope("profile", "firewall")
+    reading = read_document(root, d.as_document(FIREWALL), raw, ctx=Context(scope))
+    assert plan_edits(root, raw, reading, scope) == d.edits().get(FIREWALL, ())
+
+
+def rule_place() -> Place:
+    root = schema_of(FirewallData[Profile])
+    segments = field_place(root_place(root), root.field("segments"))
+    segment = item_place(segments, ItemStep("Global Segment"))
+    entry = cast("Object", cast("List", segments.node).item)
+    outbound = field_place(segment, entry.field("outbound"))
+    return item_place(outbound, ItemStep("Mail"))
+
+
+def partial(name: str) -> FirewallOutboundRule:
+    return FirewallOutboundRule.model_validate(fw_rule(name, match={"dip": "10.0.0.1"}))
+
+
+def test_an_appended_partial_rule_is_completed_as_its_document_reads_it() -> None:
+    raw = firewall(fw_rule("Web"))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        rules.append(partial("Mail"))
+        rules.insert(0, partial("First"))
+        _ = items(rules).add(partial("Dns"), before="Web")
+        rules.extend([partial("Ntp")])
+        held = value_of(rules[-1])
+        assert held.name == "Ntp"
+    template = cast("dict[str, Json]", template_for(rule_place(), PROFILE_FW))
+    added = [e.item for e in d.edits()[FIREWALL] if isinstance(e, Add)]
+    assert len(added) == 4
+    for item in added:
+        assert is_dict(item)
+        assert set(template) <= set(item)
+    drafted_reads_back(d, raw)
+
+
+def test_a_partial_rule_put_in_place_of_another_is_completed() -> None:
+    raw = firewall(fw_rule("Web"), fw_rule("Mail"))
+    with profile_edit(raw) as (fw, d):
+        fw.segment("Global Segment").outbound[0] = partial("Www")
+    template = cast("dict[str, Json]", template_for(rule_place(), PROFILE_FW))
+    (added,) = (e for e in d.edits()[FIREWALL] if isinstance(e, Add))
+    assert is_dict(added.item)
+    assert set(template) <= set(added.item)
+    drafted_reads_back(d, raw)

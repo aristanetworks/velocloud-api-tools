@@ -15,7 +15,6 @@ from pyvelo.engine.diff import (
     diff,
     differs,
 )
-from pyvelo.engine.document import target
 from pyvelo.engine.grammar import selector_step
 from pyvelo.engine.json import (
     ABSENT,
@@ -41,9 +40,10 @@ from pyvelo.engine.layers import (
     runs_as,
     runs_local,
 )
-from pyvelo.engine.pairing import ListKeys, alt_of, key_of, value_at
+from pyvelo.engine.pairing import ListKeys, alt_of, key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, entry_place
+from pyvelo.engine.reading import read_added
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
     BaseModel,
@@ -57,7 +57,6 @@ from pyvelo.engine.schema import (
     item_json,
 )
 from pyvelo.engine.segments import template_entry
-from pyvelo.engine.text import KeyValue, key_text
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -614,20 +613,17 @@ class _Unit:
         descriptor = held.get("segment") if is_dict(held) else None
         entry = template_entry(cast("str", at.scope.module), copy_json(descriptor))
         self.refuse_held(at, entry, list_keys(at))
-        made = self.as_read(at, entry)
+        made = self.completed(at, entry)
         _ = self.added(at, len(list_keys(at)[0]), made)
 
-    def as_read(self, at: At, entry: Json) -> Json:
-        """*entry* as a document adding it to *at*'s list reads it: completed."""
-        key = cast("KeyValue", key_of(at.place, entry, at.scope))
-        unit = self.unit
-        ctx = Context(unit.scope, unit.profile())
-        given = {key_text(key): entry}
-        read = target(unit.root, given, self.working(), ctx=ctx, at=at.place.path)
-        items = value_at(unit.root, read, at.place.path, scope=unit.scope)
-        found = items if is_list(items) else []
-        index = ListKeys(at.place, found, unit.scope).selection(found, key_text(key))
-        return found[index.positions[0]]
+    def completed(self, at: At, item: Json) -> Json:
+        key = key_of(at.place, item, at.scope)
+        step = AtStep(len(list_keys(at)[0])) if key is None else ItemStep(key)
+        return read_added(at.place, step, item, at.profile(), Context(at.scope))
+
+    def new_item(self, at: At, value: object) -> Json:
+        """*value* as an item of *at*'s list, completed as a document reads it."""
+        return self.completed(at, self.item(at, value))
 
     def item(self, at: At, value: object) -> Json:
         item = cast("List", at.place.node).item
@@ -664,7 +660,7 @@ class _Unit:
 
     def add(self, at: At, value: object, index: int | None) -> int:
         self.guard(at, None)
-        item = self.item(at, value)
+        item = self.new_item(at, value)
         self.refuse_held(at, item, list_keys(at))
         return self.added(at, len(list_keys(at)[0]) if index is None else index, item)
 
@@ -675,7 +671,7 @@ class _Unit:
 
     def extend(self, at: At, values: list[object]) -> None:
         self.guard(at, None)
-        made = [self.item(at, value) for value in values]
+        made = [self.new_item(at, value) for value in values]
         batch = (made, ListKeys(at.place, made, at.scope))
         for i, item in enumerate(made):
             self.refuse_held(at, item, list_keys(at))
@@ -689,7 +685,7 @@ class _Unit:
         first = options.get("first") is True
         _one_anchor(before, after, first)
         self.guard(at, None)
-        item = self.item(at, value)
+        item = self.new_item(at, value)
         self.refuse_held(at, item, list_keys(at))
         if first:
             return self.added(at, 0, item)
@@ -755,7 +751,7 @@ class _Unit:
         found = node_at(value)
         if found is not None and found.source is self and found.place.path == path:
             return
-        item = self.item(at, value)
+        item = self.new_item(at, value)
         self.refuse_held(at, item, (items, keys), skip=position)
         self.change(at, Replace(path, items[position], item))
 

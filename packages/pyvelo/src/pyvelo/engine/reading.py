@@ -2018,6 +2018,19 @@ def _along(value: Json, chain: tuple[Field, ...]) -> Json:
     return value
 
 
+def read_added(
+    here: Place, step: ItemStep | AtStep, item: Json, profile: Value, ctx: Context
+) -> Json:
+    """*item* added to the list at *here*, completed as a document reads it."""
+    at = item_place(here, step)
+    if not node_objects(at.node):
+        return item
+    scope = ctx.scope
+    prof = layers.profile_counterpart(here, profile, AtStep(0), item, scope)
+    given = parse_value(at, item, scope)
+    return Reader(ctx).built(at, given, prof, step_text(step), whole=False)
+
+
 def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes them)
     parsed: Parsed,
     stored: Json,
