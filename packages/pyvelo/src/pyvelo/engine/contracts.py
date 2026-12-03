@@ -192,7 +192,7 @@ def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> J
 @dataclass(frozen=True, slots=True)
 class ModuleStep:
     module: str
-    id: int | None
+    id: Json
     version: Json
     data: Json
     refs: dict[str, Json] | None
@@ -241,7 +241,7 @@ _CALL_NAMES: Final[Mapping[tuple[HubKind, Role], str]] = MappingProxyType(
 )
 
 
-def role_call(edit: RoleEdit, module_id: int | None) -> CallStep | None:
+def role_call(edit: RoleEdit, module_id: Json) -> CallStep | None:
     enable = edit.after is not None
     entry = edit.after if enable else edit.before
     if not is_dict(entry):

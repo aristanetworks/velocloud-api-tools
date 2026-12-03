@@ -198,7 +198,7 @@ def test_the_other_modules_follow_device_settings_in_read_order() -> None:
     assert modules_of(only) == ["deviceSettings", "firewall", "QOS"]
 
 
-def three_round_case() -> Plan:
+def three_round_case(*, stored_ds: bool = True) -> Plan:
     stored = {
         "deviceSettings": segments(ds_with_vpn(GLOBAL)),
         "QOS": segments(qos_entry(GLOBAL)),
@@ -215,12 +215,42 @@ def three_round_case() -> Plan:
     refs: dict[str, Json] = {
         "deviceSettings": {EDGE_HUB_REF: [hub_row(unbound(role_key), GUEST)]}
     }
-    return plan_of(
-        stored,
-        wanted,
-        (RoleEdit(role_key, None, entry(HUB_A, "hub", GUEST)),),
-        refs=refs,
-    )
+    roles = (RoleEdit(role_key, None, entry(HUB_A, "hub", GUEST)),)
+    if stored_ds:
+        return plan_of(stored, wanted, roles, refs=refs)
+    return new_ds_plan(stored, wanted, roles, refs=refs)
+
+
+def new_ds_plan(
+    stored: Mapping[str, Json],
+    wanted: Mapping[str, Json],
+    roles: tuple[RoleEdit, ...],
+    *,
+    refs: Mapping[str, Json],
+) -> Plan:
+    pending = {
+        module: edits(module, stored[module], wanted[module]) for module in wanted
+    }
+    units = {
+        module: unit(module, data, refs.get(module)) for module, data in stored.items()
+    }
+    ds = units["deviceSettings"]
+    assert isinstance(ds, dict)
+    del ds["id"]
+    return schedule(pending, roles, SimState(units, {}, FACTS))
+
+
+def test_a_unit_inserted_by_the_plan_is_named_by_the_inserts_answer() -> None:
+    first, (call,), (ds_third,) = three_round_case(stored_ds=False).rounds
+    ds_first = first[0]
+    assert isinstance(ds_first, ModuleStep)
+    assert isinstance(call, CallStep)
+    assert isinstance(ds_third, ModuleStep)
+    assert (ds_first.id, ds_first.insert) == (None, True)
+    inserted = placeholder("answer", 0, "id")
+    assert isinstance(call.params, dict)
+    assert call.params["moduleId"] == inserted
+    assert (ds_third.id, ds_third.insert) == (inserted, False)
 
 
 def test_a_new_segment_with_a_hub_takes_three_rounds() -> None:

@@ -732,7 +732,7 @@ class _Run:
     roles: dict[RoleKey, Json] = field(default_factory=dict[RoleKey, Json])
     left: list[_Work] = field(default_factory=list[_Work])
     steps: int = 0
-    written: dict[str, int] = field(default_factory=dict[str, int])
+    inserted: dict[str, int] = field(default_factory=dict[str, int])
     stale: dict[str, int] = field(default_factory=dict[str, int])
     answered: dict[RoleKey, int] = field(default_factory=dict[RoleKey, int])
     cache: dict[str, tuple[Json, _Marks]] = field(
@@ -925,8 +925,7 @@ class _Run:
 
     def send(self, sending: list[_Work]) -> tuple[Step, ...]:
         steps: list[Step] = []
-        ds = _record(self.units.get(DEVICE_SETTINGS))
-        module_id = _whole(ds.get("id"))
+        module_id = self.unit_id(DEVICE_SETTINGS)
         calls = [w for w in sending if isinstance(w.edit, RoleEdit)]
         for work in sorted(calls, key=self.call_order):
             edit = cast("RoleEdit", work.edit)
@@ -967,8 +966,7 @@ class _Run:
             ]
             record = _record(self.units.get(module))
             data = apply(_root(module), edits, record.get("data"), _scope(module))
-            known = _whole(record.get("id"))
-            earlier = self.written.get(module)
+            known = self.unit_id(module)
             since = self.stale.get(module)
             version = (
                 record.get("version")
@@ -976,14 +974,21 @@ class _Run:
                 else placeholder("version", since)
             )
             refs = _refs(record.get("refs"), self.answered, waiting)
-            insert = known is None and earlier is None
+            insert = known is None
             steps.append(ModuleStep(module, known, version, data, refs, insert))
             self.units[module] = {**record, "data": data}
-            self.written[module] = self.steps
+            if insert:
+                self.inserted[module] = self.steps
             self.stale[module] = self.steps
             self.staled(module)
             self.steps += 1
         return tuple(steps)
+
+    def unit_id(self, module: str) -> Json:
+        known = _whole(_record(self.units.get(module)).get("id"))
+        if known is None and module in self.inserted:
+            return placeholder("answer", self.inserted[module], "id")
+        return known
 
     def staled(self, cause: str) -> None:
         for row in PROPAGATION:
