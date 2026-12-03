@@ -40,7 +40,6 @@ from pyvelo.client.models.configuration.device_settings import (
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
-    LanSettings,
     LanWiredInterface,
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
@@ -471,10 +470,6 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((NsdEdgeRoute, "advertise"), checks.zero_route_not_advertised),
                     ((NsdVcgRoute, "advertise"), checks.zero_route_not_advertised),
                     ((LanWiredInterface, "vlan_ids"), checks.access_port_one_vlan),
-                    (
-                        (LanSettings, "networks"),
-                        checks.network_interfaces_mirror_ports,
-                    ),
                     (
                         (DeviceSettingsData, "segments"),
                         checks.radius_needs_global_authentication,

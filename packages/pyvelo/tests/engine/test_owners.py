@@ -348,7 +348,6 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "hubs_need_vpn": "three lists under one flag",
     "zero_route_not_advertised": "two fields and a literal",
     "access_port_one_vlan": "bound depends on a tag; one rule",
-    "network_interfaces_mirror_ports": "two lists mirror each other",
     "radius_needs_global_authentication": "distant places of one unit",
     "multihop_with_local_ip": "a bound under a condition; one rule",
     "netflow_enabled_needs_collector": "non-empty condition",

@@ -585,14 +585,6 @@ RULES: Final = (
         "edge",
     ),
     RuleCase(
-        "network_interfaces_not_mirroring_ports",
-        _lan([_network(1, "GE1")], [_port("GE1", 1)]),
-        _set("lan", "networks", 0, "interfaces", value=[]),
-        "lan.networks",
-        "network_interfaces_mirror_ports",
-        "edge",
-    ),
-    RuleCase(
         "prefix_delegation_tag_missing",
         _ds(lan={"networks": [_network(1)]}),
         _set(

@@ -7,6 +7,7 @@ from pyvelo.client.models.configuration import (
     ImageUpdateData,
 )
 from pyvelo.engine.change import three_way
+from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff
 from pyvelo.engine.document import (
     Context,
@@ -18,8 +19,9 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
@@ -30,6 +32,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 
 from .document_support import EDGE_QOS, QOS, css_config, qos
 from .test_compose import c8c_outside
+from .test_ds_rules import _ds, _lan, _network, _port  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import rule
 
 _RULE: Json = {
@@ -558,3 +561,65 @@ def test_a_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
     cast("Any", t)["segments"][0]["rules"][0]["match"]["ipVersion"] = "IPv4"
     doc = document(QOS, diff(QOS, s, t, EDGE_QOS), s, EDGE_QOS)
     assert diff(QOS, t, target(QOS, doc, s, ctx=Context(EDGE_QOS)), EDGE_QOS) == ()
+
+
+def _refused(stored: Json, ends: Json) -> set[tuple[str, str]]:
+    found = judge_save("edge", {"deviceSettings": stored}, {"deviceSettings": ends})
+    return {(render(f.path, DS, "wire"), f.rule) for f in refusals(found)}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a network with IPv6 disabled set to prefix delegation without a tag is "
+        "refused, though the VCO checks the tag only while IPv6 is on"
+    ),
+)
+def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid() -> None:
+    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
+    ends = copy_json(stored)
+    ends["lan"]["networks"][0]["v6Detail"] = {"addressing": {"type": "DHCP_PD"}}
+    refused = _refused(stored, ends)
+    assert (
+        "lan.networks[1].v6Detail.addressing.tagLogicalId",
+        "active_field_missing",
+    ) not in refused
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a disabled wireless interface with no VLAN is refused, though the VCO "
+        "checks the VLANs of enabled interfaces only"
+    ),
+)
+def test_a_disabled_wireless_interface_with_no_vlan_is_valid() -> None:
+    stored = _lan(
+        [_network(1, "WLAN1")], [_port("WLAN1", 1, ssid="s", securityMode="Open")]
+    )
+    ends = copy_json(stored)
+    ends["lan"]["interfaces"].append(
+        _port("WLAN2", ssid="t", securityMode="Open", disabled=True)
+    )
+    refused = _refused(stored, ends)
+    assert ("lan.interfaces[WLAN2].vlanIds", "too_few_items") not in refused
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "removing a network that a disabled interface still lists is refused, "
+        "though the VCO checks the VLANs of enabled interfaces only"
+    ),
+)
+def test_removing_a_network_a_disabled_interface_lists_is_valid() -> None:
+    stored = _lan(
+        [_network(1, "GE1"), _network(2)], [_port("GE1", 1, 2, disabled=True)]
+    )
+    ends = copy_json(stored)
+    del ends["lan"]["networks"][1]
+    refused = _refused(stored, ends)
+    assert ("lan.interfaces[GE1].vlanIds[2]", "reference_unknown") not in refused

@@ -156,53 +156,6 @@ def _ports(lan: Json) -> list[dict[str, Json]]:
     return [p for p in held if is_dict(p)] if is_list(held) else []
 
 
-def _names(items: Json) -> set[str]:
-    return {n for n in items if isinstance(n, str)} if is_list(items) else set()
-
-
-def _sorted(names: set[str]) -> list[Json]:
-    found: list[Json] = []
-    found.extend(sorted(names))
-    return found
-
-
-def _port_vlans(port: dict[str, Json]) -> list[Json] | None:
-    held = port.get("vlanIds")
-    return held if is_list(held) else None
-
-
-def network_interfaces_mirror_ports(lan: Json) -> Broken:
-    networks = _held(lan, "networks")
-    if _held(lan, "interfaces") is None or not is_list(networks):
-        return ()
-    ports = [(p, name) for p in _ports(lan) if isinstance(name := p.get("name"), str)]
-    names = {name for _, name in ports}
-    unknown = {
-        name
-        for p, name in ports
-        if p.get("portMode") == "trunk" and _port_vlans(p) == []
-    }
-    found: list[tuple[str, Mapping[str, Json]]] = []
-    for network in networks:
-        if not is_dict(network) or network.get("disabled") is True:
-            continue
-        vlan = network.get("vlanId")
-        expected = {
-            name
-            for p, name in ports
-            if p.get("disabled") is not True and vlan in (_port_vlans(p) or [])
-        } - unknown
-        held = (_names(network.get("interfaces")) & names) - unknown
-        if expected != held:
-            data: Mapping[str, Json] = {
-                "vlanId": vlan,
-                "missing": _sorted(expected - held),
-                "extra": _sorted(held - expected),
-            }
-            found.append(("network_interfaces_mirror_ports", data))
-    return tuple(found)
-
-
 def _radius_users(root: Json) -> list[Json]:
     users: list[Json] = [
         p.get("name")
