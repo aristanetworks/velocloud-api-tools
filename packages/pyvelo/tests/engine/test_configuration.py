@@ -3,11 +3,11 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 import pytest
-from hub_helpers import HUB_A, ds_with_vpn
+from hub_helpers import CLUSTER, HUB_A, MEMBER, ds_with_vpn
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
-from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact, ServiceFact
+from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
@@ -321,3 +321,35 @@ def test_a_provider_set_on_its_stored_stub_writes_its_row_and_names_it(
     assert step.refs is not None
     (row,) = step.refs[PRIMARY]
     assert (row["enterpriseObjectId"], row["segmentObjectId"]) == (701, GLOBAL[3])
+
+
+def test_a_stored_hub_list_holding_a_cluster_member_warns_and_saves() -> None:
+    stored = profile_of(GLOBAL)
+    stored["deviceSettings"] = {"segments": [ds_with_vpn(GLOBAL, hubs=(MEMBER,))]}
+    member = EdgeFact(MEMBER.id, MEMBER.name, profile=OTHER, cluster=CLUSTER.logical_id)
+    facts = Facts(
+        segments=FACTS.segments,
+        edges={MEMBER.logical_id: member},
+        clusters={CLUSTER.logical_id: ClusterFact(CLUSTER.id, CLUSTER.name)},
+        profile_segments=FACTS.profile_segments,
+    )
+    documents: dict[str, Json] = {
+        "deviceSettings": {
+            "segments": {GLOBAL[1]: {"vpn": {"conditional_backhaul": True}}}
+        }
+    }
+    found = plan_configuration(
+        "profile",
+        CONFIG,
+        units_of(stored),
+        documents,
+        facts,
+        Context(route_services=facts),
+    )
+    assert refusals(found.findings) == ()
+    assert modules_of(found) == ["deviceSettings"]
+    (warned,) = [f for f in found.findings if f.rule == "hub_in_cluster"]
+    assert (warned.severity, warned.data) == (
+        "warning",
+        {"hub": MEMBER.logical_id, "name": MEMBER.name, "cluster": CLUSTER.logical_id},
+    )

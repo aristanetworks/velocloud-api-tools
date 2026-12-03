@@ -1,6 +1,6 @@
 import functools
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
@@ -211,6 +211,14 @@ def _kept(listed: _Listed, facts: Facts) -> Json:
     return _entry(listed, kind, name, target)
 
 
+def _kept_in_cluster(listed: _Listed, facts: Facts) -> tuple[Finding, ...]:
+    found = _found(listed, facts)
+    if found is None or found[0] != listed.kind or found[3] is None:
+        return ()
+    refused = _refused(listed, "hub_in_cluster", {"cluster": found[3]})
+    return (replace(refused, severity="warning"),)
+
+
 def hub_roles(  # noqa: PLR0913 (the data, its configuration, the facts, its layer and what it was)
     root: Object,
     data: Json,
@@ -237,6 +245,7 @@ def hub_roles(  # noqa: PLR0913 (the data, its configuration, the facts, its lay
             continue
         if listed.key in kept:
             roles[listed.key] = _kept(listed, facts)
+            findings.extend(_kept_in_cluster(listed, facts))
             continue
         made = _looked_up(listed, facts)
         if isinstance(made, Finding):
