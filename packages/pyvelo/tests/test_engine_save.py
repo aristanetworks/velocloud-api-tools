@@ -477,6 +477,24 @@ async def test_a_module_whose_rows_disagree_with_its_data_saves_an_unrelated_edi
 
 
 @pytest.mark.parametrize("layer", LAYERS)
+async def test_a_row_read_twice_is_a_warning_the_caller_of_a_module_plan_sees(
+    layer: str,
+) -> None:
+    row = hub_row_of(layer)
+    client = service_world(
+        qos_rules=(backhaul_rule("hubbed", backhaul_entry(HUB_A, SERVICE)),),
+        qos_refs={BACKHAUL_REF: [row, copy.deepcopy(row)]},
+        edge_qos_refs={BACKHAUL_REF: [row, copy.deepcopy(row)]},
+    )
+    document = in_global("rules", {"web": {"match": {"dscp": 9}}})
+    planned = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    repeated = [f for f in planned.findings if f.rule == "rows_repeated"]
+    assert [(f.severity, f.data) for f in repeated] == [
+        ("warning", {"ref": BACKHAUL_REF, "logical_id": SERVICE})
+    ]
+
+
+@pytest.mark.parametrize("layer", LAYERS)
 async def test_a_target_changed_swaps_the_rows_and_a_shared_row_stays(
     layer: str,
 ) -> None:
