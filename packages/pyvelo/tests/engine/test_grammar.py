@@ -38,7 +38,7 @@ from pyvelo.engine.parsed import (
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, field_place, item_place, root_place
-from pyvelo.engine.schema import List, Map, Object, schema_of
+from pyvelo.engine.schema import List, Map, Object, Union, schema_of
 
 from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, QOS
 from .laws import judged
@@ -190,7 +190,7 @@ def test_a_dict_at_a_union_place_is_a_choice_of_one_reading_per_variant() -> Non
     assert unparse(provider.value) == {"ref": "x"}
 
 
-def test_a_list_value_is_exact_under_the_variant_its_items_fit() -> None:
+def test_a_list_value_reads_its_items_under_each_kind_they_fit() -> None:
     sites: Json = [{"logicalId": "a", "data": {"useCustomSourceIp": True}}]
     document: Json = {"segments": [{"css": {"sites": sites}}]}
     segments = _field(parse(DEVICE, document, None), "segments")
@@ -206,11 +206,19 @@ def test_a_list_value_is_exact_under_the_variant_its_items_fit() -> None:
     base = Path((FieldStep("segments"), AtStep(0), FieldStep("css")))
     where = base.child(FieldStep("sites"))
     assert found.value.path == where
-    assert isinstance(found.value.items[0], Fields)
-    assert found.value.items[0].path == where.child(AtStep(0))
+    choice = found.value.items[0]
+    assert isinstance(choice, Choice)
+    readings = [read for _, read in choice.readings]
+    assert [type(read) for read in readings] == [Fields, Fields]
+    assert all(
+        isinstance(read, Fields) and read.path == where.child(AtStep(0))
+        for read in readings
+    )
     item = found.value.node.item
-    assert isinstance(item, Object)
-    data = item.field("data").node
+    assert isinstance(item, Union)
+    kinds = [v for v in item.variants if isinstance(v, Object)]
+    gre = next(v for v in kinds if v.cls.__name__ == "CssGreSite")
+    data = gre.field("data").node
     assert isinstance(data, Object)
     assert data.by_key("useCustomSourceIp") is not None
 

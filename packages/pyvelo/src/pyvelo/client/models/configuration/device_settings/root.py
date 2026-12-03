@@ -62,7 +62,9 @@ class EdgeHaSettings(VcoModel):
     interface: Annotated[str, EdgeOnly] = "GE1"
     unique_lan_macs: Annotated[bool, Alias("vmacoverride"), EdgeOnly] = False
     unique_wan_macs: Annotated[bool, Alias("wanmacoverride"), EdgeOnly] = False
-    nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, Positional()] = MISSING
+    nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, KeyField("instance_id")] = (
+        MISSING
+    )
     ha_graceful_switchover: Annotated[bool, EdgeOnly] = False
     ha_failover_count: Annotated[float, EdgeOnly] = 7
     preempt_switchover: Annotated[bool, Alias("preEmptSwitchover"), EdgeOnly] = False
@@ -86,7 +88,7 @@ class EdgeBfdSettings(VcoModel):
 
 class LoopbackOspf(VcoModel):
     enabled: bool = False
-    area: tuple[int | str] | list[Any] = Field(default_factory=list)
+    area: list[int | str] = Field(default_factory=list)
 
 
 class LoopbackV6Detail(VcoModel):
@@ -352,7 +354,7 @@ class DeviceSettingsData(VcoModel):
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None, EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
-    models: Annotated[dict[EdgeModelClass, ModelInterfaces], ProfileOnly] = Field(
+    models: Annotated[dict[str, ModelInterfaces], ProfileOnly] = Field(
         default_factory=dict
     )
     segments: Annotated[

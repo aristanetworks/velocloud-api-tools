@@ -324,27 +324,34 @@ class BgpFilter(VcoModel):
     version: str | MISSING = MISSING
 
 
+class BgpFilterIds(VcoModel):
+    ids: list[str] = Field(default_factory=list)
+
+
+def _same_as_outbound() -> list[str]:
+    return ["sameAsOutbound"]
+
+
+type DefaultRouteFilterIds = Annotated[
+    list[str] | Literal[""],
+    DefaultingModel(list[str] | Literal[""], default_factory=_same_as_outbound),
+]
+
+
 class BgpNeighbor(VcoModel):
     neighbor_ip: str
     neighbor_as: Annotated[str, Alias("neighborAS")]
-    inbound_filter: dict[str, list[str]] = Field(default_factory=lambda: {"ids": []})
-    outbound_filter: dict[str, list[str]] = Field(default_factory=lambda: {"ids": []})
+    inbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
+    outbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
     max_hop: str = "1"
     local_ip: Annotated[str | MISSING, Alias("localIP")] = MISSING
     source_interface: str = ""
     uplink: bool = False
     allow_as: Annotated[bool, Alias("allowAS")] = False
     default_route: bool = False
-    default_route_filter_ids: Annotated[
-        Literal[""] | tuple[Literal["sameAsOutbound"]] | tuple[uuid.UUID] | list[Any],
-        DefaultingScalar(
-            Literal[""]
-            | tuple[Literal["sameAsOutbound"]]
-            | tuple[uuid.UUID]
-            | list[Any],
-            default=("sameAsOutbound",),
-        ),
-    ] = Field(default_factory=lambda: ("sameAsOutbound",))
+    default_route_filter_ids: DefaultRouteFilterIds = Field(
+        default_factory=_same_as_outbound
+    )
     enable_bfd: bool = False
     keepalive: str = "60"
     holdtime: str = "180"
@@ -357,16 +364,9 @@ class BgpNeighbor(VcoModel):
 class BgpDefaultRoute(VcoModel):
     enabled: bool = False
     advertise: Literal["CONDITIONAL"] = "CONDITIONAL"
-    default_route_filter_ids: Annotated[
-        Literal[""] | tuple[Literal["sameAsOutbound"]] | tuple[uuid.UUID] | list[Any],
-        DefaultingModel(
-            tuple[Literal["sameAsOutbound"]]
-            | Literal[""]
-            | tuple[uuid.UUID]
-            | list[Any],
-            default_factory=lambda: ("sameAsOutbound",),
-        ),
-    ] = Field(default_factory=lambda: ("sameAsOutbound",))
+    default_route_filter_ids: DefaultRouteFilterIds = Field(
+        default_factory=_same_as_outbound
+    )
 
 
 class BgpOspfConfig(VcoModel):
@@ -688,7 +688,7 @@ class SegmentNetflowIntervals(VcoModel):
 
 
 class SegmentNetflow(VcoModel):
-    enabled: bool
+    enabled: bool = False
     override: Annotated[bool, OverrideFlag] = True
     version: int = 10
     collectors: Annotated[
@@ -722,7 +722,7 @@ SyslogRole = Literal["EDGE EVENT", "FIREWALL EVENT", "EDGE AND FIREWALL EVENT"]
 class SyslogCollector(VcoModel):
     host: str
     port: int = 514
-    roles: Annotated[list[str], Positional()] = Field(
+    roles: Annotated[list[SyslogRole], Positional()] = Field(
         default_factory=lambda: ["EDGE AND FIREWALL EVENT"]
     )
     all_segments: bool = True
@@ -894,8 +894,11 @@ class CssIpsecSiteData(VcoModel):
     psk_type: Literal["alpha"] = "alpha"
 
 
-class CssIpsecSite(VcoModel):
+class CssSiteBase(VcoModel):
     logical_id: uuid.UUID | MISSING = MISSING
+
+
+class CssIpsecSite(CssSiteBase):
     data: CssIpsecSiteData
 
 
@@ -914,9 +917,24 @@ class CssGreSiteData(VcoModel):
     secondary_addressing: CssGreSiteAddressing
 
 
-class CssGreSite(VcoModel):
-    logical_id: uuid.UUID | MISSING = MISSING
+class CssGreSite(CssSiteBase):
     data: CssGreSiteData
+
+
+def _css_site_kind(v: Any) -> str:
+    data = v.get("data") if isinstance(v, dict) else getattr(v, "data", None)
+    if isinstance(data, dict):
+        keys = {key.replace("_", "").lower() for key in data}
+        return "gre" if keys & _GRE_SITE_KEYS else "ipsec"
+    return "gre" if isinstance(data, CssGreSiteData) else "ipsec"
+
+
+_GRE_SITE_KEYS = {"linkinternallogicalid", "primaryaddressing", "secondaryaddressing"}
+
+CssSite = Annotated[
+    Annotated[CssIpsecSite, Tag("ipsec")] | Annotated[CssGreSite, Tag("gre")],
+    Discriminator(_css_site_kind),
+]
 
 
 class SegmentCss(VcoModel):
@@ -924,9 +942,7 @@ class SegmentCss(VcoModel):
     override: Annotated[bool, OverrideFlag] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
-    sites: Annotated[list[CssIpsecSite] | list[CssGreSite], EdgeOnly] = Field(
-        default_factory=list
-    )
+    sites: Annotated[list[CssSite], EdgeOnly] = Field(default_factory=list)
 
 
 class DeviceSegment(VcoModel):

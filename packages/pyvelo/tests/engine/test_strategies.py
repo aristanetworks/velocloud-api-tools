@@ -588,7 +588,7 @@ def _areas(value: Json) -> Iterator[Json]:
 
 def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
     drawn = 0
-    for seed in range(150):
+    for seed in range(300):
         rng = random.Random(seed)
         doc = generate(DEVICE, rng, extras=True)
         for _ in range(4):

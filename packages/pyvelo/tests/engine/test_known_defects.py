@@ -198,28 +198,32 @@ def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault: over two HA nodes that share an instance ID, an earlier "
-        "list value that nulls one serial number and sets the other is lost where "
-        "a later list value restates the nodes"
-    ),
-)
 def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     ctx = Context(Scope("edge", "deviceSettings"))
     stored: Json = {
         "ha": {
             "enabled": False,
-            "nodes": [{"serialNumber": "", "instanceId": 1}, {"instanceId": 1}],
+            "nodes": [
+                {"serialNumber": "", "instanceId": 1},
+                {"serialNumber": "x", "instanceId": 2},
+            ],
         }
     }
-    p: Json = {"ha": {"nodes": [{"serialNumber": None}, {"serialNumber": ""}]}}
+    p: Json = {
+        "ha": {
+            "nodes": [
+                {"instanceId": 1, "serialNumber": None},
+                {"instanceId": 2, "serialNumber": ""},
+            ]
+        }
+    }
     q: Json = {
         "ha": {
             "enabled": True,
-            "nodes": [{"serial_number": "", "instance_id": 1}, {"instance_id": 1}],
+            "nodes": [
+                {"serial_number": "", "instance_id": 1},
+                {"instance_id": 2},
+            ],
         }
     }
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
@@ -417,13 +421,6 @@ def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
     assert diff(root, apply(root, edits, held, scope), checked, scope) == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="deferred to the device-settings phase: a before that enabled netflow "
-    "with collectors, dropped by the after, keeps enabled and removes the "
-    "collectors, which is refused as invalid",
-)
 def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     root = schema_of(DeviceSettingsData)
     ctx = Context(Scope("edge", "deviceSettings"))

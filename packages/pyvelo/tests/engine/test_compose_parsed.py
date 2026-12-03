@@ -91,6 +91,27 @@ def _refused(path: Path, first: str) -> _Refusal:
     return _Refusal("compose", path, {"first": first})
 
 
+_BGP_NETWORKS: Json = {
+    "segments": [
+        {
+            "segment": {"segmentId": 0, "name": "Global Segment"},
+            "bgp": {
+                "networks": [
+                    {"cidrIp": "10.0.0.0", "cidrPrefix": 8},
+                    {"cidrIp": "10.1.0.0", "cidrPrefix": 16},
+                ]
+            },
+        }
+    ]
+}
+_BGP_NETWORKS_AT = _at(
+    FieldStep("segments"),
+    ItemStep("Global Segment"),
+    FieldStep("bgp"),
+    FieldStep("networks"),
+)
+
+
 _KEY_Y: dict[str, Json] = {"name": "y", "segmentId": 1}
 _NAMED_X: dict[str, Json] = {"segment": {"name": "x", "segmentId": 0}}
 _NAMED_Y: dict[str, Json] = {"segment": _KEY_Y}
@@ -293,15 +314,23 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     (DOC, {"inner": {"alpha": 1}}, {"inner": [1]}, {"inner": [1]}),
     (
         DS,
-        {"ha": {"nodes": [{}, {}]}},
-        {"ha": {"nodes": {"#1": {"_position": "first"}}}},
-        _refused(_at(FieldStep("ha"), FieldStep("nodes")), "ha.nodes"),
+        _BGP_NETWORKS,
+        {
+            "segments": {
+                "Global Segment": {"bgp": {"networks": {"#1": {"_position": "first"}}}}
+            }
+        },
+        _refused(_BGP_NETWORKS_AT, "segments[#0].bgp.networks"),
     ),
     (
         DS,
-        {"ha": {"nodes": [{}, {}]}},
-        {"ha": {"nodes": {"#1": {"_op": "delete"}}}},
-        _refused(_at(FieldStep("ha"), FieldStep("nodes")), "ha.nodes"),
+        _BGP_NETWORKS,
+        {
+            "segments": {
+                "Global Segment": {"bgp": {"networks": {"#1": {"_op": "delete"}}}}
+            }
+        },
+        _refused(_BGP_NETWORKS_AT, "segments[#0].bgp.networks"),
     ),
     (
         QOS,

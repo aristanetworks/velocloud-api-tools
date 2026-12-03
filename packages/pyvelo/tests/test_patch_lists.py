@@ -705,7 +705,7 @@ def test_map_key_keeps_its_type() -> None:
     assert list(model.m) == [2]
 
 
-def test_a_device_settings_map_refuses_an_unknown_model_class() -> None:
+def test_a_device_settings_map_takes_a_model_class_the_models_do_not_list() -> None:
     data = DeviceSettingsData.model_validate(
         {
             "lan": {"networks": [], "interfaces": []},
@@ -714,10 +714,9 @@ def test_a_device_settings_map_refuses_an_unknown_model_class() -> None:
         }
     )
     body: dict[str, object] = {"routed_interfaces": [], "lan": {"interfaces": []}}
-    _ = raises_at(data, {"models": {"edge999": add(body)}}, "models[edge999]")
-    assert data.models == {}
+    _ = data.merge_patch({"models": {"edge999": add(body)}})
     _ = data.merge_patch({"models": {"edge510": add(body)}})
-    assert list(data.models) == ["edge510"]
+    assert list(data.models) == ["edge999", "edge510"]
 
 
 def test_list_inside_a_new_item_as_add_entries() -> None:

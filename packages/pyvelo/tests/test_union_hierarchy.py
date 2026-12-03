@@ -51,6 +51,8 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("CssConfigZscalerIpsec", "CssConfigGenericIpsec", "ike_proposal"): (
         TYPES_DIFFER + " (each kind has its own IKE proposal model)"
     ),
+    ("CssIpsecSite", "CssGreSite", "data"): TYPES_DIFFER
+    + " (an IPsec site holds credentials, a GRE site its addressing)",
     ("NsdEdgeRoute", "NsdVcgRoute", "nsd_type"): DISCRIMINATOR,
     ("LanWiredInterface", "LanWirelessInterface", "type_"): DISCRIMINATOR,
     ("AdslSettings", "VdslSettings", "mode"): DISCRIMINATOR,

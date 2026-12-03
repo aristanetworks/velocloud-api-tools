@@ -106,7 +106,7 @@ def _normalize_ospf_area(v: Any) -> Any:
 class RoutedInterfaceOspfBase(VcoModel):
     enabled: bool = False
     area: Annotated[
-        list[int] | list[str],
+        list[int | str],
         BeforeValidator(_normalize_ospf_area),
         Normalizer(lambda v: [0] if v in ("", "0", 0, [], [0]) else v),
         Positional(),
