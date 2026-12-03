@@ -68,6 +68,31 @@ def _with_unit(module: str, found: Finding) -> Finding:
     return replace(found, unit=_unit_path(module))
 
 
+def _sets(kind: Literal["edge", "profile"], data: Mapping[str, Json]) -> Sets:
+    joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
+    for module, value in data.items():
+        for key, members in provided(_root(module), value, Scope(kind, module)).items():
+            joined[key] = joined.get(key, frozenset()) | members
+    return joined
+
+
+def judge_save(
+    kind: Literal["edge", "profile"],
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+) -> tuple[Finding, ...]:
+    """Each rule the save breaks; one the stored data breaks too is a warning."""
+    was, now = _sets(kind, stored), _sets(kind, ends)
+    found: list[Finding] = []
+    for module, raw in stored.items():
+        root, scope = _root(module), Scope(kind, module)
+        held = raw if is_dict(raw) else ABSENT
+        before = violations(root, raw, scope, was, stored=held)
+        after = violations(root, ends[module], scope, now, stored=held)
+        found.extend(judged(_unit_path(module), before, after))
+    return tuple(found)
+
+
 @dataclass(slots=True)
 class _Planning:
     kind: Literal["edge", "profile"]
@@ -143,22 +168,7 @@ class _Planning:
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
-        was, now = self.sets(stored), self.sets(ends)
-        for module, unit in self.units.items():
-            root, scope = _root(module), Scope(self.kind, module)
-            held = unit.raw if is_dict(unit.raw) else ABSENT
-            before = violations(root, unit.raw, scope, was, stored=held)
-            after = violations(root, ends[module], scope, now, stored=held)
-            self.findings.extend(judged(_unit_path(module), before, after))
-
-    def sets(self, data: Mapping[str, Json]) -> Sets:
-        joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
-        for module, value in data.items():
-            for key, members in provided(
-                _root(module), value, Scope(self.kind, module)
-            ).items():
-                joined[key] = joined.get(key, frozenset()) | members
-        return joined
+        self.findings.extend(judge_save(self.kind, stored, ends))
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
