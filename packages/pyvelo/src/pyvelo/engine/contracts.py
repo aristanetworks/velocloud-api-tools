@@ -241,7 +241,9 @@ _CALL_NAMES: Final[Mapping[tuple[HubKind, Role], str]] = MappingProxyType(
 )
 
 
-def role_call(edit: RoleEdit, module_id: Json) -> CallStep | None:
+def role_call(
+    edit: RoleEdit, module_id: Json, enterprise_id: int | None = None
+) -> CallStep | None:
     enable = edit.after is not None
     entry = edit.after if enable else edit.before
     if not is_dict(entry):
@@ -261,6 +263,8 @@ def role_call(edit: RoleEdit, module_id: Json) -> CallStep | None:
         "moduleId": module_id,
         "segmentObjectId": entry.get("segmentObjectId"),
     }
+    if enterprise_id is not None:
+        params["enterpriseId"] = enterprise_id
     return CallStep(
         name.format("enable" if enable else "disable"), params, edit.key, enable
     )

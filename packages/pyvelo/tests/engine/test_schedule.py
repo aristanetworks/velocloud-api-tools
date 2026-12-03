@@ -565,7 +565,9 @@ for _mixin in (EdgeMixin, EnterpriseMixin):
             setattr(_Recorder, _name, _value)
 
 
-def old_call(step: hub_steps.HubStep, target: int) -> tuple[str, Json]:
+def old_call(
+    step: hub_steps.HubStep, target: int, enterprise_id: int | None
+) -> tuple[str, Json]:
     recorder = _Recorder()
     asyncio.run(
         hub_calls.send_step(
@@ -574,7 +576,7 @@ def old_call(step: hub_steps.HubStep, target: int) -> tuple[str, Json]:
             hub_calls.HubServices(),
             configuration_id=CONFIG,
             module_id=IDS["deviceSettings"],
-            enterprise_id=None,
+            enterprise_id=enterprise_id,
             target_id=target,
         )
     )
@@ -589,6 +591,7 @@ ROLES: Final[tuple[Literal["hub", "bridge", "backhaul"], ...]] = (
 )
 
 
+@pytest.mark.parametrize("enterprise_id", [None, 7])
 @pytest.mark.parametrize("enable", [True, False])
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("kind", ["edge", "cluster"])
@@ -597,6 +600,7 @@ def test_the_call_shapes_are_todays(
     enable: bool,
     role: Literal["hub", "bridge", "backhaul"],
     kind: Literal["edge", "cluster"],
+    enterprise_id: int | None,
 ) -> None:
     hub = Hub(kind, 31, HUB_A.logical_id, "Hub")
     held = entry(hub, role)
@@ -616,10 +620,26 @@ def test_the_call_shapes_are_todays(
         GLOBAL[0],
         GLOBAL[3],
     )
-    method, params = old_call(step, hub.id)
-    assert role_call(edit, IDS["deviceSettings"]) == CallStep(
+    method, params = old_call(step, hub.id, enterprise_id)
+    assert role_call(edit, IDS["deviceSettings"], enterprise_id) == CallStep(
         method, params, role_key, enable=enable
     )
+
+
+def test_an_operator_save_names_the_enterprise_in_its_calls() -> None:
+    stored = segments(ds_with_vpn(GLOBAL))
+    wanted = segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))
+    role_key = key(HUB_A, "hub")
+    plan = schedule(
+        {"deviceSettings": edits("deviceSettings", stored, wanted)},
+        (RoleEdit(role_key, None, entry(HUB_A, "hub")),),
+        SimState({"deviceSettings": unit("deviceSettings", stored)}, {}, FACTS),
+        enterprise_id=7,
+    )
+    (call,), _ = plan.rounds
+    assert isinstance(call, CallStep)
+    assert isinstance(call.params, dict)
+    assert call.params["enterpriseId"] == 7
 
 
 def test_the_call_order_is_todays() -> None:

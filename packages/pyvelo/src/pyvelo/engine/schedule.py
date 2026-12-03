@@ -713,8 +713,10 @@ def schedule(
     pending: Mapping[str, tuple[Edit, ...]],
     roles: Sequence[RoleEdit],
     state: SimState,
+    *,
+    enterprise_id: int | None = None,
 ) -> Plan:
-    return _Run(_Scheduler(pending, roles, state)).plan()
+    return _Run(_Scheduler(pending, roles, state), enterprise_id).plan()
 
 
 @dataclass(frozen=True, slots=True)
@@ -728,6 +730,7 @@ class _Blocker:
 @dataclass(slots=True)
 class _Run:
     planned: _Scheduler
+    enterprise_id: int | None
     units: dict[str, Json] = field(default_factory=dict[str, Json])
     roles: dict[RoleKey, Json] = field(default_factory=dict[RoleKey, Json])
     left: list[_Work] = field(default_factory=list[_Work])
@@ -929,7 +932,7 @@ class _Run:
         calls = [w for w in sending if isinstance(w.edit, RoleEdit)]
         for work in sorted(calls, key=self.call_order):
             edit = cast("RoleEdit", work.edit)
-            call = role_call(edit, module_id)
+            call = role_call(edit, module_id, self.enterprise_id)
             if call is None:
                 about: dict[str, Json] = {"hub": edit.key.hub, "role": edit.key.role}
                 unit = Path((FieldStep(ROLE_UNIT),))
