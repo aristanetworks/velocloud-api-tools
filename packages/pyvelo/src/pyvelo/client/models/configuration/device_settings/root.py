@@ -29,6 +29,7 @@ from pyvelo.core import (
     VcoModel,
 )
 from pyvelo.core.fields import (
+    AddedKeys,
     KeyField,
     Lenient,
     OverrideFlag,
@@ -46,6 +47,7 @@ from .common import (
     SnmpV3AuthenticationAlgorithm,
     SnmpV3EncryptionAlgorithm,
 )
+from .families import FAMILIES
 from .lan import LanInterface, LanSettings
 from .routed_interface import RoutedInterface
 from .segment import DeviceSegment
@@ -355,7 +357,10 @@ class DeviceSettingsData(VcoModel):
         list[SerializeAsAny[RoutedInterface]] | None, EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
     models: Annotated[
-        dict[str, ModelInterfaces], ProfileOnly, rules.Layering("profile_only")
+        dict[str, ModelInterfaces],
+        ProfileOnly,
+        rules.Layering("profile_only"),
+        AddedKeys(FAMILIES),
     ] = Field(default_factory=dict)
     segments: Annotated[
         list[DeviceSegment],

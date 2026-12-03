@@ -3,6 +3,7 @@
 import copy
 import pickle
 import random
+import uuid
 
 import pytest
 from pydantic import MISSING
@@ -19,6 +20,7 @@ from pyvelo.core.rebase import (
     path_segment,
     raw_changes,
     rebase,
+    same_key,
 )
 
 from .test_rebase import Root, Rs, item, seg
@@ -396,3 +398,11 @@ def test_path_segment_is_the_name_of_the_leading_segment() -> None:
     assert path_segment(Path.parse("segments")) is None
     assert path_segment(Path.parse("refs.segments")) is None
     assert path_segment(Path(())) is None
+
+
+def test_a_raw_key_matches_its_parse_only_through_a_declared_text_form() -> None:
+    held = uuid.UUID(int=62)
+    assert same_key(f"gateway{held}", str(held))
+    assert same_key(str(held).upper(), str(held))
+    assert not same_key("gatewayA", "A")
+    assert not same_key(("gatewayA", 1), ("A", 1))

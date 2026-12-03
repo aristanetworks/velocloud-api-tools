@@ -152,7 +152,7 @@ from pyvelo.engine.secrets import MASK, is_mask, is_secret
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
-from pyvelo.engine.validate import too_many
+from pyvelo.engine.validate import RULE_REPAIRS, too_many
 
 
 def _object_variant(
@@ -930,7 +930,11 @@ class Reader:
         ):
             if isinstance(outcome, _Keep):
                 return _KEEP
-            if isinstance(outcome, Absent) and not isinstance(slot.old, Absent):
+            if (
+                isinstance(outcome, Absent)
+                and not isinstance(slot.old, Absent)
+                and self.scope.module in RULE_REPAIRS
+            ):
                 return outcome
             raise DocumentError(slot.here.path, "layer")
         if pinned:

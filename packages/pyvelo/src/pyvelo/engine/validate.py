@@ -63,6 +63,7 @@ type Sets = Mapping[SetKey, frozenset[Member]]
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
+RULE_REPAIRS: Final = ("deviceSettings",)
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
 _MARKS: Final = (
     RefersTo,
@@ -342,6 +343,8 @@ class _Walk:
         layer, found = self.scope.layer, place.field
         if isinstance(held, Absent) or layer is None or found is None:
             return False
+        if self.scope.module not in RULE_REPAIRS:
+            return False
         if not layers.misplaced(found, layer):
             return False
         if not self.plain(place, held):
@@ -609,11 +612,11 @@ class _Walk:
                     data: dict[str, Json] = {"key": _key_json(key), "field": changed}
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
 
-    def references(self, sets: Sets) -> None:
+    def references(self, sets: Sets, *, whole: bool) -> None:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
-            if self.scope.layer == "edge" and refers.set not in named:
+            if self.scope.layer == "edge" and not whole and refers.set not in named:
                 continue
             segment = pending.segment if refers.scope == "segment" else None
             member = _member(pending.value)
@@ -701,18 +704,19 @@ def _order(found: Violation) -> tuple[tuple[tuple[int, str | int], ...], str, st
     )
 
 
-def violations(
+def violations(  # noqa: PLR0913 (whether the profile is loaded decides edge references)
     root: Object,
     data: Json,
     scope: Scope,
     sets: Sets = _NO_SETS,
     *,
     stored: Json | Absent,
+    profile_loaded: bool = False,
 ) -> tuple[Violation, ...]:
     """Each declared rule *data* breaks; its fixed lists are compared with *stored*."""
     lists = None if isinstance(stored, Absent) else _walked(root, stored, scope).lists
     walk = _walked(root, data, scope, lists)
-    walk.references(_joined(walk.sets, sets))
+    walk.references(_joined(walk.sets, sets), whole=profile_loaded)
     unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
     return tuple(sorted(unique.values(), key=_order))
 

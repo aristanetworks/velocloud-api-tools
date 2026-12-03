@@ -354,6 +354,7 @@ _LAYERED_ONLY: tuple[type, ...] = (
     core_layers.Authority,
 )
 _LEGACY_ONLY: tuple[type, ...] = (
+    markers.AddedKeys,
     markers.EdgeOnly,
     markers.ProfileOnly,
     markers.OverrideFlag,

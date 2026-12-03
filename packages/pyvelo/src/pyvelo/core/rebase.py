@@ -27,7 +27,7 @@ The result of ``rebase`` may share sub-objects with its inputs. Callers copy.
 
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Self, cast, get_args, get_origin, override
 
@@ -85,6 +85,7 @@ from .fields import (
 )
 from .layers import Kind, field_kind
 from .owned import unwrap
+from .text_forms import KEY_TEXT_PARSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,8 +513,16 @@ def same_key(
     if raw_key == parsed_key:
         return True
     raw_text, parsed_text = str(raw_key), str(parsed_key)
-    raw_text = raw_text.removeprefix("gateway") if raw_text != parsed_text else raw_text
-    return raw_text == parsed_text or raw_text.casefold() == parsed_text.casefold()
+    if raw_text.casefold() == parsed_text.casefold():
+        return True
+    return any(_parses_to(parse, raw_text, parsed_text) for parse in KEY_TEXT_PARSES)
+
+
+def _parses_to(parse: Callable[[str], object], raw: str, parsed: str) -> bool:
+    try:
+        return str(parse(raw)).casefold() == parsed.casefold()
+    except ValueError:
+        return False
 
 
 def _keys(items: list[object], node: KeyedList) -> list[KeyValue | None]:

@@ -28,14 +28,19 @@ from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import List, NetworkServiceIdentity, Object
 from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
-from pyvelo.engine.validate import Sets, fixed_repeats, provided, violations
+from pyvelo.engine.validate import (
+    RULE_REPAIRS,
+    Sets,
+    fixed_repeats,
+    provided,
+    violations,
+)
 from pyvelo.engine.writing import document
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
 )
 
-RULE_REPAIRS: Final = ("deviceSettings",)
 _NO_SETS: Final[Sets] = MappingProxyType({})
 
 MISSING_ITEMS: Final[tuple[Declared, ...]] = (

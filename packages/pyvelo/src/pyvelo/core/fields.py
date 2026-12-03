@@ -165,6 +165,14 @@ def get_fixed_list(field_info: FieldInfo) -> FixedList | None:
     return None
 
 
+def get_added_keys(field_info: FieldInfo) -> AddedKeys | None:
+    """The ``AddedKeys`` of a map field marked with one, or None."""
+    for m in _markers(field_info):
+        if isinstance(m, AddedKeys):
+            return m
+    return None
+
+
 def has_override_flag(field_info: FieldInfo) -> bool:
     """Check if a field is marked with OverrideFlag."""
     return any(isinstance(m, _ProcessedOverrideFlag) for m in _markers(field_info))
@@ -660,6 +668,13 @@ class FixedList:
     """
 
     editable: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AddedKeys:
+    """Annotated marker: a key a patch adds to this map is one of *keys*."""
+
+    keys: frozenset[str]
 
 
 class OverrideFlag:

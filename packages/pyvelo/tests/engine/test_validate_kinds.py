@@ -193,6 +193,15 @@ def test_an_edge_save_judges_against_its_profiles_areas() -> None:
     assert judge_save("edge", stored, ends) == ()
 
 
+def test_an_edge_save_naming_an_area_of_a_profile_with_none_is_refused() -> None:
+    stored = {"deviceSettings": _edge(routed={"enabled": False, "area": [0]})}
+    ends = {"deviceSettings": _edge(routed={"enabled": True, "area": [5]})}
+    profile = {"deviceSettings": _ds(profile_areas={0: []})}
+    found = judge_save("edge", stored, ends, profile_sets(profile))
+    assert [(f.rule, f.severity) for f in found] == [("reference_unknown", "refusal")]
+    assert judge_save("edge", stored, ends) == ()
+
+
 def test_two_areas_are_too_many_and_none_too_few_while_on() -> None:
     two = _ds(profile_areas={0: [1, 2]}, routed={"enabled": True, "area": [1, 2]})
     none = _ds(profile_areas={0: [1]}, routed={"enabled": True, "area": []})

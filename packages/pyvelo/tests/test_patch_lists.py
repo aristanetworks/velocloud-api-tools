@@ -705,7 +705,7 @@ def test_map_key_keeps_its_type() -> None:
     assert list(model.m) == [2]
 
 
-def test_a_device_settings_map_takes_a_model_class_the_models_do_not_list() -> None:
+def test_a_device_settings_map_refuses_an_unknown_model_class() -> None:
     data = DeviceSettingsData.model_validate(
         {
             "lan": {"networks": [], "interfaces": []},
@@ -714,9 +714,22 @@ def test_a_device_settings_map_takes_a_model_class_the_models_do_not_list() -> N
         }
     )
     body: dict[str, object] = {"routed_interfaces": [], "lan": {"interfaces": []}}
-    _ = data.merge_patch({"models": {"edge999": add(body)}})
+    _ = raises_at(data, {"models": {"edge999": add(body)}}, "models[edge999]")
+    assert data.models == {}
     _ = data.merge_patch({"models": {"edge510": add(body)}})
-    assert list(data.models) == ["edge999", "edge510"]
+    assert list(data.models) == ["edge510"]
+
+
+def test_a_stored_unknown_model_class_reads_and_writes_back_unchanged() -> None:
+    stored: dict[str, object] = {
+        "lan": {"networks": [], "interfaces": []},
+        "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
+        "models": {"Edge999": {"routedInterfaces": [], "lan": {"interfaces": []}}},
+    }
+    data = DeviceSettingsData.model_validate(stored)
+    _ = data.merge_patch({"models": {"Edge999": {"lan": {"interfaces": []}}}})
+    dumped = data.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    assert dumped["models"] == stored["models"]
 
 
 def test_list_inside_a_new_item_as_add_entries() -> None:
