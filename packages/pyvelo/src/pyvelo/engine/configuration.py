@@ -428,6 +428,11 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         _bases(kind, units, profile or {}),
         dict(reads or {}),
     )
+    planning.findings.extend(
+        Finding(_unit_path(m), Path(()), "unknown_module", "refusal", {"module": m})
+        for m in documents
+        if m not in MODULE_ROOTS
+    )
     first = {m: planning.row(m) for m in units if m in documents}
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings))

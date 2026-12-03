@@ -1456,6 +1456,17 @@ async def test_an_edge_plan_adds_a_backhaul_rule_to_a_hub_of_its_profile() -> No
     assert [h["edgeLogicalId"] for h in route["backhaulEdges"]] == [HUB_A.logical_id]
 
 
+async def test_a_configuration_plan_refuses_a_module_name_it_does_not_know() -> None:
+    client = world()
+    documents: Any = {"qos": in_global("rules", {"web": {"match": {"dscp": 9}}})}
+    planned = await plan_configuration_document(client, TARGETS["profile"], documents)
+    assert planned.plan.rounds == ()
+    assert [
+        (f.unit, f.path, f.rule, f.data) for f in refusals(planned.plan.findings)
+    ] == [(Path((FieldStep("qos"),)), Path(()), "unknown_module", {"module": "qos"})]
+    assert updates(client) == []
+
+
 async def test_a_configuration_read_without_an_id_is_not_planned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

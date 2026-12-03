@@ -157,6 +157,19 @@ def test_a_refused_document_plans_nothing_and_says_why() -> None:
     )
 
 
+def test_a_document_for_a_module_that_does_not_exist_is_refused() -> None:
+    stored = profile_of(GLOBAL)
+    documents: dict[str, Json] = {
+        "qos": {"segments": {GLOBAL[1]: {"rules": {}}}},
+        "firewall": outbound_logged(GLOBAL[1]),
+    }
+    found = plan(stored, documents)
+    assert found.rounds == ()
+    assert [(f.unit, f.path, f.rule, f.data) for f in refusals(found.findings)] == [
+        (Path((FieldStep("qos"),)), Path(()), "unknown_module", {"module": "qos"})
+    ]
+
+
 def hub_added(hub: Any) -> Json:
     return {
         "vpn": {
