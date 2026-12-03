@@ -317,6 +317,7 @@ class ModelInterfaces(VcoModel):
         KeyField("name"),
         rules.Provides("interface", key="name"),
         rules.Provides("source_interface", key="name"),
+        rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ]
     lan: ModelLanInterfaces
 
@@ -370,6 +371,7 @@ class DeviceSettingsData(VcoModel):
         KeyField("name"),
         rules.Provides("interface", key="name"),
         rules.Provides("source_interface", key="name"),
+        rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = Field(default_factory=list)
     models: Annotated[
         dict[str, ModelInterfaces],

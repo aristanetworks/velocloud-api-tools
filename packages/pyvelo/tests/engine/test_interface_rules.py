@@ -8,12 +8,13 @@ import pytest
 from pyvelo.engine.configuration import judge_save, profile_sets
 from pyvelo.engine.inventory import port_members
 from pyvelo.engine.json import ABSENT
-from pyvelo.engine.paths import render
+from pyvelo.engine.paths import FieldStep, render
 from pyvelo.engine.places import Scope
-from pyvelo.engine.repairs import stored_repairs
+from pyvelo.engine.repairs import Repair, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.validate import Sets, violations
+from pyvelo.engine.validate import Sets, provided, violations
 
+from .document_support import EDGE_QOS, PROFILE_QOS, built_rule, qos
 from .ds_typical import ds_typical
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
@@ -54,6 +55,7 @@ class RuleCase:
     rule: str
     scope: Layer = "edge"
     repaired: bool = True
+    module: str = "deviceSettings"
 
     @property
     def broken(self) -> Raw:
@@ -216,6 +218,184 @@ V6_NEIGHBOUR: Final = f'{S0}.bgp.v6Detail.neighbors["2001:db8::1/128"].sourceInt
 _NAME: Final = ("routedInterfaces",)
 _BLOCK: Final = ("models", MODEL, "routedInterfaces")
 
+PROBE: Final = "88888888-8888-4888-8888-888888888888"
+OTHER_PROBE: Final = "99999999-9999-4999-8999-999999999999"
+QOS_RULE: Final = 'segments["Global Segment"].rules[r]'
+FW_OUT: Final = 'segments["Global Segment"].outbound[r]'
+
+
+def _probe(logical_id: str, name: str) -> Raw:
+    return {
+        "name": name,
+        "logicalId": logical_id,
+        "destinationIp": "10.9.9.9",
+        "frequencySeconds": 5,
+        "threshold": 3,
+        "vlanId": -1,
+    }
+
+
+def _probed() -> Raw:
+    raw = _edge()
+    for segment, probe in ((0, _probe(PROBE, "p0")), (1, _probe(OTHER_PROBE, "p1"))):
+        raw["segments"][segment].setdefault("routes", {})["icmpProbes"] = [probe]
+    return raw
+
+
+BESIDE: Final = _probed()
+
+
+def _rule_matching(
+    name: str = "r", layer: Layer = "edge", route: Raw | None = None, **match: Any
+) -> Raw:
+    wire = {"s_interface": "sInterface", "d_interface": "dInterface"}
+    held = {wire.get(k, k): v for k, v in match.items()}
+    rule: Raw = {"name": name, "match": held}
+    if route is not None:
+        rule["action"] = {"edge2EdgeRouteAction": route}
+    scope = EDGE_QOS if layer == "edge" else PROFILE_QOS
+    return cast("Raw", qos(built_rule(rule, scope)))
+
+
+def _route(**route: Any) -> Raw:
+    return _rule_matching(route=route)
+
+
+def _segment_descriptor(segment_id: int, name: str) -> Raw:
+    return {"segmentId": segment_id, "name": name, "type": "REGULAR"}
+
+
+def _inbound(**action: Any) -> Raw:
+    return {
+        "name": "r",
+        "match": {"dvlan": -1},
+        "action": {"type": "port_forwarding", **action},
+    }
+
+
+def _firewall(
+    outbound: Raw | None = None,
+    inbound: Raw | None = None,
+    inbound_v6: Raw | None = None,
+) -> Raw:
+    segment: Raw = {"segment": _segment_descriptor(0, "Global Segment")}
+    if outbound is not None:
+        segment["outbound"] = [{"name": "r", "match": outbound, "action": {}}]
+        segment["outbound"][0]["action"] = {"allow_or_deny": "allow"}
+    raw: Raw = {"segments": [segment]}
+    if inbound is not None:
+        raw["inbound"] = [inbound]
+    if inbound_v6 is not None:
+        raw["inboundV6"] = [inbound_v6]
+    return raw
+
+
+def _qos_rule(raw: Raw) -> Raw:
+    return raw["segments"][0]["rules"][0]
+
+
+def _qos_match(**match: Any) -> Callable[[Raw], None]:
+    return lambda raw: _qos_rule(raw)["match"].update(match)
+
+
+def _qos_route(**route: Any) -> Callable[[Raw], None]:
+    def edit(raw: Raw) -> None:
+        _qos_rule(raw)["action"]["edge2EdgeRouteAction"].update(route)
+
+    return edit
+
+
+def _inbound_action(**action: Any) -> Callable[[Raw], None]:
+    return lambda raw: raw["inbound"][0]["action"].update(action)
+
+
+_ROUTE: Final = f"{QOS_RULE}.action.edge2EdgeRouteAction"
+_SELECTORS: Final = (
+    RuleCase(
+        "qos_unknown_source_interface",
+        _rule_matching(s_interface="GE3"),
+        _qos_match(sInterface="GE99"),
+        f"{QOS_RULE}.match.sInterface",
+        "reference_unknown",
+        repaired=False,
+        module="QOS",
+    ),
+    RuleCase(
+        "qos_route_unknown_subinterface",
+        _route(interface="GE4", subinterfaceId=1),
+        _qos_route(subinterfaceId=9),
+        f"{_ROUTE}.interface",
+        "reference_unknown",
+        repaired=False,
+        module="QOS",
+    ),
+    RuleCase(
+        "qos_route_unknown_vlan",
+        _route(vlanId=57),
+        _qos_route(vlanId=4000),
+        f"{_ROUTE}.vlanId",
+        "reference_unknown",
+        repaired=False,
+        module="QOS",
+    ),
+    RuleCase(
+        "qos_unknown_svlan",
+        _rule_matching(svlan=3952),
+        _qos_match(svlan=9),
+        f"{QOS_RULE}.match.svlan",
+        "reference_unknown",
+        repaired=False,
+        module="QOS",
+    ),
+    RuleCase(
+        "qos_route_probe_of_another_segment",
+        _route(icmpLogicalId=PROBE),
+        _qos_route(icmpLogicalId=OTHER_PROBE),
+        f"{_ROUTE}.icmpLogicalId",
+        "reference_unknown",
+        repaired=False,
+        module="QOS",
+    ),
+    RuleCase(
+        "firewall_unknown_destination_interface",
+        _firewall(outbound={"dInterface": "GE3"}),
+        lambda raw: raw["segments"][0]["outbound"][0]["match"].update(
+            dInterface="GE99"
+        ),
+        f"{FW_OUT}.match.dInterface",
+        "reference_unknown",
+        repaired=False,
+        module="firewall",
+    ),
+    RuleCase(
+        "firewall_inbound_unknown_interface",
+        _firewall(inbound=_inbound(interface="GE4", subinterfaceId=1)),
+        _inbound_action(interface="GE99"),
+        "inbound[r].action.interface",
+        "reference_unknown",
+        repaired=False,
+        module="firewall",
+    ),
+    RuleCase(
+        "firewall_inbound_unknown_segment",
+        _firewall(inbound=_inbound(interface="GE3", segmentId=OTHER_SEGMENT)),
+        _inbound_action(segmentId=9),
+        "inbound[r].action.segmentId",
+        "reference_unknown",
+        repaired=False,
+        module="firewall",
+    ),
+    RuleCase(
+        "firewall_unknown_dvlan",
+        _firewall(inbound_v6=_inbound(interface="GE3")),
+        lambda raw: raw["inboundV6"][0]["match"].update(dvlan=9),
+        "inboundV6[r].match.dvlan",
+        "reference_unknown",
+        repaired=False,
+        module="firewall",
+    ),
+)
+
 
 RULES: Final = (
     RuleCase(
@@ -370,32 +550,48 @@ RULES: Final = (
         "port_in_two_lists",
         "profile",
     ),
+    *_SELECTORS,
 )
 
 
-def _scope(layer: Layer) -> Scope:
-    return Scope(layer, "deviceSettings")
+def _config(ds: Raw | None = None, **modules: Raw) -> dict[str, Any]:
+    held: dict[str, Any] = {"deviceSettings": copy.deepcopy(ds or BESIDE)}
+    held.update({{"qos": "QOS"}.get(k, k): v for k, v in modules.items()})
+    return held
 
 
-def _judged(stored: Raw, ends: Raw, layer: Layer) -> set[tuple[str, str, str]]:
+def _judged(
+    stored: Raw, ends: Raw, layer: Layer, module: str = "deviceSettings"
+) -> set[tuple[str, str, str]]:
     inherited = INHERITED if layer == "edge" else None
+    beside = {} if module == "deviceSettings" else {"deviceSettings": BESIDE}
     found = judge_save(
-        layer, {"deviceSettings": stored}, {"deviceSettings": ends}, inherited
+        layer, {**beside, module: stored}, {**beside, module: ends}, inherited
     )
-    return {(render(f.path, DS, "wire"), f.rule, f.severity) for f in found}
+    root = schema_of(MODULE_ROOTS[module])
+    return {
+        (render(f.path, root, "wire"), f.rule, f.severity)
+        for f in found
+        if f.unit.steps[0] == FieldStep(module)
+    }
 
 
-def _repair_rules(stored: Raw, layer: Layer) -> set[str]:
+def _repairs(stored: Raw, layer: Layer, module: str) -> tuple[Repair, ...]:
+    root = schema_of(MODULE_ROOTS[module])
+    return stored_repairs(root, stored, Scope(layer, module))
+
+
+def _repair_rules(stored: Raw, layer: Layer, module: str) -> set[str]:
     return {
         str(r.reason["rule"]) if r.kind == "rule_broken" else r.kind
-        for r in stored_repairs(DS, stored, _scope(layer))
+        for r in _repairs(stored, layer, module)
         if isinstance(r.reason, dict)
     }
 
 
 @pytest.mark.parametrize("case", RULES, ids=lambda c: c.name)
 def test_a_document_breaking_the_rule_is_refused(case: RuleCase) -> None:
-    found = _judged(case.valid, case.broken, case.scope)
+    found = _judged(case.valid, case.broken, case.scope, case.module)
     assert (case.path, case.rule, "refusal") in found
 
 
@@ -403,16 +599,16 @@ def test_a_document_breaking_the_rule_is_refused(case: RuleCase) -> None:
 def test_stored_data_breaking_the_rule_is_a_warning_and_a_repair(
     case: RuleCase,
 ) -> None:
-    found = _judged(case.broken, case.broken, case.scope)
+    found = _judged(case.broken, case.broken, case.scope, case.module)
     assert (case.path, case.rule, "warning") in found
     if case.repaired:
-        assert case.rule in _repair_rules(case.broken, case.scope)
+        assert case.rule in _repair_rules(case.broken, case.scope, case.module)
 
 
 @pytest.mark.parametrize("case", RULES, ids=lambda c: c.name)
 def test_the_valid_module_breaks_nothing(case: RuleCase) -> None:
-    assert _judged(case.valid, case.valid, case.scope) == set()
-    assert stored_repairs(DS, case.valid, _scope(case.scope)) == ()
+    assert _judged(case.valid, case.valid, case.scope, case.module) == set()
+    assert _repairs(case.valid, case.scope, case.module) == ()
 
 
 def _ge(name: str, **held: Any) -> Raw:
@@ -456,3 +652,49 @@ def test_the_violations_name_the_port() -> None:
         ("lag_member_twice", "GE5"),
         ("port_in_two_lists", "GE3"),
     }
+
+
+def _inherited() -> Sets:
+    return INHERITED
+
+
+def _profile_config(models: dict[str, list[str]], **modules: Raw) -> dict[str, Any]:
+    raw = copy.deepcopy(PROFILE_DS)
+    raw["models"] = {
+        model: {
+            "routedInterfaces": [{"name": n, "segmentId": -1} for n in names],
+            "lan": {"interfaces": []},
+        }
+        for model, names in models.items()
+    }
+    return _config(raw, **modules)
+
+
+def test_a_stored_broken_selector_is_a_warning_beside_an_unrelated_edit() -> None:
+    stored = _config(qos=_rule_matching(s_interface="GE8"))
+    ends = _config(qos=_rule_matching(s_interface="GE8", dport_low=80))
+    found = judge_save("edge", stored, ends, _inherited())
+    assert [(f.rule, f.severity) for f in found] == [("reference_unknown", "warning")]
+
+
+def test_a_profile_rule_naming_a_port_of_any_block_is_valid() -> None:
+    profile = _profile_config(
+        models={"edge510": ["GE1"], "edge5X0": ["LAN7"]},
+        qos=_rule_matching(s_interface="LAN7"),
+    )
+    assert judge_save("profile", profile, profile) == ()
+
+
+@pytest.mark.parametrize("vlan", [57, 88, 3952])
+def test_a_route_naming_a_subinterface_routed_or_network_vlan_is_valid(
+    vlan: int,
+) -> None:
+    raw = _route(vlanId=vlan)
+    assert _judged(raw, raw, "edge", "QOS") == set()
+
+
+def test_a_vlan_of_minus_one_is_never_a_member() -> None:
+    raw = _edge()
+    _row(raw, "GE3", "routedInterfaces")["vlanId"] = -1
+    _row(raw, "GE3", "routedInterfaces")["subinterfaces"][0]["vlanId"] = -1
+    assert -1 not in provided(DS, raw, EDGE)[("vlan", None)]

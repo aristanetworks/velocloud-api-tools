@@ -114,6 +114,7 @@ class Provides:
     scope: str | None = None
     segment_at: str | None = None
     under: str | None = None
+    none: tuple[Json, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

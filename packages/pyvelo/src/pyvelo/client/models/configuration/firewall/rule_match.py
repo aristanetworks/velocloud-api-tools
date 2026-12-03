@@ -19,6 +19,10 @@ from pyvelo.core.identity import (
     ApplicationIdentity,
     ServiceGroupIdentity,
 )
+from pyvelo.engine import annotations as rules
+
+_VLAN = rules.RefersTo("vlan", none=(-1,))
+_INTERFACE = rules.RefersTo("interface", none=("",))
 
 
 def _subnet_mask_normalizer(v: Any) -> Any:
@@ -84,12 +88,12 @@ class OutboundRuleMatch(VcoModel):
     # Network attributes
     hostname: str = ""
     proto: int = -1
-    source_vlan: Annotated[int, Alias("svlan")] = -1
-    destination_vlan: Annotated[int, Alias("dvlan")] = -1
+    source_vlan: Annotated[int, Alias("svlan"), _VLAN] = -1
+    destination_vlan: Annotated[int, Alias("dvlan"), _VLAN] = -1
 
     # Interface matching
-    source_interface: Annotated[str, Alias("sInterface")] = ""
-    destination_interface: Annotated[str, Alias("dInterface")] = ""
+    source_interface: Annotated[str, Alias("sInterface"), _INTERFACE] = ""
+    destination_interface: Annotated[str, Alias("dInterface"), _INTERFACE] = ""
 
     # Rule types for source/destination
     source_rule_type: Annotated[RuleMatchType, Alias("s_rule_type")] = "prefix"
@@ -137,11 +141,13 @@ class InboundRuleMatch(VcoModel):
     dscp: int = -1
 
     # VLAN
-    destination_vlan: Annotated[int, Alias("dvlan")] = -1
+    destination_vlan: Annotated[int, Alias("dvlan"), _VLAN] = -1
 
     # Optional fields
     hostname: str | MISSING = MISSING
-    destination_interface: Annotated[str | MISSING, Alias("d_interface")] = MISSING
+    destination_interface: Annotated[
+        str | MISSING, Alias("d_interface"), _INTERFACE
+    ] = MISSING
     destination_rule_type: Annotated[RuleMatchType | MISSING, Alias("d_rule_type")] = (
         MISSING
     )
@@ -171,11 +177,13 @@ class InboundRuleMatchV6(VcoModel):
     dscp: int = -1
 
     # VLAN
-    destination_vlan: Annotated[int, Alias("dvlan")] = -1
+    destination_vlan: Annotated[int, Alias("dvlan"), _VLAN] = -1
 
     # Optional fields
     hostname: str | MISSING = MISSING
-    destination_interface: Annotated[str | MISSING, Alias("d_interface")] = MISSING
+    destination_interface: Annotated[
+        str | MISSING, Alias("d_interface"), _INTERFACE
+    ] = MISSING
     destination_rule_type: Annotated[RuleMatchType | MISSING, Alias("d_rule_type")] = (
         MISSING
     )

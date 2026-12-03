@@ -712,7 +712,7 @@ class _Walk:
             if provides.scope == "segment" and segment is None:
                 continue
             value = _provided_value(provides, here, item, step)
-            if value is None:
+            if value is None or value in provides.none:
                 continue
             member = _member(value if parent is None else f"{parent}:{value}")
             if member is not None:

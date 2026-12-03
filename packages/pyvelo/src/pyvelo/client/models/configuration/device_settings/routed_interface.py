@@ -361,6 +361,7 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
         list[RoutedSubInterface] | MISSING,
         KeyField("subinterface_id"),
         rules.Provides("interface", key="subinterface_id", under="name"),
+        rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = MISSING
 
 
