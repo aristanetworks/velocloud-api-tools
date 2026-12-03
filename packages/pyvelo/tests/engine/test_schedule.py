@@ -1690,3 +1690,30 @@ def test_no_device_settings_write_lists_a_backhaul_or_bridge_hub_off_the_hub_lis
             for name in ("backHaulEdges",):
                 assert {h["logicalId"] for h in vpn[name]} <= hubs
             assert {h["logicalId"] for h in vpn["edgeToEdgeDetail"]["vpnHubs"]} <= hubs
+
+
+def test_disabling_ospf_on_a_routed_interface_is_sent() -> None:
+    def stored(*, enabled: bool) -> Json:
+        ospf: Json = {"enabled": enabled, "area": [0]}
+        routed: Json = {"name": "GE3", "segmentId": -1, "ospf": ospf}
+        return {
+            "segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}],
+            "models": {"edge610lte": {"routedInterfaces": [routed]}},
+        }
+
+    raw = stored(enabled=True)
+    pending = {
+        "deviceSettings": diff(
+            schema_of(DeviceSettingsData),
+            raw,
+            stored(enabled=False),
+            Scope("profile", "deviceSettings"),
+        )
+    }
+    unit: Json = {"id": 11, "version": 1, "configurationId": CONFIG, "data": raw}
+    state = SimState(
+        {"deviceSettings": unit}, {}, Facts(profile_segments={CONFIG: frozenset({0})})
+    )
+    plan = schedule(pending, (), state)
+    assert plan.findings == ()
+    assert len(plan.rounds) == 1

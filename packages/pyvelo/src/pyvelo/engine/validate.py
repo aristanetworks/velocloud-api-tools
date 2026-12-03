@@ -273,9 +273,14 @@ def _reaches(node: Node) -> bool:
 @final
 class _Walk:
     def __init__(
-        self, scope: Scope, stored: Mapping[Path, list[Json] | None] | None = None
+        self,
+        scope: Scope,
+        stored: Mapping[Path, list[Json] | None] | None = None,
+        *,
+        inactive: bool = False,
     ) -> None:
         self.scope: Scope = scope
+        self.inactive: bool = inactive
         self.stored: Mapping[Path, list[Json] | None] | None = stored
         self.lists: dict[Path, list[Json] | None] = {}
         self.sets: dict[SetKey, set[Member]] = {}
@@ -324,8 +329,8 @@ class _Walk:
             held = found.held_value(value)
             here = field_place(place, found)
             below = (*trail, FieldStep(found.wire))
-            if self.misplaced(here, held, below) or not self.active(
-                found, (node, value), held, below
+            if self.misplaced(here, held, below) or not (
+                self.inactive or self.active(found, (node, value), held, below)
             ):
                 continue
             for annotation in found.annotations:
@@ -645,8 +650,10 @@ def _walked(
     data: Json,
     scope: Scope,
     stored: Mapping[Path, list[Json] | None] | None = None,
+    *,
+    inactive: bool = False,
 ) -> _Walk:
-    walk = _Walk(scope, stored)
+    walk = _Walk(scope, stored, inactive=inactive)
     walk.value(root_place(root), data, (), _Within(None))
     return walk
 
@@ -668,8 +675,8 @@ def fixed_repeats(root: Object, data: Json, scope: Scope) -> tuple[Violation, ..
 def located(
     root: Object, data: Json, scope: Scope
 ) -> tuple[tuple[Located, ...], tuple[Located, ...]]:
-    """What the data provides, and what it refers to, each where it is."""
-    walk = _walked(root, data, scope)
+    """What the data provides, and what it refers to, each where it is, used or not."""
+    walk = _walked(root, data, scope, inactive=True)
     referred: list[Located] = []
     for pending in walk.pending:
         refers = pending.refers
