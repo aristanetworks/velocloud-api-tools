@@ -22,7 +22,7 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
     GetConfiguration,
 )
-from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import EdgeHubService
 from pyvelo.config.hub_calls import HubServices, read_services
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
@@ -678,6 +678,19 @@ async def _profile_segments(
     return edges, held
 
 
+async def _model(client: VcoClientProtocol, target: ModuleTarget) -> str | None:
+    request = GetEdge(id_=cast("int", target.edge_id))
+    if target.enterprise_id is not None:
+        request.enterprise_id = target.enterprise_id
+    try:
+        found = await client.get_edge(request)
+    except VcoOperationError as error:
+        if error.error != "validationError":
+            raise
+        return None
+    return found.model_number if isinstance(found.model_number, str) else None
+
+
 async def _loaded(registry: ResolverRegistry, identity: type) -> None:
     try:
         await _load(registry, identity)
@@ -745,9 +758,11 @@ async def plan_configuration_document(
         services = await read_services(client, target.enterprise_id, qos_usage=not edge)
         served = _served(services, owner, lists.id, facts)
         stored_roles, users = served.roles, served.users
+    model = await _model(client, target) if edge else None
     facts = replace(
         facts,
         edges=edges,
+        models={} if model is None else {configuration_id: model},
         profile_segments=profile_segments,
         hub_users=users,
         edge_profiles={configuration_id: owner} if edge and owner is not None else {},

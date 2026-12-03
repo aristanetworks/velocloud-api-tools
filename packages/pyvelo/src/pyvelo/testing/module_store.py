@@ -277,6 +277,7 @@ class ModuleStore:
             "configuration/insertConfigurationModule": self._insert,
             "configuration/deleteConfigurationModule": self._delete,
             "configuration/getConfiguration": self._get_configuration,
+            "edge/getEdge": self._get_edge,
             "edge/getEdgeConfigurationStack": self._get_edge_configuration_stack,
             "configuration/getConfigurationModules": self._get_configuration_modules,
             "edge/getEdgeConfigurationModules": self._get_edge_configuration_modules,
@@ -385,8 +386,9 @@ class ModuleStore:
         logical_id: str,
         name: str,
         cluster: int | None = None,
+        model_number: str | None = None,
     ) -> None:
-        """Hold an Edge of the enterprise.
+        """Hold an Edge of the enterprise, of hardware *model_number* when given.
 
         With *cluster*, the ID of a cluster, the Edge is a member of it: an
         ``edgeHubClusterMember`` service object points at the Edge, and the
@@ -397,6 +399,7 @@ class ModuleStore:
             "logicalId": logical_id,
             "name": name,
             "cluster": cluster,
+            "modelNumber": model_number,
         }
         if cluster is not None:
             member_id = self._new_object_id()
@@ -620,6 +623,19 @@ class ModuleStore:
                 for edge in self.edges.values()
             ],
         }
+
+    def _get_edge(self, params: dict[str, Any]) -> object:
+        edge_id: int = _required(params, "id", "edge/getEdge")
+        edge = self.edges.get(edge_id)
+        if edge is None:
+            raise _validation_error(
+                "edge/getEdge", f"edge not found with ID: {edge_id}"
+            )
+        return {
+            key: edge[key]
+            for key in ("id", "logicalId", "name", "modelNumber")
+            if edge[key] is not None
+        } | self._enterprise_key()
 
     # -- hub role calls -----------------------------------------------------
 

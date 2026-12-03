@@ -71,8 +71,11 @@ from segment_helpers import (
     firewall_entry,
     qos_entry,
 )
+from write_methods import is_write
 
 type Document = dict[str, Any]
+
+EDGE_DS_ID: Final = 77
 
 type Case = tuple[Document, list[str], bool]
 
@@ -1703,3 +1706,79 @@ async def test_a_profile_plan_reads_its_device_settings_document_once(
     monkeypatch.setattr(contracts, "read_document", counted)
     _ = await plan_configuration_document(client, TARGETS["profile"], documents)
     assert read == [documents["deviceSettings"]]
+
+
+def _held_edge(client: MockVcoClient, model: str | None) -> MockVcoClient:
+    client.store.add_edge(
+        EDGE_ID,
+        logical_id=str(uuid.UUID(int=EDGE_ID)),
+        name="E",
+        model_number=model,
+    )
+    return client
+
+
+def _holding_port(client: MockVcoClient, port: str) -> MockVcoClient:
+    data = {
+        "segments": [ds_entry(GLOBAL)],
+        "routedInterfaces": [{"name": port, "segmentId": -1}],
+        "lan": {"interfaces": [], "networks": []},
+    }
+    client.store.rows[EDGE_DS_ID] = make_module_json(
+        "deviceSettings", data, module_id=EDGE_DS_ID, configuration_id=EDGE_CONFIG
+    )
+    return client
+
+
+def _ports_flagged(planned: Any) -> list[str]:
+    return [
+        f.rule
+        for f in planned.plan.findings
+        if f.rule == "reference_unknown"
+        and any(getattr(s, "key", None) == "SFP1" for s in f.path.steps)
+    ]
+
+
+async def test_an_edge_plan_reads_the_edge_once_and_writes_nothing_more() -> None:
+    client = _held_edge(world(), "edge510")
+    documents: Any = {"QOS": in_global("rules", {"web": {"match": {"dscp": 9}}})}
+    _ = await plan_configuration_document(client, TARGETS["edge"], documents)
+    methods = [m for m, _ in client.store.requests]
+    assert methods.count("edge/getEdge") == 1
+    assert not any(is_write(m) for m in methods)
+
+
+async def test_a_profile_plan_does_not_read_an_edge() -> None:
+    client = _held_edge(world(), "edge510")
+    documents: Any = {"QOS": in_global("rules", {"web": {"match": {"dscp": 9}}})}
+    _ = await plan_configuration_document(client, TARGETS["profile"], documents)
+    assert "edge/getEdge" not in [m for m, _ in client.store.requests]
+
+
+async def test_an_edge_holding_a_port_only_another_family_has_is_flagged() -> None:
+    documents: Any = {"deviceSettings": {}}
+    flagged = await plan_configuration_document(
+        _holding_port(_held_edge(world(), "edge510"), "SFP1"),
+        TARGETS["edge"],
+        documents,
+    )
+    assert _ports_flagged(flagged) == ["reference_unknown"]
+    held = await plan_configuration_document(
+        _holding_port(_held_edge(world(), "edge6X0"), "SFP1"),
+        TARGETS["edge"],
+        documents,
+    )
+    assert not _ports_flagged(held)
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["not_found", "no_model"])
+async def test_an_edge_whose_read_has_no_model_is_planned_without_ports(
+    *, held: bool
+) -> None:
+    client = _held_edge(world(), None) if held else world()
+    documents: Any = {"deviceSettings": {}}
+    planned = await plan_configuration_document(
+        _holding_port(client, "SFP1"), TARGETS["edge"], documents
+    )
+    assert "edge/getEdge" in [m for m, _ in client.store.requests]
+    assert not _ports_flagged(planned)
