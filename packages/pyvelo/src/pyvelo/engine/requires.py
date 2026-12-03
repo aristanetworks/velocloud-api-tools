@@ -14,6 +14,7 @@ from pyvelo.engine.jobs import (
     Footprint,
     Pointer,
     added,
+    data_of,
     ends_of,
     fold,
     module_jobs,
@@ -322,12 +323,13 @@ def _segments_of(data: Json) -> frozenset[int]:
 
 
 class Exists:
-    """Whether facts exist in one state; its own segments are read once."""
+    """Whether facts exist in one state; what its modules create is read once."""
 
     def __init__(self, state: Simulated, config: int | None) -> None:
         self.state: Simulated = state
         self.config: int | None = config
         self.segments: frozenset[int] | None = None
+        self.members: frozenset[SetMember] | None = None
 
     def own_segments(self) -> frozenset[int] | None:
         unit = self.state.units.get(DEVICE_SETTINGS)
@@ -336,6 +338,16 @@ class Exists:
         if self.segments is None:
             self.segments = _segments_of(unit.get("data"))
         return self.segments
+
+    def created_members(self) -> frozenset[SetMember]:
+        if self.members is None:
+            self.members = frozenset(
+                SetMember(*at.set, at.member)
+                for module, unit in self.state.units.items()
+                if module in MODULE_ROOTS
+                for at in located(root_of(module), data_of(unit), scope_of(module))[0]
+            )
+        return self.members
 
     def __call__(self, fact: Fact) -> bool:
         match fact:
@@ -351,6 +363,8 @@ class Exists:
             case EdgeKnown(name=edge):
                 found = self.state.facts.edges.get(edge)
                 return found is not None and found.profile is not None
+            case SetMember():
+                return fact in self.created_members()
             case _:
                 return False
 
@@ -493,7 +507,8 @@ def read_marks(
     unbound: list[Unbound] = []
     sets, refers = located(root, data, scope)
     creates.extend((SetMember(*at.set, at.member), at.path) for at in sets)
-    points_at.extend((SetMember(*at.set, at.member), at.path) for at in refers)
+    referred = [(SetMember(*at.set, at.member), at.path) for at in refers]
+    points_at.extend(referred)
     for found in requirements(module, data, config):
         target = named(found.template, found.bindings, facts)
         if isinstance(target, str):
@@ -510,7 +525,9 @@ def read_marks(
             creates.append((HubListed(key), path))
             if key.role == "hub":
                 needs.append((RoleEnabled(key), path))
-    footprint = Footprint(tuple(creates), tuple(points_at), tuple(needs))
+    footprint = Footprint(
+        tuple(creates), tuple(points_at), tuple(needs), tuple(referred)
+    )
     return footprint, tuple(unbound)
 
 

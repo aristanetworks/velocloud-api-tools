@@ -20,6 +20,7 @@ class Footprint[F: Hashable]:
     creates: tuple[tuple[F, Path], ...]
     points_at: tuple[tuple[F, Path], ...]
     needs_before: tuple[tuple[F, Path], ...]
+    needs_at_write: tuple[tuple[F, Path], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +132,7 @@ class _Work[F: Hashable]:
     edit: Edit
     path: Path
     needs: list[tuple[F, Path]] = field(default_factory=list)
+    at_write: list[tuple[F, Path]] = field(default_factory=list)
     creates: set[F] = field(default_factory=set)
     deletes: set[F] = field(default_factory=set)
     stops: set[tuple[F, Pointer]] = field(default_factory=set)
@@ -277,7 +279,8 @@ class _Analysis[F: Hashable]:
 
     def analyse(self) -> None:
         for work in self.works:
-            work.needs, work.creates, work.deletes = [], set(), set()
+            work.needs, work.at_write = [], []
+            work.creates, work.deletes = set(), set()
             work.stops, work.starts = set(), []
         for name in self.modules:
             index: dict[Folded, list[_Work[F]]] = {}
@@ -304,6 +307,10 @@ class _Analysis[F: Hashable]:
             work.starts.append((fact, Pointer(name, fold(path), path)))
         for work, fact, path in each(added(after.needs_before, before.needs_before)):
             work.needs.append((fact, path))
+        for work, fact, path in each(
+            added(after.needs_at_write, before.needs_at_write)
+        ):
+            work.at_write.append((fact, path))
 
     def carve(self) -> bool:
         first = len(self.others)
@@ -414,6 +421,7 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
             Job(
                 work.module,
                 needs_before=tuple(dict.fromkeys(fact for fact, _ in work.needs)),
+                needs_at_write=tuple(dict.fromkeys(f for f, _ in work.at_write)),
                 creates=frozenset(work.creates),
                 deletes=tuple(sorted(work.deletes, key=ordered)),
                 stops_pointing=frozenset(work.stops),

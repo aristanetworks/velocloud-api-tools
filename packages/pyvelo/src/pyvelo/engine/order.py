@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 class Job[F: Hashable, P: Hashable]:
     target: str
     needs_before: tuple[F, ...] = ()
+    needs_at_write: tuple[F, ...] = ()
     creates: frozenset[F] = frozenset()
     deletes: tuple[F, ...] = ()
     stops_pointing: frozenset[tuple[F, P]] = frozenset()
@@ -15,7 +16,7 @@ class Job[F: Hashable, P: Hashable]:
     after: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
-        for name in ("needs_before", "deletes", "starts_pointing"):
+        for name in ("needs_before", "needs_at_write", "deletes", "starts_pointing"):
             values: tuple[Hashable, ...] = getattr(self, name)
             if len(set(values)) != len(values):
                 raise ValueError(f"{name} repeats a value: {values!r}")
@@ -181,6 +182,11 @@ class _Run[F: Hashable, P: Hashable]:
         found: list[Wait[F, P]] = [
             Missing(f) for f in job.needs_before if not self.exists(f)
         ]
+        found.extend(
+            Missing(f)
+            for f in job.needs_at_write
+            if f not in job.needs_before and not self.exists(f)
+        )
         for fact in job.deletes:
             found.extend(
                 StillPointedAt(fact, p)
@@ -193,24 +199,25 @@ class _Run[F: Hashable, P: Hashable]:
         return found
 
     def companions(self, index: int) -> list[int] | None:
-        """The pending jobs of its own target that drop its pointers, or None."""
-        target = self.jobs[index].target
+        """The pending jobs of its own target that meet its waits, or None."""
         found: list[int] = []
         for wait in self.waits[index]:
-            if not isinstance(wait, StillPointedAt):
-                return None
-            same = self.same_target(wait, target)
+            same = self.helpers(index, wait)
             if not same:
                 return None
             found.extend(same)
         return found
 
-    def same_target(self, wait: StillPointedAt[F, P], target: str) -> list[int]:
-        return [
-            d
-            for d in self.droppers.get((wait.fact, wait.pointer), ())
-            if self.jobs[d].target == target
-        ]
+    def helpers(self, index: int, wait: Wait[F, P]) -> list[int] | None:
+        job = self.jobs[index]
+        match wait:
+            case StillPointedAt(fact=fact, pointer=pointer):
+                by = self.droppers.get((fact, pointer), ())
+            case Missing(fact=fact) if fact not in job.needs_before:
+                by = self.creators.get(fact, ())
+            case _:
+                return None
+        return [d for d in by if self.jobs[d].target == job.target]
 
     def settle(self) -> set[int]:
         ready = {i for i in self.pending if self.companions(i) is not None}
@@ -218,11 +225,8 @@ class _Run[F: Hashable, P: Hashable]:
         supports: dict[int, list[tuple[int, int]]] = {}
         dropped: set[int] = set()
         for index in ready:
-            target = self.jobs[index].target
             for at, wait in enumerate(self.waits[index]):
-                if not isinstance(wait, StillPointedAt):
-                    continue
-                by = [d for d in self.same_target(wait, target) if d in ready]
+                by = [d for d in self.helpers(index, wait) or () if d in ready]
                 left[index, at] = len(by)
                 for dropper in by:
                     supports.setdefault(dropper, []).append((index, at))

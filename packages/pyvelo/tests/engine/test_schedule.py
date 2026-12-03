@@ -6,7 +6,15 @@ from collections.abc import Mapping
 from typing import Any, Final, Literal
 
 import pytest
-from hub_helpers import HUB_A, HUB_B, Hub, backhaul_entry, backhaul_rule, ds_with_vpn
+from hub_helpers import (
+    HUB_A,
+    HUB_B,
+    Hub,
+    backhaul_entry,
+    backhaul_rule,
+    ds_with_vpn,
+    hub_entry,
+)
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.config import hub_calls, hub_steps
@@ -301,11 +309,15 @@ def test_a_second_write_uses_the_first_writes_version() -> None:
     new = backhaul_rule("New", backhaul_entry(HUB_B, SERVICE))
     new["ruleLogicalId"] = "88888888-8888-4888-8888-888888888888"
     stored = {
-        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_B,))
+        ),
         "QOS": segments(qos_entry(GLOBAL, rules=[gone])),
     }
     wanted = {
-        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_B,))),
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_B,), backhaul=(HUB_B,))
+        ),
         "QOS": segments(qos_entry(GLOBAL, rules=[new])),
     }
     held = {key(HUB_A, "hub"): entry(HUB_A, "hub")}
@@ -538,11 +550,48 @@ def test_a_stuck_save_names_its_cycle() -> None:
             "refusal",
             {
                 "waits_on": [
-                    {"requires": f"hub_roles[{HUB_B.logical_id}, {CONFIG}, 0, hub]"}
+                    {"requires": f"hub_roles[{HUB_B.logical_id}, {CONFIG}, 0, hub]"},
+                    {"requires": f"backhaul_hub[0, {HUB_B.logical_id}]"},
                 ]
             },
         ),
     )
+
+
+def _vpn_lists(step: Any) -> tuple[list[Json], list[Json]]:
+    assert isinstance(step, ModuleStep)
+    data: Any = step.data
+    (segment,) = data["segments"]
+    vpn = segment["vpn"]
+    return vpn["edgeToEdgeHub"]["vpnHubs"], vpn["backHaulEdges"]
+
+
+def test_a_rule_through_a_hub_new_to_the_backhaul_list_waits_for_that_list() -> None:
+    rule = backhaul_rule("New", backhaul_entry(HUB_A, SERVICE))
+    stored = {
+        "deviceSettings": segments(ds_with_vpn(GLOBAL)),
+        "QOS": segments(qos_entry(GLOBAL)),
+    }
+    wanted = {
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_B,), backhaul=(HUB_A,))
+        ),
+        "QOS": segments(qos_entry(GLOBAL, rules=[rule])),
+    }
+    held = {key(HUB_A, "hub"): entry(HUB_A, "hub")}
+    roles = (
+        RoleEdit(key(HUB_B, "hub"), None, entry(HUB_B, "hub")),
+        RoleEdit(key(HUB_A, "backhaul"), None, entry(HUB_A, "backhaul")),
+    )
+    plan = plan_of(stored, wanted, roles, held=held)
+    assert plan.findings == ()
+    assert [modules_of(r) for r in plan.rounds] == [
+        ["edge/enableEdgeForEdgeHub", "edge/enableEdgeForBackHaul", "deviceSettings"],
+        ["deviceSettings", "QOS"],
+    ]
+    first, second = plan.rounds[0][2], plan.rounds[1][0]
+    assert _vpn_lists(first) == ([], [hub_entry(HUB_A)])
+    assert _vpn_lists(second) == ([hub_entry(HUB_B)], [hub_entry(HUB_A)])
 
 
 def test_a_hub_added_to_a_stored_segment_waits_for_its_role() -> None:
@@ -1006,7 +1055,9 @@ def test_a_rule_added_through_a_hub_whose_role_is_disabled_is_refused_after_the_
 ):
     rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
     stored = {
-        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,))
+        ),
         "QOS": segments(qos_entry(GLOBAL)),
     }
     wanted = {"QOS": segments(qos_entry(GLOBAL, rules=[rule]))}
@@ -1071,7 +1122,9 @@ def test_a_rule_added_before_a_stored_one_is_listed_in_list_order_when_stuck() -
     first["ruleLogicalId"] = "77777777-7777-4777-8777-777777777777"
     rule = backhaul_rule("Backhaul", backhaul_entry(HUB_A, SERVICE))
     stored = {
-        "deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,))),
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,))
+        ),
         "QOS": segments(qos_entry(GLOBAL, rules=[rule])),
     }
     wanted = {"QOS": segments(qos_entry(GLOBAL, rules=[first, rule]))}

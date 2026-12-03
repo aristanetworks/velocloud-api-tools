@@ -116,6 +116,37 @@ def test_a_need_another_target_creates_waits_a_round() -> None:
     assert order(jobs, NOTHING) == Rounds(((1,), (0,)))
 
 
+def test_a_need_its_own_target_creates_shares_the_round() -> None:
+    jobs: list[Job[Fact, str]] = [
+        Job("A", needs_at_write=(X,)),
+        Job("A", creates=frozenset({X})),
+    ]
+    assert order(jobs, NOTHING) == Rounds(((0, 1),))
+
+
+def test_a_need_at_write_another_target_creates_waits_for_it() -> None:
+    jobs: list[Job[Fact, str]] = [
+        Job("A", needs_at_write=(X,)),
+        Job("B", creates=frozenset({X})),
+    ]
+    assert order(jobs, NOTHING) == Rounds(((1,), (0,)))
+
+
+def test_a_need_at_write_whose_giver_is_not_ready_drops_in_settling() -> None:
+    jobs: list[Job[Fact, str]] = [
+        Job("A", needs_at_write=(X,)),
+        Job("A", needs_before=(Y,), creates=frozenset({X})),
+    ]
+    assert order(jobs, NOTHING) == Stuck((), {0: (Missing(X),), 1: (Missing(Y),)})
+    waiting = [*jobs, Job("B", creates=frozenset({Y}))]
+    assert order(waiting, NOTHING) == Rounds(((2,), (0, 1)))
+
+
+def test_a_need_at_write_is_listed_after_the_needs_before() -> None:
+    jobs: list[Job[Fact, str]] = [Job("A", needs_before=(Y,), needs_at_write=(X, Z))]
+    assert order(jobs, _existing(Z)) == Stuck((), {0: (Missing(Y), Missing(X))})
+
+
 def test_a_pointer_dropped_by_its_own_target_shares_the_round() -> None:
     jobs: list[Job[Fact, str]] = [
         Job("R", stops_pointing=frozenset({(F, "h")})),
@@ -265,6 +296,11 @@ def test_a_job_that_repeats_a_value_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=field):
         _ = make()
+
+
+def test_a_job_that_repeats_a_need_at_write_is_refused() -> None:
+    with pytest.raises(ValueError, match="needs_at_write"):
+        _ = Job("A", needs_at_write=(X, X))
 
 
 @pytest.mark.xfail(

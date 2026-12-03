@@ -16,6 +16,7 @@ from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.requires import (
     Bindings,
     EdgeKnown,
+    Exists,
     Fact,
     HubListed,
     RoleEnabled,
@@ -193,3 +194,23 @@ def test_a_segment_binds_only_inside_a_list_that_enters_one() -> None:
     (elsewhere,) = walk.found
     assert elsewhere.template == entered.template
     assert elsewhere.bindings.segment is None
+
+
+def test_a_reference_points_at_its_member_and_needs_it_at_write() -> None:
+    found = marks("QOS", qos_data(), CONFIG, FACTS)
+    member = SetMember("backhaul_hub", GLOBAL[0], HUB_A.logical_id)
+    ((fact, path),) = found.needs_at_write
+    assert fact == member
+    assert (member, path) in found.points_at
+    assert path.steps[-1] == FieldStep("edgeLogicalId")
+
+
+def test_a_set_member_exists_when_a_target_creates_it() -> None:
+    exists = Exists(state(ds_with_vpn(GLOBAL, backhaul=(HUB_A,))), CONFIG)
+    assert exists(SetMember("backhaul_hub", GLOBAL[0], HUB_A.logical_id))
+    assert exists(SetMember("segment", None, GLOBAL[0]))
+    assert not exists(SetMember("backhaul_hub", GLOBAL[0], HUB_B.logical_id))
+    assert not exists(SetMember("backhaul_hub", GUEST[0], HUB_A.logical_id))
+    assert not Exists(state(), CONFIG)(
+        SetMember("backhaul_hub", GLOBAL[0], HUB_A.logical_id)
+    )
