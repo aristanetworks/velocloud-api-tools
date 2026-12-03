@@ -5,9 +5,9 @@ from typing import Any, Final
 import pytest
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.module_write import missing_segments
-from pyvelo.engine.diff import Add, apply
+from pyvelo.engine.diff import Add, Set, apply
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -17,6 +17,7 @@ from segment_helpers import (
     GUEST,
     VOICE,
     Segment,
+    descriptor,
     ds_entry,
     firewall_entry,
     identity,
@@ -113,22 +114,71 @@ def test_removing_a_segment_from_one_module_is_refused() -> None:
     assert shared_segments(profile(GLOBAL), stored, PROFILE) == ({}, ())
 
 
-def test_a_segment_added_to_qos_alone_is_refused() -> None:
+def test_a_segment_added_to_qos_alone_is_added_to_device_settings_and_firewall() -> (
+    None
+):
     stored = profile(GLOBAL)
     edited = {**stored, QOS: module(QOS, GLOBAL, GUEST)}
 
     edits, findings = shared_segments(edited, stored, PROFILE)
 
-    assert edits == {}
-    assert findings == (
-        Finding(
-            Path(()),
-            at(GUEST[1]),
-            "shared_item_partial",
-            "refusal",
-            {"segment": GUEST[1], "segment_id": GUEST[0], "module": QOS},
-        ),
+    assert findings == ()
+    assert dict(edits) == {
+        name: (
+            Add(
+                SEGMENTS,
+                new_segment_entry(name, identity(GUEST)),
+                ItemStep(GLOBAL[1]),
+            ),
+        )
+        for name in (DS, FIREWALL)
+    }
+
+
+def test_a_segment_added_to_firewall_alone_is_added_to_device_settings_and_qos() -> (
+    None
+):
+    stored = profile(GLOBAL)
+    edited = {**stored, FIREWALL: module(FIREWALL, GLOBAL, GUEST)}
+
+    edits, findings = shared_segments(edited, stored, PROFILE)
+
+    assert findings == ()
+    assert set(edits) == {DS, QOS}
+
+
+def test_a_segment_added_with_its_rules_alone_takes_the_rest_of_its_template() -> None:
+    stored = profile(GLOBAL)
+    entry: Json = {"segment": descriptor(GUEST), "rules": []}
+    qos: Json = {"segments": [qos_entry(GLOBAL), entry]}
+    edited = {**stored, QOS: qos}
+
+    edits, _ = shared_segments(edited, stored, PROFILE)
+
+    template = new_segment_entry(QOS, identity(GUEST))
+    guest = at(GUEST[1])
+    assert edits[QOS] == tuple(
+        Set(guest.child(FieldStep(key)), ABSENT, template[key])
+        for key in ("defaults", "webProxy", "cosMapping")
     )
+
+
+def test_a_segment_added_to_qos_and_removed_from_firewall_is_refused() -> None:
+    stored = profile(GLOBAL, GUEST)
+    edited = {
+        **stored,
+        QOS: module(QOS, GLOBAL, GUEST, VOICE),
+        FIREWALL: module(FIREWALL, GLOBAL),
+    }
+
+    _, findings = shared_segments(edited, stored, PROFILE)
+
+    assert [(f.rule, f.data) for f in findings] == [
+        (
+            "shared_item_removed",
+            {"segment": GUEST[1], "segment_id": GUEST[0], "modules": [FIREWALL]},
+        )
+    ]
 
 
 def test_segments_that_disagree_as_read_are_warned_and_not_repaired() -> None:

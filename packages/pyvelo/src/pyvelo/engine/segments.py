@@ -7,9 +7,9 @@ from types import MappingProxyType
 from typing import Final, cast
 
 from pyvelo.engine.annotations import InheritedItems, SharedAcross
-from pyvelo.engine.diff import Add, Edit
+from pyvelo.engine.diff import Add, Edit, Set
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
@@ -138,6 +138,29 @@ def _added(
     )
 
 
+def _completed(
+    module: str, items: list[Json], new: Iterable[int], scope: Scope
+) -> tuple[Set, ...]:
+    field = _segments_field(module)
+    numbers = frozenset(new)
+    template = template_entry(module, None)
+    if field is None or not numbers or not is_dict(template):
+        return ()
+    place = field_place(root_place(schema_of(MODULE_ROOTS[module])), field)
+    keys = ListKeys(place, items, scope)
+    found: list[Set] = []
+    for index, entry in enumerate(items):
+        if not is_dict(entry) or segment_id(entry) not in numbers:
+            continue
+        at = place.path.child(keys.step(items, index))
+        found.extend(
+            Set(at.child(FieldStep(key)), ABSENT, copy_json(value))
+            for key, value in template.items()
+            if key not in entry
+        )
+    return tuple(found)
+
+
 def _disagreements(was: Mapping[str, _Held]) -> list[Finding]:
     found: list[Finding] = []
     numbers = dict.fromkeys(n for held in was.values() for n in held)
@@ -194,32 +217,13 @@ def _removed(now: Mapping[str, _Held], was: Mapping[str, _Held]) -> list[Finding
     return found
 
 
-def _partial(
-    now: Mapping[str, _Held], was: Mapping[str, _Held], source: str
-) -> list[Finding]:
-    found: list[Finding] = []
-    for module, held in now.items():
-        if module == source:
-            continue
-        for number, (name, _) in held.items():
-            if number not in was.get(module, {}) and number not in now.get(source, {}):
-                data: dict[str, Json] = {
-                    "segment": name,
-                    "segment_id": number,
-                    "module": module,
-                }
-                found.append(_finding(name, "shared_item_partial", data))
-    return found
-
-
 def shared_segments(
     modules: Mapping[str, Json], stored: Mapping[str, Json], scope: Scope
 ) -> tuple[Mapping[str, tuple[Edit, ...]], tuple[Finding, ...]]:
-    """The entries each segment new to device settings gives the other modules."""
+    """What each segment new to one shared module gives every shared module."""
     group = shared_modules()
     if scope.layer == "edge" or not group:
         return _NO_EDITS, ()
-    source = group[0]
     given = {
         m: modules[m] if m in modules else stored[m]
         for m in group
@@ -229,28 +233,32 @@ def shared_segments(
     was = {m: _held(stored[m]) for m in group if m in stored}
     findings = [
         *_disagreements(was),
-        *_renamed(now, was, source),
+        *_renamed(now, was, group[0]),
         *_removed(now, was),
-        *_partial(now, was, source),
     ]
-    new = [
-        entry
-        for number, (_, entry) in now.get(source, {}).items()
-        if number not in was.get(source, {})
-    ]
+    new: dict[int, Json] = {}
+    for module, held in now.items():
+        for number, (_, entry) in held.items():
+            if number not in was.get(module, {}):
+                new.setdefault(number, entry["segment"])
     edits: dict[str, tuple[Edit, ...]] = {}
-    for module in group[1:]:
+    for module in group:
         items = _items(given.get(module))
         if module not in now or items is None:
             continue
         wanted = (
-            template_entry(module, entry["segment"])
-            for entry in new
-            if segment_id(entry) not in now[module]
+            template_entry(module, descriptor)
+            for number, descriptor in new.items()
+            if number not in now[module]
         )
-        added = _added(module, items, wanted, Scope(scope.layer, module))
-        if added:
-            edits[module] = added
+        at = Scope(scope.layer, module)
+        stated = (n for n in now[module] if n not in was.get(module, {}))
+        found = (
+            *_completed(module, items, stated, at),
+            *_added(module, items, wanted, at),
+        )
+        if found:
+            edits[module] = found
     return edits, tuple(findings)
 
 
