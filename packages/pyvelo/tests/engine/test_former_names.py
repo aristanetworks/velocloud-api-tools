@@ -1,7 +1,7 @@
 import itertools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import cast
+from typing import Final, cast
 
 import pytest
 from hypothesis import event, given, reject
@@ -19,7 +19,7 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import alt_of, item_step, key_of, selector_of
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -430,12 +430,33 @@ class RuleCase:
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
 
+def _holds_rule_list(place: Place, seen: frozenset[type]) -> bool:
+    node = place.node
+    if _rule_list(place):
+        return True
+    if isinstance(node, List):
+        return _holds_rule_list(item_place(place, AtStep(0)), seen)
+    if not isinstance(node, Object) or node.cls in seen:
+        return False
+    inner = seen | {node.cls}
+    return any(
+        _holds_rule_list(field_place(place, named), inner) for named in node.fields
+    )
+
+
+_RULE_MODULES: Final = tuple(
+    m
+    for m in LAW_MODULES
+    if _holds_rule_list(root_place(schema_of(MODULE_ROOTS[m])), frozenset())
+)
+
+
 @st.composite
 def rule_cases(draw: st.DrawFn) -> RuleCase:
-    module = draw(st.sampled_from(LAW_MODULES))
+    module = draw(st.sampled_from(_RULE_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = strip_secrets(root, draw(documents(root)))
+    s = strip_secrets(root, draw(documents(root, layer)))
     lists = list(_rule_lists(root_place(root), s, scope))
     usable = [
         (which, index)

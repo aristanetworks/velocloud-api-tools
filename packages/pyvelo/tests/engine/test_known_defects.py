@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pyvelo.client.models.configuration import (
@@ -8,6 +8,7 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.engine.change import three_way
 from pyvelo.engine.configuration import judge_save
+from pyvelo.engine.derive import client_refs, plan_rows
 from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff
 from pyvelo.engine.document import (
     Context,
@@ -15,6 +16,7 @@ from pyvelo.engine.document import (
     compose,
     conflicts,
     document,
+    nest,
     plan_edits,
     read_document,
     target,
@@ -32,8 +34,14 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 
 from .document_support import EDGE_QOS, QOS, css_config, qos
 from .test_compose import c8c_outside
-from .test_ds_rules import _ds, _lan, _network, _port  # pyright: ignore[reportPrivateUsage]
+from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
+from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
+from .test_names import LOOKUP
 from .test_target_lists import rule
+from .test_three_way import _three_way, _unheld_and_unnamed  # pyright: ignore[reportPrivateUsage]
+
+if TYPE_CHECKING:
+    from .strategies import ThreeWayCase
 
 _RULE: Json = {
     "type": "source",
@@ -623,3 +631,76 @@ def test_removing_a_network_a_disabled_interface_lists_is_valid() -> None:
     del ends["lan"]["networks"][1]
     refused = _refused(stored, ends)
     assert ("lan.interfaces[GE1].vlanIds[2]", "reference_unknown") not in refused
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a stored service whose ref names another kind of row: the rows planned "
+        "carry that ref, which the client does not read for device settings; the "
+        "VCO stores each service under its own kind"
+    ),
+)
+def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None:
+    root = schema_of(DeviceSettingsData)
+    service = "77777777-7777-4777-8777-777777777777"
+    authentication = {
+        "ref": "deviceSettings:segment:netflowFilters",
+        "service": service,
+    }
+    read = _ds(_seg(0, authentication=authentication))
+    payload = _ds(_seg(0))
+    planned = plan_rows(root, read, payload, {}, lambda _name, _row: None)
+    assert client_refs(root) >= {k.ref for k in planned.added | planned.removed}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a profile document stating an edge-local object (a subinterface's DHCP "
+        "server): the reading fills it with the edge's defaults, which the "
+        "document never stated"
+    ),
+)
+def test_a_profile_edge_local_object_sends_only_what_is_stated() -> None:
+    sub = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
+    routed = {"name": "SFP2", "segmentId": -1, "subinterfaces": [sub]}
+    stored = _ds(
+        _seg(0),
+        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
+    )
+    held = {**sub, "dhcpServer": {"baseDhcpAddr": 5}}
+    routes = cast("Json", {"routedInterfaces": {"SFP2": {"subinterfaces": [held]}}})
+    after: Json = {"models": {"edge6X0": routes}}
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    case: ThreeWayCase = (schema_of(DeviceSettingsData), ctx, {}, after, stored, False)
+    left, _ = _unheld_and_unnamed(case, _three_way(case).payload)
+    assert left == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a CSS sites list holding a Zscaler GRE site beside a site with empty "
+        "data: the site's IPsec defaults are offered for the GRE site, and "
+        "pinning one is refused; the VCO never stores such a list"
+    ),
+)
+def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    addressing = dict.fromkeys(
+        ("internalRouterIp", "internalRouterMask", "internalZenIp", "internalZenMask"),
+        "",
+    )
+    gre = {
+        "linkInternalLogicalId": "00000000-0000-0000-0000-000000000000",
+        "primaryAddressing": addressing,
+        "secondaryAddressing": addressing,
+    }
+    sites = [{"data": gre}, {"data": {}}]
+    stored = _ds(_seg(0, css={"sites": sites}))
+    for path, held in _absent_defaults(root, stored, scope):
+        _ = read_document(root, nest(path, {"_pin": held}), stored, ctx=Context(scope))

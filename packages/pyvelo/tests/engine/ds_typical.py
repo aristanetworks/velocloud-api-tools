@@ -1,0 +1,710 @@
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any, Final, cast
+
+from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.families import (
+    FAMILIES,
+    Port,
+    block_key,
+    ports,
+)
+from pyvelo.engine import legacy
+from pyvelo.engine.annotations import UsedOnlyWhen
+from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
+from pyvelo.engine.normalize import default_of
+from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    Field,
+    List,
+    Map,
+    Node,
+    Object,
+    Union,
+    schema_of,
+)
+from pyvelo.engine.segments import template_entry
+from pyvelo.engine.validate import Sets, provided
+
+from .chooser import Chooser, chance
+from .generate import Gen, generate
+
+MODULE: Final = "deviceSettings"
+DS: Final = schema_of(MODULE_ROOTS[MODULE])
+LAYERS: Final[tuple[Layer, ...]] = ("edge", "profile")
+NSD_LISTS: Final = ("nsd", "nsdV6")
+EDITABLE: Final = ("cost", "preferred", "advertise")
+_GE: Final = ("routedInterfaces", "[]", "|RoutedInterfaceGe")
+EDGE_DIRECT: Final = "deviceSettings:edgeDirectNvs:provider"
+ZERO: Final = ("0.0.0.0", "32")
+
+type Raw = dict[str, Any]
+type Steps = tuple[str | int, ...]
+
+
+def _child(node: Node, step: str) -> Node:
+    if step == "[]":
+        assert isinstance(node, List | Map)
+        return node.item if isinstance(node, List) else node.value
+    if step.startswith("|"):
+        assert isinstance(node, Union)
+        return next(
+            v
+            for v in node.variants
+            if isinstance(v, Object) and v.cls.__name__ == step[1:]
+        )
+    assert isinstance(node, Object)
+    return node.by_wire_or_key[step].node
+
+
+def node_at(*steps: str) -> Node:
+    node: Node = DS
+    for step in steps:
+        node = _child(node, step)
+    return node
+
+
+def _uuid(rng: Chooser) -> str:
+    return str(uuid.UUID(int=rng.randrange(2**128)))
+
+
+def _some[T](rng: Chooser, items: list[T], most: int | None = None) -> list[T]:
+    pool = list(items)
+    size = rng.randrange(0, (len(pool) if most is None else min(most, len(pool))) + 1)
+    return [pool.pop(rng.randrange(len(pool))) for _ in range(size)]
+
+
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    segments: tuple[Raw, ...]
+    areas: dict[int, list[int]]
+    areas_v6: dict[int, list[int]]
+    vlans: dict[int, int]
+
+
+def _numbers(held: Json) -> list[int]:
+    return [
+        found
+        for a in (held if is_list(held) else [])
+        if is_dict(a) and isinstance(found := a.get("id"), int)
+    ]
+
+
+def _plan_of(profile: Raw) -> _Plan:
+    segments = cast("list[Raw]", profile["segments"])
+    areas: dict[int, list[int]] = {}
+    areas_v6: dict[int, list[int]] = {}
+    for entry in segments:
+        number = cast("int", cast("Raw", entry["segment"])["segmentId"])
+        ospf = entry.get("ospf")
+        v6 = ospf.get("v6Detail") if is_dict(ospf) else None
+        areas[number] = _numbers(ospf.get("areas") if is_dict(ospf) else None)
+        areas_v6[number] = _numbers(v6.get("areas") if is_dict(v6) else None)
+    lan = cast("Raw", profile["lan"])
+    networks = cast("list[Raw]", lan.get("networks", []))
+    vlans = {
+        cast("int", n["vlanId"]): cast("int", n.get("segmentId", 0)) for n in networks
+    }
+    descriptors = tuple(cast("Raw", e["segment"]) for e in segments)
+    return _Plan(descriptors, areas, areas_v6, vlans)
+
+
+def _descriptors(rng: Chooser, count: int) -> tuple[Raw, ...]:
+    numbers = _some(rng, list(range(1, 16)))[:count]
+    while len(numbers) < count:
+        numbers.append(max([0, *numbers]) + 1)
+    found: list[Raw] = [{"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}]
+    found.extend(
+        {"segmentId": n, "name": f"Segment {n}", "type": "REGULAR"} for n in numbers
+    )
+    return tuple(found)
+
+
+def _new_plan(rng: Chooser, count: int) -> _Plan:
+    segments = _descriptors(rng, count)
+    areas: dict[int, list[int]] = {}
+    areas_v6: dict[int, list[int]] = {}
+    vlans: dict[int, int] = {}
+    free = list(range(1, 4095))
+    for descriptor in segments:
+        number = cast("int", descriptor["segmentId"])
+        areas[number] = _some(rng, list(range(40)), 3) if chance(rng, 0.5) else []
+        areas_v6[number] = _some(rng, list(range(40)), 2) if chance(rng, 0.2) else []
+        for _ in range(rng.randrange(0, 4)):
+            vlans[free.pop(rng.randrange(len(free)))] = number
+    return _Plan(segments, areas, areas_v6, vlans)
+
+
+@dataclass
+class _Build:
+    rng: Chooser
+    layer: Layer
+    family: str
+    plan: _Plan
+    gen: Gen = field(init=False)
+    serial: int = 0
+
+    def __post_init__(self) -> None:
+        self.gen = Gen(self.rng, 4, extras=False, scope=Scope(self.layer, MODULE))
+
+    def fill(self, *steps: str) -> Raw:
+        found = self.gen.value(node_at(*steps), 1)
+        assert is_dict(found)
+        return found
+
+    def next(self) -> int:
+        self.serial += 1
+        return self.serial
+
+    def segment_of(self, number: int) -> int:
+        return 0 if number == -1 else number
+
+    def document(self) -> Raw:
+        doc = self.fill()
+        doc["segments"] = [self.segment(d) for d in self.plan.segments]
+        doc["lan"] = self.lan()
+        if self.layer == "profile":
+            doc["models"] = {block_key(self.family): self.block()}
+            return doc
+        doc["routedInterfaces"] = [self.routed(p) for p in self.routed_ports()]
+        if chance(self.rng, 0.5):
+            doc["loopbackInterfaces"] = self.loopbacks()
+        return doc
+
+    def numbers(self) -> list[int]:
+        return [cast("int", d["segmentId"]) for d in self.plan.segments]
+
+    def routed_ports(self) -> list[Port]:
+        return [p for p in ports(self.family) if p.mode == "ROUTED"]
+
+    def switched_ports(self) -> list[Port]:
+        return [p for p in ports(self.family) if p.mode == "SWITCHED"]
+
+    def block(self) -> Raw:
+        return {
+            "lan": {"interfaces": [self.port(p) for p in self.switched_ports()]},
+            "routedInterfaces": [self.routed(p) for p in self.routed_ports()],
+        }
+
+    def lan(self) -> Raw:
+        lan = self.fill("lan")
+        lan["networks"] = [self.network(v, s) for v, s in self.plan.vlans.items()]
+        if self.layer == "edge":
+            lan["interfaces"] = [self.port(p) for p in self.switched_ports()]
+        return lan
+
+    def network(self, vlan: int, number: int) -> Raw:
+        held = self.fill("lan", "networks", "[]")
+        held.update({"vlanId": vlan, "segmentId": number, "interfaces": []})
+        if chance(self.rng, 0.4):
+            held["ospf"] = self.lan_ospf(number)
+        return held
+
+    def lan_ospf(self, number: int) -> Raw:
+        ospf = self.fill("lan", "networks", "[]", "ospf")
+        areas = self.plan.areas[number]
+        ospf["enabled"] = bool(areas) and chance(self.rng, 0.7)
+        if ospf["enabled"]:
+            ospf["area"] = self.rng.choice(areas)
+        return ospf
+
+    def port(self, port: Port) -> Raw:
+        held = self.fill("lan", "interfaces", "[]", "|LanWiredInterface")
+        held.update({"name": port.name, "type": "wired"})
+        vlans = list(self.plan.vlans)
+        if vlans and chance(self.rng, 0.6):
+            held.update({"portMode": "access", "vlanIds": [self.rng.choice(vlans)]})
+            return held
+        chosen = _some(self.rng, vlans)
+        held.update({"portMode": "trunk", "vlanIds": chosen})
+        if chosen and chance(self.rng, 0.5):
+            held["untaggedVlan"] = self.rng.choice(chosen)
+        elif chance(self.rng, 0.5):
+            held["untaggedVlan"] = "drop"
+        return held
+
+    def routed(self, port: Port) -> Raw:
+        node = node_at("routedInterfaces", "[]")
+        assert isinstance(node, Union)
+        assert node.tag is not None
+        order = list(range(len(node.variants)))
+        held: Raw = {"name": port.name}
+        while order:
+            index = order.pop(self.rng.randrange(len(order)))
+            found = self.gen.value(node.variants[index], 1)
+            assert is_dict(found)
+            found["name"] = port.name
+            if node.tag.read(found) == index:
+                held = found
+                break
+        number = self.rng.choice([-1, *self.numbers()])
+        held["segmentId"] = number
+        fields = node_fields(node, held)
+        if "ospf" in fields and chance(self.rng, 0.6):
+            held["ospf"] = self.interface_ospf(number, *_GE, "ospf")
+        if "subinterfaces" in fields and chance(self.rng, 0.3):
+            held["subinterfaces"] = [
+                self.subinterface(n) for n in range(rng_count(self.rng))
+            ]
+        return held
+
+    def interface_ospf(self, number: int, *steps: str) -> Raw:
+        ospf = self.fill(*steps)
+        held = self.plan.areas[self.segment_of(number)]
+        ospf["enabled"] = bool(held) and chance(self.rng, 0.7)
+        if ospf["enabled"]:
+            ospf["area"] = [self.rng.choice(held)]
+        return ospf
+
+    def subinterface(self, number: int) -> Raw:
+        held = self.fill(*_GE, "subinterfaces", "[]")
+        segment = self.rng.choice([-1, *self.numbers()])
+        held.update({"subinterfaceId": number + 1, "segmentId": segment})
+        if chance(self.rng, 0.5):
+            held["subinterfaceType"] = "SUB_INTERFACE"
+            if chance(self.rng, 0.5):
+                held["ospf"] = self.interface_ospf(
+                    segment, *_GE, "subinterfaces", "[]", "ospf"
+                )
+        else:
+            held["subinterfaceType"] = "SECONDARY_IP"
+        return held
+
+    def loopbacks(self) -> Raw:
+        found: Raw = {}
+        for n in range(1, self.rng.randrange(1, 3) + 1):
+            held = self.fill("loopbackInterfaces", "[]")
+            number = self.rng.choice(self.numbers())
+            held.update({"cidrIp": f"10.255.{n}.1", "segmentId": number})
+            if chance(self.rng, 0.5):
+                ospf = self.fill("loopbackInterfaces", "[]", "ospf")
+                areas = self.plan.areas[number]
+                ospf["enabled"] = bool(areas) and chance(self.rng, 0.7)
+                ospf["area"] = [self.rng.choice(areas)] if ospf["enabled"] else []
+                held["ospf"] = ospf
+            if chance(self.rng, 0.3):
+                held["v6Detail"] = {"cidrIp": f"2001:db8:ff::{n}"}
+            found[f"LO{n}"] = held
+        return found
+
+    def segment(self, descriptor: Raw) -> Raw:
+        number = cast("int", descriptor["segmentId"])
+        entry = cast("Raw", template_entry(MODULE, descriptor))
+        extra = self.fill("segments", "[]")
+        entry.update({k: v for k, v in extra.items() if k != "segment"})
+        entry["segment"] = copy_json(descriptor)
+        if self.layer == "profile":
+            entry["ospf"] = self.segment_ospf(cast("Raw", entry["ospf"]), number)
+        else:
+            entry.pop("ospf", None)
+            entry["routes"] = self.routes()
+        if chance(self.rng, 0.6):
+            entry["bgp"] = self.bgp(number)
+        if chance(self.rng, 0.3):
+            entry["netflow"] = self.netflow()
+        if chance(self.rng, 0.3):
+            entry["bfd"] = self.bfd()
+        if self.layer == "profile" and chance(self.rng, 0.2):
+            entry["hubInterconnect"] = {"enabled": False}
+        if number == 0:
+            self.global_sections(entry)
+        return entry
+
+    def global_sections(self, entry: Raw) -> None:
+        for name in ("dns", "authentication", "multicast"):
+            if chance(self.rng, 0.5):
+                entry[name] = self.fill("segments", "[]", name)
+        authentication = entry.get("authentication")
+        if is_dict(authentication) and authentication.get("service") in (None, ""):
+            authentication["service"] = _uuid(self.rng)
+
+    def segment_ospf(self, ospf: Raw, number: int) -> Raw:
+        areas, areas_v6 = self.plan.areas[number], self.plan.areas_v6[number]
+        ospf["enabled"] = bool(areas)
+        ospf["areas"] = [
+            {"id": a, "name": f"Area {a}", "type": "normal"} for a in areas
+        ]
+        v6 = cast("Raw", ospf["v6Detail"])
+        v6["enabled"] = bool(areas_v6)
+        v6["areas"] = [
+            {"id": a, "name": f"Area {a}", "type": "normal"} for a in areas_v6
+        ]
+        return ospf
+
+    def routes(self) -> Raw:
+        routes = self.fill("segments", "[]", "routes")
+        probes = [self.probe(n) for n in range(self.rng.randrange(0, 3))]
+        named = [cast("Json", p["logicalId"]) for p in probes]
+        routes["icmpProbes"] = probes
+        for name, v6 in (("static", False), ("staticV6", True)):
+            routes[name] = [
+                self.static(n, named, name, v6=v6)
+                for n in range(self.rng.randrange(0, 3))
+            ]
+        for name, v6 in zip(NSD_LISTS, (False, True), strict=True):
+            routes[name] = [
+                self.nsd(n, name, v6=v6) for n in range(self.rng.randrange(0, 4))
+            ]
+        return routes
+
+    def probe(self, n: int) -> Raw:
+        held = self.fill("segments", "[]", "routes", "icmpProbes", "[]")
+        held.update(
+            {
+                "name": f"Probe {n}",
+                "logicalId": _uuid(self.rng),
+                "destinationIp": f"192.0.2.{n + 1}",
+            }
+        )
+        return held
+
+    def static(self, n: int, probes: list[Json], name: str, *, v6: bool) -> Raw:
+        held = self.fill("segments", "[]", "routes", name, "[]")
+        held.update(
+            {
+                "destination": f"2001:db8:{n + 1}::" if v6 else f"172.16.{n + 1}.0",
+                "wanInterface": "",
+                "icmpProbeLogicalId": self.rng.choice([None, *probes]),
+            }
+        )
+        return held
+
+    def nsd(self, n: int, name: str, *, v6: bool) -> Raw:
+        via_edge = chance(self.rng, 0.5)
+        kind = "|NsdEdgeRoute" if via_edge else "|NsdVcgRoute"
+        held = self.fill("segments", "[]", "routes", name, "[]", kind)
+        zero = not v6 and n == 0 and chance(self.rng, 0.2)
+        cidr, prefix = (
+            ZERO
+            if zero
+            else ((f"2001:db8:{n + 1}::", "48") if v6 else (f"10.{n + 1}.0.0", "16"))
+        )
+        held.update(
+            {"nsdLogicalId": _uuid(self.rng), "cidrIp": cidr, "cidrPrefix": prefix}
+        )
+        if via_edge:
+            held.update({"nsdType": "nvsViaEdgeService", "gateway": "PRIMARY"})
+        else:
+            held.update({"nsdType": "dataCenter", "gatewayLogicalId": _uuid(self.rng)})
+        if zero:
+            held["advertise"] = False
+        return held
+
+    def bgp(self, number: int) -> Raw:
+        bgp = self.fill("segments", "[]", "bgp")
+        filters = [self.bgp_filter(n, number) for n in range(self.rng.randrange(0, 4))]
+        bgp["filters"] = [f for f, _ in filters]
+        keepalive = self.rng.choice([10, 30, 60])
+        bgp.update({"keepalive": str(keepalive), "holdtime": str(keepalive * 3)})
+        by_family = {
+            family: [
+                cast("str", f["id"]) for f, kind in filters if kind in (family, None)
+            ]
+            for family in (4, 6)
+        }
+        bgp["neighbors"] = [
+            self.neighbour(f"10.{number}.0.{n + 1}", by_family[4])
+            for n in range(self.rng.randrange(0, 3))
+        ]
+        bgp["defaultRoute"] = self.default_route(by_family[4] + by_family[6])
+        if chance(self.rng, 0.3):
+            v6 = self.fill("segments", "[]", "bgp", "v6Detail")
+            v6["filters"] = []
+            v6["neighbors"] = [
+                self.neighbour(f"2001:db8::{number}:{n + 1}", by_family[6])
+                for n in range(self.rng.randrange(0, 3))
+            ]
+            v6["defaultRoute"] = self.default_route(by_family[6])
+            bgp["v6Detail"] = v6
+        return bgp
+
+    def bgp_filter(self, n: int, number: int) -> tuple[Raw, int | None]:
+        held = self.fill("segments", "[]", "bgp", "filters", "[]")
+        kind = self.rng.choice([4, 6, None])
+        rules: list[Raw] = []
+        for r in range(self.rng.randrange(1, 3)):
+            match kind:
+                case 4:
+                    match = {"type": "PREFIX", "value": f"10.{number}.{r}.0/24"}
+                case 6:
+                    match = {"type": "PREFIXV6", "value": f"2001:db8:{number}:{r}::/64"}
+                case _:
+                    match = {"type": "COMMUNITY", "value": f"65000:{r}"}
+            action = self.rng.choice(["PERMIT", "DENY"])
+            rules.append({"match": match, "action": {"type": action}})
+        held.update({"id": _uuid(self.rng), "name": f"Filter {n}", "rules": rules})
+        return held, kind
+
+    def filter_ids(self, ids: list[str]) -> Raw:
+        return {"ids": _some(self.rng, ids)}
+
+    def default_route(self, ids: list[str]) -> Raw:
+        held = self.fill("segments", "[]", "bgp", "defaultRoute")
+        options: list[list[str]] = [["sameAsOutbound"], [], *([i] for i in ids)]
+        if chance(self.rng, 0.7):
+            held["defaultRouteFilterIds"] = self.rng.choice(options)
+        return held
+
+    def neighbour(self, ip: str, ids: list[str]) -> Raw:
+        held = self.fill("segments", "[]", "bgp", "neighbors", "[]")
+        keepalive = self.rng.choice([10, 30, 60])
+        held.update(
+            {
+                "neighborIp": ip,
+                "keepalive": str(keepalive),
+                "holdtime": str(keepalive * self.rng.choice([1, 3])),
+                "inboundFilter": self.filter_ids(ids),
+                "outboundFilter": self.filter_ids(ids),
+                "sourceInterface": "",
+            }
+        )
+        options: list[list[str]] = [["sameAsOutbound"], [], *([i] for i in ids)]
+        if chance(self.rng, 0.5):
+            held["defaultRouteFilterIds"] = self.rng.choice(options)
+        if chance(self.rng, 0.3):
+            held.update({"localIP": f"10.250.0.{self.next()}", "maxHop": "2"})
+        return held
+
+    def netflow(self) -> Raw:
+        held = self.fill("segments", "[]", "netflow")
+        collectors = held.get("collectors")
+        held["enabled"] = (
+            is_list(collectors) and bool(collectors) and chance(self.rng, 0.7)
+        )
+        return held
+
+    def bfd(self) -> Raw:
+        held = self.fill("segments", "[]", "bfd")
+        held["rules"] = [
+            {
+                **self.fill("segments", "[]", "bfd", "rules", "[]"),
+                "localAddress": f"10.1.{n}.1",
+                "peerAddress": f"10.1.{n}.2",
+            }
+            for n in range(self.rng.randrange(0, 3))
+        ]
+        return held
+
+
+def rng_count(rng: Chooser) -> int:
+    return rng.randrange(1, 3)
+
+
+def node_fields(node: Union, held: Raw) -> set[str]:
+    assert node.tag is not None
+    index = node.tag.read(held)
+    variant = node.variants[index] if index is not None else None
+    return {f.wire for f in variant.fields} if isinstance(variant, Object) else set()
+
+
+def _without_refs(value: Json) -> Json:
+    if is_dict(value):
+        return {k: _without_refs(v) for k, v in value.items() if k != "ref"}
+    if is_list(value):
+        return [_without_refs(v) for v in value]
+    return value
+
+
+def _typical_parts(value: Json) -> Json:
+    found = _without_refs(value)
+    held = found.get("segments") if is_dict(found) else None
+    for entry in held if is_list(held) else []:
+        direct = entry.get("edgeDirect") if is_dict(entry) else None
+        provider = direct.get("provider") if is_dict(direct) else None
+        if is_dict(provider):
+            provider["ref"] = EDGE_DIRECT
+        css = entry.get("css") if is_dict(entry) else None
+        if is_dict(css):
+            css.pop("sites", None)
+    return found
+
+
+def ds_typical(
+    rng: Chooser,
+    layer: Layer,
+    family: str,
+    segments: int,
+    *,
+    profile: Json = None,
+) -> Json:
+    if layer == "profile":
+        return _typical_parts(
+            _Build(rng, layer, family, _new_plan(rng, segments)).document()
+        )
+    if not is_dict(profile):
+        profile = ds_typical(rng, "profile", family, segments)
+    assert is_dict(profile)
+    return _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
+
+
+def _case(
+    rng: Chooser, layer: Layer, family: str, count: int
+) -> tuple[Layer, Json, Sets]:
+    profile = ds_typical(rng, "profile", family, count)
+    if layer == "profile":
+        return layer, profile, {}
+    edge = ds_typical(rng, "edge", family, count, profile=profile)
+    return layer, edge, provided(DS, profile, Scope("profile", MODULE))
+
+
+TYPICAL: Final = 0.75
+
+
+def typical_parts(root: Object, value: Json) -> Json:
+    return _typical_parts(value) if root.cls is DS.cls else value
+
+
+def _profile_held(node: Node, value: Json) -> Json:
+    if isinstance(node, Union):
+        chosen = _variant(node, value)
+        return value if chosen is None else _profile_held(chosen, value)
+    if isinstance(node, Object) and is_dict(value):
+        return {
+            key: item if named is None else _profile_held(named.node, item)
+            for key, item in value.items()
+            if (named := node.by_wire_or_key.get(key)) is None
+            or not legacy.is_edge_local(named)
+        }
+    if isinstance(node, List) and is_list(value):
+        return [_profile_held(node.item, item) for item in value]
+    if isinstance(node, Map) and is_dict(value):
+        return {key: _profile_held(node.value, item) for key, item in value.items()}
+    return value
+
+
+def own_layer(root: Object, value: Json, layer: Layer | None) -> Json:
+    if root.cls is not DS.cls or layer != "profile":
+        return value
+    return _profile_held(root, value)
+
+
+def typical_document(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
+    if root.cls is not DS.cls or not chance(rng, TYPICAL):
+        return None
+    chosen = rng.choice(LAYERS) if layer is None else layer
+    return ds_typical(rng, chosen, rng.choice(sorted(FAMILIES)), rng.randrange(0, 3))
+
+
+@st.composite
+def device_settings_cases(draw: st.DrawFn) -> tuple[Layer, Json, Sets]:
+    rng = draw(st.randoms(use_true_random=False))
+    layer = draw(st.sampled_from(LAYERS))
+    family = draw(st.sampled_from(sorted(FAMILIES)))
+    return _case(rng, layer, family, draw(st.integers(0, 2)))
+
+
+def nsd_lists(value: Json) -> dict[tuple[str, str], list[Json]]:
+    found: dict[tuple[str, str], list[Json]] = {}
+    held = value.get("segments") if is_dict(value) else None
+    for entry in held if is_list(held) else []:
+        if not is_dict(entry) or not is_dict(segment := entry.get("segment")):
+            continue
+        routes = entry.get("routes")
+        for name in NSD_LISTS:
+            items = routes.get(name) if is_dict(routes) else None
+            found[str(segment.get("name")), name] = (
+                list(items) if is_list(items) else []
+            )
+    return found
+
+
+def _zero(route: Raw) -> bool:
+    return (route.get("cidrIp"), str(route.get("cidrPrefix"))) == ZERO
+
+
+def nsd_edited(rng: Chooser, value: Json) -> Json:
+    edited = copy_json(value)
+    held = edited.get("segments") if is_dict(edited) else None
+    for entry in held if is_list(held) else []:
+        routes = entry.get("routes") if is_dict(entry) else None
+        for name in NSD_LISTS:
+            items = routes.get(name) if is_dict(routes) else None
+            for route in items if is_list(items) else []:
+                if not is_dict(route) or not chance(rng, 0.5):
+                    continue
+                route["cost"] = rng.randrange(0, 100)
+                route["preferred"] = chance(rng, 0.5)
+                route["advertise"] = chance(rng, 0.5) and not _zero(route)
+    return edited
+
+
+type Inactive = tuple[Steps, Field]
+
+
+def _variant(node: Union, value: Json) -> Node | None:
+    if node.tag is not None:
+        index = node.tag.read(value)
+        return None if index is None else node.variants[index]
+    return next(
+        (v for v in node.variants if isinstance(v, Object) == is_dict(value)), None
+    )
+
+
+def _active(node: Object, value: Raw, used: UsedOnlyWhen, scope: Scope) -> bool:
+    named = node.by_wire_or_key.get(used.field)
+    now: Json | Absent = (
+        value.get(used.field, ABSENT) if named is None else named.held_value(value)
+    )
+    if isinstance(now, Absent) and named is not None:
+        now = default_of(named, scope)
+
+    def among(values: tuple[Json, ...]) -> bool:
+        return not isinstance(now, Absent) and any(now == v for v in values)
+
+    return not ((used.values and not among(used.values)) or among(used.unless))
+
+
+def _inactive_fields(
+    node: Object, value: Raw, at: Steps, scope: Scope
+) -> Iterator[Inactive]:
+    for f in node.fields:
+        used = f.annotation(UsedOnlyWhen)
+        if used is not None and not _active(node, value, used, scope):
+            yield (*at, f.wire), f
+            continue
+        held = f.held_value(value)
+        if not isinstance(held, Absent):
+            yield from _inactive(
+                f.node, held, (*at, f.held_key(value) or f.wire), scope
+            )
+
+
+def _inactive(node: Node, value: Json, at: Steps, scope: Scope) -> Iterator[Inactive]:
+    if isinstance(node, Union):
+        chosen = _variant(node, value)
+        if chosen is not None:
+            yield from _inactive(chosen, value, at, scope)
+    elif isinstance(node, Object) and is_dict(value):
+        yield from _inactive_fields(node, value, at, scope)
+    elif isinstance(node, List) and is_list(value):
+        for index, item in enumerate(value):
+            yield from _inactive(node.item, item, (*at, index), scope)
+    elif isinstance(node, Map) and is_dict(value):
+        for key, item in value.items():
+            yield from _inactive(node.value, item, (*at, key), scope)
+
+
+def inactive_places(root: Object, value: Json, scope: Scope) -> list[Inactive]:
+    return list(_inactive(root, value, (), scope))
+
+
+def with_inactive(root: Object, value: Json, place: Inactive, rng: Chooser) -> Json:
+    del root
+    steps, named = place
+    changed = copy_json(value)
+    holder: Json = changed
+    for step in steps[:-1]:
+        if isinstance(step, int):
+            holder = cast("list[Json]", holder)[step]
+        else:
+            holder = cast("dict[str, Json]", holder)[step]
+    assert is_dict(holder)
+    now = holder.get(named.wire, ABSENT)
+    for _ in range(20):
+        drawn = generate(named.node, rng, max_depth=3)
+        if isinstance(now, Absent) or drawn != now:
+            holder[named.wire] = drawn
+            break
+    return changed

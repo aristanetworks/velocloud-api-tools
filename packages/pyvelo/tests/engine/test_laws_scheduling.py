@@ -6,13 +6,14 @@ from attribution import dropped
 from hub_helpers import Hub, backhaul_entry, backhaul_rule
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.families import FAMILIES
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.diff import Edit, EditError, apply, diff
 from pyvelo.engine.emit import Step, emit
 from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import order
 from pyvelo.engine.places import Scope
 from pyvelo.engine.requires import changes, holds, jobs_of, role_modules
@@ -36,6 +37,7 @@ from segment_helpers import (
 )
 from tracked_pointers import tracked_and_read
 
+from .ds_typical import ds_typical
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
 
 CONFIG: Final = 100
@@ -162,10 +164,24 @@ def _shuffled_subinterfaces(draw: st.DrawFn) -> tuple[Json, Json]:
     return _routed(held), _routed(wanted)
 
 
+def _network_renamed(value: Json) -> Json:
+    changed = copy_json(value)
+    lan = changed.get("lan") if is_dict(changed) else None
+    networks = lan.get("networks") if is_dict(lan) else None
+    if is_list(networks) and networks and is_dict(first := networks[0]):
+        first["name"] = "Renamed"
+    return changed
+
+
 @st.composite
 def _typical(draw: st.DrawFn, module: str) -> tuple[Json, Json]:
     if module == DS:
-        return draw(_shuffled_subinterfaces())
+        if draw(st.booleans()):
+            return draw(_shuffled_subinterfaces())
+        rng = draw(st.randoms(use_true_random=False))
+        family = draw(st.sampled_from(sorted(FAMILIES)))
+        raw = ds_typical(rng, "profile", family, draw(st.integers(0, 2)))
+        return raw, _network_renamed(raw)
     if module == "QOS":
         return _qos(draw(_hubbed())), _qos(draw(_hubbed()))
     pick = st.dictionaries(st.sampled_from(SEGMENTS), st.sampled_from(HUBS))

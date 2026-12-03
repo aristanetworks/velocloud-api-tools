@@ -384,7 +384,7 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(("edge", "profile")))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root))
+    s = draw(documents(root, layer))
     t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
     stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:

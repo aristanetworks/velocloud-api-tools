@@ -86,7 +86,7 @@ def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
 def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
     profile: Value = ABSENT
     if scope.layer == "edge" and draw(st.booleans()):
-        profile = strip_secrets(root, draw(documents(root)))
+        profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")
     return Context(scope, profile=profile, names=LOOKUP)
 
@@ -94,7 +94,7 @@ def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
 @st.composite
 def cases_of_one(draw: st.DrawFn) -> OneCase:
     root, scope = draw(_root_and_scope())
-    s = strip_secrets(root, draw(documents(root)))
+    s = strip_secrets(root, draw(documents(root, scope.layer)))
     return root, draw(_context(root, scope)), s
 
 
@@ -216,7 +216,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
 def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
     module = draw(st.sampled_from(LAW_MODULES))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
-    s = strip_secrets(root, draw(documents(root)))
+    s = strip_secrets(root, draw(documents(root, "profile")))
     found = _absent_defaults(root, s, scope)
     if not found:
         event("no absent default")

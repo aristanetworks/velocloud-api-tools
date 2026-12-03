@@ -480,7 +480,7 @@ def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    return root, scope, strip_secrets(root, draw(documents(root)))
+    return root, scope, strip_secrets(root, draw(documents(root, layer)))
 
 
 def _written(
@@ -924,7 +924,7 @@ def _profiled(
         reject()
     profile: Value = ABSENT
     if scope.layer == "edge" and draw(st.booleans()):
-        profile = strip_secrets(root, draw(documents(root)))
+        profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")
     return root, Context(scope, profile=profile, names=names), s, docs
 
