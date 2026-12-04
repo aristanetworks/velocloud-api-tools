@@ -402,8 +402,16 @@ async def _delete_object(lab: Lab, family: ObjectFamily, object_id: int) -> None
         )
 
 
-async def _left_as_found(lab: Lab, left: list[str]) -> None:
+async def _cleaned_up(
+    lab: Lab, capsys: pytest.CaptureFixture[str], left: list[str]
+) -> int:
     remaining = len(await _named_here(lab))
+    record(capsys, f"CLEANUP_FAILURES={'; '.join(left) or 'none'}")
+    record(capsys, f"LEFT_NAMED_FOR_THE_SUITE={remaining}")
+    return remaining
+
+
+def _left_as_found(left: list[str], remaining: int) -> None:
     check(not left, "; ".join(left))
     check(not remaining, f"{remaining} thing(s) named for the suite are left")
 
@@ -419,7 +427,7 @@ async def _rows_named(lab: Lab, kind: str) -> dict[str, dict[str, Any]]:
 
 @pytest.mark.live_write
 async def test_a_dns_service_is_created_and_named_by_a_profile_in_one_document(
-    lab: Lab,
+    lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     targets = await _targets(lab)
     name = synthetic_name()
@@ -446,11 +454,14 @@ async def test_a_dns_service_is_created_and_named_by_a_profile_in_one_document(
             )
     finally:
         left = await _remove_made(lab)
-    await _left_as_found(lab, left)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
 
 
 @pytest.mark.live_write
-async def test_two_dns_services_swap_names(lab: Lab) -> None:
+async def test_two_dns_services_swap_names(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
     _ = await _targets(lab)
     first, second = synthetic_name(), synthetic_name()
     made: Json = {"services": {"dns": {first: dict(SERVERS), second: dict(SERVERS)}}}
@@ -487,7 +498,8 @@ async def test_two_dns_services_swap_names(lab: Lab) -> None:
         _ = await _save(lab, await _plan(lab, objects=gone))
     finally:
         left = await _remove_made(lab)
-    await _left_as_found(lab, left)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
 
 
 def _rule(segment: str, name: str, body: Json) -> dict[str, Json]:
@@ -496,7 +508,7 @@ def _rule(segment: str, name: str, body: Json) -> dict[str, Json]:
 
 @pytest.mark.live_write
 async def test_an_address_group_named_by_a_firewall_rule_is_created_and_removed_with_it(
-    lab: Lab,
+    lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     targets = await _targets(lab)
     group, rule = synthetic_name(), synthetic_name()
@@ -544,12 +556,13 @@ async def test_an_address_group_named_by_a_firewall_rule_is_created_and_removed_
             )
     finally:
         left = await _remove_made(lab)
-    await _left_as_found(lab, left)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
 
 
 @pytest.mark.live_write
 async def test_a_segment_is_created_renamed_and_deleted_each_on_its_own(
-    lab: Lab,
+    lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _ = await _targets(lab)
     first, second = synthetic_name(), synthetic_name()
@@ -570,7 +583,8 @@ async def test_a_segment_is_created_renamed_and_deleted_each_on_its_own(
         check(not await _rounds(lab, objects=gone), "the delete plans rounds after it")
     finally:
         left = await _remove_made(lab)
-    await _left_as_found(lab, left)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
 
 
 def _license() -> str:
@@ -623,7 +637,8 @@ async def test_a_profile_and_an_edge_on_it_are_created_then_deleted_in_one_docum
         _ = await _save(lab, planned)
     finally:
         left = await _remove_made(lab)
-    await _left_as_found(lab, left)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
 
 
 def _guest_hub(guest: str, hub: str, name: str, *, add: bool) -> dict[str, Json]:
@@ -717,7 +732,7 @@ async def _profiles_held(lab: Lab, targets: Targets) -> AsyncGenerator[None]:
 
 @pytest.mark.live_write
 async def test_two_profiles_each_take_the_others_edge_as_hub_of_a_segment_in_one_save(
-    lab: Lab,
+    lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     targets = await _targets(lab)
     guest = await _guest(lab)
@@ -738,38 +753,44 @@ async def test_two_profiles_each_take_the_others_edge_as_hub_of_a_segment_in_one
     gone: Documents = {first: _guest_gone(guest.name), second: _guest_gone(guest.name)}
     removed = False
     left: list[str] = []
-    async with _profiles_held(lab, targets):
-        try:
-            planned = await _plan(lab, configurations=documents(add=True))
-            shape = _shape(planned)
-            check(
-                len(shape) == 3
-                and shape[1] == ["enable", "enable"]
-                and shape[2] == ["deviceSettings", "deviceSettings"],
-                f"the rounds are {shape}",
-            )
-            _ = await _save(lab, planned)
-            held = documents(add=False)
-            check(not await _rounds(lab, configurations=held), "the cycle plans rounds")
-            for target in (first, second):
+    try:
+        async with _profiles_held(lab, targets):
+            try:
+                planned = await _plan(lab, configurations=documents(add=True))
+                shape = _shape(planned)
                 check(
-                    not await _rounds(lab, configurations={target: held[target]}),
-                    "a profile alone plans rounds after a fresh read",
+                    len(shape) == 3
+                    and shape[1] == ["enable", "enable"]
+                    and shape[2] == ["deviceSettings", "deviceSettings"],
+                    f"the rounds are {shape}",
                 )
-            planned = await _plan(lab, configurations=gone)
-            _check_removal(planned)
-            _ = await _save(lab, planned)
-            removed = True
-        finally:
-            if not removed:
-                left = await _disable_all(lab, pairs, guest)
-    left += await _remove_made(lab)
-    await _left_as_found(lab, left)
+                _ = await _save(lab, planned)
+                held = documents(add=False)
+                check(
+                    not await _rounds(lab, configurations=held),
+                    "the cycle plans rounds",
+                )
+                for target in (first, second):
+                    check(
+                        not await _rounds(lab, configurations={target: held[target]}),
+                        "a profile alone plans rounds after a fresh read",
+                    )
+                planned = await _plan(lab, configurations=gone)
+                _check_removal(planned)
+                _ = await _save(lab, planned)
+                removed = True
+            finally:
+                if not removed:
+                    left = await _disable_all(lab, pairs, guest)
+    finally:
+        left += await _remove_made(lab)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
 
 
 @pytest.mark.live_write
 async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_profile(
-    lab: Lab,
+    lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     if os.environ.get(HUB_ON_NEW_EDGE_ENV, "").strip() != "yes":
         pytest.skip(
@@ -807,39 +828,44 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
     }
     removed = False
     left: list[str] = []
-    async with _profiles_held(lab, targets):
-        try:
-            planned = await _plan(
-                lab, creates=creates, configurations=documents(add=True)
-            )
-            shape = _shape(planned)
-            check(
-                len(shape) == 3
-                and shape[0].count("edge create") == 2
-                and shape[1] == ["enable", "enable"],
-                f"the rounds are {shape}",
-            )
-            _ = await _save(lab, planned)
-            check(
-                not await _rounds(
-                    lab, creates=creates, configurations=documents(add=False)
-                ),
-                "the cycle plans rounds after its save",
-            )
-            planned = await _plan(lab, creates=dropped, configurations=gone)
-            _check_removal(planned)
-            deletes = _round_of(planned, "edge delete")
-            check(
-                bool(deletes)
-                and max(_round_of(planned, "deviceSettings")) < min(deletes),
-                f"the rounds are {_shape(planned)}",
-            )
-            _ = await _save(lab, planned)
-            removed = True
-        finally:
-            if not removed:
-                made = sorted(run_of(lab.client).edges)
-                pairs = [(p, e) for p in (targets.first, targets.second) for e in made]
-                left = await _disable_all(lab, pairs, guest)
-    left += await _remove_made(lab)
-    await _left_as_found(lab, left)
+    try:
+        async with _profiles_held(lab, targets):
+            try:
+                planned = await _plan(
+                    lab, creates=creates, configurations=documents(add=True)
+                )
+                shape = _shape(planned)
+                check(
+                    len(shape) == 3
+                    and shape[0].count("edge create") == 2
+                    and shape[1] == ["enable", "enable"],
+                    f"the rounds are {shape}",
+                )
+                _ = await _save(lab, planned)
+                check(
+                    not await _rounds(
+                        lab, creates=creates, configurations=documents(add=False)
+                    ),
+                    "the cycle plans rounds after its save",
+                )
+                planned = await _plan(lab, creates=dropped, configurations=gone)
+                _check_removal(planned)
+                deletes = _round_of(planned, "edge delete")
+                check(
+                    bool(deletes)
+                    and max(_round_of(planned, "deviceSettings")) < min(deletes),
+                    f"the rounds are {_shape(planned)}",
+                )
+                _ = await _save(lab, planned)
+                removed = True
+            finally:
+                if not removed:
+                    made = sorted(run_of(lab.client).edges)
+                    pairs = [
+                        (p, e) for p in (targets.first, targets.second) for e in made
+                    ]
+                    left = await _disable_all(lab, pairs, guest)
+    finally:
+        left += await _remove_made(lab)
+        remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)

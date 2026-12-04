@@ -1223,6 +1223,7 @@ class LiveRun:
     (``take_unanswered``). An entry goes when its block closes: a module that a
     later block finds there is not known to be this run's.
     """
+    enterprise_id: int | None = None
     target_profiles: dict[int, int] = field(default_factory=dict[int, int])
     marked_edges: set[int] = field(default_factory=set[int])
     edges: set[int] = field(default_factory=set[int])
@@ -1277,14 +1278,27 @@ class LiveRun:
             )
         )
 
+    def _own_enterprise(self, request: object) -> bool:
+        held = getattr(request, "enterprise_id", MISSING)
+        return held == (MISSING if self.enterprise_id is None else self.enterprise_id)
+
     def may_create_profile(self, request: CreateProfile) -> bool:
-        return self._may_write_own() and _synthetic(request.name)
+        return (
+            self._may_write_own()
+            and _synthetic(request.name)
+            and self._own_enterprise(request)
+        )
 
     def may_delete_profile(self, request: DeleteConfiguration) -> bool:
         return self._may_write_own() and request.id_ in self.profiles
 
-    def may_insert_object(self, name: object) -> bool:
-        return self._may_write_own() and _synthetic(name)
+    def may_insert_object(self, request: object) -> bool:
+        return (
+            self._may_write_own()
+            and _synthetic(getattr(request, "name", MISSING))
+            and self._own_enterprise(request)
+            and getattr(request, "edge_id", MISSING) is MISSING
+        )
 
     def may_change_object(
         self, family: ObjectFamily, object_id: object, name: object = MISSING
@@ -1709,7 +1723,7 @@ def _object_writes(
         return None
 
     return [
-        (insert, lambda request: run.may_insert_object(request.name), made),
+        (insert, run.may_insert_object, made),
         (
             update,
             lambda request: run.may_change_object(
@@ -1717,7 +1731,14 @@ def _object_writes(
             ),
             kept,
         ),
-        (delete, lambda request: run.may_change_object(family, request.id_), gone),
+        (
+            delete,
+            lambda request: (
+                getattr(request, "logical_id", MISSING) is MISSING
+                and run.may_change_object(family, request.id_)
+            ),
+            gone,
+        ),
     ]
 
 
@@ -2051,6 +2072,7 @@ async def connect() -> AsyncGenerator[VcoClient]:
 
 async def discover_lab(client: VcoClient, enterprise_id: int | None) -> Lab:
     run = run_of(client)
+    run.enterprise_id = enterprise_id
     run.access = await check_write_access(client, enterprise_id)
     profiles = await list_profiles(client, enterprise_id)
     for entry in profiles:
