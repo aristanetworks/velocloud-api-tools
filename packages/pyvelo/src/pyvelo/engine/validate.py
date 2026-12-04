@@ -313,6 +313,13 @@ def _provided_value(
     return None if found is None else found[1]
 
 
+def _referred(refers: RefersTo, place: Place, value: Json) -> Json:
+    if refers.at is None:
+        return value
+    found = read_attr(place, value, refers.at)
+    return None if found is None else found[1]
+
+
 def _objects_below(node: Node, seen: set[type]) -> list[Object]:
     match node:
         case Object() if node.cls not in seen:
@@ -358,6 +365,12 @@ def judged(name: str, layer: Layer | None, given: Sets) -> bool:
     if name == PORT:
         return (PORT, None) in given
     return True
+
+
+def _judged(refers: RefersTo, layer: Layer | None, given: Sets) -> bool:
+    if refers.if_loaded and (refers.set, None) not in given:
+        return False
+    return judged(refers.set, layer, given)
 
 
 @final
@@ -599,11 +612,14 @@ class _Walk:
         if is_list(held) and chosen is not None and isinstance(chosen.node, List):
             keyed = _Keyed(chosen, held, self.scope)
             values = [
-                ((*trail, functools.partial(keyed.step, i)), item)
+                (
+                    (*trail, functools.partial(keyed.step, i)),
+                    _referred(refers, item_place(chosen, AtStep(i)), item),
+                )
                 for i, item in enumerate(held)
             ]
         else:
-            values = [(trail, held)]
+            values = [(trail, _referred(refers, place, held))]
         beside = _beside(refers, within)
         in_use = not self.unused
         self.pending.extend(
@@ -771,7 +787,7 @@ class _Walk:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
-            if not judged(refers.set, self.scope.layer, given):
+            if not _judged(refers, self.scope.layer, given):
                 continue
             if not whole and refers.set not in named:
                 continue
@@ -836,7 +852,7 @@ def located(
     referred: list[Located] = []
     for pending in walk.pending:
         refers = pending.refers
-        if given is not None and not judged(refers.set, scope.layer, given):
+        if given is not None and not _judged(refers, scope.layer, given):
             continue
         member = _member(pending.value)
         if member is not None:

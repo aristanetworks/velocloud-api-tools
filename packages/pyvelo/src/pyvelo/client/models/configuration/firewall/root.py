@@ -22,7 +22,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import DefaultingScalar, KeyField
 from pyvelo.core.layers import L
-from pyvelo.engine.annotations import Layering, Member, Presence
+from pyvelo.engine.annotations import Layering, Member, Presence, RefersTo
 
 from .rules import FirewallInboundRule, FirewallInboundRuleV6
 from .security_features import NetworkProtectionSettings, SecurityFeatureSettings
@@ -68,6 +68,7 @@ class FirewallData(Layered[L]):
     segments: Annotated[
         list[FirewallSegment[L]],
         KeyField("segment.name", alt="segment.segment_id", lasting=True),
+        RefersTo("segment_name", at="segment.name", if_loaded=True),
     ] = Field(default_factory=list)
     syslog_forwarding: Annotated[
         Inheritable[Annotated[bool, DefaultingScalar(bool, default=False)]],

@@ -130,6 +130,8 @@ class RefersTo:
     scope: str | None = None
     segment_at: str | None = None
     beside: str | None = None
+    at: str | None = None
+    if_loaded: bool = False
 
 
 @dataclass(frozen=True, slots=True)

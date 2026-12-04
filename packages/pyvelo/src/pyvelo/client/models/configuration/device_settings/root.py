@@ -376,6 +376,7 @@ class DeviceSettingsData(VcoModel):
         list[DeviceSegment],
         KeyField("segment.name", alt="segment.segment_id", lasting=True),
         Provides("segment", key="segment.segment_id"),
+        rules.Provides("segment_name", key="segment.name"),
     ]
     snmp: Annotated[
         EdgeSnmp | MISSING, ContextDefault(edge=MISSING, profile=EdgeSnmp)
