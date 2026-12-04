@@ -59,6 +59,7 @@ from pyvelo.engine.normalize import (
     is_owned,
     new_item_id_field,
     own_order,
+    written_form,
 )
 from pyvelo.engine.owned import OwnedIndex, Owns, owned_index
 from pyvelo.engine.pairing import (
@@ -977,6 +978,7 @@ class Reader:
             raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
         if isinstance(value, str):
             value = _typed(slot.here.node, value)
+        value = written_form(slot.named, value)
         if isinstance(value, str) and is_name(slot.named, value):
             return self.resolved(slot, value)
         return value

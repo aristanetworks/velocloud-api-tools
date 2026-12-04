@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
 
 from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
@@ -18,6 +19,21 @@ class Default:
 class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
+
+
+def ipv6_text(value: Json) -> Json:
+    """An IPv6 address or prefix in compressed lower-case form; else the value."""
+    if not isinstance(value, str) or ":" not in value:
+        return value
+    try:
+        if "/" in value:
+            return IPv6Interface(value).with_prefixlen
+        return str(IPv6Address(value))
+    except ValueError:
+        return value
+
+
+IPV6_TEXT = Equivalent("ipv6", ipv6_text)
 
 
 @dataclass(frozen=True, slots=True)

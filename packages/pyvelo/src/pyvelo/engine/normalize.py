@@ -193,6 +193,12 @@ def _ipv6(text: str) -> str:
         return text
 
 
+def written_form(field: Field, value: Json) -> Json:
+    """*value* in the form *field*'s ``Equivalent`` gives, as it is sent."""
+    equivalent = field.annotation(Equivalent)
+    return value if equivalent is None else equivalent.canon(value)
+
+
 def canon(place: Place, value: Json, scope: Scope) -> Json:
     equivalent = None if place.field is None else place.field.annotation(Equivalent)
     out = value if equivalent is None else equivalent.canon(value)
