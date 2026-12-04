@@ -15,6 +15,7 @@ from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MISSING
 from pyvelo.engine.views import (
+    ListNode,
     ViewWriteError,
     effective_of,
     items,
@@ -332,3 +333,7 @@ def test_segment_entry_selects_a_view_entry_by_name_and_refuses_a_plain_model() 
     assert segment_entry(viewed, "Guest").segment.segment_id == 1
     with pytest.raises(TypeError, match="takes a module node"):
         _ = segment_entry(_Plain([]), "Guest")
+
+
+def test_a_list_node_offers_no_segment_of_its_own() -> None:
+    assert not hasattr(ListNode, "segment")

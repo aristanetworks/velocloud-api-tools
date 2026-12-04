@@ -623,9 +623,7 @@ def test_an_added_hubs_row_carries_the_roles_it_already_holds() -> None:
     bridge = RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "bridge")
     documents: Json = {"deviceSettings": {"segments": {GLOBAL[1]: hub_added(HUB_A)}}}
     assert isinstance(documents, dict)
-    found = _settings_plan(
-        (), {}, documents, {bridge: _role_of(HUB_A)}, (HUB_A,)
-    )
+    found = _settings_plan((), {}, documents, {bridge: _role_of(HUB_A)}, (HUB_A,))
     written = _settings_written(found)
     assert written.refs is not None
     rows: Any = written.refs[HUB_ROWS]

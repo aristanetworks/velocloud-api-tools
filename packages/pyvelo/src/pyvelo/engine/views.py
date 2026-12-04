@@ -452,8 +452,7 @@ class ListNode(Node):
     def move_item(self, selector: str | int, **options: object) -> None:
         _ = self._write("move_item", selector, **options)
 
-    def segment(self, name: str) -> object:
-        """The segment entry called *name*; an edge draft adds one its layer lacks."""
+    def _segment(self, name: str) -> object:
         if self._at.scope.layer == "edge" and self.position(name) is None:
             _ = self._write("add_segment", name)
         return self.select_item(name)
@@ -719,7 +718,7 @@ def segment_entry[S](module: _Segmented[S], name: str) -> S:
         raise TypeError(
             f"segment_entry() takes a module node, not {type(module).__name__}"
         )
-    return cast("S", listed.segment(name))
+    return cast("S", listed._segment(name))  # pyright: ignore[reportPrivateUsage] (only segment_entry may add a segment)
 
 
 def node(at: At) -> object:
