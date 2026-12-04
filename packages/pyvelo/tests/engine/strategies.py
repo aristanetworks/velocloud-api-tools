@@ -741,13 +741,40 @@ def _generic_ike_key_read_as_zscaler(
     )
 
 
-def _v6_static_route_destination(steps: tuple[Step, ...]) -> bool:
+def _v6_destination_unprefixed(
+    root: Object, steps: tuple[Step, ...], s: Json, t: Json, scope: Scope
+) -> bool:
     wires = [x.wire for x in steps[-5:] if isinstance(x, FieldStep)]
-    return (
-        len(steps) >= 5
-        and isinstance(steps[-2], ItemStep)
-        and wires == ["routes", "staticV6", "destination"]
+    if len(steps) < 5 or not isinstance(steps[-2], ItemStep):
+        return False
+    if wires != ["routes", "staticV6", "destination"]:
+        return False
+    found = _stored_at(root, steps[:-1], s, scope) or _stored_at(
+        root, steps[:-1], t, scope
     )
+    route = None if found is None else found[1]
+    destination = route.get("destination") if is_dict(route) else None
+    return isinstance(destination, str) and "/" not in destination
+
+
+def _without_default_refs(node: Node, value: Json, scope: Scope) -> Json:
+    nodes = list(flat([node]))
+    if is_list(value):
+        items = [n.item for n in nodes if isinstance(n, List)]
+        if not items:
+            return value
+        return [_without_default_refs(items[0], v, scope) for v in value]
+    if not is_dict(value):
+        return value
+    objects = [o for n in nodes for o in node_objects(n)]
+    kept: dict[str, Json] = {}
+    for key, held in value.items():
+        field = next((f for o in objects if (f := o.by_key(key)) is not None), None)
+        if field is None:
+            kept[key] = held
+        elif key != "ref" or default_of(field, scope) != held:
+            kept[key] = _without_default_refs(field.node, held, scope)
+    return kept
 
 
 def fills_a_default_ref(
@@ -755,24 +782,25 @@ def fills_a_default_ref(
 ) -> bool:
     if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
         return False
-    if not is_dict(edit.after) or "ref" not in edit.after:
+    after = edit.after
+    if not is_dict(after):
         return False
-    ref = edit.after["ref"]
-    if not any(
-        (field := obj.by_key("ref")) is not None and default_of(field, scope) == ref
-        for found in fields_at(root, edit.path)
-        for obj in node_objects(found.node)
-    ):
-        return False
-    rest = {k: v for k, v in edit.after.items() if k != "ref"}
-    return held.unheld([Set(edit.path, edit.before, rest)]) == []
+    for found in fields_at(root, edit.path):
+        rest = _without_default_refs(found.node, after, scope)
+        if not same_json(rest, after) and not held.unheld(
+            [Set(edit.path, edit.before, rest)]
+        ):
+            return True
+    return False
 
 
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
-    if error.rule == "duplicate" and _v6_static_route_destination(error.path.steps):
+    if error.rule == "duplicate" and _v6_destination_unprefixed(
+        root, error.path.steps, s, t, scope
+    ):
         return True
     if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
         root, error.path.steps, s, t, scope

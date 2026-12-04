@@ -911,6 +911,29 @@ def test_a_css_provider_built_by_a_document_sends_only_what_is_stated() -> None:
     strict=True,
     raises=AssertionError,
     reason=(
+        "a reading fault, atypical: a document giving a profile segment that holds "
+        "no VPN section its VPN settings and edge hubs builds that section and its "
+        "edge hub object each with its default ref, which the document never "
+        "states; a profile always holds its VPN section; the document laws leave "
+        "this shape out"
+    ),
+)
+def test_a_vpn_section_with_hubs_built_by_a_document_sends_only_what_is_stated() -> (
+    None
+):
+    scope = Scope("profile", "deviceSettings")
+    stored = _ds(_seg(0))
+    vpn: Json = {"enabled": True, "edgeToEdgeHub": {"vpnHubs": []}}
+    doc: Json = {"segments": {"S0": {"vpn": vpn}}}
+    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
         "a reading fault, atypical: a later document giving a profile segment that "
         "holds no VPN section its VPN settings builds that section with its default "
         "ref, which neither document states; a profile always holds its VPN "

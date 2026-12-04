@@ -34,11 +34,19 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+)
 from pyvelo.engine.normalize import default_of, own_order
 from pyvelo.engine.owned import OwnedPlace, parse_reset
 from pyvelo.engine.pairing import value_at
-from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
@@ -1130,28 +1138,48 @@ def _unheld_and_unnamed(case: ThreeWayCase, payload: Json) -> tuple[list[Edit], 
     return left, any(not stating.holds(edit) for edit in sent)
 
 
-def _renames_into_a_deleted_name(doc: Json) -> bool:
-    if isinstance(doc, list):
-        return any(_renames_into_a_deleted_name(x) for x in doc)
+def _renames_into_a_deleted_name(
+    root: Object, doc: Json, stored: Json, scope: Scope, at: Path | None = None
+) -> bool:
+    at = at or Path(())
     if not is_dict(doc):
         return False
+    held = value_at(root, stored, at, scope=scope) if at.steps else stored
+    place = place_at(root, stored, at, scope) if at.steps else None
+    if not is_list(held) or place is None:
+        return any(
+            _renames_into_a_deleted_name(root, v, stored, scope, at.child(FieldStep(k)))
+            for k, v in doc.items()
+            if is_dict(held) and k in held
+        )
     deleted = {
         k.strip('"') for k, v in doc.items() if is_dict(v) and v.get("_op") == "delete"
     }
-    renamed = any(
-        is_dict(v)
-        and isinstance(name := v.get("name"), str)
-        and name in deleted
-        and name != k.strip('"')
-        for k, v in doc.items()
+    below: list[tuple[Json, Path]] = []
+    for k, v in doc.items():
+        index = pairing.select(place, held, k, scope)
+        if index is None:
+            continue
+        item = at.child(AtStep(index))
+        name = v.get("name") if is_dict(v) else None
+        if (
+            isinstance(name, str)
+            and name in deleted
+            and name != k.strip('"')
+            and pairing.alt_of(place, held[index], scope) not in (None, "")
+        ):
+            return True
+        below.append((v, item))
+    return any(
+        _renames_into_a_deleted_name(root, v, stored, scope, item) for v, item in below
     )
-    return renamed or any(_renames_into_a_deleted_name(v) for v in doc.values())
 
 
 @PROPERTY_SETTINGS
 @given(three_way_cases(LOOKUP))
 def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
-    if _renames_into_a_deleted_name(case[3]):
+    root, ctx, _, after, stored, _ = case
+    if _renames_into_a_deleted_name(root, after, stored, ctx.scope):
         event("a rename into a name the same document deletes (a pinned defect)")
         return
     change = _three_way(case)
