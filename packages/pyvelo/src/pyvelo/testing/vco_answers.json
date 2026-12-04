@@ -90,6 +90,23 @@
         }
       },
       "source": "store, before recording"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "edge hub row without segmentLogicalId",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {"code": "DS00000010", "path": "segment.1.vpn.edge2EdgeHubs"},
+            {"code": "DS00000020", "path": "segment.1.vpn.edge2EdgeHubs.vpnHubs"}
+          ],
+          "warning": []
+        }
+      },
+      "source": "recorded 2026-12-04"
     }
   ]
 }

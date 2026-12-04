@@ -55,6 +55,7 @@ class _Listed:
     name: str
     path: Path
     segment_object: int | None
+    segment_logical: str | None
 
 
 def _objects(field: Field) -> tuple[Object, ...]:
@@ -143,6 +144,7 @@ def _listed(
                     listed if isinstance(listed, str) else "",
                     where.child(ItemStep(logical_id)),
                     None if fact is None else fact.object_id,
+                    None if fact is None else fact.logical_id,
                 )
 
 
@@ -157,6 +159,7 @@ def _entry(
         "configurationId": key.configuration_id,
         "segmentId": key.segment_id,
         "segmentObjectId": listed.segment_object,
+        "segmentLogicalId": listed.segment_logical,
         "role": key.role,
         "targetId": target,
     }
@@ -191,6 +194,11 @@ def _looked_up(listed: _Listed, facts: Facts) -> Json | Finding:
             "segment_id": listed.key.segment_id,
         }
         return Finding(Path(()), listed.path, "unknown_segment", "refusal", data)
+    if listed.segment_logical is None:
+        data = {"hub": listed.key.hub, "segment_id": listed.key.segment_id}
+        return Finding(
+            Path(()), listed.path, "segment_logical_id_unknown", "refusal", data
+        )
     found = _found(listed, facts)
     if found is None:
         return _refused(listed, "unknown_hub", {})
@@ -374,6 +382,17 @@ def _service(key: RoleKey, entry: dict[str, Json], facts: Facts) -> Json:
     return _answer(key) if found is None else found.object_id
 
 
+def _row_roles(key: RoleKey, roles: Mapping[RoleKey, Json]) -> Json:
+    return {
+        wire: replace(key, role=role) in roles
+        for role, wire in (
+            ("hub", "edgeHub"),
+            ("bridge", "edgeToEdgeBridge"),
+            ("backhaul", "backHaulEdge"),
+        )
+    }
+
+
 def hub_rows(
     roles: Mapping[RoleKey, Json], module_id: int | None, facts: Facts
 ) -> Mapping[RowKey, Json]:
@@ -391,5 +410,8 @@ def hub_rows(
         row["enterpriseObjectId"] = _service(key, entry, facts)
         row["ref"] = ref
         row["segmentObjectId"] = entry.get("segmentObjectId")
+        row["segmentLogicalId"] = entry.get("segmentLogicalId")
+        if kind == "edge":
+            row["data"] = {"logicalId": key.hub, "roles": _row_roles(key, roles)}
         rows[RowKey(ref, key.hub, key.segment_id)] = row
     return rows

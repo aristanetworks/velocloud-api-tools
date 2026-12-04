@@ -4,6 +4,7 @@ import pytest
 from engine_save_support import (
     BRANCH_EDGE,
     GLOBAL_NAME,
+    hub_b_on_a_profile_without_global,
     hub_world,
     in_global,
     profile_with_a_used_hub,
@@ -33,6 +34,25 @@ GUEST_WITH_HUB: Final[Any] = {
                     "enabled": True,
                     "vpn_hubs": {
                         HUB_A.logical_id: {"name": HUB_A.name, "type": "edgeHub"}
+                    },
+                },
+            }
+        }
+    }
+}
+GUEST_WITH_HUB_B: Final[Any] = {
+    "segments": {
+        GUEST[1]: {
+            "vpn": {
+                "enabled": True,
+                "hub_edges": {
+                    "enabled": True,
+                    "vpn_hubs": {
+                        HUB_B.logical_id: {
+                            "_op": "add",
+                            "name": HUB_B.name,
+                            "type": "edgeHub",
+                        }
                     },
                 },
             }
@@ -113,6 +133,30 @@ async def test_a_hub_added_to_a_new_segment_is_written_enabled_and_its_row_writt
         await pipeline.load_profile(CONFIG), GUEST_WITH_HUB, at="deviceSettings"
     )
     assert (await pipeline.plan(fresh)).plan.rounds == ()
+
+
+async def test_a_hub_added_sends_its_row_with_the_segment_logical_id_and_roles() -> (
+    None
+):
+    client = await profile_with_a_used_hub()
+    hub_b_on_a_profile_without_global(client)
+    client.store.vpn_check = True
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), GUEST_WITH_HUB_B, at="deviceSettings"
+    )
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+    assert result.ok
+    assert [m for m, _ in sent(client) if m != MODULES] == [ENABLE, UPDATE]
+    *_, (_, last) = [(m, p) for m, p in client.store.requests if m == UPDATE]
+    rows = last["_update"]["refs"]["deviceSettings:vpn:edgeHub"]
+    (row,) = [r for r in rows if r["segmentObjectId"] == GUEST[3]]
+    assert row["segmentLogicalId"] == GUEST[2]
+    assert row["data"] == {
+        "logicalId": HUB_B.logical_id,
+        "roles": {"edgeHub": True, "edgeToEdgeBridge": False, "backHaulEdge": False},
+    }
 
 
 async def test_a_hub_in_use_removed_is_refused_naming_its_edges_and_nothing_is_sent() -> (  # noqa: E501 (a long test name)
