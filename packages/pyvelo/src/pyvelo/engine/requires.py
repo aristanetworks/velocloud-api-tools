@@ -1032,6 +1032,7 @@ def jobs_of(
     state: Simulated,
     *,
     objects: StoredRows | None = None,
+    address: str | None = None,
 ) -> Jobs:
     """The jobs of *pending* and *roles*, where they start, and what cannot be bound."""
     config = configuration_of(state, roles)
@@ -1060,7 +1061,7 @@ def jobs_of(
     ]
     placed, unplaced = _placed_in_items(edited.jobs, edited.unplaced)
     every.extend(EditJob(job.edit, job.path, job.job) for job in placed)
-    return Jobs(
+    made = Jobs(
         tuple(every),
         start,
         ends,
@@ -1071,3 +1072,75 @@ def jobs_of(
         state.layer,
         _unassigned(ends, config, state.facts, found),
     )
+    return made if address is None else _Addressed(address, config).jobs(made)
+
+
+@dataclass(frozen=True, slots=True)
+class _Addressed:
+    """One configuration's jobs among others: its modules and set members named."""
+
+    address: str
+    config: int | None
+
+    def target(self, name: str) -> str:
+        return f"{self.address}.{name}" if name in MODULE_ROOTS else name
+
+    def fact(self, fact: Fact) -> Fact:
+        if isinstance(fact, SetMember) and fact.configuration is None:
+            return replace(fact, configuration=self.config)
+        return fact
+
+    def pointing(self, held: tuple[Fact, Pointer]) -> tuple[Fact, Pointer]:
+        fact, pointer = held
+        return self.fact(fact), replace(pointer, target=self.target(pointer.target))
+
+    def facts(self, found: Sequence[Fact]) -> tuple[Fact, ...]:
+        return tuple(dict.fromkeys(self.fact(f) for f in found))
+
+    def job(self, job: Job[Fact, Pointer]) -> Job[Fact, Pointer]:
+        return replace(
+            job,
+            target=self.target(job.target),
+            needs_before=self.facts(job.needs_before),
+            needs_at_write=self.facts(job.needs_at_write),
+            creates=frozenset(self.fact(f) for f in job.creates),
+            deletes=self.facts(job.deletes),
+            stops_pointing=frozenset(self.pointing(p) for p in job.stops_pointing),
+            starts_pointing=tuple(
+                dict.fromkeys(self.pointing(p) for p in job.starts_pointing)
+            ),
+        )
+
+    def pointers(
+        self, found: Mapping[Fact, Sequence[Pointer]]
+    ) -> dict[Fact, tuple[Pointer, ...]]:
+        moved: dict[Fact, dict[Pointer, None]] = {}
+        for fact, held in found.items():
+            into = moved.setdefault(self.fact(fact), {})
+            for pointer in held:
+                into[replace(pointer, target=self.target(pointer.target))] = None
+        return {fact: tuple(held) for fact, held in moved.items()}
+
+    def own(self, units: Mapping[str, Json]) -> dict[str, Json]:
+        prefix = f"{self.address}."
+        return {
+            name.removeprefix(prefix): unit
+            for name, unit in units.items()
+            if name.startswith(prefix)
+        }
+
+    def jobs(self, made: Jobs) -> Jobs:
+        start = made.start
+        return Jobs(
+            tuple(EditJob(j.edit, j.path, self.job(j.job)) for j in made.jobs),
+            Start(start.exists, self.pointers(start.pointers), start.call_targets),
+            {self.target(m): ends for m, ends in made.ends.items()},
+            made.config,
+            tuple((self.target(m), found) for m, found in made.unbound),
+            tuple(
+                replace(u, module=self.target(u.module), fact=self.fact(u.fact))
+                for u in made.unplaced
+            ),
+            lambda units: self.pointers(made.pointers(self.own(units))),
+            made.layer,
+        )

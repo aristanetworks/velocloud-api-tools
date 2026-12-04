@@ -1,0 +1,260 @@
+"""One save over several configurations and enterprise objects, ordered together."""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import Literal
+
+from pyvelo.engine.configuration import Prepared, Unit, prepare_configuration
+from pyvelo.engine.diff import Edit
+from pyvelo.engine.emit import (
+    SaveStep,
+    Target,
+    emit_save,
+    unbound_refusals,
+    unplaced_refusals,
+)
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding, refusals
+from pyvelo.engine.jobs import EditJob, Pointer
+from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.objects import (
+    ObjectPlan,
+    object_jobs,
+    stored_rows,
+    unit_step,
+)
+from pyvelo.engine.order import Start, order
+from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.records import Context
+from pyvelo.engine.requires import (
+    Exists,
+    Fact,
+    HubListed,
+    Jobs,
+    RoleEnabled,
+    SegmentOn,
+    SetMember,
+    StoredRows,
+    jobs_of,
+)
+from pyvelo.engine.roles import ROLE_UNIT, RoleEdit, RoleKey
+from pyvelo.engine.schedule import Plan, SimState
+from pyvelo.engine.schema import MODULE_ROOTS
+
+_NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigurationPart:
+    kind: Literal["edge", "profile"]
+    configuration_id: int
+    units: Mapping[str, Unit]
+    documents: Mapping[str, Json]
+    profile: Mapping[str, Json] | None = None
+    before: Mapping[str, Json] | None = None
+    stored_roles: Mapping[RoleKey, Json] = _NO_ROLES
+
+
+def _address(configuration_id: int) -> str:
+    return f"configurations[{configuration_id}]"
+
+
+def _addressed(found: Finding, address: str | None) -> Finding:
+    steps = found.unit.steps
+    head = steps[0] if steps else None
+    if address is None or not isinstance(head, FieldStep):
+        return found
+    if head.wire not in MODULE_ROOTS:
+        return found
+    unit = Path((FieldStep(f"{address}.{head.wire}"), *steps[1:]))
+    return replace(found, unit=unit)
+
+
+def _configuration_of(fact: Fact) -> int | None:
+    match fact:
+        case SegmentOn(configuration=config):
+            return config
+        case RoleEnabled(key=key) | HubListed(key=key):
+            return key.configuration_id
+        case SetMember(configuration=config):
+            return config
+        case _:
+            return None
+
+
+def _router(
+    made: Sequence[tuple[int, Jobs]], other: Callable[[Fact], bool]
+) -> Callable[[Fact], bool]:
+    by_config: dict[int | None, Callable[[Fact], bool]] = {
+        config: jobs.start.exists for config, jobs in made
+    }
+    rest = made[0][1].start.exists if len(made) == 1 else other
+
+    def exists(fact: Fact) -> bool:
+        return by_config.get(_configuration_of(fact), rest)(fact)
+
+    return exists
+
+
+def _names(rows: StoredRows | None) -> dict[str, frozenset[str]]:
+    return {
+        kind: frozenset(
+            name
+            for row in held
+            if is_dict(row) and isinstance(name := row.get("name"), str)
+        )
+        for kind, held in (rows or {}).items()
+    }
+
+
+def _shifted(
+    job: EditJob[Edit | RoleEdit, Fact], offset: int
+) -> EditJob[Edit | RoleEdit, Fact]:
+    if not job.job.after:
+        return job
+    after = frozenset(at + offset for at in job.job.after)
+    return EditJob(job.edit, job.path, replace(job.job, after=after))
+
+
+@dataclass(slots=True)
+class _Joined:
+    jobs: list[EditJob[Edit | RoleEdit, Fact]]
+    pointers: dict[Fact, tuple[Pointer, ...]]
+    units: dict[str, Json]
+    targets: dict[str, Target]
+    touched: list[str]
+
+    def add(
+        self, address: str | None, part: ConfigurationPart, ready: Prepared, made: Jobs
+    ) -> None:
+        offset = len(self.jobs)
+        self.jobs.extend(_shifted(job, offset) for job in made.jobs)
+        for fact, held in made.start.pointers.items():
+            self.pointers[fact] = (*self.pointers.get(fact, ()), *held)
+        config = None if address is None else part.configuration_id
+        for module, unit in ready.state.units.items():
+            name = module if address is None else f"{address}.{module}"
+            self.units[name] = unit
+            self.targets[name] = Target(module, ready.state.layer, config)
+        self.touched.extend(
+            module if address is None else f"{address}.{module}"
+            for module in ready.touched
+        )
+
+
+def _prepared(
+    parts: Sequence[ConfigurationPart],
+    facts: Facts,
+    ctx: Context,
+    in_use: Literal["refuse", "warn"],
+    address: Callable[[int], str | None],
+) -> tuple[list[tuple[ConfigurationPart, Prepared]], list[Finding]]:
+    found: list[tuple[ConfigurationPart, Prepared]] = []
+    findings: list[Finding] = []
+    for part in parts:
+        made = prepare_configuration(
+            part.kind,
+            part.configuration_id,
+            part.units,
+            part.documents,
+            facts,
+            ctx,
+            profile=part.profile,
+            before=part.before,
+            stored_roles=part.stored_roles,
+            in_use=in_use,
+        )
+        at = address(part.configuration_id)
+        findings.extend(_addressed(f, at) for f in made.findings)
+        if not isinstance(made, Plan):
+            found.append((part, made))
+    return found, findings
+
+
+def _reread(
+    made: Sequence[Jobs],
+) -> Callable[[Mapping[str, Json]], Mapping[Fact, Sequence[Pointer]]]:
+    def reread(units: Mapping[str, Json]) -> Mapping[Fact, Sequence[Pointer]]:
+        found: dict[Fact, tuple[Pointer, ...]] = {}
+        for jobs in made:
+            for fact, held in jobs.pointers(units).items():
+                found[fact] = (*found.get(fact, ()), *held)
+        return found
+
+    return reread
+
+
+def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read against and how)
+    parts: Sequence[ConfigurationPart],
+    objects: ObjectPlan,
+    facts: Facts,
+    ctx: Context,
+    *,
+    in_use: Literal["refuse", "warn"] = "refuse",
+    enterprise_id: int | None = None,
+) -> Plan[SaveStep]:
+    """The rounds that take every part and object to its documents, or the refusals."""
+    qualified = len(parts) > 1 or bool(objects.units)
+
+    def address(config: int) -> str | None:
+        return _address(config) if qualified else None
+
+    prepared, findings = _prepared(parts, facts, ctx, in_use, address)
+    findings = [*objects.findings, *findings]
+    if refusals(findings):
+        return Plan((), tuple(findings))
+    rows = stored_rows(objects)
+    made = [
+        (
+            part.configuration_id,
+            jobs_of(
+                ready.pending,
+                ready.roles,
+                ready.state,
+                objects=rows,
+                address=address(part.configuration_id),
+            ),
+        )
+        for part, ready in prepared
+    ]
+    unbound = [found for _, jobs in made for found in jobs.unbound]
+    if unbound:
+        return Plan((), (*findings, *unbound_refusals(unbound)))
+    unplaced = [found for _, jobs in made for found in jobs.unplaced]
+    if unplaced:
+        return Plan((), (*findings, *unplaced_refusals(unplaced)))
+    joined = _Joined([], {}, {}, {}, [])
+    for (part, ready), (_, jobs) in zip(prepared, made, strict=True):
+        joined.add(address(part.configuration_id), part, ready, jobs)
+    joined.jobs.extend(
+        EditJob(j.edit, j.path, j.job) for j in object_jobs(objects, _names(rows))
+    )
+    roles = {k: v for _, r in prepared for k, v in r.state.roles.items()}
+    rest = Exists(SimState({}, roles, facts, "profile"), None, objects=rows)
+    start = Start(
+        _router(made, rest) if made else rest,
+        joined.pointers,
+        frozenset({ROLE_UNIT}),
+    )
+    emitted = emit_save(
+        order([each.job for each in joined.jobs], start),
+        joined.jobs,
+        joined.units,
+        ends={name: ends for _, jobs in made for name, ends in jobs.ends.items()},
+        config=made[0][1].config if len(made) == 1 else None,
+        enterprise_id=enterprise_id,
+        touched=joined.touched,
+        reread=_reread([jobs for _, jobs in made]),
+        layer=prepared[0][0].kind if prepared else "profile",
+        targets=joined.targets,
+        objects={
+            name: unit_step(unit) for name, unit in objects.units.items() if unit.edits
+        },
+    )
+    return Plan(
+        emitted.rounds,
+        (*findings, *emitted.findings),
+        emitted.must_precede,
+        emitted.exclusive,
+    )

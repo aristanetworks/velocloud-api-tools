@@ -6,14 +6,16 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 from pyvelo.engine.contracts import (
+    APPEND_ONLY_REF_NAMES,
     RowIds,
     RowPlan,
     RowRead,
     plan_row,
 )
-from pyvelo.engine.derive import RowKey
+from pyvelo.engine.derive import RowKey, key_of_facts, with_row_values
 from pyvelo.engine.diff import Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
 from pyvelo.engine.inventory import block_view, port_members
@@ -378,12 +380,12 @@ def _in_use(
     return found
 
 
-def _record(unit: Unit, configuration_id: int, refs: Json) -> Json:
+def _record(unit: Unit, configuration_id: int, refs: Json, data: Json) -> Json:
     record: dict[str, Json] = {
         "id": unit.id,
         "version": unit.version,
         "configurationId": configuration_id,
-        "data": unit.raw,
+        "data": data,
     }
     if refs is not None:
         record["refs"] = refs
@@ -439,10 +441,17 @@ def _roles(
     return edits
 
 
+def _filled(planning: _Planning, unit: Unit, row: RowPlan | None) -> tuple[Json, Json]:
+    """The unit's data and its end with each row-only value in place."""
+    root, layer = _root(unit.module), planning.kind
+    refs = {k: v for k, v in unit.refs.items() if k not in APPEND_ONLY_REF_NAMES}
+    start = with_row_values(root, unit.raw, refs, key_of_facts(planning.facts), layer)
+    return start, start if row is None else row.filled
+
+
 def _records(
     planning: _Planning,
     rows: Mapping[str, RowPlan],
-    payloads: Mapping[str, Json],
     roles: Sequence[RoleEdit],
     stored_roles: Mapping[RoleKey, Json],
 ) -> tuple[dict[str, tuple[Edit, ...]], dict[str, Json]]:
@@ -451,17 +460,27 @@ def _records(
     for module, unit in planning.units.items():
         row = rows.get(module)
         refs: Json = None if row is None or row.refs is None else row.refs
-        end = payloads.get(module, unit.raw)
-        found = diff(_root(module), unit.raw, end, Scope(planning.kind, module))
+        start, end = _filled(planning, unit, row)
+        found = diff(_root(module), start, end, Scope(planning.kind, module))
         if found:
             pending[module] = found
         if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
             refs = _hub_refs(dict(refs), roles, unit, planning.facts, stored_roles)
-        records[module] = _record(unit, planning.configuration_id, refs)
+        records[module] = _record(unit, planning.configuration_id, refs, start)
     return pending, records
 
 
-def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents and what they are read against)
+@dataclass(frozen=True, slots=True)
+class Prepared:
+    pending: Mapping[str, tuple[Edit, ...]]
+    roles: tuple[RoleEdit, ...]
+    state: SimState
+    touched: tuple[str, ...]
+    findings: tuple[Finding, ...]
+    ends: Mapping[str, Json]
+
+
+def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents and what they are read against)
     kind: Literal["edge", "profile"],
     configuration_id: int,
     units: Mapping[str, Unit],
@@ -477,8 +496,9 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     reads: Mapping[str, RowRead] | None = None,
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
-) -> Plan:
-    """The rounds that take *units* to their *documents*, or what refuses them."""
+) -> Prepared | Plan:
+    """What *units* need to reach their *documents*, or the plan that refuses them."""
+    del enterprise_id
     if kind == "edge":
         model = facts.models.get(configuration_id)
         own = facts.inherited if profile is None else profile_sets(profile, model)
@@ -512,20 +532,66 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     roles = _roles(planning, payloads, stored_roles, in_use)
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings), ends=payloads)
-    pending, records = _records(planning, rows, payloads, roles, stored_roles)
-    planned = schedule(
+    pending, records = _records(planning, rows, roles, stored_roles)
+    return Prepared(
         pending,
         roles,
         SimState(records, stored_roles, facts, kind),
+        _refs_changed(units, rows, records),
+        tuple(planning.findings),
+        payloads,
+    )
+
+
+def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents and what they are read against)
+    kind: Literal["edge", "profile"],
+    configuration_id: int,
+    units: Mapping[str, Unit],
+    documents: Mapping[str, Json],
+    facts: Facts,
+    ctx: Context,
+    *,
+    profile: Mapping[str, Json] | None = None,
+    before: Mapping[str, Json] | None = None,
+    stored_roles: Mapping[RoleKey, Json] = _NO_ROLES,
+    in_use: Literal["refuse", "warn"] = "refuse",
+    enterprise_id: int | None = None,
+    reads: Mapping[str, RowRead] | None = None,
+    resets: Mapping[str, Owns] | None = None,
+    enforce: bool = True,
+) -> Plan:
+    """The rounds that take *units* to their *documents*, or what refuses them."""
+    prepared = prepare_configuration(
+        kind,
+        configuration_id,
+        units,
+        documents,
+        facts,
+        ctx,
+        profile=profile,
+        before=before,
+        stored_roles=stored_roles,
+        in_use=in_use,
+        reads=reads,
+        resets=resets,
+        enforce=enforce,
+    )
+    if isinstance(prepared, Plan):
+        return prepared
+    planned = schedule(
+        prepared.pending,
+        prepared.roles,
+        prepared.state,
         enterprise_id=enterprise_id,
-        touched=_refs_changed(units, rows, records),
+        touched=prepared.touched,
+        targets={m: Target(m, kind, None) for m in prepared.state.units},
     )
     return Plan(
         planned.rounds,
-        (*planning.findings, *planned.findings),
+        (*prepared.findings, *planned.findings),
         planned.must_precede,
         planned.exclusive,
-        payloads,
+        prepared.ends,
     )
 
 

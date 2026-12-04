@@ -88,6 +88,7 @@ class RowPlan:
     dropped: tuple[tuple[RowKey, Json], ...] = field(default=(), repr=False)
     built: tuple[tuple[RowKey, Json], ...] = field(default=(), repr=False)
     read: RowRead | None = None
+    filled: Json = None
 
 
 def _no_key(_name: str, _row: Json) -> None:
@@ -204,6 +205,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     rows = plan_rows(root, raw, payload, rows_read, keyed, layer=layer)
     repeated = repeated_keys(rows_read, client_refs(root, layer), keyed)
     repairs = stored_repairs(root, raw, ctx.scope, ctx.names, inherited=inherited)
+    filled = payload
     payload = without_row_values(root, payload, layer, before=raw)
     sent = _Rows(None, (), (), ())
     if facts is not None and ids is not None and edits:
@@ -227,6 +229,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         sent.dropped,
         sent.built,
         read,
+        filled,
     )
 
 
@@ -280,6 +283,7 @@ class ModuleStep:
     data: Json = field(repr=False)
     refs: dict[str, Json] | None = field(repr=False)
     insert: bool
+    configuration_id: Json = None
 
 
 @dataclass(frozen=True, slots=True)

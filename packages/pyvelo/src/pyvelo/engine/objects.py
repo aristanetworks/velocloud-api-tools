@@ -127,6 +127,7 @@ class ObjectUnit:
 class ObjectPlan:
     units: Mapping[str, ObjectUnit]
     findings: tuple[Finding, ...]
+    stored: Json = None
 
 
 class _ReadOnly(Exception):  # noqa: N818 (a document entry refused, not an error in it)
@@ -393,9 +394,9 @@ def plan_objects(
         was = None if before is None else _rows_document(before, stored, {})
         edits = read_edits(ROOT, stored, rows, ctx, was)
     except _ReadOnly as refused:
-        return ObjectPlan({}, (refused.finding,))
+        return ObjectPlan({}, (refused.finding,), stored)
     except DocumentError as error:
-        return ObjectPlan({}, (of_error(Path(()), error),))
+        return ObjectPlan({}, (of_error(Path(()), error),), stored)
     end = apply(ROOT, edits, stored, ctx.scope)
     units: dict[str, ObjectUnit] = {}
     findings: list[Finding] = []
@@ -409,7 +410,19 @@ def plan_objects(
             units[address] = ObjectUnit(
                 unit.kind, address, unit.stored, unit.end, unit.edits
             )
-    return ObjectPlan(MappingProxyType(units), tuple(findings))
+    return ObjectPlan(MappingProxyType(units), tuple(findings), stored)
+
+
+def stored_rows(plan: ObjectPlan) -> dict[str, list[Json]] | None:
+    """The plan's stored rows by kind, or ``None`` when it was made without them."""
+    if plan.stored is None:
+        return None
+    return {kind: list(_rows(plan.stored, _steps(kind))) for kind in OBJECT_KINDS}
+
+
+def unit_step(unit: ObjectUnit) -> ObjectStep:
+    """The unit's write, its data as the document ends it."""
+    return object_step(unit, unit.end.get("data") if is_dict(unit.end) else None)
 
 
 def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
