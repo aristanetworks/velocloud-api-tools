@@ -13,13 +13,14 @@ from positional_module import NONE, SHIFTED, shifted, with_shifted_module
 from pyvelo.client.models.configuration.device_settings.families import FAMILIES
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
-from pyvelo.engine.diff import Edit, EditError, apply, diff
+from pyvelo.engine.diff import Edit, EditError, Set, apply, diff
 from pyvelo.engine.emit import Step, emit
 from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import root_of
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import order
+from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.requires import changes, holds, jobs_of, role_modules
 from pyvelo.engine.roles import (
@@ -597,10 +598,35 @@ def _left(case: Case, last: SimState) -> Case:
     return Case(pending, roles, last)
 
 
+def _refused_as_invalid(case: Case, plan: Plan) -> bool:
+    other = any(found.rule != "cycle" for found in plan.findings)
+    return other and precondition(case) is not None
+
+
+def test_a_save_refused_before_ordering_is_left_to_the_judge() -> None:
+    hub = Hub("edge", 100, "00000000-0000-4000-8000-000000000000", "Hub 0")
+    rule = backhaul_rule("d", backhaul_entry(hub, hub.logical_id))
+    rate = Path((FieldStep("serviceRateLimit"), FieldStep("inputType")))
+    unnumbered: Json = {"segment": {"name": "b"}, "defaults": [rule]}
+    edits = (
+        Set(rate, "percent", "rate"),
+        Set(Path((FieldStep("segments"),)), ABSENT, [unnumbered]),
+    )
+    raw: Json = {"serviceRateLimit": {"inputType": "percent"}}
+    unit: Json = {"id": 11, "version": 1, "configurationId": CONFIG, "data": raw}
+    case = Case({"QOS": edits}, (), SimState({"QOS": unit}, {}, FACTS, "profile"))
+    plan = schedule(case.pending, case.roles, case.state)
+    assert {found.rule for found in plan.findings} == {"requirement_unbound"}
+    assert _refused_as_invalid(case, plan)
+
+
 @PROPERTY_SETTINGS
 @given(cases())
 def test_a_refused_cycle_names_only_edits_that_are_not_ready(case: Case) -> None:
     plan = schedule(case.pending, case.roles, case.state)
+    if _refused_as_invalid(case, plan):
+        event("refused before ordering, as an invalid save")
+        reject()
     left = _left(case, _states(case, plan)[-1])
     again = schedule(left.pending, left.roles, left.state)
     assert {found.rule for found in plan.findings} <= {"cycle"}
