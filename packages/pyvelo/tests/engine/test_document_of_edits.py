@@ -438,20 +438,24 @@ _V6_ROUTE: Json = {
 
 
 @pytest.mark.parametrize(
-    ("changed", "destination"),
+    ("held", "changed"),
     [
-        ({"wanInterface": "GE3"}, "2001:db8:1::"),
-        ({"gateway": "2001:db8::fe"}, "2001:db8:1::"),
-        ({"wanInterface": "GE3"}, "2001:DB8:1:0::"),
-        ({"wanInterface": "GE3"}, "2001:db8:1::/64"),
+        ({}, {"wanInterface": "GE3"}),
+        ({}, {"gateway": "2001:db8::fe"}),
+        ({"destination": "2001:DB8:1:0::"}, {"wanInterface": "GE3"}),
+        ({"destination": "2001:db8:1::/64"}, {"wanInterface": "GE3"}),
+        (
+            {"netmask": "-1", "cidrPrefix": "", "gateway": "66", "cost": 7},
+            {"gateway": "a.b57"},
+        ),
     ],
-    ids=["interface", "gateway", "uncompressed", "with a prefix"],
+    ids=["interface", "gateway", "uncompressed", "with a prefix", "no prefix"],
 )
 def test_a_v6_static_route_given_another_key_part_reads_back(
-    changed: dict[str, Json], destination: str
+    held: dict[str, Json], changed: dict[str, Json]
 ) -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
-    route = {**cast("dict[str, Json]", _V6_ROUTE), "destination": destination}
+    route = {**cast("dict[str, Json]", _V6_ROUTE), **held}
     s = _ds(_seg(0, routes={"staticV6": [route]}))
     t = _ds(_seg(0, routes={"staticV6": [{**route, **changed}]}))
     doc = document(root, diff(root, s, t, scope), s, scope)
