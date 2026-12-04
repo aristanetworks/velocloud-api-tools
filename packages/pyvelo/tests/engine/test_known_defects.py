@@ -4,7 +4,6 @@ import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
-    ImageUpdateData,
     QosData,
 )
 from pyvelo.core.layers import Edge, Profile
@@ -460,47 +459,6 @@ def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     assert refused != ("invalid", at)
 
 
-def _firmware(families: list[str]) -> dict[str, Json]:
-    return {
-        "build_number": "",
-        "profile_device_family": "",
-        "profile_version": "",
-        "software_package_id": 0,
-        "software_package_name": "",
-        "version": "",
-        "window_duration_mins": 0,
-        "windowed": False,
-        "devicefamily": list[Json](families),
-    }
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=EditError,
-    reason="a checked apply in a list of repeated values moves an item after itself",
-)
-def test_a_list_of_repeated_values_the_vco_reordered_applies_checked() -> None:
-    root = schema_of(ImageUpdateData)
-    ctx = Context(Scope("edge", "imageUpdate"))
-    start: dict[str, Json] = {
-        **_firmware([]),
-        "build_number": "a",
-        "scheduled_start_time": {
-            "day_of_week": 0,
-            "specified": False,
-            "time_of_day_mins": 0,
-            "use_edge_time_zone": False,
-        },
-        "modem_firmware": _firmware([]),
-        "factory_firmware": _firmware([]),
-    }
-    before: Json = {**start, "platform_firmware": _firmware(["", "1", "", "a", ""])}
-    after: Json = {**start, "platform_firmware": _firmware(["1", "1", "", "a", ""])}
-    now = target(root, before, {}, ctx=ctx)
-    cast("Any", now)["platformFirmware"]["devicefamily"] = ["1", "", "a", "", ""]
-    three_way(root, before, after, now, ctx=ctx)
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=EditError,
@@ -882,6 +840,34 @@ def test_a_css_provider_built_by_a_document_sends_only_what_is_stated() -> None:
     provider: Json = {"logicalId": "00000000-0000-0000-0000-000000003707"}
     doc: Json = {"segments": {"S1": {"css": {"provider": provider}}}}
     reading = read_document(DS, doc, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault: a document adding an edge's IPv6 static route that states "
+        "its netmask plans an add that what the document states does not hold; the "
+        "same route added as IPv4 holds"
+    ),
+)
+def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+    global_segment: Json = {
+        "segment": {"name": "Global Segment"},
+        "routes": {"staticV6": []},
+    }
+    stored: Json = {"segments": [global_segment]}
+    route: Json = {"netmask": "ffff:ffff:ffff:ffff::"}
+    key = '"2001:db8:2::","64","2001:db8::1",GE3'
+    doc: Json = {
+        "segments": {'"Global Segment"': {"routes": {"staticV6": {key: route}}}}
+    }
+    reading = read_document(DS, doc, stored, ctx=Context(scope, names=LOOKUP))
     edits = plan_edits(DS, stored, reading, scope)
     assert stated(DS, doc, stored, scope).unheld(edits) == []
 

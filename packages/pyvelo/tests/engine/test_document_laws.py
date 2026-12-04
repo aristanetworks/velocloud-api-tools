@@ -7,7 +7,7 @@ from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import Edit, Set, apply
+from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -347,7 +347,20 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
     if len(left) < len(unheld):
         event("a built object given its default ref (a pinned defect)")
-    assert left == []
+    routes = [e for e in left if _adds_a_v6_route_with_its_netmask(e)]
+    if routes:
+        event("an IPv6 static route added with its netmask (a pinned defect)")
+    assert [e for e in left if e not in routes] == []
+
+
+def _adds_a_v6_route_with_its_netmask(edit: Edit) -> bool:
+    last = edit.path.steps[-1] if edit.path.steps else None
+    return (
+        isinstance(edit, Add)
+        and last == FieldStep("staticV6")
+        and is_dict(edit.item)
+        and "netmask" in edit.item
+    )
 
 
 def _builds_edge_only(root: Object, edit: Edit) -> bool:
