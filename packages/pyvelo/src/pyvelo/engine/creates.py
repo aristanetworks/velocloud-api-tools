@@ -172,7 +172,6 @@ class _Reading:
 def _model_refusals(
     units: Mapping[str, CreateUnit],
     models: Mapping[str, frozenset[str]],
-    template: frozenset[str] | None,
     created: frozenset[str],
 ) -> list[Finding]:
     found: list[Finding] = []
@@ -180,8 +179,10 @@ def _model_refusals(
         if unit.kind != "edge" or unit.stored is not None:
             continue
         profile = _held(unit.end, "profile") or ""
+        if profile in created:
+            continue
         model = _held(unit.end, "modelNumber") or ""
-        held = template if profile in created else models.get(profile)
+        held = models.get(profile)
         if held is not None and model in held:
             continue
         data: dict[str, Json] = {
@@ -200,13 +201,11 @@ def plan_creates(
     ctx: Context,
     *,
     models: Mapping[str, frozenset[str]] | None = None,
-    template: frozenset[str] | None = None,
 ) -> CreatePlan:
     """The edges and profiles *document* creates or deletes, or why it cannot.
 
-    With *models*, the model sections each stored profile's device settings hold
-    (*template* for a profile this save clones), a new edge of a model its profile
-    lacks is refused.
+    With *models*, the model sections each stored profile's device settings hold,
+    a new edge of a model its stored profile lacks is refused.
     """
     held = _completed(stored)
     try:
@@ -236,7 +235,7 @@ def plan_creates(
                 units[address] = CreateUnit(kind, address, None, end)
     if models is not None:
         created = reading.created("profile")
-        reading.findings.extend(_model_refusals(units, models, template, created))
+        reading.findings.extend(_model_refusals(units, models, created))
     return CreatePlan(MappingProxyType(units), tuple(reading.findings), held)
 
 

@@ -197,14 +197,10 @@ async def _plan_creates(
     enterprise_id: int | None,
     creates: Json,
     ctx: Context,
-    template: int | None,
 ) -> CreatePlan:
     records = await _records(client, enterprise_id)
     models = await _profile_models(client, enterprise_id, records, creates)
-    source = (
-        None if template is None else await _models_of(client, enterprise_id, template)
-    )
-    return plan_creates(records, creates, ctx, models=models, template=source)
+    return plan_creates(records, creates, ctx, models=models)
 
 
 def _edges_named(creates: Json) -> bool:
@@ -235,13 +231,8 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     configurations: Mapping[ModuleTarget, Mapping[str, Json]] = _NO_CONFIGURATIONS,
     before: Json | None = None,
     in_use: Literal["refuse", "warn"] = "refuse",
-    template: int | None = None,
 ) -> SavePlan:
-    """Read what the documents touch, then plan their objects, records and modules.
-
-    *template* is the configuration the VCO clones for a new profile; without it,
-    an edge created on a profile created in the same save is refused.
-    """
+    """Read what the documents touch, then plan their objects, records and modules."""
     reads = [
         await read_configuration(client, target, documents)
         for target, documents in configurations.items()
@@ -262,7 +253,7 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     create_plan = (
         None
         if creates is None
-        else await _plan_creates(client, enterprise_id, creates, ctx, template)
+        else await _plan_creates(client, enterprise_id, creates, ctx)
     )
     parts = tuple(
         ConfigurationPart(

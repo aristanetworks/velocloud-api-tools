@@ -471,23 +471,14 @@ def test_a_new_edge_is_refused_where_its_profile_holds_no_section_for_its_model(
 ):
     models = {"P1": frozenset({"edge6X0"}), "P2": frozenset()}
 
-    def refused(
-        document: Json, template: frozenset[str] | None
-    ) -> list[Mapping[str, Json]]:
-        found = plan_creates(STORED, document, CTX, models=models, template=template)
+    def refused(document: Json) -> list[Mapping[str, Json]]:
+        found = plan_creates(STORED, document, CTX, models=models)
         return [f.data for f in refusals(found.findings)]
 
-    assert refused({"edges": {"E": _edge("P1")}}, None) == []
-    assert refused({"edges": {"E": _edge("P2")}}, None) == [
+    assert refused({"edges": {"E": _edge("P1")}}) == []
+    assert refused({"edges": {"E": _edge("P2")}}) == [
         {"edge": "E", "model": "edge6X0", "profile": "P2"}
     ]
     cloned: Json = {"profiles": {"New": {}}, "edges": {"E": _edge("New")}}
-    assert refused(cloned, frozenset({"edge6X0"})) == []
-    assert refused(cloned, frozenset({"virtual"})) == [
-        {"edge": "E", "model": "edge6X0", "profile": "New"}
-    ]
-    assert refused(cloned, None) == [
-        {"edge": "E", "model": "edge6X0", "profile": "New"}
-    ]
-    stated: Json = {"edges": {"Gone": {"_op": "delete"}}}
-    assert refused(stated, None) == []
+    assert refused(cloned) == []
+    assert refused({"edges": {"Gone": {"_op": "delete"}}}) == []

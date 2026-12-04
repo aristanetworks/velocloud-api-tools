@@ -83,7 +83,6 @@ async def _plan(
     objects: Json | None = None,
     creates: Json | None = None,
     configurations: dict[ModuleTarget, dict[str, Json]] | None = None,
-    template: int | None = None,
 ) -> SavePlan:
     planned = await plan_enterprise_save(
         client,
@@ -91,7 +90,6 @@ async def _plan(
         objects=objects,
         creates=creates,
         configurations=configurations or {},
-        template=template,
     )
     assert refusals(planned.plan.findings) == ()
     return planned
@@ -381,7 +379,6 @@ async def test_an_object_changed_by_another_writer_after_the_plan_refuses_the_sa
 async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     client = enterprise_client((P1, "P1"))
     client.store.object_store.template = P1
-    client.store.rows[P1 + 10]["data"]["models"] = {"edge6X0": {}}
     client.store.object_store.licenses = [
         {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
     ]
@@ -391,7 +388,7 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
             "Store-9": {"profile": "Branch", "model": "edge6X0", "license": "SKU-1"}
         },
     }
-    planned = await _plan(client, creates=creates, template=P1)
+    planned = await _plan(client, creates=creates)
     client.store.requests.clear()
     result = await send_save(client, planned)
     assert result.ok
@@ -407,7 +404,7 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     assert provision[1]["configurationId"] == profile["id"]
     assert (provision[1]["name"], provision[1]["edgeLicenseId"]) == ("Store-9", 9)
     (edge,) = [e for e in client.store.edges.values() if e["name"] == "Store-9"]
-    again = await _plan(client, creates=creates, template=P1)
+    again = await _plan(client, creates=creates)
     assert again.plan.rounds == ()
     gone: Json = {
         "profiles": {"Branch": {"_op": "delete"}},
@@ -736,7 +733,7 @@ async def test_an_edge_created_of_a_model_its_profile_has_no_section_for_is_refu
     assert _writes(client) == []
 
 
-async def test_an_edge_created_on_a_cloned_profile_is_checked_against_the_template() -> (  # noqa: E501 (a test's name)
+async def test_an_edge_created_on_a_profile_created_in_the_same_save_is_not_checked_for_its_model() -> (  # noqa: E501 (a test's name)
     None
 ):
     client = enterprise_client((P1, "P1"))
@@ -745,20 +742,12 @@ async def test_an_edge_created_on_a_cloned_profile_is_checked_against_the_templa
     client.store.object_store.licenses = [
         {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
     ]
-
-    def creates(model: str) -> Json:
-        edge: Json = {"profile": "Branch", "model": model, "license": "SKU-1"}
-        return {"profiles": {"Branch": {}}, "edges": {"E1": edge}}
-
-    async def refused(model: str, template: int | None) -> list[str]:
-        planned = await plan_enterprise_save(
-            client, None, creates=creates(model), template=template
-        )
-        return [f.rule for f in refusals(planned.plan.findings)]
-
-    assert await refused("edge6X0", P1) == []
-    assert await refused("virtual", P1) == ["edge_model_not_on_profile"]
-    assert await refused("edge6X0", None) == ["edge_model_not_on_profile"]
+    edge: Json = {"profile": "Branch", "model": "virtual", "license": "SKU-1"}
+    creates: Json = {"profiles": {"Branch": {}}, "edges": {"E1": edge}}
+    planned = await _plan(client, creates=creates)
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.findings)
+    assert [e["name"] for e in client.store.edges.values()] == ["E1"]
 
 
 async def test_two_edges_created_as_each_others_hubs_are_refused_where_the_profiles_lack_their_model() -> (  # noqa: E501 (a test's name)
