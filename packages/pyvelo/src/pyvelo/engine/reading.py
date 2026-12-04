@@ -1,9 +1,11 @@
 import functools
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine.annotations import AddedHolds, Generated, KeptWith
 from pyvelo.engine.diff import (
     differs,
 )
@@ -70,8 +72,10 @@ from pyvelo.engine.pairing import (
     key_fields,
     key_of,
     lasting,
+    named_by,
     pair_document,
     position_of,
+    read_attr,
     selection,
     selector_fields,
     selects_record,
@@ -569,6 +573,7 @@ class Reader:
     building: int = 0
     index: OwnedIndex | None = None
     exact_lists: set[Path] = field(default_factory=set[Path])
+    left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
 
     @property
     def scope(self) -> Scope:
@@ -737,6 +742,7 @@ class Reader:
         result = self.chosen(place, fields, stored, result)
         if result is None:
             return stored if is_dict(stored) else {}
+        result = self.kept_with(place, obj, result)
         result = self.stubbed(obj, original, result)
         turned = (
             result
@@ -1243,7 +1249,9 @@ class Reader:
                 held = ABSENT if was is None else stored[was]
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
+                self.refuse_named(here, at.path, stored, given[index])
                 result.append(self.built(at, item, prof, step_text(step)))
+                refuse_generated(at, result[-1])
                 self.refuse_unrecorded(here, at.path, result[-1])
                 self.close(here, at.path, result[-1], view)
                 if _unkeyed(node, here, result[-1], self.scope):
@@ -1254,7 +1262,61 @@ class Reader:
             else:
                 result.append(self.item(at, item, stored[was], prof))
                 self.refuse_fixed(here, at, stored[was], result[-1])
+        result.extend(self.left_out_items(here, stored, set(paired.values())))
         return list_result(old, stored, result)
+
+    def refuse_named(
+        self, here: Place, where: Path, stored: list[Json], item: Json
+    ) -> None:
+        found = named_by(here, stored, item, self.scope)
+        if len(found) > 1:
+            raise DocumentError(where, "several_items", {"positions": list(found)})
+
+    def left_out_items(
+        self, here: Place, stored: list[Json], paired: set[int]
+    ) -> list[Json]:
+        """The stored items a list value leaves out that stay: the VCO's own."""
+        named = here.field
+        if named is None:
+            return []
+        left = [item for i, item in enumerate(stored) if i not in paired]
+        if named.annotation(KeptWith) is not None:
+            self.left[here.path] = left
+        made = named.annotation(Generated)
+        if made is None:
+            return []
+        at = item_place(here, AtStep(0))
+        return [
+            item
+            for item in left
+            if (found := read_attr(at, item, made.field)) is not None
+            and found[1] in made.values
+        ]
+
+    def kept_with(
+        self, place: Place, obj: Object, result: dict[str, Json]
+    ) -> dict[str, Json]:
+        """Add back the left-out items whose ``KeptWith`` sibling item stays."""
+        if not self.left:
+            return result
+        for named in obj.fields:
+            declared = named.annotation(KeptWith)
+            left = self.left.pop(place.path.child(FieldStep(named.wire)), None)
+            if declared is None or not left:
+                continue
+            here = field_place(place, named)
+            sibling = obj.field(declared.list)
+            items = result.get(sibling.wire)
+            held = _values_at(field_place(place, sibling), items, declared.by)
+            kept = [
+                copy_json(item)
+                for item in left
+                if _value_at(here, item, declared.by) in held
+            ]
+            if kept:
+                own = result.get(named.wire)
+                result = {**result, named.wire: [*(own if is_list(own) else []), *kept]}
+        return result
 
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
         """Refuse an item stated whole dropping a required field its stored one held."""
@@ -1724,6 +1786,7 @@ class _Items:
         if node_objects(at.node):
             whole = statement.op == "add"
             value = self.reader.built(at, given, prof, text, whole=whole)
+            refuse_generated(at, value)
         elif _is_mapping(given):
             raise DocumentError(where, "directive")
         else:
@@ -1929,6 +1992,31 @@ class _Items:
                 raise DocumentError(entry.where, "anchor", {"anchor": anchor.text})
             place_slot(order, entry.slot, to)
         return list_result(old, self.stored, [values[slot] for slot in order])
+
+
+def refuse_generated(at: Place, value: Json) -> None:
+    """Refuse a new item that holds a value only the VCO gives (``AddedHolds``)."""
+    chosen = place_variant(at, value)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+        return
+    for named in chosen.node.fields:
+        declared = named.annotation(AddedHolds)
+        held = named.held_value(value)
+        if declared is None or isinstance(held, Absent) or held == declared.value:
+            continue
+        where = at.path.child(FieldStep(named.wire))
+        raise DocumentError(where, "vco_generated", {"value": held})
+
+
+def _value_at(here: Place, item: Json, dotted: str) -> str | None:
+    found = read_attr(item_place(here, AtStep(0)), item, dotted)
+    return None if found is None else json.dumps(found[1], sort_keys=True)
+
+
+def _values_at(here: Place, items: Json | None, dotted: str) -> set[str]:
+    if not is_list(items):
+        return set()
+    return {v for item in items if (v := _value_at(here, item, dotted)) is not None}
 
 
 def _refuse_too_many(slot: _Slot, outcome: _Outcome) -> None:

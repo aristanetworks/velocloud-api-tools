@@ -6,6 +6,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, final
 
+from pyvelo.engine.annotations import PairedBy
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
     canon,
@@ -453,6 +454,7 @@ def pair_document(
     open_b = [j for j in run.rest_b if j not in unknown]
     if isinstance(identity, Keyed):
         _pair_by(run, open_b, lambda i: ids_a[i].key, lambda j: ids_b[j].key)
+        _pair_named(run, _NamedBy(place, stored, scope), given, open_b)
     elif isinstance(identity, Positional):
         for i, j in zip(list(run.rest_a), open_b, strict=False):
             run.pair(i, j)
@@ -464,6 +466,66 @@ def pair_document(
             lambda j: _normal(place, given[j], scope),
         )
     return run.matching(whole=False)
+
+
+@final
+class _NamedBy:
+    """The stored items of a ``PairedBy`` list an item names by its stated fields."""
+
+    def __init__(self, place: Place, stored: Sequence[Json], scope: Scope) -> None:
+        identity = _identity(place)
+        declared = None if place.field is None else place.field.annotation(PairedBy)
+        self.place = place
+        self.scope = scope
+        self.paths: tuple[str, ...] = () if declared is None else declared.paths
+        self.keys: tuple[str, ...] = (
+            identity.key if isinstance(identity, Keyed) and self.paths else ()
+        )
+        self.stored = [
+            self.stated(item, (*self.paths, *self.keys))
+            for item in stored
+            if self.paths
+        ]
+
+    def stated(self, item: Json, paths: Sequence[str]) -> dict[str, Hashable]:
+        at = _item(self.place)
+        found: dict[str, Hashable] = {}
+        for path in paths:
+            read = read_attr(at, item, path)
+            if read is not None:
+                found[path] = _json_token(canon(*read, self.scope))
+        return found
+
+    def holding(self, item: Json) -> tuple[int, ...] | None:
+        wanted = self.stated(item, self.paths)
+        if not wanted:
+            return None
+        wanted |= self.stated(item, self.keys)
+        return tuple(
+            i
+            for i, held in enumerate(self.stored)
+            if all(held.get(path) == token for path, token in wanted.items())
+        )
+
+
+def _pair_named(
+    run: _Pairing, named: _NamedBy, given: Sequence[Json], open_b: Sequence[int]
+) -> None:
+    for j in open_b if named.paths else ():
+        if j not in run.rest_b or run.ids_b[j].key is not None:
+            continue
+        found = [i for i in named.holding(given[j]) or () if i in run.rest_a]
+        if len(found) == 1:
+            run.pair(found[0], j)
+
+
+def named_by(
+    place: Place, stored: Sequence[Json], item: Json, scope: Scope
+) -> tuple[int, ...]:
+    """The stored items an item without its key names by its list's ``PairedBy``."""
+    if key_of(place, item, scope) is not None:
+        return ()
+    return _NamedBy(place, stored, scope).holding(item) or ()
 
 
 def pairs_alone(place: Place, before: Json, after: Json, scope: Scope) -> bool:

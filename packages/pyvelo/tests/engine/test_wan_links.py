@@ -1,0 +1,182 @@
+from typing import cast
+
+import pytest
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, read_document
+from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.records import DocumentError
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+
+WAN = schema_of(MODULE_ROOTS["WAN"])
+EDGE_WAN = Scope(layer="edge", module="WAN")
+MPLS_ID = "00000000-0000-0000-0000-00000000000a"
+COMCAST_ID = "00000000-0000-0000-0000-00000000000b"
+
+
+def link(
+    internal_id: str, name: str, interface: str, discovery: str, mode: str
+) -> dict[str, Json]:
+    return {
+        "logicalId": f"logical-{name}",
+        "internalId": internal_id,
+        "addressingVersion": "IPv4",
+        "discovery": discovery,
+        "mode": mode,
+        "type": "WIRED",
+        "name": name,
+        "interfaces": [interface],
+        "MTU": 1500,
+        "description": "",
+    }
+
+
+def network(internal_id: str, name: str, interface: str) -> dict[str, Json]:
+    return {
+        "mode": "dynamic",
+        "name": name,
+        "logicalId": f"logical-{name}",
+        "internalId": internal_id,
+        "type": "ETHERNET",
+        "interface": interface,
+        "addressingVersion": "IPv4",
+    }
+
+
+MPLS = link(MPLS_ID, "MPLS", "GE3", "USER_DEFINED", "PRIVATE")
+COMCAST = link(COMCAST_ID, "Comcast", "GE4", "AUTO_DISCOVERED", "PUBLIC")
+MPLS_NET = network(MPLS_ID, "MPLS", "GE3")
+COMCAST_NET = network(COMCAST_ID, "Comcast", "GE4")
+
+
+def stored() -> dict[str, Json]:
+    return {"links": [MPLS, COMCAST], "networks": [MPLS_NET, COMCAST_NET]}
+
+
+def read(document: Json, held: Json) -> dict[str, Json]:
+    value = read_document(WAN, document, held, ctx=Context(EDGE_WAN)).value
+    assert is_dict(value)
+    return value
+
+
+def links_of(value: dict[str, Json]) -> dict[str, dict[str, Json]]:
+    found = value["links"]
+    assert is_list(found)
+    return {
+        cast("str", item["name"]): item for item in cast("list[dict[str, Json]]", found)
+    }
+
+
+def refusal(document: Json, held: Json) -> DocumentError:
+    with pytest.raises(DocumentError) as caught:
+        read_document(WAN, document, held, ctx=Context(EDGE_WAN))
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"name": "MPLS"},
+        {"interfaces": ["GE3"]},
+        {"name": "MPLS", "interfaces": ["GE3"]},
+    ],
+    ids=["by_name", "by_interface", "by_both"],
+)
+def test_a_list_value_naming_a_stored_link_changes_only_its_stated_fields(
+    named: dict[str, Json],
+) -> None:
+    document: Json = {"links": [{**named, "MTU": 1400}]}
+    value = read(document, stored())
+    assert value["links"] == [{**MPLS, "MTU": 1400}, COMCAST]
+    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+    assert diff(WAN, value, read(document, value), EDGE_WAN) == ()
+
+
+def test_a_list_value_naming_the_auto_discovered_link_adopts_it() -> None:
+    document: Json = {"links": [{"name": "Comcast", "description": "cable"}]}
+    value = read(document, stored())
+    links = links_of(value)
+    assert links["Comcast"] == {**COMCAST, "description": "cable"}
+    assert "MPLS" not in links
+    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+
+
+def test_an_empty_list_of_links_keeps_the_auto_discovered_link() -> None:
+    value = read({"links": []}, stored())
+    assert value["links"] == [COMCAST]
+    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+
+
+def test_a_list_of_networks_keeps_the_entries_of_the_links_that_stay() -> None:
+    value = read({"links": [{"name": "MPLS"}], "networks": []}, stored())
+    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+
+
+def test_a_list_of_networks_drops_the_entry_of_a_link_that_goes() -> None:
+    value = read({"links": [], "networks": []}, stored())
+    assert value["networks"] == [COMCAST_NET]
+
+
+def test_a_list_of_networks_names_an_entry_by_interface() -> None:
+    document: Json = {"networks": [{"interface": "GE3", "gateway": "10.0.0.1"}]}
+    value = read(document, stored())
+    assert value["networks"] == [{**MPLS_NET, "gateway": "10.0.0.1"}, COMCAST_NET]
+
+
+def test_a_link_name_two_stored_links_hold_is_refused_in_a_list_value() -> None:
+    twin = link(
+        "00000000-0000-0000-0000-00000000000c", "MPLS", "GE5", "USER_DEFINED", "PRIVATE"
+    )
+    held: Json = {"links": [MPLS, twin, COMCAST]}
+    error = refusal({"links": [{"name": "MPLS", "MTU": 1400}]}, held)
+    assert error.rule == "several_items"
+    assert error.path == Path((FieldStep("links"), AtStep(0)))
+
+
+def test_a_link_name_two_stored_links_hold_is_refused_in_a_map_value() -> None:
+    twin = link(
+        "00000000-0000-0000-0000-00000000000c", "MPLS", "GE5", "USER_DEFINED", "PRIVATE"
+    )
+    held: Json = {"links": [MPLS, twin, COMCAST]}
+    error = refusal({"links": {"MPLS": {"MTU": 1400}}}, held)
+    assert error.rule == "several_items"
+    assert error.path == Path((FieldStep("links"), ItemStep("MPLS")))
+
+
+def test_a_new_link_is_user_defined() -> None:
+    document: Json = {"links": [{"name": "Backup", "interfaces": ["GE5"]}]}
+    links = links_of(read(document, stored()))
+    assert links["Backup"]["discovery"] == "USER_DEFINED"
+    assert links["Backup"].get("internalId") is None
+    assert set(links) == {"Backup", "Comcast"}
+
+
+def test_a_new_link_stating_auto_discovered_is_refused() -> None:
+    item: Json = {
+        "name": "Backup",
+        "interfaces": ["GE5"],
+        "discovery": "AUTO_DISCOVERED",
+    }
+    error = refusal({"links": [item]}, stored())
+    assert error.rule == "vco_generated"
+    assert error.path == Path((FieldStep("links"), AtStep(0), FieldStep("discovery")))
+
+
+def test_an_added_link_in_a_map_stating_auto_discovered_is_refused() -> None:
+    item: Json = {
+        "_op": "add",
+        "name": "Backup",
+        "interfaces": ["GE5"],
+        "discovery": "AUTO_DISCOVERED",
+    }
+    error = refusal({"links": {"+": item}}, stored())
+    assert error.rule == "vco_generated"
+    assert error.path == Path(
+        (FieldStep("links"), ItemStep("+"), FieldStep("discovery"))
+    )
+
+
+def test_an_explicit_delete_removes_the_auto_discovered_link() -> None:
+    value = read({"links": {"Comcast": {"_op": "delete"}}}, stored())
+    assert value["links"] == [MPLS]

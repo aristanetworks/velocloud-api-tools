@@ -56,6 +56,28 @@ class Secret:
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class PairedBy:
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Generated:
+    field: str
+    values: tuple[Json, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class KeptWith:
+    list: str
+    by: str
+
+
+@dataclass(frozen=True, slots=True)
+class AddedHolds:
+    value: Json
+
+
 type LayerKind = Literal[
     "structural", "inheritable", "edge_only", "profile_only", "additive", "unconverted"
 ]
@@ -241,6 +263,10 @@ type Annotation = (
     | MostItems
     | NewItemId
     | Secret
+    | PairedBy
+    | Generated
+    | KeptWith
+    | AddedHolds
     | Layering
     | Member
     | Resolve
@@ -275,6 +301,10 @@ OWNERS: Mapping[type, str] = {
     Equivalent: "pyvelo.engine.normalize",
     Readded: "pyvelo.engine.normalize",
     OwnOrder: "pyvelo.engine.normalize",
+    PairedBy: "pyvelo.engine.pairing",
+    Generated: "pyvelo.engine.reading",
+    KeptWith: "pyvelo.engine.reading",
+    AddedHolds: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",
     Resolve: "pyvelo.engine.layers",
