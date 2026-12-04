@@ -189,14 +189,24 @@ def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json
 def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
     if scope.layer != "edge":
         return []
-    return [
-        place.path
-        for place, value in _walk(root_place(root), s, scope)
-        if place.field is not None
-        and layers.flag_key(place.field) is not None
-        and layers.inherits_here(place.field, scope)
-        and not layers.runs_local(place.field, value)
-    ]
+    found: list[Path] = []
+    for place, value in _walk(root_place(root), s, scope):
+        chosen = variant(place, value)
+        node = None if chosen is None else chosen.node
+        if (
+            place.field is not None
+            and layers.flag_key(place.field) is not None
+            and layers.inherits_here(place.field, scope)
+            and not layers.runs_local(place.field, value)
+        ):
+            found.append(place.path)
+        elif isinstance(node, Object) and layers.inherits_item(node, value):
+            assert is_dict(value)
+            found.extend(
+                Path((*place.path.steps, *(FieldStep(w) for w in wires)))
+                for wires in layers.taken_from_profile(node, value)
+            )
+    return found
 
 
 @st.composite
