@@ -222,27 +222,6 @@ class TestAudit:
 # ---------------------------------------------------------------------------
 
 
-class TestCompactSerialization:
-    def test_default_instance_omitted_in_compact(self) -> None:
-        m = DeviceConfig()
-        d = m.model_dump(by_alias=False, context=_COMPACT)
-        assert "link" not in d
-        assert "multicast" not in d
-
-    def test_non_default_kept_in_compact(self) -> None:
-        m = DeviceConfig(link=LinkSettings(mtu=9000))
-        d = m.model_dump(by_alias=False, context=_COMPACT)
-        assert "link" in d
-        assert d["link"]["mtu"] == 9000
-
-    def test_fallen_back_default_omitted_in_compact(self) -> None:
-        """A field that fell back to default via invalid data is still a default."""
-        m = _validate_device_config(link="garbage", multicast={})
-        d = m.model_dump(by_alias=False, context=_COMPACT)
-        assert "link" not in d
-        assert "multicast" not in d
-
-
 # ---------------------------------------------------------------------------
 # Coexistence with other field types
 # ---------------------------------------------------------------------------

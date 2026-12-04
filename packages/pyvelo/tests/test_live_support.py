@@ -41,7 +41,6 @@ from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
     EnterpriseConfigurationProfile,
-    FirewallConfigurationModule,
     InsertConfigurationModuleBase,
     InsertQosConfigurationModule,
     UpdateConfigurationModule,
@@ -54,10 +53,8 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.core import PatchError, RowsModifiedConfirmation
-from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path
-from pyvelo.core.response_check import PlannedChange
+from pyvelo.core import RowsModifiedConfirmation
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.testing import (
     ModuleStore,
     make_jsonrpc_response,
@@ -93,7 +90,7 @@ class TestSettle:
         before = {"segments": [segment(0)]}
         after = {"segments": [segment(0, routeMapsVersion="1")]}
         assert live.settle(DS, before, after) == before
-        assert live.changes_between(DS, before, after) == []
+        assert live.changes_between(DS, before, after) == ()
 
     def test_a_key_the_entry_already_had_is_compared(self) -> None:
         before = {"segments": [segment(0, routeMapsVersion="1")]}
@@ -127,7 +124,12 @@ def test_has_key_looks_at_any_depth() -> None:
 
 def test_a_redacted_path_shows_no_key_but_a_synthetic_one() -> None:
     path = Path(
-        ("segments", Key("Lab Segment"), "outbound", Key(f"{live.SYNTHETIC_PREFIX}x"))
+        (
+            FieldStep("segments"),
+            ItemStep("Lab Segment"),
+            FieldStep("outbound"),
+            ItemStep(f"{live.SYNTHETIC_PREFIX}x"),
+        )
     )
     assert live.redact(path) == f"segments[*].outbound[{live.SYNTHETIC_PREFIX}x]"
 
@@ -237,51 +239,6 @@ class TestNoOverrideFlagCheck:
         assert "write added it" not in message
 
 
-SECRET = Key("secret-lab-name")
-
-
-def planned(
-    path: Path, as_read: object, intended: object, stored: object
-) -> PlannedChange:
-    return PlannedChange(path, as_read, intended, stored)
-
-
-def test_where_redacts_paths_and_marks_refs() -> None:
-    changes = [
-        planned(Path(("segments", SECRET, "outbound")), 1, 2, 1),
-        PlannedChange(Path(("a", Key(5))), 1, 2, 1, part="refs"),
-    ]
-    assert live.where(changes) == "segments[*].outbound, refs a[*]"
-    assert live.where([]) == "none"
-
-
-def test_same_value_ignores_the_keys_the_orchestrator_assigns() -> None:
-    assert live.same_value({"name": "a", "ruleLogicalId": "x"}, {"name": "a"})
-    assert not live.same_value({"name": "a"}, {"name": "b"})
-    assert live.same_value(3, 3)
-
-
-def test_value_at_follows_names_only() -> None:
-    document = {"qoe": {"voice": {"latency": {"red": 5}}}, "links": [{"a": 1}]}
-    assert live.value_at(document, Path(("qoe", "voice", "latency", "red"))) == 5
-    assert live.value_at(document, Path(("qoe", "video"))) is MISSING
-    assert live.value_at(document, Path(("links", Key("x")))) is MISSING
-
-
-def test_check_as_read_compares_version_and_raw_data() -> None:
-    def module(version: str, **data: object) -> FirewallConfigurationModule[Edge]:
-        return FirewallConfigurationModule[Edge].model_validate(
-            make_module_json("firewall", {"segments": [], **data}, version=version)
-        )
-
-    live.check_as_read("x", module("v1"), module("v1"))
-    with pytest.raises(pytest.fail.Exception, match="another version"):
-        live.check_as_read("x", module("v1"), module("v2"))
-    with pytest.raises(pytest.fail.Exception) as caught:
-        live.check_as_read("x", module("v1", future=1), module("v1"))
-    assert str(caught.value).endswith("a read made right after: + future")
-
-
 HOST = "vco.example.invalid"
 
 
@@ -296,14 +253,6 @@ def client_over(
     return VcoClient(host, "test-token", transport=make_transport(handler))
 
 
-def firewall_disabled() -> FirewallConfigurationModule[Edge]:
-    module = FirewallConfigurationModule[Edge].model_validate(
-        make_module_json("firewall", copy.deepcopy(FIREWALL), configuration_id=10)
-    )
-    module.data.firewall_enabled.set_local(False)
-    return module
-
-
 def held_elsewhere(store: ModuleStore) -> Callable[[httpx.Request], httpx.Response]:
     """*store*, but a read of configuration 10 finds no module in it."""
 
@@ -314,12 +263,6 @@ def held_elsewhere(store: ModuleStore) -> Callable[[httpx.Request], httpx.Respon
         return httpx.Response(200, json=make_jsonrpc_response(result=config))
 
     return handler
-
-
-def test_where_marks_the_order_of_a_list() -> None:
-    path = Path(("segments", SECRET, "outbound"))
-    order = PlannedChange(path, ["a", "b"], ["b", "a"], ["a", "b"], moves=())
-    assert live.where([order]) == "order of segments[*].outbound"
 
 
 class PassThrough:
@@ -441,12 +384,6 @@ def test_an_http_error_shows_its_status() -> None:
     assert live.failure_text(error) == "VcoHttpError: HTTP 502"
 
 
-def test_a_refused_patch_shows_its_kind_and_where() -> None:
-    path = Path(("segments", SECRET, "outbound"))
-    error = PatchError("secret-lab-name is already in the list", path, "exists")
-    assert live.failure_text(error) == "PatchError (exists) at segments[*].outbound"
-
-
 def test_validator_errors_show_their_codes() -> None:
     assert live.failure_text(SaveBlockedError()) == (
         "SaveBlockedError: 2 error(s) with code A1, B2"
@@ -462,7 +399,6 @@ def test_notes_arguments_and_causes_are_never_shown() -> None:
     cause = ValueError("secret-lab-name in a cause")
     for error in (
         KeyError("secret-lab-name"),
-        PatchError("secret-lab-name", Path(("x",)), "exists"),
         VcoHttpError(502, "secret-lab-name"),
         SaveBlockedError(),
     ):

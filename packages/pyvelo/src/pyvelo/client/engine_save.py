@@ -59,7 +59,6 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
 )
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.core.rebase import Path as PlanPath
 from pyvelo.engine.configuration import ALWAYS_SEND_REFS, Unit, plan_configuration
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
@@ -373,7 +372,6 @@ def _error_of(found: Finding, payload: Json) -> ResolutionError:
         return HubServiceNotFoundError(
             hub=_hub_named(payload, hub) or hub,
             segment=str(data.get("segment")),
-            path=PlanPath(()),
         )
     if found.rule == "wrong_service_type":
         return _wrong_type(found)

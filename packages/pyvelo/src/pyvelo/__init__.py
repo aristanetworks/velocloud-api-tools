@@ -17,8 +17,6 @@ The configuration pipeline and its state (:class:`ConfigPipeline`,
 
 from pyvelo.client import (
     ConfigConflictError,
-    DetachedObjectError,
-    GroupOwnershipError,
     HubListError,
     LayerUnknownError,
     UnboundError,
@@ -64,9 +62,7 @@ __all__ = [
     # Resolver framework
     "BaseResolver",
     "ConfigConflictError",
-    "DetachedObjectError",
     "EdgeResolver",
-    "GroupOwnershipError",
     "HubListError",
     "LayerUnknownError",
     "LicenseResolver",

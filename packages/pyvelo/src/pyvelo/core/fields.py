@@ -3,7 +3,7 @@
 Provides:
 - Constants and sentinels (CONTEXT_NOT_SET)
 - ConfigContext enum and ContextDefaults dataclass
-- Normalizer helpers for compact serialization equivalence
+- Normalizer helpers
 - Annotated validators (NoneIsFalse, NoneIsTrue, NoneIsZero, NoneIsMissing, CoerceInt)
 - DefaultingModel for fallback-to-default validation
 - Composable Annotated markers (Alias, EdgeOnly, ProfileOnly, Normalizer,
@@ -339,9 +339,7 @@ CoerceInt = BeforeValidator(_coerce_int)
 def _in_patch(info: ValidationInfo) -> bool:
     """Whether this validation is of a value from a patch (context ``{"patch": True}``).
 
-    ``merge_patch`` validates the values it assigns with that context. The
-    defaulting markers do not fall back to a default there: a bad value in a
-    patch is an error, not something to tolerate.
+    The defaulting markers do not fall back to a default there.
     """
     return bool((info.context or {}).get("patch"))
 
@@ -459,25 +457,19 @@ class Alias:
 
 
 if TYPE_CHECKING:
-    from .effective import Resolved
-    from .layers import Composed, Edge, Effective, Layered, Profile
+    from .layers import Composed, Edge, Layered, Profile
 
     class EdgeOnly[T]:
         """Annotated marker: field absent at profile level.
 
         Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``), and the effective
-        view gives it with its origin (``Resolved[T]``).
+        the field exists only in the edge layer (``T``).
         """
 
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
         def __get__(self, obj: Layered[Edge], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
-        ) -> Resolved[T]: ...
         @overload
         def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
@@ -490,18 +482,13 @@ if TYPE_CHECKING:
         """Annotated marker: field absent at edge level.
 
         Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``), and the
-        effective view gives it with its origin (``Resolved[T]``).
+        model: the field exists only in the profile layer (``T``).
         """
 
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
         def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
-        ) -> Resolved[T]: ...
         @overload
         def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
@@ -516,8 +503,7 @@ else:
         """Annotated marker: field absent at profile level.
 
         Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``), and the effective
-        view gives it with its origin (``Resolved[T]``).
+        the field exists only in the edge layer (``T``).
         """
 
         def __class_getitem__(cls, item: object) -> object:
@@ -530,8 +516,7 @@ else:
         """Annotated marker: field absent at edge level.
 
         Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``), and the
-        effective view gives it with its origin (``Resolved[T]``).
+        model: the field exists only in the profile layer (``T``).
         """
 
         def __class_getitem__(cls, item: object) -> object:
@@ -542,7 +527,7 @@ else:
 
 
 class Normalizer:
-    """Annotated marker: normalizer for compact serialization equivalence."""
+    """Annotated marker: a normalizer of the field's value."""
 
     __slots__: ClassVar[tuple[str, ...]] = ("fn",)
 
@@ -661,10 +646,8 @@ class FixedList:
     Usage: ``defaults: Annotated[list[Rule], KeyField("name"),
     FixedList(editable=("action",))]``. Put it beside a ``KeyField``.
 
-    The entries, their keys and their order stay as they are: a patch may
-    change the fields in *editable* (python names) of an entry, and nothing
-    else. ``merge_patch`` refuses any other edit with a ``PatchError`` of kind
-    ``fixed_list`` (``get_fixed_list``).
+    The entries, their keys and their order stay as they are; only the fields
+    in *editable* (python names) of an entry change.
     """
 
     editable: tuple[str, ...]
@@ -891,18 +874,7 @@ def _probe_refusal(
 
 @dataclass(frozen=True, slots=True)
 class NameOf:
-    """Annotated marker: this string field holds the name of an identity.
-
-    ``merge_patch`` fills the sibling ``Resolvable(identity_type, ...)`` fields
-    that a new item's patch leaves out from this field's value. A new item that
-    gives an ID of the identity (a ``Resolvable`` field of the type whose values
-    are not a fixed set, as a ``Literal`` is) and not this name takes the name,
-    and the other fields it lacks, from the identity that ID finds. An unknown
-    ID raises ``ResolutionError``. No other string in a patch is tried as a
-    name.
-
-    Usage: ``name: Annotated[str, NameOf(SegmentIdentity)]``
-    """
+    """Annotated marker: this string field holds the name of an identity."""
 
     identity_type: type
 
@@ -1071,17 +1043,10 @@ class RefOnly:
     A dump leaves it out, and validation does not read a key of its name: the
     field stays ``MISSING`` and the key is not kept as an extra. That holds
     for validated input (``model_validate``, a parent's validation of its
-    data). A keyword of the constructor, a patch (``merge_patch``) and an
-    attribute assignment do set it, and a patch ``null`` sets ``None``:
-    ``MISSING`` says the module was read without refs, ``None`` says there is
-    no row. The ref name is the value of the sibling ``ref`` field of the same
-    model; *default* is the name that a value given in one of those ways gives
-    a model whose ``ref`` is ``MISSING``. A model with no ``ref`` field has
-    nothing to fill, and *default* is not used.
-
-    Code that fills the field from a module's refs does it with
-    ``object.__setattr__(model, name, value)``: that sets neither the sibling
-    ``ref`` nor ``model_fields_set``.
+    data). An attribute assignment sets it: ``MISSING`` says the module was
+    read without refs, ``None`` says there is no row. The ref name is the value
+    of the sibling ``ref`` field of the same model; *default* is the name for a
+    model whose ``ref`` is ``MISSING``.
 
     Usage: ``service: Annotated[uuid.UUID | None | MISSING,
     RefOnly(default="deviceSettings:authentication")] = MISSING``

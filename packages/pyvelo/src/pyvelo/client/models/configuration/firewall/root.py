@@ -8,7 +8,7 @@ from typing import Annotated, Any, ClassVar
 from pydantic import Field, PrivateAttr
 
 from pyvelo.client.models.configuration.common import (
-    bind_profile_layers,
+    copy_profile_segments,
     find_segment,
     get_or_create_segment,
     profile_segment_id,
@@ -28,7 +28,7 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.fields import DefaultingScalar, KeyField
-from pyvelo.core.layers import L, Profile
+from pyvelo.core.layers import L
 from pyvelo.core.owned import OwnedGroup
 
 from .rules import FirewallInboundRule, FirewallInboundRuleV6
@@ -211,23 +211,15 @@ class FirewallData(Layered[L]):
         *profile_data* is that module's raw ``data`` (anything else, as for an
         edge whose profile has no firewall module, is a profile with no
         segments). Its segments are what :meth:`segment` copies a missing
-        segment's descriptor from. On the edge layer the data, and the segments
-        in it, are also bound to the profile layer read from it (a
-        ``FirewallData[Profile]``), which is where ``localize`` copies from: see
-        ``pyvelo.core.owned.bind_layers``. A segment :meth:`segment` adds
-        afterwards is bound as well. Raises ``ValidationError`` for a profile
-        module that does not parse.
+        segment's descriptor from.
         """
-        self._profile_segments = bind_profile_layers(
-            self, profile_data, FirewallData[Profile]
-        )
+        self._profile_segments = copy_profile_segments(profile_data)
 
     def segment(self, name: str) -> FirewallSegment[L]:
         """The segment called *name*; a layer that lacks it gets an empty entry.
 
         The new entry has the profile segment's descriptor and inherits all of
-        its content, and on the edge layer it is bound to the profile's segment,
-        so its keys can be localized. Raises ``UnboundError`` if the data is not
+        its content. Raises ``UnboundError`` if the data is not
         bound to a profile (see :meth:`bind_profile`) and ``ValueError`` if the
         profile has no such segment. Use :meth:`get_segment` to look up without
         creating.
@@ -242,7 +234,6 @@ class FirewallData(Layered[L]):
             "firewall",
             segment_type.model_validate,
             self.config_context,
-            owner=self,
         )
 
     def profile_segment_name(self, selector: object) -> str | None:

@@ -61,7 +61,6 @@ from pydantic import (
     GetCoreSchemaHandler,
     ModelWrapValidatorHandler,
     PlainValidator,
-    PrivateAttr,
     PydanticUserError,
     TypeAdapter,
     WrapValidator,
@@ -70,10 +69,9 @@ from pydantic import (
 from pydantic.fields import FieldInfo
 from pydantic_core import CoreSchema, core_schema
 
-from .base import JsonObject, VcoModel, note_read_copy, same_state, wire_name
+from .base import JsonObject, VcoModel, same_state, wire_name
 from .fields import ConfigContext
 from .owned import (
-    Binding,
     ByFlag,
     ByPresence,
     Encoding,
@@ -81,9 +79,6 @@ from .owned import (
     check_groups,
 )
 from .owned import unwrap as unwrap  # noqa: PLC0414 (re-exported: it is defined beside Owned, which base imports)
-
-if TYPE_CHECKING:
-    from .effective import Resolved
 
 
 class Edge:
@@ -366,7 +361,6 @@ class _InheritableCarrier(_Carrier[L, T]):
                 if stored is MISSING:
                     return Owned(MISSING)
                 held = validate(copy.deepcopy(stored))
-                note_read_copy(held)
                 return Owned(held)
             return Owned(validate(value))
 
@@ -447,9 +441,8 @@ if TYPE_CHECKING:
     class Inheritable[T]:
         """Field kind: the edge may override what the profile provides.
 
-        ``Owned[T]`` on the edge layer, ``T`` on the profile and composed ones,
-        ``Resolved[T]`` on the effective view. Declared with an encoding and a
-        ``Default``, and ``= Field(default=...)``.
+        ``Owned[T]`` on the edge layer, ``T`` on the profile and composed ones.
+        Declared with an encoding and a ``Default``, and ``= Field(default=...)``.
         """
 
         @overload
@@ -460,10 +453,6 @@ if TYPE_CHECKING:
         ) -> Owned[T]: ...
         @overload
         def __get__(self, obj: "Layered[Profile]", owner: type | None = None) -> T: ...
-        @overload
-        def __get__(
-            self, obj: "Layered[Effective]", owner: type | None = None
-        ) -> "Resolved[T]": ...
         @overload
         def __get__(self, obj: "Layered[Composed]", owner: type | None = None) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
@@ -477,8 +466,7 @@ if TYPE_CHECKING:
 
         Give it as ``Additive[list[X]]``.
 
-        ``list[X]`` on the stored and composed layers, ``list[Resolved[X]]`` on
-        the effective view.
+        ``list[X]`` on the stored and composed layers.
         """
 
         @overload
@@ -487,12 +475,6 @@ if TYPE_CHECKING:
         def __get__(self, obj: "Layered[Edge]", owner: type | None = None) -> T: ...
         @overload
         def __get__(self, obj: "Layered[Profile]", owner: type | None = None) -> T: ...
-        @overload
-        def __get__[E](
-            self: "Additive[list[E]]",
-            obj: "Layered[Effective]",
-            owner: type | None = None,
-        ) -> "list[Resolved[E]]": ...
         @overload
         def __get__(self, obj: "Layered[Composed]", owner: type | None = None) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
@@ -527,9 +509,8 @@ else:
     class Inheritable:
         """Field kind: the edge may override what the profile provides.
 
-        ``Owned[T]`` on the edge layer, ``T`` on the profile and composed ones,
-        ``Resolved[T]`` on the effective view. Declared with an encoding and a
-        ``Default``, and ``= Field(default=...)``.
+        ``Owned[T]`` on the edge layer, ``T`` on the profile and composed ones.
+        Declared with an encoding and a ``Default``, and ``= Field(default=...)``.
         """
 
         def __class_getitem__(cls, item: object) -> object:
@@ -541,8 +522,7 @@ else:
 
         Give it as ``Additive[list[X]]``.
 
-        ``list[X]`` on the stored and composed layers, ``list[Resolved[X]]`` on
-        the effective view.
+        ``list[X]`` on the stored and composed layers.
         """
 
         def __class_getitem__(cls, item: object) -> object:
@@ -758,10 +738,7 @@ def inner_adapter(model_cls: type[VcoModel], name: str) -> TypeAdapter[object]:
     ``after`` and ``wrap`` model validators do run on it.
 
     It reads a value and gives a value: on the edge layer the ``Owned`` around
-    it is not made. Use it with the context ``{"patch": True}``, which stops a
-    defaulting validator from turning a bad value into the default.
-    ``merge_patch`` and ``Owned.set_local`` validate with it, so a patch and
-    ``set_local`` take the same values.
+    it is not made.
     """
     field_info = model_cls.model_fields[name]
     found = field_kind(field_info)
@@ -860,12 +837,6 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
     on every other path. Validate inside the kind's type argument instead,
     ``Inheritable[Annotated[T, AfterValidator(check)]]``, which every path runs
     on the value; a ``before`` validator is allowed.
-    """
-
-    _binding: Binding | None = PrivateAttr(default=None)
-    """The profile layer this edge-layer model inherits from; ``None`` until bound.
-
-    ``bind_layers`` sets it.
     """
 
     @classmethod
@@ -1105,13 +1076,7 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
         return tuple(rules)
 
     @override
-    def _finish_dump(
-        self,
-        dumped: JsonObject,
-        *,
-        by_alias: bool,
-        compact_value: Callable[[object], object] | None,
-    ) -> JsonObject:
+    def _finish_dump(self, dumped: JsonObject, *, by_alias: bool) -> JsonObject:
         # What the layer writes: an edge field with nothing stored, and the
         # fields of the other layer, are left out; a profile field is written
         # when the profile stores it (assigned or read from data) or when its
@@ -1127,8 +1092,6 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
                     continue
                 if owned.stored is MISSING:  # pyright: ignore[reportUnknownMemberType]
                     _ = dumped.pop(key, None)
-                elif compact_value is not None:
-                    dumped[key] = compact_value(owned.stored)  # pyright: ignore[reportUnknownMemberType]
             elif rule.default is not None and not _is_stored(
                 self, rule.name, rule.default
             ):

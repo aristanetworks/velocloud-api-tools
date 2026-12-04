@@ -202,7 +202,6 @@ from pyvelo.client.enums.profiles import (
 from pyvelo.client.exceptions import is_precondition_answer
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
-    ConfigurationModuleBase,
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
     EdgeConfiguration,
@@ -226,15 +225,17 @@ from pyvelo.core import (
     Alias,
     ConfigContext,
     PaginatedVcoModel,
-    PatchError,
     RowsModifiedConfirmation,
     VcoModel,
 )
 from pyvelo.core.identity import HubLogicalId, ResolutionError
-from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
-from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.engine.configuration import ALWAYS_SEND_REFS
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
+from pyvelo.engine.diff import Add, Edit, Remove, Set, diff
+from pyvelo.engine.json import ABSENT
+from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -246,6 +247,8 @@ if TYPE_CHECKING:
         Mapping,
         Sequence,
     )
+
+    from pyvelo.engine.json import Json
 
 SYNTHETIC_PREFIX = "pyvelo-it-"
 """Every rule, description and the like these tests add starts with this."""
@@ -309,37 +312,35 @@ def marks_in(description: object) -> frozenset[str]:
 
 
 def redact(path: Path) -> str:
-    """*path* with every list key hidden but the synthetic names the tests add.
+    """*path* with every list and map key hidden but the synthetic names the tests add.
 
     Keys of keyed lists are the names of segments, rules, networks and links of
     the lab; they must not reach a test report.
     """
     out = ""
-    for part in path.parts:
-        if isinstance(part, Key):
-            value = part.value
-            shown = (
-                value
-                if isinstance(value, str) and value.startswith(SYNTHETIC_PREFIX)
-                else "*"
-            )
-            out += f"[{shown}]"
-        elif isinstance(part, str):
-            out += f".{part}" if out else part
+    for step in path.steps:
+        if isinstance(step, FieldStep):
+            out += f".{step.wire}" if out else step.wire
+        elif isinstance(step, AtStep):
+            out += f"[#{step.index}]"
         else:
-            out += f"[#{part}]"
+            key = step.key
+            synthetic = isinstance(key, str) and key.startswith(SYNTHETIC_PREFIX)
+            out += f"[{key if synthetic else '*'}]"
     return out or "<root>"
 
 
-def describe(changes: Sequence[RawChange]) -> str:
-    """The changes as ``+ added``, ``- removed`` and ``~ changed`` redacted paths."""
-    marks = [
-        (
-            f"{'+' if c.before is MISSING else '-' if c.after is MISSING else '~'} "
-            f"{redact(c.path)}"
-        )
-        for c in changes
-    ]
+def _mark(edit: Edit) -> str:
+    if isinstance(edit, Add) or (isinstance(edit, Set) and edit.before is ABSENT):
+        return "+"
+    if isinstance(edit, Remove) or (isinstance(edit, Set) and edit.after is ABSENT):
+        return "-"
+    return "~"
+
+
+def describe(edits: Sequence[Edit]) -> str:
+    """The edits as ``+ added``, ``- removed`` and ``~ changed`` redacted paths."""
+    marks = [f"{_mark(e)} {redact(e.path)}" for e in edits]
     return "; ".join(marks) if marks else "no changes"
 
 
@@ -2072,13 +2073,11 @@ def changes_between(
     name: ConfigurationModuleName,
     before: object,
     after: object,
-    model: type[VcoModel] | None = None,
-) -> list[RawChange]:
-    """``raw_changes`` from *before* to *after*.
-
-    Without the accepted drift (``settle``).
-    """
-    return raw_changes(before, settle(name, before, after), model)
+) -> tuple[Edit, ...]:
+    """The exact edits from *before* to *after*, less the accepted drift."""
+    root = schema_of(MODULE_ROOTS[name.value])
+    settled = cast("Json", settle(name, before, after))
+    return diff(root, cast("Json", before), settled, Scope(module=name.value), "exact")
 
 
 def has_key(value: object, key: str) -> bool:
@@ -2544,26 +2543,6 @@ async def accepts_a_write(site: Site) -> bool:
 # ---------------------------------------------------------------------------
 
 
-SERVER_ASSIGNED_KEYS = frozenset({"ruleLogicalId"})
-"""Keys the Orchestrator adds to a new item; an added item is compared without them."""
-
-
-def where(changes: Iterable[PlannedChange | ServerChange]) -> str:
-    """The paths of *changes*, redacted.
-
-    ``refs`` before a refs entry, ``order of`` before the order entry of a list.
-    """
-
-    def shown(change: PlannedChange | ServerChange) -> str:
-        if change.part == "refs":
-            return f"refs {redact(change.path)}"
-        if isinstance(change, PlannedChange) and change.is_order:
-            return f"order of {redact(change.path)}"
-        return redact(change.path)
-
-    return ", ".join(shown(change) for change in changes) or "none"
-
-
 def record(capsys: pytest.CaptureFixture[str], line: str) -> None:
     """Print *line* on a line of its own, past the capture.
 
@@ -2571,69 +2550,6 @@ def record(capsys: pytest.CaptureFixture[str], line: str) -> None:
     """
     with capsys.disabled():
         print(f"\n{line}")  # noqa: T201  # record prints past the capture, so a passing test shows the line
-
-
-def check_as_read(
-    label: str, held: ConfigurationModuleBase, read: ConfigurationModuleBase
-) -> None:
-    """*held* is the module as a read made right after shows it.
-
-    Its version and raw data.
-    """
-    check(
-        held.version == read.version,
-        f"{label}: the module held has another version than a read made right after",
-    )
-    check(
-        held.raw_data == read.raw_data,
-        f"{label}: the module held differs from a read made right after: "
-        + describe(raw_changes(read.raw_data, held.raw_data, _data_model(read))),
-    )
-
-
-def _data_model(module: ConfigurationModuleBase) -> type[VcoModel] | None:
-    data: object = getattr(module, "data", None)
-    return type(data) if isinstance(data, VcoModel) else None
-
-
-def value_at(document: object, path: Path) -> object:
-    """The value at *path*, a path of names only, in a JSON document.
-
-    ``MISSING`` if there is none.
-    """
-    value = document
-    for part in path.parts:
-        if not isinstance(value, dict) or not isinstance(part, str):
-            return MISSING
-        value = cast("dict[str, object]", value).get(part, MISSING)
-    return value
-
-
-def same_value(a: object, b: object) -> bool:
-    """Equal, but for the keys the Orchestrator assigns to an item it was given."""
-
-    def bare(value: object) -> object:
-        if isinstance(value, dict):
-            return {
-                k: v
-                for k, v in value.items()  # pyright: ignore[reportUnknownVariableType]
-                if k not in SERVER_ASSIGNED_KEYS
-            }
-        return value
-
-    return bare(a) == bare(b)
-
-
-def check_paths(
-    label: str, what: str, changes: Sequence[RawChange], expected: Sequence[Path]
-) -> None:
-    got = sorted(str(c.path) for c in changes)
-    want = sorted(str(p) for p in expected)
-    check(
-        got == want,
-        f"{label}: {what} lists {describe(changes)}; expected "
-        f"{', '.join(redact(p) for p in expected)}",
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -2832,8 +2748,6 @@ def failure_text(error: BaseException) -> str | None:  # noqa: PLR0911 (existing
         return f"{kind} in {error.operation}: {refusal_codes(error)}"
     if isinstance(error, VcoHttpError):
         return f"{kind}: HTTP {error.status_code}"
-    if isinstance(error, PatchError):
-        return f"{kind} ({error.kind}) at {redact(error.path)}"
     if isinstance(error, ValidationError):
         types = sorted({str(entry["type"]) for entry in error.errors()})
         return (

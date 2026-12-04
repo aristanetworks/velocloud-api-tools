@@ -23,4 +23,3 @@ packages/pyvelo/tests/test_owned.py trim: Owned's assignment, patch and merge pa
 packages/pyvelo/tests/test_ref_markers.py trim: the ref-filling checks go; the markers stay until the old markers go
 packages/pyvelo/tests/test_reference_markers.py trim: the hub services import moves to the hub reads; the markers stay until the old markers go
 packages/pyvelo/tests/test_resolver_error.py trim: rebase.Path swaps for the engine's Path
-packages/pyvelo/tests/test_union_hierarchy.py trim: core.kinds swaps for engine.schema

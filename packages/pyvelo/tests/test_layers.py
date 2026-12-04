@@ -138,19 +138,6 @@ def test_the_edge_dump_leaves_out_the_other_layers_fields() -> None:
     assert profile.model_dump(by_alias=True)["profileNote"] == ""
 
 
-def test_the_compact_dump_follows_the_same_rules() -> None:
-    edge = Mod[Edge].model_validate(
-        mod_json(enabled=False, settings={"a": 2, "b": False})
-    )
-    compact = edge.model_dump(context={"compact": True}, by_alias=True)
-    assert compact["enabled"] is False
-    assert compact["settings"] == {"a": 2}
-    assert "level" not in compact
-    assert "profileNote" not in compact
-    unstored = Mod[Edge].model_validate(mod_json())
-    assert "enabled" not in unstored.model_dump(context={"compact": True})
-
-
 def test_the_profile_dump_writes_only_what_the_profile_stores() -> None:
     profile = Mod[Profile].model_validate({"segments": []})
     assert _dump(profile) == {"segments": []}

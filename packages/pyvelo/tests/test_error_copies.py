@@ -5,13 +5,10 @@ Each keeps its class and attributes.
 
 import copy
 import pickle
-import uuid
 from typing import Any
 
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    DetachedObjectError,
-    GroupOwnershipError,
     HubListError,
     LayerUnknownError,
     UnboundError,
@@ -40,8 +37,6 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     resolution_error,
 )
-from pyvelo.core.patch import PatchError
-from pyvelo.core.rebase import Key, Path
 
 
 def copies(error: Exception) -> list[Any]:
@@ -88,7 +83,6 @@ def all_subclasses(cls: type) -> set[type]:
 
 
 def test_every_error_of_the_module_round_trips() -> None:
-    path = Path(("segments", 0))
     errors: list[VcoError] = [
         VcoError("plain"),
         VcoClientNotInitializedError(),
@@ -109,10 +103,6 @@ def test_every_error_of_the_module_round_trips() -> None:
         LayerUnknownError(
             "the row has no layer", module_id=1, answer={"id": 1, "data": {}}
         ),
-        GroupOwnershipError(
-            "one member", group="stateful", field="stateful_firewall_enabled"
-        ),
-        DetachedObjectError("changed", (path,)),
         VersionRequiredError("firewall"),
         HubListError(
             "no",
@@ -190,18 +180,13 @@ def test_a_resolver_not_loaded_error_keeps_its_class_message_and_identity_type_t
 def test_a_hub_service_not_found_error_keeps_its_class_message_and_attributes_through_copies() -> (  # noqa: E501 (a test's name)
     None
 ):
-    path = Path.parse('segments["Global Segment"].rules["r1"].action.route_cfg')
-    error = HubServiceNotFoundError(hub="Hub-A", segment="Global Segment", path=path)
+    error = HubServiceNotFoundError(hub="Hub-A", segment="Global Segment")
     error.add_note("while planning QOS")
     for copied in copies(error):
         assert type(copied) is HubServiceNotFoundError
         assert copied.args == error.args
         assert str(copied) == str(error)
-        assert (copied.hub, copied.segment, copied.path) == (
-            "Hub-A",
-            "Global Segment",
-            path,
-        )
+        assert (copied.hub, copied.segment) == ("Hub-A", "Global Segment")
         assert (copied.name, copied.identity_type, copied.candidates) == (
             "Hub-A",
             HubService,
@@ -220,62 +205,14 @@ def test_a_resolution_error_given_its_own_message_keeps_it() -> None:
         assert copied.identity_type is SegmentIdentity
 
 
-def test_a_located_resolution_error_keeps_its_path_through_copies() -> None:
-    error = ResolutionError(name="Gest", identity_type=SegmentIdentity, candidates=[])
-    error.locate(Path(("lan", "segment_id")))
-    _ = error.under(Path(("segments", Key("Guest"))))
-    full = Path(("segments", Key("Guest"), "lan", "segment_id"))
-    for copied in copies(error):
-        assert type(copied) is ResolutionError
-        assert (copied.path, copied.wanted) == (full, None)
-        assert str(copied) == str(error) == f"{full}: Unknown segment: 'Gest'."
-
-
 def test_a_resolution_error_of_a_service_type_keeps_it_and_its_candidates() -> None:
     error = resolution_error(
         NetworkServiceIdentity, "dns-x", ["dns-a", "dns-b"], wanted="dns"
     )
-    error.locate(Path(("dns", "primary_provider", "service")))
     assert sorted(error.candidates) == ["dns-a", "dns-b"]
     for copied in copies(error):
         assert type(copied) is ResolutionError
-        assert (copied.wanted, copied.candidates, copied.path) == (
-            "dns",
-            error.candidates,
-            error.path,
-        )
+        assert (copied.wanted, copied.candidates) == ("dns", error.candidates)
         assert str(copied) == str(error)
         assert copied.identity_type is NetworkServiceIdentity
     assert copy.deepcopy(error).candidates is not error.candidates
-
-
-def test_a_patch_error_keeps_its_path_kind_and_notes_through_copies() -> None:
-    error = PatchError("no such field", Path(("segments", 0, "name")), "unknown_field")
-    error.add_note("in the second patch")
-    for copied in copies(error):
-        assert type(copied) is PatchError
-        assert copied.args == error.args
-        assert str(copied) == str(error)
-        assert (copied.message, copied.path, copied.kind) == (
-            "no such field",
-            Path(("segments", 0, "name")),
-            "unknown_field",
-        )
-        assert copied.__notes__ == ["in the second patch"]
-
-
-def test_a_hub_service_message_names_the_hub_by_logical_id_when_it_has_no_name() -> (
-    None
-):
-    logical_id = str(uuid.UUID(int=7))
-    named = HubServiceNotFoundError(
-        hub="Hub-A", segment="Global Segment", path=Path(("p",))
-    )
-    unnamed = HubServiceNotFoundError(
-        hub=logical_id, segment="Global Segment", path=Path(("p",))
-    )
-
-    assert '"name": "Hub-A"' in str(named)
-    assert '"logical_id"' not in str(named)
-    assert f'"logical_id": "{logical_id}"' in str(unnamed)
-    assert '"name"' not in str(unnamed)

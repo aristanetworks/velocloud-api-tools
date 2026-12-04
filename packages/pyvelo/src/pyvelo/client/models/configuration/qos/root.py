@@ -5,7 +5,7 @@ from typing import Annotated, Any
 from pydantic import Field, PrivateAttr
 
 from pyvelo.client.models.configuration.common import (
-    bind_profile_layers,
+    copy_profile_segments,
     find_segment,
     get_or_create_segment,
     profile_segment_id,
@@ -14,7 +14,7 @@ from pyvelo.client.models.configuration.common import (
 from pyvelo.client.models.configuration.profile_segments import template_default
 from pyvelo.core import ByPresence, Default, Inheritable, Layered, VcoModel
 from pyvelo.core.fields import KeyField
-from pyvelo.core.layers import L, Profile
+from pyvelo.core.layers import L
 
 from .common import ServiceRateLimitInputType
 from .qoe import QoeSettings
@@ -59,16 +59,9 @@ class QosData(Layered[L]):
         *profile_data* is that module's raw ``data`` (anything else, as for an
         edge whose profile has no QoS module, is a profile with no segments).
         Its segments are what :meth:`segment` copies a missing segment's
-        descriptor from. On the edge layer the data, and the segments in it,
-        are also bound to the profile layer read from it (a ``QosData[Profile]``),
-        which is where ``localize`` copies from: see
-        ``pyvelo.core.owned.bind_layers``. A segment :meth:`segment` adds
-        afterwards is bound as well. Raises ``ValidationError`` for a profile
-        module that does not parse.
+        descriptor from.
         """
-        self._profile_segments = bind_profile_layers(
-            self, profile_data, QosData[Profile]
-        )
+        self._profile_segments = copy_profile_segments(profile_data)
 
     def segment(self, name: str) -> QosSegment[L]:
         """The segment called *name*; a layer that lacks it gets an empty entry.
@@ -88,7 +81,6 @@ class QosData(Layered[L]):
             "QOS",
             segment_type.model_validate,
             self.config_context,
-            owner=self,
         )
 
     def profile_segment_name(self, selector: object) -> str | None:

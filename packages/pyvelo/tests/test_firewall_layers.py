@@ -16,6 +16,7 @@ from pyvelo.client.models.configuration.firewall import (
 )
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import (
+    Authority,
     ByPresence,
     Composed,
     Default,
@@ -25,7 +26,6 @@ from pyvelo.core import (
     Profile,
     field_kind,
 )
-from pyvelo.core.effective import Authority
 from pyvelo.core.owned import groups_of
 
 # name -> (kind, member of, wire key)

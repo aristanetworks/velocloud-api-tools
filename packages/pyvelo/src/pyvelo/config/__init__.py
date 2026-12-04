@@ -10,8 +10,6 @@ from pyvelo.client.enums.configuration import (
 )
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    DetachedObjectError,
-    GroupOwnershipError,
     HubListError,
     VersionRequiredError,
 )
@@ -23,14 +21,12 @@ from pyvelo.client.plan_send import (
     Sent,
     UnsentValues,
 )
-from pyvelo.core import MendingPatch, PatchError, PatchErrorKind, add, at, delete, move
 from pyvelo.core.identity import (
     HubIdentity,
     HubServiceNotFoundError,
     NetworkServiceIdentity,
     ResolverNotLoadedError,
 )
-from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.engine.findings import Finding, PlanRefused
 from pyvelo.engine.secrets import SecretProvider
 
@@ -44,20 +40,14 @@ __all__ = [
     "ConfigState",
     "ConfigurationModuleName",
     "ConfigurationPlan",
-    "DetachedObjectError",
     "Finding",
-    "GroupOwnershipError",
     "HubIdentity",
     "HubListError",
     "HubServiceNotFoundError",
-    "MendingPatch",
     "ModuleTarget",
     "NetworkServiceIdentity",
-    "PatchError",
-    "PatchErrorKind",
     "PlanChanged",
     "PlanRefused",
-    "PlannedChange",
     "ResolutionError",
     "ResolverContext",
     "ResolverNotLoadedError",
@@ -65,14 +55,9 @@ __all__ = [
     "SaveResult",
     "SecretProvider",
     "Sent",
-    "ServerChange",
     "StateDraft",
     "UnsentValues",
     "VersionRequiredError",
-    "add",
-    "at",
     "build_default_pipeline",
-    "delete",
-    "move",
     "python_module_name",
 ]

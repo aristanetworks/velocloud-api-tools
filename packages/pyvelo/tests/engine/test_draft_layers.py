@@ -358,7 +358,7 @@ def test_a_pin_inside_a_removed_item_is_dropped() -> None:
     }
     raw: Json = {"segments": [{"segment": {"name": "Guest"}, "rules": []}]}
     with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
-        _ = qos.segment("Guest").cos_mapping.localize()
+        _ = qos.segment("Guest").cos_mapping.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
         del items(qos.segments)["Guest"]
     assert d.pins() == {}
     reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)
@@ -394,7 +394,7 @@ def test_a_held_owned_node_follows_its_renamed_segment() -> None:
         assert effective_of(cos).bulk.high.value == 11
         items(qos.segments)["Guest"].segment.name = "Voice"
         assert effective_of(cos).bulk.high.value == 22
-        _ = cos.localize()
+        _ = cos.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
         assert cos.is_local
         assert effective_of(cos).bulk.high.value == 22
     voice = Path((FieldStep("segments"), ItemStep("Voice"), FieldStep("cosMapping")))
@@ -473,7 +473,7 @@ def test_a_set_local_dropping_a_field_no_document_states_is_refused_at_the_line(
     raw: Json = {"qoe": {"__extra": ""}}
     with edit_one(QosData[Edge], raw, layer="edge", profile={"qoe": {}}) as (qos, d):
         with pytest.raises(DocumentError) as raised:
-            qos.qoe.set_local(QoeSettings.model_validate({}))
+            qos.qoe.set_local(QoeSettings.model_validate({}))  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
         assert raised.value.rule == "not_expressible"
         assert raised.value.path == Path((FieldStep("qoe"), FieldStep("__extra")))
     assert d.edits() == {}
@@ -505,7 +505,7 @@ def test_a_place_inherited_and_localized_again_reads_back_to_its_edits() -> None
         video = {"video": {"latency": {"yellow": 1, "red": 2}}}
         qos.qoe = QoeSettings.model_validate(video)
         del qos.service_rate_limit
-        _ = qos.service_rate_limit.localize()
+        _ = qos.service_rate_limit.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
     value = Path((FieldStep("serviceRateLimit"), FieldStep("value")))
     assert by_path(d.edits()[EDGE_QOS])[value] == Set(value, 0, 1)
     reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)
