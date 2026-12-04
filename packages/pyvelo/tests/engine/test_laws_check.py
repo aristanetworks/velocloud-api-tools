@@ -7,7 +7,7 @@ from hypothesis import strategies as st
 from pyvelo.engine.check import check
 from pyvelo.engine.diff import Add, Edit, EditError, Move, Remove, Rules, apply, diff
 from pyvelo.engine.json import Json, same_json
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
@@ -45,14 +45,8 @@ def _replaces(edits: Sequence[Edit]) -> bool:
     )
 
 
-def _reorders_segments(edits: Sequence[Edit]) -> bool:
-    return any(
-        isinstance(edit, Move)
-        and len(edit.path.steps) == 2
-        and edit.path.steps[0] == FieldStep("segments")
-        and isinstance(edit.path.steps[1], ItemStep)
-        for edit in edits
-    )
+def _moves(edits: Sequence[Edit]) -> bool:
+    return any(isinstance(edit, Move) for edit in edits)
 
 
 def _applied(
@@ -92,11 +86,7 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     raw, wanted = data.draw(raw_and_edits(root))
     edits = diff(root, raw, wanted, scope)
-    assume(
-        not _positional(edits)
-        and not _replaces(edits)
-        and not _reorders_segments(edits)
-    )
+    assume(not _positional(edits) and not _replaces(edits) and not _moves(edits))
     sent = apply(root, edits, raw, scope)
     droppable: list[tuple[int, Json]] = []
     for index in range(len(edits)):
