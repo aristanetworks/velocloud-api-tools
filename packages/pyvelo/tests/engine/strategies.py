@@ -741,22 +741,6 @@ def _generic_ike_key_read_as_zscaler(
     )
 
 
-def _v6_destination_unprefixed(
-    root: Object, steps: tuple[Step, ...], s: Json, t: Json, scope: Scope
-) -> bool:
-    wires = [x.wire for x in steps[-5:] if isinstance(x, FieldStep)]
-    if len(steps) < 5 or not isinstance(steps[-2], ItemStep):
-        return False
-    if wires != ["routes", "staticV6", "destination"]:
-        return False
-    found = _stored_at(root, steps[:-1], s, scope) or _stored_at(
-        root, steps[:-1], t, scope
-    )
-    route = None if found is None else found[1]
-    destination = route.get("destination") if is_dict(route) else None
-    return isinstance(destination, str) and "/" not in destination
-
-
 def _without_default_refs(node: Node, value: Json, scope: Scope) -> Json:
     nodes = list(flat([node]))
     if is_list(value):
@@ -798,10 +782,6 @@ def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
-    if error.rule == "duplicate" and _v6_destination_unprefixed(
-        root, error.path.steps, s, t, scope
-    ):
-        return True
     if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
         root, error.path.steps, s, t, scope
     ):

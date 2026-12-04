@@ -842,32 +842,6 @@ def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
     strict=True,
     raises=AssertionError,
     reason=(
-        "a three-way fault, typical: a document that deletes a rule by its name and "
-        "renames a rule with an ID to that name sends the delete, and what the "
-        "document states does not hold it; the law leaves this shape out"
-    ),
-)
-def test_a_rename_into_a_name_the_document_deletes_sends_only_what_it_states() -> None:
-    ctx = Context(Scope("edge", "firewall"), names=LOOKUP)
-    stored: Json = {
-        "firewall_enabled": True,
-        "inboundV6": [
-            {"name": "x", "match": {}, "action": _PF, "ruleLogicalId": "x"},
-            {"name": "A", "match": {}, "action": _PF},
-        ],
-    }
-    after: Json = {"inboundV6": {"A": {"_op": "delete"}, "x": {"name": "A"}}}
-    case: ThreeWayCase = (schema_of(FirewallData), ctx, {}, after, stored, True)
-    change = _three_way(case)
-    assert change.clashes == ()
-    left, _ = _unheld_and_unnamed(case, change.payload)
-    assert left == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
         "a selector fault, atypical: a Zscaler sub-location whose name another "
         "sub-location's internal ID spells is selected by its own internal ID, not "
         "by its name; the law leaves this shape out"
@@ -950,31 +924,6 @@ def test_a_vpn_section_built_by_a_later_document_changes_only_what_is_stated() -
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
     between = target(DS, p, stored, ctx=ctx)
     assert c8d_outside(DS, scope, (p, q), (stored, between, t)) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a grammar fault, typical: the document of an edit that changes a key part "
-        "of an IPv6 static route other than its destination restates the stored "
-        "destination, which the reading refuses as a duplicate of the key's "
-        "canonical destination; the laws excuse this refusal"
-    ),
-)
-def test_a_v6_static_route_given_another_interface_reads_back() -> None:
-    scope = Scope("edge", "deviceSettings")
-    route: dict[str, Json] = {
-        "destination": "2001:db8:1::",
-        "netmask": "",
-        "cidrPrefix": "64",
-        "gateway": "",
-        "wanInterface": "",
-    }
-    s = _ds(_seg(0, routes={"staticV6": [route]}))
-    t = _ds(_seg(0, routes={"staticV6": [{**route, "wanInterface": "GE3"}]}))
-    doc = document(DS, diff(DS, s, t, scope), s, scope)
-    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
 
 
 def _dual_rule(inside: str) -> dict[str, Json]:
