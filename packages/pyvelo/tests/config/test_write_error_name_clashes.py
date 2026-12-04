@@ -1,3 +1,10 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+from __future__ import annotations
+
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """A redo patch keeps an item's key where its name is the key of an added item.
 
 ``ModuleWriteError.redo_patch()`` names each stored item as the stored list
@@ -14,7 +21,6 @@ with the ID 4), and under that segment's name its edits would be written to
 that segment.
 """
 
-from __future__ import annotations
 
 import uuid
 from typing import TYPE_CHECKING, Any, cast

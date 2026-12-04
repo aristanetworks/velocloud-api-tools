@@ -16,6 +16,7 @@ from hub_helpers import (
     hub_entry,
 )
 from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_module
+from pyvelo.client import hub_reads
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
@@ -777,7 +778,7 @@ def old_call(
         hub_calls.send_step(
             recorder,  # pyright: ignore[reportArgumentType] (records what it is sent)
             step,
-            hub_calls.HubServices(),
+            hub_reads.HubServices(),
             configuration_id=CONFIG,
             module_id=IDS["deviceSettings"],
             enterprise_id=enterprise_id,

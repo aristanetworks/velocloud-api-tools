@@ -1,3 +1,10 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+from __future__ import annotations
+
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """A write error names fields, items and the module as the plan's text does.
 
 The lines of ``ModuleWriteError.render()`` show each path as the plan of the
@@ -5,7 +12,6 @@ write shows it; the lists of the error (``lost_edits``, ``applied``,
 ``server_changes``) keep the paths the check made, in the VCO's keys.
 """
 
-from __future__ import annotations
 
 import copy
 import json

@@ -24,12 +24,8 @@ from pyvelo.client.enums.configuration import (
     python_module_name,
 )
 from pyvelo.client.exceptions import HubListError
-from pyvelo.client.hub_services import (
-    CLUSTER_HUB_REF,
-    EDGE_HUB_REF,
-    can_hold_hub_role,
-    hub_list_fields,
-)
+from pyvelo.client.hub_reads import CLUSTER_HUB_REF, EDGE_HUB_REF
+from pyvelo.client.hub_services import can_hold_hub_role, hub_list_fields
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,

@@ -36,7 +36,7 @@ from pyvelo.client.engine_save import (
     save_module_document,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
-from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
+from pyvelo.client.hub_reads import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.configuration import (

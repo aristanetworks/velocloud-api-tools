@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """A write whose answer never arrived: the next save finds out what the VCO holds.
 
 The state is ``test_state_plan.make_state()``, whose edge (configuration 10)

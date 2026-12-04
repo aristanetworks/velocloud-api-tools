@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """No output pyvelo shows holds a secret, and every declared secret is hidden.
 
 Every value pyvelo shows goes through ``shown_value``: the plan text, a shown

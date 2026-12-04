@@ -1,10 +1,7 @@
-"""Configuration: the pipeline and its state, name->ID resolvers and validation.
+"""Configuration: the pipeline and its state, and the name->ID resolvers.
 
 ``ConfigPipeline`` loads an edge's or a profile's configuration into a
-``ConfigState``, applies patches to it and saves it. The names a script needs
-for that are importable from here: the pipeline and state types, the patch
-helpers (``add``, ``delete``, ``move``, ``at``), what a save hands back, and the
-errors a patch or a save raises.
+``ConfigState``, applies documents and drafts to it, plans it and saves it.
 """
 
 from pyvelo.client.enums.configuration import (
@@ -29,8 +26,14 @@ from pyvelo.client.exceptions import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
-from pyvelo.client.module_check import ModuleWrite
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.plan_send import (
+    ConfigurationPlan,
+    ModuleTarget,
+    PlanChanged,
+    SaveResult,
+    Sent,
+    UnsentValues,
+)
 from pyvelo.core import MendingPatch, PatchError, PatchErrorKind, add, at, delete, move
 from pyvelo.core.identity import (
     HubIdentity,
@@ -39,6 +42,8 @@ from pyvelo.core.identity import (
     ResolverNotLoadedError,
 )
 from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.engine.findings import Finding, PlanRefused
+from pyvelo.engine.secrets import SecretProvider
 
 from .diff import (
     Added,
@@ -50,11 +55,6 @@ from .diff import (
     Unchanged,
     diff_intents,
 )
-from .effective import (
-    EffectiveCategory,
-    EffectiveComparison,
-    EffectiveDifference,
-)
 from .errors import (
     ConfigInputError,
     IntentError,
@@ -63,27 +63,9 @@ from .errors import (
     SaveValidationError,
     UnknownRegistryEntryError,
 )
-from .helpers import confirm_save, load_config
-from .hub_steps import HubStep
-from .pipeline import ConfigPipeline, build_default_pipeline
+from .pipeline import ConfigPipeline, StateDraft, build_default_pipeline
 from .resolver import ResolutionError, ResolverContext, ResolverRegistry
-from .state import (
-    ConfigFieldChange,
-    ConfigPlan,
-    ConfigState,
-    SaveProgress,
-    SaveResult,
-    StepOutcome,
-    save_progress,
-)
-from .validation import (
-    ValidationError,
-    ValidationResult,
-    Validator,
-    ValidatorRegistry,
-    validator,
-)
-from .validation_warning import ValidationWarning
+from .state import ConfigState
 
 __all__ = [
     "Added",
@@ -91,36 +73,33 @@ __all__ = [
     "Change",
     "ComposedModuleError",
     "ConfigConflictError",
-    "ConfigFieldChange",
     "ConfigInputError",
     "ConfigPipeline",
-    "ConfigPlan",
     "ConfigState",
     "ConfigurationModuleName",
+    "ConfigurationPlan",
     "DanglingReferenceError",
     "DetachedObjectError",
     "DiffResult",
-    "EffectiveCategory",
-    "EffectiveComparison",
-    "EffectiveDifference",
     "FieldChange",
+    "Finding",
     "FixedListError",
     "GroupOwnershipError",
     "HubIdentity",
     "HubListError",
     "HubServiceNotFoundError",
-    "HubStep",
     "IntentError",
     "LayerNotSavedError",
     "LossyFieldError",
     "MendingPatch",
     "Modified",
-    "ModulePlan",
-    "ModuleWrite",
+    "ModuleTarget",
     "ModuleWriteError",
     "NetworkServiceIdentity",
     "PatchError",
     "PatchErrorKind",
+    "PlanChanged",
+    "PlanRefused",
     "PlannedChange",
     "RefsDroppedError",
     "RefsNotLoadedError",
@@ -129,32 +108,25 @@ __all__ = [
     "ResolverContext",
     "ResolverNotLoadedError",
     "ResolverRegistry",
-    "SaveProgress",
     "SaveResult",
     "SaveStepError",
     "SaveValidationError",
+    "SecretProvider",
     "SegmentSetError",
+    "Sent",
     "ServerChange",
-    "StepOutcome",
+    "StateDraft",
     "Unchanged",
     "UnknownRegistryEntryError",
-    "ValidationError",
-    "ValidationResult",
-    "ValidationWarning",
-    "Validator",
-    "ValidatorRegistry",
+    "UnsentValues",
     "VersionRequiredError",
     "WriteNotAppliedError",
     "WriteOutcomeUnknownError",
     "add",
     "at",
     "build_default_pipeline",
-    "confirm_save",
     "delete",
     "diff_intents",
-    "load_config",
     "move",
     "python_module_name",
-    "save_progress",
-    "validator",
 ]

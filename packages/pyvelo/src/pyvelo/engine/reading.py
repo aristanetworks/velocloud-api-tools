@@ -151,7 +151,7 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
-from pyvelo.engine.secrets import MASK, is_mask, is_secret
+from pyvelo.engine.secrets import MASK, is_mask, is_secret, unreferenced
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -527,7 +527,7 @@ def _loc_path(root: Object, loc: Sequence[str | int]) -> Path:
 def check_valid(
     root: Object, value: Json, stored: Json, layer: Literal["edge", "profile"] | None
 ) -> None:
-    errors = check_value(root, value, layer)
+    errors = check_value(root, unreferenced(value), layer)
     if not errors:
         return
     known = set(check_value(root, stored, layer))

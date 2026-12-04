@@ -27,16 +27,16 @@ from hub_helpers import (
     hub_row,
 )
 from profile_state import (
+    Seed,
     module_store_pipeline,
     profile_state,
 )
 from pydantic import MISSING
-from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
+from pyvelo.client.hub_reads import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.schemas.configuration import EdgeConfiguration
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.state import ConfigState
 from pyvelo.core import delete
 from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.identity import HubIdentity
@@ -81,7 +81,7 @@ def _identity(hub: Hub) -> HubIdentity:
     )
 
 
-async def _with_hubs(state: ConfigState, hubs: Sequence[Hub]) -> ConfigState:
+async def _with_hubs(state: Seed, hubs: Sequence[Hub]) -> Seed:
     """Register a loaded ``HubResolver`` over *hubs* on *state*.
 
     A member of a cluster is no hub.
@@ -102,7 +102,7 @@ async def hub_profile_state(  # noqa: PLR0913 (existing: split it when it next c
     ds_refs: dict[str, Any] | MISSING,
     qos_refs: dict[str, Any] | MISSING = MISSING,
     hubs: Sequence[Hub] = ALL_HUBS,
-) -> ConfigState:
+) -> Seed:
     """A profile state of the three modules (``profile_state``).
 
     It has a loaded ``HubResolver`` over *hubs*.
@@ -132,7 +132,7 @@ async def hub_edge_state(  # noqa: PLR0913 (existing: split it when it next chan
     profile_qos_refs: dict[str, Any] | MISSING = MISSING,
     edge_qos_refs: dict[str, Any] | MISSING = MISSING,
     hubs: Sequence[Hub] = ALL_HUBS,
-) -> ConfigState:
+) -> Seed:
     """An edge state of ``EDGE`` over a profile (``hub_profile_state``).
 
     The profile's device settings hold hub rows.
@@ -176,18 +176,16 @@ async def hub_edge_state(  # noqa: PLR0913 (existing: split it when it next chan
             ],
         }
     )
-    state = ConfigState(
+    return Seed(
         edge_config=edge,
         profile_config=profile.profile_config,
         target_type="edge",
         resolver_context=ResolverContext(edge_id=EDGE.id),
         resolvers=profile.resolvers,
     )
-    state.take_snapshot()
-    return state
 
 
-def _hub_rows(state: ConfigState) -> list[tuple[str, dict[str, Any]]]:
+def _hub_rows(state: Seed) -> list[tuple[str, dict[str, Any]]]:
     """Each hub row of the profile's device settings module, with its ref name."""
     modules = state.profile_config.modules
     found: list[tuple[str, dict[str, Any]]] = []
@@ -204,7 +202,7 @@ def _hub_rows(state: ConfigState) -> list[tuple[str, dict[str, Any]]]:
     return found
 
 
-def _seed_services(store: ModuleStore, state: ConfigState) -> None:
+def _seed_services(store: ModuleStore, state: Seed) -> None:
     """Hold the service each hub row of *state* points at.
 
     Then the store and the state agree as read.
@@ -240,7 +238,7 @@ def _seed_services(store: ModuleStore, state: ConfigState) -> None:
 
 
 def hub_pipeline(
-    state: ConfigState,
+    state: Seed,
     *,
     vpn_check: bool = False,
     hubs: Sequence[Hub] = ALL_HUBS,
@@ -336,7 +334,7 @@ def named_hubs(rules: list[dict[str, Any]]) -> list[Hub]:
     return [hub for hub in GUEST_SERVICES if hub.name in names]
 
 
-async def guest_backhaul_state(*rules: dict[str, Any]) -> ConfigState:
+async def guest_backhaul_state(*rules: dict[str, Any]) -> Seed:
     """A profile whose Guest segment has Hub-A and Hub-B as hubs and backhaul hubs.
 
     Guest's QoS rules are *rules*.
@@ -414,7 +412,7 @@ OUT_OF_THE_RULE = {
 }
 
 
-async def _hub_a_in_guest(global_entry: dict[str, Any]) -> ConfigState:
+async def _hub_a_in_guest(global_entry: dict[str, Any]) -> Seed:
     """``rule_uses_hub``, with *global_entry* as the device settings of Global."""
     refs = profile_hub_rows(
         segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
@@ -444,7 +442,7 @@ async def _hub_a_in_guest(global_entry: dict[str, Any]) -> ConfigState:
     )
 
 
-async def rule_uses_hub() -> ConfigState:
+async def rule_uses_hub() -> Seed:
     """Guest has Hub-A as hub and backhaul hub, and its rule ``Web`` backhauls to it."""
     return await _hub_a_in_guest(ds_entry(GLOBAL))
 
@@ -479,7 +477,7 @@ def bgp_with_a_password(password: str, **more: Any) -> dict[str, Any]:
     }
 
 
-async def state_with_a_bgp_password(password: str, **more: Any) -> ConfigState:
+async def state_with_a_bgp_password(password: str, **more: Any) -> Seed:
     """``rule_uses_hub`` whose Global Segment has a BGP neighbour with *password*.
 
     A profile state: the neighbour is ``NEIGHBOR_IP`` of the device settings'
@@ -500,7 +498,7 @@ NEW_PASSWORD_PATCH: dict[str, Any] = {
 """A device settings patch: the neighbour, by ``neighbor_ip``, gets ``NEW_PASSWORD``."""
 
 
-async def edge_over_a_hub_profile() -> ConfigState:
+async def edge_over_a_hub_profile() -> Seed:
     """An edge with a QoS rule and device settings of its own, over a hub profile."""
     refs = profile_hub_rows(
         segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
@@ -525,14 +523,14 @@ async def edge_over_a_hub_profile() -> ConfigState:
     )
 
 
-async def edit(state: ConfigState, module: str, patch: dict[str, Any]) -> None:
+async def edit(state: Seed, module: str, patch: dict[str, Any]) -> None:
     _ = await ConfigPipeline(client=None).apply(state, module=module, patch=patch)
 
 
 PORT = {"segments": {"Guest": {"rules": {"Web": {"match": {"dport_low": 443}}}}}}
 
 
-async def edited() -> ConfigState:
+async def edited() -> Seed:
     """``rule_uses_hub`` with an edit in each of its three modules.
 
     Hub-A is out of Guest's hub lists and out of the rule ``Web``, whose
@@ -546,7 +544,7 @@ async def edited() -> ConfigState:
     return state
 
 
-async def removal_and_its_rule() -> tuple[ConfigPipeline, ModuleStore, ConfigState]:
+async def removal_and_its_rule() -> tuple[ConfigPipeline, ModuleStore, Seed]:
     state = await rule_uses_hub()
     await edit(state, DS, FROM_BOTH_LISTS)
     await edit(state, QOS, OUT_OF_THE_RULE)

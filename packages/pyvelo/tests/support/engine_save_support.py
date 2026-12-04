@@ -7,7 +7,7 @@ import hub_helpers
 from hub_helpers import HUB_A, HUB_B
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
-from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.configuration import (

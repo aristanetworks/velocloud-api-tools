@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from pyvelo.client.hub_services import HubServiceTable, hub_name
+from pyvelo.client.hub_services import hub_name
 from pyvelo.client.models.configuration.ref_owners import (
     RefOwner,
     SegmentRef,
@@ -55,6 +55,7 @@ from pyvelo.core.show import patch_text
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from pyvelo.client.hub_reads import HubServiceTable
     from pyvelo.client.schemas.configuration import ConfigurationModuleBase
 
 APPEND_ONLY_REF_NAMES: Final = frozenset(

@@ -5,9 +5,10 @@ A client over a ``ModuleStore`` and firewall module builders.
 
 from __future__ import annotations
 
+import copy
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Self, cast, overload, override
+from typing import TYPE_CHECKING, Any, Self, cast, overload, override
 
 from pydantic import MISSING
 
@@ -35,11 +36,15 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.testing.fixtures import make_transport, network_segment_wire
+from pyvelo.testing.fixtures import (
+    make_module_json,
+    make_transport,
+    network_segment_wire,
+)
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
     from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
@@ -47,6 +52,7 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
     from pyvelo.config.state import ConfigState
     from pyvelo.core import ConfigContext, RowsModifiedConfirmation
+    from pyvelo.engine.configuration import Unit
 
 _HOST = "vco.example.invalid"
 _GLOBAL_SEGMENT_OBJECT_ID = 1
@@ -164,6 +170,25 @@ def _register_stack(
             )
 
 
+def _configuration(configuration_id: int, units: Mapping[str, Unit]) -> dict[str, Any]:
+    return {
+        "id": configuration_id,
+        "name": f"configuration {configuration_id}",
+        "modules": [
+            make_module_json(
+                unit.module,
+                copy.deepcopy(unit.raw),
+                module_id=unit.id,
+                configuration_id=configuration_id,
+                version=unit.version if isinstance(unit.version, str) else None,
+                refs=copy.deepcopy(dict(unit.refs)),
+            )
+            for unit in units.values()
+            if unit.id is not None
+        ],
+    }
+
+
 class MockVcoClient(VcoClient):
     """Mock VCO client that records its API calls.
 
@@ -245,18 +270,15 @@ class MockVcoClient(VcoClient):
 
     @classmethod
     def for_state(cls, state: ConfigState, *, conditional_check: bool = False) -> Self:
-        """A client whose store holds the configurations of *state*.
-
-        Its edge one, if any, and its profile one.
-
-        A state with an edge configuration also gets the stack of both, for
-        every edge.
-        """
+        """A client whose store holds the units *state* read, as the VCO held them."""
         client = cls(conditional_check=conditional_check)
-        if state.edge_config is not None:
-            _ = client.seed(state.edge_config)
-            _register_stack(client.store, state.edge_config, state.profile_config)
-        return client.seed(state.profile_config)
+        own = state.configuration_id
+        profile = state.facts.edge_profiles.get(own) if state.layer == "edge" else None
+        client.store.add_configuration(_configuration(own, state.units))
+        if profile is not None and state.profile_units is not None:
+            client.store.add_configuration(_configuration(profile, state.profile_units))
+            client.store.add_stack(own, profile, edge_id=state.target.edge_id)
+        return client
 
     @override
     async def get_edge_configuration_stack(

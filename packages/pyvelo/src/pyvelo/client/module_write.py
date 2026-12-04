@@ -98,11 +98,8 @@ from pyvelo.client.exceptions import (
     SegmentSetError,
     VersionRequiredError,
 )
-from pyvelo.client.hub_services import (
-    HubServiceTable,
-    hub_list_fields,
-    missing_service_error,
-)
+from pyvelo.client.hub_reads import HubServiceTable
+from pyvelo.client.hub_services import hub_list_fields, missing_service_error
 from pyvelo.client.models.configuration.common import (
     SEGMENT_LISTS,
     placeholder_segment,

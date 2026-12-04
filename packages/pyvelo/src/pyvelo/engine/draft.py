@@ -70,6 +70,7 @@ from pyvelo.engine.schema import (
     module_of,
     schema_of,
 )
+from pyvelo.engine.secrets import SecretProvider, is_mask, is_secret, reference
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -628,6 +629,8 @@ class _Unit:
         after = _dumped(
             place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
         )
+        if is_secret(field) and isinstance(after, str) and after and not is_mask(after):
+            after = reference(self.draft.secrets.put(after))
         self.set_field(at, place, self.json_at(place.path), after)
 
     def delete_attr(self, at: At, name: str) -> None:
@@ -1150,10 +1153,13 @@ class _Unit:
 
 @final
 class Draft:
-    __slots__ = ("_ctx", "_documents", "_edits", "_pins", "_units", "closed")
+    __slots__ = ("_ctx", "_documents", "_edits", "_pins", "_units", "closed", "secrets")
 
-    def __init__(self, ctx: Context | None = None) -> None:
+    def __init__(
+        self, ctx: Context | None = None, *, secrets: SecretProvider | None = None
+    ) -> None:
         self._ctx: Context = Context() if ctx is None else ctx
+        self.secrets: SecretProvider = SecretProvider() if secrets is None else secrets
         self.closed: bool = False
         self._units: dict[UnitKey, _Unit] = {}
         self._edits: dict[UnitKey, tuple[Edit, ...]] | None = None
@@ -1252,8 +1258,10 @@ class Draft:
 
 
 @contextlib.contextmanager
-def edit(ctx: Context | None = None) -> Generator[Draft]:
-    draft = Draft(ctx)
+def edit(
+    ctx: Context | None = None, *, secrets: SecretProvider | None = None
+) -> Generator[Draft]:
+    draft = Draft(ctx, secrets=secrets)
     try:
         yield draft
     except BaseException:

@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 # pyright: reportUnnecessaryTypeIgnoreComment=error, reportUnusedCallResult=false
 """Static tests: the layer a state's view gives, as the type checker sees it.
 

@@ -1,0 +1,96 @@
+from typing import TYPE_CHECKING, Any, Final, cast
+
+import pytest
+from engine_save_support import world
+from pyvelo.client.plan_send import ConfigurationPlan
+from pyvelo.config import ConfigPipeline, ConfigState
+from pyvelo.engine.contracts import ModuleStep
+from pyvelo.engine.findings import PlanRefused
+from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.testing import MockVcoClient
+from refs_helpers import CONFIG, DS_ID
+
+if TYPE_CHECKING:
+    from pyvelo.client.models.configuration.device_settings.root import EdgeSnmp
+    from pyvelo.engine.json import Json
+
+SECRET: Final = "s3cret-community"
+UPDATE: Final = "configuration/updateConfigurationModule"
+COMMUNITY: Final = Path(
+    (FieldStep("snmp"), FieldStep("snmpv2c"), FieldStep("community"))
+)
+
+
+def with_snmp(client: MockVcoClient) -> MockVcoClient:
+    client.store.rows[DS_ID]["data"]["snmp"] = {
+        "snmpv2c": {
+            "enabled": True,
+            "community": "old",
+            "communityList": [],
+            "allowedIp": [],
+        }
+    }
+    return client
+
+
+async def drafted() -> tuple[MockVcoClient, ConfigPipeline, ConfigState]:
+    client = with_snmp(world())
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    async with pipeline.edit(state) as draft:
+        snmp = cast("EdgeSnmp", draft.device_settings.snmp)
+        snmp.v2c.community = SECRET
+    assert draft.state is not None
+    return client, pipeline, draft.state
+
+
+def community(data: Any) -> object:
+    return data["snmp"]["snmpv2c"]["community"]
+
+
+def settings_step(planned: ConfigurationPlan) -> ModuleStep:
+    (step,) = [
+        s
+        for each in planned.plan.rounds
+        for s in each
+        if isinstance(s, ModuleStep) and s.module == "deviceSettings"
+    ]
+    return step
+
+
+async def test_a_secret_set_in_a_draft_is_a_reference_in_its_document() -> None:
+    _, _, state = await drafted()
+    held = community(state.documents["deviceSettings"])
+    assert isinstance(held, dict)
+    assert set(held) == {"_secret"}
+    key = held["_secret"]
+    assert isinstance(key, str)
+    assert state.secrets.value(key) == SECRET
+    assert SECRET not in repr(state)
+
+
+async def test_a_reference_is_filled_only_in_the_request_sent() -> None:
+    client, pipeline, state = await drafted()
+    planned = pipeline.plan(state)
+    assert community(settings_step(planned).data) == community(
+        state.documents["deviceSettings"]
+    )
+    assert SECRET not in repr(planned)
+    result = await pipeline.save(state)
+    assert result.ok
+    sent = [params for method, params in client.store.requests if method == UPDATE]
+    assert [community(params["_update"]["data"]) for params in sent] == [SECRET]
+    assert SECRET not in repr(result)
+    assert SECRET not in repr(state.documents)
+
+
+async def test_a_literal_secret_read_from_a_document_is_refused() -> None:
+    client = with_snmp(world())
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    literal: Json = {"snmp": {"snmpv2c": {"community": SECRET}}}
+    with pytest.raises(PlanRefused) as caught:
+        _ = await pipeline.apply(state, literal, at="deviceSettings")
+    (found,) = caught.value.findings
+    assert (found.rule, found.path) == ("literal_secret", COMMUNITY)
+    assert SECRET not in repr(caught.value.findings)

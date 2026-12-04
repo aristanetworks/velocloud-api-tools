@@ -11,7 +11,12 @@ from pydantic import MISSING
 from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, RefChange
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
+from pyvelo.client.hub_reads import (
+    BACKHAUL_REF,
+    HubServices,
+    HubServiceTable,
+    read_services,
+)
 from pyvelo.client.models.configuration import (
     ControlPlaneData,
     DeviceSettingsData,
@@ -37,7 +42,6 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import EdgeHubService
-from pyvelo.config.hub_calls import HubServices, read_services
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.application import ApplicationResolver
@@ -734,6 +738,200 @@ async def _planning_names(
     return registry, facts_of(registry, hubs)
 
 
+@dataclass(frozen=True, slots=True)
+class Loaded:
+    """One read of a configuration: its units, its profile's, and what a plan needs."""
+
+    target: ModuleTarget
+    configuration_id: int
+    units: Mapping[str, Unit]
+    profile_units: Mapping[str, Unit] | None
+    facts: Facts
+    names: ResolverRegistry
+    roles: Mapping[RoleKey, Json] | None
+    settings: tuple[Json, RowPlan | None] | None = None
+
+
+async def load_configuration(client: VcoClientProtocol, target: ModuleTarget) -> Loaded:
+    """Read the configuration, its profile's units and the facts a plan reads."""
+    own, profile = await _read(client, target)
+    edge = target.edge_id is not None
+    registry, facts = await _planning_names(client, target, own, profile)
+    units = _units(own)
+    configuration_id = whole(own.id_)
+    if configuration_id is None:
+        raise LookupError("the configuration read has no ID to plan its save against")
+    inherited = _units(profile) if edge else None
+    owner = whole(profile.id_) if edge else configuration_id
+    model = await _model(client, target) if edge else None
+    facts = replace(
+        facts,
+        models={} if model is None else {configuration_id: model},
+        edge_profiles={configuration_id: owner} if edge and owner is not None else {},
+    )
+    found = Loaded(target, configuration_id, units, inherited, facts, registry, None)
+    return found if edge else await _with_roles(client, found)
+
+
+async def _with_roles(client: VcoClientProtocol, loaded: Loaded) -> Loaded:
+    edge = loaded.target.edge_id is not None
+    owner = loaded.facts.edge_profiles.get(loaded.configuration_id)
+    owner = owner if edge else loaded.configuration_id
+    held = loaded.profile_units if edge else loaded.units
+    lists = None if held is None else held.get("deviceSettings")
+    if owner is None or lists is None:
+        return replace(loaded, roles={})
+    services = await read_services(
+        client, loaded.target.enterprise_id, qos_usage=not edge
+    )
+    served = _served(services, owner, lists.id, loaded.facts)
+    facts = replace(loaded.facts, hub_users=served.users)
+    return replace(loaded, facts=facts, roles=served.roles)
+
+
+def _planned_units(loaded: Loaded, documents: Mapping[str, Json]) -> dict[str, Unit]:
+    units = dict(loaded.units)
+    for name in documents:
+        if name not in units and name in MODULE_ROOTS:
+            units[name] = Unit(name, None, None, {}, {})
+    return units
+
+
+def _profile_raw(loaded: Loaded) -> dict[str, Json] | None:
+    held = loaded.profile_units
+    return None if held is None else {name: unit.raw for name, unit in held.items()}
+
+
+def _settings_key(
+    documents: Mapping[str, Json],
+    before: Mapping[str, Json] | None,
+    resets: Mapping[str, Owns] | None,
+    *,
+    enforce: bool,
+) -> Json:
+    return [
+        documents.get("deviceSettings"),
+        (before or {}).get("deviceSettings"),
+        [str(r) for r in (resets or {}).get("deviceSettings", ())],
+        enforce,
+    ]
+
+
+def _settings_read(  # noqa: PLR0913 (the documents and how they are read)
+    loaded: Loaded,
+    units: Mapping[str, Unit],
+    documents: Mapping[str, Json],
+    before: Mapping[str, Json] | None,
+    resets: Mapping[str, Owns] | None,
+    *,
+    enforce: bool,
+) -> RowPlan | None:
+    key = _settings_key(documents, before, resets, enforce=enforce)
+    if loaded.settings is not None and loaded.settings[0] == key:
+        return loaded.settings[1]
+    edge = loaded.target.edge_id is not None
+    scoped = Context(
+        scope=Scope("edge" if edge else "profile", "deviceSettings"),
+        profile=(_profile_raw(loaded) or {}).get("deviceSettings", ABSENT),
+        names=loaded.names,
+        route_services=loaded.facts,
+    )
+    return _settings_row(
+        units.get("deviceSettings"),
+        documents.get("deviceSettings"),
+        scoped,
+        (before or {}).get("deviceSettings"),
+        loaded.facts,
+        how=((resets or {}).get("deviceSettings", ()), enforce),
+    )
+
+
+async def with_documents(  # noqa: PLR0913 (the documents and how they are read)
+    client: VcoClientProtocol,
+    loaded: Loaded,
+    documents: Mapping[str, Json],
+    *,
+    before: Mapping[str, Json] | None = None,
+    resets: Mapping[str, Owns] | None = None,
+    enforce: bool = True,
+) -> Loaded:
+    """*loaded* with the facts *documents* need read: the profiles of hubs they add."""
+    units = _planned_units(loaded, documents)
+    row = _settings_read(loaded, units, documents, before, resets, enforce=enforce)
+    loaded = replace(
+        loaded,
+        settings=(_settings_key(documents, before, resets, enforce=enforce), row),
+    )
+    if loaded.roles is None and "QOS" in documents:
+        loaded = await _with_roles(client, loaded)
+    added = _hubs_added(units.get("deviceSettings"), row, loaded.configuration_id)
+    facts = loaded.facts
+    unread = frozenset(
+        hub
+        for hub in added
+        if (fact := facts.edges.get(hub)) is not None and fact.profile is None
+    )
+    if not unread:
+        return loaded
+    edges, held = await _profile_segments(client, loaded.target, facts, unread)
+    facts = replace(
+        facts, edges=edges, profile_segments={**facts.profile_segments, **held}
+    )
+    return replace(loaded, facts=facts)
+
+
+def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
+    loaded: Loaded,
+    documents: Mapping[str, Json],
+    *,
+    before: Mapping[str, Json] | None = None,
+    in_use: Literal["refuse", "warn"] = "refuse",
+    resets: Mapping[str, Owns] | None = None,
+    enforce: bool = True,
+) -> ConfigurationPlan:
+    """Plan every module's document in rounds, from what *loaded* read; no read."""
+    edge = loaded.target.edge_id is not None
+    units = _planned_units(loaded, documents)
+    row = _settings_read(loaded, units, documents, before, resets, enforce=enforce)
+    roles = loaded.roles is not None and (not edge or "QOS" in documents)
+    facts = loaded.facts if roles else replace(loaded.facts, hub_users={})
+    plan = plan_configuration(
+        "edge" if edge else "profile",
+        loaded.configuration_id,
+        units,
+        documents,
+        facts,
+        Context(names=loaded.names, route_services=facts),
+        profile=_profile_raw(loaded),
+        before=before,
+        stored_roles=(loaded.roles or {}) if roles else {},
+        in_use=in_use,
+        enterprise_id=loaded.target.enterprise_id,
+        reads={} if row is None or row.read is None else {"deviceSettings": row.read},
+        resets=resets,
+        enforce=enforce,
+    )
+    return ConfigurationPlan(plan, units, loaded.configuration_id)
+
+
+def _names_held(registry: ResolverRegistry) -> set[type]:
+    return {
+        identity
+        for identity in IDENTITIES
+        if (found := registry.resolver_for(identity)) is not None and found.loaded
+    } | set(_PRELOADED)
+
+
+async def names_for(loaded: Loaded, planned: ConfigurationPlan) -> bool:
+    """Load each name list a refusal of *planned* lacks; whether one was loaded."""
+    held = _names_held(loaded.names)
+    found = [
+        await _loaded_for(loaded.names, held, f.rule, f.data)
+        for f in refusals(planned.plan.findings)
+    ]
+    return any(found)
+
+
 async def plan_configuration_document(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
     client: VcoClientProtocol,
     target: ModuleTarget,
@@ -745,101 +943,46 @@ async def plan_configuration_document(  # noqa: PLR0913 (a public operation: eac
     enforce: bool = True,
 ) -> ConfigurationPlan:
     """Read the configuration, then plan every module's document in rounds."""
-    own, profile = await _read(client, target)
-    edge = target.edge_id is not None
-    registry, facts = await _planning_names(client, target, own, profile)
-    loaded: set[type] = set(_PRELOADED)
-    units = _units(own)
-    for name in documents:
-        if name not in units and name in MODULE_ROOTS:
-            units[name] = Unit(name, None, None, {}, {})
-    configuration_id = whole(own.id_)
-    if configuration_id is None:
-        raise LookupError("the configuration read has no ID to plan its save against")
-    ctx = Context(names=registry, route_services=facts)
-    inherited = _units(profile) if edge else {}
-    held = {name: unit.raw for name, unit in inherited.items()} if edge else None
-    scoped = replace(
-        ctx,
-        scope=Scope("edge" if edge else "profile", "deviceSettings"),
-        profile=(held or {}).get("deviceSettings", ABSENT),
+    loaded = await with_documents(
+        client,
+        await load_configuration(client, target),
+        documents,
+        before=before,
+        resets=resets,
+        enforce=enforce,
     )
-    settings_row = _settings_row(
-        units.get("deviceSettings"),
-        documents.get("deviceSettings"),
-        scoped,
-        (before or {}).get("deviceSettings"),
-        facts,
-        how=((resets or {}).get("deviceSettings", ()), enforce),
-    )
-    added = _hubs_added(units.get("deviceSettings"), settings_row, configuration_id)
-    edges, profile_segments = await _profile_segments(client, target, facts, added)
-    owner = whole(profile.id_) if edge else configuration_id
-    lists = (inherited if edge else units).get("deviceSettings")
-    stored_roles: Mapping[RoleKey, Json] = {}
-    users: Mapping[tuple[int, str], tuple[int, ...]] = {}
-    if owner is not None and lists is not None and (not edge or "QOS" in documents):
-        services = await read_services(client, target.enterprise_id, qos_usage=not edge)
-        served = _served(services, owner, lists.id, facts)
-        stored_roles, users = served.roles, served.users
-    model = await _model(client, target) if edge else None
-    facts = replace(
-        facts,
-        edges=edges,
-        models={} if model is None else {configuration_id: model},
-        profile_segments=profile_segments,
-        hub_users=users,
-        edge_profiles={configuration_id: owner} if edge and owner is not None else {},
-    )
-    ctx = Context(names=registry, route_services=facts)
     while True:
-        plan = plan_configuration(
-            "edge" if edge else "profile",
-            configuration_id,
-            units,
+        planned = plan_loaded(
+            loaded,
             documents,
-            facts,
-            ctx,
-            profile=held,
             before=before,
-            stored_roles=stored_roles,
             in_use=in_use,
-            enterprise_id=target.enterprise_id,
-            reads=(
-                {}
-                if settings_row is None or settings_row.read is None
-                else {"deviceSettings": settings_row.read}
-            ),
             resets=resets,
             enforce=enforce,
         )
-        lacking = [
-            await _loaded_for(registry, loaded, f.rule, f.data)
-            for f in refusals(plan.findings)
-        ]
-        if not any(lacking):
-            return ConfigurationPlan(plan, units, configuration_id)
+        if not await names_for(loaded, planned):
+            return planned
 
 
-def _raw_of(config: _Configuration, module: str) -> Json | None:
-    stored = _module(config, module)
-    return None if stored is None else _raw(stored)
+def _raw_of(units: Mapping[str, Unit], module: str) -> Json | None:
+    unit = units.get(module)
+    return None if unit is None else unit.raw
 
 
 @final
 class ProfileModules:
     """The modules of an edge's profile in its draft: read-only."""
 
-    __slots__ = ("_config", "_draft")
+    __slots__ = ("_draft", "_units")
 
-    def __init__(self, config: _Configuration, draft: Draft) -> None:
+    def __init__(self, units: Mapping[str, Unit], draft: Draft) -> None:
         """Hold the profile read for the draft."""
-        self._config: _Configuration = config
+        self._units: Mapping[str, Unit] = units
         self._draft: Draft = draft
 
     def _view[M: BaseModel](self, module: str, cls: type[M]) -> M:
         self._draft.ensure_open()
-        raw = _raw_of(self._config, module)
+        raw = _raw_of(self._units, module)
         if raw is None:
             raise LookupError(f"the profile has no {module} module")
         return profile_view(cls, raw, self._draft.ensure_open)
@@ -870,23 +1013,29 @@ class ProfileModules:
         return self._view("controlPlane", ControlPlaneData)
 
 
-@final
 class ConfigurationDraft:
     """A draft over one configuration's modules, each registered when first used."""
 
-    __slots__ = ("_ctx", "_held", "_nodes", "_own", "draft", "profile")
+    __slots__: tuple[str, ...] = (
+        "_ctx",
+        "_held",
+        "_nodes",
+        "_own",
+        "draft",
+        "profile",
+    )
 
     def __init__(
         self,
         draft: Draft,
-        own: _Configuration,
-        profile: _Configuration | None,
+        own: Mapping[str, Unit],
+        profile: Mapping[str, Unit] | None,
         ctx: Context,
     ) -> None:
-        """Hold the configuration read; *profile* is given on an edge."""
+        """Hold the configuration's units; *profile* is given on an edge."""
         self.draft: Draft = draft
-        self._own: _Configuration = own
-        self._held: _Configuration | None = profile
+        self._own: Mapping[str, Unit] = own
+        self._held: Mapping[str, Unit] | None = profile
         self._ctx: Context = ctx
         self._nodes: dict[str, object] = {}
         self.profile: ProfileModules | None = (
@@ -950,12 +1099,10 @@ async def edit_configuration(
     client: VcoClientProtocol, target: ModuleTarget
 ) -> AsyncGenerator[ConfigurationDraft]:
     """Read the configuration once and give a draft over its modules; sends nothing."""
-    own, profile = await _read(client, target)
-    registry, facts = await _planning_names(client, target, own, profile)
-    ctx = Context(names=registry, route_services=facts)
+    loaded = await load_configuration(client, target)
+    ctx = Context(names=loaded.names, route_services=loaded.facts)
     with edit(ctx) as draft:
-        held = profile if target.edge_id is not None else None
-        yield ConfigurationDraft(draft, own, held, ctx)
+        yield ConfigurationDraft(draft, loaded.units, loaded.profile_units, ctx)
 
 
 async def plan_draft(

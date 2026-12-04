@@ -8,7 +8,7 @@ one row the edit adds or without the one it removes.
 from typing import Any
 
 from hub_helpers import HUB_A, HUB_B, backhaul_entry
-from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.module_write import ModulePlan, plan_module, rebase_onto
 from pyvelo.client.schemas.configuration import QosConfigurationModule

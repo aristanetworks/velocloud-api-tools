@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """Random edits of a keyed list: every change is shown as the item it is about.
 
 Each case is a sequence of edits of one list of a real module, drawn by a

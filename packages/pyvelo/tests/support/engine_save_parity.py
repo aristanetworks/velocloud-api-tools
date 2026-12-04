@@ -19,7 +19,6 @@ from engine_replay_support import (
     rows_text,
     snapshot_of,
 )
-from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import ConfigState
@@ -194,8 +193,6 @@ def _wire_of(segment: SegmentIdentity) -> dict[str, Any]:
 def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     original_call = ModuleStore.__call__
     original_load = SegmentResolver._load  # pyright: ignore[reportPrivateUsage] (wrapped to record the segments the old save loads)
-    original_apply = ConfigPipeline.apply
-    original_save = ConfigPipeline.save
     watched = _Watch(capture)
 
     def called(self: ModuleStore, http_request: httpx.Request) -> httpx.Response:
@@ -204,33 +201,6 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
         watched.answered(self, response)
         return response
 
-    async def applied(
-        self: ConfigPipeline, state: ConfigState, **kwargs: Any
-    ) -> ConfigState:
-        store = getattr(self._client, "store", None)  # pyright: ignore[reportPrivateUsage] (the pipeline's client holds the mock store)
-        entry = watched.entry(state, store, kwargs)
-        capture.applies.append(entry)
-        try:
-            result = await original_apply(self, state, **kwargs)
-        except BaseException:
-            entry.raised = True
-            entry.after_write = capture.first is not None
-            raise
-        entry.after_write = capture.first is not None
-        return result
-
-    async def saved(
-        self: ConfigPipeline, state: ConfigState, *args: Any, **kwargs: Any
-    ) -> Any:
-        watched.starting(state, kwargs)
-        try:
-            return await original_save(self, state, *args, **kwargs)
-        except Exception as error:
-            watched.failed(state, error, kwargs)
-            raise
-        finally:
-            watched.ended()
-
     async def loaded(self: SegmentResolver, context: ResolverContext) -> None:
         await original_load(self, context)
         if capture.first is None and capture.refused is None:
@@ -238,8 +208,6 @@ def watch(capture: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(ModuleStore, "__call__", called)
     monkeypatch.setattr(SegmentResolver, "_load", loaded)
-    monkeypatch.setattr(ConfigPipeline, "apply", applied)
-    monkeypatch.setattr(ConfigPipeline, "save", saved)
 
 
 def qualifies(capture: Capture) -> bool:

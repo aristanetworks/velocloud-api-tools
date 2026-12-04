@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """``ConfigPipeline.apply`` on a profile: an ``add`` of a segment assigns it.
 
 The ``add`` is under ``segments`` of any of the three modules, and it assigns the

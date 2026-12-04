@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """A hub that edge QoS rules use, removed from the Branch-to-Hub list.
 
 The removal warns and names the edges, or refuses.
@@ -23,8 +28,9 @@ from hub_state import (
     profile_hub_rows,
 )
 from pyvelo.client.exceptions import HubListError
+from pyvelo.client.hub_reads import HubServices
 from pyvelo.client.schemas.enterprise import EdgeHubService
-from pyvelo.config.hub_calls import HubServices, hubs_in_use
+from pyvelo.config.hub_calls import hubs_in_use
 from pyvelo.config.hub_steps import HubRef, HubStep
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState

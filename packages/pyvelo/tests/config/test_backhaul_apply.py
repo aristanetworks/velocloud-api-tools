@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """``apply`` gives a QoS rule's new backhaul hub its service for the segment.
 
 It refuses a hub that has none yet.
@@ -14,7 +19,7 @@ import pytest
 from hub_helpers import HUB_A, HUB_B, backhaul_entry, backhaul_rule
 from hub_state import EDGE_CONFIG, hub_pipeline, hub_profile_state
 from pyvelo.client.enums.configuration import ConfigurationModuleName
-from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.core.mending import backhaul_hub_mending

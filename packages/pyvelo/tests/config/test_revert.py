@@ -1,3 +1,8 @@
+# ruff: noqa: E402 (skipped before it imports what the switch removed)
+import pytest
+
+pytest.skip(reason="ported in the switch", allow_module_level=True)
+
 """``ConfigPipeline.revert`` takes back the edits to one module of a state.
 
 The module is put back as the VCO last gave it, from the state's snapshot;

@@ -9,22 +9,21 @@ place (``prepare_steps``, ``send_step``) and writes the rows the steps made
 step removes whose service edge QoS rules use (``report_hubs_in_use`` says so).
 """
 
-import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, cast
 
-from pydantic import MISSING, ValidationError
+from pydantic import MISSING
 
-from pyvelo.client.enums.enterprise import (
-    EnterpriseServicesParamsWith,
-    EnterpriseServiceType,
-)
 from pyvelo.client.exceptions import HubListError
-from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
+from pyvelo.client.hub_reads import (
+    BACKHAUL_REF,
+    CLUSTER_HUB_REF,
+    EDGE_HUB_REF,
+    HubServices,
+)
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.ref_owners import rows_named
-from pyvelo.client.models.enterprise.service_data import EdgeRoles
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import (
     DisableEdgeBackHaul,
@@ -38,12 +37,9 @@ from pyvelo.client.schemas.enterprise import (
     DisableClusterBackHaul,
     DisableClusterHub,
     DisableClusterToEdgeBridge,
-    EdgeHubClusterService,
-    EdgeHubService,
     EnableClusterBackHaul,
     EnableClusterHub,
     EnableClusterToEdgeBridge,
-    GetEnterpriseServices,
 )
 from pyvelo.config.hub_steps import (
     HUB_LISTS_MODULE,
@@ -66,133 +62,6 @@ _ROLE_FIELDS: Final[dict[Role, str]] = {
     "backhaul": "back_haul_edge",
 }
 """The attribute of ``EdgeRoles`` that holds each role."""
-
-
-@dataclass(frozen=True)
-class HubServices:
-    """The hub services of one read of the enterprise.
-
-    They are the Edge hubs (with the rows that point at them) and the clusters.
-    """
-
-    edge_hubs: tuple[EdgeHubService, ...] = ()
-    clusters: tuple[EdgeHubClusterService, ...] = ()
-
-    def edge_service(
-        self,
-        hub_logical_id: uuid.UUID,
-        configuration_id: int,
-        module_id: int,
-        segment_object_id: int,
-    ) -> EdgeHubService | None:
-        """The service of the Edge with logical ID *hub_logical_id*, or None.
-
-        It is the service for that profile, module and segment.
-
-        It is the service whose ``data.logical_id`` is the Edge's and which has
-        a ``configuration`` row of that profile, module and segment. Raises
-        ``HubListError`` when several do: a role call could act on any of
-        them, and the VCO's own lookup takes one and only logs a warning.
-        """
-        found = [
-            service
-            for service in self.edge_hubs
-            if service.data.logical_id == hub_logical_id
-            and _has_configuration(
-                service, configuration_id, module_id, segment_object_id
-            )
-        ]
-        if len(found) > 1:
-            ids = ", ".join(str(service.id_) for service in found)
-            raise HubListError(
-                f"The VCO holds {len(found)} Edge hub services (IDs {ids}) for "
-                f"the Edge with logical ID {hub_logical_id} in segment object "
-                f"{segment_object_id} of profile {configuration_id}, and a "
-                "role call could act on any of them: the VCO takes one and "
-                "only logs a warning. The save stops before it sends a role "
-                "call for the hub, so that no role is set on a service the "
-                "profile may not use. Remove the services the VCO holds twice "
-                "(in the Orchestrator, the hub's configuration for the "
-                "profile), so that one is left, then save again.",
-                edges=[
-                    (service.edge_id, service.name)
-                    for service in found
-                    if isinstance(service.edge_id, int)
-                ],
-            )
-        return found[0] if found else None
-
-    def cluster(self, logical_id: uuid.UUID) -> EdgeHubClusterService | None:
-        """The hub cluster with logical ID *logical_id*, or None."""
-        return next((c for c in self.clusters if c.logical_id == logical_id), None)
-
-    @staticmethod
-    def cluster_roles(
-        cluster: EdgeHubClusterService, configuration_id: int, segment_id: int
-    ) -> EdgeRoles | None:
-        """The roles *cluster* has in a segment of a profile, or None.
-
-        The segment is *segment_id* and the profile *configuration_id*; None when its
-        data holds none there.
-
-        A cluster's ``data`` is by configuration ID and then segment ID, and
-        a cluster that never was a hub of the profile has no entry for it.
-        """
-        held = (cluster.data.model_extra or {}).get(str(configuration_id))
-        entry = held.get(str(segment_id)) if is_dict(held) else None
-        roles = entry.get("roles") if is_dict(entry) else None
-        try:
-            return EdgeRoles.model_validate(roles) if is_dict(roles) else None
-        except ValidationError:
-            return None
-
-
-def _has_configuration(
-    service: EdgeHubService,
-    configuration_id: int,
-    module_id: int,
-    segment_object_id: int,
-) -> bool:
-    """Whether a row of that profile, module and segment points at *service*."""
-    held = service.configuration
-    return isinstance(held, list) and any(
-        c.id_ == configuration_id
-        and c.module_id == module_id
-        and c.segment_object_id == segment_object_id
-        for c in held
-    )
-
-
-async def read_services(
-    client: VcoClientProtocol, enterprise_id: int | None, *, qos_usage: bool
-) -> HubServices:
-    """Read the hub services of the enterprise.
-
-    It takes two requests, the Edge hubs and then the clusters.
-
-    The Edge hubs come with the ``configuration`` rows that point at them,
-    which say the profile, module and segment each is the service for, and
-    with ``edgeQOSUsage`` when *qos_usage* (an Edge hub leaves a Branch-to-Hub
-    list).
-    """
-    enterprise = enterprise_id if enterprise_id is not None else MISSING
-    with_ = [EnterpriseServicesParamsWith.CONFIGURATION]
-    if qos_usage:
-        with_.append(EnterpriseServicesParamsWith.EDGE_QOS_USAGE)
-    edge_hubs = await client.get_enterprise_services(
-        GetEnterpriseServices(
-            enterprise_id=enterprise, type_=EnterpriseServiceType.EDGE_HUB, with_=with_
-        )
-    )
-    clusters = await client.get_enterprise_services(
-        GetEnterpriseServices(
-            enterprise_id=enterprise, type_=EnterpriseServiceType.EDGE_HUB_CLUSTER
-        )
-    )
-    return HubServices(
-        tuple(s for s in edge_hubs if isinstance(s, EdgeHubService)),
-        tuple(s for s in clusters if isinstance(s, EdgeHubClusterService)),
-    )
 
 
 def in_place(

@@ -47,7 +47,14 @@ from pyvelo.engine.requires import changes
 from pyvelo.engine.roles import ROLE_UNIT
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
-from pyvelo.engine.secrets import MASK, masked
+from pyvelo.engine.secrets import (
+    MASK,
+    SecretProvider,
+    filled,
+    masked,
+    reference_key,
+    restored,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,32 +267,44 @@ async def versions_changed(
 
 
 def _unsent(
-    payload: Json, root: Object | None = None, scope: Scope | None = None
+    payload: Json,
+    root: Object | None = None,
+    scope: Scope | None = None,
+    secrets: SecretProvider | None = None,
 ) -> list[Path]:
-    """Where *payload* holds a placeholder, a secret token, or a mask at a secret."""
+    """Where *payload* holds a placeholder, an unknown secret, or a mask at a secret."""
     marked = (
         masked(root, payload, scope) if root is not None and scope is not None else None
     )
     found: list[Path] = []
-    _find(payload, marked, Path(()), found)
+    _find(payload, marked, (Path(()), secrets), found)
     return found
 
 
-def _find(value: Json, marked: Json, path: Path, found: list[Path]) -> None:
+def _find(
+    value: Json,
+    marked: Json,
+    at: tuple[Path, SecretProvider | None],
+    found: list[Path],
+) -> None:
+    path, secrets = at
     if is_dict(value):
+        key = reference_key(value)
+        if key is not None and secrets is not None and key in secrets:
+            return
         if "_placeholder" in value or "_secret" in value:
             found.append(path)
             return
         below = marked if is_dict(marked) else {}
-        for key, item in value.items():
-            _find(item, below.get(key), path.child(FieldStep(key)), found)
+        for name, item in value.items():
+            _find(item, below.get(name), (path.child(FieldStep(name)), secrets), found)
     elif is_list(value):
         below = marked if is_list(marked) and len(marked) == len(value) else None
         for index, item in enumerate(value):
             _find(
                 item,
                 None if below is None else below[index],
-                path.child(AtStep(index)),
+                (path.child(AtStep(index)), secrets),
                 found,
             )
     elif value == MASK and marked == MASK:
@@ -323,6 +342,7 @@ class _Sender:
     sent: dict[int, Sent] = field(default_factory=dict[int, Sent])
     read: Mapping[str, Json] | None = None
     was_read: bool = False
+    secrets: SecretProvider | None = None
 
     @property
     def layer(self) -> Literal["edge", "profile"]:
@@ -392,7 +412,7 @@ class _Sender:
         refs = None if step.refs is None else self.filled(cast("Json", step.refs))
         root, scope = _root(step.module), Scope(self.layer, step.module)
         found = [
-            *_unsent(step.data, root, scope),
+            *_unsent(step.data, root, scope, self.secrets),
             *(_unsent(refs) if refs is not None else []),
             *_unsent(module_id),
             *_unsent(version),
@@ -402,10 +422,11 @@ class _Sender:
         if not step.insert and (not isinstance(version, str) or not version):
             raise VersionRequiredError(step.module, unconditional=False)
         self.was_read = False
+        data = step.data if self.secrets is None else filled(step.data, self.secrets)
         if step.insert:
-            row = await self.insert(step, cast("dict[str, Any] | None", refs))
+            row = await self.insert(step, data, cast("dict[str, Any] | None", refs))
         else:
-            row = await self.update(step, module_id, version, refs)
+            row = await self.update(step, data, (module_id, version), refs)
         sent_version = version
         version = row.get("version") if is_dict(row) else None
         if self.read is not None and changes(step.module) == frozenset({step.module}):
@@ -413,6 +434,9 @@ class _Sender:
         else:
             self.read = None
         stored = row.get("data") if is_dict(row) else None
+        if is_dict(row) and "data" in row:
+            stored = restored(stored, step.data)
+            row = {**row, "data": stored}
         before = self.data.get(step.module, self.planned.units[step.module].raw)
         edits = diff(root, before, step.data, scope)
         checked = check(root, edits, step.data, stored, scope)
@@ -441,14 +465,15 @@ class _Sender:
         return Sent(step, _dumped(answer), None)
 
     async def update(
-        self, step: ModuleStep, module_id: Json, version: Json, refs: Json
+        self, step: ModuleStep, data: Json, held: tuple[Json, Json], refs: Json
     ) -> Json:
+        module_id, version = held
         request = UpdateConfigurationModule(
             configuration_module_id=cast("int", module_id),
             enterprise_id=self.enterprise_id,
             version=cast("str", version),
             update=ConfigurationModuleUpdate(
-                data=cast("dict[str, Any]", step.data),
+                data=cast("dict[str, Any]", data),
                 refs=MISSING if refs is None else cast("dict[str, Any]", refs),
             ),
             return_data=True,
@@ -469,9 +494,11 @@ class _Sender:
             return await self.read_back(step.module, module_id)
         return row
 
-    async def insert(self, step: ModuleStep, refs: dict[str, Any] | None) -> Json:
+    async def insert(
+        self, step: ModuleStep, sent: Json, refs: dict[str, Any] | None
+    ) -> Json:
         configuration_id = self.planned.configuration_id
-        data = cast("dict[str, Any]", step.data)
+        data = cast("dict[str, Any]", sent)
         if step.module == "firewall":
             request: VcoModel = InsertFirewallConfigurationModule(
                 configuration_id=configuration_id,
@@ -571,6 +598,7 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
     expect: ConfigurationPlan | None = None,
     changed_since: ChangedSince = versions_changed,
     replan: Callable[[], Awaitable[ConfigurationPlan]] | None = None,
+    secrets: SecretProvider | None = None,
 ) -> SaveResult:
     """Send the plan's rounds in order, check each write, stop at a failed step."""
     layer = _layer(target)
@@ -588,7 +616,7 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
         return SaveResult((), None, (), (), chosen.plan.findings, layer)
     steps = _steps(chosen)
     rounds = [n for n, each in enumerate(chosen.plan.rounds) for _ in each]
-    sender = _Sender(client, target, chosen, steps)
+    sender = _Sender(client, target, chosen, steps, secrets=secrets)
     failed: tuple[Step, BaseException] | None = None
     not_sent: list[Step] = []
     stale: list[str] = []

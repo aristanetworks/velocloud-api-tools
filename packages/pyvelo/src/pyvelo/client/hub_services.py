@@ -16,25 +16,24 @@ import functools
 import uuid
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final, Literal, Self
+from typing import Literal
 
 from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
+from pyvelo.client.hub_reads import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration.device_settings.segment import DeviceSegment
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
-from pyvelo.client.models.configuration.ref_owners import can_hold_owner, rows_named
+from pyvelo.client.models.configuration.ref_owners import can_hold_owner
 from pyvelo.core import VcoModel
 from pyvelo.core.base import (
     IdentityLookup,
     field_models,
-    is_dict,
     list_kind,
     wire_name,
 )
 from pyvelo.core.fields import get_hub_role, get_owns_ref
 from pyvelo.core.identity import (
-    HubService,
     HubServiceNotFoundError,
     ResolutionError,
     ResolverNotLoadedError,
@@ -44,13 +43,6 @@ from pyvelo.core.names import named_path
 from pyvelo.core.rebase import Path
 from pyvelo.core.show import patch_text
 from pyvelo.core.walk import can_hold_field, walk_fields
-
-BACKHAUL_REF: Final = "deviceSettings:backHaulEdge"
-"""The ref name of a QoS rule's backhaul hub row."""
-EDGE_HUB_REF: Final = "deviceSettings:vpn:edgeHub"
-"""The ref name of an Edge hub's row in the profile's device settings."""
-CLUSTER_HUB_REF: Final = "deviceSettings:vpn:edgeHubCluster"
-"""The ref name of a cluster's row in the profile's device settings."""
 
 
 @functools.cache
@@ -107,128 +99,6 @@ def hub_list_fields() -> tuple[HubListField, ...]:
 
     visit(DeviceSegment, (), ())
     return tuple(found)
-
-
-def _uuid(value: object) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if isinstance(value, str):
-        try:
-            return uuid.UUID(value)
-        except ValueError:
-            return None
-    return None
-
-
-def _service(
-    row: dict[object, object], kind: Literal["edge", "cluster"]
-) -> HubService | None:
-    """The service a hub row of *kind* stands for.
-
-    ``None`` for a row that does not say.
-    """
-    object_id = row.get("enterpriseObjectId")
-    logical_id = _uuid(row.get("logicalId"))
-    if not isinstance(object_id, int) or logical_id is None:
-        return None
-    segment_object_id = row.get("segmentObjectId")
-    held = row.get("data")
-    data_logical_id = logical_id
-    if kind == "edge":
-        data_logical_id = _uuid(held.get("logicalId")) if is_dict(held) else None
-    name = row.get("name")
-    return HubService(
-        object_id=object_id,
-        logical_id=logical_id,
-        data_logical_id=data_logical_id,
-        segment_object_id=segment_object_id
-        if isinstance(segment_object_id, int)
-        else None,
-        kind=kind,
-        name=name if isinstance(name, str) else "",
-    )
-
-
-class HubServiceTable:
-    """The hub services of a profile's device settings module, by segment."""
-
-    _services: tuple[HubService, ...]
-
-    def __init__(self, services: tuple[HubService, ...]) -> None:
-        """A table of *services*; ``from_refs`` builds one from a module's refs."""
-        self._services = services
-
-    @classmethod
-    def from_refs(cls, raw_refs: object) -> Self:
-        """The services the hub rows of *raw_refs* stand for, in read order.
-
-        An Edge hub's row gives the service's ``object_id`` (its
-        ``enterpriseObjectId``), its ``logical_id`` (the row's) and the Edge's
-        logical ID (``data.logicalId``). A cluster's row gives the cluster:
-        its ``logical_id`` is the cluster's own, and so is its
-        ``data_logical_id``. A cluster's one object serves every segment, so a
-        service is found by its segment too. A row with no usable ``logicalId``
-        or ``enterpriseObjectId`` is left out; ``MISSING`` holds none.
-        """
-        found: list[HubService] = []
-        kinds: tuple[tuple[str, Literal["edge", "cluster"]], ...] = (
-            (EDGE_HUB_REF, "edge"),
-            (CLUSTER_HUB_REF, "cluster"),
-        )
-        for name, kind in kinds:
-            for row in rows_named(raw_refs, name):
-                service = _service(row, kind)
-                if service is not None:
-                    found.append(service)
-        return cls(tuple(found))
-
-    def services(self) -> tuple[HubService, ...]:
-        """Every service of the table.
-
-        Edge hubs first, then clusters, each in read order.
-        """
-        return self._services
-
-    def find(
-        self, segment_object_id: int, service_logical_id: uuid.UUID
-    ) -> HubService | None:
-        """The service of segment *segment_object_id* named by *service_logical_id*.
-
-        That is the one whose ``logical_id`` is *service_logical_id*; else
-        ``None``.
-
-        The segment is part of the key because a cluster's one object stands
-        for the cluster in every segment.
-        """
-        return next(
-            (
-                s
-                for s in self._services
-                if s.segment_object_id == segment_object_id
-                and s.logical_id == service_logical_id
-            ),
-            None,
-        )
-
-    def find_for_hub(
-        self, segment_object_id: int, hub_logical_id: uuid.UUID
-    ) -> HubService | None:
-        """The service of segment *segment_object_id* for a hub, else ``None``.
-
-        The hub is the one with logical ID *hub_logical_id*.
-
-        The hub's logical ID is the service's ``data_logical_id``: the Edge's
-        for an Edge hub, the cluster's own for a cluster.
-        """
-        return next(
-            (
-                s
-                for s in self._services
-                if s.segment_object_id == segment_object_id
-                and s.data_logical_id == hub_logical_id
-            ),
-            None,
-        )
 
 
 def _set(value: object) -> bool:

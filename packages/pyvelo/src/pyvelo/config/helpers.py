@@ -8,7 +8,6 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from pyvelo.config.errors import ConfigInputError
-from pyvelo.config.state import ConfigPlan
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -79,29 +78,3 @@ def load_config[T: BaseModel](path: str | Path, model: type[T]) -> T:
         raise ConfigInputError(
             f"{path}: {len(errors)} invalid value(s) for {model.__name__}: {lines}"
         ) from error
-
-
-def confirm_save(
-    message: str = "Apply changes?",
-    *,
-    auto_yes: bool = False,
-    plan: ConfigPlan | None = None,
-) -> bool:
-    """Prompt for interactive confirmation.  Returns ``True`` if confirmed.
-
-    Prints ``plan.render()`` first when given a plan. Returns ``False`` when
-    the input ends, as it does where there is no terminal. Raises
-    ``TypeError`` for an ``auto_yes`` that is not a bool.
-    """
-    if not isinstance(auto_yes, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError(f"auto_yes must be True or False, not {auto_yes!r}")  # pyright: ignore[reportUnreachable]
-    if plan is not None:
-        print(plan.render())  # noqa: T201  # an interactive prompt: the person asked is shown the plan
-    if auto_yes:
-        return True
-    try:
-        response = input(f"{message} [y/N]: ").strip().lower()
-    except (EOFError, RuntimeError):
-        # The input ended, or the process has no stdin (``sys.stdin`` is None).
-        return False
-    return response in ("y", "yes")

@@ -21,13 +21,13 @@ import segment_helpers
 from hub_helpers import CLUSTER, HUB_A, HUB_B, Hub, backhaul_entry, backhaul_rule
 from pydantic import MISSING
 from pyvelo.client.exceptions import RefsDroppedError
-from pyvelo.client.hub_services import (
+from pyvelo.client.hub_reads import (
     BACKHAUL_REF,
     CLUSTER_HUB_REF,
     EDGE_HUB_REF,
     HubServiceTable,
-    missing_services,
 )
+from pyvelo.client.hub_services import missing_services
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration import ref_owners as ref_owners_module
 from pyvelo.client.models.configuration.firewall.rules import (

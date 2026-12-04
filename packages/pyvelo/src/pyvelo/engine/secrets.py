@@ -1,8 +1,9 @@
-from typing import Final
+import secrets
+from typing import Final, final, override
 
 from pyvelo.engine.annotations import Secret
 from pyvelo.engine.json import Json, Value, copy_json, is_dict, is_list
-from pyvelo.engine.paths import AtStep, EntryStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, Path
 from pyvelo.engine.places import (
     Place,
     Scope,
@@ -17,6 +18,108 @@ from pyvelo.engine.places import (
 from pyvelo.engine.schema import Field, List, Map, Node, Object, Tuple, Union
 
 MASK: Final = "***"
+REFERENCE: Final = "_secret"
+
+
+@final
+class SecretProvider:
+    """Secrets a caller gave, held in memory by key so no document holds one."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self) -> None:
+        """Hold no secret yet."""
+        self._values: dict[str, str] = {}
+
+    @override
+    def __repr__(self) -> str:
+        """Name the provider and how many secrets it holds, never one of them."""
+        return f"SecretProvider({len(self._values)} held)"
+
+    def __contains__(self, key: object) -> bool:
+        """Whether *key* is one this provider gave."""
+        return key in self._values
+
+    def put(self, value: str) -> str:
+        """Hold *value* and give the new key that stands for it."""
+        key = secrets.token_hex(8)
+        self._values[key] = value
+        return key
+
+    def value(self, key: str) -> str:
+        """The secret *key* stands for."""
+        return self._values[key]
+
+
+def reference(key: str) -> Json:
+    return {REFERENCE: key}
+
+
+def is_reference(value: Value) -> bool:
+    return is_dict(value) and len(value) == 1 and isinstance(value.get(REFERENCE), str)
+
+
+def reference_key(value: Value) -> str | None:
+    if is_dict(value) and is_reference(value):
+        return str(value[REFERENCE])
+    return None
+
+
+def filled(payload: Json, provider: SecretProvider) -> Json:
+    key = reference_key(payload)
+    if key is not None:
+        return provider.value(key)
+    if is_dict(payload):
+        return {name: filled(item, provider) for name, item in payload.items()}
+    if is_list(payload):
+        return [filled(item, provider) for item in payload]
+    return payload
+
+
+def _literals(value: Json, marked: Json, path: Path, found: list[Path]) -> None:
+    if is_dict(value) and is_dict(marked):
+        for key, item in value.items():
+            _literals(item, marked.get(key), path.child(FieldStep(key)), found)
+    elif is_list(value) and is_list(marked) and len(value) == len(marked):
+        for index, item in enumerate(value):
+            _literals(item, marked[index], path.child(AtStep(index)), found)
+    elif (
+        is_mask(marked)
+        and not (is_mask(value) or is_reference(value))
+        and value not in (None, "")
+    ):
+        found.append(path)
+
+
+def literals(root: Object, document: Json, scope: Scope) -> tuple[Path, ...]:
+    """Where *document* states a secret's value, not a mask or a reference."""
+    found: list[Path] = []
+    _literals(document, masked(root, document, scope), Path(()), found)
+    return tuple(found)
+
+
+def unreferenced(value: Json) -> Json:
+    if is_reference(value):
+        return MASK
+    if is_dict(value):
+        return {name: unreferenced(item) for name, item in value.items()}
+    if is_list(value):
+        return [unreferenced(item) for item in value]
+    return value
+
+
+def restored(stored: Json, sent: Json) -> Json:
+    """*stored* with the reference *sent* held at each place the VCO stored a value."""
+    if is_reference(sent):
+        return stored if stored is None else copy_json(sent)
+    if is_dict(sent) and is_dict(stored):
+        return {
+            name: restored(item, sent[name]) if name in sent else item
+            for name, item in stored.items()
+        }
+    if is_list(sent) and is_list(stored) and len(sent) == len(stored):
+        return [restored(item, held) for item, held in zip(stored, sent, strict=True)]
+    return stored
 
 
 def is_secret(field: Field | None) -> bool:

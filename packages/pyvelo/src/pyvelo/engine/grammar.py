@@ -74,7 +74,7 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
-from pyvelo.engine.secrets import MASK, is_mask, is_secret
+from pyvelo.engine.secrets import MASK, is_mask, is_reference, is_secret
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 PIN = "_pin"
@@ -481,6 +481,14 @@ def parse_value(place: Place, value: Json, scope: Scope | None) -> Statement:
     return Given(place.path, value)
 
 
+def _secret(place: Place, value: Json) -> Statement | None:
+    if is_mask(value):
+        return Mask(place.path)
+    if is_reference(value):
+        return Given(place.path, value)
+    return None
+
+
 def _field(
     place: Place,
     field: Field,
@@ -493,8 +501,10 @@ def _field(
         if len(value) != 1:
             return Refused("directive", value)
         return Pin(place.path, _field(place, field, value[PIN], scope, pinned=True))
-    if is_secret(field) and is_mask(value):
-        return Mask(place.path)
+    if is_secret(field):
+        found = _secret(place, value)
+        if found is not None:
+            return found
     if value is None:
         return Null(place.path, None if scope is None else null_reads_as(field, scope))
     return parse_value(place, value, scope)

@@ -3,8 +3,9 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from hub_helpers import CLUSTER, HUB_A, Hub, ds_with_vpn
+from pyvelo.client import hub_reads
 from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, APPEND_ONLY_REF_NAMES
-from pyvelo.client.hub_services import CLUSTER_HUB_REF, EDGE_HUB_REF
+from pyvelo.client.hub_reads import CLUSTER_HUB_REF, EDGE_HUB_REF
 from pyvelo.client.models.configuration.common import SEGMENT_LISTS
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.profile_segments import (
@@ -95,7 +96,7 @@ def test_the_hub_rows_are_todays() -> None:
     old, _ = hub_calls.hub_rows(
         {},
         steps,
-        hub_calls.HubServices(edge_hubs=(edge,), clusters=(cluster,)),
+        hub_reads.HubServices(edge_hubs=(edge,), clusters=(cluster,)),
         configuration_id=CONFIG,
         module_id=DS_ID,
         now=now,
