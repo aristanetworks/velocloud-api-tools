@@ -104,10 +104,6 @@ from pyvelo.engine.annotations import (
     Json,
     LayerFlag,
     Layering,
-    LegacyContextDefault,
-    LegacyEdgeLocal,
-    LegacyNormalizer,
-    LegacyOverrideFlag,
     Member,
     Names,
     NewItemId,
@@ -719,11 +715,6 @@ def _owned_row(owns: markers.OwnsRef[Any]) -> RefRow:
     )
 
 
-_LEGACY_FLAGS: tuple[_Reader, ...] = (
-    _flag(markers.has_override_flag, LegacyOverrideFlag()),
-    _flag(markers.is_edge_local, LegacyEdgeLocal()),
-)
-
 _MARKER_READERS: tuple[_Reader, ...] = (
     _flag(markers.is_server_owned, ServerOwned()),
     _flag(markers.is_new_item_id, NewItemId()),
@@ -749,43 +740,6 @@ _MARKER_READERS: tuple[_Reader, ...] = (
 
 def _read_markers(readers: tuple[_Reader, ...], fi: FieldInfo) -> list[Annotation]:
     return [found for read in readers if (found := read(fi)) is not None]
-
-
-def _legacy_annotations(
-    cls: type[VcoModel], attr: str, fi: FieldInfo, own: Default | None
-) -> list[Annotation]:
-    out = _read_markers(_LEGACY_FLAGS, fi)
-    levels = markers.get_context_defaults(fi)
-    if levels is not None:
-        edge, edge_absent = _level_default(cls, attr, levels.edge, own)
-        profile, profile_absent = _level_default(cls, attr, levels.profile, own)
-        out.append(LegacyContextDefault(edge, profile, edge_absent, profile_absent))
-    normalizer = markers.get_normalizer(fi)
-    if normalizer is not None:
-        fn = next(
-            (
-                m.fn
-                for m in field_kind(fi).metadata
-                if isinstance(m, markers.Normalizer)
-            ),
-            normalizer,
-        )
-        out.append(LegacyNormalizer(fn.__qualname__, fn))
-    return out
-
-
-def _level_default(
-    cls: type[VcoModel], attr: str, entry: object, own: Default | None
-) -> tuple[Json, bool]:
-    if entry is markers.CONTEXT_NOT_SET:
-        return (None, True) if own is None else (own.json, False)
-    try:
-        value = markers.resolve_ctx_default(entry)
-    except ValidationError:
-        return None, True
-    if value is MISSING:
-        return None, True
-    return _dump(cls, attr, value), False
 
 
 def _written_annotations(
@@ -841,8 +795,6 @@ def _annotations(
     out: list[Annotation] = []
     if layered:
         out.extend(_layered_annotations(fi, where))
-    else:
-        out.extend(_legacy_annotations(cls, attr, fi, own))
     written = _written_annotations(fi, where, node, layered=layered)
     if own is not None and not any(
         isinstance(m, Default | NoDefault | LayerFlag) for m in written

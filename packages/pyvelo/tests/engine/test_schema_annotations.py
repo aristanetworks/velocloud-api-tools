@@ -22,18 +22,16 @@ from pyvelo.core import (
     get_key_spec,
 )
 from pyvelo.core import Default as DisplayDefault
+from pyvelo.core.fields import ContextDefault, Normalizer, OverrideFlag
 from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
     AlsoChanges,
     Default,
     Equivalent,
     Flag,
+    Json,
     LayerFlag,
     Layering,
-    LegacyContextDefault,
-    LegacyEdgeLocal,
-    LegacyNormalizer,
-    LegacyOverrideFlag,
     Member,
     NoDefault,
     OwnOrder,
@@ -180,13 +178,12 @@ def test_a_qos_rule_id_is_server_owned() -> None:
     )
 
 
-def test_an_old_world_class_has_legacy_markers_and_written_layering() -> None:
+def test_an_old_world_class_has_written_layering() -> None:
     fields = [
         f
         for cls in reachable_classes((DeviceSettingsData,))
         for f in schema_of(cls).fields
     ]
-    assert any(f.annotation(LegacyOverrideFlag) for f in fields)
     layerings = {f.annotation(Layering) for f in fields} - {None}
     assert {found.kind for found in layerings if found is not None} == {
         "edge_only",
@@ -195,20 +192,13 @@ def test_an_old_world_class_has_legacy_markers_and_written_layering() -> None:
     }
 
 
-def test_a_layered_class_has_no_legacy_markers() -> None:
-    fields = [
-        f
-        for cls in reachable_classes((QosData, FirewallData))
-        if issubclass(cls, Layered)
-        for f in schema_of(cls).fields
-    ]
-    legacy = (
-        LegacyOverrideFlag,
-        LegacyEdgeLocal,
-        LegacyContextDefault,
-        LegacyNormalizer,
-    )
-    assert not any(f.annotation(kind) for f in fields for kind in legacy)
+def test_an_old_worlds_markers_give_no_annotation_but_its_written_ones_do() -> None:
+    fields = schema_of(_OldWorld).fields
+    assert [f.attr for f in fields] == ["flag", "local", "folded", "levelled"]
+    assert fields[0].annotations == (LayerFlag(shown=True), NoDefault())
+    assert fields[1].annotations == (Default(0),)
+    assert fields[2].annotations == (Default(""), Equivalent("fold", _fold))
+    assert fields[3].annotations == (NoDefault(),)
 
 
 def test_every_marker_is_translated() -> None:
@@ -227,16 +217,15 @@ def test_every_marker_is_translated() -> None:
                     )
 
 
-def test_a_context_default_that_cannot_be_built_is_absent() -> None:
-    found = (
-        schema_of(DeviceSettingsData)
-        .field("radio_settings")
-        .annotation(LegacyContextDefault)
-    )
-    assert found is not None
-    assert found.profile_absent
-    assert found.profile is None
-    assert found.edge_absent
+def _fold(value: Json) -> Json:
+    return value
+
+
+class _OldWorld(VcoModel):
+    flag: Annotated[bool, OverrideFlag(), LayerFlag(shown=True)] = False
+    local: Annotated[int, EdgeLocal()] = 0
+    folded: Annotated[str, Normalizer(_fold), Equivalent("fold", _fold)] = ""
+    levelled: Annotated[int, ContextDefault(edge=1, profile=2), NoDefault()] = 0
 
 
 class _LegacyOnLayered(Layered[Edge]):

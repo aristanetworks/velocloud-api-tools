@@ -270,30 +270,6 @@ class Names:
     attribute: str | None
 
 
-@dataclass(frozen=True, slots=True)
-class LegacyOverrideFlag:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyEdgeLocal:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyContextDefault:
-    edge: Json
-    profile: Json
-    edge_absent: bool
-    profile_absent: bool
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyNormalizer:
-    name: str
-    fn: Callable[..., object] = field(compare=False)
-
-
 type Annotation = (
     Default
     | NoDefault
@@ -330,10 +306,6 @@ type Annotation = (
     | Requires
     | AlsoChanges
     | Names
-    | LegacyOverrideFlag
-    | LegacyEdgeLocal
-    | LegacyContextDefault
-    | LegacyNormalizer
 )
 
 OWNERS: Mapping[type, str] = {
@@ -372,8 +344,4 @@ OWNERS: Mapping[type, str] = {
     AlsoChanges: "pyvelo.engine.requires",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
-    LegacyOverrideFlag: "pyvelo.engine.legacy",
-    LegacyEdgeLocal: "pyvelo.engine.legacy",
-    LegacyContextDefault: "pyvelo.engine.legacy",
-    LegacyNormalizer: "pyvelo.engine.legacy",
 }
