@@ -312,6 +312,50 @@ def test_a_list_value_naming_an_interface_two_stored_links_hold_is_refused() -> 
     assert error.data == {"positions": [1, 2]}
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["kept_first", "added_first"])
+@pytest.mark.parametrize(
+    "kept",
+    [{"name": "Comcast", "interfaces": ["GE4"]}, {"name": "Comcast"}],
+    ids=["by_both", "by_name"],
+)
+def test_a_list_value_adds_a_link_on_the_interface_of_a_kept_link(
+    kept: dict[str, Json], *, reverse: bool
+) -> None:
+    items: list[Json] = [kept, {"name": "Fiber", "interfaces": ["GE4"]}]
+    document: Json = {"links": [*(items[::-1] if reverse else items), {"name": "MPLS"}]}
+    links = links_of(read(document, stored()))
+    assert set(links) == {"MPLS", "Comcast", "Fiber"}
+    assert links["Comcast"] == COMCAST
+    assert links["Fiber"].get("internalId") not in {MPLS_ID, COMCAST_ID}
+    assert links["Fiber"]["interfaces"] == ["GE4"]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["kept_first", "renamed_first"])
+def test_a_list_value_renames_the_one_unpaired_link_on_a_shared_interface(
+    *, reverse: bool
+) -> None:
+    twin = link(
+        "00000000-0000-0000-0000-00000000000c",
+        "Backup",
+        "GE4",
+        "USER_DEFINED",
+        "PUBLIC",
+    )
+    items: list[Json] = [{"name": "Comcast"}, {"name": "Fiber", "interfaces": ["GE4"]}]
+    document: Json = {"links": items[::-1] if reverse else items}
+    links = links_of(read(document, {"links": [COMCAST, twin]}))
+    assert links == {"Comcast": COMCAST, "Fiber": {**twin, "name": "Fiber"}}
+
+
+def test_two_renames_of_one_stored_link_are_refused_in_either_order() -> None:
+    items: list[Json] = [
+        {"name": "Fiber", "interfaces": ["GE4"]},
+        {"name": "Cable", "interfaces": ["GE4"]},
+    ]
+    for document in ({"links": items}, {"links": items[::-1]}):
+        assert refusal(document, stored()).rule == "duplicate"
+
+
 def test_a_former_name_renames_a_link() -> None:
     document: Json = {"links": {"Fiber": {"_was": ["Comcast"]}}}
     value = read(document, stored())

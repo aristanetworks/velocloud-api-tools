@@ -1291,10 +1291,12 @@ class Reader:
         item: Json,
         paired: Mapping[int, int],
     ) -> None:
-        found = named_by(here, stored, item, self.scope)
+        exact, renamed = named_by(here, stored, item, self.scope)
+        taken = set(paired.values())
+        found = exact or tuple(i for i in renamed if i not in taken)
         if len(found) > 1:
             raise DocumentError(where, "several_items", {"positions": list(found)})
-        if found and found[0] in paired.values():
+        if found and (not exact or found[0] in taken):
             raise DocumentError(where, "duplicate")
 
     def left_out_items(

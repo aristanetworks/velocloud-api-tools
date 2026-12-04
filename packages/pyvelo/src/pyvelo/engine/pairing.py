@@ -2,7 +2,7 @@ import json
 import re
 from bisect import insort
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, final
 
@@ -497,21 +497,26 @@ class _NamedBy:
                 found[path] = _json_token(canon(*read, self.scope))
         return found
 
-    def holding(self, item: Json) -> tuple[int, ...] | None:
+    def wanted(self, item: Json) -> dict[str, Hashable]:
         wanted = self.stated(item, self.paths)
-        if not wanted:
-            return None
-        wanted |= self.stated(item, self.keys)
-        found = self.matching(wanted)
+        return wanted | self.stated(item, self.keys) if wanted else {}
+
+    def holding(self, item: Json) -> tuple[int, ...]:
+        wanted = self.wanted(item)
+        return self.matching(wanted) if wanted else ()
+
+    def renaming(self, item: Json, taken: Container[int]) -> tuple[int, ...]:
+        """The untaken stored items an item naming none would rename."""
+        wanted = self.wanted(item)
         label = self.renamed
-        if found or label is None or label not in wanted:
-            return found
+        if label is None or label not in wanted or self.matching(wanted):
+            return ()
         rest = {path: token for path, token in wanted.items() if path != label}
         if not (set(self.paths) - {label}) & rest.keys():
-            return found
+            return ()
         if self.matching({label: wanted[label]}):
-            return found
-        return self.matching(rest)
+            return ()
+        return tuple(i for i in self.matching(rest) if i not in taken)
 
     def matching(self, wanted: dict[str, Hashable]) -> tuple[int, ...]:
         return tuple(
@@ -524,21 +529,33 @@ class _NamedBy:
 def _pair_named(
     run: _Pairing, named: _NamedBy, given: Sequence[Json], open_b: Sequence[int]
 ) -> None:
-    for j in open_b if named.paths else ():
-        if j not in run.rest_b or run.ids_b[j].key is not None:
-            continue
-        found = [i for i in named.holding(given[j]) or () if i in run.rest_a]
+    if not named.paths:
+        return
+    waiting = [j for j in open_b if j in run.rest_b and run.ids_b[j].key is None]
+    for j in waiting:
+        found = [i for i in named.holding(given[j]) if i in run.rest_a]
         if len(found) == 1:
+            run.pair(found[0], j)
+    taken = set(range(len(named.stored))) - set(run.rest_a)
+    claims = {
+        j: found
+        for j in waiting
+        if j in run.rest_b and len(found := named.renaming(given[j], taken)) == 1
+    }
+    claimed = Counter(found[0] for found in claims.values())
+    for j, found in claims.items():
+        if claimed[found[0]] == 1:
             run.pair(found[0], j)
 
 
 def named_by(
     place: Place, stored: Sequence[Json], item: Json, scope: Scope
-) -> tuple[int, ...]:
-    """The stored items an item without its key names by its list's ``PairedBy``."""
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The stored items an item without its key names, then those it would rename."""
     if key_of(place, item, scope) is not None:
-        return ()
-    return _NamedBy(place, stored, scope).holding(item) or ()
+        return (), ()
+    named = _NamedBy(place, stored, scope)
+    return named.holding(item), named.renaming(item, ())
 
 
 def pairs_alone(place: Place, before: Json, after: Json, scope: Scope) -> bool:
