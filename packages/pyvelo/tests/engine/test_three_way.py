@@ -920,6 +920,8 @@ class _Judge:
         held = value_at(self.root, self.work, edit.path, scope=self.scope)
         if isinstance(held, Absent):
             return False, None
+        if isinstance(edit.path.steps[-1], ItemStep):
+            return False, edit
         return (False, edit) if self.alike(edit.path, edit.item) else (True, None)
 
     def moved(self, edit: Move) -> tuple[bool, Edit | None]:
