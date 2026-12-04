@@ -1,4 +1,5 @@
 import copy
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Final
 
@@ -81,6 +82,7 @@ async def _plan(
     objects: Json | None = None,
     creates: Json | None = None,
     configurations: dict[ModuleTarget, dict[str, Json]] | None = None,
+    template: int | None = None,
 ) -> SavePlan:
     planned = await plan_enterprise_save(
         client,
@@ -88,6 +90,7 @@ async def _plan(
         objects=objects,
         creates=creates,
         configurations=configurations or {},
+        template=template,
     )
     assert refusals(planned.plan.findings) == ()
     return planned
@@ -344,6 +347,7 @@ async def test_an_object_changed_by_another_writer_after_the_plan_refuses_the_sa
 async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     client = enterprise_client((P1, "P1"))
     client.store.object_store.template = P1
+    client.store.rows[P1 + 10]["data"]["models"] = {"edge6X0": {}}
     client.store.object_store.licenses = [
         {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
     ]
@@ -353,7 +357,7 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
             "Store-9": {"profile": "Branch", "model": "edge6X0", "license": "SKU-1"}
         },
     }
-    planned = await _plan(client, creates=creates)
+    planned = await _plan(client, creates=creates, template=P1)
     client.store.requests.clear()
     result = await send_save(client, planned)
     assert result.ok
@@ -369,7 +373,7 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     assert provision[1]["configurationId"] == profile["id"]
     assert (provision[1]["name"], provision[1]["edgeLicenseId"]) == ("Store-9", 9)
     (edge,) = [e for e in client.store.edges.values() if e["name"] == "Store-9"]
-    again = await _plan(client, creates=creates)
+    again = await _plan(client, creates=creates, template=P1)
     assert again.plan.rounds == ()
     gone: Json = {
         "profiles": {"Branch": {"_op": "delete"}},
@@ -627,7 +631,12 @@ async def test_a_new_address_group_named_by_a_firewall_rule_is_sent_by_its_logic
     assert again.plan.rounds == ()
 
 
-async def _edges_as_each_others_hubs(model: str, *, held: bool) -> None:
+type _Documents = Callable[..., dict[ModuleTarget, dict[str, Json]]]
+
+
+def _edges_as_each_others_hubs(
+    model: str, *, held: bool
+) -> tuple[MockVcoClient, Json, _Documents]:
     client = enterprise_client((P1, "P1"), (P2, "P2"))
     client.store.vpn_check = True
     client.store.object_store.licenses = [
@@ -658,6 +667,13 @@ async def _edges_as_each_others_hubs(model: str, *, held: bool) -> None:
             ModuleTarget(profile_id=P2): hub("E1", add=add),
         }
 
+    return client, creates, documents
+
+
+async def test_two_edges_created_as_each_others_hubs_save_where_the_profiles_hold_their_model() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client, creates, documents = _edges_as_each_others_hubs("edge6X0", held=True)
     planned = await _plan(client, creates=creates, configurations=documents(add=True))
     result = await send_save(client, planned)
     assert result.ok, (str(result.failed and result.failed[1]), result.findings)
@@ -665,23 +681,63 @@ async def _edges_as_each_others_hubs(model: str, *, held: bool) -> None:
     assert again.plan.rounds == ()
 
 
-async def test_two_edges_created_as_each_others_hubs_save_where_the_profiles_hold_their_model() -> (  # noqa: E501 (a test's name)
+async def test_an_edge_created_of_a_model_its_profile_has_no_section_for_is_refused_before_anything_is_sent() -> (  # noqa: E501 (a test's name)
     None
 ):
-    await _edges_as_each_others_hubs("edge6X0", held=True)
+    client = enterprise_client((P1, "P1"))
+    client.store.rows[P1 + 10]["data"]["models"] = {"edge6X0": {}}
+    client.store.object_store.licenses = [
+        {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
+    ]
+    creates: Json = {
+        "edges": {"E1": {"profile": "P1", "model": "virtual", "license": "SKU-1"}}
+    }
+    client.store.requests.clear()
+    planned = await plan_enterprise_save(client, None, creates=creates)
+    (found,) = refusals(planned.plan.findings)
+    assert found.rule == "edge_model_not_on_profile"
+    assert found.data == {"edge": "E1", "model": "virtual", "profile": "P1"}
+    assert planned.plan.rounds == ()
+    assert _writes(client) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "the VCO refuses a profile's device settings write without a section for "
-        "the model of each edge on it (DS00000021), and provisioning an edge adds "
-        "none: a save that creates an edge of a model its profile has no section "
-        "for, then writes that profile's device settings, is refused mid-save"
-    ),
-)
-async def test_two_edges_created_as_each_others_hubs_save_where_the_profiles_lack_their_model() -> (  # noqa: E501 (a test's name)
+async def test_an_edge_created_on_a_cloned_profile_is_checked_against_the_template() -> (  # noqa: E501 (a test's name)
     None
 ):
-    await _edges_as_each_others_hubs("virtual", held=False)
+    client = enterprise_client((P1, "P1"))
+    client.store.object_store.template = P1
+    client.store.rows[P1 + 10]["data"]["models"] = {"edge6X0": {}}
+    client.store.object_store.licenses = [
+        {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
+    ]
+
+    def creates(model: str) -> Json:
+        edge: Json = {"profile": "Branch", "model": model, "license": "SKU-1"}
+        return {"profiles": {"Branch": {}}, "edges": {"E1": edge}}
+
+    async def refused(model: str, template: int | None) -> list[str]:
+        planned = await plan_enterprise_save(
+            client, None, creates=creates(model), template=template
+        )
+        return [f.rule for f in refusals(planned.plan.findings)]
+
+    assert await refused("edge6X0", P1) == []
+    assert await refused("virtual", P1) == ["edge_model_not_on_profile"]
+    assert await refused("edge6X0", None) == ["edge_model_not_on_profile"]
+
+
+async def test_two_edges_created_as_each_others_hubs_are_refused_where_the_profiles_lack_their_model() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client, creates, documents = _edges_as_each_others_hubs("virtual", held=False)
+    client.store.requests.clear()
+    planned = await plan_enterprise_save(
+        client, None, creates=creates, configurations=documents(add=True)
+    )
+    found = refusals(planned.plan.findings)
+    assert sorted((f.rule, f.data["edge"], f.data["profile"]) for f in found) == [
+        ("edge_model_not_on_profile", "E1", "P1"),
+        ("edge_model_not_on_profile", "E2", "P2"),
+    ]
+    assert planned.plan.rounds == ()
+    assert _writes(client) == []

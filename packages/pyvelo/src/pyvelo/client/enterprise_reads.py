@@ -10,6 +10,7 @@ from pydantic import MISSING
 
 from pyvelo.client.engine_save import ConfigurationRead, read_configuration
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
+from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.object_reads import read_objects
 from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
@@ -17,6 +18,7 @@ from pyvelo.client.schemas.configuration import (
     Configuration,
     EnterpriseConfiguration,
     EnterpriseConfigurationProfile,
+    GetConfiguration,
 )
 from pyvelo.client.schemas.edge import Site
 from pyvelo.client.schemas.enterprise import (
@@ -34,7 +36,7 @@ from pyvelo.core.identity import (
     NetworkServiceIdentity,
     SegmentIdentity,
 )
-from pyvelo.engine.creates import plan_creates
+from pyvelo.engine.creates import CreatePlan, plan_creates
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json, is_dict
@@ -153,6 +155,58 @@ async def _records(client: VcoClientProtocol, enterprise_id: int | None) -> Json
     }
 
 
+async def _models_of(
+    client: VcoClientProtocol, enterprise_id: int | None, config_id: int
+) -> frozenset[str]:
+    rows = await client.get_configuration_rows(
+        GetConfiguration(
+            id_=config_id,
+            enterprise_id=_enterprise(enterprise_id),
+            with_=[GetConfigurationWith.MODULES],
+        )
+    )
+    for row in rows:
+        data = row.get("data") if row.get("name") == "deviceSettings" else None
+        models = data.get("models") if isinstance(data, dict) else None
+        if isinstance(models, dict):
+            return frozenset(str(key) for key in models)
+    return frozenset()
+
+
+async def _profile_models(
+    client: VcoClientProtocol, enterprise_id: int | None, records: Json, creates: Json
+) -> dict[str, frozenset[str]]:
+    edges = creates.get("edges") if is_dict(creates) else None
+    named = {
+        profile
+        for edge in (edges.values() if is_dict(edges) else ())
+        if is_dict(edge) and isinstance(profile := edge.get("profile"), str)
+    }
+    held = records.get("profiles") if is_dict(records) else None
+    found: dict[str, frozenset[str]] = {}
+    for row in held if isinstance(held, list) else ():
+        name = row.get("name") if is_dict(row) else None
+        config_id = row.get("id") if is_dict(row) else None
+        if isinstance(name, str) and name in named and isinstance(config_id, int):
+            found[name] = await _models_of(client, enterprise_id, config_id)
+    return found
+
+
+async def _plan_creates(
+    client: VcoClientProtocol,
+    enterprise_id: int | None,
+    creates: Json,
+    ctx: Context,
+    template: int | None,
+) -> CreatePlan:
+    records = await _records(client, enterprise_id)
+    models = await _profile_models(client, enterprise_id, records, creates)
+    source = (
+        None if template is None else await _models_of(client, enterprise_id, template)
+    )
+    return plan_creates(records, creates, ctx, models=models, template=source)
+
+
 def _edges_named(creates: Json) -> bool:
     edges = creates.get("edges") if is_dict(creates) else None
     return is_dict(edges) and bool(edges)
@@ -181,8 +235,13 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     configurations: Mapping[ModuleTarget, Mapping[str, Json]] = _NO_CONFIGURATIONS,
     before: Json | None = None,
     in_use: Literal["refuse", "warn"] = "refuse",
+    template: int | None = None,
 ) -> SavePlan:
-    """Read what the documents touch, then plan their objects, records and modules."""
+    """Read what the documents touch, then plan their objects, records and modules.
+
+    *template* is the configuration the VCO clones for a new profile; without it,
+    an edge created on a profile created in the same save is refused.
+    """
     reads = [
         await read_configuration(client, target, documents)
         for target, documents in configurations.items()
@@ -203,7 +262,7 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     create_plan = (
         None
         if creates is None
-        else plan_creates(await _records(client, enterprise_id), creates, ctx)
+        else await _plan_creates(client, enterprise_id, creates, ctx, template)
     )
     parts = tuple(
         ConfigurationPart(

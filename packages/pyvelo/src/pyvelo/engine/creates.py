@@ -169,8 +169,45 @@ class _Reading:
         return out
 
 
-def plan_creates(stored: Json, document: Json, ctx: Context) -> CreatePlan:
-    """The edges and profiles *document* creates or deletes, or why it cannot."""
+def _model_refusals(
+    units: Mapping[str, CreateUnit],
+    models: Mapping[str, frozenset[str]],
+    template: frozenset[str] | None,
+    created: frozenset[str],
+) -> list[Finding]:
+    found: list[Finding] = []
+    for unit in units.values():
+        if unit.kind != "edge" or unit.stored is not None:
+            continue
+        profile = _held(unit.end, "profile") or ""
+        model = _held(unit.end, "modelNumber") or ""
+        held = template if profile in created else models.get(profile)
+        if held is not None and model in held:
+            continue
+        data: dict[str, Json] = {
+            "edge": _name(unit),
+            "model": model,
+            "profile": profile,
+        }
+        path = Path((FieldStep("model"),))
+        found.append(_refused(unit.address, path, "edge_model_not_on_profile", data))
+    return found
+
+
+def plan_creates(
+    stored: Json,
+    document: Json,
+    ctx: Context,
+    *,
+    models: Mapping[str, frozenset[str]] | None = None,
+    template: frozenset[str] | None = None,
+) -> CreatePlan:
+    """The edges and profiles *document* creates or deletes, or why it cannot.
+
+    With *models*, the model sections each stored profile's device settings hold
+    (*template* for a profile this save clones), a new edge of a model its profile
+    lacks is refused.
+    """
     held = _completed(stored)
     try:
         edits = read_edits(ROOT, held, document, ctx, None)
@@ -197,6 +234,9 @@ def plan_creates(stored: Json, document: Json, ctx: Context) -> CreatePlan:
             end = reading.created_end(kind, now)
             if end is not None:
                 units[address] = CreateUnit(kind, address, None, end)
+    if models is not None:
+        created = reading.created("profile")
+        reading.findings.extend(_model_refusals(units, models, template, created))
     return CreatePlan(MappingProxyType(units), tuple(reading.findings), held)
 
 
