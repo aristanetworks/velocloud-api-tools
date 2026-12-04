@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Final, cast
 
 import pytest
+from document_selectors import document_path, document_step
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pyvelo.engine.diff import Set, apply, diff
@@ -18,7 +19,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list
-from pyvelo.engine.pairing import alt_of, item_step, key_of, selector_of
+from pyvelo.engine.pairing import alt_of, item_step, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -429,7 +430,9 @@ class RuleCase:
         return self.edited(change)
 
     def document(self, statement: Json) -> Json:
-        return nest(self.place.path, statement)
+        return nest(
+            document_path(self.root, self.s, self.place.path, self.scope), statement
+        )
 
     def read(self, document: Json, held: Json) -> Reading:
         return read_document(self.root, document, held, ctx=self.ctx)
@@ -460,14 +463,17 @@ _RULE_MODULES: Final = tuple(
 
 
 def _named_rules(
-    lists: list[tuple[Place, list[Json]]], scope: Scope
+    root: Object, s: Json, lists: list[tuple[Place, list[Json]]], scope: Scope
 ) -> list[tuple[int, int]]:
     return [
         (which, index)
         for which, (place, items) in enumerate(lists)
-        if all(isinstance(step, ItemStep | FieldStep) for step in place.path.steps)
+        if all(
+            isinstance(step, ItemStep | FieldStep)
+            for step in document_path(root, s, place.path, scope).steps
+        )
         for index in range(len(items))
-        if isinstance(item_step(place, items, index, scope), ItemStep)
+        if isinstance(document_step(place, items, index, scope), ItemStep)
         and isinstance(cast("dict[str, Json]", items[index]).get("name"), str)
     ]
 
@@ -480,7 +486,7 @@ def rule_cases(draw: st.DrawFn) -> RuleCase:
     for _ in range(10):
         s = strip_secrets(root, draw(documents(root, layer)))
         lists = list(_rule_lists(root_place(root), s, scope))
-        usable = _named_rules(lists, scope)
+        usable = _named_rules(root, s, lists, scope)
         if usable:
             break
     else:
@@ -526,17 +532,12 @@ def test_r1_a_rename_keeps_the_item(case: RuleCase) -> None:
 
 def _others(case: RuleCase) -> list[str]:
     items = case.found(case.s)[1]
-    found: list[str] = []
-    for index in range(len(items)):
-        step = item_step(case.place, items, index, case.scope)
-        selector = selector_of(case.place, items, index, case.scope)
-        if (
-            index != case.index
-            and isinstance(step, ItemStep)
-            and selector == key_text(step.key)
-        ):
-            found.append(selector)
-    return found
+    steps = (
+        document_step(case.place, items, index, case.scope)
+        for index in range(len(items))
+        if index != case.index
+    )
+    return [key_text(step.key) for step in steps if isinstance(step, ItemStep)]
 
 
 @PROPERTY_SETTINGS
