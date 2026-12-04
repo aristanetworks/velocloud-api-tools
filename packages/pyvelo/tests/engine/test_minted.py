@@ -194,6 +194,16 @@ def test_a_name_resolves_within_its_kind_only() -> None:
     assert _provider_row(found)["enterpriseObjectId"] == 42
 
 
+def test_a_name_finds_the_stored_object_of_that_exact_name_before_a_new_one_differing_in_case() -> (  # noqa: E501 (a test's name)
+    None
+):
+    stored = AddressGroupIdentity("Servers", 77, uuid.UUID(RULE))
+    base = StubLookup(stored, tables={AddressGroupIdentity: StubTable()})
+    names = mint(_objects(_new_group("servers"))).names(base)
+    assert names.lookup(AddressGroupIdentity, "Servers") is stored
+    assert names.lookup(AddressGroupIdentity, "servers") is not stored
+
+
 def _values(value: Json) -> Iterator[Json]:
     yield value
     if is_dict(value):

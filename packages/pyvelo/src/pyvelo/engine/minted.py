@@ -77,17 +77,30 @@ class _Overlay:
             return _Ready()
         return found
 
+    def _added_named[T](self, key: type[T], same: Callable[[str], bool]) -> T | None:
+        for identity in self._added.get(key, ()):
+            held: object = getattr(identity, "name", None)
+            if isinstance(held, str) and same(held):
+                return cast("T", identity)
+        return None
+
     def lookup[T](self, key: type[T], name: str, /) -> T:
-        added = self._added.get(key, ())
-        for same in (
-            lambda held: held == name,
-            lambda held: held.casefold() == name.casefold(),
-        ):
-            for identity in added:
-                held: object = getattr(identity, "name", None)
-                if isinstance(held, str) and same(held):
-                    return cast("T", identity)
-        return self._kept(key, name, self._base.lookup(key, name))
+        exact = self._added_named(key, lambda held: held == name)
+        if exact is not None:
+            return exact
+        try:
+            found = self._kept(key, name, self._base.lookup(key, name))
+        except LookupError:
+            folded = self._added_named(
+                key, lambda held: held.casefold() == name.casefold()
+            )
+            if folded is None:
+                raise
+            return folded
+        if getattr(found, "name", None) == name:
+            return found
+        folded = self._added_named(key, lambda held: held.casefold() == name.casefold())
+        return found if folded is None else folded
 
     def lookup_by[T](
         self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
@@ -141,11 +154,8 @@ class Minted:
     logical: Mapping[str, str]
     object_ids: Mapping[int, str]
     named: Mapping[str, tuple[str, str]] = field(default_factory=dict)
-    """The kind and name of each new unit, by address."""
     renamed: tuple[object, ...] = ()
-    """Each stored object the save renames, as its new name will find it."""
     edge_profiles: Mapping[str, int] = field(default_factory=dict)
-    """The profile ID of each new edge, by address: a new profile's is minted."""
 
     def logical_of(self) -> dict[str, str]:
         return {unit: value for value, unit in self.logical.items()}

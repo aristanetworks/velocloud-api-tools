@@ -170,7 +170,6 @@ __all__ = [  # noqa: RUF022
     "LocalUiCredentialsData",
     "PrefixTagData",
     "WssIntegrationData",
-    # Rows of the objects a document writes
     "DnsServiceRow",
     "PrefixTagRow",
     "NetflowCollectorRow",

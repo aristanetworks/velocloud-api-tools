@@ -196,8 +196,6 @@ class ObjectStore:
         if "description" in update:
             row["description"] = update["description"]
 
-    # -- services -----------------------------------------------------------
-
     def _service_data(self, type_: str, name: str, data: object) -> dict[str, Any]:
         out = (
             copy.deepcopy(cast("dict[str, Any]", data))
@@ -334,8 +332,6 @@ class ObjectStore:
         del self.store.objects[cast("int", object_id)]
         return {"rows": 1}
 
-    # -- object groups ------------------------------------------------------
-
     def _group_row(self, row: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": row["id"],
@@ -396,8 +392,6 @@ class ObjectStore:
         del self.store.objects[object_id]
         return {"rows": 1}
 
-    # -- segments -----------------------------------------------------------
-
     def _segment_number(self, row: Mapping[str, Any]) -> object:
         data = row.get("data")
         return (
@@ -407,8 +401,11 @@ class ObjectStore:
         )
 
     def _profiles_holding(self, number: object) -> set[int]:
+        edges = {own for own, _ in self.store.stacks.values()}
         found: set[int] = set()
         for module in self.store.rows.values():
+            if module["configurationId"] in edges:
+                continue
             data = module.get("data")
             entries = data.get("segments") if isinstance(data, dict) else None
             for entry in entries if isinstance(entries, list) else []:
@@ -500,8 +497,6 @@ class ObjectStore:
             raise self._refused("the segment is in use and cannot be deleted")
         del self.store.objects[object_id]
         return {"rows": 1}
-
-    # -- profiles and edges -------------------------------------------------
 
     def _list_profiles(self, params: dict[str, Any]) -> object:
         del params

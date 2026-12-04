@@ -1167,7 +1167,6 @@ OBJECT_WRITES: dict[ObjectFamily, tuple[str, str, str]] = {
         "delete_enterprise_network_segment",
     ),
 }
-"""The client's insert, update and delete of each family of enterprise objects."""
 
 
 def _camel(method: str) -> str:
@@ -1298,10 +1297,6 @@ class LiveRun:
         )
 
     def _settings_open(self, configuration_id: int, module_id: int) -> bool:
-        """Whether a block is open on that device settings module of a marked profile.
-
-        The profile is found by ID, the module by the ID the block found.
-        """
         return any(
             site.profile
             and site.target
@@ -1675,12 +1670,6 @@ def _guarded_own[R, A](
     admit: Callable[[R], bool],
     made: Callable[[R, A], None],
 ) -> Callable[[R], Awaitable[A]]:
-    """*original*, a write of what this run makes, sent only where *admit* says so.
-
-    A request *admit* refuses goes to the portal unchecked, which refuses it
-    with nothing sent. *made* records what an answered write made or removed.
-    """
-
     async def guarded(request: R) -> A:
         if not admit(request):
             return await original(request)
@@ -1707,7 +1696,6 @@ def _new_name(request: Any) -> object:
 def _object_writes(
     run: LiveRun, family: ObjectFamily
 ) -> list[tuple[str, Callable[[Any], bool], Callable[[Any, Any], None]]]:
-    """The insert, update and delete of *family*: each admission and its record."""
     insert, update, delete = OBJECT_WRITES[family]
 
     def made(_: Any, answer: Any) -> None:
@@ -1734,8 +1722,6 @@ def _object_writes(
 
 
 def _own_writes(run: LiveRun, client: VcoClient) -> dict[str, Callable[..., Any]]:
-    """The client's writes of what this run makes, each checked before it is sent."""
-
     def profile_gone(request: DeleteConfiguration, answer: object) -> None:
         if _removed(answer):
             run.profiles.discard(request.id_)

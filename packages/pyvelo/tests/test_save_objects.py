@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 from typing import Any, Final
 
 import pytest
@@ -14,17 +15,26 @@ from enterprise_helpers import (
     insert_dns,
     provider_document,
 )
-from hub_helpers import HUB_A, HUB_B, Hub
+from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn
 from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.client.plan_send import ModuleTarget, PlanChanged, SavePlan, send_save
+from pyvelo.client.plan_send import (
+    ModuleTarget,
+    PlanChanged,
+    SavePlan,
+    _in_use,  # pyright: ignore[reportPrivateUsage]
+    send_save,
+)
 from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceFields,
     InsertObjectGroup,
     UpdateEnterpriseService,
 )
+from pyvelo.engine.configuration import Unit
+from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.save import ConfigurationPart
 from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, GUEST
 
@@ -500,3 +510,69 @@ async def test_a_cleared_group_description_is_sent_as_null() -> None:
     assert params["description"] is None
     again = await _plan(client, objects=objects)
     assert again.plan.rounds == ()
+
+
+async def test_a_segment_delete_with_only_an_edge_of_the_save_released_besides_its_profile_is_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P2)
+    for config in (P1, P2, EDGE_CONFIG):
+        client.store.rows[config + 10]["data"]["segments"].append(ds_with_vpn(GUEST))
+    dropped: Json = {"_op": "delete"}
+    planned = await _plan(
+        client,
+        objects={"segments": {GUEST[1]: {"_op": "delete"}}},
+        configurations={
+            ModuleTarget(profile_id=P2): {
+                "deviceSettings": {"segments": {GUEST[1]: dropped}}
+            }
+        },
+    )
+    edge = copy.deepcopy(client.store.rows[EDGE_CONFIG + 10])
+    unit = Unit("deviceSettings", EDGE_CONFIG + 10, 1, edge["data"], {})
+    write = ModuleStep(
+        "deviceSettings",
+        EDGE_CONFIG + 10,
+        1,
+        {},
+        None,
+        insert=False,
+        configuration_id=EDGE_CONFIG,
+    )
+    with_edge = replace(
+        planned,
+        plan=replace(planned.plan, rounds=((write,), *planned.plan.rounds)),
+        parts=(
+            *planned.parts,
+            ConfigurationPart("edge", EDGE_CONFIG, {"deviceSettings": unit}, {}),
+        ),
+        targets=(*planned.targets, ModuleTarget(edge_id=EDGE)),
+    )
+    client.store.requests.clear()
+    (refused,) = refusals(await _in_use(client, with_edge))
+    assert refused.rule == "object_in_use"
+    assert _writes(client) == []
+
+
+async def test_an_empty_stack_answer_for_a_deleted_edge_leaves_its_service_use_and_refuses() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    _edge_using(client, "Corp")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp": {"_op": "delete"}}}},
+        creates={"edges": {"Hub": {"_op": "delete"}}},
+    )
+
+    async def no_stack(_: object) -> list[Any]:
+        return []
+
+    client.get_edge_configuration_stack = no_stack  # pyright: ignore[reportAttributeAccessIssue] (an empty answer)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert _writes(client) == []
+    (refused,) = refusals(result.findings)
+    assert refused.rule == "object_in_use"

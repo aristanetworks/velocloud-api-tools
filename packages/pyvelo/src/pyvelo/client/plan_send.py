@@ -1257,7 +1257,7 @@ async def _edge_configurations(
                 edge_id=edge, enterprise_id=MISSING if held is None else held
             )
         )
-        if isinstance(stack[0].id_, int):
+        if stack and isinstance(stack[0].id_, int):
             found.add(stack[0].id_)
     return frozenset(found)
 
@@ -1288,7 +1288,9 @@ async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding
             freed = sum(
                 1
                 for config, part in parts.items()
-                if config in configurations and _holds_segment(part, number)
+                if config in configurations
+                and part.layer == "profile"
+                and _holds_segment(part, number)
             )
             left = [
                 u

@@ -492,13 +492,11 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     before: Mapping[str, Json] | None = None,
     stored_roles: Mapping[RoleKey, Json] = _NO_ROLES,
     in_use: Literal["refuse", "warn"] = "refuse",
-    enterprise_id: int | None = None,
     reads: Mapping[str, RowRead] | None = None,
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
 ) -> Prepared | Plan:
     """What *units* need to reach their *documents*, or the plan that refuses them."""
-    del enterprise_id
     if kind == "edge":
         model = facts.models.get(configuration_id)
         own = facts.inherited if profile is None else profile_sets(profile, model)
