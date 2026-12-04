@@ -15,15 +15,15 @@ from .network import WanNetwork
 class WanData(VcoModel):
     networks: Annotated[
         list[WanNetwork] | MISSING,
-        KeyField("internal_id", "addressing_version", label="name"),
+        KeyField("internal_id", "addressing_version", label="name", renames=True),
         EdgeLocal,
-        PairedBy(("name", "interface")),
+        PairedBy(("name", "interface"), renamed="name"),
         BelongsTo("links", "internal_id"),
     ] = MISSING
     links: Annotated[
         list[WanLink] | MISSING,
-        KeyField("internal_id", "addressing_version", label="name"),
+        KeyField("internal_id", "addressing_version", label="name", renames=True),
         EdgeLocal,
-        PairedBy(("name", "interfaces")),
+        PairedBy(("name", "interfaces"), renamed="name"),
         Generated("discovery", ("AUTO_DISCOVERED",), absent=True),
     ] = MISSING

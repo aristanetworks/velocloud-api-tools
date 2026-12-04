@@ -478,6 +478,7 @@ class _NamedBy:
         self.place = place
         self.scope = scope
         self.paths: tuple[str, ...] = () if declared is None else declared.paths
+        self.renamed = None if declared is None else declared.renamed
         self.keys: tuple[str, ...] = (
             identity.key if isinstance(identity, Keyed) and self.paths else ()
         )
@@ -501,6 +502,18 @@ class _NamedBy:
         if not wanted:
             return None
         wanted |= self.stated(item, self.keys)
+        found = self.matching(wanted)
+        label = self.renamed
+        if found or label is None or label not in wanted:
+            return found
+        rest = {path: token for path, token in wanted.items() if path != label}
+        if not (set(self.paths) - {label}) & rest.keys():
+            return found
+        if self.matching({label: wanted[label]}):
+            return found
+        return self.matching(rest)
+
+    def matching(self, wanted: dict[str, Hashable]) -> tuple[int, ...]:
         return tuple(
             i
             for i, held in enumerate(self.stored)
@@ -858,14 +871,20 @@ def by_lasting_id(
     return tuple(_by_scalar(place, items, wanted, alt_of, scope))
 
 
+def _labelled(place: Place) -> bool:
+    identity = _identity(place)
+    return isinstance(identity, Keyed) and identity.label is not None
+
+
 def by_former_name(
     place: Place, items: Sequence[Json], was: Sequence[str], scope: Scope
 ) -> tuple[tuple[str, int], ...]:
-    """Each former name with an item it names by key."""
+    """Each former name with an item it names by key, or by label in a labelled list."""
+    names: set[MatchedBy] = {"key", "label"} if _labelled(place) else {"key"}
     found: list[tuple[str, int]] = []
     for text in was:
         hit = next(
-            (f for by, f in _readings(place, items, text, scope) if by == "key" and f),
+            (f for by, f in _readings(place, items, text, scope) if by in names and f),
             [],
         )
         found.extend((text, index) for index in hit)
@@ -972,6 +991,13 @@ def _chain(start: Place, dotted: str) -> tuple[Field, ...] | None:
         chain.append(field)
         here = field_place(here, field)
     return tuple(chain)
+
+
+def label_fields(place: Place) -> tuple[Field, ...] | None:
+    identity = _identity(place)
+    if not isinstance(identity, Keyed) or identity.label is None:
+        return None
+    return _chain(_item(place), identity.label)
 
 
 def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:

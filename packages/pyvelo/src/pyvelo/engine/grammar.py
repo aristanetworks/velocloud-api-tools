@@ -16,6 +16,7 @@ from pyvelo.engine.layers import null_reads_as
 from pyvelo.engine.normalize import fixed_record
 from pyvelo.engine.pairing import (
     key_fields,
+    label_fields,
     parsed_key,
     position_of,
     written_key,
@@ -657,6 +658,18 @@ def wire_json(statement: Statement) -> Json:
 
 def refusals(parsed: Parsed | Statement) -> tuple[Refused, ...]:
     return tuple(_walk(parsed.body if isinstance(parsed, Parsed) else parsed))
+
+
+def labelled(
+    place: Place, body: Statement, name: str, scope: Scope | None, where: Path
+) -> Statement | None:
+    """The body with the list's label set to *name*, or None if the list has none."""
+    chain = label_fields(place)
+    printed = unparse(body)
+    if chain is None or not is_dict(printed):
+        return None
+    filled = keyed_body(where, printed, (chain,), (name,), fold=False)
+    return parse_at(item_place(place, ItemStep(name)), filled, scope)
 
 
 def keyed(  # noqa: PLR0913 (the list place, the body, its key and where it is)

@@ -59,6 +59,7 @@ class Secret:
 @dataclass(frozen=True, slots=True)
 class PairedBy:
     paths: tuple[str, ...]
+    renamed: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

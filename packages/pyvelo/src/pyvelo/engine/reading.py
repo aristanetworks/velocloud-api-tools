@@ -16,6 +16,7 @@ from pyvelo.engine.grammar import (
     key_parts,
     key_shown,
     keyed,
+    labelled,
     parse_at,
     parse_value,
     selector_at,
@@ -1144,12 +1145,27 @@ class Reader:
     ) -> Json:
         """Read an item as new from its template and body, keeping its stored IDs."""
         key = key_of(here, item, self.scope)
-        if key is not None and key_fields(here) is not None:
-            body = keyed(here, body, key_parts(key), self.scope, at.path, keep=True)
+        chains = key_fields(here)
+        owned: list[tuple[Field, ...]] = []
+        if key is not None and chains is not None:
+            parts = list(key_parts(key))
+            for index, chain in enumerate(chains):
+                if self.owned_chain(at, item, chain):
+                    owned.append(chain)
+                    parts[index] = None
+            body = keyed(here, body, tuple(parts), self.scope, at.path, keep=True)
         value = self.built(at, body, profile, step_text(at.path.steps[-1]), whole=False)
-        for chain in alt_fields(here, item):
+        for chain in (*owned, *alt_fields(here, item)):
             value = _restored(value, item, chain)
         return value
+
+    def owned_chain(self, at: Place, item: Json, chain: tuple[Field, ...]) -> bool:
+        place: Place | None = place_variant(at, item)
+        for named in chain:
+            if place is None or not isinstance(place.node, Object):
+                return False
+            place = field_place(place, named)
+        return place is not None and is_owned(place, self.scope)
 
     def defaulted(self, obj: Object, value: dict[str, Json]) -> dict[str, Json]:
         result = dict(value)
@@ -1692,10 +1708,11 @@ class _Items:
         return Selection(tuple(dict.fromkeys(i for _, i in former)), "was")
 
     def renamed(self, statement: ItemStatement) -> ItemStatement:
-        key = cast("KeyValue", statement.selector.key)
-        body = keyed(
-            self.here, _body(statement), key_parts(key), self.scope, statement.path
-        )
+        name, where = statement.selector.text, statement.path
+        body = labelled(self.here, _body(statement), name, self.scope, where)
+        if body is None:
+            key = cast("KeyValue", statement.selector.key)
+            body = keyed(self.here, _body(statement), key_parts(key), self.scope, where)
         return replace(statement, body=body)
 
     def fresh(self, where: Path, statement: ItemStatement) -> None:
