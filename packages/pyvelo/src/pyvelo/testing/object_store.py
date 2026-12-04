@@ -7,8 +7,9 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Final, Protocol, cast
 
+from pyvelo.testing.answers import RpcError, validation_error
+
 type Handler = Callable[[dict[str, Any]], object]
-type ErrorOf = Callable[[int, str, object], Exception]
 
 
 class Tables(Protocol):
@@ -78,14 +79,12 @@ class ObjectStore:
     """What ``license/getEnterpriseEdgeLicenses`` answers."""
     _count_write: Callable[[], bool]
     _services: Handler
-    _error: ErrorOf
 
     def __init__(
         self,
         store: Tables,
         count_write: Callable[[], bool],
         services: Handler,
-        error: ErrorOf,
     ) -> None:
         """The calls over *store*: *count_write* numbers a write, *services* lists."""
         self.store = store
@@ -93,19 +92,14 @@ class ObjectStore:
         self.licenses = []
         self._count_write = count_write
         self._services = services
-        self._error = error
 
-    def _refused(self, message: str) -> Exception:
-        return self._error(-32603, message, None)
+    @staticmethod
+    def _refused(message: str) -> RpcError:
+        return RpcError(-32603, message, None)
 
-    def _validation(
-        self, path: str, message: str, code: str | None = None
-    ) -> Exception:
-        entry: dict[str, str] = {"message": message, "path": path}
-        if code is not None:
-            entry = {"code": code, **entry}
-        data = {"valid": False, "error": [entry], "warning": []}
-        return self._error(-32003, "validationError", data)
+    @staticmethod
+    def _validation(path: str, message: str, code: str | None = None) -> RpcError:
+        return validation_error(path, message, code=code)
 
     def _required(self, params: Mapping[str, Any], key: str, path: str) -> Any:
         if key not in params:
@@ -510,7 +504,7 @@ class ObjectStore:
         path = "configuration/cloneEnterpriseTemplate"
         template = self.store.configurations.get(cast("int", self.template))
         if template is None:
-            raise self._error(-32601, f"Method not found: {path}", None)
+            raise RpcError(-32601, f"Method not found: {path}", None)
         name: str = self._required(params, "name", path)
         self._write()
         if any(c.get("name") == name for c in self.store.configurations.values()):

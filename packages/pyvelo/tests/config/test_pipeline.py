@@ -65,8 +65,9 @@ GUEST_WITH_HUB: Final[Any] = {
 
 def written(sent: Sequence[Sent]) -> list[str]:
     return [
-        each.step.module if isinstance(each.step, ModuleStep) else each.step.method
+        step.module if isinstance(step, ModuleStep) else step.method
         for each in sent
+        if isinstance(step := each.step, ModuleStep | CallStep)
     ]
 
 

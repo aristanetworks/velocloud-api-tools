@@ -148,7 +148,7 @@ def test_a_profile_saved_alone_cannot_name_a_hub_whose_profile_gains_the_segment
     None
 ):
     found = plan_save([_naming(P1, ON[P2])], NO_OBJECTS, FACTS, CTX)
-    assert {f.rule for f in refusals(found.findings)} == {"cycle"}
+    assert {f.rule for f in refusals(found.findings)} == {"hub_segment_unassigned"}
 
 
 def test_a_role_call_takes_the_module_id_of_its_own_profile() -> None:

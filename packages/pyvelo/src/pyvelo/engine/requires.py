@@ -1167,4 +1167,5 @@ class _Addressed:
             ),
             lambda units: self.pointers(made.pointers(self.own(units))),
             made.layer,
+            tuple((self.target(m), found) for m, found in made.unassigned),
         )

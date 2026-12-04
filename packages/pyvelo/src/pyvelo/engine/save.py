@@ -1,6 +1,6 @@
 """One save over several configurations and enterprise objects, ordered together."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Literal
@@ -21,6 +21,7 @@ from pyvelo.engine.emit import (
     SaveStep,
     Target,
     emit_save,
+    unassigned_refusals,
     unbound_refusals,
     unplaced_refusals,
 )
@@ -422,6 +423,24 @@ def _reread(
     return reread
 
 
+def _unready(
+    made: Sequence[tuple[int, Jobs]], saved: Collection[int], facts: Facts
+) -> tuple[Finding, ...]:
+    """What refuses jobs before ordering; a hub of a saved profile is left to it."""
+    unbound = [found for _, jobs in made for found in jobs.unbound]
+    if unbound:
+        return unbound_refusals(unbound)
+    unassigned = [
+        found
+        for _, jobs in made
+        for found in jobs.unassigned
+        if found[1].profile not in saved
+    ]
+    if unassigned:
+        return unassigned_refusals(unassigned, facts)
+    return unplaced_refusals([found for _, jobs in made for found in jobs.unplaced])
+
+
 def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read against and how)
     parts: Sequence[ConfigurationPart],
     objects: ObjectPlan,
@@ -463,12 +482,9 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
         )
         for part, ready in prepared
     ]
-    unbound = [found for _, jobs in made for found in jobs.unbound]
-    if unbound:
-        return Plan((), (*findings, *unbound_refusals(unbound)))
-    unplaced = [found for _, jobs in made for found in jobs.unplaced]
-    if unplaced:
-        return Plan((), (*findings, *unplaced_refusals(unplaced)))
+    unready = _unready(made, {part.configuration_id for part in parts}, facts)
+    if unready:
+        return Plan((), (*findings, *unready))
     joined = _Joined([], {}, {}, {}, [])
     for (part, ready), (_, jobs) in zip(prepared, made, strict=True):
         joined.add(address(part.configuration_id), part, ready, jobs)

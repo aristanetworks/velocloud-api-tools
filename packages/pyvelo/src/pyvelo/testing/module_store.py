@@ -60,7 +60,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import ConfigContext
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
-from pyvelo.testing.answers import ERRORS, stored_as
+from pyvelo.testing.answers import ERRORS, RpcError, stored_as, validation_error
 from pyvelo.testing.fixtures import make_jsonrpc_response
 from pyvelo.testing.object_store import ObjectStore
 
@@ -100,24 +100,13 @@ _ROLES = {
 _ROLE_KEY = {"hub": "edgeHub", "bridge": "edgeToEdgeBridge", "backhaul": "backHaulEdge"}
 
 
-class RpcError(Exception):
-    """A JSON-RPC error the store answers with."""
-
-    def __init__(self, code: int, message: str, data: object = None) -> None:
-        """The error *code*, *message* and *data* of the JSON-RPC answer."""
-        self.code: int = code
-        self.message: str = message
-        self.data: object = data
-        super().__init__(f"{code}: {message}")
-
-
 def _required(params: Mapping[str, Any], key: str, path: str) -> Any:
     """``params[key]``.
 
     The VCO's ``validationError`` naming *key* when it is missing.
     """
     if key not in params:
-        raise _validation_error(path, f"missing required property: {key}")
+        raise validation_error(path, f"missing required property: {key}")
     return params[key]
 
 
@@ -127,21 +116,6 @@ def _recorded_error(condition: str, segment: int) -> RpcError:
     text = json.dumps(answer).replace('"segment.1.', f'"segment.{segment}.')
     found = cast("dict[str, Any]", json.loads(text))
     return RpcError(found["code"], found["message"], found["data"])
-
-
-def _validation_error(path: str, message: str, *, code: str | None = None) -> RpcError:
-    """The VCO's ``validationError``, with one entry.
-
-    It has a ``code`` when given one.
-    """
-    entry: dict[str, str] = {"message": message, "path": path}
-    if code is not None:
-        entry = {"code": code, **entry}
-    return RpcError(
-        -32003,
-        "validationError",
-        {"valid": False, "error": [entry], "warning": []},
-    )
 
 
 class ModuleStore:
@@ -312,10 +286,7 @@ class ModuleStore:
                     self._cluster_role, cluster_path, role, enable=enable
                 )
         self.object_store = ObjectStore(
-            self,
-            self._count_write,
-            self._methods["enterprise/getEnterpriseServices"],
-            RpcError,
+            self, self._count_write, self._methods["enterprise/getEnterpriseServices"]
         )
         self._methods.update(self.object_store.handlers())
 
@@ -503,7 +474,7 @@ class ModuleStore:
             raise RpcError(-32603, "simulated failure")
         row = self.rows.get(module_id)
         if row is None:
-            raise _validation_error(
+            raise validation_error(
                 _UPDATE_PATH,
                 f"module not found with ID: {module_id}",
                 code="UPDATE_CONFIGURATION_MODULE_0002",
@@ -511,7 +482,7 @@ class ModuleStore:
         version = params.get("version")
         if version is not None and version != row["version"]:
             if self.conditional_check:
-                raise _validation_error(
+                raise validation_error(
                     _UPDATE_PATH,
                     f"module {module_id} has changed since version {version}",
                     code=PRECONDITION_FAILED,
@@ -581,7 +552,7 @@ class ModuleStore:
         edge_id: int = _required(params, "edgeId", _STACK_PATH)
         ids = self.stacks.get(edge_id) or self.stacks.get(None)
         if ids is None:
-            raise _validation_error(_STACK_PATH, f"edge not found with ID: {edge_id}")
+            raise validation_error(_STACK_PATH, f"edge not found with ID: {edge_id}")
         return [self._configuration(i, _STACK_PATH, with_modules=True) for i in ids]
 
     def _get_configuration_modules(self, params: dict[str, Any]) -> object:
@@ -604,9 +575,7 @@ class ModuleStore:
         edge_id: int = _required(params, "edgeId", _COMPOSED_PATH)
         modules = self.composed.get(edge_id)
         if modules is None:
-            raise _validation_error(
-                _COMPOSED_PATH, f"edge not found with ID: {edge_id}"
-            )
+            raise validation_error(_COMPOSED_PATH, f"edge not found with ID: {edge_id}")
         names = params.get("modules") or None
         return {
             name: None
@@ -638,9 +607,7 @@ class ModuleStore:
         edge_id: int = _required(params, "id", "edge/getEdge")
         edge = self.edges.get(edge_id)
         if edge is None:
-            raise _validation_error(
-                "edge/getEdge", f"edge not found with ID: {edge_id}"
-            )
+            raise validation_error("edge/getEdge", f"edge not found with ID: {edge_id}")
         return {
             key: edge[key]
             for key in ("id", "logicalId", "name", "modelNumber")
@@ -675,16 +642,16 @@ class ModuleStore:
             return self._service(service, ())
         edge = self.edges.get(edge_id)
         if edge is None:
-            raise _validation_error(path, f"edge not found with ID: {edge_id}")
+            raise validation_error(path, f"edge not found with ID: {edge_id}")
         if edge["cluster"] is not None:
-            raise _validation_error(
+            raise validation_error(
                 path,
                 f"edge {edge_id} is a member of cluster {edge['cluster']}; "
                 f"enable the cluster, not the member",
             )
         module = self.rows.get(module_id)
         if module is None:
-            raise _validation_error(path, f"module not found with ID: {module_id}")
+            raise validation_error(path, f"module not found with ID: {module_id}")
         if service is None:
             service = self._new_edge_service(
                 edge, configuration_id, module_id, segment_object_id
@@ -712,11 +679,11 @@ class ModuleStore:
         segment_object_id: int = _required(params, "segmentObjectId", path)
         cluster = self.objects.get(cluster_id)
         if cluster is None or cluster["type"] != _CLUSTER:
-            raise _validation_error(path, f"cluster not found with ID: {cluster_id}")
+            raise validation_error(path, f"cluster not found with ID: {cluster_id}")
         segment = self.objects.get(segment_object_id)
         segment_id = None if segment is None else segment["data"].get("segmentId")
         if segment_id is None:
-            raise _validation_error(
+            raise validation_error(
                 path, f"segment not found with object ID: {segment_object_id}"
             )
         data: dict[str, Any] = cluster["data"]
@@ -724,7 +691,7 @@ class ModuleStore:
         if enable:
             module = self.rows.get(module_id)
             if module is None:
-                raise _validation_error(path, f"module not found with ID: {module_id}")
+                raise validation_error(path, f"module not found with ID: {module_id}")
             held = data.setdefault(key, {}).setdefault(
                 str(segment_id), {"roles": _no_roles()}
             )
@@ -757,7 +724,7 @@ class ModuleStore:
         """
         config = self.configurations.get(config_id)
         if config is None:
-            raise _validation_error(
+            raise validation_error(
                 path, f"configuration not found with ID: {config_id}"
             )
         answer = copy.deepcopy(config)
@@ -1058,13 +1025,13 @@ class ModuleStore:
             hub_list: dict[str, Any] = vpn.get("edgeToEdgeHub") or {}
             edge_rows = [row for name, row in mine if name == _HUB_REF]
             if hub_list.get("enabled") and not mine:
-                raise _validation_error(
+                raise validation_error(
                     _UPDATE_PATH,
                     "the Branch-to-Hub list is enabled and the segment has no hub",
                     code="DS00000010",
                 )
             if not hub_list.get("enabled") and edge_rows:
-                raise _validation_error(
+                raise validation_error(
                     _UPDATE_PATH,
                     "the Branch-to-Hub list is not enabled and the segment has "
                     "an Edge hub",
@@ -1086,7 +1053,7 @@ class ModuleStore:
                     for name, row in mine
                 }
                 if listed != held:
-                    raise _validation_error(
+                    raise validation_error(
                         _UPDATE_PATH,
                         "the Branch-to-Hub list and the hubs of the segment differ",
                         code="DS00000020",

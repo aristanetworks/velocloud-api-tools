@@ -24,7 +24,8 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
 )
 from pyvelo.testing import make_module_json
-from pyvelo.testing.module_store import ModuleStore, RpcError
+from pyvelo.testing.answers import RpcError
+from pyvelo.testing.module_store import ModuleStore
 from refs_helpers import CONFIG, DS_ID
 from segment_helpers import GLOBAL
 

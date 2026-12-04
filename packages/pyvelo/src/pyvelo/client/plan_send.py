@@ -352,7 +352,7 @@ def _unsent(
     scope: Scope | None = None,
     secrets: SecretProvider | None = None,
 ) -> list[Path]:
-    """Where *payload* holds a placeholder, an unknown secret, a mask or a minted value."""
+    """Where *payload* holds a placeholder, unknown secret, mask or minted value."""
     marked = (
         masked(root, payload, scope) if root is not None and scope is not None else None
     )
@@ -390,7 +390,11 @@ def _find(
         below = marked if is_dict(marked) else {}
         for name, item in value.items():
             _find(
-                item, below.get(name), (path.child(FieldStep(name)), secrets), found, name
+                item,
+                below.get(name),
+                (path.child(FieldStep(name)), secrets),
+                found,
+                name,
             )
     elif is_list(value):
         below = marked if is_list(marked) and len(marked) == len(value) else None
