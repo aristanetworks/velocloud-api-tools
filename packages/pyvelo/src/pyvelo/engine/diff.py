@@ -1,5 +1,5 @@
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -34,7 +34,7 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.schema import ByValue, Keyed, List, Map, Object, Opaque, Tuple, Union
-from pyvelo.engine.text import key_text
+from pyvelo.engine.text import KeyValue, key_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -553,6 +553,50 @@ class _Checked:
         self.clash(at, ABSENT, edit.item, ABSENT)
         return None
 
+    def seated(self, work: Json, edit: Move) -> bool:
+        steps = edit.path.steps
+        found = self.reach(work, steps[:-1], edit)
+        if found is None:
+            return True
+        place, holder = found
+        if not is_list(holder):
+            return True
+        try:
+            source = self.applier.index(place, holder, steps[-1], edit)
+            at = (
+                -1
+                if edit.after is None
+                else self.applier.index(place, holder, edit.after, edit)
+            )
+        except EditError:
+            return False
+        return source == at + 1
+
+    def standing(
+        self,
+        work: Json,
+        edit: Edit,
+        added: dict[Path, list[Add]],
+        keys: dict[Path, set[KeyValue | None]],
+    ) -> bool:
+        if isinstance(edit, Move):
+            return self.seated(work, edit)
+        step = edit.path.steps[-1] if isinstance(edit, Remove) else None
+        if not isinstance(step, ItemStep):
+            return False
+        listing = Path(edit.path.steps[:-1])
+        if listing not in keys:
+            found = self.reach(work, listing.steps, edit)
+            keys[listing] = (
+                {
+                    key_of(found[0], other.item, self.scope)
+                    for other in added.get(listing, ())
+                }
+                if found is not None
+                else set()
+            )
+        return step.key in keys[listing]
+
     def moved(self, work: Json, edit: Move) -> Edit | None:
         steps = edit.path.steps
         found = self.reach(work, steps[:-1], edit)
@@ -640,6 +684,37 @@ def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they 
     if checked.clashes:
         return stored, tuple(checked.clashes)
     return work, ()
+
+
+def judge_each(
+    root: Object,
+    edits: Sequence[Edit],
+    stored: Json,
+    scope: Scope,
+    unplaced: Collection[int] = (),
+) -> tuple[bool | None, ...]:
+    """Whether stored holds each edit, read in order; None where unplaced."""
+    applier = _Applier(scope)
+    checked = _Checked(root, scope, frozenset(), frozenset(), applier)
+    work = copy_json(stored)
+    held: list[bool | None] = []
+    added: dict[Path, list[Add]] = {}
+    for edit in edits:
+        if isinstance(edit, Add):
+            added.setdefault(edit.path, []).append(edit)
+    keys: dict[Path, set[KeyValue | None]] = {}
+    for index, edit in enumerate(edits):
+        clashes = len(checked.clashes)
+        if index in unplaced:
+            held.append(None)
+        elif checked.standing(work, edit, added, keys):
+            held.append(True)
+        else:
+            sent = checked.judge(work, edit)
+            held.append(sent is None and len(checked.clashes) == clashes)
+            if sent is not None:
+                work = applier.run(root_place(root), work, sent.path.steps, sent)
+    return tuple(held)
 
 
 def longest_run(seq: Sequence[int]) -> set[int]:

@@ -1,0 +1,241 @@
+from typing import Annotated
+
+import pytest
+from pydantic import Field as ModelField
+from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core import VcoModel
+from pyvelo.core.fields import KeyField, Secret
+from pyvelo.engine.check import Checked, check, redo
+from pyvelo.engine.diff import Add, Edit, Remove, Set, apply, diff
+from pyvelo.engine.document import Context, target
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import schema_of
+from pyvelo.engine.secrets import MASK
+
+from .document_support import (
+    EDGE_FW,
+    EDGE_QOS,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    built_rule,
+    qos,
+    rules_of,
+)
+from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
+
+DS = schema_of(DeviceSettingsData)
+PROFILE_DS = Scope("profile", "deviceSettings")
+EDGE_DS = Scope("edge", "deviceSettings")
+
+
+def _web() -> dict[str, Json]:
+    return built_rule({"name": "Web", "match": {"appid": 5}})
+
+
+def _at(value: Json, *steps: str | int) -> Json:
+    for step in steps:
+        if isinstance(step, str):
+            assert is_dict(value)
+        else:
+            assert is_list(value)
+        value = value[step]  # pyright: ignore[reportArgumentType,reportCallIssue]
+    return value
+
+
+def _added_web() -> tuple[tuple[Edit, ...], Json]:
+    edits = diff(QOS, qos(), qos(_web()), PROFILE_QOS)
+    return edits, apply(QOS, edits, qos(), PROFILE_QOS)
+
+
+def test_an_edit_the_vco_stored_is_held() -> None:
+    edits, sent = _added_web()
+    found = check(QOS, edits, sent, copy_json(sent), PROFILE_QOS)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
+    assert found.ok
+
+
+def test_an_ipv6_address_stored_in_another_form_is_held() -> None:
+    route = {
+        "destination": "2001:db8:1::",
+        "netmask": "",
+        "cidrPrefix": "64",
+        "gateway": "",
+        "wanInterface": "GE3",
+    }
+    before = _ds(_seg(0, routes={"staticV6": []}))
+    sent = _ds(_seg(0, routes={"staticV6": [route]}))
+    edits = diff(DS, before, sent, EDGE_DS)
+    assert edits
+    stored = copy_json(sent)
+    held = _at(stored, "segments", 0, "routes", "staticV6", 0)
+    assert is_dict(held)
+    held["destination"] = "2001:0db8:0001:0:0:0:0:0"
+    found = check(DS, edits, sent, stored, EDGE_DS)
+    assert found.lost == ()
+    assert found.held == edits
+    assert found.server == ()
+
+
+def test_a_rule_id_the_vco_issued_is_never_a_loss() -> None:
+    edits, sent = _added_web()
+    stored = copy_json(sent)
+    (rule,) = rules_of(stored)
+    assert is_dict(rule)
+    rule["ruleLogicalId"] = "5f0c0000-0000-4000-8000-000000000001"
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == ()
+    assert found.ok
+    assert found.server == ()
+
+
+def test_a_field_the_vco_readds_is_left_out() -> None:
+    held: Json = {"enabledForInterface": True, "loadSharing": "perFlow"}
+    segment: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
+    before: Json = {"segments": [{**segment, "ecmp": held}]}
+    sent: Json = {"segments": [segment]}
+    edits = diff(DS, before, sent, PROFILE_DS, "exact")
+    assert [type(edit) for edit in edits] == [Set]
+    found = check(DS, edits, sent, before, PROFILE_DS)
+    assert found.left_out == edits
+    assert found.lost == ()
+    assert found.server == ()
+
+
+def test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it() -> (
+    None
+):
+    edits, sent = _added_web()
+    stored = qos()
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert not found.ok
+    assert found.held == ()
+    document = redo(QOS, found.lost, stored, PROFILE_QOS)
+    read = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert diff(QOS, sent, read, PROFILE_QOS) == ()
+
+
+def _routed_lag(*filters: dict[str, Json]) -> dict[str, Json]:
+    learning: Json = {"defaultAction": "LEARN", "filters": list(filters)}
+    return {"name": "LAG1", "ospf": {"inboundRouteLearning": learning}}
+
+
+def test_an_ospf_filter_is_held_when_the_vco_keeps_a_removed_interface() -> None:
+    route: dict[str, Json] = {
+        "cidrIp": "10.1.0.0",
+        "cidrPrefix": "16",
+        "exactMatch": True,
+        "action": "IGNORE",
+    }
+    before = _ds(routedInterfaces=[_routed_lag(), {"name": "SFP1"}])
+    wanted = _ds(routedInterfaces=[_routed_lag(route)])
+    edits = diff(DS, before, wanted, EDGE_DS)
+    assert {type(edit) for edit in edits} == {Add, Remove}
+    sent = apply(DS, edits, before, EDGE_DS)
+    stored = _ds(routedInterfaces=[_routed_lag(route), {"name": "SFP1"}])
+    found = check(DS, edits, sent, stored, EDGE_DS)
+    assert found.held == tuple(edit for edit in edits if isinstance(edit, Add))
+    assert found.lost == tuple(edit for edit in edits if isinstance(edit, Remove))
+
+
+def test_another_writers_change_is_a_server_change() -> None:
+    edits, sent = _added_web()
+    stored = copy_json(sent)
+    rules = _at(stored, "segments", 0, "rules")
+    assert is_list(rules)
+    rules.append(built_rule({"name": "Mail", "match": {"appid": 7}}))
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.ok
+    assert found.held == edits
+    assert len(found.server) == 1
+    assert isinstance(found.server[0], Add)
+    assert is_dict(found.server[0].item)
+    assert found.server[0].item["name"] == "Mail"
+
+
+def _outbound(*rules: dict[str, Json]) -> Json:
+    segment: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
+    return {"segments": [{"segment": segment, "outbound": list(rules)}]}
+
+
+def _fw_rule(dscp: int, rule_id: str, **extra: Json) -> dict[str, Json]:
+    return {
+        "name": "Web",
+        "match": {"dscp": dscp},
+        "action": {"allow_or_deny": "allow"},
+        "loggingEnabled": False,
+        "ruleLogicalId": rule_id,
+        **extra,
+    }
+
+
+@pytest.mark.parametrize("scope", [PROFILE_FW, EDGE_FW])
+def test_a_firewall_edit_whose_rule_id_the_vco_reissued_is_held_with_no_server_change(
+    scope: Scope,
+) -> None:
+    edits = diff(
+        FIREWALL, _outbound(_fw_rule(1, "a")), _outbound(_fw_rule(2, "a")), scope
+    )
+    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a")), scope)
+    found = check(FIREWALL, edits, sent, _outbound(_fw_rule(2, "b")), scope)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
+
+
+@pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS])
+def test_a_qos_edit_whose_rule_id_the_vco_reissued_is_held_with_no_server_change(
+    scope: Scope,
+) -> None:
+    def rule(appid: int, rule_id: str) -> Json:
+        return qos(
+            built_rule(
+                {"name": "Web", "match": {"appid": appid}, "ruleLogicalId": rule_id},
+                scope,
+            )
+        )
+
+    edits = diff(QOS, rule(5, "a"), rule(6, "a"), scope)
+    sent = apply(QOS, edits, rule(5, "a"), scope)
+    found = check(QOS, edits, sent, rule(6, "b"), scope)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
+
+
+@pytest.mark.parametrize("scope", [PROFILE_FW, EDGE_FW])
+def test_another_writers_change_to_a_reissued_rule_is_still_a_server_change(
+    scope: Scope,
+) -> None:
+    edits = diff(
+        FIREWALL, _outbound(_fw_rule(1, "a")), _outbound(_fw_rule(2, "a")), scope
+    )
+    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a")), scope)
+    stored = _outbound(_fw_rule(2, "b", loggingEnabled=True))
+    found = check(FIREWALL, edits, sent, stored, scope)
+    assert found.held == edits
+    (change,) = found.server
+    assert isinstance(change, Set)
+    assert (change.before, change.after) == (False, True)
+    assert change.path.steps[-1].wire == "loggingEnabled"  # pyright: ignore[reportAttributeAccessIssue]
+
+
+class _Login(VcoModel):
+    name: Annotated[str, KeyField("name")] = ""
+    password: Annotated[str, Secret()] = ""
+
+
+class _Logins(VcoModel):
+    logins: list[_Login] = ModelField(default_factory=list[_Login])
+
+
+def test_a_secret_place_is_masked_in_the_redo_document() -> None:
+    root, scope = schema_of(_Logins), Scope()
+    sent: Json = {"logins": [{"name": "ops", "password": "hunter2"}]}
+    stored: Json = {"logins": []}
+    edits = diff(root, stored, sent, scope)
+    found = check(root, edits, sent, stored, scope)
+    assert found.lost == edits
+    document = redo(root, found.lost, stored, scope)
+    assert "hunter2" not in repr(document)
+    assert MASK in repr(document)
+    assert not same_json(document, sent)

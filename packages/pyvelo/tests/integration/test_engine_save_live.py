@@ -29,7 +29,6 @@ from pydantic import MISSING
 from pyvelo.client import ModuleWriteError, VcoError
 from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAMES
 from pyvelo.client.engine_save import (
-    ModuleTarget,
     SlicePlan,
     edit_configuration,
     plan_module_document,
@@ -39,6 +38,7 @@ from pyvelo.client.engine_save import (
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
+from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     EdgeConfiguration,
@@ -52,6 +52,7 @@ from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.document import named
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import ItemStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
@@ -362,9 +363,8 @@ class Ops:
     async def attempt(
         self, document: Document, before: Document | None = None
     ) -> str | None:
-        refused: str
         try:
-            _ = await save_module_document(
+            saved = await save_module_document(
                 self.lab.client,
                 self.target,
                 self.module,
@@ -372,12 +372,16 @@ class Ops:
                 before=cast("Json | None", before),
             )
         except DocumentError as error:
-            refused = f"DocumentError {error.rule}"
-        except (ModuleWriteError, VcoError) as error:
-            refused = failure_text(error) or type(error).__name__
-        else:
-            return None
-        return refused
+            return f"DocumentError {error.rule}"
+        found = refusals(saved.findings)
+        if found:
+            return f"DocumentError {found[0].rule}"
+        if saved.failed is not None:
+            error = saved.failed[1]
+            if isinstance(error, ModuleWriteError | VcoError):
+                return failure_text(error) or type(error).__name__
+            return type(error).__name__
+        return None
 
     async def replay(self, document: Document) -> str:
         try:
@@ -1696,13 +1700,22 @@ class Scenario:
                     listed.move(tag("c"), after=tag("b"))
         message: str
         try:
-            _ = await save_draft(client, target, draft)
-        except (ModuleWriteError, VcoError) as error:
-            message = failure_text(error) or type(error).__name__
+            saved = await save_draft(client, target, draft)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
-            return
+            found = () if saved is None else refusals(saved.findings)
+            if found:
+                message = f"DocumentError {found[0].rule}"
+            elif saved is not None and saved.failed is not None:
+                error = saved.failed[1]
+                message = (
+                    failure_text(error) or type(error).__name__
+                    if isinstance(error, ModuleWriteError | VcoError)
+                    else type(error).__name__
+                )
+            else:
+                return
         pytest.fail(
             f"the change made through the client was refused: {message}", pytrace=False
         )

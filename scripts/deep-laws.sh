@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Run the engine's law tests at a high example count; report only, always exits 0 (EXAMPLES=500 to lower it).
+# Run the engine's and the save's law tests at a high example count; report only, always exits 0 (EXAMPLES=500 to lower it).
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 0
 
 examples="${EXAMPLES:-2000}"
-tests_dir=packages/pyvelo/tests/engine
+tests=(packages/pyvelo/tests/engine packages/pyvelo/tests/test_laws_save.py)
 
 uv sync --all-packages --locked --quiet || echo "uv sync failed; running with the environment as it is"
 
 collected="$(mktemp)"
-uv run pytest "$tests_dir" -o addopts= -m 'not integration' --collect-only -q >"$collected" 2>&1 || true
+uv run pytest "${tests[@]}" -o addopts= -m 'not integration' --collect-only -q >"$collected" 2>&1 || true
 mapfile -t laws < <(grep -E '::test_[a-z][0-9]+[a-z]?_|::test_sequence_agreement_report' "$collected" || true)
 if grep -qE '^ERROR |errors? (during|in) collection' "$collected"; then
     echo "==> collection errors (their laws did not run)"
@@ -18,7 +18,7 @@ if grep -qE '^ERROR |errors? (during|in) collection' "$collected"; then
 fi
 rm -f "$collected"
 if [ ${#laws[@]} -eq 0 ]; then
-    echo "no law tests found under $tests_dir (collection may have failed)"
+    echo "no law tests found under ${tests[*]} (collection may have failed)"
     exit 0
 fi
 
