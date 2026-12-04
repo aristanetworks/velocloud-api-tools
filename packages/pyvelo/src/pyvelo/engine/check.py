@@ -222,6 +222,13 @@ def _owns(places: _Places, root: Object, stored: Json, edit: Edit) -> bool:
     )
 
 
+def _readded(places: _Places, change: Edit) -> bool:
+    if not isinstance(change, Set) or not isinstance(change.before, Absent):
+        return False
+    place = places.at(change.path)
+    return place is not None and is_readded(place, places.scope)
+
+
 def check(
     root: Object, edits: Sequence[Edit], sent: Json, stored: Json, scope: Scope
 ) -> Checked:
@@ -257,7 +264,8 @@ def check(
     server = tuple(
         change
         for change, path in zip(changes, reached, strict=True)
-        if not any(
+        if not _readded(places, change)
+        and not any(
             _overlap(listing, path)
             if listing is not None
             else places.related(change, edit)
