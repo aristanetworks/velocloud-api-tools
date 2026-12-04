@@ -1,5 +1,6 @@
 import dataclasses
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import Final
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -57,6 +58,11 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+VCO_GENERATED: Final = frozenset({"controlPlane", "imageUpdate", "managementPlane"})
+WRITTEN_ROOTS: Final[Mapping[str, type[BaseModel]]] = {
+    module: root for module, root in MODULE_ROOTS.items() if module not in VCO_GENERATED
+}
+
 
 def _objects_in(node: Node) -> Iterator[Object]:
     match node:
@@ -91,7 +97,7 @@ def reachable_classes(roots: tuple[type[BaseModel], ...]) -> list[type[BaseModel
 
 def stated_defaults(layer: Layer) -> list[tuple[Scope, Object, str, Json]]:
     scopes = [
-        *((Scope(layer, module), (root,)) for module, root in MODULE_ROOTS.items()),
+        *((Scope(layer, module), (root,)) for module, root in WRITTEN_ROOTS.items()),
         (Scope(layer), ROOTS),
     ]
     found: list[tuple[Scope, Object, str, Json]] = []

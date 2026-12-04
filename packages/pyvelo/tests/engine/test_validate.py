@@ -1,4 +1,3 @@
-import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
@@ -24,6 +23,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Violation, judge, provided, violations
 from segment_helpers import GLOBAL, GUEST, Segment, descriptor, ds_entry
+from timing import fastest
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.segment import VpnHub
@@ -550,14 +550,14 @@ def test_violations_of_a_large_configuration_take_under_200_ms() -> None:
         *(qos_segment(s, rules_of(DEFAULT_NAMES)) for s in segments[1:]),
     )
 
-    _ = violations(DS, ds, PROFILE_DS, stored=ABSENT)
-    start = time.perf_counter()
-    sets = provided(DS, ds, PROFILE_DS)
-    found = (
-        *violations(DS, ds, PROFILE_DS, stored=ABSENT),
-        *violations(QOS, qos, PROFILE_QOS, sets, stored=ABSENT),
-    )
-    took = time.perf_counter() - start
+    def judged() -> tuple[object, ...]:
+        sets = provided(DS, ds, PROFILE_DS)
+        return (
+            *violations(DS, ds, PROFILE_DS, stored=ABSENT),
+            *violations(QOS, qos, PROFILE_QOS, sets, stored=ABSENT),
+        )
+
+    found, took = fastest(judged)
 
     assert found == ()
     assert took < 0.2

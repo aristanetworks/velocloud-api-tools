@@ -27,3 +27,5 @@ jobs:
           enable-cache: true
           python-version: "3.13"
       - run: scripts/check.sh ${{ matrix.step }}
+        env:
+          PYVELO_TEST_BUDGET: "120"

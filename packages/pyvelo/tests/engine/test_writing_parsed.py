@@ -17,6 +17,7 @@ from pyvelo.engine.writing import document, document_parsed
 
 from .document_support import PROFILE_QOS, QOS, qos
 from .laws import judged
+from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     PROPERTY_SETTINGS,
     cases_of_two,
@@ -330,7 +331,7 @@ def _written(
         return error.rule, error.path
 
 
-@pytest.mark.parametrize("module", MODULE_ROOTS)
+@pytest.mark.parametrize("module", WRITTEN_ROOTS)
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @PROPERTY_SETTINGS
 @given(data=st.data())

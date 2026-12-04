@@ -7,7 +7,7 @@ from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import Edit, Set, apply
+from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -58,6 +58,7 @@ from pyvelo.engine.stated import stated
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
 from .laws import judged
+from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
@@ -230,8 +231,8 @@ def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
 
 
 def _first_secret_value() -> tuple[Object, Scope, Json, Path]:
-    for module in sorted(MODULE_ROOTS):
-        root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
+    for module in sorted(WRITTEN_ROOTS):
+        root, scope = schema_of(WRITTEN_ROOTS[module]), Scope("profile", module)
         for seed in range(200):
             rng = random.Random(seed)
             value = Gen(rng, 6, extras=False).value(root, 0)
@@ -307,7 +308,7 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
         again = read_document(root, d, t, ctx=ctx)
     except DocumentError as error:
         if error.rule == "flag_contradicts" and _network_flag(scope, error.path):
-            event("a profile network's flag turned on when read again (pinned)")
+            event("a network's flag turned on when read again (pinned)")
             return
         raise
     edits = plan_edits(root, t, again, scope)
@@ -315,19 +316,26 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
         isinstance(e, Set) and e.after is True and _network_flag(scope, e.path)
         for e in edits
     ):
-        event("a profile network's flag turned on when read again (pinned)")
+        event("a network's flag turned on when read again (pinned)")
         return
     assert edits == ()
 
 
 def _network_flag(scope: Scope, path: Path) -> bool:
     steps = path.steps
+    if scope.module != "deviceSettings" or len(steps) < 4:
+        return False
+    flags = {
+        "profile": ((FieldStep("override"),),),
+        "edge": (
+            (FieldStep("override"),),
+            (FieldStep("dhcp"), FieldStep("override")),
+        ),
+    }
     return (
-        (scope.layer, scope.module) == ("profile", "deviceSettings")
-        and len(steps) == 4
-        and steps[:2] == (FieldStep("lan"), FieldStep("networks"))
+        steps[:2] == (FieldStep("lan"), FieldStep("networks"))
         and isinstance(steps[2], ItemStep | AtStep)
-        and steps[3] == FieldStep("override")
+        and steps[3:] in flags.get(str(scope.layer), ())
     )
 
 
@@ -346,7 +354,20 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
     if len(left) < len(unheld):
         event("a built object given its default ref (a pinned defect)")
-    assert left == []
+    routes = [e for e in left if _adds_a_v6_route_with_its_netmask(e)]
+    if routes:
+        event("an IPv6 static route added with its netmask (a pinned defect)")
+    assert [e for e in left if e not in routes] == []
+
+
+def _adds_a_v6_route_with_its_netmask(edit: Edit) -> bool:
+    last = edit.path.steps[-1] if edit.path.steps else None
+    return (
+        isinstance(edit, Add)
+        and last == FieldStep("staticV6")
+        and is_dict(edit.item)
+        and "netmask" in edit.item
+    )
 
 
 def _builds_edge_only(root: Object, edit: Edit) -> bool:

@@ -3,11 +3,13 @@
 JSON-RPC response builders, mock VCO client, segment resolver factory.
 """
 
+import os
 from collections.abc import Generator, Iterator
 from pathlib import Path as FilePath
-from typing import cast
+from typing import Final, cast
 
 import engine_save_parity
+import hypothesis.internal.conjecture.engine as hypothesis_engine
 import pytest
 from _pytest.mark.expression import Expression
 from engine_replay_support import Capture
@@ -30,6 +32,12 @@ from ._type_support import (
     SegmentResolverFactory,
 )
 from .engine import laws
+
+HYPOTHESIS_BUFFER: Final = 32 * 1024
+if hypothesis_engine.BUFFER_SIZE not in (8 * 1024, HYPOTHESIS_BUFFER):
+    raise RuntimeError("hypothesis changed BUFFER_SIZE; revisit HYPOTHESIS_BUFFER")
+# A generated device settings document draws more than hypothesis's default cap.
+hypothesis_engine.BUFFER_SIZE = HYPOTHESIS_BUFFER
 
 __all__ = [
     "FakeEdge",
@@ -194,6 +202,18 @@ def _unfiltered(config: pytest.Config) -> bool:
 
 _STALE: list[str] = []
 _SUMMARY: list[str] = []
+_OVER_BUDGET: list[str] = []
+
+
+def _budget() -> float | None:
+    seconds = os.environ.get("PYVELO_TEST_BUDGET")
+    return float(seconds) if seconds else None
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    budget = _budget()
+    if budget is not None and report.when == "call" and report.duration > budget:
+        _OVER_BUDGET.append(f"{report.duration:.1f}s {report.nodeid}")
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
@@ -251,6 +271,11 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
             _SUMMARY.append(line)
     _write_agreement(cache)
     _write_counts(cache)
+    budget = _budget()
+    if _OVER_BUDGET and budget is not None:
+        _SUMMARY.append(f"over the {budget:g}s budget per test:")
+        _SUMMARY.extend(f"  {line}" for line in sorted(_OVER_BUDGET, reverse=True))
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def _write_counts(cache: FilePath) -> None:

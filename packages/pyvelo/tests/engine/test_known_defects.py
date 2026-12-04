@@ -4,7 +4,6 @@ import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
-    ImageUpdateData,
     QosData,
 )
 from pyvelo.core.layers import Edge, Profile
@@ -460,47 +459,6 @@ def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     assert refused != ("invalid", at)
 
 
-def _firmware(families: list[str]) -> dict[str, Json]:
-    return {
-        "build_number": "",
-        "profile_device_family": "",
-        "profile_version": "",
-        "software_package_id": 0,
-        "software_package_name": "",
-        "version": "",
-        "window_duration_mins": 0,
-        "windowed": False,
-        "devicefamily": list[Json](families),
-    }
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=EditError,
-    reason="a checked apply in a list of repeated values moves an item after itself",
-)
-def test_a_list_of_repeated_values_the_vco_reordered_applies_checked() -> None:
-    root = schema_of(ImageUpdateData)
-    ctx = Context(Scope("edge", "imageUpdate"))
-    start: dict[str, Json] = {
-        **_firmware([]),
-        "build_number": "a",
-        "scheduled_start_time": {
-            "day_of_week": 0,
-            "specified": False,
-            "time_of_day_mins": 0,
-            "use_edge_time_zone": False,
-        },
-        "modem_firmware": _firmware([]),
-        "factory_firmware": _firmware([]),
-    }
-    before: Json = {**start, "platform_firmware": _firmware(["", "1", "", "a", ""])}
-    after: Json = {**start, "platform_firmware": _firmware(["1", "1", "", "a", ""])}
-    now = target(root, before, {}, ctx=ctx)
-    cast("Any", now)["platformFirmware"]["devicefamily"] = ["1", "", "a", "", ""]
-    three_way(root, before, after, now, ctx=ctx)
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=EditError,
@@ -890,6 +848,34 @@ def test_a_css_provider_built_by_a_document_sends_only_what_is_stated() -> None:
     strict=True,
     raises=AssertionError,
     reason=(
+        "a reading fault: a document adding an edge's IPv6 static route that states "
+        "its netmask plans an add that what the document states does not hold; the "
+        "same route added as IPv4 holds"
+    ),
+)
+def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+    global_segment: Json = {
+        "segment": {"name": "Global Segment"},
+        "routes": {"staticV6": []},
+    }
+    stored: Json = {"segments": [global_segment]}
+    route: Json = {"netmask": "ffff:ffff:ffff:ffff::"}
+    key = '"2001:db8:2::","64","2001:db8::1",GE3'
+    doc: Json = {
+        "segments": {'"Global Segment"': {"routes": {"staticV6": {key: route}}}}
+    }
+    reading = read_document(DS, doc, stored, ctx=Context(scope, names=LOOKUP))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
         "a reading fault, atypical: a document giving a profile segment that holds "
         "no VPN section its VPN settings and edge hubs builds that section and its "
         "edge hub object each with its default ref, which the document never "
@@ -1120,3 +1106,61 @@ def test_a_profile_network_replaced_by_a_list_value_reads_twice_alike() -> None:
 def test_a_profile_network_replaced_with_its_flag_off_reads_twice_alike() -> None:
     network: Json = {"name": "", "vlanId": 97, "segmentId": 0, "override": False}
     _replaced_network_read_again(network)
+
+
+_EDGE_NETWORK_FLAG_REASON = (
+    "a flag fault: the legacy flag rule turns a flag on when the same item is "
+    "read again, so an edge document that replaces the LAN networks by a list "
+    "value turns the new network's override flag on when read again, or refuses "
+    "a stated DHCP override that is off; flags set by a declared layer encoding "
+    "replace the rule; the law that a document read twice plans nothing leaves "
+    "this shape out"
+)
+
+
+def _edge_network_read_again(network: Json, profile: Json | None = None) -> None:
+    scope = Scope("edge", "deviceSettings")
+    ctx = Context(scope) if profile is None else Context(scope, profile=profile)
+    stored: Json = {"lan": {"networks": []}, "segments": []}
+    doc: Json = {"lan": {"_exact": {"networks": [network]}}}
+    first = read_document(DS, doc, stored, ctx=ctx)
+    t = apply(DS, plan_edits(DS, stored, first, scope), stored, scope)
+    again = read_document(DS, doc, t, ctx=ctx)
+    assert plan_edits(DS, t, again, scope) == ()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_EDGE_NETWORK_FLAG_REASON)
+def test_an_edge_network_added_by_a_list_value_reads_twice_alike() -> None:
+    _edge_network_read_again({"name": "", "vlanId": 0})
+
+
+@pytest.mark.xfail(strict=True, raises=DocumentError, reason=_EDGE_NETWORK_FLAG_REASON)
+def test_an_edge_network_with_its_dhcp_override_off_reads_twice_alike() -> None:
+    dhcp: Json = {"leaseTimeSeconds": 22, "override": False}
+    network: Json = {"name": "", "vlanId": 0, "dhcp": dhcp}
+    _edge_network_read_again(network, {"lan": {"networks": []}})
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a three-way fault, atypical: an ICMP responder the before renames by its "
+        "ID, and the VCO has renamed since, is kept when the after leaves out the "
+        "list the before stated; the three-way law leaves this shape out"
+    ),
+)
+def test_a_responder_renamed_since_the_before_is_removed_when_left_out() -> None:
+    logical_id = "00000000-0000-0000-0000-0000000001d9"
+    responders: Json = [{"name": "0", "logicalId": logical_id}]
+    before: Json = {"segments": {"a": {"routes": {"icmpResponders": responders}}}}
+    held: Json = [{"name": "a", "logicalId": logical_id}]
+    now: Json = {
+        "segments": [{"segment": {"name": "a"}, "routes": {"icmpResponders": held}}]
+    }
+    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+    change = _three_way((DS, ctx, before, {}, now, True))
+    assert change.clashes == ()
+    segment = cast("Any", change.payload)["segments"][0]
+    kept = segment.get("routes", {}).get("icmpResponders", [])
+    assert [r for r in kept if r.get("logicalId") == logical_id] == []

@@ -1,0 +1,1231 @@
+{
+ "profile": {
+  "lan": {
+   "networks": [
+    {
+     "baseDhcpAddr": -204108260,
+     "disableV6": true,
+     "dnsProxy": true,
+     "interfaces": [],
+     "name": "a80",
+     "pingResponse": false,
+     "radiusAuthentication": {},
+     "vlanId": 3952,
+     "segmentId": 14
+    },
+    {
+     "disabled": false,
+     "baseDhcpAddr": 47,
+     "bindEdgeAddress": false,
+     "dnsProxy": true,
+     "interfaces": [],
+     "name": "-133",
+     "numDhcpAddr": 59,
+     "tagLogicalId": "ccc39dd2-6dce-a371-1066-07dcde17b009",
+     "vlanId": 1856,
+     "vnfInsertion": true,
+     "segmentId": 14
+    },
+    {
+     "disabled": true,
+     "angularUpdate": false,
+     "cost": -1045767028,
+     "disableV4": false,
+     "name": "a.b73",
+     "vlanId": 2680,
+     "segmentId": 14,
+     "interfaces": [],
+     "ospf": {
+      "passiveInterface": true,
+      "enabled": false
+     }
+    }
+   ]
+  },
+  "ntpServer": {
+   "override": false
+  },
+  "segments": [
+   {
+    "segment": {
+     "segmentId": 0,
+     "name": "Global Segment",
+     "type": "REGULAR"
+    },
+    "ospf": {
+     "enabled": false,
+     "aggregation": [],
+     "areas": [],
+     "defaultRoutes": "NONE",
+     "defaultRouteAdvertise": "NONE",
+     "defaultPrefixes": true,
+     "bgp": {
+      "enabled": false,
+      "metric": 20,
+      "metricType": "E2"
+     },
+     "v6Detail": {
+      "enabled": false,
+      "aggregation": [],
+      "areas": [],
+      "defaultRoutes": "NONE",
+      "defaultRouteAdvertise": "NONE",
+      "defaultPrefixes": true,
+      "bgp": {
+       "enabled": false,
+       "metric": 20,
+       "metricType": "E2"
+      }
+     }
+    },
+    "syslog": {
+     "enabled": false,
+     "collectors": [],
+     "facilityCode": "local0"
+    },
+    "edgeDirect": {
+     "providers": [
+      {
+       "config": {},
+       "logicalId": "b53302fc-154c-d2aa-d718-5ddaee82ec3f"
+      },
+      {
+       "config": {},
+       "logicalId": "49fe85b0-834c-687a-3acb-6266c20ba2c2"
+      }
+     ]
+    },
+    "handOffGateways": {
+     "autoSelect": true
+    },
+    "css": {
+     "config": {
+      "encryptionAlgorithm": "AES_128_CBC"
+     }
+    },
+    "bgp": {
+     "connectedRoutes": false,
+     "override": true,
+     "uplinkCommunity": null,
+     "enableGracefulRestart": false,
+     "filters": [
+      {
+       "name": "Filter 0",
+       "id": "7108e022-3697-1e1b-2577-c1ecfd42e044",
+       "rules": [
+        {
+         "match": {
+          "type": "PREFIXV6",
+          "value": "2001:db8:0:0::/64"
+         },
+         "action": {
+          "type": "PERMIT"
+         }
+        }
+       ]
+      }
+     ],
+     "keepalive": "10",
+     "holdtime": "30",
+     "neighbors": [
+      {
+       "neighborIp": "10.0.0.1",
+       "neighborAS": "a9",
+       "uplink": false,
+       "allowAS": true,
+       "defaultRoute": false,
+       "enableBfd": false,
+       "enableMd5": true,
+       "id": "9a8137e9-7b86-2eac-e1d7-300f6361b9f8",
+       "keepalive": "30",
+       "holdtime": "30",
+       "inboundFilter": {
+        "ids": []
+       },
+       "outboundFilter": {
+        "ids": []
+       },
+       "sourceInterface": ""
+      },
+      {
+       "neighborIp": "10.0.0.2",
+       "neighborAS": "a/b32",
+       "maxHop": "it's37",
+       "allowAS": false,
+       "keepalive": "30",
+       "enableMd5": false,
+       "holdtime": "30",
+       "inboundFilter": {
+        "ids": []
+       },
+       "outboundFilter": {
+        "ids": []
+       },
+       "sourceInterface": ""
+      }
+     ],
+     "defaultRoute": {
+      "defaultRouteFilterIds": [
+       "sameAsOutbound"
+      ]
+     }
+    },
+    "authentication": {
+     "service": "b372c56b-5b83-49ce-e903-aefa798c06fe"
+    }
+   },
+   {
+    "segment": {
+     "segmentId": 14,
+     "name": "Segment 14",
+     "type": "REGULAR"
+    },
+    "ospf": {
+     "enabled": false,
+     "aggregation": [],
+     "areas": [],
+     "defaultRoutes": "NONE",
+     "defaultRouteAdvertise": "NONE",
+     "defaultPrefixes": true,
+     "bgp": {
+      "enabled": false,
+      "metric": 20,
+      "metricType": "E2"
+     },
+     "v6Detail": {
+      "enabled": false,
+      "aggregation": [],
+      "areas": [],
+      "defaultRoutes": "NONE",
+      "defaultRouteAdvertise": "NONE",
+      "defaultPrefixes": true,
+      "bgp": {
+       "enabled": false,
+       "metric": 20,
+       "metricType": "E2"
+      }
+     }
+    },
+    "syslog": {
+     "enabled": false,
+     "collectors": [],
+     "facilityCode": "local0"
+    },
+    "handOffGateways": {
+     "autoSelect": true,
+     "override": true
+    },
+    "ecmp": {
+     "loadSharing": {
+      "hashParams": {}
+     }
+    },
+    "nat": {
+     "rules": [
+      {
+       "type": "source",
+       "insideCidrIp": "a10",
+       "insideCidrPrefix": 48,
+       "insideNetmask": "-149",
+       "outsideCidrIp": "a.b56",
+       "outsideCidrPrefix": 91,
+       "outsideNetmask": "q\"t39"
+      },
+      {
+       "type": "destination",
+       "insideCidrIp": "\u00e929",
+       "insideCidrPrefix": 94,
+       "insideNetmask": "-132",
+       "outsideCidrIp": "Ab47",
+       "outsideCidrPrefix": 479997329,
+       "outsideNetmask": "-196"
+      },
+      {
+       "type": "destination",
+       "insideCidrIp": "x y30",
+       "insideCidrPrefix": -1071167836,
+       "insideNetmask": "-196",
+       "outsideCidrIp": "a/b27",
+       "outsideCidrPrefix": 35,
+       "outsideNetmask": "b17"
+      }
+     ]
+    },
+    "netflow": {
+     "enabled": false
+    }
+   }
+  ],
+  "zscaler": {},
+  "ccFirewall": {},
+  "models": {
+   "edge6X0": {
+    "lan": {
+     "interfaces": [
+      {
+       "name": "GE1",
+       "type": "wired",
+       "portMode": "access",
+       "vlanIds": [
+        3952
+       ]
+      },
+      {
+       "name": "GE2",
+       "space": "b33",
+       "type": "wired",
+       "portMode": "trunk",
+       "vlanIds": [
+        3952
+       ],
+       "untaggedVlan": "drop"
+      }
+     ]
+    },
+    "routedInterfaces": [
+     {
+      "trusted": true,
+      "rpf": "DISABLED",
+      "vlanId": 94,
+      "multicast": {
+       "pim": {}
+      },
+      "edgeToEdgeEncryption": true,
+      "name": "GE3",
+      "overlayPreference": "IPv6",
+      "wanOverlay": "DISABLED",
+      "radiusAuthentication": {
+       "macBypass": [],
+       "aclCheck": false
+      },
+      "segmentId": -1,
+      "ospf": {
+       "passive": false,
+       "inboundRouteLearning": {
+        "defaultAction": "ADVERTISE"
+       },
+       "enabled": false
+      },
+      "subinterfaces": [
+       {
+        "disableV6": true,
+        "natDirect": true,
+        "vlanId": 65,
+        "multicast": {
+         "igmp": {},
+         "igmpHostQueryIntervalSeconds": 36,
+         "pimPruneIntervalSeconds": -156713334
+        },
+        "override": false,
+        "subinterfaceId": 1,
+        "subinterfaceType": "SECONDARY_IP",
+        "segmentId": -1
+       }
+      ]
+     },
+     {
+      "disabled": true,
+      "disableV6": false,
+      "rpf": "LOOSE",
+      "override": true,
+      "name": "GE4",
+      "overlayPreference": "IPv4",
+      "wanOverlay": "DISABLED",
+      "slave": false,
+      "segmentId": -1
+     },
+     {
+      "multicast": {
+       "igmp": {
+        "type": "IGMP_V2"
+       },
+       "igmpHostQueryIntervalSeconds": 10
+      },
+      "dnsProxy": false,
+      "name": "GE5",
+      "encryptOverlay": true,
+      "l2": {
+       "duplex": "FULL"
+      },
+      "evdslModemAttached": false,
+      "segmentId": 0,
+      "subinterfaces": [
+       {
+        "multicast": {
+         "igmp": {}
+        },
+        "edgeToEdgeEncryption": false,
+        "subinterfaceId": 1,
+        "segmentId": -1,
+        "subinterfaceType": "SECONDARY_IP"
+       },
+       {
+        "addressing": {
+         "type": "PPPOE",
+         "username": "c\\d6"
+        },
+        "pingResponse": true,
+        "rpf": "LOOSE",
+        "vlanId": null,
+        "subinterfaceId": 2,
+        "subinterfaceType": "SUB_INTERFACE",
+        "segmentId": -1
+       }
+      ]
+     },
+     {
+      "disabled": true,
+      "disableV4": true,
+      "trusted": true,
+      "name": "GE6",
+      "overlayPreference": "IPv4",
+      "l2": {
+       "autonegotiation": false,
+       "speed": "10M",
+       "MTU": -540345044,
+       "losDetection": false
+      },
+      "segmentId": 0,
+      "ospf": {
+       "mode": "BCAST",
+       "outboundRouteAdvertisement": {
+        "defaultAction": "IGNORE",
+        "filters": [
+         {
+          "cidrIp": "x y95",
+          "cidrPrefix": "a.b19",
+          "action": "ADVERTISE"
+         }
+        ]
+       },
+       "exclusionRoutes": [
+        {
+         "cidrIp": "a50",
+         "cidrPrefix": "-18",
+         "action": "LEARN"
+        },
+        {
+         "cidrIp": "063",
+         "cidrPrefix": "\u00e960",
+         "action": "LEARN"
+        }
+       ],
+       "enabled": false
+      },
+      "subinterfaces": [
+       {
+        "disabled": true,
+        "disableV6": true,
+        "natDirect": false,
+        "pingResponse": true,
+        "trusted": false,
+        "subinterfaceId": 1,
+        "segmentId": 0,
+        "subinterfaceType": "SECONDARY_IP"
+       },
+       {
+        "natDirect": true,
+        "rpf": "SPECIFIC",
+        "subinterfaceId": 2,
+        "subinterfaceType": "SECONDARY_IP",
+        "segmentId": 0
+       }
+      ]
+     },
+     {
+      "trusted": true,
+      "rpf": "LOOSE",
+      "vlanId": 37,
+      "multicast": {
+       "igmpHostQueryIntervalSeconds": 888736470,
+       "igmpMaxQueryResponse": null
+      },
+      "dnsProxy": false,
+      "edgeToEdgeEncryption": false,
+      "name": "LAG1",
+      "encryptOverlay": true,
+      "radiusAuthentication": {
+       "enabled": true,
+       "macBypass": [
+        {
+         "address": "\u00e920"
+        }
+       ]
+      },
+      "segmentId": 0,
+      "ospf": {
+       "authId": "a/b28",
+       "authPassphrase": "b97",
+       "md5Authentication": false,
+       "enabled": false
+      }
+     },
+     {
+      "addressing": {
+       "username": "A42",
+       "password": "\u00e96"
+      },
+      "rpf": "SPECIFIC",
+      "name": "LAG2",
+      "segmentId": 14,
+      "ospf": {
+       "MTU": 36,
+       "authentication": true,
+       "authPassphrase": "-141",
+       "enabled": false
+      },
+      "subinterfaces": [
+       {
+        "disableV6": false,
+        "natDirect": true,
+        "pingResponse": false,
+        "rpf": "LOOSE",
+        "vlanId": 59,
+        "dnsProxy": false,
+        "subinterfaceId": 1,
+        "subinterfaceType": "SECONDARY_IP",
+        "segmentId": 0
+       },
+       {
+        "addressing": {
+         "type": "STATIC",
+         "username": "06"
+        },
+        "natDirect": false,
+        "rpf": "SPECIFIC",
+        "subinterfaceId": 2,
+        "segmentId": 0,
+        "subinterfaceType": "SUB_INTERFACE"
+       }
+      ]
+     },
+     {
+      "trusted": false,
+      "vlanId": 4,
+      "dnsProxy": false,
+      "name": "SFP1",
+      "evdslModemAttached": false,
+      "sfpType": "gpon",
+      "gponSettings": {
+       "subscriberLocationId": "c\\d11",
+       "subscriberLocationMode": "HEX"
+      },
+      "segmentId": 14,
+      "subinterfaces": [
+       {
+        "disableV6": true,
+        "addressing": {
+         "type": "PPPOE"
+        },
+        "natDirect": false,
+        "pingResponse": false,
+        "dnsProxy": true,
+        "subinterfaceId": 1,
+        "segmentId": 14,
+        "subinterfaceType": "SUB_INTERFACE"
+       },
+       {
+        "disabled": false,
+        "addressing": {},
+        "natDirect": true,
+        "edgeToEdgeEncryption": false,
+        "subinterfaceId": 2,
+        "segmentId": -1,
+        "subinterfaceType": "SECONDARY_IP"
+       }
+      ]
+     },
+     {
+      "advertise": false,
+      "disabled": true,
+      "trusted": true,
+      "rpf": "LOOSE",
+      "edgeToEdgeEncryption": false,
+      "name": "SFP2",
+      "slave": true,
+      "sfpType": "dsl",
+      "dslSettings": {
+       "mode": "adsl2",
+       "properties": {
+        "pvc": "-142",
+        "vpi": "c\\d26",
+        "vci": "it's72",
+        "vlan": "c\\d50",
+        "vlanidtx": "\u00e934",
+        "vlanidrx": "x y28",
+        "vlanoptx": "\u4e2d54",
+        "vlanoprx": "x y49"
+       }
+      },
+      "segmentId": 0
+     },
+     {
+      "name": "USB1",
+      "overlayPreference": "IPv6",
+      "encryptOverlay": true,
+      "radiusAuthentication": {
+       "enabled": true
+      },
+      "segmentId": -1,
+      "ospf": {
+       "deadTimer": 68,
+       "mode": "P2P",
+       "cost": 85,
+       "outboundRouteAdvertisement": {
+        "defaultAction": "LEARN",
+        "filters": [
+         {
+          "cidrIp": "a/b93",
+          "cidrPrefix": "-132",
+          "action": "IGNORE"
+         },
+         {
+          "cidrIp": "\u00e931",
+          "cidrPrefix": "-155",
+          "action": "ADVERTISE"
+         }
+        ]
+       },
+       "enabled": false
+      }
+     },
+     {
+      "advertise": false,
+      "disableV4": true,
+      "addressing": {},
+      "rpf": "SPECIFIC",
+      "vlanId": 33,
+      "edgeToEdgeEncryption": false,
+      "name": "USB2",
+      "wanOverlay": "USER_DEFINED",
+      "encryptOverlay": false,
+      "radiusAuthentication": {},
+      "segmentId": -1
+     }
+    ]
+   }
+  }
+ },
+ "edge": {
+  "lan": {
+   "networks": [
+    {
+     "angularUpdate": false,
+     "cidrIp": "a/b16",
+     "cost": 99,
+     "disableV4": true,
+     "fixedIp": [
+      {
+       "macAddress": "31",
+       "lanIp": "51"
+      },
+      {
+       "macAddress": "a/b95",
+       "lanIp": "a79"
+      },
+      {
+       "macAddress": "a.b94",
+       "lanIp": "a81"
+      },
+      {
+       "macAddress": "A2",
+       "lanIp": "a/b94"
+      }
+     ],
+     "name": "A57",
+     "numDhcpAddr": 52,
+     "staticReserved": 33,
+     "tagLogicalId": null,
+     "vlanId": 3952,
+     "secondaryIp": [
+      {
+       "addressing": {
+        "cidrIp": "a/b84",
+        "cidrPrefix": -1173394297,
+        "netmask": "q\"t92"
+       },
+       "advertise": true,
+       "pingResponse": false
+      },
+      {
+       "addressing": {
+        "cidrIp": "q\"t69",
+        "cidrPrefix": 86,
+        "netmask": "02"
+       },
+       "pingResponse": true
+      },
+      {
+       "addressing": {
+        "cidrIp": "a/b78",
+        "cidrPrefix": 33,
+        "netmask": "-195"
+       }
+      },
+      {
+       "addressing": {
+        "cidrIp": "027",
+        "cidrPrefix": 70,
+        "netmask": "x y95"
+       },
+       "advertise": true,
+       "pingResponse": false
+      }
+     ],
+     "segmentId": 14,
+     "interfaces": []
+    },
+    {
+     "disabled": false,
+     "baseDhcpAddr": 58,
+     "cidrPrefix": 98,
+     "disableV4": false,
+     "disableV6": true,
+     "interfaceAddress": "x y37",
+     "multicast": {
+      "pimKeepAliveTimerSeconds": 43,
+      "pimPruneIntervalSeconds": 69
+     },
+     "name": "x y69",
+     "numDhcpAddr": 95,
+     "pingResponse": false,
+     "vlanId": 1856,
+     "vnfInsertion": true,
+     "segmentId": 14,
+     "interfaces": [],
+     "ospf": {
+      "override": true,
+      "enabled": false
+     }
+    },
+    {
+     "disabled": true,
+     "cidrIp": "-156",
+     "cidrPrefix": 65,
+     "disableV4": false,
+     "disableV6": true,
+     "interfaces": [],
+     "multicast": {
+      "igmpMaxQueryResponse": 41,
+      "pimPruneIntervalSeconds": 1054351481
+     },
+     "name": "x y12",
+     "numDhcpAddr": 2081831873,
+     "override": false,
+     "tagLogicalId": "aac24512-0b35-8738-45cd-402c8dc07a4d",
+     "vlanId": 2680,
+     "vnfInsertion": false,
+     "secondaryIp": [],
+     "segmentId": 14
+    }
+   ],
+   "interfaces": [
+    {
+     "name": "GE1",
+     "type": "wired",
+     "portMode": "trunk",
+     "vlanIds": [
+      2680,
+      3952,
+      1856
+     ]
+    },
+    {
+     "name": "GE2",
+     "space": "\u00e988",
+     "type": "wired",
+     "portMode": "trunk",
+     "vlanIds": [
+      1856,
+      2680,
+      3952
+     ],
+     "untaggedVlan": 2680
+    }
+   ],
+   "managementTraffic": {}
+  },
+  "segments": [
+   {
+    "segment": {
+     "segmentId": 0,
+     "name": "Global Segment",
+     "type": "REGULAR"
+    },
+    "syslog": {
+     "enabled": false,
+     "collectors": [],
+     "facilityCode": "local0"
+    },
+    "routes": {
+     "icmpProbes": [],
+     "static": [],
+     "staticV6": [
+      {
+       "destination": "2001:db8:1::",
+       "netmask": "-173",
+       "gateway": "A39",
+       "cidrPrefix": "\u00e994",
+       "advertise": false,
+       "wanInterface": "",
+       "icmpProbeLogicalId": null
+      },
+      {
+       "destination": "2001:db8:2::",
+       "netmask": "A56",
+       "gateway": "b71",
+       "preferred": false,
+       "cidrPrefix": "a/b17",
+       "vlanId": 43,
+       "subinterfaceId": 1,
+       "wanInterface": "GE6",
+       "icmpProbeLogicalId": null
+      }
+     ],
+     "nsd": [],
+     "nsdV6": [
+      {
+       "cidrIp": "2001:db8:1::",
+       "cidrPrefix": "48",
+       "netMask": "-120",
+       "destination": "x y40",
+       "nsdLogicalId": "2f9a5530-80f8-bc6c-ad56-1924ec97a79d",
+       "ipVersion": "IPv6",
+       "gatewayLogicalId": "91850fed-a361-32ee-5496-31f9f7132703",
+       "gatewayName": "a2",
+       "nsdType": "dataCenter"
+      },
+      {
+       "cidrIp": "2001:db8:2::",
+       "cidrPrefix": "48",
+       "netMask": "a.b18",
+       "cost": 92,
+       "destination": "69",
+       "nsdLogicalId": "0aa2a783-f8cf-307b-4de7-484e2a94b778",
+       "preferred": true,
+       "nsdType": "dataCenter",
+       "gatewayLogicalId": "8fda54e8-9e66-f12b-d911-e5f942b54a4b"
+      },
+      {
+       "cidrIp": "2001:db8:3::",
+       "cidrPrefix": "48",
+       "netMask": "q\"t74",
+       "cost": 64,
+       "destination": "x y32",
+       "nsdLogicalId": "a9a9c770-006b-e4f1-af84-891e61025f06",
+       "nsd": "\u00e920",
+       "nsdType": "nvsViaEdgeService",
+       "tunnelProtocol": "IPSEC",
+       "gateway": "PRIMARY"
+      }
+     ]
+    },
+    "bfd": {
+     "enabled": false,
+     "rules": [
+      {
+       "receiveInterval": 77,
+       "localAddress": "10.1.0.1",
+       "peerAddress": "10.1.0.2"
+      }
+     ]
+    },
+    "multicast": {
+     "igmpHostQueryIntervalSeconds": null
+    }
+   },
+   {
+    "segment": {
+     "segmentId": 14,
+     "name": "Segment 14",
+     "type": "REGULAR"
+    },
+    "syslog": {
+     "enabled": false,
+     "collectors": [],
+     "facilityCode": "local0"
+    },
+    "handOffControllers": {},
+    "ecmp": {
+     "enabledForNSD": true,
+     "enabledForInterface": false,
+     "maximumPaths": 97,
+     "loadSharing": {
+      "hashParams": {}
+     }
+    },
+    "routes": {
+     "icmpProbes": [
+      {
+       "destinationIp": "192.0.2.1",
+       "frequencySeconds": 96,
+       "logicalId": "c2137850-c65c-821b-b1b9-c45e9c411ba1",
+       "name": "Probe 0",
+       "threshold": 27
+      },
+      {
+       "destinationIp": "192.0.2.2",
+       "enabled": true,
+       "frequencySeconds": 1822799155,
+       "logicalId": "f134e219-c58b-5327-afb0-2c1c4451b235",
+       "name": "Probe 1",
+       "threshold": "q\"t83",
+       "vlanId": -295061576,
+       "nextHopIp": "\u4e2d34",
+       "sourceIp": "\u00e93"
+      }
+     ],
+     "static": [
+      {
+       "destination": "172.16.1.0",
+       "netmask": "it's37",
+       "gateway": "\u4e2d59",
+       "cidrPrefix": "it's27",
+       "wanInterface": "",
+       "icmpProbeLogicalId": null
+      }
+     ],
+     "staticV6": [
+      {
+       "destination": "2001:db8:1::",
+       "netmask": "A36",
+       "sourceIp": "x y55",
+       "gateway": "x y8",
+       "cidrPrefix": "a/b27",
+       "wanInterface": "SFP2",
+       "icmpProbeLogicalId": null,
+       "subinterfaceId": -1
+      },
+      {
+       "destination": "2001:db8:2::",
+       "netmask": "c\\d97",
+       "sourceIp": "it's75",
+       "gateway": "it's1",
+       "cidrPrefix": "b78",
+       "advertise": true,
+       "wanInterface": "",
+       "icmpProbeLogicalId": "f134e219-c58b-5327-afb0-2c1c4451b235"
+      }
+     ],
+     "nsd": [],
+     "nsdV6": []
+    }
+   }
+  ],
+  "snmp": {
+   "port": 42
+  },
+  "routedInterfaces": [
+   {
+    "advertise": false,
+    "disabled": false,
+    "disableV6": true,
+    "addressing": {
+     "password": "87",
+     "cidrIp": "Ab84",
+     "netmask": "a.b53",
+     "gateway": "Ab75"
+    },
+    "trusted": false,
+    "multicast": {
+     "pim": {
+      "enabled": true,
+      "type": "PIM_SM"
+     }
+    },
+    "description": "it's15",
+    "name": "GE3",
+    "overlayPreference": "IPv6",
+    "l2": {
+     "autonegotiation": false,
+     "losDetection": true
+    },
+    "underlayAccounting": false,
+    "segmentId": -1
+   },
+   {
+    "disabled": true,
+    "natDirect": false,
+    "override": false,
+    "dnsProxy": true,
+    "edgeToEdgeEncryption": false,
+    "name": "GE4",
+    "overlayPreference": "IPv6",
+    "segmentId": 14,
+    "ospf": {
+     "inboundRouteLearning": {
+      "defaultAction": "ADVERTISE"
+     },
+     "outboundRouteAdvertisement": {
+      "defaultAction": "LEARN"
+     },
+     "exclusionRoutes": [
+      {
+       "cidrIp": "a/b35",
+       "cidrPrefix": "c\\d50",
+       "action": "LEARN"
+      },
+      {
+       "cidrIp": "\u00e95",
+       "cidrPrefix": "a68",
+       "exactMatch": true,
+       "action": "ADVERTISE"
+      },
+      {
+       "cidrIp": "q\"t12",
+       "cidrPrefix": "b97",
+       "action": "IGNORE"
+      },
+      {
+       "cidrIp": "-149",
+       "cidrPrefix": "93",
+       "action": "IGNORE"
+      }
+     ],
+     "enabled": false
+    },
+    "subinterfaces": [
+     {
+      "advertise": false,
+      "addressing": {
+       "cidrPrefix": -1824646092,
+       "netmask": "a/b60",
+       "gateway": "b77"
+      },
+      "override": true,
+      "edgeToEdgeEncryption": true,
+      "subinterfaceId": 1,
+      "segmentId": -1,
+      "subinterfaceType": "SECONDARY_IP"
+     }
+    ]
+   },
+   {
+    "addressing": {
+     "type": "PPPOE",
+     "username": "013",
+     "gateway": "a27"
+    },
+    "trusted": true,
+    "multicast": {
+     "pimPruneIntervalSeconds": 12
+    },
+    "override": true,
+    "edgeToEdgeEncryption": false,
+    "name": "GE5",
+    "wanOverlay": "USER_DEFINED",
+    "l2": {},
+    "segmentId": -1
+   },
+   {
+    "pingResponse": true,
+    "vlanId": 57,
+    "dnsProxy": false,
+    "name": "GE6",
+    "l2": {
+     "speed": "1000M"
+    },
+    "segmentId": 0,
+    "ospf": {
+     "enabled": false,
+     "mode": "P2P",
+     "cost": -855701171,
+     "passive": false,
+     "inboundRouteLearning": {
+      "defaultAction": "LEARN"
+     },
+     "exclusionRoutes": [
+      {
+       "cidrIp": "-118",
+       "cidrPrefix": "\u00e914",
+       "exactMatch": true,
+       "action": "IGNORE"
+      }
+     ],
+     "authentication": true,
+     "md5Authentication": false
+    },
+    "subinterfaces": [
+     {
+      "trusted": true,
+      "description": "x y23",
+      "subinterfaceId": 1,
+      "segmentId": 14,
+      "subinterfaceType": "SECONDARY_IP"
+     }
+    ]
+   },
+   {
+    "pingResponse": false,
+    "edgeToEdgeEncryption": true,
+    "name": "LAG1",
+    "radiusAuthentication": {},
+    "underlayAccounting": false,
+    "lacp": {},
+    "segmentId": 0
+   },
+   {
+    "disabled": true,
+    "disableV6": true,
+    "trusted": true,
+    "multicast": {
+     "igmpHostQueryIntervalSeconds": -5,
+     "pim": {},
+     "pimKeepAliveTimerSeconds": 73
+    },
+    "name": "LAG2",
+    "wanOverlay": "USER_DEFINED",
+    "l2": {
+     "autonegotiation": true,
+     "MTU": 89,
+     "losDetection": true
+    },
+    "segmentId": 14,
+    "slaveInterfaces": []
+   },
+   {
+    "addressing": {
+     "type": "DHCP",
+     "username": "085",
+     "password": "it's86",
+     "cidrIp": "\u00e961",
+     "netmask": "q\"t65"
+    },
+    "multicast": {
+     "igmpMaxQueryResponse": 6,
+     "pim": {},
+     "pimHelloTimerSeconds": 76
+    },
+    "name": "SFP1",
+    "wanOverlay": "USER_DEFINED",
+    "encryptOverlay": true,
+    "radiusAuthentication": {
+     "enabled": true,
+     "macBypass": [
+      {
+       "address": "A82"
+      },
+      {
+       "address": "Ab44"
+      },
+      {
+       "address": "a.b20"
+      },
+      {
+       "address": "a.b26"
+      }
+     ]
+    },
+    "evdslModemAttached": true,
+    "sfpType": "gpon",
+    "gponSettings": {
+     "subscriberLocationId": "c\\d79",
+     "subscriberLocationMode": "HEX"
+    },
+    "segmentId": 0,
+    "ospf": {
+     "enabled": false,
+     "helloTimer": 74,
+     "outboundRouteAdvertisement": {
+      "defaultAction": "ADVERTISE",
+      "filters": [
+       {
+        "cidrIp": "\u00e919",
+        "cidrPrefix": "x y11",
+        "action": "LEARN"
+       },
+       {
+        "cidrIp": "35",
+        "cidrPrefix": "a63",
+        "action": "LEARN"
+       },
+       {
+        "cidrIp": "41",
+        "cidrPrefix": "x y50",
+        "action": "IGNORE"
+       }
+      ]
+     },
+     "exclusionRoutes": [
+      {
+       "cidrIp": "c\\d4",
+       "cidrPrefix": "x y60",
+       "action": "ADVERTISE"
+      }
+     ]
+    }
+   },
+   {
+    "disabled": true,
+    "disableV6": false,
+    "addressing": {
+     "gateway": "\u00e91"
+    },
+    "natDirect": false,
+    "description": "a32",
+    "dnsProxy": false,
+    "name": "SFP2",
+    "l2": {
+     "autonegotiation": true,
+     "MTU": 86
+    },
+    "radiusAuthentication": {
+     "enabled": false,
+     "aclCheck": false
+    },
+    "segmentId": 14,
+    "ospf": {
+     "MTU": 93,
+     "authId": "a/b88",
+     "enabled": false
+    }
+   },
+   {
+    "disableV6": false,
+    "vlanId": -3,
+    "description": "c\\d91",
+    "name": "USB1",
+    "l2": {
+     "speed": "2500M",
+     "duplex": "FULL",
+     "MTU": 68,
+     "losDetection": true
+    },
+    "underlayAccounting": false,
+    "segmentId": 14
+   },
+   {
+    "disabled": true,
+    "disableV4": false,
+    "trusted": true,
+    "vlanId": 0,
+    "override": false,
+    "description": "a24",
+    "name": "USB2",
+    "encryptOverlay": true,
+    "radiusAuthentication": {
+     "macBypass": [
+      {
+       "address": "c\\d55"
+      }
+     ]
+    },
+    "segmentId": -1,
+    "ospf": {
+     "md5Authentication": true,
+     "enabled": false
+    }
+   }
+  ],
+  "loopbackInterfaces": {
+   "LO1": {
+    "description": "-149",
+    "cidrIp": "10.255.1.1",
+    "cidrPrefix": 32,
+    "disableV4": true,
+    "disableV6": false,
+    "segmentId": 0
+   }
+  }
+ }
+}

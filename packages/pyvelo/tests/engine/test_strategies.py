@@ -43,6 +43,7 @@ from pyvelo.engine.schema import (
 from .document_support import EDGE_QOS, FIREWALL, css_config, qos
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
+from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
@@ -50,6 +51,7 @@ from .strategies import (
     conforms,
     documents,
     documents_and_edits,
+    drawn,
     edited,
     expected_refusal,
     opaque_json,
@@ -58,7 +60,7 @@ from .strategies import (
 )
 from .test_target_lists import rule
 
-ROOT_SCHEMAS = [schema_of(cls) for cls in MODULE_ROOTS.values()]
+ROOT_SCHEMAS = [schema_of(cls) for cls in WRITTEN_ROOTS.values()]
 LAW_SCHEMAS = [schema_of(MODULE_ROOTS[module]) for module in LAW_MODULES]
 DEVICE = schema_of(DeviceSettingsData)
 QOS = schema_of(QosData)
@@ -350,11 +352,11 @@ def test_edited_edits_a_given_document(changed: Json) -> None:
 
 
 def test_generated_device_settings_have_keyed_lists_of_several_items() -> None:
-    def several(doc: Json) -> bool:
-        segments = cast("dict[str, Json]", doc).get("segments", [])
-        return len(cast("list[Json]", segments)) >= 2
+    def segments(seed: int) -> int:
+        doc = cast("dict[str, Json]", drawn(DEVICE, random.Random(seed)))
+        return len(cast("list[Json]", doc.get("segments", [])))
 
-    _ = find(documents(DEVICE), several, settings=PROPERTY_SETTINGS)
+    assert any(segments(seed) >= 2 for seed in range(100))
 
 
 def test_a_failing_document_shrinks_to_a_small_one() -> None:
@@ -445,7 +447,7 @@ def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:
     repeated = 0
     for seed in range(200):
         rng = random.Random(seed)
-        for module, cls in MODULE_ROOTS.items():
+        for module, cls in WRITTEN_ROOTS.items():
             root, scope = schema_of(cls), Scope("profile", module)
             here = generate(root, rng, extras=True)
             for _ in range(3):

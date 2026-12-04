@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 from itertools import count
 from typing import Any, Final, Literal, cast, get_args
 
-from hypothesis import HealthCheck, event, reject, settings
+from hypothesis import event, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigZscalerIpsec,
@@ -139,11 +139,6 @@ __all__ = [
 PROPERTY_SETTINGS = settings(
     deadline=None,
     max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "100")),
-    suppress_health_check=[
-        HealthCheck.data_too_large,
-        HealthCheck.too_slow,
-        HealthCheck.large_base_example,
-    ],
 )
 
 LAW_MODULES: tuple[str, ...] = ("QOS", "firewall", "deviceSettings")

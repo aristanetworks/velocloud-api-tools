@@ -41,10 +41,11 @@ from pyvelo.engine.json import (
     Value,
     copy_json,
     is_dict,
+    is_list,
 )
 from pyvelo.engine.normalize import default_of, own_order
 from pyvelo.engine.owned import OwnedPlace, parse_reset
-from pyvelo.engine.pairing import value_at
+from pyvelo.engine.pairing import alt_of, key_of, value_at
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Object, schema_of
@@ -755,10 +756,33 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
     if kept:
         event("a segment entry the after leaves out")
     for path in removed:
+        if _renamed_since_the_before(case, path):
+            event("an item renamed in the VCO since the before (pinned)")
+            continue
         assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
     for path in kept:
         held = value_at(root, payload, path, scope=ctx.scope)
         assert not isinstance(held, Absent), path
+
+
+def _renamed_since_the_before(case: ThreeWayCase, path: Path) -> bool:
+    root, ctx, before, _, now, _ = case
+    scope = ctx.scope
+    above = Path(path.steps[:-1])
+    place = place_at(root, now, above, scope)
+    held = value_at(root, now, path, scope=scope)
+    if place is None or isinstance(held, Absent):
+        return False
+    alt = alt_of(place, held, scope)
+    if alt is None:
+        return False
+    try:
+        was = value_at(root, target(root, before, now, ctx=ctx), above, scope=scope)
+    except DocumentError:
+        return False
+    items = was if is_list(was) else []
+    same = [i for i in items if alt_of(place, i, scope) == alt]
+    return any(key_of(place, i, scope) != key_of(place, held, scope) for i in same)
 
 
 def _under(path: Path, above: Path) -> bool:
