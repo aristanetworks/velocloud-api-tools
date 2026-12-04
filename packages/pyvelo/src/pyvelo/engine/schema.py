@@ -46,6 +46,9 @@ from pyvelo.client.models.configuration.device_settings import (
     DeviceSegment,
     EdgeToEdgeDetail,
     EdgeToEdgeHub,
+    NetflowCollector,
+    NetflowCollectorFilter,
+    RoutedInterfaceAddressingV6,
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
@@ -76,10 +79,12 @@ from pyvelo.core import (
 )
 from pyvelo.core import fields as markers
 from pyvelo.core import layers as core_layers
+from pyvelo.core.identity import AddressGroupIdentity as AddressGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import ServiceGroupIdentity as ServiceGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.core.owned import Owned as Owned  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.engine import checks
@@ -471,6 +476,35 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 )
 
 
+ENGINE_UNSENT_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
+    {
+        (NetflowCollector, "logical_id"): RefRow(
+            "deviceSettings:segment:netflowCollectors",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            scope="segment",
+        ),
+        (NetflowCollectorFilter, "logical_id"): RefRow(
+            "deviceSettings:segment:netflowFilters",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            scope="segment",
+        ),
+        (RoutedInterfaceAddressingV6, "tag_logical_id"): RefRow(
+            "deviceSettings:interface:prefixTag",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+        ),
+    }
+)
+
+
 SEGMENT_MODULES: tuple[str, ...] = ("deviceSettings", "QOS", "firewall")
 
 ENGINE_SEGMENT_LISTS: Mapping[tuple[type[BaseModel], str], tuple[Annotation, ...]] = (
@@ -790,6 +824,8 @@ def _annotations(
         out.append(own)
     if (cls, attr) in ENGINE_REF_ROWS:
         out.append(ENGINE_REF_ROWS[cls, attr])
+    if (cls, attr) in ENGINE_UNSENT_REF_ROWS:
+        out.append(ENGINE_UNSENT_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))

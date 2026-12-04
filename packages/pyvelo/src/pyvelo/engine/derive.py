@@ -13,6 +13,7 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, 
 from pyvelo.engine.paths import Path
 from pyvelo.engine.records import Note
 from pyvelo.engine.schema import (
+    ENGINE_UNSENT_REF_ROWS,
     MODULE_ROOTS,
     Field,
     HubService,
@@ -38,6 +39,34 @@ SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
         "deviceSettings:css:provider": "cloudSecurityService",
     }
 )
+UNSENT_REFS: Final = frozenset(
+    row.name for row in ENGINE_UNSENT_REF_ROWS.values() if row.name is not None
+)
+_OBJECT_TYPES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        **SERVICE_TYPES,
+        "deviceSettings:segment:netflowCollectors": "netflowCollector",
+        "deviceSettings:segment:netflowFilters": "netflowFilter",
+        "deviceSettings:interface:prefixTag": "prefixTag",
+    }
+)
+_SERVICE_KINDS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "dns": "services.dns",
+        "prefixTag": "services.prefixTag",
+        "netflowCollector": "services.netflowCollector",
+        "netflowFilter": "services.netflowFilter",
+    }
+)
+ROW_ANNOTATIONS: Final = (RefRow,)
+
+
+def row_kind(field: Field) -> str | None:
+    """The enterprise service kind whose logical ID the field's ref row names."""
+    row = field.annotation(RefRow)
+    if row is None or row.name is None or row.value is not None:
+        return None
+    return _SERVICE_KINDS.get(_OBJECT_TYPES.get(row.name, ""))
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -107,7 +136,9 @@ def client_refs(root: Object, layer: str | None = None) -> frozenset[str]:
     return frozenset(
         row.name
         for row in _rows_below(root)
-        if row.name is not None and _at_level(row, layer)
+        if row.name is not None
+        and row.name not in UNSENT_REFS
+        and _at_level(row, layer)
     )
 
 
@@ -273,7 +304,9 @@ def _key(site: _Site) -> RowKey | None:
 
 def derive(root: Object, value: Json, layer: str | None = None) -> frozenset[RowKey]:
     return frozenset(
-        key for site in _sites(root, value, layer) if (key := _key(site)) is not None
+        key
+        for site in _sites(root, value, layer)
+        if site.row.name not in UNSENT_REFS and (key := _key(site)) is not None
     )
 
 

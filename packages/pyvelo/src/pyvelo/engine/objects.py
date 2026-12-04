@@ -6,11 +6,14 @@ from typing import Final, Literal, cast
 from pyvelo.engine.contracts import ObjectStep, read_edits
 from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.findings import Finding, of_error
+from pyvelo.engine.jobs import EditJob, Pointer
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
+from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.requires import Fact, NameFree, ObjectKnown
 from pyvelo.engine.schema import (
     OBJECTS_ROOT,
     List,
@@ -435,3 +438,46 @@ def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
         out["type"] = end.get("type")
     out["data"] = sent
     return ObjectStep(unit.kind, unit.address, op, row_id, out)
+
+
+def _known(kind: str, row: Json) -> tuple[Fact, ...]:
+    found = _logical_id(row)
+    return (
+        (ObjectKnown(kind, found.lower()),) if isinstance(found, str) and found else ()
+    )
+
+
+def _object_job(unit: ObjectUnit, names: frozenset[str]) -> Job[Fact, Pointer]:
+    kind, held, end = unit.kind, unit.stored, unit.end
+
+    def taken(name: str) -> tuple[Fact, ...]:
+        return (NameFree(kind, name),) if name in names else ()
+
+    if held is None:
+        free = taken(_name(end))
+        known = frozenset(_known(kind, end))
+        return Job(unit.address, needs_before=free, creates=known, deletes=free)
+    if end is None:
+        freed = frozenset({NameFree(kind, _name(held))})
+        return Job(unit.address, creates=freed, deletes=_known(kind, held))
+    old, new = _name(held), _name(end)
+    if old == new:
+        return Job(unit.address)
+    free = taken(new)
+    freed = frozenset({NameFree(kind, old)})
+    return Job(unit.address, needs_before=free, creates=freed, deletes=free)
+
+
+def object_jobs(
+    plan: ObjectPlan, stored_names: Mapping[str, frozenset[str]]
+) -> tuple[EditJob[Edit, Fact], ...]:
+    """One job per object write; a name only a stored object holds is waited for."""
+    return tuple(
+        EditJob(
+            unit.edits[0],
+            _item_path(unit.kind, _name(unit.stored if unit.end is None else unit.end)),
+            _object_job(unit, stored_names.get(unit.kind, frozenset())),
+        )
+        for unit in plan.units.values()
+        if unit.edits
+    )
