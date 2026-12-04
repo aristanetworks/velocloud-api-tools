@@ -1,7 +1,7 @@
 """One configuration's plan: each module's document read, judged and scheduled."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
@@ -55,7 +55,7 @@ class Unit:
     module: str
     id: int | None
     version: Json
-    raw: Json
+    raw: Json = field(repr=False)
     refs: Mapping[str, Json]
 
 

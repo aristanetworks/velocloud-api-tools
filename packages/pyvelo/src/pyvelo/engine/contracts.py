@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal
 
@@ -270,7 +270,7 @@ class ModuleStep:
     module: str
     id: Json
     version: Json
-    data: Json
+    data: Json = field(repr=False)
     refs: dict[str, Json] | None
     insert: bool
 

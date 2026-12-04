@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import final
+from typing import final, override
 
 from pyvelo.engine.diff import (
     Add,
@@ -24,7 +24,11 @@ from pyvelo.engine.secrets import masked
 from pyvelo.engine.writing import document
 
 
-@dataclass(frozen=True, slots=True)
+def _shown(edits: tuple[Edit, ...]) -> str:
+    return repr(tuple(f"{type(edit).__name__} {edit.path}" for edit in edits))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Checked:
     held: tuple[Edit, ...]
     left_out: tuple[Edit, ...]
@@ -34,6 +38,13 @@ class Checked:
     @property
     def ok(self) -> bool:
         return not self.lost
+
+    @override
+    def __repr__(self) -> str:
+        return (
+            f"Checked(held={_shown(self.held)}, left_out={_shown(self.left_out)},"
+            f" lost={_shown(self.lost)}, server={_shown(self.server)})"
+        )
 
 
 def _prefix(outer: Path, inner: Path) -> bool:

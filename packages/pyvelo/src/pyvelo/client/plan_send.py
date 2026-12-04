@@ -126,7 +126,7 @@ class Sent:
     """A step sent, its answer (or the row read back in its place) and its check."""
 
     step: ModuleStep | CallStep
-    answer: Json
+    answer: Json = field(repr=False)
     checked: Checked | None
 
 
