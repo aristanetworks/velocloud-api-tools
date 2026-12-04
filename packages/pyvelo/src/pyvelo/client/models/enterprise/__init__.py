@@ -24,6 +24,19 @@ from .object_group import (
     PortGroupEntry,
     TcpUdpPortEntry,
 )
+from .rows import (
+    AddressGroupRow,
+    DnsServiceRow,
+    EnterpriseObjects,
+    NetflowCollectorRow,
+    NetflowFilterRow,
+    ObjectGroups,
+    PortGroupRow,
+    PrefixTagRow,
+    SegmentRow,
+    SegmentRowData,
+    Services,
+)
 from .service import (
     ServiceConfiguration,
     ServiceEdgeUsage,
@@ -157,4 +170,16 @@ __all__ = [  # noqa: RUF022
     "LocalUiCredentialsData",
     "PrefixTagData",
     "WssIntegrationData",
+    # Rows of the objects a document writes
+    "DnsServiceRow",
+    "PrefixTagRow",
+    "NetflowCollectorRow",
+    "NetflowFilterRow",
+    "AddressGroupRow",
+    "PortGroupRow",
+    "SegmentRowData",
+    "SegmentRow",
+    "Services",
+    "ObjectGroups",
+    "EnterpriseObjects",
 ]

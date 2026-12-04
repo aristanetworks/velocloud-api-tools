@@ -12,6 +12,7 @@ from typing import Annotated, Any, ClassVar, Literal
 from pydantic import MISSING, ConfigDict, Discriminator, Field
 
 from pyvelo.core import Alias, Secret, VcoModel
+from pyvelo.engine.annotations import DerivedFrom
 
 from .common import ProviderCategory, RoutingPolicy, TunnelingProtocol, TunnelMode
 
@@ -53,6 +54,9 @@ AuthenticationServiceData = Annotated[
 ]
 
 
+_FROM_SERVERS = DerivedFrom(("ipv4_servers", "ipv6_servers"))
+
+
 class DnsDomain(VcoModel):
     rule: str
     description: str
@@ -63,6 +67,8 @@ class DnsServiceData(VcoModel):
     domains: list[DnsDomain] | MISSING = MISSING
     ipv4_servers: list[str] | MISSING = MISSING
     ipv6_servers: list[str] | MISSING = MISSING
+    primary: Annotated[str | None | MISSING, _FROM_SERVERS] = MISSING
+    secondary: Annotated[str | None | MISSING, _FROM_SERVERS] = MISSING
 
 
 class DataCenterSubnet(VcoModel):

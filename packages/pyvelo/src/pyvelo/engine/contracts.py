@@ -261,6 +261,13 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
     )
 
 
+def read_edits(
+    root: Object, raw: Json, document: Json, ctx: Context, before: Json | None
+) -> tuple[Edit, ...]:
+    """The edits a document makes to *raw*, read against *before* when given."""
+    return _read(root, raw, document, ctx, before).edits
+
+
 def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> Json:
     return {"_placeholder": [kind, step, *rest]}
 
@@ -273,6 +280,15 @@ class ModuleStep:
     data: Json = field(repr=False)
     refs: dict[str, Json] | None = field(repr=False)
     insert: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectStep:
+    kind: str
+    unit: str
+    op: Literal["insert", "update", "delete"]
+    id: Json
+    row: Json
 
 
 @dataclass(frozen=True, slots=True)

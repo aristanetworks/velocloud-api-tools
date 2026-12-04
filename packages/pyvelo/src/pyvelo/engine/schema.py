@@ -61,6 +61,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
+from pyvelo.client.models.enterprise.rows import EnterpriseObjects
 from pyvelo.core import (
     Layered,
     VcoModel,
@@ -88,6 +89,7 @@ from pyvelo.engine.annotations import (
     Annotation,
     Check,
     Default,
+    DerivedFrom,
     FixedList,
     FixedOnceStored,
     HubRole,
@@ -762,6 +764,15 @@ def _written_annotations(
     return out
 
 
+def _check_derived(
+    cls: type[BaseModel], where: str, found: tuple[Annotation, ...]
+) -> None:
+    for derived in (a for a in found if isinstance(a, DerivedFrom)):
+        unknown = [attr for attr in derived.fields if attr not in cls.model_fields]
+        if unknown or not derived.fields:
+            raise SchemaError(f"{where}: DerivedFrom names no field of it: {unknown}")
+
+
 def _annotations(
     cls: type[BaseModel], attr: str, fi: FieldInfo, where: str, node: Node
 ) -> tuple[Annotation, ...]:
@@ -786,6 +797,7 @@ def _annotations(
     out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(_written_annotations(fi, where, node, layered=layered))
+    _check_derived(cls, where, tuple(out))
     return tuple(out)
 
 
@@ -1000,6 +1012,8 @@ ROOTS: tuple[type[BaseModel], ...] = (
     ManagementPlaneData,
     *_enterprise_models(),
 )
+
+OBJECTS_ROOT: type[BaseModel] = EnterpriseObjects
 
 MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
     {
