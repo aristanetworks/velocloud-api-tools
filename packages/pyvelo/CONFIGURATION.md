@@ -69,9 +69,10 @@ the change needs; removing a hub other edges still use is refused unless
 ## Secrets
 
 No document holds a secret. A secret set in a draft is held by the state's
-`SecretProvider`, and the document holds `{"_secret": key}`, which the sender
-fills only at a field marked `Secret`. A literal secret in an applied document
-is refused, and `***` (the mask) is no change. Secrets, ref row data included,
+`SecretProvider`, and the document holds `{"_secret": key}` (one per item in a
+list of secrets), which the sender fills only at a field marked `Secret`. Reading
+any document refuses a literal secret (rule `literal_secret`); `***` (the mask)
+is no change, and an `{ENCRYPTED}` value is accepted. Secrets, ref row data included,
 are not in the repr of a state, a plan or a save result.
 
 ## Below the pipeline

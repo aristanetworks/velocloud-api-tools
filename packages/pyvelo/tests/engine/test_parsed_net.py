@@ -128,11 +128,17 @@ def test_compose_refuses_a_faulty_entry_in_a_list_the_second_also_names() -> Non
 
 def test_a_mask_in_a_list_value_item_reads_as_text() -> None:
     root = schema_of(_Keys)
+    document: Json = {"keys": ["***", "{ENCRYPTED}a"]}
+    assert read_document(root, document, {}).value == document
+    assert read_document(root, document, {"keys": ["x"]}).value == document
+
+
+def test_a_literal_item_in_a_list_of_secrets_is_refused() -> None:
     document: Json = {"keys": ["***", "a"]}
-    assert read_document(root, document, {}).value == {"keys": ["***", "a"]}
-    assert read_document(root, document, {"keys": ["x"]}).value == {
-        "keys": ["***", "a"]
-    }
+    assert _refused(schema_of(_Keys), document, {}, Context()) == (
+        "literal_secret",
+        Path((FieldStep("keys"),)),
+    )
 
 
 def test_a_pin_inside_an_item_body_is_refused_as_a_directive() -> None:

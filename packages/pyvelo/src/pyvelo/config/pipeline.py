@@ -28,13 +28,11 @@ from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
 from pyvelo.engine.compose import compose
 from pyvelo.engine.draft import Draft, edit
-from pyvelo.engine.findings import Finding, PlanRefused, of_error, refusals
+from pyvelo.engine.findings import PlanRefused, of_error, refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
-from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.secrets import literals
 
 type InUse = Literal["refuse", "warn"]
 
@@ -142,14 +140,6 @@ class ConfigPipeline:
         if at not in MODULE_ROOTS:
             raise ValueError(f"{at!r} is not a module a document is applied to")
         root = schema_of(MODULE_ROOTS[at])
-        stated = literals(root, document, Scope(state.layer, at))
-        if stated:
-            raise PlanRefused(
-                [
-                    Finding(_unit(at), path, "literal_secret", "refusal")
-                    for path in stated
-                ]
-            )
         held = state.documents.get(at)
         try:
             composed = document if held is None else compose(root, held, document)

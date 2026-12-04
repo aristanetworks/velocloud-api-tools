@@ -34,7 +34,7 @@ class SecretProvider:
 
     def __init__(self) -> None:
         """Hold no secret yet."""
-        self._values: dict[str, str] = {}
+        self._values: dict[str, Json] = {}
 
     @override
     def __repr__(self) -> str:
@@ -45,13 +45,13 @@ class SecretProvider:
         """Whether *key* is one this provider gave."""
         return key in self._values
 
-    def put(self, value: str) -> str:
+    def put(self, value: Json) -> str:
         """Hold *value* and give the new key that stands for it."""
         key = secrets.token_hex(8)
         self._values[key] = value
         return key
 
-    def value(self, key: str) -> str:
+    def value(self, key: str) -> Json:
         """The secret *key* stands for."""
         return self._values[key]
 
@@ -75,6 +75,8 @@ def filled(payload: Json, marked: Json, provider: SecretProvider) -> Json:
     key = reference_key(payload)
     if key is not None and is_mask(marked) and key in provider:
         return provider.value(key)
+    if is_mask(marked) and is_list(payload):
+        return [filled(item, MASK, provider) for item in payload]
     if is_dict(payload):
         below = marked if is_dict(marked) else {}
         return {
@@ -88,29 +90,6 @@ def filled(payload: Json, marked: Json, provider: SecretProvider) -> Json:
             for index, item in enumerate(payload)
         ]
     return payload
-
-
-def _literals(value: Json, marked: Json, path: Path, found: list[Path]) -> None:
-    if is_dict(value) and is_dict(marked):
-        for key, item in value.items():
-            _literals(item, marked.get(key), path.child(FieldStep(key)), found)
-    elif is_list(value) and is_list(marked) and len(value) == len(marked):
-        for index, item in enumerate(value):
-            _literals(item, marked[index], path.child(AtStep(index)), found)
-    elif (
-        is_mask(marked)
-        and not (is_mask(value) or is_reference(value))
-        and value not in (None, "")
-        and not (isinstance(value, str) and value.startswith(ENCRYPTED))
-    ):
-        found.append(path)
-
-
-def literals(root: Object, document: Json, scope: Scope) -> tuple[Path, ...]:
-    """Where *document* states a secret's value, not a mask or a reference."""
-    found: list[Path] = []
-    _literals(document, masked(root, document, scope), Path(()), found)
-    return tuple(found)
 
 
 def unreferenced(value: Json) -> Json:
@@ -168,6 +147,26 @@ def restored(root: Object, stored: Json, sent: Json, scope: Scope) -> Json:
 
 def is_secret(field: Field | None) -> bool:
     return field is not None and field.annotation(Secret) is not None
+
+
+def is_encrypted(value: Value) -> bool:
+    return isinstance(value, str) and value.startswith(ENCRYPTED)
+
+
+def is_held(value: Value) -> bool:
+    """Whether a secret's *value* is one a document may state as it is."""
+    if is_list(value):
+        return all(is_held(item) or is_reference(item) for item in value)
+    return value in (None, "") or is_mask(value) or is_encrypted(value)
+
+
+def referenced(value: Json, provider: SecretProvider) -> Json:
+    """*value* with each literal secret in it held by *provider* behind a reference."""
+    if is_list(value):
+        return [referenced(item, provider) for item in value]
+    if is_held(value) or is_reference(value):
+        return value
+    return reference(provider.put(value))
 
 
 def is_mask(value: Value) -> bool:

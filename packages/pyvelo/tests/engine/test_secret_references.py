@@ -2,10 +2,11 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from engine_save_support import in_global, world
-from pyvelo.client.plan_send import ConfigurationPlan
+from pyvelo.client.engine_save import plan_configuration_document
+from pyvelo.client.plan_send import ConfigurationPlan, ModuleTarget
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.engine.contracts import ModuleStep
-from pyvelo.engine.findings import PlanRefused
+from pyvelo.engine.findings import PlanRefused, refusals
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.testing import MockVcoClient
 from refs_helpers import CONFIG, DS_ID
@@ -128,3 +129,49 @@ async def test_a_stored_encrypted_value_restated_applies_and_plans_no_write() ->
     restated: Json = {"snmp": {"snmpv2c": {"community": ENCRYPTED}}}
     state = await pipeline.apply(state, restated, at="deviceSettings")
     assert pipeline.plan(state).plan.rounds == ()
+
+
+async def test_a_list_of_secrets_set_in_a_draft_holds_a_reference_per_item() -> None:
+    client = with_snmp(world())
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    async with pipeline.edit(state) as draft:
+        snmp = cast("EdgeSnmp", draft.device_settings.snmp)
+        snmp.v2c.community_list = [SECRET, "other"]
+    assert draft.state is not None
+    listed = cast("Any", draft.state.documents["deviceSettings"])["snmp"]["snmpv2c"][
+        "communityList"
+    ]
+    assert [set(item) for item in listed] == [{"_secret"}, {"_secret"}]
+    assert SECRET not in repr(draft.state)
+    result = await pipeline.save(draft.state)
+    assert result.ok
+    sent = [params for method, params in client.store.requests if method == UPDATE]
+    assert [
+        params["_update"]["data"]["snmp"]["snmpv2c"]["communityList"] for params in sent
+    ] == [[SECRET, "other"]]
+
+
+async def test_a_literal_secret_in_a_planned_document_is_refused() -> None:
+    client = with_snmp(world())
+    literal: Json = {"snmp": {"snmpv2c": {"community": SECRET}}}
+    planned = await plan_configuration_document(
+        client, ModuleTarget(profile_id=CONFIG), {"deviceSettings": literal}
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert (found.rule, found.path) == ("literal_secret", COMMUNITY)
+    assert SECRET not in repr(planned)
+
+
+async def test_an_encrypted_value_in_a_list_of_secrets_is_accepted() -> None:
+    client = with_snmp(world())
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    listed: Json = {"snmp": {"snmpv2c": {"communityList": [ENCRYPTED, "***"]}}}
+    _ = await pipeline.apply(state, listed, at="deviceSettings")
+    literal: Json = {"snmp": {"snmpv2c": {"communityList": [ENCRYPTED, SECRET]}}}
+    with pytest.raises(PlanRefused) as caught:
+        _ = await pipeline.apply(state, literal, at="deviceSettings")
+    (found,) = caught.value.findings
+    assert found.rule == "literal_secret"
+    assert SECRET not in repr(caught.value.findings)

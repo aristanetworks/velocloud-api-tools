@@ -70,7 +70,7 @@ from pyvelo.engine.schema import (
     module_of,
     schema_of,
 )
-from pyvelo.engine.secrets import SecretProvider, is_mask, is_secret, reference
+from pyvelo.engine.secrets import SecretProvider, is_secret, referenced
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -629,8 +629,8 @@ class _Unit:
         after = _dumped(
             place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
         )
-        if is_secret(field) and isinstance(after, str) and after and not is_mask(after):
-            after = reference(self.draft.secrets.put(after))
+        if is_secret(field):
+            after = referenced(after, self.draft.secrets)
         self.set_field(at, place, self.json_at(place.path), after)
 
     def delete_attr(self, at: At, name: str) -> None:

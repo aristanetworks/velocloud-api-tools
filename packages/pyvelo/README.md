@@ -153,8 +153,8 @@ hub other edges still use is refused unless `in_use="warn"`.
 
 No document holds a secret. A secret set in a draft goes into the state's
 `SecretProvider` and the document holds a reference, `{"_secret": key}`, which
-the sender fills only at a field marked `Secret`; a literal secret in an applied
-document is refused. A stored `{ENCRYPTED}` value restated as read is no
+the sender fills only at a field marked `Secret`; a literal secret in any
+document the engine reads is refused. A stored `{ENCRYPTED}` value restated as read is no
 change. Secrets never appear in the repr of a state, a plan or a result.
 
 Below the pipeline, `pyvelo.client.engine_save` plans and saves one module

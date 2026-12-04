@@ -355,7 +355,7 @@ def raw_and_edits(
     )
 
 
-_PLACEHOLDER = "placeholder"
+_PLACEHOLDER = "{ENCRYPTED}placeholder"
 
 
 def _without_secrets(place: Place, value: Json) -> Json:

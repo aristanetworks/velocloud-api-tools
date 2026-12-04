@@ -75,7 +75,7 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
-from pyvelo.engine.secrets import MASK, is_mask, is_reference, is_secret
+from pyvelo.engine.secrets import MASK, is_held, is_mask, is_reference, is_secret
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 PIN = "_pin"
@@ -487,7 +487,7 @@ def _secret(place: Place, value: Json) -> Statement | None:
         return Mask(place.path)
     if is_reference(value):
         return Given(place.path, value)
-    return None
+    return None if is_held(value) else Refused("literal_secret", value)
 
 
 def _field(

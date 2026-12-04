@@ -309,7 +309,7 @@ def _find(
         for index, item in enumerate(value):
             _find(
                 item,
-                None if below is None else below[index],
+                marked if is_mask(marked) else None if below is None else below[index],
                 (path.child(AtStep(index)), secrets),
                 found,
             )

@@ -216,7 +216,9 @@ def test_a_required_secret_placeholder_lets_a_wireless_interface_be_added() -> N
     wireless: Json = {"name": "WLAN1", "ssid": "guest", "passphrase": "hunter22"}
     s: Json = {"lan": {"interfaces": []}}
     t = strip_secrets(root, {"lan": {"interfaces": [wireless]}})
-    assert t == {"lan": {"interfaces": [{**wireless, "passphrase": "placeholder"}]}}
+    assert t == {
+        "lan": {"interfaces": [{**wireless, "passphrase": "{ENCRYPTED}placeholder"}]}
+    }
     _ = written(root, s, t, scope)
 
 

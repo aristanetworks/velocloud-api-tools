@@ -4,15 +4,18 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import WanData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
-from pyvelo.engine.json import Json, copy_json, same_json
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
+    SecretProvider,
+    filled,
     is_mask,
     is_secret,
     masked,
     reference,
+    referenced,
     restored,
 )
 
@@ -147,3 +150,14 @@ def test_a_reference_is_not_held_where_the_vco_stored_nothing() -> None:
     sent: Json = {"users": [{"name": "a", "password": reference("ka")}]}
     stored: Json = {"users": [{"name": "a", "password": None}, {"name": "c"}]}
     assert restored(ROSTER, stored, sent, UNSCOPED) == stored
+
+
+def test_an_int_secret_and_each_literal_item_of_a_list_are_referenced() -> None:
+    provider = SecretProvider()
+    held = referenced(1234, provider)
+    listed = referenced(["a", MASK, "{ENCRYPTED}b"], provider)
+    assert is_dict(held)
+    assert is_list(listed)
+    assert listed[1:] == [MASK, "{ENCRYPTED}b"]
+    assert filled(held, MASK, provider) == 1234
+    assert filled(listed, MASK, provider) == ["a", MASK, "{ENCRYPTED}b"]
