@@ -997,6 +997,51 @@ def _numeric_text(key: KeyValue) -> bool:
     )
 
 
+def _positions(held: Sequence[Hashable | None]) -> dict[Hashable, list[int]]:
+    found: dict[Hashable, list[int]] = {}
+    for index, token in enumerate(held):
+        if token is not None:
+            found.setdefault(token, []).append(index)
+    return found
+
+
+@final
+class _ScalarIndex:
+    __slots__ = ("_at", "_held")
+
+    def __init__(self, held: list[Hashable | None]) -> None:
+        self._held: list[Hashable | None] = held
+        self._at: dict[Hashable, list[int]] = _positions(held)
+
+    def get(self, token: Hashable) -> tuple[int, ...]:
+        return tuple(self._at.get(token, ()))
+
+    def set(self, index: int, token: Hashable | None) -> None:
+        old = self._held[index]
+        if old is not None:
+            self._at[old].remove(index)
+        self._held[index] = token
+        if token is not None:
+            insort(self._at.setdefault(token, []), index)
+
+    def insert(self, index: int, token: Hashable | None) -> None:
+        end = index == len(self._held)
+        self._held.insert(index, None)
+        if end:
+            self.set(index, token)
+            return
+        self._held[index] = token
+        self._at = _positions(self._held)
+
+    def pop(self, index: int) -> None:
+        del self._held[index]
+        self._at = _positions(self._held)
+
+    def move(self, source: int, target: int) -> None:
+        self._held.insert(target, self._held.pop(source))
+        self._at = _positions(self._held)
+
+
 @final
 class ListKeys:
     __slots__ = (
@@ -1035,7 +1080,7 @@ class ListKeys:
         for index, token in enumerate(self._tokens):
             if token is not None:
                 self._at.setdefault(token, []).append(index)
-        self._scalars: dict[_Read, dict[Hashable, list[int]]] | None = {}
+        self._scalars: dict[_Read, _ScalarIndex] = {}
 
     def _probe(self, places: tuple[Place, ...], key: KeyValue) -> Hashable | None:
         parts = key if isinstance(key, tuple) else (key,)
@@ -1090,26 +1135,18 @@ class ListKeys:
     def _held_scalars(
         self, items: Sequence[Json], wanted: KeyValue | None, read: _Read
     ) -> Sequence[int]:
-        if self._scalars is None:
-            return _by_scalar(self._place, items, wanted, read, self._scope)
         if wanted is None or isinstance(wanted, tuple):
             return []
         found = self._scalars.get(read)
         if found is None:
-            found = self._scalars[read] = {}
-            for index in range(len(items)):
-                self._add_scalar(found, read, items, index)
-        return tuple(found.get(_scalar_token(wanted), ()))
+            found = self._scalars[read] = _ScalarIndex(
+                [self._scalar(read, item) for item in items]
+            )
+        return found.get(_scalar_token(wanted))
 
-    def _add_scalar(
-        self,
-        found: dict[Hashable, list[int]],
-        read: _Read,
-        items: Sequence[Json],
-        index: int,
-    ) -> None:
-        if (held := read(self._place, items[index], self._scope)) is not None:
-            found.setdefault(_scalar_token(held), []).append(index)
+    def _scalar(self, read: _Read, item: Json) -> Hashable | None:
+        held = read(self._place, item, self._scope)
+        return None if held is None else _scalar_token(held)
 
     def selection(self, items: Sequence[Json], selector: str) -> Selection:
         """The items a selector names, as a scan of the list finds them."""
@@ -1159,7 +1196,11 @@ class ListKeys:
                 self._at[token].remove(index)
 
     def refresh(self, items: Sequence[Json], index: int) -> None:
-        self._scalars = None
+        for read, found in self._scalars.items():
+            found.set(index, self._scalar(read, items[index]))
+        self._rekey(items, index)
+
+    def _rekey(self, items: Sequence[Json], index: int) -> None:
         self._forget(index)
         self._keys[index] = key_of(self._place, items[index], self._scope)
         token = self._tokens[index] = _key_token(self._keys[index])
@@ -1172,30 +1213,28 @@ class ListKeys:
 
     def insert(self, items: Sequence[Json], index: int) -> None:
         """Take in a new item; one added at the end keeps every index."""
-        end = index == len(self._keys)
-        scalars = self._scalars if end else None
-        if not end:
+        if index != len(self._keys):
             self._at = None
         self._keys.insert(index, None)
         self._tokens.insert(index, None)
         self._numeric.insert(index, False)
-        self.refresh(items, index)
-        if scalars is not None:
-            for read, found in scalars.items():
-                self._add_scalar(found, read, items, index)
-        self._scalars = scalars
+        self._rekey(items, index)
+        for read, found in self._scalars.items():
+            found.insert(index, self._scalar(read, items[index]))
 
     def pop(self, index: int) -> None:
         self._forget(index)
         self._at = None
-        self._scalars = None
+        for found in self._scalars.values():
+            found.pop(index)
         del self._keys[index]
         del self._tokens[index]
         del self._numeric[index]
 
     def move(self, source: int, target: int) -> None:
         self._at = None
-        self._scalars = None
+        for found in self._scalars.values():
+            found.move(source, target)
         self._keys.insert(target, self._keys.pop(source))
         self._tokens.insert(target, self._tokens.pop(source))
         self._numeric.insert(target, self._numeric.pop(source))

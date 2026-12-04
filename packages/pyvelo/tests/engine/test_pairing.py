@@ -636,3 +636,50 @@ def test_close_names_prepared_once_name_what_a_scan_names(
         view = CloseNames(names)
         for wanted in (name, *names, ""):
             assert view.near(wanted) == close_names(wanted, names)
+
+
+_OPS = st.lists(
+    st.tuples(
+        st.sampled_from(["set", "insert", "pop", "move"]),
+        st.integers(0, 6),
+        st.integers(0, 6),
+        st.sampled_from(["Web", "Mail", "a", "b", "c"]),
+    ),
+    max_size=12,
+)
+
+
+@given(_OPS)
+def test_a_list_index_kept_through_writes_selects_as_a_fresh_scan(
+    ops: list[tuple[str, int, int, str]],
+) -> None:
+    items: list[Json] = [
+        {"name": "Web", "ruleLogicalId": "a"},
+        {"name": "Mail", "ruleLogicalId": "b"},
+        {"name": "b", "ruleLogicalId": "c"},
+    ]
+    keys = ListKeys(RULES, items, SCOPE)
+    for op, at, to, text in ops:
+        _ = keys.selection(items, text)
+        if op == "insert":
+            index = at % (len(items) + 1)
+            items.insert(index, {"name": text, "ruleLogicalId": text})
+            keys.insert(items, index)
+        elif not items:
+            continue
+        elif op == "set":
+            index = at % len(items)
+            items[index] = {"name": text, "ruleLogicalId": text}
+            keys.refresh(items, index)
+        elif op == "pop":
+            index = at % len(items)
+            del items[index]
+            keys.pop(index)
+        else:
+            source, target = at % len(items), to % len(items)
+            items.insert(target, items.pop(source))
+            keys.move(source, target)
+        for wanted in ("Web", "Mail", "a", "b", "c"):
+            assert keys.selection(items, wanted) == selection(
+                RULES, items, wanted, SCOPE
+            )
