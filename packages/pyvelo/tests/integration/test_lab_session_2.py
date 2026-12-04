@@ -310,9 +310,14 @@ async def _plan(
     return planned
 
 
+def _failure(step: SaveStep, error: BaseException) -> str:
+    codes = refusal_codes(error) if isinstance(error, VcoOperationError) else ""
+    return f"{type(error).__name__} at {_step(step)} ({codes or 'no code'})"
+
+
 async def _save(lab: Lab, planned: SavePlan) -> SaveResult:
     result = await send_save(lab.client, planned)
-    failed = "" if result.failed is None else type(result.failed[1]).__name__
+    failed = "" if result.failed is None else _failure(*result.failed)
     check(
         result.ok,
         f"the save did not end ok: failed {failed or 'nothing'}, "
@@ -637,12 +642,33 @@ def _license() -> str:
     return sku
 
 
-def _new_edge(profile: str, license_sku: str) -> dict[str, Json]:
-    return {
-        "profile": profile,
-        "model": ModelNumber.VIRTUAL.value,
-        "license": license_sku,
-    }
+def _new_edge(
+    profile: str, license_sku: str, model: str = ModelNumber.VIRTUAL.value
+) -> dict[str, Json]:
+    return {"profile": profile, "model": model, "license": license_sku}
+
+
+async def _models(lab: Lab, profile_id: int) -> set[str]:
+    settings = find_module(
+        await read_profile(lab.client, profile_id, lab.enterprise_id),
+        Name.DEVICE_SETTINGS,
+    )
+    data = None if settings is None else settings.raw_data
+    held = data.get("models") if is_dict(data) else None
+    return set(held) if is_dict(held) else set()
+
+
+async def _shared_model(lab: Lab, targets: Targets) -> str:
+    shared = (await _models(lab, targets.first)) & (await _models(lab, targets.second))
+    known = sorted(shared & {model.value for model in ModelNumber})
+    check(
+        bool(known),
+        "the two marked profiles have no edge model section in common; nothing "
+        "was written; a device settings write of a profile needs a section for the "
+        "model of each edge on it",
+    )
+    virtual = ModelNumber.VIRTUAL.value
+    return virtual if virtual in known else known[0]
 
 
 @pytest.mark.live_write
@@ -684,7 +710,13 @@ async def test_a_profile_and_an_edge_on_it_are_created_then_deleted_in_one_docum
     _left_as_found(left, remaining)
 
 
-def _guest_hub(guest: str, hub: str, name: str, *, add: bool) -> dict[str, Json]:
+@dataclass(frozen=True)
+class Guest:
+    segment: SegmentIdentity
+    held: bool
+
+
+def _guest_hub(guest: Guest, hub: str, name: str, *, add: bool) -> dict[str, Json]:
     entry: Json = {"name": name, "type": "edgeHub"}
     if add:
         entry = {"_op": "add", **entry}
@@ -692,40 +724,73 @@ def _guest_hub(guest: str, hub: str, name: str, *, add: bool) -> dict[str, Json]
         "enabled": True,
         "hub_edges": {"enabled": True, "vpn_hubs": {hub: entry}},
     }
-    body: Json = {"_op": "add", "vpn": vpn} if add else {"vpn": vpn}
-    return {"deviceSettings": {"segments": {guest: body}}}
+    body: Json = {"_op": "add", "vpn": vpn} if add and not guest.held else {"vpn": vpn}
+    return {"deviceSettings": {"segments": {guest.segment.name: body}}}
 
 
-def _guest_gone(guest: str) -> dict[str, Json]:
-    return {"deviceSettings": {"segments": {guest: {"_op": "delete"}}}}
+def _guest_gone(guest: Guest, hub: str) -> dict[str, Json]:
+    body: Json = {"_op": "delete"}
+    if guest.held:
+        dropped: Json = {"_op": "delete"}
+        body = {
+            "vpn": {
+                "enabled": False,
+                "hub_edges": {"enabled": False, "vpn_hubs": {hub: dropped}},
+            }
+        }
+    return {"deviceSettings": {"segments": {guest.segment.name: body}}}
 
 
-async def _held_segments(lab: Lab, profile_id: int) -> list[Json]:
+async def _segment_entry(lab: Lab, profile_id: int, number: int) -> Json:
     settings = find_module(
         await read_profile(lab.client, profile_id, lab.enterprise_id),
         Name.DEVICE_SETTINGS,
     )
     data = None if settings is None else settings.raw_data
     entries = data.get("segments") if is_dict(data) else None
-    held = [e.get("segment") for e in entries if is_dict(e)] if is_list(entries) else []
-    return [segment.get("segmentId") for segment in held if is_dict(segment)]
+    found = [
+        entry
+        for entry in (entries if is_list(entries) else [])
+        if is_dict(entry)
+        and is_dict(held := entry.get("segment"))
+        and held.get("segmentId") == number
+    ]
+    return found[0] if found else None
 
 
-async def _guest(lab: Lab, targets: Targets) -> SegmentIdentity:
+def _without_hubs(entry: Json) -> bool:
+    vpn = entry.get("vpn") if is_dict(entry) else None
+    hubs = vpn.get("edgeToEdgeHub") if is_dict(vpn) else None
+    return (
+        is_dict(vpn)
+        and not vpn.get("enabled")
+        and is_dict(hubs)
+        and not hubs.get("enabled")
+        and not hubs.get("vpnHubs")
+    )
+
+
+async def _guest(lab: Lab, targets: Targets) -> Guest:
     name = os.environ.get(SEGMENT_ENV, "").strip()
     if not name:
         pytest.skip(
-            f"{SEGMENT_ENV} not set: an enterprise segment neither profile holds"
+            f"{SEGMENT_ENV} not set: an enterprise segment both profiles hold with "
+            "VPN off, or neither holds"
         )
     found = [s for s in await _segments(lab) if s.name == name]
     check(len(found) == 1, f"{SEGMENT_ENV} names no single segment of the enterprise")
-    for profile_id in (targets.first, targets.second):
-        check(
-            found[0].segment_id not in await _held_segments(lab, profile_id),
-            f"a marked profile already holds the segment {SEGMENT_ENV} names; "
-            "nothing was written; name a segment neither profile holds",
-        )
-    return found[0]
+    entries = [
+        await _segment_entry(lab, profile_id, found[0].segment_id)
+        for profile_id in (targets.first, targets.second)
+    ]
+    check(
+        all(entry is None for entry in entries)
+        or all(_without_hubs(entry) for entry in entries),
+        f"the segment {SEGMENT_ENV} names is held by one marked profile only, or "
+        "with VPN or a hub list on; nothing was written; name a segment both "
+        "profiles hold with VPN off, or neither holds",
+    )
+    return Guest(found[0], held=entries[0] is not None)
 
 
 async def _hubs(lab: Lab, targets: Targets) -> tuple[Hub, Hub]:
@@ -750,7 +815,7 @@ async def _hubs(lab: Lab, targets: Targets) -> tuple[Hub, Hub]:
 
 
 async def _disable_all(
-    lab: Lab, pairs: list[tuple[int, int]], guest: SegmentIdentity
+    lab: Lab, pairs: list[tuple[int, int]], guest: Guest
 ) -> list[str]:
     left: list[str] = []
     modules = run_of(lab.client).target_profiles
@@ -759,7 +824,7 @@ async def _disable_all(
             id_=edge_id,
             configuration_id=profile_id,
             module_id=modules[profile_id],
-            segment_object_id=guest.object_id,
+            segment_object_id=guest.segment.object_id,
         )
         if lab.enterprise_id is not None:
             request.enterprise_id = lab.enterprise_id
@@ -802,15 +867,14 @@ async def test_two_profiles_each_take_the_others_edge_as_hub_of_a_segment_in_one
 
     def documents(*, add: bool) -> Documents:
         return {
-            first: _guest_hub(
-                guest.name, second_hub.logical_id, second_hub.name, add=add
-            ),
-            second: _guest_hub(
-                guest.name, first_hub.logical_id, first_hub.name, add=add
-            ),
+            first: _guest_hub(guest, second_hub.logical_id, second_hub.name, add=add),
+            second: _guest_hub(guest, first_hub.logical_id, first_hub.name, add=add),
         }
 
-    gone: Documents = {first: _guest_gone(guest.name), second: _guest_gone(guest.name)}
+    gone: Documents = {
+        first: _guest_gone(guest, second_hub.logical_id),
+        second: _guest_gone(guest, first_hub.logical_id),
+    }
     removed = False
     left: list[str] = []
     try:
@@ -819,9 +883,8 @@ async def test_two_profiles_each_take_the_others_edge_as_hub_of_a_segment_in_one
                 planned = await _plan(lab, configurations=documents(add=True))
                 shape = _shape(planned)
                 check(
-                    len(shape) == 3
-                    and shape[1] == ["enable", "enable"]
-                    and shape[2] == ["deviceSettings", "deviceSettings"],
+                    shape[-2:]
+                    == [["enable", "enable"], ["deviceSettings", "deviceSettings"]],
                     f"the rounds are {shape}",
                 )
                 _ = await _save(lab, planned)
@@ -867,22 +930,26 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
         p.id_: str(p.name)
         for p in await lab.client.get_enterprise_configurations(request)
     }
+    model = await _shared_model(lab, targets)
     first_edge, second_edge = synthetic_name(), synthetic_name()
     creates: Json = {
         "edges": {
-            first_edge: _new_edge(names[targets.first], license_sku),
-            second_edge: _new_edge(names[targets.second], license_sku),
+            first_edge: _new_edge(names[targets.first], license_sku, model),
+            second_edge: _new_edge(names[targets.second], license_sku, model),
         }
     }
     first, second = targets.target(targets.first), targets.target(targets.second)
 
     def documents(*, add: bool) -> Documents:
         return {
-            first: _guest_hub(guest.name, second_edge, second_edge, add=add),
-            second: _guest_hub(guest.name, first_edge, first_edge, add=add),
+            first: _guest_hub(guest, second_edge, second_edge, add=add),
+            second: _guest_hub(guest, first_edge, first_edge, add=add),
         }
 
-    gone: Documents = {first: _guest_gone(guest.name), second: _guest_gone(guest.name)}
+    gone: Documents = {
+        first: _guest_gone(guest, second_edge),
+        second: _guest_gone(guest, first_edge),
+    }
     dropped: Json = {
         "edges": {first_edge: {"_op": "delete"}, second_edge: {"_op": "delete"}}
     }
@@ -898,7 +965,8 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
                 check(
                     len(shape) == 3
                     and shape[0].count("edge create") == 2
-                    and shape[1] == ["enable", "enable"],
+                    and shape[1] == ["enable", "enable"]
+                    and shape[2] == ["deviceSettings", "deviceSettings"],
                     f"the rounds are {shape}",
                 )
                 _ = await _save(lab, planned)
@@ -925,6 +993,7 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
                         (p, e) for p in (targets.first, targets.second) for e in made
                     ]
                     left = await _disable_all(lab, pairs, guest)
+                    left += await _remove_made(lab)
     finally:
         left += await _remove_made(lab)
         remaining = await _cleaned_up(lab, capsys, left)

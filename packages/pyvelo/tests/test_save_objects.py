@@ -625,3 +625,63 @@ async def test_a_new_address_group_named_by_a_firewall_rule_is_sent_by_its_logic
     assert sent["match"]["dAddressGroup"] == made["logicalId"]
     again = await _plan(client, objects=objects, configurations=configurations)
     assert again.plan.rounds == ()
+
+
+async def _edges_as_each_others_hubs(model: str, *, held: bool) -> None:
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    client.store.vpn_check = True
+    client.store.object_store.licenses = [
+        {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
+    ]
+    section: Json = {"routedInterfaces": [], "lan": {"interfaces": []}}
+    for config in (P1, P2):
+        data = client.store.rows[config + 10]["data"]
+        data["segments"].append(ds_with_vpn(GUEST, enabled=False))
+        data["models"] = {model: copy.deepcopy(section)} if held else {}
+    edge: dict[str, Json] = {"model": model, "license": "SKU-1"}
+    creates: Json = {
+        "edges": {"E1": {"profile": "P1", **edge}, "E2": {"profile": "P2", **edge}}
+    }
+
+    def hub(name: str, *, add: bool) -> dict[str, Json]:
+        entry: Json = {"name": name, "type": "edgeHub"}
+        listed: Json = {"_op": "add", **entry} if add else entry
+        vpn: Json = {
+            "enabled": True,
+            "hub_edges": {"enabled": True, "vpn_hubs": {name: listed}},
+        }
+        return {"deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}}
+
+    def documents(*, add: bool) -> dict[ModuleTarget, dict[str, Json]]:
+        return {
+            ModuleTarget(profile_id=P1): hub("E2", add=add),
+            ModuleTarget(profile_id=P2): hub("E1", add=add),
+        }
+
+    planned = await _plan(client, creates=creates, configurations=documents(add=True))
+    result = await send_save(client, planned)
+    assert result.ok, (str(result.failed and result.failed[1]), result.findings)
+    again = await _plan(client, creates=creates, configurations=documents(add=False))
+    assert again.plan.rounds == ()
+
+
+async def test_two_edges_created_as_each_others_hubs_save_where_the_profiles_hold_their_model() -> (  # noqa: E501 (a test's name)
+    None
+):
+    await _edges_as_each_others_hubs("edge6X0", held=True)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "the VCO refuses a profile's device settings write without a section for "
+        "the model of each edge on it (DS00000021), and provisioning an edge adds "
+        "none: a save that creates an edge of a model its profile has no section "
+        "for, then writes that profile's device settings, is refused mid-save"
+    ),
+)
+async def test_two_edges_created_as_each_others_hubs_save_where_the_profiles_lack_their_model() -> (  # noqa: E501 (a test's name)
+    None
+):
+    await _edges_as_each_others_hubs("virtual", held=False)

@@ -498,6 +498,8 @@ class ModuleStore:
             self._replace_refs_by_processor(new)
         if self.vpn_check and self._is_profile_device_settings(new):
             self._check_hub_lists(new)
+        if self._is_profile_device_settings(new):
+            self._check_models(new)
         self._prepare(new, row)
         new["version"] = self._new_version()
         self.rows[module_id] = new
@@ -985,6 +987,23 @@ class ModuleStore:
         if name is None:
             return None
         return "edge" if name == _EDGE_CONFIGURATION else "profile"
+
+    def _check_models(self, new: dict[str, Any]) -> None:
+        """Refuse *new* where it has no section for an Edge model on the profile."""
+        config = new.get("configurationId")
+        assigned = {
+            self.edges[edge_id].get("modelNumber")
+            for edge_id, (_, profile) in self.stacks.items()
+            if profile == config and edge_id in self.edges
+        }
+        kept = (new.get("data") or {}).get("models") or {}
+        if any(isinstance(m, str) and m not in kept for m in assigned):
+            raise validation_error(
+                "models",
+                "Cannot remove an edge model when there are edges of that type "
+                "assigned to the profile",
+                code="DS00000021",
+            )
 
     def _is_profile_device_settings(self, row: dict[str, Any]) -> bool:
         """Whether *row* is the device settings module of a configuration.
