@@ -10,7 +10,8 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceSfpDsl,
 )
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import Remove, Set, diff
+from pyvelo.engine import layers
+from pyvelo.engine.diff import Remove, Set, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -21,7 +22,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
@@ -459,14 +460,37 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     s, t = strip_secrets(root, s), strip_secrets(root, t)
     doc = document(root, diff(root, s, t, scope), s, scope)
     judged()
-    changes = diff(root, t, target(root, doc, s, ctx=Context(scope)), scope)
+    read = target(root, doc, s, ctx=Context(scope))
+    changes = diff(root, t, read, scope)
     if changes and all(_numeric_text_read_as_number(e) for e in changes):
         event("a numeric string read back as a number (pinned)")
         return
     if changes and all(_removed_empty_visibility_read_as_empty(e) for e in changes):
         event("a stored empty lan visibility removed reads back empty (pinned)")
         return
+    if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
+        event("only hidden markers differ (a document cannot state them)")
+        return
     assert changes == ()
+
+
+def _only_hidden_markers(
+    root: Object, scope: Scope, t: Json, read: Json, edit: object
+) -> bool:
+    if not isinstance(edit, Set) or not (edit.before is ABSENT or edit.after is ABSENT):
+        return False
+    held, side = (t, edit.before) if edit.after is ABSENT else (read, edit.after)
+    place = place_at(root, held, edit.path, scope)
+    if place is None:
+        return False
+    if place.field is not None and layers.is_marker(place.field):
+        return True
+    hidden = (
+        {f.wire for f in place.node.fields if layers.is_marker(f)}
+        if isinstance(place.node, Object)
+        else set[str]()
+    )
+    return is_dict(side) and bool(side) and set(side) <= hidden
 
 
 def _removed_empty_visibility_read_as_empty(edit: object) -> bool:
