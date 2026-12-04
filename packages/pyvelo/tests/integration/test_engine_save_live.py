@@ -38,7 +38,6 @@ from pyvelo.client.engine_save import (
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
-from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -1701,13 +1700,22 @@ class Scenario:
                     listed.move(tag("c"), after=tag("b"))
         message: str
         try:
-            _ = await save_draft(client, target, draft)
-        except (ModuleWriteError, VcoError) as error:
-            message = failure_text(error) or type(error).__name__
+            saved = await save_draft(client, target, draft)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
-            return
+            found = () if saved is None else refusals(saved.findings)
+            if found:
+                message = f"DocumentError {found[0].rule}"
+            elif saved is not None and saved.failed is not None:
+                error = saved.failed[1]
+                message = (
+                    failure_text(error) or type(error).__name__
+                    if isinstance(error, ModuleWriteError | VcoError)
+                    else type(error).__name__
+                )
+            else:
+                return
         pytest.fail(
             f"the change made through the client was refused: {message}", pytrace=False
         )

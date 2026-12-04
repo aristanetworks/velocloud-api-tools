@@ -20,8 +20,6 @@ from engine_save_support import (
 from hub_helpers import HUB_B
 from pyvelo.client.engine_save import (
     ConfigurationDraft,
-    ConfigurationPlan,
-    ModuleTarget,
     edit_configuration,
     plan_configuration_document,
     plan_draft,
@@ -30,6 +28,7 @@ from pyvelo.client.engine_save import (
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
+from pyvelo.client.plan_send import ConfigurationPlan, ModuleTarget
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.draft import DraftClosed, UnitKey
 from pyvelo.engine.findings import refusals

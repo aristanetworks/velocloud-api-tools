@@ -47,7 +47,6 @@ from pyvelo.client.engine_save import (
 from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.client.plan_send import ModuleTarget
-from pyvelo.client.schemas import NetworkSegment
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
