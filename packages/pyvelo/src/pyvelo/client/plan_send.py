@@ -321,7 +321,6 @@ class _Sender:
     ids: dict[str, Json] = field(default_factory=dict[str, Json])
     versions: dict[int, Json] = field(default_factory=dict[int, Json])
     sent: dict[int, Sent] = field(default_factory=dict[int, Sent])
-    read_backs: set[int] = field(default_factory=set[int])
     read: Mapping[str, Json] | None = None
     was_read: bool = False
 
@@ -405,17 +404,22 @@ class _Sender:
             row = await self.insert(step, cast("dict[str, Any] | None", refs))
         else:
             row = await self.update(step, module_id, version, refs)
+        sent_version = version
         version = row.get("version") if is_dict(row) else None
         if self.read is not None and changes(step.module) == frozenset({step.module}):
             self.read = {**self.read, step.module: version}
         else:
             self.read = None
-        if self.was_read:
-            self.read_backs.add(number)
         stored = row.get("data") if is_dict(row) else None
         before = self.data.get(step.module, self.planned.units[step.module].raw)
         edits = diff(root, before, step.data, scope)
         checked = check(root, edits, step.data, stored, scope)
+        if not self.was_read and checked.lost and not checked.held:
+            raise ConfigConflictError(
+                cast("int", module_id),
+                sent_version if isinstance(sent_version, str) else "",
+                "the VCO answered with the module unchanged",
+            )
         self.data[step.module] = stored
         self.versions[number] = version
         return Sent(step, row, checked)
@@ -451,7 +455,7 @@ class _Sender:
             answer = await self.client.update_configuration_module(
                 request, level=self.level
             )
-        except (ConfigConflictError, httpx.TimeoutException):
+        except httpx.TimeoutException:
             answer = None
         row = None if answer is None else _row(answer)
         if (
@@ -579,26 +583,32 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
         replan=replan,
     )
     steps = _steps(chosen)
+    rounds = [n for n, each in enumerate(chosen.plan.rounds) for _ in each]
     sender = _Sender(client, target, chosen, steps)
     failed: tuple[Step, BaseException] | None = None
     not_sent: list[Step] = []
     stale: list[str] = []
     held_back: set[str] = set()
     waiting: set[str] = set()
+    unsent_rounds: set[int] = set()
     for number, step in enumerate(steps):
         module = step.module if isinstance(step, ModuleStep) else None
-        if module in held_back:
-            if module not in stale:
-                stale.append(module)
+        if module in held_back and module not in stale:
+            stale.append(module)
+        if (
+            failed is not None
+            or module in held_back
+            or module in waiting
+            or (module is None and any(r < rounds[number] for r in unsent_rounds))
+        ):
             not_sent.append(step)
-            continue
-        if failed is not None or module in waiting:
-            not_sent.append(step)
+            unsent_rounds.add(rounds[number])
             continue
         try:
             done = await sender.send(number, step)
         except _NotSendable:
             not_sent.append(step)
+            unsent_rounds.add(rounds[number])
             if module is not None:
                 waiting.add(module)
             continue
@@ -611,7 +621,6 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
             module is not None
             and checked is not None
             and (checked.lost or checked.server)
-            and number in sender.read_backs
         ):
             held_back.add(module)
     return SaveResult(

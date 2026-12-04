@@ -19,6 +19,7 @@ from pyvelo.client.engine_save import (
     plan_configuration_document,
     save_module_document,
 )
+from pyvelo.client.exceptions import ConfigConflictError
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -359,6 +360,57 @@ async def test_a_lost_answer_with_another_writers_change_stops_the_unit_as_stale
     assert not result.ok
     ds_writes = [p for m, p in sends(client) if m == UPDATE and p["id"] == DS_ID]
     assert len(ds_writes) == 1
+
+
+def another_writer_before_the_first_write(client: MockVcoClient) -> None:
+    update = client.update_configuration_module
+    changed: list[bool] = []
+
+    async def write_after_another_writer(*args: Any, **kwargs: Any) -> Any:
+        if not changed:
+            changed.append(True)
+
+            def edit(row: dict[str, Any]) -> None:
+                row["data"]["segments"][0]["vpn"]["edgeToEdge"] = True
+
+            client.store.other_writer(DS_ID, edit)
+        return await update(*args, **kwargs)
+
+    client.update_configuration_module = write_after_another_writer  # pyright: ignore[reportAttributeAccessIssue] (another writer between the guard and the first write)
+
+
+async def test_a_version_refusal_stops_the_save_before_any_later_step() -> None:
+    client = await hub_world()
+    client.store.conditional_check = True
+    planned = await three_rounds(client)
+    another_writer_before_the_first_write(client)
+    result = await send_plan(client, PROFILE, planned)
+    steps = steps_of(planned)
+    assert result.failed is not None
+    assert result.failed[0] is steps[0]
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.sent == ()
+    assert result.not_sent == tuple(steps[1:])
+    assert not result.ok
+    methods = [m for m, _ in client.store.requests]
+    assert ENABLE not in methods
+    assert [p["id"] for m, p in sends(client) if m == UPDATE] == [DS_ID]
+
+
+async def test_a_stale_answer_from_a_vco_with_its_check_off_stops_the_save_and_keeps_the_other_writers_change(  # noqa: E501 (a long test name)
+) -> None:
+    client = await hub_world()
+    planned = await three_rounds(client)
+    another_writer_before_the_first_write(client)
+    result = await send_plan(client, PROFILE, planned)
+    steps = steps_of(planned)
+    assert result.failed is not None
+    assert result.failed[0] is steps[0]
+    assert result.not_sent == tuple(steps[1:])
+    assert not result.ok
+    assert ENABLE not in [m for m, _ in client.store.requests]
+    assert [p["id"] for m, p in sends(client) if m == UPDATE] == [DS_ID]
+    assert client.store.rows[DS_ID]["data"]["segments"][0]["vpn"]["edgeToEdge"]
 
 
 async def test_a_failed_step_stops_the_save_and_lists_what_was_not_sent() -> None:
