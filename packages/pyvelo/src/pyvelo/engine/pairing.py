@@ -1042,12 +1042,16 @@ class _ScalarIndex:
         self._at = _positions(self._held)
 
 
+type _Group = tuple[tuple[Place | None, ...], dict[Hashable, list[int]]]
+
+
 @final
 class ListKeys:
     __slots__ = (
         "_at",
         "_counts",
         "_fold",
+        "_groups",
         "_keys",
         "_numbers",
         "_numeric",
@@ -1081,6 +1085,7 @@ class ListKeys:
             if token is not None:
                 self._at.setdefault(token, []).append(index)
         self._scalars: dict[_Read, _ScalarIndex] = {}
+        self._groups: dict[tuple[int, ...], _Group] | None = None
 
     def _probe(self, places: tuple[Place, ...], key: KeyValue) -> Hashable | None:
         parts = key if isinstance(key, tuple) else (key,)
@@ -1101,11 +1106,60 @@ class ListKeys:
         return None if self._places is None else self._probe(self._places, key)
 
     def _scanned(self, key: KeyValue) -> bool:
-        return self._places is None or (self._numbers > 0 and _numeric_text(key))
+        return self._numbers > 0 and _numeric_text(key)
+
+    def _grouped(self, items: Sequence[Json]) -> dict[tuple[int, ...], _Group]:
+        if self._groups is None:
+            self._groups = {}
+            item_at = _item(self._place)
+            for index, item in enumerate(items):
+                token = self._tokens[index]
+                if token is None:
+                    continue
+                reads = [read_attr(item_at, item, p) for p in self._paths]
+                at = tuple(None if r is None else r[0] for r in reads)
+                kind = tuple(0 if p is None else id(p.field) for p in at)
+                group = self._groups.setdefault(kind, (at, {}))
+                group[1].setdefault(token, []).append(index)
+        return self._groups
+
+    def _matching(self, items: Sequence[Json], key: KeyValue) -> tuple[int, ...]:
+        if self._scanned(key):
+            return tuple(_matches(self._place, items, key, self._scope))
+        if self._places is not None:
+            return self._holding_by_token(key)
+        parts = key if isinstance(key, tuple) else (key,)
+        if len(parts) != len(self._paths):
+            return ()
+        found: list[int] = []
+        for at, positions in self._grouped(items).values():
+            probed = _key_token(
+                _key(
+                    [
+                        None
+                        if place is None
+                        else _scalar(place, part, self._scope, fold=self._fold)
+                        for place, part in zip(at, parts, strict=True)
+                    ],
+                    self._paths,
+                    self._optional,
+                )
+            )
+            found.extend(positions.get(probed, ()))
+        return tuple(sorted(found))
+
+    def _holding_by_token(self, key: KeyValue) -> tuple[int, ...]:
+        token = self._token(key)
+        if token is None:
+            return ()
+        if self._at is not None:
+            return tuple(self._at.get(token, ()))
+        return tuple(i for i, held in enumerate(self._tokens) if held == token)
 
     def find(self, items: Sequence[Json], key: KeyValue) -> int | None:
-        if self._scanned(key):
-            return index_of(self._place, items, key, self._scope)
+        if self._places is None or self._scanned(key):
+            found = self._matching(items, key)
+            return found[0] if len(found) == 1 else None
         token = self._token(key)
         if token is None or self._counts[token] != 1:
             return None
@@ -1123,14 +1177,7 @@ class ListKeys:
         return tuple(self._held_scalars(items, key, alt_of))
 
     def _holding(self, items: Sequence[Json], key: KeyValue) -> tuple[int, ...]:
-        if self._scanned(key):
-            return tuple(_matches(self._place, items, key, self._scope))
-        token = self._token(key)
-        if token is None:
-            return ()
-        if self._at is not None:
-            return tuple(self._at.get(token, ()))
-        return tuple(i for i, held in enumerate(self._tokens) if held == token)
+        return self._matching(items, key)
 
     def _held_scalars(
         self, items: Sequence[Json], wanted: KeyValue | None, read: _Read
@@ -1175,9 +1222,12 @@ class ListKeys:
         key = self._keys[index]
         if key is None:
             return AtStep(index)
-        if self._scanned(key):
-            found = index_of(self._place, items, key, self._scope)
-            return ItemStep(key) if found == index else AtStep(index)
+        if self._places is None or self._scanned(key):
+            return (
+                ItemStep(key)
+                if self._matching(items, key) == (index,)
+                else AtStep(index)
+            )
         token = self._token(key)
         if (
             token is not None
@@ -1201,6 +1251,7 @@ class ListKeys:
         self._rekey(items, index)
 
     def _rekey(self, items: Sequence[Json], index: int) -> None:
+        self._groups = None
         self._forget(index)
         self._keys[index] = key_of(self._place, items[index], self._scope)
         token = self._tokens[index] = _key_token(self._keys[index])
@@ -1225,6 +1276,7 @@ class ListKeys:
     def pop(self, index: int) -> None:
         self._forget(index)
         self._at = None
+        self._groups = None
         for found in self._scalars.values():
             found.pop(index)
         del self._keys[index]
@@ -1233,6 +1285,7 @@ class ListKeys:
 
     def move(self, source: int, target: int) -> None:
         self._at = None
+        self._groups = None
         for found in self._scalars.values():
             found.move(source, target)
         self._keys.insert(target, self._keys.pop(source))

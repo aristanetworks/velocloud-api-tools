@@ -75,6 +75,7 @@ COS = _list_place(WanData, "links", "classes_of_service", "classes_of_service")
 NTP = _list_place(DeviceSettingsData, "ntp", "servers")
 FIXED_IP = _list_place(DeviceSettingsData, "lan", "networks", "fixed_ips")
 LAN_INTERFACES = _list_place(DeviceSettingsData, "lan", "interfaces")
+ROUTED = _list_place(DeviceSettingsData, "routed_interfaces")
 SCOPE = Scope(layer="profile", module="QOS")
 DEVICE = Scope(layer="edge", module="deviceSettings")
 WAN = Scope(layer="edge", module="WAN")
@@ -683,3 +684,23 @@ def test_a_list_index_kept_through_writes_selects_as_a_fresh_scan(
             assert keys.selection(items, wanted) == selection(
                 RULES, items, wanted, SCOPE
             )
+
+
+def test_a_list_with_no_one_key_field_steps_every_item_in_linear_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert pairing.key_fields(ROUTED) is None
+    size = 400
+    items: list[Json] = [{"name": f"GE{i}", "segmentId": -1} for i in range(size)]
+    keys = ListKeys(ROUTED, items, DEVICE)
+    calls: list[int] = []
+    original = pairing.key_of
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(1)
+        return original(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(pairing, "key_of", counted)
+    steps = [keys.step(items, i) for i in range(size)]
+    assert steps == [ItemStep(f"GE{i}") for i in range(size)]
+    assert len(calls) <= 2 * size
