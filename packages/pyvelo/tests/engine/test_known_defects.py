@@ -8,6 +8,7 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.change import three_way
+from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.derive import client_refs, plan_rows
 from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
@@ -38,7 +39,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lasting_ids,
 )
 
-from .document_support import EDGE_QOS, QOS, css_config, qos
+from .document_support import EDGE_QOS, PROFILE_QOS, QOS, built_rule, css_config, qos
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
 from .test_draft_layers import c6_holds, reads_back
@@ -829,6 +830,26 @@ def test_a_name_another_items_id_spells_still_selects_its_item() -> None:
     strict=True,
     raises=AssertionError,
     reason=(
+        "a check fault, atypical: a rule whose VCO-issued ID is changed plans a "
+        "remove and an add of one name; with the remove left out of what is "
+        "stored, the check reports the add lost and the remove held"
+    ),
+)
+def test_a_rule_given_another_id_has_its_dropped_remove_reported_lost() -> None:
+    held = qos(built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}))
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"})
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = apply(QOS, edits[1:], held, PROFILE_QOS)
+    assert check(QOS, edits, sent, stored, PROFILE_QOS).lost == edits[:1]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
         "a reading fault, atypical: a document giving a stored CSS section with no "
         "provider its provider builds that object with its default ref, which the "
         "document never stated; the document laws leave this shape out"
@@ -1168,3 +1189,25 @@ def test_a_responder_renamed_since_the_before_is_removed_when_left_out() -> None
     segment = cast("Any", change.payload)["segments"][0]
     kept = segment.get("routes", {}).get("icmpResponders", [])
     assert [r for r in kept if r.get("logicalId") == logical_id] == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a check fault, atypical: items added, moved or removed in a list with no "
+        "item identity cannot be told apart, so the check reports every such edit "
+        "in that list lost when any one is"
+    ),
+)
+def test_one_dropped_add_in_a_list_with_no_item_identity_is_the_only_loss() -> None:
+    root, scope = DS, Scope("edge", "deviceSettings")
+    inside: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
+    outside: Json = {"type": "dest", "outsideCidrIp": "11.0.0.0"}
+    held: Json = _ds(_seg(0, nat={"dualRules": []}))
+    wanted: Json = _ds(_seg(0, nat={"dualRules": [inside, outside]}))
+    edits = diff(root, held, wanted, scope)
+    assert len(edits) == 2
+    sent = apply(root, edits, held, scope)
+    stored = apply(root, edits[:1], held, scope)
+    assert check(root, edits, sent, stored, scope).lost == edits[1:]

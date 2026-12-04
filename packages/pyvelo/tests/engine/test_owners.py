@@ -160,6 +160,7 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
         f"{ENGINE}.emit",
         f"{ENGINE}.views",
         f"{ENGINE}.draft",
+        f"{ENGINE}.check",
     } <= set(sources)
     assert {
         OWNER_OF["HubRole"],
