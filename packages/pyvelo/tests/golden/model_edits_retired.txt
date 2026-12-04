@@ -3,8 +3,8 @@ packages/pyvelo/tests/config/test_apply_detached.py retire: apply refuses a modu
 packages/pyvelo/tests/config/test_backhaul_apply.py port: a QoS rule's new backhaul hub gets its service row for the segment, or the save is refused
 packages/pyvelo/tests/config/test_backhaul_refs_state.py port: a save writes the backhaul row of a QoS rule's hub and refuses a hub with no service
 packages/pyvelo/tests/config/test_backhaul_without_hub.py port: a QoS rule that backhauls and names no hub is refused before anything is sent
-packages/pyvelo/tests/config/test_concurrent_use.py port: two saves of one configuration at once write each module once
-packages/pyvelo/tests/config/test_config_state.py retire: ConfigState snapshots and its field-change detection
+packages/pyvelo/tests/config/test_concurrent_use.py port: two saves of one configuration at once write each module once, and a cancelled save releases the state
+packages/pyvelo/tests/config/test_config_state.py retire: ConfigState snapshots and its field-change detection; port: validation warnings (their defaults, and a warning at a segment names it)
 packages/pyvelo/tests/config/test_domain_validators.py port: duplicate rule names, overlapping networks and unknown interfaces are refused at their place
 packages/pyvelo/tests/config/test_firewall_ownership.py port: an edge firewall section is copied from the profile, localized or inherited as a whole group
 packages/pyvelo/tests/config/test_helpers.py port: confirm_save shows the plan it is given
@@ -36,16 +36,16 @@ packages/pyvelo/tests/integration/test_config_save_live.py retire: live checks o
 packages/pyvelo/tests/integration/test_intent_save_live.py retire: live checks of the ConfigPipeline save, replaced by the lab checklist
 packages/pyvelo/tests/integration/test_revert_live.py retire: live checks of a revert of a new module, replaced by the lab checklist
 packages/pyvelo/tests/test_backhaul_refs.py retire: the backhaul row a QoS rule's hub derives through the model diff
-packages/pyvelo/tests/test_configuration_accessors.py retire: mutable_data gives an independent model copy
+packages/pyvelo/tests/test_configuration_accessors.py port: typed module accessors, get_module, missing-module and wrong-class errors (the mutable-data copy goes)
 packages/pyvelo/tests/test_css_sites.py port: an edit beside the cloud security sites leaves a site without credentials as read
 packages/pyvelo/tests/test_defaults_repair.py port: a QoS profile segment's four defaults are paired, and the missing ones repaired from the template
 packages/pyvelo/tests/test_derive_refs.py retire: ref rows derived by difference of the model's declared owners
 packages/pyvelo/tests/test_detached.py retire: objects a save replaced refuse assignment and merge_patch
 packages/pyvelo/tests/test_ds_model_wire.py port: device settings NSD routes and retyped fields are sent as stored beside an edit
-packages/pyvelo/tests/test_effective.py retire: the effective view of the layered models and Owned's intents
+packages/pyvelo/tests/test_effective.py port: an edge's effective values and where each comes from
 packages/pyvelo/tests/test_equal_values.py port: a value given back equal to what is stored plans nothing
 packages/pyvelo/tests/test_error_copies.py port: write errors keep their attributes and message through pickle and copy
-packages/pyvelo/tests/test_firewall_layers.py port: the firewall's kinds, groups and display defaults as declared
+packages/pyvelo/tests/test_firewall_layers.py port: the value an unset firewall field shows: its template default at the profile, and nothing held at an edge that stores none
 packages/pyvelo/tests/test_firewall_markers.py retire: the firewall's keyed merge and override flag markers on the model
 packages/pyvelo/tests/test_firewall_scenarios.py port: firewall ownership: inherited sections stay absent, local false is kept, the stateful group goes whole
 packages/pyvelo/tests/test_fixed_list_check.py port: a change to a fixed part of the QoS defaults is refused
@@ -63,7 +63,7 @@ packages/pyvelo/tests/test_names.py port: a path and a value as pyvelo shows the
 packages/pyvelo/tests/test_new_item_ids.py port: an item the caller builds gets a new ID and a parsed item keeps the one it read
 packages/pyvelo/tests/test_operations.py port: configuration operations send the raw payload with its version and raise on an error field
 packages/pyvelo/tests/test_owned.py retire: Owned's encodings, intents and coupled groups
-packages/pyvelo/tests/test_qos_layers.py port: the QoS module's kinds and display defaults as declared
+packages/pyvelo/tests/test_qos_layers.py port: the value an unset QoS field shows at the profile
 packages/pyvelo/tests/test_qos_rule_ids.py port: a QoS rule's ID is the VCO's, and a rule added is sent without one
 packages/pyvelo/tests/test_qos_rule_match.py port: a QoS rule match is written with the address fields of its IP version only
 packages/pyvelo/tests/test_qos_scenarios.py port: QoS ownership: the CoS mapping and rate limit are localized, inherited or written whole
