@@ -1122,3 +1122,63 @@ def test_a_route_with_a_text_prefix_deleted_later_is_gone_from_the_composition()
     gone = {"nsdV6": {key: {"_op": "delete"}}}
     second = cast("Json", {"segments": {'"Global Segment"': {"routes": gone}}})
     _later_level_holds(scope, s, first, second)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a composer fault, atypical: an IPv6 static route whose prefix is not a "
+        "number, stated by its key beside a stored route of another gateway, is "
+        "added at a place the documents do not state; the composition law leaves "
+        "this shape out"
+    ),
+)
+def test_a_static_route_with_a_text_prefix_added_by_its_key_changes_nothing_else() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+
+    def route(gateway: str) -> Json:
+        return {
+            "destination": "2001:db8:2::",
+            "netmask": "A72",
+            "sourceIp": "x y14",
+            "gateway": gateway,
+            "cidrPrefix": "Ab76",
+            "wanInterface": "",
+            "icmpProbeLogicalId": None,
+        }
+
+    segment = {"segmentId": 0, "name": "Segment 2", "type": "REGULAR"}
+    s = cast(
+        "Json",
+        {"segments": [{"segment": segment, "routes": {"staticV6": [route("e")]}}]},
+    )
+    stated_route = {k: v for k, v in route("a").items() if k != "gateway"}
+    key = '"2001:db8:2::",Ab76,"a.b21",""'
+    first = cast(
+        "Json",
+        {"segments": {'"Segment 2"': {"routes": {"staticV6": {key: stated_route}}}}},
+    )
+    second = cast("Json", {})
+    held = target(DS, compose(DS, first, second), s, ctx=Context(scope))
+    between = target(DS, first, s, ctx=Context(scope))
+    assert c8d_outside(DS, scope, (first, second), (s, between, held)) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: an edge lan visibility stored as an empty "
+        "object and then removed reads back as an empty object; the "
+        "document-of-edits law leaves this shape out"
+    ),
+)
+def test_an_empty_lan_visibility_removed_reads_back_absent() -> None:
+    scope = Scope("edge", "deviceSettings")
+    s = cast("Json", {"lan": {"visibility": {}}})
+    t = cast("Json", {"lan": {}})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()

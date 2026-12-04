@@ -1090,7 +1090,7 @@ def test_c8b_the_later_level_holds(case: Pair) -> None:
 
 
 def _route_with_a_text_prefix(edit: Edit) -> bool:
-    item = edit.item if isinstance(edit, Remove) else None
+    item = edit.item if isinstance(edit, Add | Remove) else None
     prefix = item.get("cidrPrefix") if is_dict(item) else None
     return isinstance(prefix, str) and not prefix.isdigit()
 
@@ -1134,6 +1134,9 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     left = [e for e in outside if not fills_a_default_ref(root, held, e, ctx.scope)]
     if len(left) < len(outside):
         event("a built object given its default ref (a pinned defect)")
+    if left and all(_route_with_a_text_prefix(e) for e in left):
+        event("a route whose prefix is not a number, added by its key (pinned)")
+        return
     assert left == []
 
 

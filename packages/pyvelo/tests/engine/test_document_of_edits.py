@@ -463,7 +463,19 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     if changes and all(_numeric_text_read_as_number(e) for e in changes):
         event("a numeric string read back as a number (pinned)")
         return
+    if changes and all(_removed_empty_visibility_read_as_empty(e) for e in changes):
+        event("a stored empty lan visibility removed reads back empty (pinned)")
+        return
     assert changes == ()
+
+
+def _removed_empty_visibility_read_as_empty(edit: object) -> bool:
+    return (
+        isinstance(edit, Set)
+        and edit.path == Path((FieldStep("lan"), FieldStep("visibility")))
+        and edit.before is ABSENT
+        and edit.after == {}
+    )
 
 
 def _numeric_text_read_as_number(edit: object) -> bool:
