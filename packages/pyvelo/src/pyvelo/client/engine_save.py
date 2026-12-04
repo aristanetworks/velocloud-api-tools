@@ -78,7 +78,6 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
-from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
 from pyvelo.engine.segments import segment_id
 from pyvelo.engine.views import profile_view
@@ -977,7 +976,7 @@ _SENT_DRAFTS = frozenset({"QOS", "firewall"})
 
 async def save_draft(
     client: VcoClientProtocol, target: ModuleTarget, draft: ConfigurationDraft
-) -> ModuleWrite[AnyStoredModule] | None:
+) -> SaveResult | None:
     """Write the one QoS or firewall module a draft changed; ``None`` if none."""
     documents = draft.documents()
     if len(documents) > 1:
