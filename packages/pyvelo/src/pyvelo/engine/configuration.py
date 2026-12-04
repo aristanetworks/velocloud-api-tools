@@ -304,15 +304,24 @@ def _held_hub(
 
 
 def _hub_refs(
-    refs: dict[str, Json], edits: Sequence[RoleEdit], unit: Unit, facts: Facts
+    refs: dict[str, Json],
+    edits: Sequence[RoleEdit],
+    unit: Unit,
+    facts: Facts,
+    stored: Mapping[RoleKey, Json],
 ) -> dict[str, Json]:
     enabled = {edit.key: edit.after for edit in edits if edit.after is not None}
+    held = {
+        key: role
+        for key, role in stored.items()
+        if not any(edit.key == key and edit.after is None for edit in edits)
+    } | enabled
     disabled = {
         (edit.key.hub, edit.key.segment_id)
         for edit in edits
         if edit.after is None and edit.key.role == "hub"
     }
-    added = hub_rows(enabled, unit.id, facts)
+    added = hub_rows(enabled, unit.id, facts, held)
     served = {
         (segment, fact.logical_id.lower()): hub
         for (segment, hub), fact in facts.hub_services.items()
@@ -435,6 +444,7 @@ def _records(
     rows: Mapping[str, RowPlan],
     payloads: Mapping[str, Json],
     roles: Sequence[RoleEdit],
+    stored_roles: Mapping[RoleKey, Json],
 ) -> tuple[dict[str, tuple[Edit, ...]], dict[str, Json]]:
     pending: dict[str, tuple[Edit, ...]] = {}
     records: dict[str, Json] = {}
@@ -446,7 +456,7 @@ def _records(
         if found:
             pending[module] = found
         if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
-            refs = _hub_refs(dict(refs), roles, unit, planning.facts)
+            refs = _hub_refs(dict(refs), roles, unit, planning.facts, stored_roles)
         records[module] = _record(unit, planning.configuration_id, refs)
     return pending, records
 
@@ -502,7 +512,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     roles = _roles(planning, payloads, stored_roles, in_use)
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings), ends=payloads)
-    pending, records = _records(planning, rows, payloads, roles)
+    pending, records = _records(planning, rows, payloads, roles, stored_roles)
     planned = schedule(
         pending,
         roles,

@@ -394,9 +394,12 @@ def _row_roles(key: RoleKey, roles: Mapping[RoleKey, Json]) -> Json:
 
 
 def hub_rows(
-    roles: Mapping[RoleKey, Json], module_id: int | None, facts: Facts
+    roles: Mapping[RoleKey, Json],
+    module_id: int | None,
+    facts: Facts,
+    held: Mapping[RoleKey, Json] | None = None,
 ) -> Mapping[RowKey, Json]:
-    """The ref row each hub list item implies, as the VCO writes it on an enable."""
+    """The ref row each hub list item implies, with every role *held* gives its hub."""
     rows: dict[RowKey, Json] = {}
     for key in sorted(roles):
         entry = roles[key]
@@ -412,6 +415,9 @@ def hub_rows(
         row["segmentObjectId"] = entry.get("segmentObjectId")
         row["segmentLogicalId"] = entry.get("segmentLogicalId")
         if kind == "edge":
-            row["data"] = {"logicalId": key.hub, "roles": _row_roles(key, roles)}
+            row["data"] = {
+                "logicalId": key.hub,
+                "roles": _row_roles(key, roles if held is None else held),
+            }
         rows[RowKey(ref, key.hub, key.segment_id)] = row
     return rows

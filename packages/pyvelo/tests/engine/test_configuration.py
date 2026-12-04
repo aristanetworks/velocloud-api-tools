@@ -569,8 +569,9 @@ def _settings_plan(
     refs: Mapping[str, Json],
     documents: Mapping[str, Json],
     roles: Mapping[RoleKey, Json] | None = None,
+    bridges: tuple[Any, ...] = (),
 ) -> Plan:
-    settings: Json = {"segments": [ds_with_vpn(GLOBAL, hubs=listed)]}
+    settings: Json = {"segments": [ds_with_vpn(GLOBAL, hubs=listed, bridges=bridges)]}
     units = {
         "deviceSettings": Unit(
             "deviceSettings", IDS["deviceSettings"], 5, settings, refs
@@ -616,6 +617,24 @@ def test_a_listed_hub_with_no_row_and_no_role_gets_no_row() -> None:
     assert [s for s in flat(found) if isinstance(s, CallStep)] == []
     assert written.refs is not None
     assert HUB_ROWS not in written.refs
+
+
+def test_an_added_hubs_row_carries_the_roles_it_already_holds() -> None:
+    bridge = RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "bridge")
+    documents: Json = {"deviceSettings": {"segments": {GLOBAL[1]: hub_added(HUB_A)}}}
+    assert isinstance(documents, dict)
+    found = _settings_plan(
+        (), {}, documents, {bridge: _role_of(HUB_A)}, (HUB_A,)
+    )
+    written = _settings_written(found)
+    assert written.refs is not None
+    rows: Any = written.refs[HUB_ROWS]
+    (row,) = rows
+    assert row["data"]["roles"] == {
+        "edgeHub": True,
+        "edgeToEdgeBridge": True,
+        "backHaulEdge": False,
+    }
 
 
 def test_a_disabled_hub_drops_its_row_and_keeps_the_others() -> None:
