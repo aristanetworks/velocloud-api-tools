@@ -379,6 +379,18 @@ def guest_of(state: ConfigState) -> str | None:
     return None
 
 
+def hubs_of(state: ConfigState, name: str) -> list[str]:
+    unit = state.units.get("deviceSettings")
+    raw = cast("dict[str, Any]", unit.raw) if unit is not None else {}
+    for entry in raw.get("segments") or []:
+        if (entry.get("segment") or {}).get("name") == name:
+            listed = ((entry.get("vpn") or {}).get("edgeToEdgeHub") or {}).get(
+                "vpnHubs"
+            )
+            return [str(hub.get("logicalId")).lower() for hub in listed or []]
+    return []
+
+
 async def round_kinds(pipeline: ConfigPipeline, state: ConfigState) -> list[list[str]]:
     return [
         [
@@ -430,24 +442,21 @@ async def test_l6_l7_a_hub_added_to_a_segment_and_removed_again(
                 }
             }
         }
-        removed: Document = {
-            "segments": {
-                guest: {
-                    "vpn": {
-                        "hub_edges": {
-                            "enabled": False,
-                            "vpn_hubs": {key: {"_op": "delete"}},
-                        }
-                    }
-                }
-            }
-        }
-        for label, document, verb in (
-            ("L6", added, "enable"),
+
+        def removed(state: ConfigState) -> Document:
+            hub_edges: dict[str, Any] = {"vpn_hubs": {key: {"_op": "delete"}}}
+            if hubs_of(state, guest) == [key.lower()]:
+                hub_edges["enabled"] = False
+            return {"segments": {guest: {"vpn": {"hub_edges": hub_edges}}}}
+
+        for label, document_of, verb in (
+            ("L6", lambda _: added, "enable"),
             ("L7", removed, "disable"),
         ):
+            current = await load()
+            document = document_of(current)
             state = await pipeline.apply(
-                await load(), cast("Json", document), at="deviceSettings"
+                current, cast("Json", document), at="deviceSettings"
             )
             kinds = await round_kinds(pipeline, state)
             record(capsys, f"{label} rounds: {kinds}")
