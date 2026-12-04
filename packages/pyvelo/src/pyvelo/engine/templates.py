@@ -34,6 +34,19 @@ TABLE: Final[tuple[Declared, ...]] = (
         "segments[*].outbound",
         "firewall/templates/outbound_rule.json",
     ),
+    Declared(
+        "deviceSettings",
+        "both",
+        "segments[*].bgp.neighbors",
+        "device_settings/templates/bgp_neighbor.json",
+    ),
+    Declared(
+        "deviceSettings",
+        "both",
+        "segments[*].bgp.v6Detail.neighbors",
+        "device_settings/templates/bgp_v6_neighbor.json",
+    ),
+    Declared("WAN", "edge", "links", "wan/templates/link.json"),
 )
 
 
@@ -62,12 +75,12 @@ def _steps(text: str) -> tuple[str, ...]:
 def loaded(file: str) -> Template:
     text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
     data = cast("dict[str, Json]", json.loads(text))
-    variants = cast("dict[str, Json]", data["variants"])
-    drop = cast("dict[str, list[str]]", variants["drop"])
+    variants = cast("dict[str, Json] | None", data.get("variants"))
+    drop = {} if variants is None else cast("dict[str, list[str]]", variants["drop"])
     change = cast("dict[str, dict[str, Json]] | None", data.get("family_change"))
     return Template(
         cast("dict[str, Json]", data["template"]),
-        _steps(cast("str", variants["at"])),
+        () if variants is None else _steps(cast("str", variants["at"])),
         {value: tuple(_steps(path) for path in paths) for value, paths in drop.items()},
         None if change is None else _family_change(change),
     )

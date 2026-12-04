@@ -1,4 +1,4 @@
-# engine_save_parity: 118 lines: old_accident 34, order 0, slice_defect 33, template 51
+# engine_save_parity: 119 lines: old_accident 34, order 0, slice_defect 33, template 52
 packages/pyvelo/tests/config/test_backhaul_apply.py::test_an_edge_rule_on_a_new_qos_module_inserts_its_backhaul_row	QOS	edge	-	slice_defect	wire-dump document: server_owned
 packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	QOS	edge	data.segments[Global Segment]	template	3e01e026
 packages/pyvelo/tests/config/test_concurrent_use.py::test_two_saves_at_once_insert_a_new_module_once	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
@@ -13,7 +13,7 @@ packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_new_segment_by_name_takes_the_profiles_descriptor[True-guest]	firewall	edge	data.segments[Guest]	template	d366b119
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_profile_target_apply_adds_a_rule	firewall	profile	data.segments[Global Segment].outbound[block]	template	735d5ff2
 packages/pyvelo/tests/config/test_layered_save_scenarios.py::test_segment_key_in_another_case_edits_the_segment_it_names	firewall	edge	data.segments[Global Segment].outbound[x]	template	63555b9f
-packages/pyvelo/tests/config/test_patch_real_models.py::test_a_patch_inside_inherited_bgp_is_listed_on_the_plan_and_copies_nothing	deviceSettings	edge	data.segments[Global Segment].bgp.neighbors	slice_defect	5b334881
+packages/pyvelo/tests/config/test_patch_real_models.py::test_a_patch_inside_inherited_bgp_is_listed_on_the_plan_and_copies_nothing	deviceSettings	edge	data.segments[Global Segment].bgp.neighbors	slice_defect	f4e31372
 packages/pyvelo/tests/config/test_pipeline_apply.py::test_once_a_save_wrote_its_entry_the_segment_is_the_edges_own	firewall	edge	data.segments[Guest]	template	88fc2361
 packages/pyvelo/tests/config/test_pipeline_e2e.py::test_full_e2e_load_apply_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
 packages/pyvelo/tests/config/test_pipeline_load.py::test_two_loads_are_two_reads_and_a_second_load_sees_the_save	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
@@ -103,7 +103,8 @@ packages/pyvelo/tests/config/test_write_back.py::test_a_module_inserted_is_updat
 packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no_longer_new	QOS	edge	data.segments[Global Segment]	template	3e01e026
 packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no_longer_new	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_firewall_rule_gets_its_id_from_the_vco	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	old_accident	d78af4d3
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	old_accident	948cc10b
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	template	95bf14ef
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_an_added_rule_stored_in_another_place_is_redone_as_a_move	firewall	edge	data.segments[Global Segment].outbound[x]	template	63555b9f
 packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_the_rules_of_a_lost_added_segment_are_redone_in_it	deviceSettings	profile	-	slice_defect	refused: exists
 packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[an_added_segment]	QOS	profile	data.segments[Guest]	template	710ad759

@@ -9,7 +9,7 @@ from pyvelo.engine.document import Context, nest, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
-from pyvelo.engine.schema import Object, check_value
+from pyvelo.engine.schema import MODULE_ROOTS, Object, check_value, schema_of
 from pyvelo.engine.templates import TABLE, Template, template_for, templated
 
 from .document_support import (
@@ -439,13 +439,26 @@ def test_the_template_given_is_a_copy() -> None:
     assert "name" not in template_of(qos_place(), PROFILE_QOS)
 
 
-@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.module)
+@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_every_declared_row_names_a_list_of_its_module_and_a_data_file(
     row: templates.Declared,
 ) -> None:
     pattern = templates.pattern(row.module, row.place)
     assert pattern.steps[-1] == FieldStep(row.place.rsplit(".", 1)[-1])
     assert is_dict(templates.loaded(row.file).rule)
+
+
+def declared_item(row: templates.Declared) -> Place:
+    place = root_place(schema_of(MODULE_ROOTS[row.module]))
+    for text in row.place.split("."):
+        name = text.removesuffix("[*]")
+        assert isinstance(place.node, Object)
+        found = place.node.by_key(name)
+        assert found is not None
+        place = field_place(place, found)
+        if text != name:
+            place = item_place(place, AtStep(0))
+    return item_place(place, AtStep(0))
 
 
 def _unknown_keys(obj: Object, rule: Json, prefix: str = "") -> list[str]:
@@ -462,14 +475,14 @@ def _unknown_keys(obj: Object, rule: Json, prefix: str = "") -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.module)
+@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_every_template_key_is_a_field_of_the_rule(row: templates.Declared) -> None:
-    item = {"QOS": qos_place, "firewall": firewall_place}[row.module]().node
+    item = declared_item(row).node
     assert isinstance(item, Object)
     assert _unknown_keys(item, templates.loaded(row.file).rule) == []
 
 
-@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.module)
+@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_a_template_holds_no_name_id_or_address_of_a_real_system(
     row: templates.Declared,
 ) -> None:
@@ -490,7 +503,8 @@ def test_the_variants_of_a_template_name_keys_the_template_holds() -> None:
         for paths in loaded.drops.values():
             for steps in paths:
                 assert at(loaded.rule, ".".join(steps)) is not ABSENT
-        assert at(loaded.rule, ".".join(loaded.switch)) is not ABSENT
+        if loaded.switch:
+            assert at(loaded.rule, ".".join(loaded.switch)) is not ABSENT
 
 
 def test_the_list_of_added_rules_keeps_its_order_and_each_one_is_complete() -> None:

@@ -1,0 +1,8 @@
+{
+  "template": {
+    "inboundFilter": {"ids": []},
+    "outboundFilter": {"ids": []},
+    "maxHop": "1",
+    "defaultRouteFilterIds": ["sameAsOutbound"]
+  }
+}
