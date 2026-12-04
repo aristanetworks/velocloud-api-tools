@@ -1,8 +1,9 @@
 """Load a configuration, apply documents and drafts to it, plan it and save it."""
 
 import contextlib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from typing import Literal, final
 
 from pyvelo.client.engine_save import (
@@ -44,9 +45,17 @@ class StateDraft(ConfigurationDraft):
 
     __slots__: tuple[str, ...] = ("state",)
 
-    def __init__(self, draft: Draft, state: ConfigState, ctx: Context) -> None:
-        """A draft over *state*'s units."""
-        super().__init__(draft, state.units, state.profile_units, ctx)
+    def __init__(
+        self, draft: Draft, state: ConfigState, ends: Mapping[str, Json], ctx: Context
+    ) -> None:
+        """A draft over *state*'s units, each applied module at its planned end."""
+        own = {
+            module: replace(unit, raw=ends[module])
+            if module in state.documents and module in ends
+            else unit
+            for module, unit in state.units.items()
+        }
+        super().__init__(draft, own, state.profile_units, ctx)
         self.state: ConfigState | None = None
 
 
@@ -160,8 +169,9 @@ class ConfigPipeline:
     @contextlib.asynccontextmanager
     async def _edited(self, state: ConfigState) -> AsyncGenerator[StateDraft]:
         ctx = Context(names=state.names, route_services=state.facts)
+        ends = self.plan(state, in_use="warn").plan.ends if state.documents else {}
         with edit(ctx, secrets=state.secrets) as draft:
-            made = StateDraft(draft, state, ctx)
+            made = StateDraft(draft, state, ends, ctx)
             yield made
         applied = state
         for module, document in made.documents().items():
@@ -181,17 +191,20 @@ class ConfigPipeline:
         expect: ConfigurationPlan | None = None,
         in_use: InUse = "refuse",
     ) -> SaveResult:
-        """Plan the state's documents and send the plan's rounds."""
+        """Plan the state's documents, reading what they need, and send the rounds."""
 
         async def replan() -> ConfigurationPlan:
             fresh = await load_configuration(self._client, state.target)
             _, planned = await self._read(fresh, dict(state.documents), in_use=in_use)
             return planned
 
+        _, planned = await self._read(
+            state.loaded, dict(state.documents), in_use=in_use
+        )
         return await send_plan(
             self._client,
             state.target,
-            self.plan(state, in_use=in_use),
+            planned,
             expect=expect,
             replan=replan,
             secrets=state.secrets,

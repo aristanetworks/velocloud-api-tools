@@ -52,6 +52,7 @@ type DocumentRule = Literal[
     "both_changed",
     "item_incomplete",
     "vco_generated",
+    "reference_not_secret",
 ]
 
 

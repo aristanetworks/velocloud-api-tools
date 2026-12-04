@@ -1,20 +1,22 @@
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
-from engine_save_support import world
+from engine_save_support import in_global, world
 from pyvelo.client.plan_send import ConfigurationPlan
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import PlanRefused
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.testing import MockVcoClient
 from refs_helpers import CONFIG, DS_ID
+from segment_helpers import GLOBAL
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.root import EdgeSnmp
     from pyvelo.engine.json import Json
 
 SECRET: Final = "s3cret-community"
+ENCRYPTED: Final = "{ENCRYPTED}abc"
 UPDATE: Final = "configuration/updateConfigurationModule"
 COMMUNITY: Final = Path(
     (FieldStep("snmp"), FieldStep("snmpv2c"), FieldStep("community"))
@@ -94,3 +96,35 @@ async def test_a_literal_secret_read_from_a_document_is_refused() -> None:
     (found,) = caught.value.findings
     assert (found.rule, found.path) == ("literal_secret", COMMUNITY)
     assert SECRET not in repr(caught.value.findings)
+
+
+async def test_a_reference_at_a_field_that_is_no_secret_is_refused() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    key = state.secrets.put(SECRET)
+    stated = in_global("rules", {"web": {"match": {"sip": {"_secret": key}}}})
+    with pytest.raises(PlanRefused) as caught:
+        _ = await pipeline.apply(state, stated, at="QOS")
+    (found,) = caught.value.findings
+    assert found.rule == "reference_not_secret"
+    assert found.path == Path(
+        (
+            FieldStep("segments"),
+            ItemStep(GLOBAL[1]),
+            FieldStep("rules"),
+            ItemStep("web"),
+            FieldStep("match"),
+            FieldStep("sip"),
+        )
+    )
+
+
+async def test_a_stored_encrypted_value_restated_applies_and_plans_no_write() -> None:
+    client = with_snmp(world())
+    client.store.rows[DS_ID]["data"]["snmp"]["snmpv2c"]["community"] = ENCRYPTED
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    restated: Json = {"snmp": {"snmpv2c": {"community": ENCRYPTED}}}
+    state = await pipeline.apply(state, restated, at="deviceSettings")
+    assert pipeline.plan(state).plan.rounds == ()

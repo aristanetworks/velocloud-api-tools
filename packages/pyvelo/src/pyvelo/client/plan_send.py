@@ -51,6 +51,7 @@ from pyvelo.engine.secrets import (
     MASK,
     SecretProvider,
     filled,
+    is_mask,
     masked,
     reference_key,
     restored,
@@ -290,7 +291,12 @@ def _find(
     path, secrets = at
     if is_dict(value):
         key = reference_key(value)
-        if key is not None and secrets is not None and key in secrets:
+        if (
+            key is not None
+            and secrets is not None
+            and key in secrets
+            and is_mask(marked)
+        ):
             return
         if "_placeholder" in value or "_secret" in value:
             found.append(path)
@@ -422,7 +428,11 @@ class _Sender:
         if not step.insert and (not isinstance(version, str) or not version):
             raise VersionRequiredError(step.module, unconditional=False)
         self.was_read = False
-        data = step.data if self.secrets is None else filled(step.data, self.secrets)
+        data = (
+            step.data
+            if self.secrets is None
+            else filled(step.data, masked(root, step.data, scope), self.secrets)
+        )
         if step.insert:
             row = await self.insert(step, data, cast("dict[str, Any] | None", refs))
         else:

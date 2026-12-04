@@ -19,6 +19,7 @@ from pyvelo.engine.schema import Field, List, Map, Node, Object, Tuple, Union
 
 MASK: Final = "***"
 REFERENCE: Final = "_secret"
+ENCRYPTED: Final = "{ENCRYPTED}"
 
 
 @final
@@ -65,14 +66,23 @@ def reference_key(value: Value) -> str | None:
     return None
 
 
-def filled(payload: Json, provider: SecretProvider) -> Json:
+def filled(payload: Json, marked: Json, provider: SecretProvider) -> Json:
+    """*payload* with each reference *marked* as a secret replaced by its value."""
     key = reference_key(payload)
-    if key is not None:
+    if key is not None and is_mask(marked) and key in provider:
         return provider.value(key)
     if is_dict(payload):
-        return {name: filled(item, provider) for name, item in payload.items()}
+        below = marked if is_dict(marked) else {}
+        return {
+            name: filled(item, below.get(name), provider)
+            for name, item in payload.items()
+        }
     if is_list(payload):
-        return [filled(item, provider) for item in payload]
+        held = marked if is_list(marked) and len(marked) == len(payload) else None
+        return [
+            filled(item, None if held is None else held[index], provider)
+            for index, item in enumerate(payload)
+        ]
     return payload
 
 
@@ -87,6 +97,7 @@ def _literals(value: Json, marked: Json, path: Path, found: list[Path]) -> None:
         is_mask(marked)
         and not (is_mask(value) or is_reference(value))
         and value not in (None, "")
+        and not (isinstance(value, str) and value.startswith(ENCRYPTED))
     ):
         found.append(path)
 

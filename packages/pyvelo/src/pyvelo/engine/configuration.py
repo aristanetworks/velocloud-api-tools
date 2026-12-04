@@ -466,13 +466,13 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         if m not in MODULE_ROOTS
     )
     first = {m: planning.row(m) for m in units if m in documents}
-    if refusals(planning.findings):
-        return Plan((), tuple(planning.findings))
     payloads = {m: row.payload for m, row in first.items() if row is not None}
+    if refusals(planning.findings):
+        return Plan((), tuple(planning.findings), ends=payloads)
     rows = _rows(planning, payloads, first)
     roles = _roles(planning, payloads, stored_roles, in_use)
     if refusals(planning.findings):
-        return Plan((), tuple(planning.findings))
+        return Plan((), tuple(planning.findings), ends=payloads)
     pending, records = _records(planning, rows, payloads, roles)
     planned = schedule(
         pending,
@@ -486,6 +486,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         (*planning.findings, *planned.findings),
         planned.must_precede,
         planned.exclusive,
+        payloads,
     )
 
 

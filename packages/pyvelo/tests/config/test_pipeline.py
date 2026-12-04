@@ -1,5 +1,6 @@
 import copy
 import uuid
+from collections.abc import Sequence
 from typing import Any, Final, cast
 
 import pytest
@@ -16,7 +17,7 @@ from engine_save_support import (
 )
 from hub_helpers import HUB_A, ds_with_vpn
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
-from pyvelo.client.plan_send import PlanChanged
+from pyvelo.client.plan_send import PlanChanged, Sent
 from pyvelo.client.schemas import NetworkSegment
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.engine.contracts import CallStep, ModuleStep
@@ -62,6 +63,13 @@ GUEST_WITH_HUB: Final[Any] = {
         }
     }
 }
+
+
+def written(sent: Sequence[Sent]) -> list[str]:
+    return [
+        each.step.module if isinstance(each.step, ModuleStep) else each.step.method
+        for each in sent
+    ]
 
 
 def methods(client: MockVcoClient) -> list[str]:
@@ -211,6 +219,65 @@ async def test_a_draft_and_an_apply_on_one_module_compose_in_order(
         state = draft.state
     assert dscp(state, pipeline, "web") == (9 if draft_first else 5)
     assert dscp(state, pipeline, "voice") == 7
+
+
+async def test_a_draft_that_sets_the_stored_value_after_an_apply_wins() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load(EDGE_ID)
+    stored = [
+        r["match"]["dscp"]
+        for r in global_rules(cast("Any", state.units["QOS"].raw), "rules")
+        if r["name"] == "web"
+    ]
+    state = await pipeline.apply(
+        state, in_global("rules", {"web": {"match": {"dscp": 9}}}), at="QOS"
+    )
+    async with pipeline.edit(state) as draft:
+        web = items(draft.qos.segment(GLOBAL_NAME).rules)["web"]
+        assert web.match.dscp == 9
+        web.match.dscp = stored[0]
+    assert draft.state is not None
+    assert pipeline.plan(draft.state).plan.rounds == ()
+
+
+async def test_a_draft_edits_a_rule_an_earlier_apply_added() -> None:
+    client = world(issue_rule_ids=True)
+    pipeline = ConfigPipeline(client)
+    rule = qos_rule("video", "e")
+    del rule["ruleLogicalId"], rule["name"]
+    added = in_global("rules", {"video": {**rule, "_position": {"after": "voice"}}})
+    state = await pipeline.apply(await pipeline.load_profile(CONFIG), added, at="QOS")
+    async with pipeline.edit(state) as draft:
+        items(draft.qos.segment(GLOBAL_NAME).rules)["video"].match.dscp = 3
+    assert draft.state is not None
+    assert dscp(draft.state, pipeline, "video") == 3
+    result = await pipeline.save(draft.state)
+    assert result.ok
+    names = global_rules(stored_data(client, "profile", "QOS"), "rules")
+    assert [(r["name"], r["match"]["dscp"]) for r in names][1] == ("video", 3)
+
+
+async def test_a_state_given_a_document_saves_as_one_the_document_was_applied_to() -> (
+    None
+):
+    applied_world = await hub_world()
+    applied_pipeline = ConfigPipeline(applied_world)
+    applied = await applied_pipeline.apply(
+        await applied_pipeline.load_profile(CONFIG),
+        GUEST_WITH_HUB,
+        at="deviceSettings",
+    )
+    expected = await applied_pipeline.save(applied)
+    given_world = await hub_world()
+    given_pipeline = ConfigPipeline(given_world)
+    given = (await given_pipeline.load_profile(CONFIG)).with_document(
+        "deviceSettings", GUEST_WITH_HUB
+    )
+    result = await given_pipeline.save(given)
+    assert result.ok
+    assert written(result.sent) == written(expected.sent)
+    assert any(isinstance(sent.step, CallStep) for sent in result.sent)
 
 
 async def test_plan_reads_nothing() -> None:

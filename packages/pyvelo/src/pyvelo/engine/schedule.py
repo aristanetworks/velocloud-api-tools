@@ -1,5 +1,5 @@
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.emit import (
@@ -35,6 +35,7 @@ class Plan:
     findings: tuple[Finding, ...]
     must_precede: tuple[tuple[tuple[int, int], ...], ...] = ()
     exclusive: tuple[tuple[Exclusive, ...], ...] = ()
+    ends: Mapping[str, Json] = field(default_factory=dict, compare=False, repr=False)
 
 
 def schedule(

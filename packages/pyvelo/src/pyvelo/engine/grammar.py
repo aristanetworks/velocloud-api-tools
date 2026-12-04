@@ -505,6 +505,8 @@ def _field(
         found = _secret(place, value)
         if found is not None:
             return found
+    elif is_reference(value):
+        return Refused("reference_not_secret", value)
     if value is None:
         return Null(place.path, None if scope is None else null_reads_as(field, scope))
     return parse_value(place, value, scope)
