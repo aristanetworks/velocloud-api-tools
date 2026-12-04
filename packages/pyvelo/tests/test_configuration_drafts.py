@@ -223,6 +223,18 @@ async def test_save_draft_of_two_modules_raises() -> None:
     assert updates(client) == []
 
 
+async def test_save_draft_of_device_settings_raises_and_sends_nothing() -> None:
+    client = world()
+    hub_b_on_a_profile_without_global(client)
+    target = TARGETS["profile"]
+    async with edit_configuration(client, target) as draft:
+        draft.device_settings.segment(GUEST_NAME).vpn.enabled = True
+    assert set(draft.documents()) == {"deviceSettings"}
+    with pytest.raises(ValueError, match="deviceSettings"):
+        _ = await save_draft(client, target, draft)
+    assert updates(client) == []
+
+
 async def test_a_draft_whose_block_raises_gives_no_documents() -> None:
     client, target = world(), TARGETS["profile"]
     held: list[ConfigurationDraft] = []

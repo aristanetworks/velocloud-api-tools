@@ -978,10 +978,13 @@ async def plan_draft(
     )
 
 
+_SENT_DRAFTS = frozenset({"QOS", "firewall"})
+
+
 async def save_draft(
     client: VcoClientProtocol, target: ModuleTarget, draft: ConfigurationDraft
 ) -> ModuleWrite[AnyStoredModule] | None:
-    """Write the one module a draft changed; ``None`` when it changed nothing."""
+    """Write the one QoS or firewall module a draft changed; ``None`` if none."""
     documents = draft.documents()
     if len(documents) > 1:
         raise ValueError(
@@ -991,4 +994,9 @@ async def save_draft(
     if not documents:
         return None
     ((module, document),) = documents.items()
+    if module not in _SENT_DRAFTS:
+        raise ValueError(
+            f"the draft changes {module}: plan_draft plans it, and drafts of"
+            f" {module} are planned but not yet sent"
+        )
     return await save_module_document(client, target, module, document)
