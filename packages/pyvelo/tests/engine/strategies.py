@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigZscalerIpsec,
 )
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import EditError, Set, apply, diff, diff_at
+from pyvelo.engine.diff import Edit, EditError, Set, apply, diff, diff_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -33,6 +33,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import (
+    default_of,
     is_owned,
     is_readded,
     new_item_id_field,
@@ -75,9 +76,11 @@ from pyvelo.engine.schema import (
     Union,
     Whole,
     check_value,
+    node_objects,
     schema_of,
 )
 from pyvelo.engine.secrets import is_secret
+from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
     declaration,
@@ -712,14 +715,16 @@ def _stored_at(
 
 
 def _generic_ike_key_read_as_zscaler(
-    root: Object, steps: tuple[Step, ...], s: Json, scope: Scope
+    root: Object, steps: tuple[Step, ...], s: Json, t: Json, scope: Scope
 ) -> bool:
     if len(steps) < 3 or not all(isinstance(x, FieldStep) for x in steps[-3:]):
         return False
     config, ike, key = cast("tuple[FieldStep, FieldStep, FieldStep]", steps[-3:])
     if (config.wire, ike.wire) != ("config", "IKEPROP"):
         return False
-    found = _stored_at(root, steps[:-2], s, scope)
+    found = _stored_at(root, steps[:-2], s, scope) or _stored_at(
+        root, steps[:-2], t, scope
+    )
     if found is None:
         return False
     place, stored = found
@@ -736,12 +741,41 @@ def _generic_ike_key_read_as_zscaler(
     )
 
 
+def _v6_static_route_destination(steps: tuple[Step, ...]) -> bool:
+    wires = [x.wire for x in steps[-5:] if isinstance(x, FieldStep)]
+    return (
+        len(steps) >= 5
+        and isinstance(steps[-2], ItemStep)
+        and wires == ["routes", "staticV6", "destination"]
+    )
+
+
+def fills_a_default_ref(
+    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
+) -> bool:
+    if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
+        return False
+    if not is_dict(edit.after) or "ref" not in edit.after:
+        return False
+    ref = edit.after["ref"]
+    if not any(
+        (field := obj.by_key("ref")) is not None and default_of(field, scope) == ref
+        for found in fields_at(root, edit.path)
+        for obj in node_objects(found.node)
+    ):
+        return False
+    rest = {k: v for k, v in edit.after.items() if k != "ref"}
+    return held.unheld([Set(edit.path, edit.before, rest)]) == []
+
+
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
+    if error.rule == "duplicate" and _v6_static_route_destination(error.path.steps):
+        return True
     if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
-        root, error.path.steps, s, scope
+        root, error.path.steps, s, t, scope
     ):
         return True
     if error.rule == "invalid":

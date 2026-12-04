@@ -62,6 +62,7 @@ from .strategies import (
     PROPERTY_SETTINGS,
     documents,
     fields_at,
+    fills_a_default_ref,
     patches,
     strip_secrets,
 )
@@ -315,7 +316,11 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
         event("a profile object built with edge-only fields (a pinned defect)")
         return
     judged()
-    assert found.unheld(edits) == []
+    unheld = found.unheld(edits)
+    left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
+    if len(left) < len(unheld):
+        event("a built object given its default ref (a pinned defect)")
+    assert left == []
 
 
 def _builds_edge_only(root: Object, edit: Edit) -> bool:
