@@ -1,0 +1,80 @@
+{
+  "rewrites": [
+    {
+      "module": "deviceSettings",
+      "layer": "profile",
+      "path": "segments[].ecmp",
+      "stored": {
+        "override": true,
+        "enabledForNSD": false,
+        "enabledForInterface": false,
+        "maximumPaths": 2,
+        "loadSharing": {
+          "hashParams": {
+            "srcIp": true,
+            "destIp": true,
+            "srcPort": true,
+            "destPort": true,
+            "protocol": true
+          }
+        },
+        "asPathMultipathRelax": false
+      },
+      "source": "stated by Nick, 2026-11-28"
+    }
+  ],
+  "errors": [
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "stale version",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {
+              "code": "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED",
+              "path": "configuration.updateConfigurationModule"
+            }
+          ],
+          "warning": []
+        }
+      },
+      "source": "store, before recording"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "module not found",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {
+              "code": "UPDATE_CONFIGURATION_MODULE_0002",
+              "path": "configuration.updateConfigurationModule"
+            }
+          ],
+          "warning": []
+        }
+      },
+      "source": "store, before recording"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "missing key",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [{"path": "configuration.updateConfigurationModule"}],
+          "warning": []
+        }
+      },
+      "source": "store, before recording"
+    }
+  ]
+}

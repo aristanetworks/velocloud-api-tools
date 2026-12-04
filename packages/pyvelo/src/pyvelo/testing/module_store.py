@@ -52,7 +52,6 @@ from typing import Any, cast
 import httpx
 from pydantic import MISSING
 
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
@@ -60,6 +59,8 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.core import ConfigContext
+from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
+from pyvelo.testing.answers import stored_as
 from pyvelo.testing.fixtures import make_jsonrpc_response
 
 type StoreHook = Callable[[dict[str, Any], dict[str, Any] | None], None]
@@ -68,6 +69,7 @@ changes the first in place."""
 
 _FIRST_VERSION = 1_700_000_000_000
 _FIXED_TIME = "2024-01-01T00:00:00.000Z"
+_EDGE_CONFIGURATION = "Edge Specific Profile"
 _UPDATE_PATH = "configuration.updateConfigurationModule"
 _INSERT_PATH = "configuration.insertConfigurationModule"
 _DELETE_PATH = "configuration.deleteConfigurationModule"
@@ -496,7 +498,7 @@ class ModuleStore:
                 )
             return copy.deepcopy(row) if self._returns_data(params) else {"rows": 0}
         new = copy.deepcopy(row)
-        new["data"] = copy.deepcopy(data)
+        new["data"] = stored_as(row["name"], self._layer(row["configurationId"]), data)
         if "refs" in update:
             self._replace_refs(new, update["refs"])
         elif self._processor_applies(row, data):
@@ -528,7 +530,7 @@ class ModuleStore:
             "version": self._new_version(),
             "metadata": None,
             "name": name,
-            "data": copy.deepcopy(data),
+            "data": stored_as(name, self._layer(configuration_id), data),
         }
         if params.get("refs"):
             self._replace_refs(row, params["refs"], module_id=module_id)
@@ -997,6 +999,17 @@ class ModuleStore:
                 and target["id"] not in kept
             ):
                 self._delete_object(target["id"])
+
+    def _layer(self, config_id: int) -> str | None:
+        """The layer of configuration *config_id*; None where the store cannot tell."""
+        if any(config_id == edge for edge, _ in self.stacks.values()):
+            return "edge"
+        if any(config_id == profile for _, profile in self.stacks.values()):
+            return "profile"
+        name = self.configurations.get(config_id, {}).get("name")
+        if name is None:
+            return None
+        return "edge" if name == _EDGE_CONFIGURATION else "profile"
 
     def _is_profile_device_settings(self, row: dict[str, Any]) -> bool:
         """Whether *row* is the device settings module of a configuration.

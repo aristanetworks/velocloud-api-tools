@@ -18,7 +18,7 @@ import re
 import signal
 import uuid
 from collections.abc import Callable, Generator
-from typing import Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import httpx
 import live_support as live
@@ -67,6 +67,7 @@ from pyvelo.testing import (
     make_jsonrpc_response,
     make_module_json,
     make_transport,
+    stored_as,
 )
 from refs_helpers import (
     DNS_A,
@@ -78,6 +79,9 @@ from refs_helpers import (
     segment_row,
     service_row,
 )
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 DS = Name.DEVICE_SETTINGS
 
@@ -1373,7 +1377,8 @@ def ds_lab() -> FakeLab:
         "lan": {"networks": [dict(NETWORK)], "interfaces": []},
         "segments": [segment_entry(0, "Global Segment", SEG0, dns=dns(), css={})],
     }
-    fake.module(4, 20, "deviceSettings", data)
+    stored = stored_as("deviceSettings", "profile", cast("Json", data))
+    fake.module(4, 20, "deviceSettings", cast("dict[str, Any]", stored))
     fake.store.rows[4]["refs"] = {
         SEGMENT: segment_row(0, SEG0_OBJECT, SEG0),
         VNFS_EDGE: {
