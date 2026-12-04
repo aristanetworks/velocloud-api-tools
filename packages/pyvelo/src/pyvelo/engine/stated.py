@@ -13,7 +13,16 @@ from pyvelo.engine.grammar import (
     unparse,
     wire_json,
 )
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -98,6 +107,9 @@ class StatedPlaces:
     unpositioned: frozenset[Path] = frozenset()
     list_values: frozenset[Path] = frozenset()
     formerly: tuple[tuple[Path, Path], ...] = ()
+    deleted: Mapping[Path, tuple[Json, ...]] = field(
+        default_factory=dict[Path, tuple[Json, ...]]
+    )
 
     @property
     def owned(self) -> frozenset[Path]:
@@ -133,6 +145,10 @@ class StatedPlaces:
             self.unpositioned | other.unpositioned,
             self.list_values | other.list_values,
             tuple(dict.fromkeys((*self.formerly, *other.formerly))),
+            {
+                path: (*self.deleted.get(path, ()), *other.deleted.get(path, ()))
+                for path in {**self.deleted, **other.deleted}
+            },
         )
 
     def says(self, path: Path) -> bool:
@@ -294,7 +310,13 @@ class StatedPlaces:
             return True
         if isinstance(edit, Move):
             return path in self.positioned
-        return path in self.removed
+        return path in self.removed or self._deleted(edit, above)
+
+    def _deleted(self, edit: Remove, above: Path) -> bool:
+        """Whether a removal named by position takes an item the document deletes."""
+        if not isinstance(edit.path.steps[-1], AtStep):
+            return False
+        return any(same_json(edit.item, item) for item in self.deleted.get(above, ()))
 
     def _set(self, path: Path, before: Value, after: Value) -> bool:
         gone = isinstance(before, Absent) or isinstance(after, Absent)
@@ -481,6 +503,9 @@ class _Walk:
     unpositioned: set[Path] = field(default_factory=set[Path])
     list_values: set[Path] = field(default_factory=set[Path])
     formerly: list[tuple[Path, Path]] = field(default_factory=list[tuple[Path, Path]])
+    deleted: dict[Path, tuple[Json, ...]] = field(
+        default_factory=dict[Path, tuple[Json, ...]]
+    )
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
@@ -510,6 +535,7 @@ class _Walk:
             frozenset(self.unpositioned),
             frozenset(self.list_values),
             tuple(dict.fromkeys(self.formerly)),
+            dict(self.deleted),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -647,6 +673,7 @@ class _Walk:
             self.positioned.add(here.path)
         if entry.op == "delete":
             self.removed.add(here.path)
+            self.deleted[at.path] = (*self.deleted.get(at.path, ()), stored[index])
         if entry.op == "delete" or entry.body is None:
             return
         if entry.op == "replace":

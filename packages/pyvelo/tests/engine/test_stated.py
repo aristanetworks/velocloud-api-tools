@@ -342,3 +342,13 @@ def test_a_keyed_list_value_with_an_item_of_no_key_holds_the_whole_list() -> Non
     reading = read_document(root, doc, stored, ctx=Context(scope))
     edits = plan_edits(root, stored, reading, scope)
     assert stated(root, doc, stored, scope).unheld(edits) == []
+
+
+def test_a_removal_named_by_position_is_held_only_for_the_item_deleted() -> None:
+    s = qos(rule("x", ruleLogicalId="x"), rule("A"))
+    doc = nest(RULES, {"A": {"_op": "delete"}, "x": {"name": "A"}})
+    found = stated(QOS, doc, s, PROFILE_QOS)
+    first, second = (Path((*RULES.steps, AtStep(i))) for i in (0, 1))
+    assert found.holds(Remove(second, rule("A")))
+    assert not found.holds(Remove(second, rule("B")))
+    assert not found.holds(Remove(first, rule("A", ruleLogicalId="x")))
