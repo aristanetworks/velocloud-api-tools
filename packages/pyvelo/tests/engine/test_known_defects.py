@@ -1083,3 +1083,40 @@ def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin() -> None:
         segment.cos_mapping.localize()
         segment.segment.segment_id = 1
     c6_holds(d, UnitKey("QOS", "edge"), schema_of(QosData[Edge]), raw, profile)
+
+
+_NETWORK_FLAG_REASON = (
+    "a flag fault: the legacy flag rule turns flags on for profile documents and "
+    "reads an added item differently from the same item read again, so a profile "
+    "document that replaces a LAN network by a list value turns its override flag "
+    "on when read again; the VCO never reads this flag on a profile, and flags set "
+    "only by edge documents replace the rule; the law that a document read "
+    "twice plans nothing leaves this shape out"
+)
+
+
+def _replaced_network_read_again(network: Json) -> None:
+    scope = Scope("profile", "deviceSettings")
+    segment: Json = {
+        "segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    }
+    stored: Json = {
+        "lan": {"networks": [{"name": "", "vlanId": 412, "segmentId": 0}]},
+        "segments": [segment],
+    }
+    doc: Json = {"lan": {"_exact": {"networks": [network]}}}
+    first = read_document(DS, doc, stored, ctx=Context(scope))
+    t = apply(DS, plan_edits(DS, stored, first, scope), stored, scope)
+    again = read_document(DS, doc, t, ctx=Context(scope))
+    assert plan_edits(DS, t, again, scope) == ()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_NETWORK_FLAG_REASON)
+def test_a_profile_network_replaced_by_a_list_value_reads_twice_alike() -> None:
+    _replaced_network_read_again({"name": "", "vlanId": 97, "segmentId": 0})
+
+
+@pytest.mark.xfail(strict=True, raises=DocumentError, reason=_NETWORK_FLAG_REASON)
+def test_a_profile_network_replaced_with_its_flag_off_reads_twice_alike() -> None:
+    network: Json = {"name": "", "vlanId": 97, "segmentId": 0, "override": False}
+    _replaced_network_read_again(network)
