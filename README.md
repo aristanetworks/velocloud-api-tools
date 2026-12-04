@@ -139,8 +139,8 @@ The [configuration guide](packages/pyvelo/CONFIGURATION.md) covers the patch for
 
 ```bash
 uv sync --all-packages
-scripts/check.sh              # everything CI runs: lint, types, test
-scripts/check.sh test         # or pick steps: lint | types | test
+scripts/check.sh              # everything CI runs: lint, types, test, slow
+scripts/check.sh test         # or pick steps: lint | types | test | slow
 scripts/check.sh fix          # ruff check --fix + ruff format
 ```
 
