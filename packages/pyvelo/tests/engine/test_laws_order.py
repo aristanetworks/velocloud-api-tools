@@ -207,6 +207,7 @@ def _waited_in(
         if any(
             case.jobs[i].creates & {*w.needs_before, *w.needs_at_write}
             or any(f in w.deletes for f, _ in case.jobs[i].stops_pointing)
+            or set(case.jobs[i].needs_before) & set(w.deletes)
             for w in later
         )
     }
