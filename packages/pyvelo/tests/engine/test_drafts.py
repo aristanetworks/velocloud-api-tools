@@ -978,3 +978,29 @@ def test_a_refused_whole_read_of_an_added_rule_rolls_its_write_back(
         assert raised.value.rule == "invalid"
     assert d.edits() == only.edits()
     assert d.working(QOS_PROFILE) == only.working(QOS_PROFILE)
+
+
+@pytest.mark.parametrize("how", ["extend", "+="])
+def test_a_refused_item_of_an_extend_leaves_the_list_as_it_was(how: str) -> None:
+    raw: Json = {"segments": [{"segment": {"name": "a", "segmentId": 0}}]}
+    new = QosSegment[Profile].model_validate({"segment": {"name": "c", "segmentId": 5}})
+    taken = QosSegment[Profile].model_validate(
+        {"segment": {"name": "b", "segmentId": 0}}
+    )
+    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
+        del items(qos.segments)["a"]
+
+        def grow() -> None:
+            if how == "extend":
+                qos.segments.extend([new, taken])
+            else:
+                qos.segments += [new, taken]
+
+        with pytest.raises(DocumentError) as raised:
+            grow()
+        assert raised.value.rule == "not_expressible"
+        assert raised.value.path == Path(
+            (FieldStep("segments"), ItemStep("a"), FieldStep("segment"))
+        ).child(FieldStep("name"))
+        assert list(qos.segments) == []
+    assert names(d.edits()[QOS_PROFILE]) == ["Remove"]

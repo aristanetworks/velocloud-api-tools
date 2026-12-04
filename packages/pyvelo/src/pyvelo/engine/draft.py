@@ -989,7 +989,9 @@ class _Unit:
         return found
 
     def added(self, at: At, index: int, item: Json) -> int:
-        item = self.as_stored(at.place, at.profile(), item)
+        return self.placed(at, index, self.as_stored(at.place, at.profile(), item))
+
+    def placed(self, at: At, index: int, item: Json) -> int:
         items, keys = list_keys(at)
         after = None if index == 0 else keys.step(items, index - 1)
         self.change(at, Add(at.place.path, item, after))
@@ -1013,8 +1015,9 @@ class _Unit:
         for i, item in enumerate(made):
             self.refuse_held(at, item, list_keys(at))
             self.refuse_held(at, item, batch, skip=i)
-        for item in made:
-            _ = self.added(at, len(list_keys(at)[0]), item)
+        stored = [self.as_stored(at.place, at.profile(), item) for item in made]
+        for item in stored:
+            _ = self.placed(at, len(list_keys(at)[0]), item)
 
     def add_item(self, at: At, value: object, options: Mapping[str, object]) -> int:
         before = cast("str | None", options.get("before"))
