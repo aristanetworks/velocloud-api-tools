@@ -241,40 +241,6 @@ def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
 
 
-_NEIGHBOR_ID = "00000000-0000-0000-0000-000000000001"
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault: the composer pairs the first document's statement on a "
-        "neighbor against the second document's list value by address, while the "
-        "reading pairs by ID, so a rename by the list value drops the first "
-        "document's edit"
-    ),
-)
-def test_an_edit_beside_a_list_value_that_renames_its_item_by_id_is_kept() -> None:
-    ctx = Context(Scope("edge", "deviceSettings"))
-    neighbor: Json = {
-        "neighborIp": "10.0.0.1",
-        "neighborAS": "65000",
-        "id": _NEIGHBOR_ID,
-    }
-    stored: Json = {
-        "segments": [
-            {"segment": {"segmentId": 0, "name": "g"}, "bgp": {"neighbors": [neighbor]}}
-        ]
-    }
-    p: Json = {
-        "segments": {"g": {"bgp": {"neighbors": {"10.0.0.1": {"neighborAS": "65001"}}}}}
-    }
-    renamed: Json = {"neighborIp": "10.0.0.9", "id": _NEIGHBOR_ID}
-    q: Json = {"segments": {"g": {"bgp": {"neighbors": [renamed]}}}}
-    in_turn = target(DS, q, target(DS, p, stored, ctx=ctx), ctx=ctx)
-    assert target(DS, compose(DS, p, q), stored, ctx=ctx) == in_turn
-
-
 _HUB = "00000000-0000-0000-0000-000000000000"
 
 
@@ -735,16 +701,6 @@ def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states(
     assert stated(root, doc, stored, scope).unheld(edits) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a document giving a BGP neighbour, named by its id, a new neighbour "
-        "address and another changed field: the change of that field is sent "
-        "under the new address, and what the document states does not hold it; "
-        "the law draws leave this shape out until it is fixed"
-    ),
-)
 def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
     neighbour_id = "00000000-0000-0000-0000-000000005e3d"

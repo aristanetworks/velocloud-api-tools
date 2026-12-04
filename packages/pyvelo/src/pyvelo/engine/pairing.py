@@ -12,7 +12,7 @@ from pyvelo.engine.normalize import (
     canon,
     field_names,
     fixed_record,
-    new_item_id_field,
+    identity_id_field,
     normalize,
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
@@ -151,7 +151,7 @@ def _alt_path(place: Place, item: Json) -> str | None:
     chosen = variant(place, item)
     if chosen is None or not isinstance(chosen.node, Object):
         return None
-    field = new_item_id_field(chosen.node)
+    field = identity_id_field(chosen.node)
     return None if field is None else field.attr
 
 

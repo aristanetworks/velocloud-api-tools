@@ -40,8 +40,8 @@ from pyvelo.engine.json import (
 from pyvelo.engine.normalize import (
     default_of,
     fixed_record,
+    identity_id_field,
     is_owned,
-    new_item_id_field,
     own_order,
     strip_owned,
 )
@@ -129,7 +129,7 @@ def _identity_attrs(place: Place, item_at: Place, item: Json) -> list[str]:
             attrs.append(node.identity.alt)
     chosen = place_variant(item_at, item)
     if chosen is not None and isinstance(chosen.node, Object):
-        id_field = new_item_id_field(chosen.node)
+        id_field = identity_id_field(chosen.node)
         if id_field is not None:
             attrs.append(id_field.attr)
     return attrs

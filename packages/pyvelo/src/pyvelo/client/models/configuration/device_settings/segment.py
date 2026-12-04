@@ -390,7 +390,9 @@ class BgpNeighbor(VcoModel):
     connect: str = "120"
     enable_md5: bool = False
     md5_password: Annotated[str, Secret()] = ""
-    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
+    id_: Annotated[
+        uuid.UUID | MISSING, Alias("id"), rules.NewItemId(identity=False)
+    ] = MISSING
 
 
 class BgpDefaultRoute(VcoModel):
@@ -427,7 +429,7 @@ class BgpBase(VcoModel):
     default_route: Annotated[BgpDefaultRoute, Lenient(_none_to_empty_object)] = Field(
         default_factory=BgpDefaultRoute
     )
-    neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip", alt="id_")] = Field(
+    neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip")] = Field(
         default_factory=list
     )
     filters: Annotated[

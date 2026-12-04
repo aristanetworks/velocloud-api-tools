@@ -64,7 +64,7 @@ class MostItems:
 
 @dataclass(frozen=True, slots=True)
 class NewItemId:
-    pass
+    identity: bool = True
 
 
 @dataclass(frozen=True, slots=True)

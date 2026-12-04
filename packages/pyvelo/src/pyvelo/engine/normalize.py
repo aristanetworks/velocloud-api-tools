@@ -211,6 +211,13 @@ def new_item_id_field(obj: Object) -> Field | None:
     return next((f for f in obj.fields if f.annotation(NewItemId) is not None), None)
 
 
+def identity_id_field(obj: Object) -> Field | None:
+    """The new item ID field of *obj* that also tells its items apart, if any."""
+    field = new_item_id_field(obj)
+    found = None if field is None else field.annotation(NewItemId)
+    return field if found is not None and found.identity else None
+
+
 def own_order(place: Place) -> bool:
     return place.field is not None and place.field.annotation(OwnOrder) is not None
 
