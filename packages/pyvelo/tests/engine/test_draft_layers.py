@@ -19,7 +19,7 @@ from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit_one
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import BaseModel, List, Object, schema_of
 from pyvelo.engine.segments import template_entry
@@ -523,4 +523,22 @@ def test_a_place_localized_and_inherited_again_leaves_its_null_as_stored() -> No
     with fw_edge(raw, profile) as (fw, d):
         _ = fw.firewall_logging_enabled.localize()
         del fw.firewall_logging_enabled
+    assert d.edits() == {}
+
+
+@pytest.mark.parametrize(
+    ("layer", "name", "value"),
+    [("profile", "loopback_interfaces", {}), ("edge", "models", {})],
+    ids=["edge-only in a profile draft", "profile-only in an edge draft"],
+)
+def test_a_field_of_the_other_layer_is_refused_at_the_line(
+    layer: Layer, name: str, value: Json
+) -> None:
+    raw: Json = {"segments": []}
+    with edit_one(DeviceSettingsData, raw, layer=layer) as (ds, d):
+        wire = schema_of(DeviceSettingsData).field(name).wire
+        with pytest.raises(DocumentError) as raised:
+            setattr(ds, name, value)
+        assert raised.value.rule == "layer"
+        assert raised.value.path == Path((FieldStep(wire),))
     assert d.edits() == {}

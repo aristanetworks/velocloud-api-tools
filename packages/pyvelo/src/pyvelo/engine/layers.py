@@ -120,9 +120,9 @@ def refused_at(place: Place, scope: Scope) -> PlaceRefusal | None:
     """Why no document may write a place, if none may."""
     if is_owned(place, scope):
         return "server_owned"
-    field = place.field
-    if field is not None and kind(field) != "unconverted":
-        return None if writable(field, scope.layer) else "layer"
+    field, layer = place.field, scope.layer
+    if field is not None and layer is not None and misplaced(field, layer):
+        return "layer"
     return None
 
 
