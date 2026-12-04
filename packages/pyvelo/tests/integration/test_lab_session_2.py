@@ -194,6 +194,9 @@ async def test_a_created_edge_never_activated_takes_a_hub_role(
         record(capsys, f"HUB_ROLE_REFUSAL_MESSAGE={message}")
     finally:
         left = await _clean_up(writer, lab.enterprise_id, edge_id, enabled)
+        remaining = len(await _named_here(lab))
+        record(capsys, f"HUB_ROLE_CLEANUP_FAILURES={'; '.join(left) or 'none'}")
+        record(capsys, f"HUB_ROLE_LEFT_NAMED_FOR_THE_SUITE={remaining}")
     record(capsys, f"HUB_ROLE_ON_NEW_EDGE={answer}")
     check(not left, "; ".join(left))
-    check(not await _named_here(lab), "the cleanup left something named for the suite")
+    check(not remaining, "the cleanup left something named for the suite")

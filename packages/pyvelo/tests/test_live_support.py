@@ -693,6 +693,7 @@ class FakeLab:
 
 
 PROBE_EDGE_ID = 900
+PROBE_LOGICAL_ID = "00000000-0000-4000-8000-000000000900"
 EDGE_ANSWERS: dict[str, dict[str, Any]] = {
     "edge/edgeProvision": {"id": PROBE_EDGE_ID, "activationKey": "key"},
     "edge/deleteEdge": {"rows": 1},
@@ -4002,8 +4003,8 @@ async def test_a_probe_edge_is_created_and_deleted_by_the_id_that_was_created(
 @pytest.mark.parametrize(
     ("name", "profile"),
     [
-        ("lab-edge", 20),  # not named for the suite
-        ("pyvelo-it-hub-probe", 21),  # a profile that is not marked
+        pytest.param("lab-edge", 20, id="not-named-for-the-suite"),
+        pytest.param("pyvelo-it-hub-probe", 21, id="profile-not-marked"),
     ],
 )
 async def test_an_edge_not_named_for_the_suite_or_on_an_unmarked_profile_is_not_created(
@@ -4040,19 +4041,54 @@ async def test_an_edge_create_of_a_test_that_is_not_marked_is_refused(
     assert "edgeProvision" not in fake.methods()
 
 
-async def test_a_hub_role_call_for_a_created_edge_needs_a_marked_profile(
+ENABLED_ON_PROBE = "edge/enableEdgeForEdgeHub"
+
+
+async def test_a_hub_role_call_for_a_created_edge_is_sent_on_a_marked_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    lab = await opened(hub_lab(), monkeypatch)
-    run = live.run_of(lab.client)
+    fake = hub_lab()
+    fake.store.add_edge(
+        PROBE_EDGE_ID, logical_id=PROBE_LOGICAL_ID, name="pyvelo-it-hub-probe"
+    )
+    lab = await opened(fake, monkeypatch)
     _ = await lab.client.create_edge(probe_edge())
-    own = role_request("enable_edge_hub", PROBE_EDGE_ID)
-    other_profile = role_request("enable_edge_hub", PROBE_EDGE_ID, configuration_id=21)
-    other_edge = role_request("enable_edge_hub", OTHER_EDGE_ID)
-    with live.writer_test(marked=True):
-        assert run.may_role_call_edge(own)
-        assert not run.may_role_call_edge(other_profile)
-        assert not run.may_role_call_edge(other_edge)
-    for method in ("enable_edge_to_edge_bridge", "enable_edge_backhaul"):
-        with pytest.raises(live.WritesRefusedError):
-            _ = await getattr(lab.client, method)(role_request(method, PROBE_EDGE_ID))
+    _ = await lab.client.enable_edge_hub(role_request("enable_edge_hub", PROBE_EDGE_ID))
+    assert role_requests(fake) == [ENABLED_ON_PROBE]
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [
+        pytest.param({"module_id": 3}, id="foreign-module"),
+        pytest.param({"module_id": DS_MODULE + 1000}, id="no-such-module"),
+        pytest.param({"configuration_id": 21, "module_id": 7}, id="profile-not-marked"),
+    ],
+)
+@pytest.mark.parametrize("method", ["enable_edge_hub", "disable_edge_hub"])
+async def test_a_hub_role_call_for_a_created_edge_on_another_module_is_refused(
+    method: str, request_kwargs: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = hub_lab()
+    fake.add_profile(21)
+    lab = await opened(fake, monkeypatch)
+    _ = await lab.client.create_edge(probe_edge())
+    with pytest.raises(live.WritesRefusedError):
+        _ = await getattr(lab.client, method)(
+            role_request(method, PROBE_EDGE_ID, **request_kwargs)
+        )
+    assert role_requests(fake) == []
+
+
+@pytest.mark.parametrize(
+    "method", ["enable_edge_to_edge_bridge", "enable_edge_backhaul"]
+)
+async def test_the_other_edge_role_calls_for_a_created_edge_are_refused(
+    method: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = hub_lab()
+    lab = await opened(fake, monkeypatch)
+    _ = await lab.client.create_edge(probe_edge())
+    with pytest.raises(live.WritesRefusedError):
+        _ = await getattr(lab.client, method)(role_request(method, PROBE_EDGE_ID))
+    assert role_requests(fake) == []

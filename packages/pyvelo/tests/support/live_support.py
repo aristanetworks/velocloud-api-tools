@@ -75,7 +75,8 @@ A test that writes is marked ``live_write``. The client the suite connects
   rest). The one exception is a probe's edge: ``create_edge`` of an edge named
   with ``pyvelo-it-`` on a profile marked as a target, ``delete_edge`` of an
   edge that call created, and ``enable_edge_hub`` and ``disable_edge_hub`` for
-  it on a marked profile, outside any ``restoring`` block;
+  it on a marked profile and its device settings module, outside any
+  ``restoring`` block;
 * those three writes from a test that is not marked ``live_write``, outside a
   ``restoring`` block, or to a module no open block found or inserted: the
   suite can only write what it will put back. A delete names its module by ID
@@ -1185,10 +1186,8 @@ class LiveRun:
     (``take_unanswered``). An entry goes when its block closes: a module that a
     later block finds there is not known to be this run's.
     """
-    target_profiles: frozenset[int] = frozenset()
-    """The ID of each profile marked as a target and fit to be written."""
+    target_profiles: dict[int, int] = field(default_factory=dict[int, int])
     edges: set[int] = field(default_factory=set[int])
-    """The ID of each edge this run created with ``create_edge`` and has not deleted."""
     sent: int = 0
     """How many portal calls that are not reads the client has begun: a write that
     raised with this unchanged sent nothing.
@@ -1211,7 +1210,6 @@ class LiveRun:
         return _writer.marked and self.access.granted
 
     def may_create_edge(self, request: CreateEdge) -> bool:
-        """Whether *request* creates an edge named for the suite on a target profile."""
         return (
             self._may_write_edges()
             and isinstance(request.name, str)
@@ -1220,15 +1218,13 @@ class LiveRun:
         )
 
     def may_delete_edge(self, request: DeleteEdge) -> bool:
-        """Whether *request* deletes an edge this run created."""
         return self._may_write_edges() and request.id_ in self.edges
 
     def may_role_call_edge(self, request: EnableEdgeHub | DisableEdgeHub) -> bool:
-        """Whether *request* is for an edge this run created, on a target profile."""
         return (
             self._may_write_edges()
             and request.id_ in self.edges
-            and request.configuration_id in self.target_profiles
+            and self.target_profiles.get(request.configuration_id) == request.module_id
         )
 
     def _covers(self, module_id: int) -> bool:
@@ -1593,18 +1589,11 @@ def _guarded_role_call(
 EDGE_PROBE_CALLS = frozenset(
     {"edge/enableEdgeForEdgeHub", "edge/disableEdgeForEdgeHub"}
 )
-"""The role calls a test may send for an edge it created, with no hub admitted."""
 
 
 def _guarded_create_edge(
     run: LiveRun, create: Callable[..., Awaitable[CreateEdgeResult]]
 ) -> Callable[..., Awaitable[CreateEdgeResult]]:
-    """*create*, the client's edge create, which sends only for a test edge.
-
-    That is an edge named for the suite on a target profile. The edge is kept
-    in ``run.edges``. Any other create goes to the portal, which refuses it.
-    """
-
     async def guarded(request: CreateEdge) -> CreateEdgeResult:
         if not run.may_create_edge(request):
             return await create(request)
@@ -1622,12 +1611,6 @@ def _guarded_create_edge(
 def _guarded_delete_edge(
     run: LiveRun, delete: Callable[..., Awaitable[None]]
 ) -> Callable[..., Awaitable[None]]:
-    """*delete*, the client's edge delete, which sends only for a test edge.
-
-    That is an edge this run created. Any other delete goes to the portal,
-    which refuses it.
-    """
-
     async def guarded(request: DeleteEdge) -> None:
         if not run.may_delete_edge(request):
             await delete(request)
@@ -1933,7 +1916,15 @@ async def discover_lab(client: VcoClient, enterprise_id: int | None) -> Lab:
     run = run_of(client)
     run.access = await check_write_access(client, enterprise_id)
     profiles = await list_profiles(client, enterprise_id)
-    run.target_profiles = frozenset(p.profile_id for p in profiles if p.target)
+    for entry in profiles:
+        if not entry.target:
+            continue
+        settings = find_module(
+            await read_profile(client, entry.profile_id, enterprise_id),
+            ConfigurationModuleName.DEVICE_SETTINGS,
+        )
+        if settings is not None:
+            run.target_profiles[entry.profile_id] = settings.id_
     return Lab(
         client=client,
         enterprise_id=enterprise_id,
