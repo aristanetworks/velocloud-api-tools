@@ -2,7 +2,6 @@ import functools
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from ipaddress import IPv6Interface
 from types import MappingProxyType
 from typing import cast
 
@@ -15,6 +14,7 @@ from pyvelo.engine.annotations import (
     OwnOrder,
     Readded,
     ServerOwned,
+    ipv6_text,
 )
 from pyvelo.engine.json import (
     ABSENT,
@@ -76,6 +76,10 @@ MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
             ),
             # VCO: rewrites IPv6 text anywhere in the module; no field marks which
             ipv6=True,
+        ),
+        "firewall": ModuleRules(
+            # VCO: gives services.icmp a new rule ID on insert; no model reads icmp
+            server_owned=(("services", "icmp", "ruleLogicalId"),),
         ),
     }
 )
@@ -186,23 +190,27 @@ def is_readded(place: Place, scope: Scope) -> bool:
     return _matches_any(place.path, _rules(scope).readded)
 
 
-def _ipv6(text: str) -> str:
-    try:
-        return str(IPv6Interface(text))
-    except ValueError:
-        return text
+def written_form(field: Field, value: Json) -> Json:
+    """*value* in the form *field*'s ``Equivalent`` gives, as it is sent."""
+    equivalent = field.annotation(Equivalent)
+    return value if equivalent is None else equivalent.canon(value)
 
 
 def canon(place: Place, value: Json, scope: Scope) -> Json:
     equivalent = None if place.field is None else place.field.annotation(Equivalent)
     out = value if equivalent is None else equivalent.canon(value)
-    if isinstance(out, str) and _rules(scope).ipv6:
-        return _ipv6(out)
-    return out
+    return ipv6_text(out) if _rules(scope).ipv6 else out
 
 
 def new_item_id_field(obj: Object) -> Field | None:
     return next((f for f in obj.fields if f.annotation(NewItemId) is not None), None)
+
+
+def identity_id_field(obj: Object) -> Field | None:
+    """The new item ID field of *obj* that also tells its items apart, if any."""
+    field = new_item_id_field(obj)
+    found = None if field is None else field.annotation(NewItemId)
+    return field if found is not None and found.identity else None
 
 
 def own_order(place: Place) -> bool:

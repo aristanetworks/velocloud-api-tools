@@ -1,7 +1,5 @@
-import asyncio
 import copy
 import time
-import uuid
 from collections.abc import Mapping
 from typing import Any, Final, Literal
 
@@ -19,13 +17,11 @@ from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
-from pyvelo.config import hub_calls, hub_steps
 from pyvelo.engine.annotations import AlsoChanges, HubRole
 from pyvelo.engine.contracts import (
     CallStep,
     ModuleStep,
     placeholder,
-    role_call,
 )
 from pyvelo.engine.diff import Edit, Replace, diff
 from pyvelo.engine.emit import Exclusive
@@ -769,65 +765,11 @@ for _mixin in (EdgeMixin, EnterpriseMixin):
             setattr(_Recorder, _name, _value)
 
 
-def old_call(
-    step: hub_steps.HubStep, target: int, enterprise_id: int | None
-) -> tuple[str, Json]:
-    recorder = _Recorder()
-    asyncio.run(
-        hub_calls.send_step(
-            recorder,  # pyright: ignore[reportArgumentType] (records what it is sent)
-            step,
-            hub_calls.HubServices(),
-            configuration_id=CONFIG,
-            module_id=IDS["deviceSettings"],
-            enterprise_id=enterprise_id,
-            target_id=target,
-        )
-    )
-    (found,) = recorder.calls
-    return found
-
-
 ROLES: Final[tuple[Literal["hub", "bridge", "backhaul"], ...]] = (
     "hub",
     "bridge",
     "backhaul",
 )
-
-
-@pytest.mark.parametrize("enterprise_id", [None, 7])
-@pytest.mark.parametrize("enable", [True, False])
-@pytest.mark.parametrize("role", ROLES)
-@pytest.mark.parametrize("kind", ["edge", "cluster"])
-def test_the_call_shapes_are_todays(
-    *,
-    enable: bool,
-    role: Literal["hub", "bridge", "backhaul"],
-    kind: Literal["edge", "cluster"],
-    enterprise_id: int | None,
-) -> None:
-    hub = Hub(kind, 31, HUB_A.logical_id, "Hub")
-    held = entry(hub, role)
-    role_key = key(hub, role)
-    edit = RoleEdit(role_key, None, held) if enable else RoleEdit(role_key, held, None)
-    step = hub_steps.HubStep(
-        "enable" if enable else "disable",
-        role,
-        hub_steps.HubRef(
-            kind,
-            uuid.UUID(hub.logical_id),
-            hub.name,
-            hub.id if kind == "edge" else None,
-            hub.id if kind == "cluster" else None,
-        ),
-        GLOBAL[1],
-        GLOBAL[0],
-        GLOBAL[3],
-    )
-    method, params = old_call(step, hub.id, enterprise_id)
-    assert role_call(edit, IDS["deviceSettings"], enterprise_id) == CallStep(
-        method, params, role_key, enable=enable
-    )
 
 
 def test_an_operator_save_names_the_enterprise_in_its_calls() -> None:

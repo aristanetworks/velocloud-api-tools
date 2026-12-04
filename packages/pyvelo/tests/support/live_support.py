@@ -193,24 +193,15 @@ from pyvelo.client import (
     VcoEmptyResultError,
     VcoHttpError,
     VcoOperationError,
-    WriteNotAppliedError,
-    WriteOutcomeUnknownError,
 )
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, sends_refs_always
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import (
     GetConfigurationWith,
     GetEnterpriseConfigurationsWith,
 )
-from pyvelo.client.exceptions import (
-    LossyFieldError,
-    ModuleWriteError,
-    is_precondition_answer,
-)
-from pyvelo.client.module_check import data_model
+from pyvelo.client.exceptions import is_precondition_answer
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
-    ConfigurationModuleBase,
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
     EdgeConfiguration,
@@ -234,13 +225,18 @@ from pyvelo.core import (
     Alias,
     ConfigContext,
     PaginatedVcoModel,
-    PatchError,
     RowsModifiedConfirmation,
     VcoModel,
 )
 from pyvelo.core.identity import HubLogicalId, ResolutionError
-from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
-from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.engine.configuration import ALWAYS_SEND_REFS
+from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
+from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, diff
+from pyvelo.engine.json import ABSENT, Absent
+from pyvelo.engine.normalize import is_owned, strip_owned
+from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -252,6 +248,8 @@ if TYPE_CHECKING:
         Mapping,
         Sequence,
     )
+
+    from pyvelo.engine.json import Json
 
 SYNTHETIC_PREFIX = "pyvelo-it-"
 """Every rule, description and the like these tests add starts with this."""
@@ -315,37 +313,35 @@ def marks_in(description: object) -> frozenset[str]:
 
 
 def redact(path: Path) -> str:
-    """*path* with every list key hidden but the synthetic names the tests add.
+    """*path* with every list and map key hidden but the synthetic names the tests add.
 
     Keys of keyed lists are the names of segments, rules, networks and links of
     the lab; they must not reach a test report.
     """
     out = ""
-    for part in path.parts:
-        if isinstance(part, Key):
-            value = part.value
-            shown = (
-                value
-                if isinstance(value, str) and value.startswith(SYNTHETIC_PREFIX)
-                else "*"
-            )
-            out += f"[{shown}]"
-        elif isinstance(part, str):
-            out += f".{part}" if out else part
+    for step in path.steps:
+        if isinstance(step, FieldStep):
+            out += f".{step.wire}" if out else step.wire
+        elif isinstance(step, AtStep):
+            out += f"[#{step.index}]"
         else:
-            out += f"[#{part}]"
+            key = step.key
+            synthetic = isinstance(key, str) and key.startswith(SYNTHETIC_PREFIX)
+            out += f"[{key if synthetic else '*'}]"
     return out or "<root>"
 
 
-def describe(changes: Sequence[RawChange]) -> str:
-    """The changes as ``+ added``, ``- removed`` and ``~ changed`` redacted paths."""
-    marks = [
-        (
-            f"{'+' if c.before is MISSING else '-' if c.after is MISSING else '~'} "
-            f"{redact(c.path)}"
-        )
-        for c in changes
-    ]
+def _mark(edit: Edit) -> str:
+    if isinstance(edit, Add) or (isinstance(edit, Set) and edit.before is ABSENT):
+        return "+"
+    if isinstance(edit, Remove) or (isinstance(edit, Set) and edit.after is ABSENT):
+        return "-"
+    return "~"
+
+
+def describe(edits: Sequence[Edit]) -> str:
+    """The edits as ``+ added``, ``- removed`` and ``~ changed`` redacted paths."""
+    marks = [f"{_mark(e)} {redact(e.path)}" for e in edits]
     return "; ".join(marks) if marks else "no changes"
 
 
@@ -798,11 +794,7 @@ def _stored_nothing(exc: BaseException, *, unsent: bool) -> bool:
     """
     if unsent or isinstance(exc, ConfigConflictError):
         return True
-    return (
-        isinstance(exc, VcoOperationError)
-        and not isinstance(exc, WriteOutcomeUnknownError)
-        and _states_errors(exc)
-    )
+    return isinstance(exc, VcoOperationError) and _states_errors(exc)
 
 
 _CUT_OFF = (
@@ -1191,6 +1183,7 @@ class LiveRun:
     """Each module's raw data as the Orchestrator last answered this run's write with,
     or ``_UNKNOWN``.
     """
+    noted: list[str] = field(default_factory=list[str])
 
     def _check_may_write(self) -> None:
         if not _writer.marked:
@@ -2082,13 +2075,34 @@ def changes_between(
     name: ConfigurationModuleName,
     before: object,
     after: object,
-    model: type[VcoModel] | None = None,
-) -> list[RawChange]:
-    """``raw_changes`` from *before* to *after*.
+) -> tuple[Edit, ...]:
+    """The exact edits from *before* to *after*, less the accepted drift."""
+    root = schema_of(MODULE_ROOTS[name.value])
+    settled = cast("Json", settle(name, before, after))
+    return diff(root, cast("Json", before), settled, Scope(module=name.value), "exact")
 
-    Without the accepted drift (``settle``).
-    """
-    return raw_changes(before, settle(name, before, after), model)
+
+def vco_own_on_insert(
+    name: ConfigurationModuleName, before: object, changes: Sequence[Edit]
+) -> tuple[tuple[Edit, ...], tuple[Edit, ...]]:
+    scope = Scope(module=name.value)
+    locator = Locator(schema_of(MODULE_ROOTS[name.value]), cast("Json", before), scope)
+    own: list[Edit] = []
+    rest: list[Edit] = []
+    for change in changes:
+        place = locator.place_at(change.path)
+        owned = place is not None and (
+            is_owned(place, scope)
+            or (
+                isinstance(change, Set)
+                and not isinstance(change.before, Absent)
+                and not isinstance(change.after, Absent)
+                and strip_owned(place, change.before, scope)
+                == strip_owned(place, change.after, scope)
+            )
+        )
+        (own if owned else rest).append(change)
+    return tuple(own), tuple(rest)
 
 
 def has_key(value: object, key: str) -> bool:
@@ -2265,11 +2279,18 @@ def refs_as_read(
     The module's refs as read, less the append-only names.
 
     Only a deviceSettings or QoS module whose data has segments carries them
-    (``sends_refs_always``), and only where the refs were read; any other write
-    is of data alone. A copy, taken from *module* as it was just read.
+    and is not new, and only where the refs were read; any other write is of
+    data alone. A copy, taken from *module* as it was just read.
     """
     refs = module.raw_refs
-    if not sends_refs_always(module, document) or not isinstance(refs, dict):
+    segments = document.get("segments")
+    sends = (
+        not module.is_new
+        and str(getattr(module, "name", "")) in ALWAYS_SEND_REFS
+        and isinstance(segments, list)
+        and bool(cast("list[object]", segments))
+    )
+    if not sends or not isinstance(refs, dict):
         return MISSING
     return {
         str(name): copy.deepcopy(rows)
@@ -2309,7 +2330,9 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
     module this run inserted is deleted; one it deleted is inserted again; one
     it wrote gets the original data. Where the module is not as the
     Orchestrator last answered this run (another writer changed, added or
-    removed it) nothing is written and the test fails.
+    removed it) nothing is written and the test fails. A module inserted again
+    may differ from the original only where the engine declares the value the
+    Orchestrator's own (``vco_own_on_insert``); that is noted in ``LiveRun.noted``.
 
     One module that the run was never told of counts as its own: the module
     that an insert left which ended with no answer on what became of it
@@ -2391,6 +2414,15 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
     check(after is not None, f"restore: the {name} module is missing")
     assert after is not None
     changes = changes_between(site.name, original.data, after.raw_data)
+    if after.id_ != original.module_id:
+        own, changes = vco_own_on_insert(site.name, original.data, changes)
+        if own:
+            line = (
+                f"restore: the {name} module was inserted again; the Orchestrator's "
+                f"own on an insert: {describe(own)}"
+            )
+            run.noted.append(line)
+            _print_to_stderr(line)
     check(
         not changes,
         f"restore: the {name} module differs from the original after "
@@ -2547,123 +2579,6 @@ async def accepts_a_write(site: Site) -> bool:
 # ---------------------------------------------------------------------------
 
 
-SERVER_ASSIGNED_KEYS = frozenset({"ruleLogicalId"})
-"""Keys the Orchestrator adds to a new item; an added item is compared without them."""
-
-
-def where(changes: Iterable[PlannedChange | ServerChange]) -> str:
-    """The paths of *changes*, redacted.
-
-    ``refs`` before a refs entry, ``order of`` before the order entry of a list.
-    """
-
-    def shown(change: PlannedChange | ServerChange) -> str:
-        if change.part == "refs":
-            return f"refs {redact(change.path)}"
-        if isinstance(change, PlannedChange) and change.is_order:
-            return f"order of {redact(change.path)}"
-        return redact(change.path)
-
-    return ", ".join(shown(change) for change in changes) or "none"
-
-
-def stored_otherwise(lost_edits: Iterable[PlannedChange]) -> list[Path]:
-    """Where in each lost edit the value stored is not the value sent.
-
-    Each is at the deepest path.
-    """
-    return [
-        Path((*change.path.parts, *inner.path.parts))
-        for change in lost_edits
-        for inner in raw_changes(change.intended, change.stored)
-    ]
-
-
-def outcome(error: ModuleWriteError) -> str:
-    """*error* as its class and its paths, redacted.
-
-    Its own message names segments and rules of the lab and shows their
-    values, so a test reports this in its place. Where a lost edit was
-    stored otherwise than sent is a candidate for ``MODULE_REWRITES``. A
-    ``WriteOutcomeUnknownError`` lists no lost edit, so it is reported by its
-    detail, with each run of digits (the lab's IDs) shown as ``#``, what the
-    Orchestrator answered, and the paths that were sent.
-    """
-    name = error.module_name or "unnamed"
-    if isinstance(error, WriteOutcomeUnknownError):
-        sent = describe(error.plan.changes) if error.plan is not None else "unknown"
-        detail = re.sub(r"\d+", "#", error.detail)
-        return (
-            f"WriteOutcomeUnknownError ({detail}; answer {error.answer}) "
-            f"on the {name} module: sent {sent}"
-        )
-    kind = type(error).__name__
-    if isinstance(error, ConfigConflictError):
-        kind += f" ({error.detail})"
-    otherwise = ", ".join(redact(p) for p in stored_otherwise(error.lost_edits))
-    return (
-        f"{kind} on the {name} module: "
-        f"lost edits {where(error.lost_edits)}; "
-        f"stored otherwise than sent at {otherwise or 'none'}; "
-        f"applied {where(error.applied)}; "
-        f"server changes {where(error.server_changes)}"
-    )
-
-
-def _stated_refusal(error: ModuleWriteError) -> str:
-    """How the Orchestrator stated a refusal.
-
-    It is read from the conflict ``update_configuration_module`` raised.
-
-    ``write_module`` raises its error from that conflict, or while handling it
-    when the module could not be read back. The conflict is found by walking
-    the chain from *error*: each link's ``__cause__``, else its
-    ``__context__``, until a ``ConfigConflictError``. One with a cause of its
-    own was raised from the Orchestrator's precondition error, whatever HTTP
-    status carried it; one without is a row count of zero. With no such
-    conflict in the chain, the refusal is only ``refused``: that is so where a
-    read-back failed to parse, as the error is then raised from a pydantic
-    ``ValidationError``, which has no ``__context__`` to lead to the conflict.
-    """
-    seen = {id(error)}
-    link = error.__cause__ if error.__cause__ is not None else error.__context__
-    while link is not None and id(link) not in seen:
-        if isinstance(link, ConfigConflictError):
-            if link.__cause__ is not None:
-                return "refused with the precondition error"
-            return "refused with a row count of zero"
-        seen.add(id(link))
-        link = link.__cause__ if link.__cause__ is not None else link.__context__
-    return "refused"
-
-
-def refusal_form(error: ModuleWriteError) -> str:
-    """How the Orchestrator answered the stale write that raised *error*, as a clause.
-
-    A ``WriteOutcomeUnknownError`` says what the Orchestrator answered of the
-    write: a counted write is no refusal, a stated refusal is told as above
-    with the note that the module could not be read, and a row that could not
-    be used is no refusal either. A ``WriteNotAppliedError`` is no refusal:
-    the Orchestrator counted the write or answered with a row, and stored it
-    otherwise than sent (a refusal it stated always raises a
-    ``ConfigConflictError``). A ``ConfigConflictError`` that is ``stated`` is
-    a stated refusal; one that is not was inferred from the module row the
-    Orchestrator answered with.
-    """
-    unread = ", and the module as stored could not be read"
-    if isinstance(error, WriteOutcomeUnknownError):
-        if error.answer == "counted":
-            return "not refused: the write was counted" + unread
-        if error.answer == "refused":
-            return _stated_refusal(error) + unread
-        return "answered with a row that could not be taken as this module"
-    if isinstance(error, WriteNotAppliedError):
-        return "not refused: stored otherwise than sent"
-    if isinstance(error, ConfigConflictError) and error.stated:
-        return _stated_refusal(error)
-    return "refused with the module row as stored"
-
-
 def record(capsys: pytest.CaptureFixture[str], line: str) -> None:
     """Print *line* on a line of its own, past the capture.
 
@@ -2671,86 +2586,6 @@ def record(capsys: pytest.CaptureFixture[str], line: str) -> None:
     """
     with capsys.disabled():
         print(f"\n{line}")  # noqa: T201  # record prints past the capture, so a passing test shows the line
-
-
-def record_refusal(
-    capsys: pytest.CaptureFixture[str], label: str, error: ModuleWriteError
-) -> None:
-    """Print, past the capture, the form of the refusal and the error it made."""
-    record(capsys, f"{label}: {refusal_form(error)} ({type(error).__name__})")
-
-
-def check_entries(
-    label: str,
-    what: str,
-    changes: Sequence[PlannedChange | ServerChange],
-    expected: Sequence[Path],
-) -> None:
-    got = sorted(str(c.path) for c in changes)
-    want = sorted(str(p) for p in expected)
-    check(
-        got == want,
-        f"{label}: {what} lists {where(changes)}; expected "
-        f"{', '.join(redact(p) for p in expected) or 'none'}",
-    )
-
-
-def check_as_read(
-    label: str, held: ConfigurationModuleBase, read: ConfigurationModuleBase
-) -> None:
-    """*held* is the module as a read made right after shows it.
-
-    Its version and raw data.
-    """
-    check(
-        held.version == read.version,
-        f"{label}: the module held has another version than a read made right after",
-    )
-    check(
-        held.raw_data == read.raw_data,
-        f"{label}: the module held differs from a read made right after: "
-        + describe(raw_changes(read.raw_data, held.raw_data, data_model(read))),
-    )
-
-
-def value_at(document: object, path: Path) -> object:
-    """The value at *path*, a path of names only, in a JSON document.
-
-    ``MISSING`` if there is none.
-    """
-    value = document
-    for part in path.parts:
-        if not isinstance(value, dict) or not isinstance(part, str):
-            return MISSING
-        value = cast("dict[str, object]", value).get(part, MISSING)
-    return value
-
-
-def same_value(a: object, b: object) -> bool:
-    """Equal, but for the keys the Orchestrator assigns to an item it was given."""
-
-    def bare(value: object) -> object:
-        if isinstance(value, dict):
-            return {
-                k: v
-                for k, v in value.items()  # pyright: ignore[reportUnknownVariableType]
-                if k not in SERVER_ASSIGNED_KEYS
-            }
-        return value
-
-    return bare(a) == bare(b)
-
-
-def check_paths(
-    label: str, what: str, changes: Sequence[RawChange], expected: Sequence[Path]
-) -> None:
-    got = sorted(str(c.path) for c in changes)
-    want = sorted(str(p) for p in expected)
-    check(
-        got == want,
-        f"{label}: {what} lists {describe(changes)}; expected "
-        f"{', '.join(redact(p) for p in expected)}",
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -2943,17 +2778,12 @@ def failure_text(error: BaseException) -> str | None:  # noqa: PLR0911 (existing
         return None
     if isinstance(error, LiveSuiteError):
         return str(error)
-    if isinstance(error, ModuleWriteError):
-        return outcome(error)
+    if isinstance(error, ConfigConflictError):
+        return f"{kind} ({error.detail})"
     if isinstance(error, VcoOperationError):
         return f"{kind} in {error.operation}: {refusal_codes(error)}"
     if isinstance(error, VcoHttpError):
         return f"{kind}: HTTP {error.status_code}"
-    if isinstance(error, PatchError):
-        return f"{kind} ({error.kind}) at {redact(error.path)}"
-    if isinstance(error, LossyFieldError):
-        paths = ", ".join(redact(path) for path in error.paths)
-        return f"{kind} in the {error.module} module at {paths}"
     if isinstance(error, ValidationError):
         types = sorted({str(entry["type"]) for entry in error.errors()})
         return (

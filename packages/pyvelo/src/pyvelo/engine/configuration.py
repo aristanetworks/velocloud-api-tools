@@ -1,7 +1,7 @@
 """One configuration's plan: each module's document read, judged and scheduled."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
@@ -41,6 +41,7 @@ from pyvelo.engine.segments import (
     segment_id,
     shared_segments,
 )
+from pyvelo.engine.stated import stated
 from pyvelo.engine.validate import Sets, provided, violations
 from pyvelo.engine.validate import judge as judged
 
@@ -55,8 +56,8 @@ class Unit:
     module: str
     id: int | None
     version: Json
-    raw: Json
-    refs: Mapping[str, Json]
+    raw: Json = field(repr=False)
+    refs: Mapping[str, Json] = field(repr=False)
 
 
 def _root(module: str) -> Object:
@@ -197,9 +198,37 @@ class _Planning:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
         inherited = self.facts.inherited if self.kind == "edge" else None
-        self.findings.extend(
-            judge_save(self.kind, stored, ends, inherited, whole=self.loaded)
-        )
+        found = judge_save(self.kind, stored, ends, inherited, whole=self.loaded)
+        named: dict[str, frozenset[Path]] = {}
+        self.findings.extend(self.entry_stated(f, named) for f in found)
+
+    def entry_stated(
+        self, found: Finding, named: dict[str, frozenset[Path]]
+    ) -> Finding:
+        """A stored unknown reference its document states, declared so, is refused."""
+        if (
+            found.severity != "warning"
+            or found.rule != "reference_unknown"
+            or not found.refused_if_stated
+        ):
+            return found
+        (step,) = found.unit.steps
+        module = step.wire if isinstance(step, FieldStep) else ""
+        document = self.documents.get(module)
+        if document is None:
+            return found
+        if module not in named:
+            places = stated(
+                _root(module),
+                document,
+                self.units[module].raw,
+                Scope(self.kind, module),
+            )
+            named[module] = places.places | places.created | places.selecting
+        depth = len(found.path.steps)
+        if any(p.steps[:depth] == found.path.steps for p in named[module]):
+            return replace(found, severity="refusal")
+        return found
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
@@ -275,15 +304,24 @@ def _held_hub(
 
 
 def _hub_refs(
-    refs: dict[str, Json], edits: Sequence[RoleEdit], unit: Unit, facts: Facts
+    refs: dict[str, Json],
+    edits: Sequence[RoleEdit],
+    unit: Unit,
+    facts: Facts,
+    stored: Mapping[RoleKey, Json],
 ) -> dict[str, Json]:
     enabled = {edit.key: edit.after for edit in edits if edit.after is not None}
+    held = {
+        key: role
+        for key, role in stored.items()
+        if not any(edit.key == key and edit.after is None for edit in edits)
+    } | enabled
     disabled = {
         (edit.key.hub, edit.key.segment_id)
         for edit in edits
         if edit.after is None and edit.key.role == "hub"
     }
-    added = hub_rows(enabled, unit.id, facts)
+    added = hub_rows(enabled, unit.id, facts, held)
     served = {
         (segment, fact.logical_id.lower()): hub
         for (segment, hub), fact in facts.hub_services.items()
@@ -406,6 +444,7 @@ def _records(
     rows: Mapping[str, RowPlan],
     payloads: Mapping[str, Json],
     roles: Sequence[RoleEdit],
+    stored_roles: Mapping[RoleKey, Json],
 ) -> tuple[dict[str, tuple[Edit, ...]], dict[str, Json]]:
     pending: dict[str, tuple[Edit, ...]] = {}
     records: dict[str, Json] = {}
@@ -417,7 +456,7 @@ def _records(
         if found:
             pending[module] = found
         if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
-            refs = _hub_refs(dict(refs), roles, unit, planning.facts)
+            refs = _hub_refs(dict(refs), roles, unit, planning.facts, stored_roles)
         records[module] = _record(unit, planning.configuration_id, refs)
     return pending, records
 
@@ -466,14 +505,14 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         if m not in MODULE_ROOTS
     )
     first = {m: planning.row(m) for m in units if m in documents}
-    if refusals(planning.findings):
-        return Plan((), tuple(planning.findings))
     payloads = {m: row.payload for m, row in first.items() if row is not None}
+    if refusals(planning.findings):
+        return Plan((), tuple(planning.findings), ends=payloads)
     rows = _rows(planning, payloads, first)
     roles = _roles(planning, payloads, stored_roles, in_use)
     if refusals(planning.findings):
-        return Plan((), tuple(planning.findings))
-    pending, records = _records(planning, rows, payloads, roles)
+        return Plan((), tuple(planning.findings), ends=payloads)
+    pending, records = _records(planning, rows, payloads, roles, stored_roles)
     planned = schedule(
         pending,
         roles,
@@ -486,6 +525,7 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         (*planning.findings, *planned.findings),
         planned.must_precede,
         planned.exclusive,
+        payloads,
     )
 
 

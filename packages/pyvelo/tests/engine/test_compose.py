@@ -38,7 +38,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.stated import StatedPlaces, stated
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
-from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
+from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
     lasting_ids,
 )

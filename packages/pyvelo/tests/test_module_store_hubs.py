@@ -584,6 +584,24 @@ def test_vpn_check_refuses_a_disabled_hub_list_with_an_edge_hub_row() -> None:
     assert refused_codes(store, entry, sent) == ["DS00000011"]
 
 
+def test_vpn_check_refuses_an_edge_hub_row_sent_without_its_segment_logical_id() -> (
+    None
+):
+    store = make_store(vpn_check=True)
+    sent = hub_ref(store, HUB_A)
+    del sent[HUB_REF]["segmentLogicalId"]
+    entry = hub_helpers.ds_with_vpn(GLOBAL, hubs=(HUB_A,))
+    version = store.rows[DS_ID]["version"]
+    with pytest.raises(RpcError) as refused:
+        _ = update_ds(store, entry, sent)
+    assert store.rows[DS_ID]["version"] == version
+    data = cast("dict[str, Any]", refused.value.data)
+    assert [(e["code"], e["path"]) for e in data["error"]] == [
+        ("DS00000010", "segment.0.vpn.edge2EdgeHubs"),
+        ("DS00000020", "segment.0.vpn.edge2EdgeHubs.vpnHubs"),
+    ]
+
+
 def test_vpn_check_is_off_by_default() -> None:
     store = make_store()
     entry = hub_helpers.ds_with_vpn(GLOBAL, hub_list_enabled=True)

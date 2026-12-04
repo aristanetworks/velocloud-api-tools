@@ -17,8 +17,20 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.enterprise import AnyEnterpriseService
 from pyvelo.core import VcoModel
+from pyvelo.core.base import field_models
 from pyvelo.core.layers import Composed, Edge, Effective, Profile
-from pyvelo.core.walk import models_below
+
+
+def models_below(model_cls: type[VcoModel]) -> tuple[type[VcoModel], ...]:
+    found: dict[type[VcoModel], None] = {}
+    pending = [model_cls]
+    while pending:
+        current = pending.pop()
+        if current not in found:
+            found[current] = None
+            for field_info in current.model_fields.values():
+                pending.extend(field_models(field_info))
+    return tuple(found)
 
 
 def module_models() -> dict[type[VcoModel], None]:

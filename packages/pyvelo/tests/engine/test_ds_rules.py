@@ -190,7 +190,7 @@ def _interconnect(**vpn: Any) -> Raw:
 
 S0: Final = "segments[S0]"
 NEIGHBOUR: Final = f'{S0}.bgp.neighbors["10.0.0.1"]'
-V6_NEIGHBOUR: Final = f'{S0}.bgp.v6Detail.neighbors["2001:db8::1/128"]'
+V6_NEIGHBOUR: Final = f'{S0}.bgp.v6Detail.neighbors["2001:db8::1"]'
 NSD_LIST: Final = f"{S0}.routes.nsd"
 
 
@@ -537,7 +537,7 @@ RULES: Final = (
         _nsd(),
         _set("segments", 0, "routes", "nsd", 0, "nsdType", value="dataCenter"),
         NSD_LIST,
-        "fixed_list_item_changed",
+        "fixed_list_item_added",
         "edge",
         stored=False,
     ),

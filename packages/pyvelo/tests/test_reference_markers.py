@@ -5,10 +5,8 @@ The markers of identity references and hub roles, and where the models declare t
 
 import dataclasses
 import json
-import uuid
 from collections.abc import Iterator
 
-import hub_helpers
 import pytest
 import segment_helpers
 from hub_helpers import (
@@ -20,7 +18,6 @@ from hub_helpers import (
     ds_with_vpn,
 )
 from pydantic.fields import FieldInfo
-from pyvelo.client.hub_services import hub_list_fields
 from pyvelo.client.models.configuration.device_settings.lan import LanNetwork
 from pyvelo.client.models.configuration.device_settings.root import (
     DeviceSettingsData,
@@ -48,8 +45,6 @@ from pyvelo.core import (
     RefersTo,
     SegmentIdentity,
     VcoModel,
-    add,
-    delete,
     field_models,
     get_hub_role,
     get_name_of,
@@ -173,21 +168,6 @@ def test_the_hub_roles() -> None:
     assert HubRole("hub") == get_hub_role(EdgeToEdgeHub.model_fields["vpn_hubs"])
 
 
-def test_the_hub_list_fields_are_the_marked_fields_with_their_wire_paths() -> None:
-    marked = [
-        f"{cls.__name__}.{name}"
-        for cls, name, fi in _fields((DeviceSettingsData,))
-        if get_hub_role(fi) is not None
-    ]
-    declared = {(f.role, ".".join(f.path)) for f in hub_list_fields()}
-    assert declared == {
-        ("hub", "vpn.edgeToEdgeHub.vpnHubs"),
-        ("bridge", "vpn.edgeToEdgeDetail.vpnHubs"),
-        ("backhaul", "vpn.backHaulEdges"),
-    }
-    assert len(hub_list_fields()) == len(marked)
-
-
 def test_the_hub_lists_are_keyed_by_logical_id_and_labelled_by_name() -> None:
     for model, name in (
         (EdgeToEdgeHub, "vpn_hubs"),
@@ -238,34 +218,6 @@ def test_a_backhaul_entry_without_edge_logical_id_round_trips_unchanged() -> Non
     del entry["name"]
     parsed = BackhaulEdge.model_validate(entry)
     assert parsed.model_dump(by_alias=True, mode="json") == entry
-
-
-def test_the_alt_key_selects_a_backhaul_entry_by_its_service() -> None:
-    service = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-    other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-    route = RouteConfig.model_validate(
-        {
-            "backhaulEdges": [
-                backhaul_entry(HUB_A, service),
-                backhaul_entry(HUB_B, other),
-            ]
-        }
-    )
-    route.merge_patch({"backhaul_edges": {service: delete()}})
-    assert route.backhaul_edges == [
-        BackhaulEdge.model_validate(backhaul_entry(HUB_B, other))
-    ]
-
-
-def test_the_hub_lists_take_an_added_entry_by_name_key() -> None:
-    vpn = SegmentVpn.model_validate(ds_with_vpn(GLOBAL, hubs=(HUB_A,))["vpn"])
-    vpn.merge_patch({"hub_edges": {"vpn_hubs": {HUB_A.logical_id: delete()}}})
-    assert vpn.hub_edges.vpn_hubs == []
-    entry = hub_helpers.hub_entry(HUB_B)
-    vpn.merge_patch({"hub_edges": {"vpn_hubs": {"+": add(entry)}}})
-    assert [h.logical_id for h in vpn.hub_edges.vpn_hubs] == [
-        uuid.UUID(HUB_B.logical_id)
-    ]
 
 
 def test_resolvable_attrs_exist() -> None:

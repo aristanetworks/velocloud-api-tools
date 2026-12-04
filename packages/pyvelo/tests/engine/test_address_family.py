@@ -261,14 +261,14 @@ def addressed(scope: Scope) -> dict[str, Json]:
 
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize(
-    ("family", "gone", "kept"),
+    ("family", "gone", "kept", "masks"),
     [
-        ("IPv4", {"sipV6", "dipV6", "natV6"}, {"sip", "dip", "nat"}),
-        ("IPv6", {"sip", "dip", "nat"}, {"sipV6", "dipV6", "natV6"}),
+        ("IPv4", {"sipV6", "dipV6", "natV6"}, {"sip", "dip", "nat"}, set[str]()),
+        ("IPv6", {"sip", "dip", "nat"}, {"sipV6", "dipV6", "natV6"}, {"ssm", "dsm"}),
     ],
 )
 def test_a_family_change_drops_the_other_familys_keys(
-    scope: Scope, family: str, gone: set[str], kept: set[str]
+    scope: Scope, family: str, gone: set[str], kept: set[str], masks: set[str]
 ) -> None:
     held = addressed(scope)
     plan = plan_row("QOS", qos(held), web({"match": {"ipVersion": family}}), ctx(scope))
@@ -278,7 +278,7 @@ def test_a_family_change_drops_the_other_familys_keys(
     assert kept <= present
     assert {"sip_prenat_enabledV6", "sip_prenat_enabled"} <= keys_of(rule, "match")
     assert {e.path.steps[-1] for e in plan.edits} == {
-        FieldStep(key) for key in ("ipVersion", *gone)
+        FieldStep(key) for key in ("ipVersion", *gone, *masks)
     }
 
 

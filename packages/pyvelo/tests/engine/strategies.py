@@ -86,6 +86,7 @@ from pyvelo.engine.templates import (
     declaration,
     family_changed,
     held_at,
+    held_family,
     loaded,
     templated,
 )
@@ -355,7 +356,7 @@ def raw_and_edits(
     )
 
 
-_PLACEHOLDER = "placeholder"
+_PLACEHOLDER = "{ENCRYPTED}placeholder"
 
 
 def _without_secrets(place: Place, value: Json) -> Json:
@@ -438,7 +439,11 @@ def _one_family(
         return value
     dropped = change.drop.get(family, ())
     result, _ = family_changed(
-        place, scope, value, family, lambda steps: steps not in dropped
+        place,
+        scope,
+        value,
+        (held_family(place, scope, held), family),
+        lambda steps: steps not in dropped,
     )
     return result
 

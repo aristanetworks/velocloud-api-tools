@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import final
+from typing import final, override
 
 from pyvelo.engine.diff import (
     Add,
@@ -24,7 +24,11 @@ from pyvelo.engine.secrets import masked
 from pyvelo.engine.writing import document
 
 
-@dataclass(frozen=True, slots=True)
+def _shown(edits: tuple[Edit, ...]) -> str:
+    return repr(tuple(f"{type(edit).__name__} {edit.path}" for edit in edits))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Checked:
     held: tuple[Edit, ...]
     left_out: tuple[Edit, ...]
@@ -34,6 +38,13 @@ class Checked:
     @property
     def ok(self) -> bool:
         return not self.lost
+
+    @override
+    def __repr__(self) -> str:
+        return (
+            f"Checked(held={_shown(self.held)}, left_out={_shown(self.left_out)},"
+            f" lost={_shown(self.lost)}, server={_shown(self.server)})"
+        )
 
 
 def _prefix(outer: Path, inner: Path) -> bool:
@@ -222,6 +233,13 @@ def _owns(places: _Places, root: Object, stored: Json, edit: Edit) -> bool:
     )
 
 
+def _readded(places: _Places, change: Edit) -> bool:
+    if not isinstance(change, Set) or not isinstance(change.before, Absent):
+        return False
+    place = places.at(change.path)
+    return place is not None and is_readded(place, places.scope)
+
+
 def check(
     root: Object, edits: Sequence[Edit], sent: Json, stored: Json, scope: Scope
 ) -> Checked:
@@ -257,7 +275,8 @@ def check(
     server = tuple(
         change
         for change, path in zip(changes, reached, strict=True)
-        if not any(
+        if not _readded(places, change)
+        and not any(
             _overlap(listing, path)
             if listing is not None
             else places.related(change, edit)

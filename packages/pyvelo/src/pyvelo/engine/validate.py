@@ -98,6 +98,7 @@ class Violation:
     path: Path
     rule: str
     data: Mapping[str, Json] = field(default=_NO_DATA)
+    refused_if_stated: bool = field(default=False, compare=False)
 
 
 def _member(value: Json) -> Member | None:
@@ -313,6 +314,13 @@ def _provided_value(
     return None if found is None else found[1]
 
 
+def _referred(refers: RefersTo, place: Place, value: Json) -> Json:
+    if refers.at is None:
+        return value
+    found = read_attr(place, value, refers.at)
+    return None if found is None else found[1]
+
+
 def _objects_below(node: Node, seen: set[type]) -> list[Object]:
     match node:
         case Object() if node.cls not in seen:
@@ -358,6 +366,12 @@ def judged(name: str, layer: Layer | None, given: Sets) -> bool:
     if name == PORT:
         return (PORT, None) in given
     return True
+
+
+def _judged(refers: RefersTo, layer: Layer | None, given: Sets) -> bool:
+    if refers.if_loaded and (refers.set, None) not in given:
+        return False
+    return judged(refers.set, layer, given)
 
 
 @final
@@ -599,11 +613,14 @@ class _Walk:
         if is_list(held) and chosen is not None and isinstance(chosen.node, List):
             keyed = _Keyed(chosen, held, self.scope)
             values = [
-                ((*trail, functools.partial(keyed.step, i)), item)
+                (
+                    (*trail, functools.partial(keyed.step, i)),
+                    _referred(refers, item_place(chosen, AtStep(i)), item),
+                )
                 for i, item in enumerate(held)
             ]
         else:
-            values = [(trail, held)]
+            values = [(trail, _referred(refers, place, held))]
         beside = _beside(refers, within)
         in_use = not self.unused
         self.pending.extend(
@@ -771,7 +788,7 @@ class _Walk:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
-            if not judged(refers.set, self.scope.layer, given):
+            if not _judged(refers, self.scope.layer, given):
                 continue
             if not whole and refers.set not in named:
                 continue
@@ -781,7 +798,12 @@ class _Walk:
             if member is None or member not in held:
                 data: dict[str, Json] = {"set": refers.set, "value": pending.value}
                 self.found.append(
-                    Violation(_path(pending.trail), "reference_unknown", data)
+                    Violation(
+                        _path(pending.trail),
+                        "reference_unknown",
+                        data,
+                        refused_if_stated=refers.refused_if_stated,
+                    )
                 )
 
 
@@ -836,7 +858,7 @@ def located(
     referred: list[Located] = []
     for pending in walk.pending:
         refers = pending.refers
-        if given is not None and not judged(refers.set, scope.layer, given):
+        if given is not None and not _judged(refers, scope.layer, given):
             continue
         member = _member(pending.value)
         if member is not None:
@@ -922,4 +944,14 @@ def judge(
         kept = (found.path, found.rule, _data_text(found.data)) in held
         return "warning" if kept else "refusal"
 
-    return tuple(Finding(unit, v.path, v.rule, severity(v), v.data) for v in after)
+    return tuple(
+        Finding(
+            unit,
+            v.path,
+            v.rule,
+            severity(v),
+            v.data,
+            refused_if_stated=v.refused_if_stated,
+        )
+        for v in after
+    )

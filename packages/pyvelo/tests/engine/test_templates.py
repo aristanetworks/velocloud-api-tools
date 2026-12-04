@@ -9,7 +9,7 @@ from pyvelo.engine.document import Context, nest, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
-from pyvelo.engine.schema import Object, check_value
+from pyvelo.engine.schema import MODULE_ROOTS, Object, check_value, schema_of
 from pyvelo.engine.templates import TABLE, Template, template_for, templated
 
 from .document_support import (
@@ -394,6 +394,42 @@ def test_a_business_policy_rule_of_one_family_loses_the_other_familys_keys() -> 
     assert [k for k in v6_gone if at(v6, f"match.{k}") is not ABSENT] == []
 
 
+V6_MASK = "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+V4_MASK = "255.255.255.255"
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "firewall/templates/outbound_rule.json",
+        "qos/templates/business_policy_rule.json",
+    ],
+)
+def test_a_variant_sets_values_loaded_from_its_template(file: str) -> None:
+    sets = templates.loaded(file).sets
+    assert sets["IPv6"] == ((("match", "ssm"), V6_MASK), (("match", "dsm"), V6_MASK))
+    assert "IPv4" not in sets
+
+
+@pytest.mark.parametrize(
+    ("family", "mask"), [("IPv4", V4_MASK), ("IPv6", V6_MASK), ("IPv4v6", V4_MASK)]
+)
+def test_an_added_rule_takes_the_masks_of_its_family(family: str, mask: str) -> None:
+    firewall: dict[str, Json] = {**STATED_FIREWALL, "match": {"ipVersion": family}}
+    policy: dict[str, Json] = {"match": {"ipVersion": family}, "action": {"QoS": {}}}
+    for added in (added_firewall(EDGE_FW, firewall), added_qos(EDGE_QOS, policy)):
+        assert (at(added, "match.ssm"), at(added, "match.dsm")) == (mask, mask)
+
+
+def test_a_stated_mask_wins_over_the_variants_value() -> None:
+    stated: dict[str, Json] = {
+        **STATED_FIREWALL,
+        "match": {"ipVersion": "IPv6", "ssm": "ffff:ffff::"},
+    }
+    added = added_firewall(EDGE_FW, stated)
+    assert (at(added, "match.ssm"), at(added, "match.dsm")) == ("ffff:ffff::", V6_MASK)
+
+
 def test_a_stated_address_of_the_other_family_is_kept_as_stated() -> None:
     stated: dict[str, Json] = {
         **STATED_FIREWALL,
@@ -439,13 +475,26 @@ def test_the_template_given_is_a_copy() -> None:
     assert "name" not in template_of(qos_place(), PROFILE_QOS)
 
 
-@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.module)
+@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_every_declared_row_names_a_list_of_its_module_and_a_data_file(
     row: templates.Declared,
 ) -> None:
     pattern = templates.pattern(row.module, row.place)
     assert pattern.steps[-1] == FieldStep(row.place.rsplit(".", 1)[-1])
     assert is_dict(templates.loaded(row.file).rule)
+
+
+def declared_item(row: templates.Declared) -> Place:
+    place = root_place(schema_of(MODULE_ROOTS[row.module]))
+    for text in row.place.split("."):
+        name = text.removesuffix("[*]")
+        assert isinstance(place.node, Object)
+        found = place.node.by_key(name)
+        assert found is not None
+        place = field_place(place, found)
+        if text != name:
+            place = item_place(place, AtStep(0))
+    return item_place(place, AtStep(0))
 
 
 def _unknown_keys(obj: Object, rule: Json, prefix: str = "") -> list[str]:
@@ -462,14 +511,14 @@ def _unknown_keys(obj: Object, rule: Json, prefix: str = "") -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.module)
+@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_every_template_key_is_a_field_of_the_rule(row: templates.Declared) -> None:
-    item = {"QOS": qos_place, "firewall": firewall_place}[row.module]().node
+    item = declared_item(row).node
     assert isinstance(item, Object)
     assert _unknown_keys(item, templates.loaded(row.file).rule) == []
 
 
-@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.module)
+@pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_a_template_holds_no_name_id_or_address_of_a_real_system(
     row: templates.Declared,
 ) -> None:
@@ -490,7 +539,11 @@ def test_the_variants_of_a_template_name_keys_the_template_holds() -> None:
         for paths in loaded.drops.values():
             for steps in paths:
                 assert at(loaded.rule, ".".join(steps)) is not ABSENT
-        assert at(loaded.rule, ".".join(loaded.switch)) is not ABSENT
+        for puts in loaded.sets.values():
+            for steps, _ in puts:
+                assert at(loaded.rule, ".".join(steps)) is not ABSENT
+        if loaded.switch:
+            assert at(loaded.rule, ".".join(loaded.switch)) is not ABSENT
 
 
 def test_the_list_of_added_rules_keeps_its_order_and_each_one_is_complete() -> None:

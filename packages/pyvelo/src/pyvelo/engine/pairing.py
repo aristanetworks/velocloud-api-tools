@@ -2,16 +2,17 @@ import json
 import re
 from bisect import insort
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, final
 
+from pyvelo.engine.annotations import PairedBy
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
     canon,
     field_names,
     fixed_record,
-    new_item_id_field,
+    identity_id_field,
     normalize,
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
@@ -150,7 +151,7 @@ def _alt_path(place: Place, item: Json) -> str | None:
     chosen = variant(place, item)
     if chosen is None or not isinstance(chosen.node, Object):
         return None
-    field = new_item_id_field(chosen.node)
+    field = identity_id_field(chosen.node)
     return None if field is None else field.attr
 
 
@@ -453,6 +454,7 @@ def pair_document(
     open_b = [j for j in run.rest_b if j not in unknown]
     if isinstance(identity, Keyed):
         _pair_by(run, open_b, lambda i: ids_a[i].key, lambda j: ids_b[j].key)
+        _pair_named(run, _NamedBy(place, stored, scope), given, open_b)
     elif isinstance(identity, Positional):
         for i, j in zip(list(run.rest_a), open_b, strict=False):
             run.pair(i, j)
@@ -464,6 +466,96 @@ def pair_document(
             lambda j: _normal(place, given[j], scope),
         )
     return run.matching(whole=False)
+
+
+@final
+class _NamedBy:
+    """The stored items of a ``PairedBy`` list an item names by its stated fields."""
+
+    def __init__(self, place: Place, stored: Sequence[Json], scope: Scope) -> None:
+        identity = _identity(place)
+        declared = None if place.field is None else place.field.annotation(PairedBy)
+        self.place = place
+        self.scope = scope
+        self.paths: tuple[str, ...] = () if declared is None else declared.paths
+        self.renamed = None if declared is None else declared.renamed
+        self.keys: tuple[str, ...] = (
+            identity.key if isinstance(identity, Keyed) and self.paths else ()
+        )
+        self.stored = [
+            self.stated(item, (*self.paths, *self.keys))
+            for item in stored
+            if self.paths
+        ]
+
+    def stated(self, item: Json, paths: Sequence[str]) -> dict[str, Hashable]:
+        at = _item(self.place)
+        found: dict[str, Hashable] = {}
+        for path in paths:
+            read = read_attr(at, item, path)
+            if read is not None:
+                found[path] = _json_token(canon(*read, self.scope))
+        return found
+
+    def named(self, item: Json) -> dict[str, Hashable]:
+        wanted = self.stated(item, self.paths)
+        return wanted | self.stated(item, self.keys) if wanted else {}
+
+    def holding(self, item: Json) -> tuple[int, ...]:
+        wanted = self.named(item)
+        return self.matching(wanted) if wanted else ()
+
+    def renaming(self, item: Json, taken: Container[int]) -> tuple[int, ...]:
+        """The untaken stored items an item naming none would rename."""
+        wanted = self.named(item)
+        label = self.renamed
+        if label is None or label not in wanted or self.matching(wanted):
+            return ()
+        rest = {path: token for path, token in wanted.items() if path != label}
+        if not (set(self.paths) - {label}) & rest.keys():
+            return ()
+        if self.matching({label: wanted[label]}):
+            return ()
+        return tuple(i for i in self.matching(rest) if i not in taken)
+
+    def matching(self, wanted: dict[str, Hashable]) -> tuple[int, ...]:
+        return tuple(
+            i
+            for i, held in enumerate(self.stored)
+            if all(held.get(path) == token for path, token in wanted.items())
+        )
+
+
+def _pair_named(
+    run: _Pairing, named: _NamedBy, given: Sequence[Json], open_b: Sequence[int]
+) -> None:
+    if not named.paths:
+        return
+    waiting = [j for j in open_b if j in run.rest_b and run.ids_b[j].key is None]
+    for j in waiting:
+        found = [i for i in named.holding(given[j]) if i in run.rest_a]
+        if len(found) == 1:
+            run.pair(found[0], j)
+    taken = set(range(len(named.stored))) - set(run.rest_a)
+    claims = {
+        j: found
+        for j in waiting
+        if j in run.rest_b and len(found := named.renaming(given[j], taken)) == 1
+    }
+    claimed = Counter(found[0] for found in claims.values())
+    for j, found in claims.items():
+        if claimed[found[0]] == 1:
+            run.pair(found[0], j)
+
+
+def named_by(
+    place: Place, stored: Sequence[Json], item: Json, scope: Scope
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The stored items an item without its key names, then those it would rename."""
+    if key_of(place, item, scope) is not None:
+        return (), ()
+    named = _NamedBy(place, stored, scope)
+    return named.holding(item), named.renaming(item, ())
 
 
 def pairs_alone(place: Place, before: Json, after: Json, scope: Scope) -> bool:
@@ -796,14 +888,20 @@ def by_lasting_id(
     return tuple(_by_scalar(place, items, wanted, alt_of, scope))
 
 
+def _labelled(place: Place) -> bool:
+    identity = _identity(place)
+    return isinstance(identity, Keyed) and identity.label is not None
+
+
 def by_former_name(
     place: Place, items: Sequence[Json], was: Sequence[str], scope: Scope
 ) -> tuple[tuple[str, int], ...]:
-    """Each former name with an item it names by key."""
+    """Each former name with an item it names by key, or by label in a labelled list."""
+    names: set[MatchedBy] = {"key", "label"} if _labelled(place) else {"key"}
     found: list[tuple[str, int]] = []
     for text in was:
         hit = next(
-            (f for by, f in _readings(place, items, text, scope) if by == "key" and f),
+            (f for by, f in _readings(place, items, text, scope) if by in names and f),
             [],
         )
         found.extend((text, index) for index in hit)
@@ -910,6 +1008,13 @@ def _chain(start: Place, dotted: str) -> tuple[Field, ...] | None:
         chain.append(field)
         here = field_place(here, field)
     return tuple(chain)
+
+
+def label_fields(place: Place) -> tuple[Field, ...] | None:
+    identity = _identity(place)
+    if not isinstance(identity, Keyed) or identity.label is None:
+        return None
+    return _chain(_item(place), identity.label)
 
 
 def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:

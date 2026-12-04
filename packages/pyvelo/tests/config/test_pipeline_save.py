@@ -1,212 +1,359 @@
-"""Tests for ConfigPipeline.save()."""
-
-from typing import cast
+import asyncio
+from typing import Any, Final
 
 import httpx
 import pytest
-from pydantic import MISSING
-from pyvelo.client.enums.configuration import ConfigurationModuleName
-from pyvelo.client.exceptions import VersionRequiredError
-from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
-from pyvelo.client.schemas.configuration import (
-    EdgeConfiguration,
-    EnterpriseConfigurationProfile,
-    QosConfigurationModule,
-    UpdateConfigurationModule,
+from engine_save_support import (
+    EDGE_CONFIG,
+    EDGE_FW_ID,
+    EDGE_ID,
+    GLOBAL_NAME,
+    MODULE_IDS,
+    firewall_services,
+    global_rules,
+    in_global,
+    qos_rule,
+    stored_data,
+    world,
 )
-from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.state import ConfigState
-from pyvelo.core.layers import Edge, Profile
-from pyvelo.testing import MockVcoClient, make_firewall_module, make_module_json
+from pyvelo.client.exceptions import ConfigConflictError
+from pyvelo.client.plan_send import PlanChanged
+from pyvelo.config import ConfigPipeline
+from pyvelo.engine.contracts import ModuleStep
+from pyvelo.engine.diff import Set
+from pyvelo.engine.export import named
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.testing import MockVcoClient
+from refs_helpers import CONFIG
 
-
-def _make_state() -> ConfigState:
-    edge_config = EdgeConfiguration(
-        name="Edge Specific Profile",
-        id_=10,
-        modules=[make_firewall_module(mod_id=1, config_id=10)],
+UPDATE: Final = "configuration/updateConfigurationModule"
+INSERT: Final = "configuration/insertConfigurationModule"
+DENY_B: Final = in_global("outbound", {"b": {"action": {"allow_or_deny": "deny"}}})
+VOICE_5: Final = in_global("rules", {"voice": {"match": {"dscp": 5}}})
+ACTION_B: Final = Path(
+    (
+        FieldStep("segments"),
+        ItemStep(GLOBAL_NAME),
+        FieldStep("outbound"),
+        ItemStep("b"),
+        FieldStep("action"),
+        FieldStep("allow_or_deny"),
     )
-    profile_config = EnterpriseConfigurationProfile(
-        name="Default Profile",
-        id_=20,
-        modules=[make_firewall_module(mod_id=2, config_id=20, layer=Profile)],
+)
+NAME_A: Final = Path(
+    (
+        FieldStep("segments"),
+        ItemStep(GLOBAL_NAME),
+        FieldStep("outbound"),
+        ItemStep("a"),
+        FieldStep("name"),
     )
-    state = ConfigState(
-        edge_config=edge_config,
-        profile_config=profile_config,
-        target_type="edge",
-        resolver_context=ResolverContext(),
-    )
-    state.take_snapshot()
-    return state
+)
 
 
-@pytest.mark.asyncio
-async def test_save_no_changes() -> None:
-    """Save with no changes should return empty SaveResult."""
-    state = _make_state()
-    client = MockVcoClient.for_state(state)
+def writes(client: MockVcoClient) -> list[tuple[str, int | None]]:
+    return [
+        (method, params.get("id"))
+        for method, params in client.store.requests
+        if method in {UPDATE, INSERT}
+    ]
+
+
+def action_b(data: dict[str, Any]) -> str:
+    return global_rules(data, "outbound")[1]["action"]["allow_or_deny"]
+
+
+def rename_a(row: dict[str, Any]) -> None:
+    global_rules(row["data"], "outbound")[0]["name"] = "z"
+
+
+def drop_deny(new: dict[str, Any], _old: object) -> None:
+    global_rules(new["data"], "outbound")[1]["action"]["allow_or_deny"] = "allow"
+
+
+def rename_a_on_store(new: dict[str, Any], _old: object) -> None:
+    rename_a(new)
+
+
+async def test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing() -> (  # noqa: E501 (a long test name)
+    None
+):
+    client = world(issue_rule_ids=True)
     pipeline = ConfigPipeline(client)
-
+    added = in_global(
+        "outbound",
+        {"c": {"action": {"allow_or_deny": "deny"}, "match": {}, "_position": "last"}},
+    )
+    state = await pipeline.apply(await pipeline.load(EDGE_ID), added, at="firewall")
+    client.store.requests.clear()
     result = await pipeline.save(state)
+    assert result.ok
+    assert (result.lost, result.server_changes) == ({}, {})
+    assert writes(client) == [(UPDATE, EDGE_FW_ID)]
+    ((_, update),) = [(m, p) for m, p in client.store.requests if m == UPDATE]
+    assert update["version"] == state.units["firewall"].version
+    assert update["returnData"] is True
+    sent_rules = global_rules(update["_update"]["data"], "outbound")
+    assert [r["name"] for r in sent_rules] == ["a", "b", "c"]
+    assert "ruleLogicalId" not in sent_rules[2]
+    stored = global_rules(stored_data(client, "edge", "firewall"), "outbound")
+    assert stored[2]["ruleLogicalId"]
+    fresh = await pipeline.apply(await pipeline.load(EDGE_ID), added, at="firewall")
+    assert fresh.units["firewall"].raw == stored_data(client, "edge", "firewall")
+    assert (await pipeline.plan(fresh)).plan.rounds == ()
 
-    assert result.modules_updated == []
-    assert result.modules_inserted == []
-    assert (result.server_changes, result.left_out) == ({}, {})
-    assert len(client.calls) == 0
 
-
-@pytest.mark.asyncio
-async def test_save_updates_changed_module() -> None:
-    """Save should call update_configuration_module for changed modules."""
-    state = _make_state()
-    client = MockVcoClient.for_state(state)
+async def test_a_failed_write_is_the_failed_step_and_the_later_modules_are_not_sent() -> (  # noqa: E501 (a long test name)
+    None
+):
+    client = world()
     pipeline = ConfigPipeline(client)
-
-    # Mutate the firewall module
-    assert state.edge_config is not None
-    state.edge_config.firewall.data.firewall_enabled.set_local(False)
-
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    state = await pipeline.apply(state, VOICE_5, at="QOS")
+    steps = [s for r in (await pipeline.plan(state)).plan.rounds for s in r]
+    assert len(steps) == 2
+    client.store.fail_writes = {1}
+    client.store.requests.clear()
     result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert result.failed[0] == steps[0]
+    assert result.sent == ()
+    assert result.not_sent == (steps[1],)
+    assert len(writes(client)) == 1
+    assert action_b(stored_data(client, "profile", "firewall")) == "allow"
 
-    assert ConfigurationModuleName.FIREWALL in result.modules_updated
-    assert len(client.calls) == 1
-    call_name, request = client.calls[0]
-    assert call_name == "update_configuration_module"
-    assert isinstance(request, UpdateConfigurationModule)
-    assert request.configuration_module_id == 1
 
-
-@pytest.mark.asyncio
-async def test_save_dry_run() -> None:
-    """dry_run=True should report changes without making API calls."""
-    client = MockVcoClient()
+async def test_an_edit_the_vco_did_not_store_is_lost_and_its_redo_saves_it() -> None:
+    client = world()
     pipeline = ConfigPipeline(client)
-    state = _make_state()
+    both = in_global(
+        "outbound",
+        {
+            "a": {"action": {"allow_or_deny": "deny"}},
+            "b": {"action": {"allow_or_deny": "deny"}},
+        },
+    )
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), both, at="firewall"
+    )
+    client.store.on_store.append(drop_deny)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is None
+    assert result.lost == {"firewall": (Set(ACTION_B, "allow", "deny"),)}
+    assert result.server_changes == {}
+    redo = result.redo["firewall"]
+    client.store.on_store.clear()
+    again = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), redo, at="firewall"
+    )
+    assert (await pipeline.save(again)).ok
+    stored = global_rules(stored_data(client, "profile", "firewall"), "outbound")
+    assert [r["action"]["allow_or_deny"] for r in stored] == ["deny", "deny"]
 
-    # Mutate the firewall module
-    assert state.edge_config is not None
-    state.edge_config.firewall.data.firewall_enabled.set_local(False)
 
-    result = await pipeline.save(state, dry_run=True)
+async def test_a_change_the_vco_stored_beside_the_edit_is_a_server_change() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    client.store.on_store.append(rename_a_on_store)
+    result = await pipeline.save(state)
+    assert result.lost == {}
+    assert result.server_changes == {"firewall": (Set(NAME_A, "a", "z"),)}
 
-    assert ConfigurationModuleName.FIREWALL in result.modules_updated
-    assert len(client.calls) == 0  # No API calls
+
+async def test_an_unrelated_change_by_another_writer_is_kept_and_the_edit_sent() -> (
+    None
+):
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    client.store.other_writer(MODULE_IDS["profile", "firewall"], rename_a)
+    result = await pipeline.save(state)
+    assert result.ok
+    rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
+    assert [(r["name"], r["action"]["allow_or_deny"]) for r in rules] == [
+        ("z", "allow"),
+        ("b", "deny"),
+    ]
 
 
-@pytest.mark.asyncio
-async def test_keyword_built_module_saves_only_the_change() -> None:
-    state = _make_state()
-    client = MockVcoClient.for_state(state)
-    assert state.edge_config is not None
-    before = cast("dict[str, object]", state.edge_config.firewall.raw_data)
-    state.edge_config.firewall.data.firewall_enabled.set_local(False)
-    await ConfigPipeline(client).save(state)
-    assert client.update_requests[0].update.data == {
-        **before,
-        "firewall_enabled": False,
+async def test_another_writer_between_the_guard_and_the_write_is_a_conflict() -> None:
+    client = world(conditional_check=True)
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    state = await pipeline.apply(state, VOICE_5, at="QOS")
+    ((first, second),) = (await pipeline.plan(state)).plan.rounds
+    assert isinstance(first, ModuleStep)
+    update = client.update_configuration_module
+    changed: list[bool] = []
+
+    def rename_voice(row: dict[str, Any]) -> None:
+        global_rules(row["data"], "rules")[0]["name"] = "z"
+
+    async def after_another_writer(request: Any, **kwargs: Any) -> Any:
+        if not changed:
+            changed.append(True)
+            client.store.other_writer(MODULE_IDS["profile", "QOS"], rename_voice)
+        return await update(request, **kwargs)
+
+    client.update_configuration_module = after_another_writer  # pyright: ignore[reportAttributeAccessIssue] (another writer between the guard and the first write)
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+    assert result.failed is not None
+    assert result.failed[0] == first
+    assert first.module == "QOS"
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert (result.sent, result.not_sent) == ((), (second,))
+    assert writes(client) == [(UPDATE, MODULE_IDS["profile", "QOS"])]
+    stored = global_rules(stored_data(client, "profile", "QOS"), "rules")
+    assert (stored[0]["name"], stored[0]["match"]["dscp"]) == ("z", -1)
+    assert action_b(stored_data(client, "profile", "firewall")) == "allow"
+
+
+async def test_a_state_saved_twice_writes_once() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    assert (await pipeline.save(state)).ok
+    with pytest.raises(PlanChanged) as caught:
+        _ = await pipeline.save(state)
+    assert caught.value.fresh is not None
+    assert caught.value.fresh.plan.rounds == ()
+    assert writes(client) == [(UPDATE, MODULE_IDS["profile", "firewall"])]
+
+
+async def test_two_saves_of_one_state_at_once_write_the_module_once() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    results = await asyncio.gather(
+        pipeline.save(state), pipeline.save(state), return_exceptions=True
+    )
+    assert any(not isinstance(r, BaseException) and r.ok for r in results)
+    assert writes(client) == [(UPDATE, MODULE_IDS["profile", "firewall"])]
+
+
+async def test_a_module_the_edge_lacks_is_inserted_and_then_updated() -> None:
+    client = world()
+    del client.store.rows[EDGE_FW_ID]
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(await pipeline.load(EDGE_ID), DENY_B, at="firewall")
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+    assert result.ok
+    ((method, params),) = [
+        (m, p) for m, p in client.store.requests if m in {UPDATE, INSERT}
+    ]
+    assert method == INSERT
+    assert params["configurationId"] == EDGE_CONFIG
+    assert params["name"] == "firewall"
+    rules = global_rules(params["data"], "outbound")
+    assert [(r["name"], r["action"]["allow_or_deny"]) for r in rules] == [("b", "deny")]
+    allow_b = in_global("outbound", {"b": {"action": {"allow_or_deny": "allow"}}})
+    later = await pipeline.apply(await pipeline.load(EDGE_ID), allow_b, at="firewall")
+    client.store.requests.clear()
+    assert (await pipeline.save(later)).ok
+    assert [m for m, _ in writes(client)] == [UPDATE]
+
+
+@pytest.mark.parametrize("icmp_enabled", [True, False])
+async def test_an_edge_firewall_inserted_again_holds_its_services_and_then_plans_nothing(  # noqa: E501 (a long test name)
+    icmp_enabled: bool,  # noqa: FBT001 (a parameter)
+) -> None:
+    client = world(issue_rule_ids=True)
+    profile = client.store.rows[MODULE_IDS["profile", "firewall"]]["data"]
+    profile["services"] = firewall_services("profile", ssh=False)
+    profile["services"]["icmp"]["enabled"] = icmp_enabled
+    client.store.rows[EDGE_FW_ID]["data"]["services"] = firewall_services(
+        "edge", ssh=True
+    )
+    pipeline = ConfigPipeline(client)
+    unit = (await pipeline.load(EDGE_ID)).units["firewall"]
+    root = schema_of(MODULE_ROOTS["firewall"])
+    exported = named(root, unit.raw, Scope("edge", "firewall"))
+    del client.store.rows[EDGE_FW_ID]
+    state = await pipeline.apply(await pipeline.load(EDGE_ID), exported, at="firewall")
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+    assert result.ok
+    assert (result.lost, result.server_changes) == ({}, {})
+    assert [m for m, _ in client.store.requests if m in {UPDATE, INSERT}] == [INSERT]
+    (row,) = [
+        r
+        for r in client.store.rows.values()
+        if (r["configurationId"], r["name"]) == (EDGE_CONFIG, "firewall")
+    ]
+    stored = row["data"]["services"]
+    assert {k: v for k, v in stored["icmp"].items() if k != "ruleLogicalId"} == {
+        "enabled": icmp_enabled,
+        "allowSelectedIp": [],
     }
+    assert stored["icmp"]["ruleLogicalId"] not in {"edge-icmp", "profile-icmp"}
+    assert stored["ssh"]["enabled"] is True
+    assert stored["ssh"]["ruleLogicalId"] not in {"edge-ssh", "profile-ssh"}
+    again = await pipeline.apply(await pipeline.load(EDGE_ID), exported, at="firewall")
+    assert (await pipeline.plan(again)).plan.rounds == ()
 
 
-@pytest.mark.asyncio
-async def test_mock_client_seeds_from_a_state_and_records_requests() -> None:
-    state = _make_state()
-    client = MockVcoClient.for_state(state)
-    assert set(client.store.rows) == {1, 2}
-    assert set(client.store.configurations) == {10, 20}
-    assert state.edge_config is not None
-    state.edge_config.firewall.data.firewall_enabled.set_local(False)
-    await ConfigPipeline(client).save(state)
-    (request,) = client.update_requests
-    assert request.configuration_module_id == 1
-    assert client.store.rows[1]["data"] == request.update.data
-    assert [method for method, _ in client.store.requests] == [
-        "configuration/updateConfigurationModule"
-    ]
+async def test_an_insert_whose_answer_was_lost_is_found_by_the_next_save() -> None:
+    client = world()
+    del client.store.rows[EDGE_FW_ID]
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(await pipeline.load(EDGE_ID), DENY_B, at="firewall")
+    client.store.lose_answers = {1}
+    result = await pipeline.save(state)
+    assert result.failed is not None
+    assert isinstance(result.failed[1], httpx.TimeoutException)
+    client.store.requests.clear()
+    again = await pipeline.apply(await pipeline.load(EDGE_ID), DENY_B, at="firewall")
+    assert (await pipeline.plan(again)).plan.rounds == ()
+    assert (await pipeline.save(again)).ok
+    assert writes(client) == []
 
 
-@pytest.mark.asyncio
-async def test_mock_client_under_async_with_still_talks_to_its_store() -> None:
-    state = _make_state()
-    client = MockVcoClient.for_state(state)
-    async with client:
-        # Checked before anything is sent: without the store's transport a
-        # request would leave the machine.
-        http = client._http_client()  # pyright: ignore[reportPrivateUsage]
-        assert isinstance(http._transport, httpx.MockTransport)  # pyright: ignore[reportPrivateUsage]
-        assert state.edge_config is not None
-        state.edge_config.firewall.data.firewall_enabled.set_local(False)
-        _ = await ConfigPipeline(client).save(state)
-    assert [method for method, _ in client.store.requests] == [
-        "configuration/updateConfigurationModule"
-    ]
+async def test_a_rule_added_gets_the_vcos_id_and_is_sent_without_one() -> None:
+    client = world(issue_rule_ids=True)
+    pipeline = ConfigPipeline(client)
+    rule = qos_rule("video", "e")
+    del rule["ruleLogicalId"], rule["name"]
+    added = in_global("rules", {"video": {**rule, "_position": "last"}})
+    state = await pipeline.apply(await pipeline.load_profile(CONFIG), added, at="QOS")
+    client.store.requests.clear()
+    assert (await pipeline.save(state)).ok
+    ((_, update),) = [(m, p) for m, p in client.store.requests if m == UPDATE]
+    sent = global_rules(update["_update"]["data"], "rules")
+    assert [r["name"] for r in sent] == ["voice", "web", "video"]
+    assert "ruleLogicalId" not in sent[2]
+    stored = global_rules(stored_data(client, "profile", "QOS"), "rules")
+    assert stored[2]["ruleLogicalId"]
+    assert stored[0]["ruleLogicalId"] == sent[0]["ruleLogicalId"]
 
 
-# A module has no version when it is None or MISSING (a value its type leaves
-# out, which a caller can still set).
-NO_VERSION = pytest.mark.parametrize(
-    "version", [None, MISSING], ids=["None", "MISSING"]
-)
-
-
-@NO_VERSION
-@pytest.mark.parametrize("dry_run", [True, False])
-async def test_save_refuses_a_module_with_no_version_before_it_sends(
-    dry_run: bool,  # noqa: FBT001 (a parameter of the test)
-    version: object,
-) -> None:
-    state = _make_state()
-    assert state.edge_config is not None
-    module = state.edge_config.firewall
-    module.version = cast("str | None", version)
-    client = MockVcoClient.for_state(state)
-    module.data.firewall_enabled.set_local(False)
-
-    with pytest.raises(VersionRequiredError, match='"unconditional": true'):
-        _ = await ConfigPipeline(client).save(state, dry_run=dry_run)
-
-    assert client.update_requests == []
-    assert [p.name for p in state.plan().changed] == ["firewall"]
-
-
-@NO_VERSION
-async def test_save_writes_a_module_with_no_version_when_asked_to(
-    version: object,
-) -> None:
-    state = _make_state()
-    assert state.edge_config is not None
-    module = state.edge_config.firewall
-    module.version = cast("str | None", version)
-    client = MockVcoClient.for_state(state)
-    module.data.firewall_enabled.set_local(False)
-
-    result = await ConfigPipeline(client).save(state, unconditional=True)
-
-    assert [str(name) for name in result.modules_updated] == ["firewall"]
-    assert client.update_requests[0].version is MISSING
-    assert client.update_requests[0].update.data["firewall_enabled"] is False
-
-
-async def test_a_save_whose_second_module_has_no_version_sends_nothing() -> None:
-    state = _make_state()
-    assert state.edge_config is not None
-    qos_row = make_module_json(
-        "QOS", {"segments": []}, module_id=3, configuration_id=10, version=None
+async def test_a_value_given_back_equal_to_what_is_stored_plans_nothing() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    same = in_global("outbound", {"b": {"action": {"allow_or_deny": "allow"}}})
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), same, at="firewall"
     )
-    qos = QosConfigurationModule[Edge].model_validate(qos_row)
-    state.edge_config.modules = [state.edge_config.firewall, qos]
-    state.take_snapshot()
-    client = MockVcoClient.for_state(state)
-    state.edge_config.firewall.data.firewall_enabled.set_local(False)
-    state.edge.qos.service_rate_limit.set_local(
-        ServiceRateLimit(enabled=True, input_type="percent", value=50)
-    )
-    assert [p.name for p in state.plan().changed] == ["firewall", "QOS"]
-
-    with pytest.raises(VersionRequiredError) as exc:
-        _ = await ConfigPipeline(client).save(state)
-
-    assert exc.value.module_name == "business_policy"
-    assert client.store.requests == []
-    assert [p.name for p in state.plan().changed] == ["firewall", "QOS"]
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+    assert result.ok
+    assert result.sent == ()
+    assert writes(client) == []

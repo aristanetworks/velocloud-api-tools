@@ -8,25 +8,19 @@ from typing import Any
 import pytest
 from pydantic import MISSING
 from pyvelo.client.models.configuration import FirewallData
-from pyvelo.client.models.configuration.firewall import (
-    AtpLocal,
-    FirewallSegment,
-    NetworkProtectionLocal,
-    StatefulLocal,
-)
+from pyvelo.client.models.configuration.firewall import FirewallSegment
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import (
-    ByPresence,
+    Authority,
     Composed,
     Default,
     Edge,
     Kind,
-    MemberOf,
     Profile,
     field_kind,
 )
-from pyvelo.core.effective import Authority
-from pyvelo.core.owned import groups_of
+from pyvelo.engine.annotations import Layering, Member, Presence
+from pyvelo.engine.schema import schema_of
 
 # name -> (kind, member of, wire key)
 INHERITABLE = Kind.INHERITABLE
@@ -56,11 +50,9 @@ SEGMENT_TABLE: dict[str, Kind] = {
 }
 
 
-def group_of(name: str, fields: Any) -> str | None:
-    return next(
-        (m.group for m in field_kind(fields[name]).metadata if isinstance(m, MemberOf)),
-        None,
-    )
+def group_of(name: str) -> str | None:
+    found = schema_of(FirewallData[Edge]).field(name).annotation(Member)
+    return None if found is None else found.group
 
 
 def test_the_firewall_kinds_are_as_declared() -> None:
@@ -69,9 +61,10 @@ def test_the_firewall_kinds_are_as_declared() -> None:
     for name, (kind, group) in MODULE_TABLE.items():
         found = field_kind(fields[name])
         assert found.kind is kind, name
-        assert group_of(name, fields) == group, name
+        assert group_of(name) == group, name
         if kind is INHERITABLE:
-            assert isinstance(found.encoding, ByPresence), name
+            layering = schema_of(FirewallData[Edge]).field(name).annotation(Layering)
+            assert layering == Layering("inheritable", Presence(null_inherits=True))
             assert sum(isinstance(m, Default) for m in found.metadata) == 1, name
     # The unconverted fields are exactly these.
     assert {n for n, f in fields.items() if field_kind(f).kind is UNCONVERTED} == {
@@ -87,27 +80,6 @@ def test_the_firewall_kinds_are_as_declared() -> None:
     assert {
         n: field_kind(f).kind for n, f in FirewallData[Profile].model_fields.items()
     } == {n: k for n, (k, _) in MODULE_TABLE.items()}
-
-
-def test_the_firewall_groups_are_declared_with_their_anchors_and_bundles() -> None:
-    groups = groups_of(FirewallData[Edge])
-    assert {n: (g.anchor, g.bundle) for n, g in groups.items()} == {
-        "stateful": ("stateful_firewall_settings", StatefulLocal),
-        "network_protection": ("network_protection_settings", NetworkProtectionLocal),
-        "atp": ("atp_enabled", AtpLocal),
-    }
-    assert {n: g.members(FirewallData[Edge]) for n, g in groups.items()} == {
-        "stateful": (
-            "stateful_firewall_enabled",
-            "stateful_firewall_settings",
-            "stateful_firewall_settings_v6",
-        ),
-        "network_protection": (
-            "network_protection_settings",
-            "network_protection_settings_v6",
-        ),
-        "atp": ("atp_enabled", "security_features"),
-    }
 
 
 def test_firewall_enabled_has_the_profile_false_wins_authority() -> None:
@@ -178,7 +150,6 @@ def test_an_edge_that_stores_nothing_holds_nothing() -> None:
         if MODULE_TABLE[name][0] is INHERITABLE:
             owned = getattr(edge, name)
             assert owned.stored is MISSING
-            assert owned.is_local is False
 
 
 def test_module_template_value_raises_for_an_unknown_key() -> None:

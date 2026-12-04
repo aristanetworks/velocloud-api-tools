@@ -547,7 +547,7 @@ class _Naming:
             segment = found
         for f in node.fields:
             refers = f.annotation(RefersTo)
-            if refers is not None:
+            if refers is not None and refers.at is None:
                 self.name(f, refers, value, segment)
             elif f.annotation(FixedList) is None:
                 held = f.held_value(value)

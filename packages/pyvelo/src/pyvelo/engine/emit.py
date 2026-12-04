@@ -11,6 +11,7 @@ from pyvelo.engine.contracts import (
     role_call,
 )
 from pyvelo.engine.diff import Edit, apply
+from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.jobs import (
     EditJob,
@@ -37,6 +38,7 @@ from pyvelo.engine.requires import (
     Fact,
     HubListed,
     RoleEnabled,
+    Unassigned,
     Unbound,
     changes,
     read_order,
@@ -162,6 +164,32 @@ def unbound_refusals(unbound: Sequence[tuple[str, Unbound]]) -> tuple[Finding, .
         )
         for module, found in unbound
     )
+
+
+def unassigned_refusals(
+    unassigned: Sequence[tuple[str, Unassigned]], facts: Facts
+) -> tuple[Finding, ...]:
+    found: list[Finding] = []
+    for module, each in unassigned:
+        edge = facts.edges.get(each.hub)
+        segment = facts.segments.get(each.segment)
+        data: dict[str, Json] = {
+            "hub": each.hub,
+            "name": None if edge is None else edge.name,
+            "segment_id": each.segment,
+            "segment": None if segment is None else segment.name,
+            "hub_profile": each.profile,
+        }
+        found.append(
+            Finding(
+                Path((FieldStep(module),)),
+                each.path,
+                "hub_segment_unassigned",
+                "refusal",
+                data,
+            )
+        )
+    return tuple(found)
 
 
 def unplaced_refusals(unplaced: Sequence[Unplaced[Fact]]) -> tuple[Finding, ...]:

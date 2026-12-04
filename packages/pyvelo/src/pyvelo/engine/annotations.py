@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
 
 from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
@@ -18,6 +19,21 @@ class Default:
 class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
+
+
+def ipv6_text(value: Json) -> Json:
+    """An IPv6 address or prefix in compressed lower-case form; else the value."""
+    if not isinstance(value, str) or ":" not in value:
+        return value
+    try:
+        if "/" in value:
+            return IPv6Interface(value).with_prefixlen
+        return str(IPv6Address(value))
+    except ValueError:
+        return value
+
+
+IPV6_TEXT = Equivalent("ipv6", ipv6_text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,12 +64,36 @@ class MostItems:
 
 @dataclass(frozen=True, slots=True)
 class NewItemId:
-    pass
+    identity: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class Secret:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class PairedBy:
+    paths: tuple[str, ...]
+    renamed: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Generated:
+    field: str
+    values: tuple[Json, ...]
+    absent: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class BelongsTo:
+    list: str
+    by: str
+
+
+@dataclass(frozen=True, slots=True)
+class AddedHolds:
+    value: Json
 
 
 type LayerKind = Literal[
@@ -85,6 +125,7 @@ class Layering:
 @dataclass(frozen=True, slots=True)
 class Member:
     group: str
+    anchor: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +146,9 @@ class RefersTo:
     scope: str | None = None
     segment_at: str | None = None
     beside: str | None = None
+    at: str | None = None
+    if_loaded: bool = False
+    refused_if_stated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +285,10 @@ type Annotation = (
     | MostItems
     | NewItemId
     | Secret
+    | PairedBy
+    | Generated
+    | BelongsTo
+    | AddedHolds
     | Layering
     | Member
     | Resolve
@@ -275,6 +323,10 @@ OWNERS: Mapping[type, str] = {
     Equivalent: "pyvelo.engine.normalize",
     Readded: "pyvelo.engine.normalize",
     OwnOrder: "pyvelo.engine.normalize",
+    PairedBy: "pyvelo.engine.pairing",
+    Generated: "pyvelo.engine.reading",
+    BelongsTo: "pyvelo.engine.reading",
+    AddedHolds: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",
     Resolve: "pyvelo.engine.layers",

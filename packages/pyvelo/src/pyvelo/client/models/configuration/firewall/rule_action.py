@@ -15,7 +15,7 @@ class OutboundRuleAction(VcoModel):
 
 
 class InboundNatSettings(VcoModel):
-    lan_ip: Annotated[str, Alias("lan_ip")]
+    lan_ip: Annotated[str, Alias("lan_ip"), rules.IPV6_TEXT]
     lan_port: Annotated[int | None, Alias("lan_port")] = None
     outbound: bool | MISSING = MISSING
 

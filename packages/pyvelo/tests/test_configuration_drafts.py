@@ -35,7 +35,7 @@ from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import schema_of
-from pyvelo.engine.views import items
+from pyvelo.engine.views import items, segment_entry
 from pyvelo.testing import MockVcoClient
 from refs_helpers import CONFIG, DS_ID
 from segment_helpers import GUEST
@@ -84,7 +84,7 @@ def deny(name: str) -> FirewallOutboundRule:
 async def test_a_firewall_rule_added_on_a_profile_plans_as_its_document() -> None:
     client, target = world(), TARGETS["profile"]
     async with edit_configuration(client, target) as draft:
-        draft.firewall.segment(GLOBAL_NAME).outbound.append(deny("web"))
+        segment_entry(draft.firewall, GLOBAL_NAME).outbound.append(deny("web"))
     added: Any = {"_op": "add", "match": {}, "action": {"allow_or_deny": "deny"}}
     planned = await plans_alike(
         client, target, draft, {"firewall": in_global("outbound", {"web": added})}
@@ -100,7 +100,7 @@ async def test_a_business_policy_rule_changed_on_an_edge_plans_as_its_document()
 ):
     client, target = world(), TARGETS["edge"]
     async with edit_configuration(client, target) as draft:
-        items(draft.qos.segment(GLOBAL_NAME).rules)["web"].match.proto = 6
+        items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.proto = 6
     planned = await plans_alike(
         client,
         target,
@@ -140,7 +140,7 @@ async def test_a_hub_added_to_a_profile_segment_plans_the_role_call_before_the_w
     target = TARGETS["profile"]
     raw: Json = client.store.rows[DS_ID]["data"]
     async with edit_configuration(client, target) as draft:
-        vpn = draft.device_settings.segment(GUEST_NAME).vpn
+        vpn = segment_entry(draft.device_settings, GUEST_NAME).vpn
         vpn.enabled = True
         vpn.hub_edges.enabled = True
         vpn.hub_edges.vpn_hubs.append(
@@ -178,7 +178,7 @@ async def test_a_hub_added_to_a_profile_segment_plans_the_role_call_before_the_w
 async def test_a_draft_that_cancels_out_plans_no_rounds() -> None:
     client, target = world(), TARGETS["profile"]
     async with edit_configuration(client, target) as draft:
-        rules = draft.firewall.segment(GLOBAL_NAME).outbound
+        rules = segment_entry(draft.firewall, GLOBAL_NAME).outbound
         rules.append(deny("Tmp"))
         del items(rules)["Tmp"]
     assert draft.documents() == {}
@@ -193,7 +193,7 @@ async def test_save_draft_of_one_module_writes_it_and_a_second_read_plans_nothin
 ):
     client, target = world(), TARGETS["edge"]
     async with edit_configuration(client, target) as draft:
-        items(draft.firewall.segment(GLOBAL_NAME).outbound)[
+        items(segment_entry(draft.firewall, GLOBAL_NAME).outbound)[
             "a"
         ].action.allow_or_deny = "deny"
     written = await save_draft(client, target, draft)
@@ -206,7 +206,7 @@ async def test_save_draft_of_one_module_writes_it_and_a_second_read_plans_nothin
     again = await plan_draft(client, target, draft)
     assert again.plan.rounds == ()
     async with edit_configuration(client, target) as reread:
-        held = items(reread.firewall.segment(GLOBAL_NAME).outbound)["a"]
+        held = items(segment_entry(reread.firewall, GLOBAL_NAME).outbound)["a"]
         assert held.action.allow_or_deny == "deny"
     assert reread.documents() == {}
 
@@ -214,8 +214,8 @@ async def test_save_draft_of_one_module_writes_it_and_a_second_read_plans_nothin
 async def test_save_draft_of_two_modules_raises() -> None:
     client, target = world(), TARGETS["edge"]
     async with edit_configuration(client, target) as draft:
-        draft.firewall.segment(GLOBAL_NAME).outbound.append(deny("web"))
-        items(draft.qos.segment(GLOBAL_NAME).rules)["web"].match.proto = 6
+        segment_entry(draft.firewall, GLOBAL_NAME).outbound.append(deny("web"))
+        items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.proto = 6
     assert set(draft.documents()) == {"firewall", "QOS"}
     with pytest.raises(ValueError, match="plan_draft"):
         _ = await save_draft(client, target, draft)
@@ -227,7 +227,7 @@ async def test_save_draft_of_device_settings_raises_and_sends_nothing() -> None:
     hub_b_on_a_profile_without_global(client)
     target = TARGETS["profile"]
     async with edit_configuration(client, target) as draft:
-        draft.device_settings.segment(GUEST_NAME).vpn.enabled = True
+        segment_entry(draft.device_settings, GUEST_NAME).vpn.enabled = True
     assert set(draft.documents()) == {"deviceSettings"}
     with pytest.raises(ValueError, match="deviceSettings"):
         _ = await save_draft(client, target, draft)
@@ -241,7 +241,7 @@ async def test_a_draft_whose_block_raises_gives_no_documents() -> None:
     async def block() -> None:
         async with edit_configuration(client, target) as draft:
             held.append(draft)
-            draft.firewall.segment(GLOBAL_NAME).outbound.append(deny("web"))
+            segment_entry(draft.firewall, GLOBAL_NAME).outbound.append(deny("web"))
             raise KeyError("stop")
 
     with pytest.raises(KeyError):
@@ -264,7 +264,7 @@ async def test_a_module_the_configuration_lacks_raises_on_access() -> None:
 async def test_a_module_node_used_after_the_block_raises_draft_closed() -> None:
     client = world()
     async with edit_configuration(client, TARGETS["edge"]) as draft:
-        rules = draft.firewall.segment(GLOBAL_NAME).outbound
+        rules = segment_entry(draft.firewall, GLOBAL_NAME).outbound
         assert draft.profile is not None
         held = draft.profile.firewall
     with pytest.raises(DraftClosed):

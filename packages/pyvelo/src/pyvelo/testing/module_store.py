@@ -52,7 +52,6 @@ from typing import Any, cast
 import httpx
 from pydantic import MISSING
 
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
@@ -60,6 +59,8 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.core import ConfigContext
+from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
+from pyvelo.testing.answers import ERRORS, stored_as
 from pyvelo.testing.fixtures import make_jsonrpc_response
 
 type StoreHook = Callable[[dict[str, Any], dict[str, Any] | None], None]
@@ -68,6 +69,7 @@ changes the first in place."""
 
 _FIRST_VERSION = 1_700_000_000_000
 _FIXED_TIME = "2024-01-01T00:00:00.000Z"
+_EDGE_CONFIGURATION = "Edge Specific Profile"
 _UPDATE_PATH = "configuration.updateConfigurationModule"
 _INSERT_PATH = "configuration.insertConfigurationModule"
 _DELETE_PATH = "configuration.deleteConfigurationModule"
@@ -81,6 +83,7 @@ _RULE_ID = "ruleLogicalId"
 _QOS_LISTS = ("rules", "defaults")
 _HUB_REF = "deviceSettings:vpn:edgeHub"
 _CLUSTER_REF = "deviceSettings:vpn:edgeHubCluster"
+_HUB_ROW_UNSEGMENTED = "edge hub row without segmentLogicalId"
 _BACKHAUL_REF = "deviceSettings:backHaulEdge"
 _EDGE_HUB = "edgeHub"
 _CLUSTER = "edgeHubCluster"
@@ -115,6 +118,14 @@ def _required(params: Mapping[str, Any], key: str, path: str) -> Any:
     if key not in params:
         raise _validation_error(path, f"missing required property: {key}")
     return params[key]
+
+
+def _recorded_error(condition: str, segment: int) -> RpcError:
+    """The recorded answer for *condition*, its paths naming segment *segment*."""
+    (answer,) = (e.answer for e in ERRORS if e.condition == condition)
+    text = json.dumps(answer).replace('"segment.1.', f'"segment.{segment}.')
+    found = cast("dict[str, Any]", json.loads(text))
+    return RpcError(found["code"], found["message"], found["data"])
 
 
 def _validation_error(path: str, message: str, *, code: str | None = None) -> RpcError:
@@ -182,7 +193,9 @@ class ModuleStore:
     VCO refuses: ``DS00000020`` when a segment with ``vpn.enabled`` has a
     Branch-to-Hub list and hub rows (in the refs after the write) that differ,
     ``DS00000010`` when the list is enabled and there is no hub row, and
-    ``DS00000011`` when it is not and there is an Edge hub row. An update
+    ``DS00000011`` when it is not and there is an Edge hub row, and the recorded
+    ``DS00000010`` and ``DS00000020`` pair when a listed Edge hub's sent rows lack
+    ``segmentLogicalId``. An update
     whose refs leave out the row of an Edge hub service deletes that service,
     whatever ``vpn_check`` is. ``fail_calls`` holds method names: a call to one
     answers ``simulated failure`` once.
@@ -496,7 +509,9 @@ class ModuleStore:
                 )
             return copy.deepcopy(row) if self._returns_data(params) else {"rows": 0}
         new = copy.deepcopy(row)
-        new["data"] = copy.deepcopy(data)
+        new["data"] = stored_as(row["name"], self._layer(row["configurationId"]), data)
+        if self.vpn_check and self._is_profile_device_settings(new):
+            self._check_sent_hub_rows(data, update.get("refs"))
         if "refs" in update:
             self._replace_refs(new, update["refs"])
         elif self._processor_applies(row, data):
@@ -528,7 +543,7 @@ class ModuleStore:
             "version": self._new_version(),
             "metadata": None,
             "name": name,
-            "data": copy.deepcopy(data),
+            "data": stored_as(name, self._layer(configuration_id), data, "insert"),
         }
         if params.get("refs"):
             self._replace_refs(row, params["refs"], module_id=module_id)
@@ -998,6 +1013,17 @@ class ModuleStore:
             ):
                 self._delete_object(target["id"])
 
+    def _layer(self, config_id: int) -> str | None:
+        """The layer of configuration *config_id*; None where the store cannot tell."""
+        if any(config_id == edge for edge, _ in self.stacks.values()):
+            return "edge"
+        if any(config_id == profile for _, profile in self.stacks.values()):
+            return "profile"
+        name = self.configurations.get(config_id, {}).get("name")
+        if name is None:
+            return None
+        return "edge" if name == _EDGE_CONFIGURATION else "profile"
+
     def _is_profile_device_settings(self, row: dict[str, Any]) -> bool:
         """Whether *row* is the device settings module of a configuration.
 
@@ -1070,6 +1096,39 @@ class ModuleStore:
                         "the Branch-to-Hub list and the hubs of the segment differ",
                         code="DS00000020",
                     )
+
+    def _check_sent_hub_rows(self, data: object, refs: object) -> None:
+        """Refuse a listed Edge hub whose sent rows lack ``segmentLogicalId``."""
+        entries = (
+            cast("dict[str, Any]", data).get("segments")
+            if isinstance(data, dict)
+            else None
+        )
+        sent = [row for name, row in _ref_pairs({"refs": refs}) if name == _HUB_REF]
+        for index, entry in enumerate(cast("list[Any]", entries or [])):
+            if not isinstance(entry, dict):
+                continue
+            entry = cast("dict[str, Any]", entry)
+            objects = self._segment_objects(entry)
+            hub_list: dict[str, Any] = (entry.get("vpn") or {}).get(
+                "edgeToEdgeHub"
+            ) or {}
+            for hub in cast("list[dict[str, Any]]", hub_list.get("vpnHubs") or []):
+                rows = [
+                    row
+                    for row in sent
+                    if row.get("segmentObjectId") in objects
+                    and self._row_hub(row) == str(hub.get("logicalId")).lower()
+                ]
+                if rows and not any(row.get("segmentLogicalId") for row in rows):
+                    raise _recorded_error(_HUB_ROW_UNSEGMENTED, index)
+
+    def _row_hub(self, row: dict[str, Any]) -> str | None:
+        """The logical ID of the Edge whose hub service Edge hub *row* points at."""
+        target = self.objects.get(row.get("enterpriseObjectId", -1))
+        data = row.get("data") if target is None else target.get("data")
+        hub = data.get("logicalId") if isinstance(data, dict) else None
+        return hub.lower() if isinstance(hub, str) else None
 
     def _segment_objects(self, entry: dict[str, Any]) -> set[int]:
         """The IDs of the segment objects that device settings segment *entry* is."""
@@ -1179,9 +1238,17 @@ class ModuleStore:
         self._rule_count += 1
         return self._rule_count
 
+    def _issue_service_ids(self, new: dict[str, Any]) -> None:
+        services = (new.get("data") or {}).get("services")
+        for service in services.values() if isinstance(services, dict) else ():
+            if isinstance(service, dict):
+                service[_RULE_ID] = f"rule-id-{self._next_rule_number():014d}"
+
     def _issue_rule_ids(self, new: dict[str, Any], old: dict[str, Any] | None) -> None:
         """The rule IDs of module row *new*, given *old*, the row it replaces."""
         if new.get("name") == "firewall":
+            if old is None:
+                self._issue_service_ids(new)
             before = {
                 rule[_RULE_ID]: rule
                 for rules in _rule_lists(old, "firewall")

@@ -59,6 +59,7 @@ def entry(hub: Hub, role: str, segment: Segment = GLOBAL) -> dict[str, Json]:
         "configurationId": CONFIG,
         "segmentId": segment[0],
         "segmentObjectId": segment[3],
+        "segmentLogicalId": segment[2],
         "role": role,
         "targetId": hub.id,
     }
@@ -315,6 +316,15 @@ def test_a_hub_list_item_implies_its_row() -> None:
             "enterpriseObjectId": 601,
             "ref": "deviceSettings:vpn:edgeHub",
             "segmentObjectId": GLOBAL[3],
+            "segmentLogicalId": GLOBAL[2],
+            "data": {
+                "logicalId": HUB_A.logical_id,
+                "roles": {
+                    "edgeHub": True,
+                    "edgeToEdgeBridge": False,
+                    "backHaulEdge": False,
+                },
+            },
         },
         RowKey("deviceSettings:vpn:edgeHubCluster", CLUSTER.logical_id, GLOBAL[0]): {
             "configurationId": CONFIG,
@@ -322,12 +332,13 @@ def test_a_hub_list_item_implies_its_row() -> None:
             "enterpriseObjectId": CLUSTER.id,
             "ref": "deviceSettings:vpn:edgeHubCluster",
             "segmentObjectId": GLOBAL[3],
+            "segmentLogicalId": GLOBAL[2],
         },
     }
 
 
 def test_a_hub_with_no_service_yet_waits_for_its_enable() -> None:
-    roles = roles_of(ds(ds_with_vpn(GLOBAL, hubs=(HUB_B,))))
+    roles = roles_of(ds(ds_with_vpn(GLOBAL, hubs=(HUB_B,), bridges=(HUB_B,))))
 
     (row,) = hub_rows(roles, DS_ID, FACTS).values()
 
@@ -339,6 +350,11 @@ def test_a_hub_with_no_service_yet_waits_for_its_enable() -> None:
         },
         "ref": "deviceSettings:vpn:edgeHub",
         "segmentObjectId": GLOBAL[3],
+        "segmentLogicalId": GLOBAL[2],
+        "data": {
+            "logicalId": HUB_B.logical_id,
+            "roles": {"edgeHub": True, "edgeToEdgeBridge": True, "backHaulEdge": False},
+        },
     }
 
 
@@ -383,5 +399,27 @@ def test_a_hub_in_an_unknown_segment_is_refused() -> None:
             "unknown_segment",
             "refusal",
             {"hub": HUB_A.logical_id, "segment_id": VOICE[0]},
+        ),
+    )
+
+
+def test_a_hub_in_a_segment_without_a_logical_id_is_refused() -> None:
+    facts = Facts(
+        segments={GLOBAL[0]: SegmentFact(GLOBAL[3], GLOBAL[1])},
+        edges={HUB_A.logical_id: EdgeFact(HUB_A.id, HUB_A.name)},
+    )
+
+    found, findings = hub_roles(
+        ROOT, ds(ds_with_vpn(GLOBAL, hubs=(HUB_A,))), CONFIG, facts
+    )
+
+    assert found == {}
+    assert findings == (
+        Finding(
+            Path(()),
+            hub_path(GLOBAL, HUB_A),
+            "segment_logical_id_unknown",
+            "refusal",
+            {"hub": HUB_A.logical_id, "segment_id": GLOBAL[0]},
         ),
     )

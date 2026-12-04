@@ -43,9 +43,9 @@ class OutboundRuleMatch(VcoModel):
     # IP addressing
     ip_version: AddressType = "IPv4"
     source_ip: Annotated[str | MISSING, Alias("sip")] = "any"
-    source_ip_v6: Annotated[str | MISSING, Alias("sipV6")] = "any"
+    source_ip_v6: Annotated[str | MISSING, Alias("sipV6"), rules.IPV6_TEXT] = "any"
     destination_ip: Annotated[str | MISSING, Alias("dip")] = "any"
-    destination_ip_v6: Annotated[str | MISSING, Alias("dipV6")] = "any"
+    destination_ip_v6: Annotated[str | MISSING, Alias("dipV6"), rules.IPV6_TEXT] = "any"
 
     @override
     def model_post_init(self, __context: Any, /) -> None:
@@ -160,7 +160,7 @@ class InboundRuleMatch(VcoModel):
 class InboundRuleMatchV6(VcoModel):
     # IP addressing
     ip_version: AddressType = "IPv6"
-    destination_ip_v6: Annotated[str, Alias("dipV6")] = "any"
+    destination_ip_v6: Annotated[str, Alias("dipV6"), rules.IPV6_TEXT] = "any"
 
     # Port range
     destination_port_low: Annotated[int, Alias("dport_low")] = -1

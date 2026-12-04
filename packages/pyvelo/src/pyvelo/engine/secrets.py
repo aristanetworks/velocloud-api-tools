@@ -1,8 +1,11 @@
-from typing import Final
+import secrets
+from typing import Final, final, override
 
 from pyvelo.engine.annotations import Secret
-from pyvelo.engine.json import Json, Value, copy_json, is_dict, is_list
-from pyvelo.engine.paths import AtStep, EntryStep, Path
+from pyvelo.engine.diff import Edit, Locator, Set, apply
+from pyvelo.engine.json import Absent, Json, Value, copy_json, is_dict, is_list
+from pyvelo.engine.pairing import key_of
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Place,
     Scope,
@@ -17,10 +20,153 @@ from pyvelo.engine.places import (
 from pyvelo.engine.schema import Field, List, Map, Node, Object, Tuple, Union
 
 MASK: Final = "***"
+REFERENCE: Final = "_secret"
+ENCRYPTED: Final = "{ENCRYPTED}"
+
+type _Held = tuple[tuple[Step, ...], Json]
+
+
+@final
+class SecretProvider:
+    """Secrets a caller gave, held in memory by key so no document holds one."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self) -> None:
+        """Hold no secret yet."""
+        self._values: dict[str, Json] = {}
+
+    @override
+    def __repr__(self) -> str:
+        """Name the provider and how many secrets it holds, never one of them."""
+        return f"SecretProvider({len(self._values)} held)"
+
+    def __contains__(self, key: object) -> bool:
+        """Whether *key* is one this provider gave."""
+        return key in self._values
+
+    def put(self, value: Json) -> str:
+        """Hold *value* and give the new key that stands for it."""
+        key = secrets.token_hex(8)
+        self._values[key] = value
+        return key
+
+    def value(self, key: str) -> Json:
+        """The secret *key* stands for."""
+        return self._values[key]
+
+
+def reference(key: str) -> Json:
+    return {REFERENCE: key}
+
+
+def is_reference(value: Value) -> bool:
+    return is_dict(value) and len(value) == 1 and isinstance(value.get(REFERENCE), str)
+
+
+def reference_key(value: Value) -> str | None:
+    if is_dict(value) and is_reference(value):
+        return str(value[REFERENCE])
+    return None
+
+
+def filled(payload: Json, marked: Json, provider: SecretProvider) -> Json:
+    """*payload* with each reference *marked* as a secret replaced by its value."""
+    key = reference_key(payload)
+    if key is not None and is_mask(marked) and key in provider:
+        return provider.value(key)
+    if is_mask(marked) and is_list(payload):
+        return [filled(item, MASK, provider) for item in payload]
+    if is_dict(payload):
+        below = marked if is_dict(marked) else {}
+        return {
+            name: filled(item, below.get(name), provider)
+            for name, item in payload.items()
+        }
+    if is_list(payload):
+        held = marked if is_list(marked) and len(marked) == len(payload) else None
+        return [
+            filled(item, None if held is None else held[index], provider)
+            for index, item in enumerate(payload)
+        ]
+    return payload
+
+
+def unreferenced(value: Json) -> Json:
+    if is_reference(value):
+        return MASK
+    if is_dict(value):
+        return {name: unreferenced(item) for name, item in value.items()}
+    if is_list(value):
+        return [unreferenced(item) for item in value]
+    return value
+
+
+def _references(value: Json, steps: tuple[Step, ...], found: list[_Held]) -> None:
+    if is_reference(value):
+        found.append((steps, value))
+    elif is_dict(value):
+        for name, item in value.items():
+            _references(item, (*steps, FieldStep(name)), found)
+    elif is_list(value):
+        for index, item in enumerate(value):
+            _references(item, (*steps, AtStep(index)), found)
+
+
+def _keyed(sent: Locator, steps: tuple[Step, ...], scope: Scope) -> Path:
+    named: list[Step] = []
+    for depth, step in enumerate(steps):
+        place = sent.place_at(Path(tuple(named)))
+        node = None if place is None else place.node
+        if isinstance(step, FieldStep) and isinstance(node, Map):
+            named.append(EntryStep(step.wire))
+        elif isinstance(step, AtStep) and place is not None and isinstance(node, List):
+            item = sent.value_at(Path(steps[: depth + 1]))
+            key = None if isinstance(item, Absent) else key_of(place, item, scope)
+            named.append(step if key is None else ItemStep(key))
+        else:
+            named.append(step)
+    return Path(tuple(named))
+
+
+def restored(root: Object, stored: Json, sent: Json, scope: Scope) -> Json:
+    """*stored* with each reference *sent* holds put at its item where a value is."""
+    found: list[_Held] = []
+    _references(sent, (), found)
+    if not found:
+        return stored
+    sent_at, stored_at = Locator(root, sent, scope), Locator(root, stored, scope)
+    held: list[Edit] = []
+    for steps, value in found:
+        path = _keyed(sent_at, steps, scope)
+        before = stored_at.value_at(path)
+        if not isinstance(before, Absent) and before is not None:
+            held.append(Set(path, before, value))
+    return apply(root, held, stored, scope)
 
 
 def is_secret(field: Field | None) -> bool:
     return field is not None and field.annotation(Secret) is not None
+
+
+def is_encrypted(value: Value) -> bool:
+    return isinstance(value, str) and value.startswith(ENCRYPTED)
+
+
+def is_held(value: Value) -> bool:
+    """Whether a secret's *value* is one a document may state as it is."""
+    if is_list(value):
+        return all(is_held(item) or is_reference(item) for item in value)
+    return value in (None, "") or is_mask(value) or is_encrypted(value)
+
+
+def referenced(value: Json, provider: SecretProvider) -> Json:
+    """*value* with each literal secret in it held by *provider* behind a reference."""
+    if is_list(value):
+        return [referenced(item, provider) for item in value]
+    if is_held(value) or is_reference(value):
+        return value
+    return reference(provider.put(value))
 
 
 def is_mask(value: Value) -> bool:

@@ -1,5 +1,4 @@
 import copy
-import re
 import uuid
 from types import SimpleNamespace
 from typing import Any, Final, NamedTuple, cast
@@ -14,6 +13,7 @@ from engine_save_support import (
     EDGE_ID,
     EDGE_QOS_ID,
     GLOBAL_NAME,
+    HUB_PROFILE,
     HUB_SERVICE,
     MODULE_IDS,
     NSD_EDGE,
@@ -25,6 +25,7 @@ from engine_save_support import (
     global_rules,
     hub_b_on_a_profile_without_global,
     in_global,
+    profile_with_a_cluster_hub,
     profile_with_a_used_hub,
     qos_rule,
     service_world,
@@ -32,7 +33,7 @@ from engine_save_support import (
     updates,
     world,
 )
-from hub_helpers import HUB_A, HUB_B, backhaul_entry, backhaul_rule
+from hub_helpers import CLUSTER, HUB_A, HUB_B, backhaul_entry, backhaul_rule
 from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
@@ -44,11 +45,9 @@ from pyvelo.client.engine_save import (
     plan_module_document,
     save_module_document,
 )
-from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
-from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
-from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
@@ -71,9 +70,15 @@ from segment_helpers import (
     descriptor,
     ds_entry,
 )
-from write_methods import is_write
 
 type Document = dict[str, Any]
+
+WRITE_VERBS: Final = ("update", "insert", "delete", "enable", "disable")
+
+
+def is_write(method: str) -> bool:
+    return method.rpartition("/")[2].startswith(WRITE_VERBS)
+
 
 EDGE_DS_ID: Final = 77
 
@@ -190,8 +195,6 @@ async def test_an_edge_module_that_lacks_a_profile_segment_gets_the_empty_entry(
         client, TARGETS["edge"], module, a_change(module)
     )
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
-    assert not replay.plan.reconciled_segments
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -216,22 +219,6 @@ async def test_a_changed_rule_the_vco_gives_a_new_id_is_held(layer: str) -> None
     assert rules[1]["ruleLogicalId"] != firewall_rule("b", "b")["ruleLogicalId"]
     replay = await plan_module_document(client, TARGETS[layer], "firewall", document)
     assert not replay.row.changed
-
-
-@pytest.mark.parametrize("layer", LAYERS)
-@pytest.mark.parametrize("module", MODULE_NAMES)
-async def test_a_stale_version_is_a_conflict_with_the_stored_module(
-    layer: str, module: str
-) -> None:
-    client = world(conditional_check=True)
-    planned = await plan_module_document(
-        client, TARGETS[layer], module, a_change(module)
-    )
-    client.store.other_writer(MODULE_IDS[layer, module], lambda _row: None)
-    with pytest.raises((ConfigConflictError, WriteNotAppliedError)) as raised:
-        await client.write_module(planned.module, planned.plan)
-    assert raised.value.module is not None
-    assert raised.value.module.raw_data == stored_data(client, layer, module)
 
 
 async def test_a_segment_named_in_a_document_is_found_by_loading_the_names() -> None:
@@ -543,7 +530,8 @@ async def test_a_module_whose_rows_disagree_with_its_data_saves_an_unrelated_edi
         (BACKHAUL_REF, SERVICE),
         (NSD, NSD_GATEWAY.logical_id),
     }
-    assert planned.plan.ref_changes == ()
+    assert not planned.row.rows.added
+    assert not planned.row.rows.removed
     await save_module_document(client, TARGETS[layer], "QOS", document)
     assert stored_keys(client, layer, NSD) == [(NSD_GATEWAY.logical_id, GLOBAL[3])]
     assert stored_keys(client, layer, BACKHAUL_REF) == []
@@ -683,103 +671,8 @@ async def test_a_new_web_security_rule_sends_no_row_and_the_second_plan_is_uncha
     client.store.rows[MODULE_IDS[layer, "QOS"]].setdefault("refs", {})[WSS] = row
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
-
-
-async def _through_the_old_pipeline(
-    layer: str, module: str, patch: Document
-) -> list[dict[str, Any]]:
-    client = world()
-    pipeline = ConfigPipeline(client)
-    state = await (
-        pipeline.load(EDGE_ID) if layer == "edge" else pipeline.load_profile(CONFIG)
-    )
-    _ = await pipeline.apply(state, module=module, patch=patch)
-    _ = await pipeline.save(state)
-    return updates(client)
-
-
-async def _through_the_slice(
-    layer: str, module: str, document: Document
-) -> list[dict[str, Any]]:
-    client = world()
-    _ = await save_module_document(client, TARGETS[layer], module, document)
-    return updates(client)
-
-
-EQUIVALENT = [
-    ("firewall", "edge", "changed"),
-    ("firewall", "profile", "deleted"),
-    ("firewall", "edge", "renamed"),
-    ("QOS", "edge", "changed"),
-    ("QOS", "profile", "deleted"),
-    ("QOS", "profile", "renamed"),
-]
-
-
-def _cases(module: str) -> dict[str, Case]:
-    return FIREWALL_CASES if module == "firewall" else QOS_CASES
-
-
-@pytest.mark.parametrize(("module", "layer", "case"), EQUIVALENT)
-async def test_the_slice_sends_the_request_the_old_pipeline_sends(
-    module: str, layer: str, case: str
-) -> None:
-    document = _cases(module)[case][0]
-    assert await _through_the_slice(layer, module, document) == (
-        await _through_the_old_pipeline(layer, module, document)
-    )
-
-
-UI_NEVER_WRITES = re.compile(
-    r"\.rules\[\d+\]\.("
-    r"match\.vlanType"
-    r"|action\.natV?6?\.enabled"
-    r"|action\.edge2\w+RouteAction\.routeCfg\.(name|logicalId|bypassGateway"
-    r"|backhaulEdgesAutoSelection)"
-    r")$"
-)
-
-
-TEMPLATE_VALUES = re.compile(r"\.outbound\[\d+\]\.match\.(ssm|dsm)$")
-
-
-def _has_keys(whole: Any, part: Any, path: str = "") -> bool:
-    if isinstance(part, dict) and isinstance(whole, dict):
-        return all(
-            (k in whole and _has_keys(whole[k], v, f"{path}.{k}"))
-            or UI_NEVER_WRITES.search(f"{path}.{k}")
-            for k, v in part.items()
-        )
-    if isinstance(part, list) and isinstance(whole, list):
-        return len(part) == len(whole) and all(
-            _has_keys(w, p, f"{path}[{i}]")
-            for i, (w, p) in enumerate(zip(whole, part, strict=True))
-        )
-    if isinstance(part, dict | list) or isinstance(whole, dict | list):
-        return False
-    return whole == part or bool(TEMPLATE_VALUES.search(path))
-
-
-@pytest.mark.parametrize("layer", LAYERS)
-@pytest.mark.parametrize(
-    ("module", "case"),
-    [("firewall", "added"), ("QOS", "added_after_voice_and_changed")],
-)
-async def test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends(
-    module: str, layer: str, case: str
-) -> None:
-    document = _cases(module)[case][0]
-    patch = copy.deepcopy(document)
-    for items in patch["segments"][GLOBAL_NAME].values():
-        for name in ("c", "video"):
-            if name in items:
-                items[name]["_op"] = "add"
-    sent = await _through_the_slice(layer, module, document)
-    old = await _through_the_old_pipeline(layer, module, patch)
-    assert _has_keys(sent, old)
 
 
 FRESH = "fresh"
@@ -833,7 +726,6 @@ async def test_the_second_plan_of_a_rule_given_by_its_choices_changes_nothing(
     await save_module_document(client, TARGETS[layer], "QOS", document)
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert len(updates(client)) == 1
 
 
@@ -1008,7 +900,6 @@ async def test_the_second_plan_of_a_backhaul_choice_changes_nothing(
         stored.setdefault("refs", {})[name] = _row_of(layer, name, service)
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
 
@@ -1241,7 +1132,6 @@ async def test_the_second_plan_of_an_nsd_rule_changes_nothing(
     await save_module_document(client, TARGETS[layer], "QOS", document)
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
 
@@ -1419,6 +1309,21 @@ async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -
     ]
 
 
+async def test_a_profile_plan_reads_the_roles_a_cluster_holds() -> None:
+    client = await profile_with_a_cluster_hub()
+    gone: Any = {CLUSTER.logical_id: {"_op": "delete"}}
+    vpn: Any = {"hub_edges": {"enabled": False, "vpn_hubs": gone}}
+    documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], documents, in_use="warn"
+    )
+    found = planned.plan
+    calls = [s for each in found.rounds for s in each if isinstance(s, CallStep)]
+    assert [(c.key, c.enable) for c in calls] == [
+        (RoleKey(CLUSTER.logical_id, CONFIG, GLOBAL[0], "hub"), False)
+    ]
+
+
 async def test_an_edge_plan_adds_a_backhaul_rule_to_a_hub_of_its_profile() -> None:
     client = await profile_with_a_used_hub(backhaul=True)
     rule: Any = {
@@ -1550,6 +1455,30 @@ async def test_an_edge_plan_adding_a_hub_is_refused_as_a_profile_section() -> No
     vpn = Path((FieldStep("segments"), ItemStep(GLOBAL_NAME), FieldStep("vpn")))
     assert [(f.rule, f.severity, f.path) for f in planned.plan.findings] == [
         ("layer", "refusal", vpn)
+    ]
+
+
+async def test_a_hub_whose_profile_does_not_assign_the_segment_is_refused_by_name() -> (
+    None
+):
+    client = await profile_with_a_used_hub()
+    hub_b_on_a_profile_without_global(client)
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], _adding_hub_b(GLOBAL_NAME, flags=True)
+    )
+    assert planned.plan.rounds == ()
+    assert [(f.rule, f.severity, f.data) for f in planned.plan.findings] == [
+        (
+            "hub_segment_unassigned",
+            "refusal",
+            {
+                "hub": HUB_B.logical_id,
+                "name": HUB_B.name,
+                "segment_id": GLOBAL[0],
+                "segment": GLOBAL_NAME,
+                "hub_profile": HUB_PROFILE,
+            },
+        )
     ]
 
 

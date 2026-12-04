@@ -1,0 +1,25 @@
+# Each test file of the old save and its verdict: retired (with the engine test that covers it),
+# ported (the behaviour and its new tests), or trimmed (what goes when the old engine goes).
+packages/pyvelo/tests/engine/test_derive_segments.py trim: the comparisons with the old module write go
+packages/pyvelo/tests/engine/test_schedule.py trim: the comparisons with the old hub steps go
+packages/pyvelo/tests/engine/test_secrets.py trim: the comparisons with the old secrets and rebase paths go
+packages/pyvelo/tests/engine/test_validate.py trim: the comparisons with the old hub steps go
+packages/pyvelo/tests/integration/test_engine_save_live.py trim: the derived refs import goes; the live checks stay
+packages/pyvelo/tests/test_convenience_reexports.py trim: the re-exports of merge, patch, rebase and mending go
+packages/pyvelo/tests/test_engine_constants.py trim: the comparisons with the old derived refs, ref owners, hub calls and profile segments go
+packages/pyvelo/tests/test_engine_save.py trim: the two tests that compare with the old pipeline go with the write-method recorder
+packages/pyvelo/tests/test_error_copies.py trim: the copies of the old write errors go; transport errors stay
+packages/pyvelo/tests/test_field_facts.py trim: the patch models import goes; the field facts stay until the old markers go
+packages/pyvelo/tests/test_firewall_layers.py trim: the old effective reading goes; the layer declarations stay
+packages/pyvelo/tests/test_firewall_markers.py trim: the keyed merge goes; the markers stay until the old markers go
+packages/pyvelo/tests/test_keyfield_marker.py trim: the rebase path import goes; the marker stays until the old markers go
+packages/pyvelo/tests/test_lan_annotations.py trim: the change and rebase checks go; the annotation declarations stay
+packages/pyvelo/tests/test_layer_readers.py trim: the readers of deleted machinery go; field_kind stays until the old markers go
+packages/pyvelo/tests/test_layers.py trim: the merge-time encodings go; the layer declarations stay
+packages/pyvelo/tests/test_list_kinds.py trim: the patch models import goes; the list kinds stay until the old markers go
+packages/pyvelo/tests/test_live_support.py trim: the offline checks of the old write and response check go
+packages/pyvelo/tests/test_operations.py trim: the tests of write_module and the module check go; the transport tests stay
+packages/pyvelo/tests/test_owned.py trim: Owned's assignment, patch and merge paths go; the declarations stay
+packages/pyvelo/tests/test_ref_markers.py trim: the ref-filling checks go; the markers stay until the old markers go
+packages/pyvelo/tests/test_reference_markers.py trim: the hub services import moves to the hub reads; the markers stay until the old markers go
+packages/pyvelo/tests/test_resolver_error.py trim: rebase.Path swaps for the engine's Path

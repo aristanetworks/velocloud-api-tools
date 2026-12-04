@@ -7,13 +7,16 @@ Test modules import this as they import each other
 ``segment_helpers``.
 """
 
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import MISSING
-from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
+from pyvelo.client.schemas.configuration import (
+    EdgeConfiguration,
+    EnterpriseConfigurationProfile,
+)
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.state import ConfigState
+from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.testing import MockVcoClient, ModuleStore
 from refs_helpers import CONFIG
 from segment_helpers import (
@@ -26,6 +29,15 @@ from segment_helpers import (
 )
 
 
+@dataclass
+class Seed:
+    edge_config: EdgeConfiguration | None
+    profile_config: EnterpriseConfigurationProfile
+    target_type: str
+    resolver_context: ResolverContext
+    resolvers: ResolverRegistry
+
+
 async def profile_state(  # noqa: PLR0913 (existing: split it when it next changes)
     ds: list[dict[str, Any]],
     qos: list[dict[str, Any]],
@@ -35,7 +47,7 @@ async def profile_state(  # noqa: PLR0913 (existing: split it when it next chang
     ds_refs: dict[str, Any] | MISSING | None = None,
     qos_refs: dict[str, Any] | MISSING = MISSING,
     networks: list[dict[str, Any]] | None = None,
-) -> ConfigState:
+) -> Seed:
     """A profile state of configuration ``CONFIG`` with the given segment lists.
 
     And a snapshot.
@@ -57,19 +69,17 @@ async def profile_state(  # noqa: PLR0913 (existing: split it when it next chang
     profile = EnterpriseConfigurationProfile.model_validate(
         {"name": "P", "id": CONFIG, "modules": rows}
     ).for_profile()
-    state = ConfigState(
+    return Seed(
         edge_config=None,
         profile_config=profile,
         target_type="profile",
         resolver_context=ResolverContext(),
         resolvers=await segment_registry(*segments),
     )
-    state.take_snapshot()
-    return state
 
 
 def module_store_pipeline(
-    state: ConfigState, *, segments: tuple[Segment, ...] = (GLOBAL, GUEST, VOICE)
+    state: Seed, *, segments: tuple[Segment, ...] = (GLOBAL, GUEST, VOICE)
 ) -> tuple[ConfigPipeline, ModuleStore]:
     """A pipeline over a ``ModuleStore`` for *state*'s profile.
 
@@ -78,7 +88,13 @@ def module_store_pipeline(
     A test that needs another writer adds a closure to ``store.on_store`` that
     calls ``store.other_writer(...)`` once.
     """
-    client = MockVcoClient.for_state(state)
+    client = MockVcoClient()
+    if state.edge_config is not None:
+        _ = client.seed(state.edge_config)
+        edge_id, profile_id = state.edge_config.id_, state.profile_config.id_
+        if isinstance(edge_id, int) and isinstance(profile_id, int):
+            client.store.add_stack(edge_id, profile_id)
+    _ = client.seed(state.profile_config)
     store = client.store
     for segment_id, name, logical_id, object_id in segments:
         store.add_object(

@@ -16,7 +16,6 @@ from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
 from pyvelo.client.models.configuration.qos.common import BackhaulEdgeType
 from pyvelo.core import (
-    ByPresence,
     Default,
     Edge,
     Inheritable,
@@ -31,6 +30,9 @@ from pyvelo.core.identity import (
     HubIdentity,
     SegmentIdentity,
 )
+from pyvelo.engine.annotations import Layering, Presence
+
+_PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
 GUEST = SegmentIdentity(
     name="Guest",
@@ -218,7 +220,7 @@ def test_a_resolvable_inside_a_kind_is_checked_against_the_inner_type() -> None:
                     uuid.UUID, Resolvable(AddressGroupIdentity, lambda i: i.logical_id)
                 ]
             ],
-            ByPresence(),
+            _PRESENT,
             Default(uuid.UUID(int=0)),
         ] = Field(default=...)
 
@@ -232,7 +234,7 @@ def test_a_resolvable_inside_a_kind_is_checked_against_the_inner_type() -> None:
                         uuid.UUID, Resolvable(AddressGroupIdentity, lambda i: i.id)
                     ]
                 ],
-                ByPresence(),
+                _PRESENT,
                 Default(uuid.UUID(int=0)),
             ] = Field(default=...)
 

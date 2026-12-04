@@ -15,6 +15,7 @@ from pyvelo.engine.document import (
     nest,
     read_document,
 )
+from pyvelo.engine.grammar import parse
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -128,11 +129,17 @@ def test_compose_refuses_a_faulty_entry_in_a_list_the_second_also_names() -> Non
 
 def test_a_mask_in_a_list_value_item_reads_as_text() -> None:
     root = schema_of(_Keys)
+    document: Json = {"keys": ["***", "{ENCRYPTED}a"]}
+    assert read_document(root, document, {}).value == document
+    assert read_document(root, document, {"keys": ["x"]}).value == document
+
+
+def test_a_literal_item_in_a_list_of_secrets_is_refused() -> None:
     document: Json = {"keys": ["***", "a"]}
-    assert read_document(root, document, {}).value == {"keys": ["***", "a"]}
-    assert read_document(root, document, {"keys": ["x"]}).value == {
-        "keys": ["***", "a"]
-    }
+    assert _refused(schema_of(_Keys), document, {}, Context()) == (
+        "literal_secret",
+        Path((FieldStep("keys"),)),
+    )
 
 
 def test_a_pin_inside_an_item_body_is_refused_as_a_directive() -> None:
@@ -168,3 +175,10 @@ def test_a_stored_key_starting_with_an_underscore_is_written_back_as_stored() ->
             "tags": ["y"],
         }
     )
+
+
+@pytest.mark.parametrize(
+    "document", [{"keys": ["***", "hunter2"]}, {"keys": "hunter2"}]
+)
+def test_a_refused_literal_secret_is_not_kept_in_the_parse(document: Json) -> None:
+    assert "hunter2" not in repr(parse(schema_of(_Keys), document, None))

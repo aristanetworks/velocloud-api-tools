@@ -1,7 +1,7 @@
 import functools
 import json
 from collections.abc import Callable, Container, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
 from typing import Final, Literal, cast
 
@@ -34,6 +34,19 @@ TABLE: Final[tuple[Declared, ...]] = (
         "segments[*].outbound",
         "firewall/templates/outbound_rule.json",
     ),
+    Declared(
+        "deviceSettings",
+        "both",
+        "segments[*].bgp.neighbors",
+        "device_settings/templates/bgp_neighbor.json",
+    ),
+    Declared(
+        "deviceSettings",
+        "both",
+        "segments[*].bgp.v6Detail.neighbors",
+        "device_settings/templates/bgp_v6_neighbor.json",
+    ),
+    Declared("WAN", "edge", "links", "wan/templates/link.json"),
 )
 
 
@@ -52,6 +65,9 @@ class Template:
     switch: tuple[str, ...]
     drops: Mapping[str, tuple[tuple[str, ...], ...]]
     family_change: FamilyChange | None = None
+    sets: Mapping[str, tuple[tuple[Steps, Json], ...]] = field(
+        default_factory=dict[str, tuple[tuple[Steps, Json], ...]]
+    )
 
 
 def _steps(text: str) -> tuple[str, ...]:
@@ -62,14 +78,23 @@ def _steps(text: str) -> tuple[str, ...]:
 def loaded(file: str) -> Template:
     text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
     data = cast("dict[str, Json]", json.loads(text))
-    variants = cast("dict[str, Json]", data["variants"])
-    drop = cast("dict[str, list[str]]", variants["drop"])
+    variants = cast("dict[str, Json] | None", data.get("variants"))
+    drop = {} if variants is None else cast("dict[str, list[str]]", variants["drop"])
+    puts = (
+        {}
+        if variants is None
+        else cast("dict[str, dict[str, Json]]", variants.get("set", {}))
+    )
     change = cast("dict[str, dict[str, Json]] | None", data.get("family_change"))
     return Template(
         cast("dict[str, Json]", data["template"]),
-        _steps(cast("str", variants["at"])),
+        () if variants is None else _steps(cast("str", variants["at"])),
         {value: tuple(_steps(path) for path in paths) for value, paths in drop.items()},
         None if change is None else _family_change(change),
+        {
+            value: tuple((_steps(path), put) for path, put in values.items())
+            for value, values in puts.items()
+        },
     )
 
 
@@ -197,6 +222,8 @@ def templated(
     if isinstance(switched, str):
         for steps in template.drops.get(switched, ()):
             _pruned(rule, steps)
+        for steps, put in template.sets.get(switched, ()):
+            rule = _changed(rule, steps, put)
     return _merged(place, scope, rule, value, stated)
 
 
@@ -214,19 +241,63 @@ def _changed(
     return {**body, head: copy_json(value)}
 
 
+def _rule_value(rule: Json, steps: Steps) -> Value:
+    for step in steps:
+        if not is_dict(rule) or step not in rule:
+            return ABSENT
+        rule = rule[step]
+    return copy_json(rule)
+
+
+def _variant_values(
+    template: Template, was: str | None, family: str
+) -> tuple[tuple[Steps, Value], ...]:
+    own = dict(template.sets.get(family, ()))
+    governed = dict.fromkeys(
+        s for f in (was, family) if f is not None for s, _ in template.sets.get(f, ())
+    )
+    return tuple(
+        (steps, own[steps] if steps in own else _rule_value(template.rule, steps))
+        for steps in governed
+    )
+
+
+def held_family(place: Place, scope: Scope, stored: Value) -> str | None:
+    """The stored item's family, the template's where it states none."""
+    row = _declared(place, scope)
+    if row is None or not isinstance(place.node, Object):
+        return None
+    template = loaded(row.file)
+    found = held_at(place.node, stored, template.switch)
+    if isinstance(found, Absent):
+        found = held_at(place.node, template.rule, template.switch)
+    return found if isinstance(found, str) else None
+
+
+def family_change_of(place: Place, scope: Scope) -> Steps | None:
+    """Where a family change is declared for the item, the steps its family is at."""
+    row = _declared(place, scope)
+    if row is None or loaded(row.file).family_change is None:
+        return None
+    return loaded(row.file).switch
+
+
 def family_changed(
     place: Place,
     scope: Scope,
     value: dict[str, Json],
-    family: str,
+    moved: tuple[str | None, str],
     stated: Callable[[Steps], bool],
 ) -> tuple[dict[str, Json], tuple[Steps, ...]]:
     """The item with the keys another family holds dropped or reset, unless stated."""
     row = _declared(place, scope)
-    change = None if row is None else loaded(row.file).family_change
-    if change is None:
+    template = None if row is None else loaded(row.file)
+    change = None if template is None else template.family_change
+    if template is None or change is None:
         return value, ()
+    family = moved[1]
     puts = [
+        *_variant_values(template, *moved),
         *((steps, ABSENT) for steps in change.drop.get(family, ())),
         *change.reset.get(family, ()),
     ]

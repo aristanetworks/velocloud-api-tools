@@ -1,18 +1,6 @@
-"""Shared testing helpers for pyvelo and downstream packages.
+"""Testing helpers for pyvelo and its dependents: ``ModuleStore``, ``MockVcoClient``."""
 
-Importable from any test suite that depends on pyvelo. Exposes minimal
-fakes (``FakeSegment``, ``FakeEdge``), a JSON-RPC envelope builder, a
-``mock_vco_client`` factory backed by ``httpx.MockTransport``, and
-``ModuleStore``, a fake VCO that holds configuration module rows and serves
-their reads and writes to a client built over it. For the configuration
-pipeline there is ``MockVcoClient``, a client that holds such a store, and the
-firewall builders ``make_firewall_module`` and ``make_firewall_segment``.
-``network_segment_wire`` builds one item of a ``getEnterpriseNetworkSegments``
-answer in wire keys, which a test parses with ``NetworkSegment.model_validate``
-so that its fake gives a segment as the VCO's answer does;
-``make_segment_resolver`` builds a loaded segment resolver that way.
-"""
-
+from pyvelo.testing.answers import ANSWERS, ERRORS, ErrorAnswer, Rewrite, stored_as
 from pyvelo.testing.fixtures import (
     FakeEdge,
     FakeSegment,
@@ -41,11 +29,15 @@ from pyvelo.testing.module_store import (
 )
 
 __all__ = [
+    "ANSWERS",
+    "ERRORS",
+    "ErrorAnswer",
     "FakeEdge",
     "FakeSegment",
     "FakeSegmentData",
     "MockVcoClient",
     "ModuleStore",
+    "Rewrite",
     "RpcError",
     "StoreHook",
     "as_stored",
@@ -61,4 +53,5 @@ __all__ = [
     "module_row",
     "network_segment_wire",
     "store_of",
+    "stored_as",
 ]

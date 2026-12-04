@@ -1,21 +1,25 @@
 from typing import Annotated
 
-import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import WanData
 from pyvelo.core import VcoModel
-from pyvelo.core.fields import Secret
-from pyvelo.core.rebase import Path
-from pyvelo.core.secrets import hide_secrets
-from pyvelo.engine.json import Json, copy_json, same_json
+from pyvelo.core.fields import KeyField, Secret
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
-from pyvelo.engine.secrets import MASK, is_mask, is_secret, masked
+from pyvelo.engine.secrets import (
+    MASK,
+    SecretProvider,
+    filled,
+    is_mask,
+    is_secret,
+    masked,
+    reference,
+    referenced,
+    restored,
+)
 
 from .schema_support import reachable_classes
-from .strategies import PROPERTY_SETTINGS
 
 UNSCOPED = Scope()
 
@@ -112,40 +116,48 @@ def test_an_entry_that_is_no_object_is_read_as_a_field() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        {"items": {"x": {"password": "a"}, "password": "b", "note": "n"}},
-        {"byName": [{"password": "a"}, {"k": {"password": "b"}}]},
-        {"byName": {"password": "a", "k": {"password": "b"}, "note": 3}},
-        {"items": [{"password": "a"}], "byName": {"k": {"password": "c"}}},
-        {"byName": {"k": [{"password": "a"}]}},
-        {"byName": [[{"password": "a"}]]},
-        {"byName": [{"k": [{"password": "a"}]}]},
-        {"items": {"x": [{"password": "a"}]}},
-        {"items": [[{"password": "a"}]]},
-    ],
-)
-def test_the_mask_falls_where_the_old_one_does(value: dict[str, Json]) -> None:
-    assert masked(OUTER, value, UNSCOPED) == hide_secrets(Outer, Path(()), value)
+class Named(VcoModel):
+    name: str
+    password: Annotated[str, Secret()] = ""
 
 
-KEYS = st.sampled_from(["password", "note", "items", "byName", "k", "x"])
-LEAVES = st.one_of(
-    st.text(alphabet="abc", max_size=3), st.integers(0, 9), st.booleans()
-)
-MISSHAPEN = st.recursive(
-    LEAVES,
-    lambda inner: st.one_of(
-        st.lists(inner, max_size=3), st.dictionaries(KEYS, inner, max_size=4)
-    ),
-    max_leaves=16,
-)
+class Roster(VcoModel):
+    users: Annotated[list[Named], KeyField("name")] = ModelField(default_factory=list)
 
 
-@PROPERTY_SETTINGS
-@given(st.dictionaries(KEYS, MISSHAPEN, max_size=3))
-def test_a_misshapen_value_is_masked_as_the_old_mask_does(
-    value: dict[str, Json],
-) -> None:
-    assert masked(OUTER, value, UNSCOPED) == hide_secrets(Outer, Path(()), value)
+ROSTER = schema_of(Roster)
+
+
+def test_a_reordered_answer_holds_each_reference_at_its_own_item() -> None:
+    sent: Json = {
+        "users": [
+            {"name": "a", "password": reference("ka")},
+            {"name": "b", "password": reference("kb")},
+        ]
+    }
+    stored: Json = {
+        "users": [{"name": "b", "password": "pb"}, {"name": "a", "password": "pa"}]
+    }
+    assert restored(ROSTER, stored, sent, UNSCOPED) == {
+        "users": [
+            {"name": "b", "password": reference("kb")},
+            {"name": "a", "password": reference("ka")},
+        ]
+    }
+
+
+def test_a_reference_is_not_held_where_the_vco_stored_nothing() -> None:
+    sent: Json = {"users": [{"name": "a", "password": reference("ka")}]}
+    stored: Json = {"users": [{"name": "a", "password": None}, {"name": "c"}]}
+    assert restored(ROSTER, stored, sent, UNSCOPED) == stored
+
+
+def test_an_int_secret_and_each_literal_item_of_a_list_are_referenced() -> None:
+    provider = SecretProvider()
+    held = referenced(1234, provider)
+    listed = referenced(["a", MASK, "{ENCRYPTED}b"], provider)
+    assert is_dict(held)
+    assert is_list(listed)
+    assert listed[1:] == [MASK, "{ENCRYPTED}b"]
+    assert filled(held, MASK, provider) == 1234
+    assert filled(listed, MASK, provider) == ["a", MASK, "{ENCRYPTED}b"]

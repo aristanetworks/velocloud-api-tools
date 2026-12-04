@@ -215,6 +215,8 @@ EACH = pytest.mark.parametrize("kind", list(KINDS), ids=lambda kind: kind.label)
 MOVABLE = pytest.mark.parametrize(
     "kind", [PROBES, NEIGHBORS], ids=lambda kind: kind.label
 )
+BY_ID = pytest.mark.parametrize("kind", [SEGMENTS, PROBES], ids=lambda kind: kind.label)
+MOVABLE_BY_ID = pytest.mark.parametrize("kind", [PROBES], ids=lambda kind: kind.label)
 COMPOSED = pytest.mark.parametrize(
     "kind", [SEGMENTS, PROBES], ids=lambda kind: kind.label
 )
@@ -269,7 +271,7 @@ def test_a_list_value_may_state_the_id_of_a_dropped_item_under_a_new_key(
     assert kind.pairs(statement) == [(kind.k0, kind.i0), (kind.fresh_key, kind.i1)]
 
 
-@EACH
+@BY_ID
 def test_a_map_renames_an_item_selected_by_its_id(kind: Kind) -> None:
     statement: Json = {kind.selector(kind.i1): kind.key_body(kind.fresh_key)}
     if kind is SEGMENTS:
@@ -333,7 +335,7 @@ def test_a_map_may_add_an_item_stating_the_id_of_one_it_deletes(kind: Kind) -> N
     ]
 
 
-@EACH
+@BY_ID
 def test_a_map_selecting_by_id_may_delete_and_add_the_same_id_under_a_new_key(
     kind: Kind,
 ) -> None:
@@ -401,7 +403,7 @@ def test_a_new_neighbor_in_a_list_value_without_an_id_is_given_a_fresh_one() -> 
     assert found[3][1] not in kind.ids
 
 
-@MOVABLE
+@MOVABLE_BY_ID
 def test_an_item_edited_to_the_id_of_an_item_the_document_deletes_is_refused(
     kind: Kind,
 ) -> None:
@@ -409,7 +411,7 @@ def test_an_item_edited_to_the_id_of_an_item_the_document_deletes_is_refused(
     assert kind.refusal(statement) == ("exists", kind.at(kind.k2))
 
 
-@MOVABLE
+@MOVABLE_BY_ID
 def test_an_item_edited_to_the_id_of_a_kept_item_is_refused(kind: Kind) -> None:
     assert kind.refusal({kind.k2: kind.alt_body(kind.i1)}) == (
         "exists",
@@ -417,7 +419,7 @@ def test_an_item_edited_to_the_id_of_a_kept_item_is_refused(kind: Kind) -> None:
     )
 
 
-@EACH
+@BY_ID
 def test_an_add_stating_the_id_of_a_kept_item_is_refused(kind: Kind) -> None:
     statement: Json = {
         kind.fresh_key: {"_op": "add", **kind.item(kind.fresh_key, kind.i1)}
@@ -425,7 +427,7 @@ def test_an_add_stating_the_id_of_a_kept_item_is_refused(kind: Kind) -> None:
     assert kind.refusal(statement) == ("exists", kind.at(kind.fresh_key))
 
 
-@EACH
+@BY_ID
 def test_two_adds_stating_one_id_are_refused(kind: Kind) -> None:
     other = kind.keys[0] + "8"
     statement: Json = {
@@ -444,7 +446,7 @@ def test_a_delete_and_an_add_of_one_key_and_id_are_refused(kind: Kind) -> None:
     assert kind.refusal(statement) == ("duplicate", kind.at("+"))
 
 
-@EACH
+@BY_ID
 def test_a_list_value_stating_one_id_under_two_keys_is_refused(kind: Kind) -> None:
     statement: Json = [kind.item(kind.k0, kind.i0), kind.item(kind.fresh_key, kind.i0)]
     assert kind.refusal(statement) == ("duplicate", kind.at(kind.fresh_key))
@@ -476,7 +478,7 @@ def test_a_draft_that_recreates_a_deleted_item_under_its_id_is_read_back(
     assert kind.round_trip(wanted) == wanted
 
 
-@MOVABLE
+@MOVABLE_BY_ID
 def test_a_draft_that_renames_an_item_under_its_id_writes_the_new_key(
     kind: Kind,
 ) -> None:

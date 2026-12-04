@@ -44,7 +44,7 @@ class QosRuleMatch(VcoModel):
     ip_version: AddressType = "IPv4v6"
     source_ip: Annotated[str | MISSING, Alias("sip")] = "any"
     source_ip_pre_nat_enabled: Annotated[int | MISSING, Alias("sip_prenat_enabled")] = 0
-    source_ip_v6: Annotated[str | MISSING, Alias("sipV6")] = "any"
+    source_ip_v6: Annotated[str | MISSING, Alias("sipV6"), rules.IPV6_TEXT] = "any"
     source_ip_v6_pre_nat_enabled: Annotated[
         int | MISSING, Alias("sip_prenat_enabledV6")
     ] = 0
@@ -52,7 +52,7 @@ class QosRuleMatch(VcoModel):
     destination_ip_pre_nat_enabled: Annotated[
         int | MISSING, Alias("dip_prenat_enabled")
     ] = 0
-    destination_ip_v6: Annotated[str | MISSING, Alias("dipV6")] = "any"
+    destination_ip_v6: Annotated[str | MISSING, Alias("dipV6"), rules.IPV6_TEXT] = "any"
     destination_ip_v6_pre_nat_enabled: Annotated[
         int | MISSING, Alias("dip_prenat_enabledV6")
     ] = 0
@@ -198,8 +198,8 @@ class SlaSettings(VcoModel):
 
 class QosNatSettings(VcoModel):
     enabled: bool = False
-    source_ip: str = "no"
-    destination_ip: Annotated[str, Alias("destIp")] = "no"
+    source_ip: Annotated[str, rules.IPV6_TEXT] = "no"
+    destination_ip: Annotated[str, Alias("destIp"), rules.IPV6_TEXT] = "no"
 
 
 class QosRuleAction(VcoModel):

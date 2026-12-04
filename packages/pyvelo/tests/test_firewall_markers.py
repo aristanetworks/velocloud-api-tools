@@ -1,12 +1,9 @@
 import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.common import SegmentMetadata
-from pyvelo.client.models.configuration.firewall.root import FirewallData
-from pyvelo.client.models.configuration.firewall.rule_action import OutboundRuleAction
 from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
-from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
-from pyvelo.core import ConfigContext, add, delete
+from pyvelo.core import ConfigContext
 from pyvelo.core.fields import has_override_flag
 from pyvelo.core.layers import Edge
 
@@ -19,16 +16,6 @@ def _make_segment(
             name=name, segment_id=segment_id, type_=NetworkSegmentType.REGULAR
         ),
         outbound=[],
-    )
-
-
-def _make_rule(name: str = "test-rule") -> FirewallOutboundRule:
-    return FirewallOutboundRule(
-        name=name,
-        action=OutboundRuleAction(allow_or_deny="deny"),
-        match=OutboundRuleMatch(
-            proto=6, destination_port_low=22, destination_port_high=22
-        ),
     )
 
 
@@ -47,84 +34,6 @@ class TestNoOverrideFlag:
         assert "outbound_override" not in FirewallSegment.model_fields
         assert "outbound_override" not in _make_segment().model_dump()
         assert "outboundOverride" not in _make_segment().model_dump(by_alias=True)
-
-
-class TestMergeWithMarkers:
-    def test_keyed_merge_adds_rule(self) -> None:
-        """Merging a rule into outbound by key should add the rule."""
-        seg = _make_segment()
-        seg.outbound.append(_make_rule("existing-rule"))
-
-        fw = FirewallData[Edge](segments=[seg])
-        _ = fw.merge_patch(
-            {
-                "segments": {
-                    "Global Segment": {
-                        "outbound": {
-                            "new-rule": add(
-                                {
-                                    "name": "new-rule",
-                                    "action": {"allow_or_deny": "allow"},
-                                    "match": {"proto": 17},
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        )
-
-        segment = fw.get_segment(name="Global Segment")
-        assert len(segment.outbound) == 2
-        names = [r.name for r in segment.outbound]
-        assert "existing-rule" in names
-        assert "new-rule" in names
-
-    def test_keyed_merge_deletes_rule(self) -> None:
-        """delete() under a key should delete the rule."""
-        seg = _make_segment()
-        seg.outbound.append(_make_rule("delete-me"))
-        seg.outbound.append(_make_rule("keep-me"))
-
-        fw = FirewallData[Edge](segments=[seg])
-        _ = fw.merge_patch(
-            {
-                "segments": {
-                    "Global Segment": {
-                        "outbound": {
-                            "delete-me": delete(),
-                        }
-                    }
-                }
-            }
-        )
-
-        segment = fw.get_segment(name="Global Segment")
-        assert len(segment.outbound) == 1
-        assert segment.outbound[0].name == "keep-me"
-
-    def test_outbound_change_sets_no_override_flag(self) -> None:
-        """Modifying outbound rules changes the rules and nothing else."""
-        seg = _make_segment()
-        before = seg.model_dump(mode="json", by_alias=True)
-
-        _ = seg.merge_patch(
-            {
-                "outbound": {
-                    "block-ssh": add(
-                        {
-                            "name": "block-ssh",
-                            "action": {"allow_or_deny": "deny"},
-                            "match": {"proto": 6, "dport_low": 22},
-                        }
-                    )
-                }
-            }
-        )
-
-        after = seg.model_dump(mode="json", by_alias=True)
-        assert {k for k in after if after[k] != before.get(k)} == {"outbound"}
-        assert "outboundOverride" not in after
 
 
 class TestOutboundRuleMatchKeepsItsConfigLevel:

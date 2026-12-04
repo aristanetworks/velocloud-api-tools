@@ -6,10 +6,9 @@ The field kinds and their carriers, display defaults and ``field_kind``.
 from typing import Annotated, Any, get_origin
 
 import pytest
-from layered_models import Mod, Rule, Seg, Settings, mod_json
+from layered_models import PRESENT, Mod, Rule, Seg, Settings, mod_json
 from pydantic import MISSING, Field, TypeAdapter
 from pyvelo.core import (
-    ByPresence,
     Composed,
     ConfigContext,
     Default,
@@ -58,16 +57,11 @@ def test_edge_inheritable_holds_owned() -> None:
     mod = Mod[Edge].model_validate({"segments": [], "enabled": False})
     assert mod.enabled == Owned(False)
     assert mod.level == Owned(MISSING)
-    assert mod.level.is_local is False
-    assert mod.enabled.is_local is True
-    assert mod.enabled.local is False
 
 
 def test_edge_owned_with_a_stored_null_is_not_local() -> None:
     mod = Mod[Edge].model_validate(mod_json(level=None))
     assert mod.level.stored is None
-    assert mod.level.is_local is False
-    assert mod.level.local is MISSING
 
 
 def test_edge_inheritable_validates_its_inner_type() -> None:
@@ -138,19 +132,6 @@ def test_the_edge_dump_leaves_out_the_other_layers_fields() -> None:
     assert profile.model_dump(by_alias=True)["profileNote"] == ""
 
 
-def test_the_compact_dump_follows_the_same_rules() -> None:
-    edge = Mod[Edge].model_validate(
-        mod_json(enabled=False, settings={"a": 2, "b": False})
-    )
-    compact = edge.model_dump(context={"compact": True}, by_alias=True)
-    assert compact["enabled"] is False
-    assert compact["settings"] == {"a": 2}
-    assert "level" not in compact
-    assert "profileNote" not in compact
-    unstored = Mod[Edge].model_validate(mod_json())
-    assert "enabled" not in unstored.model_dump(context={"compact": True})
-
-
 def test_the_profile_dump_writes_only_what_the_profile_stores() -> None:
     profile = Mod[Profile].model_validate({"segments": []})
     assert _dump(profile) == {"segments": []}
@@ -169,8 +150,8 @@ def test_assignment_to_an_edge_inheritable_raises() -> None:
     with pytest.raises(TypeError) as raised:
         edge.enabled = True
     message = str(raised.value)
-    assert "set_local" in message
-    assert '{"enabled": null}' in message
+    assert "pipeline.edit(state)" in message
+    assert '{"enabled": <value>}' in message
     assert edge.enabled == Owned(MISSING)
 
     profile = Mod[Profile].model_validate(mod_json())
@@ -186,9 +167,9 @@ def test_edge_assignment_of_other_fields_is_ordinary() -> None:
 
 def test_effective_and_composed_are_read_only() -> None:
     composed = Mod[Composed].model_validate({"segments": []})
-    with pytest.raises(TypeError, match=r"state\.edge"):
+    with pytest.raises(TypeError, match=r"pipeline\.edit\(state\)"):
         composed.enabled = False
-    with pytest.raises(TypeError, match=r"state\.edge"):
+    with pytest.raises(TypeError, match=r"pipeline\.edit\(state\)"):
         composed.edge_note = "x"
     with pytest.raises(TypeError, match="Effective"):
         Mod[Effective].model_validate({})
@@ -196,7 +177,9 @@ def test_effective_and_composed_are_read_only() -> None:
 
 def test_a_model_copy_update_cannot_replace_who_owns_an_edge_value() -> None:
     edge = Mod[Edge].model_validate(mod_json())
-    with pytest.raises(TypeError, match=r"set_local.*\{\"enabled\": null\}") as raised:
+    with pytest.raises(
+        TypeError, match=r"read-only.*\{\"enabled\": <value>\}"
+    ) as raised:
         edge.model_copy(update={"enabled": True})
     assert "Mod[Edge].enabled" in str(raised.value)
     assert edge.enabled == Owned(MISSING)
@@ -210,7 +193,7 @@ def test_a_model_copy_update_cannot_replace_who_owns_an_edge_value() -> None:
 def test_a_model_copy_update_of_a_read_only_layer_raises() -> None:
     composed = Mod[Composed].model_validate({"segments": []})
     for key in ("enabled", "edge_note"):
-        with pytest.raises(TypeError, match=r"state\.edge"):
+        with pytest.raises(TypeError, match=r"pipeline\.edit\(state\)"):
             composed.model_copy(update={key: False})
     assert composed.model_copy().enabled == composed.enabled
 
@@ -267,9 +250,6 @@ def test_field_kind_unwraps_each_kind() -> None:
         found = field_kind(fields[name])
         assert found.kind is kind, name
         assert found.inner_type == inner, name
-    assert isinstance(field_kind(fields["enabled"]).encoding, ByPresence)
-    assert field_kind(fields["segments"]).encoding is None
-    assert field_kind(fields["edge_note"]).encoding is None
     defaults = [
         m for m in field_kind(fields["enabled"]).metadata if isinstance(m, Default)
     ]
@@ -299,14 +279,14 @@ def test_field_kind_finds_a_marker_inside_the_kind() -> None:
             Inheritable[
                 Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)]
             ],
-            ByPresence(),
+            PRESENT,
             Default(0),
         ] = Field(default=...)
 
     found = field_kind(Holder.model_fields["port"])
     assert found.inner_type is int
     assert any(isinstance(m, Resolvable) for m in found.metadata)
-    assert isinstance(found.metadata[0], ByPresence)  # the outer metadata comes first
+    assert found.metadata[0] is PRESENT
 
 
 def test_a_default_is_fresh_each_time() -> None:
@@ -323,22 +303,17 @@ def test_a_default_is_fresh_each_time() -> None:
         _ = Default(1, factory=int)
 
 
-def test_every_inheritable_needs_one_default_and_one_encoding() -> None:
+def test_every_inheritable_needs_one_default() -> None:
     with pytest.raises(TypeError, match=r"Bad\.flag.*Default"):
 
         class Bad(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            flag: Annotated[Inheritable[bool], ByPresence()] = Field(default=...)
-
-    with pytest.raises(TypeError, match=r"Bad2\.flag.*encoding"):
-
-        class Bad2(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            flag: Annotated[Inheritable[bool], Default(True)] = Field(default=...)
+            flag: Annotated[Inheritable[bool], PRESENT] = Field(default=...)
 
     with pytest.raises(TypeError, match=r"Bad3\.flag.*Default"):
 
         class Bad3(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
             flag: Annotated[
-                Inheritable[bool], ByPresence(), Default(True), Default(False)
+                Inheritable[bool], PRESENT, Default(True), Default(False)
             ] = Field(default=...)
 
 

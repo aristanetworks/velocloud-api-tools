@@ -16,6 +16,7 @@ from pyvelo.engine.layers import null_reads_as
 from pyvelo.engine.normalize import fixed_record
 from pyvelo.engine.pairing import (
     key_fields,
+    label_fields,
     parsed_key,
     position_of,
     written_key,
@@ -74,7 +75,7 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
-from pyvelo.engine.secrets import MASK, is_mask, is_secret
+from pyvelo.engine.secrets import MASK, is_held, is_mask, is_reference, is_secret
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 
 PIN = "_pin"
@@ -481,6 +482,14 @@ def parse_value(place: Place, value: Json, scope: Scope | None) -> Statement:
     return Given(place.path, value)
 
 
+def _secret(place: Place, value: Json) -> Statement | None:
+    if is_mask(value):
+        return Mask(place.path)
+    if is_reference(value):
+        return Given(place.path, value)
+    return None if is_held(value) else Refused("literal_secret", value)
+
+
 def _field(
     place: Place,
     field: Field,
@@ -493,8 +502,12 @@ def _field(
         if len(value) != 1:
             return Refused("directive", value)
         return Pin(place.path, _field(place, field, value[PIN], scope, pinned=True))
-    if is_secret(field) and is_mask(value):
-        return Mask(place.path)
+    if is_secret(field):
+        found = _secret(place, value)
+        if found is not None:
+            return found
+    elif is_reference(value):
+        return Refused("reference_not_secret", value)
     if value is None:
         return Null(place.path, None if scope is None else null_reads_as(field, scope))
     return parse_value(place, value, scope)
@@ -645,6 +658,18 @@ def wire_json(statement: Statement) -> Json:
 
 def refusals(parsed: Parsed | Statement) -> tuple[Refused, ...]:
     return tuple(_walk(parsed.body if isinstance(parsed, Parsed) else parsed))
+
+
+def labelled(
+    place: Place, body: Statement, name: str, scope: Scope | None, where: Path
+) -> Statement | None:
+    """The body with the list's label set to *name*, or None if the list has none."""
+    chain = label_fields(place)
+    printed = unparse(body)
+    if chain is None or not is_dict(printed):
+        return None
+    filled = keyed_body(where, printed, (chain,), (name,), fold=False)
+    return parse_at(item_place(place, ItemStep(name)), filled, scope)
 
 
 def keyed(  # noqa: PLR0913 (the list place, the body, its key and where it is)

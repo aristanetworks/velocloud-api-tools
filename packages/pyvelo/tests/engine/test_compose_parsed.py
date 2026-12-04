@@ -17,10 +17,12 @@ from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, schema_of
-from pyvelo.engine.secrets import MASK
+from pyvelo.engine.secrets import MASK, reference
 
 from .document_support import FIREWALL, PROFILE_QOS, QOS, RULES
 from .test_target_lists import rule
+
+X, Y, Z = reference("x"), reference("y"), reference("z")
 
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
 SERVICES = FIREWALL.field("services").wire
@@ -145,8 +147,8 @@ def _aggregation(ops: Json) -> Json:
 type _Sample = tuple[Object, Json, Json, Json | _Refusal]
 
 COMPOSE_SAMPLES: tuple[_Sample, ...] = (
-    (DOC, {"passWord": "x"}, {"passWord": MASK}, {"passWord": "x"}),
-    (DOC, {"passWord": {"_pin": "x"}}, {"passWord": MASK}, {"passWord": {"_pin": "x"}}),
+    (DOC, {"passWord": X}, {"passWord": MASK}, {"passWord": X}),
+    (DOC, {"passWord": {"_pin": X}}, {"passWord": MASK}, {"passWord": {"_pin": X}}),
     (
         FIREWALL,
         {ATP: True, FEATURES: {"idpsEnabled": True}},
@@ -215,11 +217,11 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
     ),
     (
         DOC,
-        {"passWord": "x", "pass_word": "y"},
-        {"passWord": "z"},
-        {"passWord": "x", "pass_word": "z"},
+        {"passWord": X, "pass_word": Y},
+        {"passWord": Z},
+        {"passWord": X, "pass_word": Z},
     ),
-    (DOC, {"passWord": "x"}, {"pass_word": "y", "passWord": "z"}, {"passWord": "z"}),
+    (DOC, {"passWord": X}, {"pass_word": Y, "passWord": Z}, {"passWord": Z}),
     (
         DOC,
         {"left": 1},
@@ -611,10 +613,10 @@ CONFLICT_SAMPLES: tuple[_ConflictSample, ...] = (
     ),
     (DOC, {"left": 1}, {"left": 1}, ()),
     (DOC, {"left": 1}, {"inner": {"alpha": 1}}, ()),
-    (DOC, {"passWord": MASK}, {"passWord": "x"}, ()),
-    (DOC, {"passWord": "x"}, {"passWord": MASK}, ()),
-    (DOC, {"passWord": "x"}, {"passWord": "y"}, (_at(FieldStep("passWord")),)),
-    (DOC, {"passWord": {"_pin": MASK}}, {"passWord": "x"}, ()),
+    (DOC, {"passWord": MASK}, {"passWord": X}, ()),
+    (DOC, {"passWord": X}, {"passWord": MASK}, ()),
+    (DOC, {"passWord": X}, {"passWord": Y}, (_at(FieldStep("passWord")),)),
+    (DOC, {"passWord": {"_pin": MASK}}, {"passWord": X}, ()),
     (DOC, {"left": MASK}, {"left": 1}, (_at(FieldStep("left")),)),
     (
         DOC,

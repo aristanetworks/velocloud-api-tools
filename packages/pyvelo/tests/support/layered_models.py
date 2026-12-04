@@ -7,22 +7,18 @@ They are for the tests of the layer machinery.
 ``pyvelo`` only.
 """
 
-from typing import Annotated, ClassVar
+from typing import Annotated
 
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import (
     Additive,
     Authority,
-    ByFlag,
-    ByPresence,
     Default,
     EdgeOnly,
     Inheritable,
     KeyField,
     Layered,
-    MemberOf,
-    OwnedGroup,
     ProfileOnly,
     ServerOwned,
     Unconverted,
@@ -30,6 +26,9 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.layers import L
+from pyvelo.engine.annotations import Flag, Layering, Member, Presence
+
+PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
 
 def profile_false_wins(profile_value: object) -> bool:
@@ -55,14 +54,6 @@ class Reset(VcoModel):
     affinity: list[str] = Field(default_factory=list)
 
 
-class PairLocal(VcoModel):
-    """What the group ``pair`` stores when it is local: every member, all required."""
-
-    pair_a: Settings
-    pair_b: Settings
-    pair_on: bool
-
-
 class Rule(VcoModel):
     name: str
     action: str = "allow"
@@ -76,7 +67,7 @@ class Seg(Layered[L]):
     )
     mapping: Annotated[
         Inheritable[Flagged],
-        ByFlag("override", presence_wins=True),
+        Layering("inheritable", Flag("override", presence_wins=True)),
         Default(factory=Flagged),
     ] = Field(default=...)
     legacy: Unconverted[int | None] = kind_default(None)
@@ -87,27 +78,32 @@ class Mod(Layered[L]):
         list[Seg[L]], KeyField("segment.name", alt="segment.segment_id")
     ] = Field(default_factory=list)
     enabled: Annotated[
-        Inheritable[bool], ByPresence(), Default(True), Authority(profile_false_wins)
+        Inheritable[bool], PRESENT, Default(True), Authority(profile_false_wins)
     ] = Field(default=...)
-    level: Annotated[Inheritable[int | None], ByPresence(), Default(None)] = Field(
+    level: Annotated[Inheritable[int | None], PRESENT, Default(None)] = Field(
         default=...
     )
-    settings: Annotated[
-        Inheritable[Settings], ByPresence(), Default(factory=Settings)
-    ] = Field(default=...)
+    settings: Annotated[Inheritable[Settings], PRESENT, Default(factory=Settings)] = (
+        Field(default=...)
+    )
     pair_a: Annotated[
-        Inheritable[Settings], ByPresence(), MemberOf("pair"), Default(factory=Settings)
+        Inheritable[Settings],
+        PRESENT,
+        Member("pair", anchor=True),
+        Default(factory=Settings),
     ] = Field(default=...)
     pair_b: Annotated[
-        Inheritable[Settings], ByPresence(), MemberOf("pair"), Default(factory=Settings)
+        Inheritable[Settings], PRESENT, Member("pair"), Default(factory=Settings)
     ] = Field(default=...)
-    pair_on: Annotated[
-        Inheritable[bool], ByPresence(), MemberOf("pair"), Default(False)
-    ] = Field(default=...)
-    pair: ClassVar[OwnedGroup] = OwnedGroup("pair", anchor="pair_a", bundle=PairLocal)
+    pair_on: Annotated[Inheritable[bool], PRESENT, Member("pair"), Default(False)] = (
+        Field(default=...)
+    )
     affinity: Annotated[
         Inheritable[Reset],
-        ByFlag("override", inherit_as=lambda: Reset(override=False)),
+        Layering(
+            "inheritable",
+            Flag("override", inherit_as={"override": False, "affinity": []}),
+        ),
         Default(factory=Reset),
     ] = Field(default=...)
     edge_note: EdgeOnly[str] = kind_default("")

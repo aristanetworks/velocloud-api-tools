@@ -4,10 +4,10 @@ from collections.abc import Sequence
 from typing import Any, Final, NamedTuple, cast
 
 import hub_helpers
-from hub_helpers import HUB_A, HUB_B
+from hub_helpers import CLUSTER, HUB_A, HUB_B
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
-from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.configuration import (
@@ -258,6 +258,22 @@ def service_world(
     return client
 
 
+def serve_segments(client: MockVcoClient) -> None:
+    served = [
+        NetworkSegment.model_validate(
+            network_segment_wire(
+                name, number, object_id=object_id, logical_id=uuid.UUID(logical)
+            )
+        )
+        for number, name, logical, object_id in (GLOBAL, GUEST)
+    ]
+
+    async def segments(_: object) -> list[NetworkSegment]:
+        return served
+
+    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (the store serves one segment of its own)
+
+
 BRANCH_EDGE: Final = 34
 BRANCH_CONFIG: Final = 50
 BRANCH_QOS: Final = 52
@@ -312,19 +328,62 @@ async def profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
     )
     store.add_stack(BRANCH_CONFIG, CONFIG, edge_id=BRANCH_EDGE)
     client = cast("MockVcoClient", pipeline.client)
-    served = [
-        NetworkSegment.model_validate(
-            network_segment_wire(
-                name, number, object_id=object_id, logical_id=uuid.UUID(logical)
-            )
-        )
-        for number, name, logical, object_id in (GLOBAL, GUEST)
-    ]
+    serve_segments(client)
+    return client
 
-    async def segments(_: object) -> list[NetworkSegment]:
-        return served
 
-    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (the store serves one segment of its own)
+def firewall_services(owner: str, *, ssh: bool) -> dict[str, Any]:
+    return {
+        "loggingEnabled": False,
+        "ssh": {"enabled": ssh, "allowSelectedIp": [], "ruleLogicalId": f"{owner}-ssh"},
+        "localUi": {
+            "enabled": False,
+            "allowSelectedIp": [],
+            "ruleLogicalId": f"{owner}-ui",
+        },
+        "console": {"enabled": False, "ruleLogicalId": f"{owner}-console"},
+        "icmp": {
+            "enabled": True,
+            "allowSelectedIp": [],
+            "ruleLogicalId": f"{owner}-icmp",
+        },
+    }
+
+
+async def profile_with_a_cluster_hub() -> MockVcoClient:
+    refs = profile_hub_rows(
+        segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
+        hub_helpers.hub_row(
+            CLUSTER,
+            service_id=CLUSTER.id,
+            service_logical_id=CLUSTER.logical_id,
+            segment=GLOBAL,
+        ),
+    )
+    state = await hub_profile_state(
+        [hub_helpers.ds_with_vpn(GLOBAL, hubs=(CLUSTER,))],
+        [qos_entry(GLOBAL)],
+        [firewall_entry(GLOBAL)],
+        ds_refs=refs,
+    )
+    pipeline, _ = hub_pipeline(state)
+    client = cast("MockVcoClient", pipeline.client)
+    serve_segments(client)
+    return client
+
+
+async def hub_world() -> MockVcoClient:
+    state = await hub_profile_state(
+        [hub_helpers.ds_with_vpn(GLOBAL)],
+        [qos_entry(GLOBAL)],
+        [firewall_entry(GLOBAL)],
+        ds_refs=profile_hub_rows(segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2])),
+    )
+    pipeline, store = hub_pipeline(state)
+    client = cast("MockVcoClient", pipeline.client)
+    store.add_configuration({"id": 70, "name": "Hub A", "modules": []})
+    store.add_stack(70, CONFIG, edge_id=HUB_A.id)
+    serve_segments(client)
     return client
 
 

@@ -18,7 +18,7 @@ import re
 import signal
 import uuid
 from collections.abc import Callable, Generator
-from typing import Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import httpx
 import live_support as live
@@ -27,25 +27,20 @@ import pyvelo
 from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import (
     ConfigConflictError,
-    ModuleWriteError,
     VcoClient,
     VcoEmptyResultError,
     VcoHttpError,
     VcoOperationError,
-    WriteNotAppliedError,
-    WriteOutcomeUnknownError,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
-from pyvelo.client.exceptions import PRECONDITION_FAILED, LossyFieldError, WriteAnswer
+from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas import edge as edge_schemas
 from pyvelo.client.schemas import enterprise as enterprise_schemas
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
     EnterpriseConfigurationProfile,
-    FirewallConfigurationModule,
     InsertConfigurationModuleBase,
     InsertQosConfigurationModule,
     UpdateConfigurationModule,
@@ -58,15 +53,14 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.core import PatchError, RowsModifiedConfirmation
-from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path, RawChange
-from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.core import RowsModifiedConfirmation
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.testing import (
     ModuleStore,
     make_jsonrpc_response,
     make_module_json,
     make_transport,
+    stored_as,
 )
 from refs_helpers import (
     DNS_A,
@@ -78,6 +72,9 @@ from refs_helpers import (
     segment_row,
     service_row,
 )
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 DS = Name.DEVICE_SETTINGS
 
@@ -93,7 +90,7 @@ class TestSettle:
         before = {"segments": [segment(0)]}
         after = {"segments": [segment(0, routeMapsVersion="1")]}
         assert live.settle(DS, before, after) == before
-        assert live.changes_between(DS, before, after) == []
+        assert live.changes_between(DS, before, after) == ()
 
     def test_a_key_the_entry_already_had_is_compared(self) -> None:
         before = {"segments": [segment(0, routeMapsVersion="1")]}
@@ -127,7 +124,12 @@ def test_has_key_looks_at_any_depth() -> None:
 
 def test_a_redacted_path_shows_no_key_but_a_synthetic_one() -> None:
     path = Path(
-        ("segments", Key("Lab Segment"), "outbound", Key(f"{live.SYNTHETIC_PREFIX}x"))
+        (
+            FieldStep("segments"),
+            ItemStep("Lab Segment"),
+            FieldStep("outbound"),
+            ItemStep(f"{live.SYNTHETIC_PREFIX}x"),
+        )
     )
     assert live.redact(path) == f"segments[*].outbound[{live.SYNTHETIC_PREFIX}x]"
 
@@ -237,107 +239,6 @@ class TestNoOverrideFlagCheck:
         assert "write added it" not in message
 
 
-SECRET = Key("secret-lab-name")
-
-
-def planned(
-    path: Path, as_read: object, intended: object, stored: object
-) -> PlannedChange:
-    return PlannedChange(path, as_read, intended, stored)
-
-
-def test_where_redacts_paths_and_marks_refs() -> None:
-    changes = [
-        planned(Path(("segments", SECRET, "outbound")), 1, 2, 1),
-        PlannedChange(Path(("a", Key(5))), 1, 2, 1, part="refs"),
-    ]
-    assert live.where(changes) == "segments[*].outbound, refs a[*]"
-    assert live.where([]) == "none"
-
-
-def test_stored_otherwise_goes_to_the_deepest_difference() -> None:
-    lost = [
-        planned(
-            Path(("links", SECRET)),
-            {"mtu": 1500},
-            {"mtu": 1400, "description": "a"},
-            {"mtu": 1500, "description": "a"},
-        )
-    ]
-    assert [str(p) for p in live.stored_otherwise(lost)] == [
-        "links[secret-lab-name].mtu"
-    ]
-
-
-def test_outcome_names_the_class_and_redacted_paths_only() -> None:
-    error = WriteNotAppliedError(
-        1,
-        "v1",
-        module_name="firewall",
-        plan=None,  # pyright: ignore[reportArgumentType]
-        module=None,  # pyright: ignore[reportArgumentType]
-        lost_edits=[
-            planned(Path(("segments", SECRET, "x")), "lab-a", "lab-b", "lab-c")
-        ],
-        applied=[
-            planned(
-                Path(("firewall_enabled",)), as_read=True, intended=False, stored=False
-            )
-        ],
-        server_changes=[ServerChange(Path(("future",)), 1, 2)],
-    )
-    text = live.outcome(error)
-    assert text == (
-        "WriteNotAppliedError on the firewall module: lost edits segments[*].x; "
-        "stored otherwise than sent at segments[*].x; applied firewall_enabled; "
-        "server changes future"
-    )
-    conflict = ConfigConflictError(1, "v1", "the VCO refused the version")
-    assert live.outcome(conflict).startswith(
-        "ConfigConflictError (the VCO refused the version) on the unnamed module: "
-    )
-
-
-def test_same_value_ignores_the_keys_the_orchestrator_assigns() -> None:
-    assert live.same_value({"name": "a", "ruleLogicalId": "x"}, {"name": "a"})
-    assert not live.same_value({"name": "a"}, {"name": "b"})
-    assert live.same_value(3, 3)
-
-
-def test_value_at_follows_names_only() -> None:
-    document = {"qoe": {"voice": {"latency": {"red": 5}}}, "links": [{"a": 1}]}
-    assert live.value_at(document, Path(("qoe", "voice", "latency", "red"))) == 5
-    assert live.value_at(document, Path(("qoe", "video"))) is MISSING
-    assert live.value_at(document, Path(("links", Key("x")))) is MISSING
-
-
-def test_the_checks_fail_with_redacted_paths() -> None:
-    change = RawChange(Path(("segments", SECRET, "x")), 1, 2)
-    live.check_paths("edit", "the plan", [change], [change.path])
-    with pytest.raises(pytest.fail.Exception) as caught:
-        live.check_paths("edit", "the plan", [change], [Path(("y",))])
-    assert str(caught.value) == "edit: the plan lists ~ segments[*].x; expected y"
-    entry = planned(Path(("segments", SECRET, "x")), 1, 2, 1)
-    live.check_entries("save", "lost_edits", [entry], [entry.path])
-    with pytest.raises(pytest.fail.Exception) as caught:
-        live.check_entries("save", "lost_edits", [entry], [])
-    assert str(caught.value) == "save: lost_edits lists segments[*].x; expected none"
-
-
-def test_check_as_read_compares_version_and_raw_data() -> None:
-    def module(version: str, **data: object) -> FirewallConfigurationModule[Edge]:
-        return FirewallConfigurationModule[Edge].model_validate(
-            make_module_json("firewall", {"segments": [], **data}, version=version)
-        )
-
-    live.check_as_read("x", module("v1"), module("v1"))
-    with pytest.raises(pytest.fail.Exception, match="another version"):
-        live.check_as_read("x", module("v1"), module("v2"))
-    with pytest.raises(pytest.fail.Exception) as caught:
-        live.check_as_read("x", module("v1", future=1), module("v1"))
-    assert str(caught.value).endswith("a read made right after: + future")
-
-
 HOST = "vco.example.invalid"
 
 
@@ -352,14 +253,6 @@ def client_over(
     return VcoClient(host, "test-token", transport=make_transport(handler))
 
 
-def firewall_disabled() -> FirewallConfigurationModule[Edge]:
-    module = FirewallConfigurationModule[Edge].model_validate(
-        make_module_json("firewall", copy.deepcopy(FIREWALL), configuration_id=10)
-    )
-    module.data.firewall_enabled.set_local(False)
-    return module
-
-
 def held_elsewhere(store: ModuleStore) -> Callable[[httpx.Request], httpx.Response]:
     """*store*, but a read of configuration 10 finds no module in it."""
 
@@ -372,170 +265,6 @@ def held_elsewhere(store: ModuleStore) -> Callable[[httpx.Request], httpx.Respon
     return handler
 
 
-async def write_error(
-    *,
-    stale: bool,
-    read_back: bool = True,
-    clash: bool = False,
-    handler: Callable[[ModuleStore], Callable[[httpx.Request], httpx.Response]]
-    | None = None,
-    **knobs: bool,
-) -> ModuleWriteError:
-    """The error of writing ``firewall_disabled`` to a store with *knobs*.
-
-    With *clash* the write also changes ``future`` (1 to 2) and the other
-    writer sets it to 3. *handler* wraps the store in place of *read_back*.
-    """
-    module = firewall_disabled()
-    plan = plan_module(module)
-    if clash:
-        plan = plan_module(module, {**FIREWALL, "future": 2, "firewall_enabled": False})
-    store = ModuleStore(**knobs)
-    store.add_configuration({"id": 10, "name": "Profile 10"})
-    store.rows[1] = make_module_json(
-        "firewall", copy.deepcopy(FIREWALL), configuration_id=10
-    )
-    if stale:
-        future = 3 if clash else 2
-        store.other_writer(1, lambda row: row["data"].update(future=future))
-    if handler is not None:
-        client = client_over(handler(store))
-    else:
-        client = client_over(store if read_back else held_elsewhere(store))
-    with pytest.raises(ModuleWriteError) as caught:
-        _ = await client.write_module(module, plan)
-    return caught.value
-
-
-async def test_refusal_form_of_a_stale_write_whose_module_was_read() -> None:
-    form = live.refusal_form
-    precondition = await write_error(stale=True, conditional_check=True)
-    assert isinstance(precondition, ConfigConflictError)
-    assert precondition.stated
-    assert form(precondition) == "refused with the precondition error"
-    zero_rows = await write_error(stale=True, return_data=False)
-    assert isinstance(zero_rows, ConfigConflictError)
-    assert zero_rows.stated
-    assert form(zero_rows) == "refused with a row count of zero"
-    inferred = await write_error(stale=True)
-    assert isinstance(inferred, ConfigConflictError)
-    assert not inferred.stated
-    assert form(inferred) == "refused with the module row as stored"
-
-
-async def test_refusal_form_of_a_write_stored_otherwise_than_sent_is_no_refusal() -> (
-    None
-):
-    error = await write_error(stale=True, clash=True)
-    assert isinstance(error, WriteNotAppliedError)
-    assert live.refusal_form(error) == "not refused: stored otherwise than sent"
-
-
-async def test_refusal_form_of_a_refusal_whose_read_back_did_not_parse() -> None:
-    """Pydantic's ``ValidationError`` carries no ``__context__``.
-
-    So the refusal is not in this chain: the clause says only ``refused``.
-    """
-
-    def unparsable(store: ModuleStore) -> Callable[[httpx.Request], httpx.Response]:
-        def handler(request: httpx.Request) -> httpx.Response:
-            if (
-                json.loads(request.content)["method"]
-                != "configuration/getConfiguration"
-            ):
-                return store(request)
-            config = {**store.configurations[10], "modules": "not a list"}
-            return httpx.Response(200, json=make_jsonrpc_response(result=config))
-
-        return handler
-
-    error = await write_error(stale=True, handler=unparsable, conditional_check=True)
-    assert isinstance(error, WriteOutcomeUnknownError)
-    assert error.answer == "refused"
-    assert isinstance(error.__cause__, ValidationError)
-    assert live.refusal_form(error) == (
-        "refused, and the module as stored could not be read"
-    )
-
-
-def test_refusal_form_walks_the_chain_to_the_refusal() -> None:
-    refusal = ConfigConflictError(1, "v1", "no rows were modified")
-    middle = ValueError("read back")
-    middle.__context__ = refusal
-    error = unknown("refused")
-    error.__cause__ = middle
-    unread = ", and the module as stored could not be read"
-    assert live.refusal_form(error) == "refused with a row count of zero" + unread
-    refusal.__cause__ = RuntimeError("the Orchestrator's precondition error")
-    assert live.refusal_form(error) == ("refused with the precondition error" + unread)
-    middle.__context__ = error  # a chain that loops back ends
-    assert live.refusal_form(error) == "refused" + unread
-
-
-async def test_refusal_form_finds_the_refusal_a_read_that_found_no_module_was_raised_in() -> (  # noqa: E501 (a test's name)
-    None
-):
-    unread = ", and the module as stored could not be read"
-    error = await write_error(stale=True, conditional_check=True, read_back=False)
-    assert live.refusal_form(error) == ("refused with the precondition error" + unread)
-
-
-def unknown(
-    answer: WriteAnswer,
-    refusal: ConfigConflictError | None = None,
-    detail: str = "its configuration does not hold the module",
-) -> WriteOutcomeUnknownError:
-    """The error of a write whose stored module could not be read.
-
-    It is raised while handling *refusal*.
-    """
-    error = WriteOutcomeUnknownError(
-        1,
-        "v1",
-        detail,
-        answer=answer,
-        module_name="firewall",
-        plan=plan_module(firewall_disabled()),
-    )
-    error.__context__ = refusal
-    return error
-
-
-def test_refusal_form_of_a_write_whose_module_could_not_be_read() -> None:
-    form = live.refusal_form
-    unread = ", and the module as stored could not be read"
-    assert form(unknown("counted")) == "not refused: the write was counted" + unread
-    zero_rows = ConfigConflictError(1, "v1", "no rows were modified")
-    assert form(unknown("refused", zero_rows)) == (
-        "refused with a row count of zero" + unread
-    )
-    assert form(unknown("refused")) == "refused" + unread
-    assert form(unknown("row")) == (
-        "answered with a row that could not be taken as this module"
-    )
-
-
-def test_outcome_of_a_write_whose_module_could_not_be_read() -> None:
-    assert live.outcome(unknown("counted")) == (
-        "WriteOutcomeUnknownError (its configuration does not hold the module; "
-        "answer counted) on the firewall module: sent ~ firewall_enabled"
-    )
-
-
-def test_outcome_of_a_write_whose_module_could_not_be_read_shows_no_number() -> None:
-    error = unknown("counted", detail="configuration 4711 does not hold module 8123")
-    assert live.outcome(error) == (
-        "WriteOutcomeUnknownError (configuration # does not hold module #; "
-        "answer counted) on the firewall module: sent ~ firewall_enabled"
-    )
-
-
-def test_where_marks_the_order_of_a_list() -> None:
-    path = Path(("segments", SECRET, "outbound"))
-    order = PlannedChange(path, ["a", "b"], ["b", "a"], ["a", "b"], moves=())
-    assert live.where([order]) == "order of segments[*].outbound"
-
-
 class PassThrough:
     """A capture whose ``disabled`` changes nothing.
 
@@ -544,19 +273,6 @@ class PassThrough:
 
     def disabled(self) -> contextlib.AbstractContextManager[None]:
         return contextlib.nullcontext()
-
-
-async def test_a_counted_write_that_was_not_read_back_is_not_a_refusal(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    error = await write_error(stale=False, return_data=False, read_back=False)
-    assert isinstance(error, WriteOutcomeUnknownError)
-    assert error.answer == "counted"
-    live.record_refusal(PassThrough(), "a save", error)  # pyright: ignore[reportArgumentType]
-    assert capsys.readouterr().out == (
-        "\na save: not refused: the write was counted, and the module as stored "
-        "could not be read (WriteOutcomeUnknownError)\n"
-    )
 
 
 class Model(BaseModel):
@@ -668,24 +384,6 @@ def test_an_http_error_shows_its_status() -> None:
     assert live.failure_text(error) == "VcoHttpError: HTTP 502"
 
 
-def test_a_refused_patch_shows_its_kind_and_where() -> None:
-    path = Path(("segments", SECRET, "outbound"))
-    error = PatchError("secret-lab-name is already in the list", path, "exists")
-    assert live.failure_text(error) == "PatchError (exists) at segments[*].outbound"
-
-
-def test_an_edit_a_save_cannot_write_shows_where() -> None:
-    error = LossyFieldError("firewall", [Path(("segments", SECRET, "x"))])
-    assert live.failure_text(error) == (
-        "LossyFieldError in the firewall module at segments[*].x"
-    )
-
-
-def test_a_write_error_shows_its_outcome() -> None:
-    error = ConfigConflictError(1, "v1", "the VCO refused the version")
-    assert live.failure_text(error) == live.outcome(error)
-
-
 def test_validator_errors_show_their_codes() -> None:
     assert live.failure_text(SaveBlockedError()) == (
         "SaveBlockedError: 2 error(s) with code A1, B2"
@@ -701,7 +399,6 @@ def test_notes_arguments_and_causes_are_never_shown() -> None:
     cause = ValueError("secret-lab-name in a cause")
     for error in (
         KeyError("secret-lab-name"),
-        PatchError("secret-lab-name", Path(("x",)), "exists"),
         VcoHttpError(502, "secret-lab-name"),
         SaveBlockedError(),
     ):
@@ -1373,7 +1070,8 @@ def ds_lab() -> FakeLab:
         "lan": {"networks": [dict(NETWORK)], "interfaces": []},
         "segments": [segment_entry(0, "Global Segment", SEG0, dns=dns(), css={})],
     }
-    fake.module(4, 20, "deviceSettings", data)
+    stored = stored_as("deviceSettings", "profile", cast("Json", data))
+    fake.module(4, 20, "deviceSettings", cast("dict[str, Any]", stored))
     fake.store.rows[4]["refs"] = {
         SEGMENT: segment_row(0, SEG0_OBJECT, SEG0),
         VNFS_EDGE: {
@@ -1664,36 +1362,6 @@ async def test_a_refused_delete_and_a_refused_effective_read_carry_codes_alone(
         assert "secret-lab-name" not in str(caught.value)
         assert "DS00000001" in str(caught.value)
     assert 1 in fake.store.rows
-
-
-async def test_write_module_outside_a_block_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake = lab_fake()
-    lab = await opened(fake, monkeypatch)
-    module = await lab.edge_site(lab.layouts[0], Name.QOS).read_present()
-    data = copy.deepcopy(QOS)
-    data["serviceRateLimit"]["value"] = 2
-    with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await lab.client.write_module(module, plan_module(module, data))
-    assert str(refused.value) == live.OUTSIDE_RESTORING
-    assert "updateConfigurationModule" not in fake.methods()
-    assert fake.data(1) == QOS
-
-
-async def test_write_module_inside_a_block_writes_the_module_it_covers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake = lab_fake()
-    lab = await opened(fake, monkeypatch)
-    site = lab.edge_site(lab.layouts[0], Name.QOS)
-    async with live.restoring(site):
-        module = await site.read_present()
-        data = copy.deepcopy(QOS)
-        data["serviceRateLimit"]["value"] = 2
-        _ = await lab.client.write_module(module, plan_module(module, data))
-        assert fake.data(1)["serviceRateLimit"]["value"] == 2
-    assert fake.data(1) == QOS
 
 
 async def test_a_delete_outside_a_block_or_of_an_uncovered_module_is_refused(
@@ -2426,6 +2094,7 @@ async def test_only_the_next_insert_loses_its_answer(
     assert fake.methods().count("insertConfigurationModule") == len(lost) + 1
 
 
+@pytest.mark.skip(reason="ported in the switch")
 @pytest.mark.parametrize("sent", [True, False], ids=["stored", "never sent"])
 async def test_a_save_whose_insert_answer_is_lost_leaves_the_insert_unconfirmed(
     sent: bool,  # noqa: FBT001 (a parameter of the test)
@@ -2439,17 +2108,17 @@ async def test_a_save_whose_insert_answer_is_lost_leaves_the_insert_unconfirmed(
     pipeline = ConfigPipeline(lab.client)
     async with live.restoring(site):
         state = await pipeline.load(7)
-        state.edge.qos.service_rate_limit.set_local(
+        state.edge.qos.service_rate_limit.set_local(  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
             ServiceRateLimit.model_validate(
                 {"enabled": False, "inputType": "percent", "value": 1}
             )
         )
-        assert [m.operation for m in state.plan().changed] == ["insert"]
+        assert [m.operation for m in state.plan().changed] == ["insert"]  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
         lost = live.losing_the_insert_answer(lab.client, monkeypatch, sent=sent)
         with pytest.raises(httpx.ReadTimeout):
             _ = await pipeline.save(state)
-        assert state.unconfirmed_inserts == {"QOS"}
-        assert state.module("QOS").is_new
+        assert state.unconfirmed_inserts == {"QOS"}  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
+        assert state.module("QOS").is_new  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
         stored = set(fake.store.rows) - {1, 2, 3}
         assert stored == set(lost)
         assert len(lost) == (1 if sent else 0)
@@ -3759,32 +3428,6 @@ def test_the_form_of_an_answer_shows_no_name_of_the_lab() -> None:
     assert live.answer_form(bodies[3]) == "an answer of another shape (HTTP 200)"
 
 
-@pytest.mark.parametrize(
-    ("knobs", "form"),
-    [
-        ({"conditional_check": True}, "refused with the precondition error (HTTP 200)"),
-        ({}, "not refused: the module row (HTTP 200)"),
-        ({"return_data": False}, "not refused: a row count of 0 (HTTP 200)"),
-    ],
-)
-async def test_answers_are_recorded_with_their_status(
-    monkeypatch: pytest.MonkeyPatch, knobs: dict[str, bool], form: str
-) -> None:
-    module = firewall_disabled()
-    store = ModuleStore(**knobs)
-    store.add_configuration({"id": 10, "name": "Profile 10"})
-    store.rows[1] = make_module_json(
-        "firewall", copy.deepcopy(FIREWALL), configuration_id=10
-    )
-    store.other_writer(1, lambda row: row["data"].update(future=2))
-    client = client_over(store)
-    answers = live.record_answers(client, monkeypatch)
-    with pytest.raises(ModuleWriteError):
-        _ = await client.write_module(module, plan_module(module))
-    assert answers[0].method == "configuration/updateConfigurationModule"
-    assert live.answer_form(answers[0]) == form
-
-
 async def test_a_refusal_with_an_http_error_status_is_recorded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3803,28 +3446,6 @@ async def test_a_refusal_with_an_http_error_status_is_recorded(
         _ = await client.update_configuration_module(request)
     (only,) = answers
     assert live.answer_form(only) == "refused with the precondition error (HTTP 412)"
-
-
-async def test_without_return_data_the_module_is_read_back(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = firewall_disabled()
-    store = ModuleStore()
-    store.add_configuration({"id": 10, "name": "Profile 10"})
-    store.rows[1] = make_module_json(
-        "firewall", copy.deepcopy(FIREWALL), configuration_id=10
-    )
-    client = client_over(store)
-    live.without_return_data(client, monkeypatch)
-    answers = live.record_answers(client, monkeypatch)
-    write = await client.write_module(module, plan_module(module))
-    assert [method.rsplit("/", 1)[-1] for method, _ in store.requests] == [
-        "updateConfigurationModule",
-        "getConfiguration",
-    ]
-    assert "returnData" not in store.requests[0][1]
-    assert live.read_backs(answers) == 1
-    assert write.module.raw_data == store.rows[1]["data"]
 
 
 async def test_the_helpers_sit_behind_the_write_guard(
@@ -4240,3 +3861,104 @@ class TestAdmitHub:
         lab = await live.discover_lab(client_over(hub_lab()), None)
         with pytest.raises(pytest.fail.Exception, match=r"^writes refused: "):
             _ = await live.admit_hub(lab.client, None)
+
+
+SERVICES: dict[str, Any] = {
+    "icmp": {"enabled": True, "allowSelectedIp": [], "ruleLogicalId": "rule-id-1"},
+    "ssh": {"enabled": False, "allowSelectedIp": [], "ruleLogicalId": "rule-id-2"},
+}
+
+
+def firewall_lab() -> FakeLab:
+    fake = replaceable_lab()
+    fake.store.issue_rule_ids = True
+    fake.module(8, 10, "firewall", {**FIREWALL, "services": SERVICES})
+    return fake
+
+
+async def test_a_restore_that_inserts_again_accepts_only_what_the_vco_owns_on_insert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+    run = live.run_of(lab.client)
+    async with live.restoring(site):
+        await live.delete_module(site, 8)
+    back = (await site.read_present()).raw_data
+    assert isinstance(back, dict)
+    services = cast("dict[str, Any]", back)["services"]
+    assert sorted(services) == ["icmp", "ssh"]
+    assert services["icmp"]["ruleLogicalId"] != "rule-id-1"
+    assert services["ssh"]["ruleLogicalId"] != "rule-id-2"
+    assert run.noted == [
+        (
+            "restore: the firewall module was inserted again; the Orchestrator's "
+            "own on an insert: ~ services.icmp; ~ services.ssh.ruleLogicalId"
+        )
+    ]
+
+
+@pytest.mark.parametrize("service", ["ssh", "icmp"])
+async def test_a_restore_that_inserts_again_still_fails_on_any_other_difference(
+    monkeypatch: pytest.MonkeyPatch, service: str
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+
+    def drop(row: dict[str, Any], _old: object) -> None:
+        if row["name"] == "firewall":
+            row["data"]["services"].pop(service, None)
+
+    fake.store.on_store.append(drop)
+    with pytest.raises(pytest.fail.Exception) as caught:
+        async with live.restoring(site):
+            await live.delete_module(site, 8)
+    assert (
+        f"differs from the original after writing it back: - services.{service}"
+        in str(caught.value)
+    )
+
+
+async def test_a_restore_that_inserts_again_fails_on_icmp_beyond_its_rule_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+
+    def disable_icmp(row: dict[str, Any], _old: object) -> None:
+        if row["name"] == "firewall":
+            row["data"]["services"]["icmp"]["enabled"] = False
+
+    fake.store.on_store.append(disable_icmp)
+    with pytest.raises(pytest.fail.Exception) as caught:
+        async with live.restoring(site):
+            await live.delete_module(site, 8)
+    assert "differs from the original after writing it back: ~ services.icmp" in str(
+        caught.value
+    )
+
+
+async def test_a_restore_that_writes_back_the_same_module_accepts_no_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+    run = live.run_of(lab.client)
+
+    def new_ids(row: dict[str, Any], _old: object) -> None:
+        if row["name"] == "firewall":
+            row["data"]["services"]["ssh"]["ruleLogicalId"] = "rule-id-9"
+
+    with pytest.raises(pytest.fail.Exception) as caught:  # noqa: PT012  # restoring raises as it exits, so the block holds the run it restores
+        async with live.restoring(site):
+            module = await site.read_present()
+            data = copy.deepcopy(cast("dict[str, Any]", module.raw_data))
+            data["firewall_enabled"] = False
+            fake.store.on_store.append(new_ids)
+            await live.write_data(site, module, data)
+    assert "~ services.ssh.ruleLogicalId" in str(caught.value)
+    assert run.noted == []

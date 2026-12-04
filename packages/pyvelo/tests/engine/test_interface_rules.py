@@ -42,7 +42,7 @@ INHERITED: Final[Sets] = {
 OTHER_SEGMENT: Final = cast("int", EDGE_DS["segments"][1]["segment"]["segmentId"])
 S0: Final = 'segments["Global Segment"]'
 STATIC: Final = f'{S0}.routes.static["10.7.0.0","16","10.0.0.1",GE3]'
-V6_KEY: Final = '"2001:db8:7::/128","48","2001:db8::1/128",GE3'
+V6_KEY: Final = '"2001:db8:7::","48","2001:db8::1",GE3'
 STATIC_V6: Final = f"{S0}.routes.staticV6[{V6_KEY}]"
 
 
@@ -220,7 +220,7 @@ _BGP_V6: Final = {
     }
 }
 NEIGHBOUR: Final = f'{S0}.bgp.neighbors["10.0.0.1"].sourceInterface'
-V6_NEIGHBOUR: Final = f'{S0}.bgp.v6Detail.neighbors["2001:db8::1/128"].sourceInterface'
+V6_NEIGHBOUR: Final = f'{S0}.bgp.v6Detail.neighbors["2001:db8::1"].sourceInterface'
 _NAME: Final = ("routedInterfaces",)
 _BLOCK: Final = ("models", MODEL, "routedInterfaces")
 

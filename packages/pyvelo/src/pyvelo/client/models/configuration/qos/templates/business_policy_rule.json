@@ -132,6 +132,12 @@
         "match.dip",
         "match.dip_prenat_enabled"
       ]
+    },
+    "set": {
+      "IPv6": {
+        "match.ssm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        "match.dsm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+      }
     }
   },
   "family_change": {

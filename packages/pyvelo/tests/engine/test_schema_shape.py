@@ -110,7 +110,7 @@ def test_qos_segments_and_rules_are_keyed() -> None:
 def test_wan_links_are_keyed_by_two_fields_with_a_label() -> None:
     links = schema_of(WanData).field("links")
     assert cast("List", links.node).identity == Keyed(
-        ("internal_id", "addressing_version"), label="name"
+        ("internal_id", "addressing_version"), label="name", renames=True
     )
 
 

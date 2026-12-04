@@ -4,30 +4,10 @@ This package is split into these submodules:
 - base: VcoModel base class, serialization, and API types
 - fields: Field declaration markers, validators, and helpers
 - identity: NewType ID aliases and identity dataclasses
-- patch: the patch helpers (add, delete, move, at) and PatchError
-- merge: applying a patch to a model, and selecting items of a list
-- names: a path and a value as pyvelo shows them: fields by attribute name, each item
-  by the text that names it alone
-- documents: NamedDocumentError, the refusal of a document in attribute names
-- rebase: the path and key types that locate a change
-- owned: Owned, the value an inheritable field holds on the edge layer, its encodings,
-  the ownership intents, coupled groups and the binding of an edge layer to its profile
+- owned: Owned, the value an inheritable field holds on the edge layer, its encodings
+  and coupled groups
 - layers: the layers (Edge, Profile, Effective, Composed), Layered models, the field
   kinds, Default and field_kind
-- effective: Origin and Resolved, a value of the effective view, and effective_view and
-  effective_dump, which compute and write the view
-- kinds: common_base and shared_fields, what two kinds of an item (members of a union
-  of models) share through their class hierarchy, and changed_kind, an item made
-  another kind with what the two share
-- walk: walk_fields, the walk over the fields of a model and the models below it;
-  models_below, can_hold and can_hold_field, what a model class can hold; and
-  fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
-- references: the values that name a member of a set the configuration provides, the
-  check of them, and the patch that takes one out of its list
-- secrets: hide_secrets, which shows a value without its secrets, and restore_secrets,
-  which puts them back where a document holds the mask
-- mending: the patches that mend an error, as data, and the one that makes a hub a
-  backhaul hub
 
 This package exports the public names of those submodules; ``__all__`` lists them.
 """
@@ -40,8 +20,6 @@ from .base import (
     ApiFiltersOr,
     ApiGroupFilters,
     ApiInterval,
-    ContextFieldInfo,
-    ContextView,
     IdentityLookup,
     InsertionConfirmation,
     JsonRpcError,
@@ -61,14 +39,11 @@ from .base import (
     kind_reader,
     list_kind,
     missing_or,
-    python_name,
     union_members,
     unwrap_annotated,
     value_or,
     wire_name,
 )
-from .documents import NamedDocumentError, NamedDocumentKind
-from .effective import Origin, Resolved, effective_dump, effective_view
 from .fields import (
     Alias,
     CoerceInt,
@@ -166,7 +141,6 @@ from .identity import (
     ServiceGroupLogicalId,
     ServiceGroupName,
 )
-from .kinds import changed_kind, common_base, shared_fields
 from .layers import (
     Additive,
     Authority,
@@ -187,55 +161,11 @@ from .layers import (
     layer_for,
     unwrap,
 )
-from .mending import MendingKind, MendingPatch, backhaul_hub_mending
-from .merge import address_path, item_selector, nest_patch, select_items
-from .names import item_part, named_path, named_value, shown_value, vco_keys
 from .owned import (
-    ByFlag,
-    ByPresence,
-    Encoding,
-    GroupHandle,
-    MemberOf,
     Owned,
-    OwnedGroup,
-    bind_layers,
-)
-from .patch import (
-    PatchError,
-    PatchErrorKind,
-    add,
-    at,
-    delete,
-    key_selector,
-    move,
-    patch_key,
-    position_of,
-    selector_of,
-)
-from .rebase import Key, Path, item_key_text, key_text
-from .references import (
-    Reference,
-    ReferenceFindings,
-    Sets,
-    check_references,
-    provided,
-    reference_text,
-    references,
-    removal_patch,
-    union,
-)
-from .secrets import HIDDEN, hide_secrets, restore_secrets
-from .walk import (
-    FieldSite,
-    can_hold,
-    can_hold_field,
-    fill_new_item_ids,
-    models_below,
-    walk_fields,
 )
 
 __all__ = [
-    "HIDDEN",
     "Additive",
     "AddressGroupId",
     "AddressGroupIdentity",
@@ -253,15 +183,11 @@ __all__ = [
     "ApplicationIdentity",
     "ApplicationName",
     "Authority",
-    "ByFlag",
-    "ByPresence",
     "CoerceInt",
     "Composed",
     "ConfigContext",
     "ContextDefault",
     "ContextDefaults",
-    "ContextFieldInfo",
-    "ContextView",
     "Default",
     "DefaultingModel",
     "DefaultingScalar",
@@ -273,15 +199,12 @@ __all__ = [
     "EdgeName",
     "EdgeOnly",
     "Effective",
-    "Encoding",
     "FieldKind",
-    "FieldSite",
     "FixedList",
     "GatewayId",
     "GatewayIdentity",
     "GatewayLogicalId",
     "GatewayName",
-    "GroupHandle",
     "HubIdentity",
     "HubLogicalId",
     "HubName",
@@ -295,7 +218,6 @@ __all__ = [
     "JsonRpcError",
     "JsonRpcRequest",
     "JsonRpcResponse",
-    "Key",
     "KeyField",
     "KeySpec",
     "Kind",
@@ -312,12 +234,7 @@ __all__ = [
     "LinkLogicalId",
     "LinkName",
     "ListKind",
-    "MemberOf",
-    "MendingKind",
-    "MendingPatch",
     "NameOf",
-    "NamedDocumentError",
-    "NamedDocumentKind",
     "NetworkServiceIdentity",
     "NetworkServiceLogicalId",
     "NetworkServiceName",
@@ -328,17 +245,12 @@ __all__ = [
     "NoneIsTrue",
     "NoneIsZero",
     "Normalizer",
-    "Origin",
     "OverrideFlag",
     "Owned",
-    "OwnedGroup",
     "OwnsRef",
     "PaginatedResult",
     "PaginatedVcoModel",
     "PaginationMetadata",
-    "PatchError",
-    "PatchErrorKind",
-    "Path",
     "Positional",
     "Profile",
     "ProfileId",
@@ -347,11 +259,8 @@ __all__ = [
     "ProfileOnly",
     "Provides",
     "RefOnly",
-    "Reference",
-    "ReferenceFindings",
     "RefersTo",
     "Resolvable",
-    "Resolved",
     "ResolverNotLoadedError",
     "RowsModifiedConfirmation",
     "Secret",
@@ -365,29 +274,14 @@ __all__ = [
     "ServiceGroupIdentity",
     "ServiceGroupLogicalId",
     "ServiceGroupName",
-    "Sets",
     "Tinyint",
     "Unconverted",
     "VcoModel",
     "VcoTimestamp",
-    "add",
-    "address_path",
-    "at",
-    "backhaul_hub_mending",
-    "bind_layers",
-    "can_hold",
-    "can_hold_field",
-    "changed_kind",
-    "check_references",
     "check_time_is_never",
-    "common_base",
-    "delete",
     "discriminator_of",
-    "effective_dump",
-    "effective_view",
     "field_kind",
     "field_models",
-    "fill_new_item_ids",
     "get_fixed_list",
     "get_hub_role",
     "get_key_spec",
@@ -399,45 +293,19 @@ __all__ = [
     "get_refers_to",
     "get_resolvable",
     "has_override_flag",
-    "hide_secrets",
     "is_edge_local",
     "is_new_item_id",
     "is_positional",
     "is_secret",
     "is_server_owned",
-    "item_key_text",
-    "item_part",
-    "item_selector",
-    "key_selector",
-    "key_text",
     "kind_default",
     "kind_reader",
     "layer_for",
     "list_kind",
     "missing_or",
-    "models_below",
-    "move",
-    "named_path",
-    "named_value",
-    "nest_patch",
-    "patch_key",
-    "position_of",
-    "provided",
-    "python_name",
-    "reference_text",
-    "references",
-    "removal_patch",
-    "restore_secrets",
-    "select_items",
-    "selector_of",
-    "shared_fields",
-    "shown_value",
-    "union",
     "union_members",
     "unwrap",
     "unwrap_annotated",
     "value_or",
-    "vco_keys",
-    "walk_fields",
     "wire_name",
 ]

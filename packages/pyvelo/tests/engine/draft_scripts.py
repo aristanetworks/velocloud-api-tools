@@ -24,7 +24,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import Field, List, Map, Object, model_of
 from pyvelo.engine.secrets import is_secret
-from pyvelo.engine.templates import family_changed
+from pyvelo.engine.templates import family_changed, held_family
 from pyvelo.engine.views import items, node_at
 
 from .strategies import completed_at, values
@@ -136,7 +136,14 @@ def _family_kept(
     sites: list[_Site], place: Place, item: Json, scope: Scope
 ) -> list[_Site]:
     if not is_dict(item) or all(
-        family_changed(place, scope, item, family, lambda _: False)[0] == item
+        family_changed(
+            place,
+            scope,
+            item,
+            (held_family(place, scope, item), family),
+            lambda _: False,
+        )[0]
+        == item
         for family in _FAMILIES
     ):
         return sites

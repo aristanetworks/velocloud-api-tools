@@ -10,7 +10,7 @@ import copy
 import json
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from pydantic import MISSING
@@ -23,8 +23,16 @@ from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModul
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
-from pyvelo.testing import ModuleStore, make_module_json, make_segment_resolver
+from pyvelo.testing import (
+    ModuleStore,
+    make_module_json,
+    make_segment_resolver,
+    stored_as,
+)
 from pyvelo.testing.fixtures import make_network_service_resolver
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 CONFIG = 100
 DS_ID = 10
@@ -129,9 +137,10 @@ def ds_module(
     validation context's flag.
     """
     data = {"lan": {"networks": [], "interfaces": []}, "segments": segments}
+    layer = "edge" if level is ConfigContext.EDGE else "profile"
     row = make_module_json(
         "deviceSettings",
-        copy.deepcopy(data),
+        stored_as("deviceSettings", layer, cast("Json", data)),
         module_id=DS_ID,
         configuration_id=CONFIG,
         version=version,

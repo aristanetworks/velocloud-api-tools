@@ -213,6 +213,16 @@ class Unbound:
     path: Path
 
 
+@dataclass(frozen=True, slots=True)
+class Unassigned:
+    """A hub listed in a segment its own profile does not assign."""
+
+    hub: str
+    profile: int
+    segment: int
+    path: Path
+
+
 type Fact = SetMember | SegmentOn | RoleEnabled | HubListed | EdgeKnown | Unbound
 
 
@@ -552,12 +562,14 @@ def _pointed(target: Fact) -> tuple[Fact, ...]:
     return tuple(RoleEnabled(replace(target.key, role=r)) for r in _USED_BY_RULES)
 
 
-def read_marks(
+def read_marks(  # noqa: PLR0913 (the requirements a caller already walked are passed in)
     module: str,
     data: Json,
     config: int | None,
     facts: Facts,
     layer: Layer,
+    *,
+    found_requirements: tuple[Requirement, ...] | None = None,
 ) -> tuple[Footprint[Fact], tuple[Unbound, ...]]:
     """The module data's footprint, and the requirements it cannot bind."""
     root, scope = root_of(module), scope_of(module, layer)
@@ -574,7 +586,9 @@ def read_marks(
     )
     referred = [(SetMember(*at.set, at.member), at.path) for at in refers if at.in_use]
     points_at.extend(referred)
-    for found in requirements(module, data, config, layer):
+    if found_requirements is None:
+        found_requirements = requirements(module, data, config, layer)
+    for found in found_requirements:
         target = named(found.template, found.bindings, facts)
         if isinstance(target, str):
             unbound.append(Unbound(found.template.text, target, found.path))
@@ -642,16 +656,35 @@ def configuration_of(state: Simulated, roles: Sequence[RoleEdit]) -> int | None:
 type _Read = tuple[Footprint[Fact], tuple[Unbound, ...]]
 
 
+type _Requirements = Callable[[str, Json], tuple[Requirement, ...]]
+
+
+def _requirements_reader(config: int | None, layer: Layer) -> _Requirements:
+    held: dict[tuple[str, int], tuple[Json, tuple[Requirement, ...]]] = {}
+
+    def read(module: str, data: Json) -> tuple[Requirement, ...]:
+        found = held.get((module, id(data)))
+        if found is not None and found[0] is data:
+            return found[1]
+        result = requirements(module, data, config, layer)
+        held[module, id(data)] = (data, result)
+        return result
+
+    return read
+
+
 def _reader(
-    config: int | None, facts: Facts, layer: Layer
+    config: int | None, facts: Facts, layer: Layer, found: _Requirements
 ) -> Callable[[str, Json], _Read]:
     held: dict[tuple[str, int], tuple[Json, _Read]] = {}
 
     def read(module: str, data: Json) -> _Read:
-        found = held.get((module, id(data)))
-        if found is not None and found[0] is data:
-            return found[1]
-        result = read_marks(module, data, config, facts, layer)
+        known = held.get((module, id(data)))
+        if known is not None and known[0] is data:
+            return known[1]
+        result = read_marks(
+            module, data, config, facts, layer, found_requirements=found(module, data)
+        )
         held[module, id(data)] = (data, result)
         return result
 
@@ -797,6 +830,7 @@ class Jobs:
     unplaced: tuple[Unplaced[Fact], ...]
     pointers: Callable[[Mapping[str, Json]], Mapping[Fact, tuple[Pointer, ...]]]
     layer: Layer
+    unassigned: tuple[tuple[str, Unassigned], ...] = ()
 
 
 def _unbound(
@@ -815,6 +849,36 @@ def _unbound(
     return tuple(found)
 
 
+def _unassigned_one(
+    found: Requirement, config: int | None, facts: Facts
+) -> Unassigned | None:
+    if found.template.parts[0][0].name != "edges":
+        return None
+    target = named(found.template, found.bindings, facts)
+    hub = found.bindings.item
+    if not isinstance(target, SegmentOn) or target.configuration == config:
+        return None
+    assigned = facts.profile_segments.get(target.configuration)
+    if not isinstance(hub, str) or assigned is None or target.segment in assigned:
+        return None
+    return Unassigned(hub.lower(), target.configuration, target.segment, found.path)
+
+
+def _unassigned(
+    ends: Mapping[str, Ends], config: int | None, facts: Facts, read: _Requirements
+) -> tuple[tuple[str, Unassigned], ...]:
+    found: dict[tuple[str, Unassigned], None] = {}
+    for module, at in ends.items():
+        held = {(r.template.text, r.path) for r in read(module, at.start)}
+        for each in read(module, at.end):
+            if (each.template.text, each.path) in held:
+                continue
+            made = _unassigned_one(each, config, facts)
+            if made is not None:
+                found[module, made] = None
+    return tuple(found)
+
+
 def jobs_of(
     pending: Mapping[str, tuple[Edit, ...]],
     roles: Sequence[RoleEdit],
@@ -822,7 +886,8 @@ def jobs_of(
 ) -> Jobs:
     """The jobs of *pending* and *roles*, where they start, and what cannot be bound."""
     config = configuration_of(state, roles)
-    read = _reader(config, state.facts, state.layer)
+    found = _requirements_reader(config, state.layer)
+    read = _reader(config, state.facts, state.layer, found)
 
     def footprint(module: str, data: Json) -> Footprint[Fact]:
         return read(module, data)[0]
@@ -855,4 +920,5 @@ def jobs_of(
         unplaced,
         lambda units: pointers_of(units, footprint),
         state.layer,
+        _unassigned(ends, config, state.facts, found),
     )

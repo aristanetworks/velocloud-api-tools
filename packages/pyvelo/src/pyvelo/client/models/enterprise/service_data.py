@@ -306,7 +306,7 @@ class EdgeHubClusterServiceData(VcoModel):
             roles: dict[str, Any]
             for segment_key, roles in segments.items():
                 if "roles" in roles:
-                    segment_roles: EdgeRoles = roles["roles"]
+                    segment_roles = EdgeRoles.model_validate(roles["roles"])
                     yield (int(config_key), int(segment_key), segment_roles)
 
 

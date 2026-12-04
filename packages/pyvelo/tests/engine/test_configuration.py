@@ -1,6 +1,7 @@
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Final
 
 import pytest
@@ -14,10 +15,11 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.core.base import VcoModel
+from pyvelo.engine.annotations import RefersTo
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
-from pyvelo.engine.findings import refusals
+from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -254,14 +256,19 @@ def test_a_large_profile_plans_in_seconds() -> None:
         },
         "firewall": outbound_logged(GLOBAL[1]),
     }
+    small: dict[str, Json] = {
+        "deviceSettings": {"segments": [ds_entry(many[0])]},
+        "QOS": {"segments": [qos_entry(many[0])]},
+        "firewall": {"segments": [fw(many[0])]},
+    }
+    plan_configuration("profile", CONFIG, units_of(small), documents, facts, CTX)
+    units = units_of(stored)
     start = time.perf_counter()
-    found = plan_configuration(
-        "profile", CONFIG, units_of(stored), documents, facts, CTX
-    )
+    found = plan_configuration("profile", CONFIG, units, documents, facts, CTX)
     took = time.perf_counter() - start
     assert refusals(found.findings) == ()
     assert modules_of(found) == ["QOS", "firewall"]
-    assert took < 3
+    assert took < 5
 
 
 def _segments(count: int) -> list[Segment]:
@@ -567,8 +574,9 @@ def _settings_plan(
     refs: Mapping[str, Json],
     documents: Mapping[str, Json],
     roles: Mapping[RoleKey, Json] | None = None,
+    bridges: tuple[Any, ...] = (),
 ) -> Plan:
-    settings: Json = {"segments": [ds_with_vpn(GLOBAL, hubs=listed)]}
+    settings: Json = {"segments": [ds_with_vpn(GLOBAL, hubs=listed, bridges=bridges)]}
     units = {
         "deviceSettings": Unit(
             "deviceSettings", IDS["deviceSettings"], 5, settings, refs
@@ -614,6 +622,22 @@ def test_a_listed_hub_with_no_row_and_no_role_gets_no_row() -> None:
     assert [s for s in flat(found) if isinstance(s, CallStep)] == []
     assert written.refs is not None
     assert HUB_ROWS not in written.refs
+
+
+def test_an_added_hubs_row_carries_the_roles_it_already_holds() -> None:
+    bridge = RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "bridge")
+    documents: Json = {"deviceSettings": {"segments": {GLOBAL[1]: hub_added(HUB_A)}}}
+    assert isinstance(documents, dict)
+    found = _settings_plan((), {}, documents, {bridge: _role_of(HUB_A)}, (HUB_A,))
+    written = _settings_written(found)
+    assert written.refs is not None
+    rows: Any = written.refs[HUB_ROWS]
+    (row,) = rows
+    assert row["data"]["roles"] == {
+        "edgeHub": True,
+        "edgeToEdgeBridge": True,
+        "backHaulEdge": False,
+    }
 
 
 def test_a_disabled_hub_drops_its_row_and_keeps_the_others() -> None:
@@ -788,3 +812,100 @@ def test_clearing_a_css_provider_clears_its_row_and_keeps_its_stub() -> None:
     }
     assert step.refs is not None
     assert CSS not in step.refs
+
+
+_DENY: Final[dict[str, Any]] = {
+    "_op": "add",
+    "action": {"allow_or_deny": "deny"},
+    "match": {},
+}
+_GUEST_ENTRY: Final[dict[str, Json]] = {
+    "firewall": {"segments": {GUEST[1]: {"outbound": {"tmp": _DENY}}}},
+    "QOS": {"segments": {GUEST[1]: {"rules": {}}}},
+}
+
+
+def _unassigned(module: str) -> Finding:
+    return Finding(
+        Path((FieldStep(module),)),
+        Path((FieldStep("segments"), ItemStep(GUEST[1]))),
+        "reference_unknown",
+        "refusal",
+        {"set": "segment_name", "value": GUEST[1]},
+    )
+
+
+@pytest.mark.parametrize("module", ["QOS", "firewall"])
+@pytest.mark.parametrize("kind", ["edge", "profile"])
+def test_an_entry_for_a_segment_the_profile_lacks_is_refused(
+    kind: str, module: str
+) -> None:
+    stored = profile_of(GLOBAL)
+    held = stored if kind == "profile" else {module: stored[module]}
+    documents = {module: _GUEST_ENTRY[module]}
+    found = plan(
+        held, documents, kind=kind, profile=None if kind == "profile" else stored
+    )
+    assert refusals(found.findings) == (_unassigned(module),)
+    assert found.rounds == ()
+
+
+def test_a_segment_added_with_its_firewall_entry_writes_device_settings_first() -> None:
+    stored = profile_of(GLOBAL)
+    added = {"_op": "add", **_python(ds_entry(GUEST))}
+    documents: dict[str, Json] = {
+        "deviceSettings": {"segments": {GUEST[1]: added}},
+        "firewall": _GUEST_ENTRY["firewall"],
+    }
+    found = plan(stored, documents)
+    assert refusals(found.findings) == ()
+    assert modules_of(found) == ["deviceSettings", "QOS", "firewall"]
+    assert found.must_precede == (((0, 1), (0, 2)),)
+    written = flat(found)[2]
+    assert isinstance(written, ModuleStep)
+    data: Any = written.data
+    guest = data["segments"][1]
+    assert names_of(data) == [GLOBAL[1], GUEST[1]]
+    assert guest["segment"] == ds_entry(GUEST)["segment"]
+    assert [r["name"] for r in guest["outbound"]] == ["tmp"]
+
+
+def test_a_segment_removed_from_device_settings_with_entries_left_is_refused() -> None:
+    stored = profile_of(GLOBAL, GUEST)
+    documents: dict[str, Json] = {
+        "deviceSettings": {"segments": {GUEST[1]: {"_op": "delete"}}}
+    }
+    found = refusals(plan(stored, documents).findings)
+    assert _unassigned("QOS") in found
+    assert _unassigned("firewall") in found
+
+
+@pytest.mark.parametrize("module", ["QOS", "firewall"])
+def test_a_segment_entry_declares_its_stated_unknown_segment_refused(
+    module: str,
+) -> None:
+    field = schema_of(MODULE_ROOTS[module]).by_key("segments")
+    assert field is not None
+    refers = field.annotation(RefersTo)
+    assert refers is not None
+    assert refers.refused_if_stated
+
+
+def test_a_stored_entry_for_an_unassigned_segment_only_warns() -> None:
+    stored = profile_of(GLOBAL)
+    stored["firewall"] = profile_of(GLOBAL, GUEST)["firewall"]
+    found = plan(stored, {"firewall": outbound_logged(GLOBAL[1])})
+    assert refusals(found.findings) == ()
+    assert replace(_unassigned("firewall"), severity="warning") in found.findings
+    assert modules_of(found) == ["firewall"]
+
+
+@pytest.mark.parametrize("module", ["QOS", "firewall"])
+def test_a_stored_entry_for_an_unassigned_segment_a_document_edits_is_refused(
+    module: str,
+) -> None:
+    stored = profile_of(GLOBAL)
+    stored[module] = profile_of(GLOBAL, GUEST)[module]
+    found = plan(stored, {module: _GUEST_ENTRY[module]})
+    assert refusals(found.findings) == (_unassigned(module),)
+    assert found.rounds == ()

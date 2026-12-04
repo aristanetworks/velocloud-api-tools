@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 import pytest
 from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn, hub_entry
@@ -8,7 +8,6 @@ from pyvelo.client.models.configuration.profile_segments import (
     insert_defaults,
     repaired_entry,
 )
-from pyvelo.config import hub_steps
 from pyvelo.engine.annotations import Check
 from pyvelo.engine.configuration import judge_save, profile_sets
 from pyvelo.engine.contracts import plan_row
@@ -24,9 +23,6 @@ from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Violation, judge, provided, violations
 from segment_helpers import GLOBAL, GUEST, Segment, descriptor, ds_entry
 from timing import fastest
-
-if TYPE_CHECKING:
-    from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 QOS: Final = schema_of(MODULE_ROOTS["QOS"])
@@ -450,35 +446,6 @@ OLD_RULES: Final[Mapping[tuple[object, ...], str]] = {
     (4,): "hub_not_on_hub_list",
     (5,): "hubs_need_vpn",
 }
-
-OLD_EXAMPLES: Final[Mapping[tuple[object, ...], dict[str, Any]]] = {
-    (1, "filled"): ds_with_vpn(GLOBAL, hubs=(HUB_A,), hub_list_enabled=False),
-    (1, "empty"): ds_with_vpn(GLOBAL, hub_list_enabled=True),
-    (2,): ds_with_vpn(GLOBAL, hubs=(HUB_A, HUB_A)),
-    (3,): ds_with_vpn(GLOBAL, hubs=(HUB_A,), edge_to_edge=True, cloud_gateway=False),
-    (4,): ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_B,)),
-    (5,): ds_with_vpn(GLOBAL, enabled=False, hubs=(HUB_A,)),
-}
-
-
-def old_rules(entry: dict[str, Any]) -> list[tuple[object, ...]]:
-    segment = DeviceSegment.model_validate(entry)
-    vpn = segment.vpn
-    lists: dict[hub_steps.Role, list[VpnHub]] = {
-        "hub": vpn.hub_edges.vpn_hubs,
-        "bridge": vpn.edge_to_edge_detail.vpn_hubs,
-        "backhaul": vpn.backhaul_edges,
-    }
-    broken = hub_steps._broken_rules(segment, lists, None)  # pyright: ignore[reportPrivateUsage] (the old rules have no public name)
-    return [p.key[:2] if p.key[0] == 1 else p.key[:1] for p in broken]
-
-
-@pytest.mark.parametrize("old", list(OLD_RULES), ids=str)
-def test_each_old_hub_rule_has_a_check(old: tuple[object, ...]) -> None:
-    entry = OLD_EXAMPLES[old]
-
-    assert old_rules(entry) == [old]
-    assert hub_rules(entry) == [OLD_RULES[old]]
 
 
 def test_the_hub_checks_are_the_old_rules() -> None:

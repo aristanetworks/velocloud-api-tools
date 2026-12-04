@@ -104,6 +104,22 @@ def test_a_field_the_vco_readds_is_left_out() -> None:
     assert found.server == ()
 
 
+def test_a_default_the_vco_readds_where_the_write_had_none_is_no_server_change() -> (
+    None
+):
+    held: Json = {"enabledForInterface": True}
+    segment: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
+    guest: dict[str, Json] = {"segment": {"segmentId": 1, "name": "Guest"}}
+    before: Json = {"segments": [segment]}
+    sent: Json = {"segments": [segment, guest]}
+    edits = diff(DS, before, sent, PROFILE_DS)
+    assert [type(edit) for edit in edits] == [Add]
+    stored: Json = {"segments": [{**segment, "ecmp": held}, {**guest, "ecmp": held}]}
+    found = check(DS, edits, sent, stored, PROFILE_DS)
+    assert found.held == edits
+    assert found.server == ()
+
+
 def test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it() -> (
     None
 ):

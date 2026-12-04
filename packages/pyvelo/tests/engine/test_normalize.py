@@ -11,7 +11,7 @@ from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.engine import normalize as normalize_module
-from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
+from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned, ipv6_text
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.legacy import context_default
 from pyvelo.engine.normalize import (
@@ -116,6 +116,7 @@ def test_two_spellings_of_an_ipv6_address_are_one() -> None:
     assert canon(place, "2001:db8:0:0::1/64", PROFILE) == canon(
         place, "2001:db8::1/64", PROFILE
     )
+    assert canon(place, "2001:DB8:0::1", PROFILE) == ipv6_text("2001:DB8:0::1")
     assert canon(place, "not an address", PROFILE) == "not an address"
     assert canon(place, "2001:db8:0:0::1/64", Scope()) == "2001:db8:0:0::1/64"
 
@@ -186,8 +187,12 @@ def test_vco_rewrites_of_device_settings() -> None:
 
 def test_the_other_modules_have_no_rewrite_facts() -> None:
     assert {m for m in MODULE_ROOTS if vco_rewrites(m) != NO_REWRITE_FACTS} == {
-        "deviceSettings"
+        "deviceSettings",
+        "firewall",
     }
+    assert vco_rewrites("firewall").server_owned == (
+        ("services", "icmp", "ruleLogicalId"),
+    )
 
 
 def _routes_after_normalizing(route: Json) -> Json:
@@ -231,7 +236,7 @@ def test_a_default_that_tells_the_variant_apart_is_kept() -> None:
     assert is_dict(item)
     assert item["nextHop"] == []
     assert item["metric"] == 5
-    assert "nsdType" not in item
+    assert item["nsdType"] == "dataCenter"
 
 
 def test_an_edge_route_still_drops_its_default_metric_and_gateway() -> None:
@@ -243,6 +248,23 @@ def test_an_edge_route_still_drops_its_default_metric_and_gateway() -> None:
     assert "metric" not in item
     assert "gateway" not in item
     assert "nsdType" not in item
+
+
+def test_a_stated_edge_route_holding_data_center_keys_is_an_edge_route() -> None:
+    route: dict[str, Json] = {
+        **_ROUTE,
+        "nsdType": "nvsViaEdgeService",
+        "nextHop": ["10.0.0.1"],
+        "gatewayLogicalId": "3f2a0000-0000-4000-8000-000000000002",
+        "metric": 5,
+        "gateway": None,
+    }
+    kept = _routes_after_normalizing(route)
+    assert is_list(kept)
+    item = kept[0]
+    assert is_dict(item)
+    assert "metric" not in item
+    assert "gateway" not in item
 
 
 @given(

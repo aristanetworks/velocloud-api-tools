@@ -32,7 +32,7 @@ from pyvelo.engine.places import Place, Scope, field_place, item_place, root_pla
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import List, Object, schema_of
 from pyvelo.engine.templates import template_for
-from pyvelo.engine.views import items, value_of
+from pyvelo.engine.views import items, segment_entry, value_of
 
 from .document_support import qos
 from .test_draft_layers import c6_holds
@@ -88,7 +88,7 @@ def test_a_field_set_in_a_draft_is_one_set_edit() -> None:
 def test_a_value_of_the_wrong_type_raises_at_the_line_and_changes_nothing() -> None:
     raw = firewall(fw_rule("Web"))
     with profile_edit(raw) as (fw, d):
-        web = fw.segment("Global Segment").outbound[0]
+        web = segment_entry(fw, "Global Segment").outbound[0]
         with pytest.raises(DocumentError) as raised:
             web.logging_enabled = "loud"
         assert raised.value.rule == "invalid"
@@ -97,11 +97,13 @@ def test_a_value_of_the_wrong_type_raises_at_the_line_and_changes_nothing() -> N
         )
         assert raised.value.data["errors"]
         with pytest.raises(DocumentError) as appended:
-            fw.segment("Global Segment").outbound.append(cast("Any", {"name": 3}))
+            segment_entry(fw, "Global Segment").outbound.append(
+                cast("Any", {"name": 3})
+            )
         assert appended.value.rule == "invalid"
         assert appended.value.path == OUTBOUND
         assert web.logging_enabled is False
-        assert len(fw.segment("Global Segment").outbound) == 1
+        assert len(segment_entry(fw, "Global Segment").outbound) == 1
     assert d.edits() == {}
 
 
@@ -116,7 +118,7 @@ def test_an_unknown_field_raises_attribute_error() -> None:
 
 def test_a_server_owned_field_is_refused() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
-        web = fw.segment("Global Segment").outbound[0]
+        web = segment_entry(fw, "Global Segment").outbound[0]
         with pytest.raises(DocumentError) as raised:
             web.rule_logical_id = str(uuid.uuid4())
         assert raised.value.rule == "server_owned"
@@ -144,7 +146,7 @@ def test_a_field_the_layer_does_not_write_is_refused() -> None:
 def test_append_insert_and_add_before_give_add_edits_in_place() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         rules.append(rule("Last"))
         rules.insert(0, rule("First"))
         added = items(rules).add(rule("Before Mail"), before="Mail")
@@ -166,7 +168,7 @@ def test_append_insert_and_add_before_give_add_edits_in_place() -> None:
 def test_a_rename_onto_a_name_another_item_holds_is_refused() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         with pytest.raises(DocumentError) as raised:
             items(rules)["Web"].name = "Mail"
         assert raised.value.rule == "exists"
@@ -178,7 +180,7 @@ def test_a_rename_onto_a_name_another_item_holds_is_refused() -> None:
 def test_a_rename_onto_the_name_of_an_added_rule_is_refused_and_reads_back() -> None:
     raw = firewall(fw_rule("Web"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         _ = items(rules).add(rule(""), before="Web")
         with pytest.raises(DocumentError) as raised:
             items(rules)["Web"].name = ""
@@ -191,10 +193,10 @@ def test_a_rename_onto_the_name_of_an_added_rule_is_refused_and_reads_back() -> 
 def test_a_segment_id_another_segment_holds_is_refused() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
         with pytest.raises(DocumentError) as raised:
-            fw.segment("Guest").segment.segment_id = 0
+            segment_entry(fw, "Guest").segment.segment_id = 0
         assert raised.value.rule == "exists"
         assert raised.value.path == Path((FieldStep("segments"), ItemStep(0)))
-        assert fw.segment("Guest").segment.segment_id == 1
+        assert segment_entry(fw, "Guest").segment.segment_id == 1
     assert d.edits() == {}
 
 
@@ -207,7 +209,7 @@ def test_a_set_after_an_insert_ahead_reads_over_its_own_stored_item() -> None:
     )
     https = {"dport_low": 443, "dport_high": 443}
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         rules.insert(0, rule("New"))
         rules[2].match = OutboundRuleMatch.model_validate(https)
         held = value_of(rules[2].match).model_dump(by_alias=True, exclude_unset=True)
@@ -218,7 +220,7 @@ def test_a_set_after_an_insert_ahead_reads_over_its_own_stored_item() -> None:
 def test_a_field_deleted_after_a_rename_kept_by_a_lasting_id_reads_as_stored() -> None:
     raw = firewall(fw_rule("Web", ruleLogicalId="w1", loggingEnabled=True))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         items(rules)["Web"].name = "Web2"
         del items(rules)["Web2"].logging_enabled
     logging = OUTBOUND.child(ItemStep("Web2")).child(FieldStep("loggingEnabled"))
@@ -228,7 +230,7 @@ def test_a_field_deleted_after_a_rename_kept_by_a_lasting_id_reads_as_stored() -
 
 def test_adding_an_item_whose_key_exists_is_refused() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         with pytest.raises(DocumentError) as raised:
             rules.append(rule("Web"))
         assert raised.value.rule == "exists"
@@ -244,7 +246,7 @@ def test_adding_an_item_whose_key_exists_is_refused() -> None:
 def test_delete_and_move_by_name() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"), fw_rule("Dns"))
     with profile_edit(raw) as (fw, d):
-        rules = items(fw.segment("Global Segment").outbound)
+        rules = items(segment_entry(fw, "Global Segment").outbound)
         del rules["Web"]
         rules.move("Dns", first=True)
         assert [r.name for r in rules] == ["Dns", "Mail"]
@@ -263,7 +265,7 @@ def test_delete_and_move_by_name() -> None:
 def test_a_repeated_name_refuses_a_move_by_name() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Web"))
     with profile_edit(raw) as (fw, d):
-        rules = items(fw.segment("Global Segment").outbound)
+        rules = items(segment_entry(fw, "Global Segment").outbound)
         with pytest.raises(DocumentError) as raised:
             rules.move("Web", first=True)
         assert raised.value.rule == "several_items"
@@ -274,7 +276,7 @@ def test_a_repeated_name_refuses_a_move_by_name() -> None:
 def test_a_positional_replace_and_delete() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"), fw_rule("Dns"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         rules[0] = rule("Www")
         del rules[2]
         assert [r.name for r in rules] == ["Www", "Mail"]
@@ -297,7 +299,7 @@ def test_a_positional_replace_and_delete() -> None:
 
 def test_list_plus_equals_adds_the_items_once() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
-        segment = fw.segment("Global Segment")
+        segment = segment_entry(fw, "Global Segment")
         segment.outbound += [rule("Mail"), rule("Dns")]
         assert [r.name for r in segment.outbound] == ["Web", "Mail", "Dns"]
     assert names(d.edits()[FIREWALL]) == ["Add", "Add"]
@@ -344,7 +346,7 @@ def test_a_refused_write_on_an_absent_default_leaves_it_absent() -> None:
 
 def test_reads_in_the_block_see_the_edits_made_before_them() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, _):
-        segment = fw.segment("Global Segment")
+        segment = segment_entry(fw, "Global Segment")
         web = items(segment.outbound)["Web"]
         assert fw.syslog_forwarding is False
         fw.syslog_forwarding = True
@@ -358,7 +360,7 @@ def test_reads_in_the_block_see_the_edits_made_before_them() -> None:
 
 def test_edits_that_cancel_give_no_edits() -> None:
     with profile_edit(firewall(fw_rule("Web"), firewall_enabled=False)) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         rules.append(rule("Tmp"))
         del items(rules)["Tmp"]
         fw.firewall_enabled = True
@@ -382,7 +384,7 @@ def test_an_untouched_unit_gives_no_edits_and_no_document() -> None:
 
 def test_a_node_used_after_the_block_raises_draft_closed() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         fw.syslog_forwarding = True
     assert d.closed
     with pytest.raises(DraftClosed):
@@ -435,7 +437,7 @@ def test_an_object_group_edited_in_a_draft_gives_its_edits() -> None:
 
 def test_a_removal_no_document_can_state_is_refused() -> None:
     with profile_edit(firewall(fw_rule("Web"), syslog_forwarding=True)) as (fw, d):
-        web = fw.segment("Global Segment").outbound[0]
+        web = segment_entry(fw, "Global Segment").outbound[0]
         with pytest.raises(DocumentError) as raised:
             del web.name
         assert raised.value.rule == "not_expressible"
@@ -459,7 +461,7 @@ def stale(raised: pytest.ExceptionInfo[DocumentError], path: Path) -> None:
 def test_a_positional_node_stays_on_its_item_after_an_insert_before_it() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Web"), fw_rule("Mail"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         second = rules[1]
         rules.insert(0, rule("First"))
         second.logging_enabled = True
@@ -492,7 +494,7 @@ def test_a_keyless_item_node_stays_on_its_item_after_an_insert_before_it() -> No
 def test_a_repeated_name_node_stays_on_its_item_after_a_move() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Web"), fw_rule("Mail"))
     with profile_edit(raw) as (fw, _):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         second = rules[1]
         first = rules[0]
         items(rules).move("Mail", first=True)
@@ -506,7 +508,7 @@ def test_a_repeated_name_node_stays_on_its_item_after_a_move() -> None:
 def test_a_node_follows_its_own_rename_then_edits_that_item() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         web = items(rules)["Web"]
         match = web.match
         web.name = "Web2"
@@ -526,7 +528,7 @@ def test_a_node_of_a_deleted_item_raises_on_read_and_write() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"), fw_rule("Dns"))
     web_path = OUTBOUND.child(ItemStep("Web"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         web = items(rules)["Web"]
         match = web.match
         mail = items(rules)["Mail"]
@@ -551,7 +553,7 @@ def test_a_node_of_a_deleted_item_raises_on_read_and_write() -> None:
 
 def test_a_child_list_of_a_deleted_item_raises() -> None:
     with profile_edit(firewall(fw_rule("Web"))) as (fw, _):
-        guest = fw.segment("Guest")
+        guest = segment_entry(fw, "Guest")
         outbound = guest.outbound
         del items(fw.segments)["Guest"]
         with pytest.raises(DocumentError) as raised:
@@ -595,7 +597,7 @@ def test_a_refused_line_leaves_the_copy_and_its_keys_as_they_were(
         change(self, made)
 
     with profile_edit(firewall(fw_rule("Web"))) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         rules.append(rule("Mail"))
         monkeypatch.setattr(Locator, "change", fails_after_defaults)
         with pytest.raises(EditError):
@@ -613,7 +615,7 @@ def test_edits_do_not_depend_on_the_order_of_a_rename_and_a_move() -> None:
     found: list[tuple[Edit, ...]] = []
     for rename_first in (True, False):
         with profile_edit(copy_json(raw)) as (fw, d):
-            rules = fw.segment("Global Segment").outbound
+            rules = segment_entry(fw, "Global Segment").outbound
             web = items(rules)["Web"]
             if rename_first:
                 web.name = "Web2"
@@ -630,7 +632,7 @@ def test_edits_do_not_depend_on_the_order_of_a_rename_and_a_move() -> None:
 def test_deleting_while_iterating_visits_each_item_once() -> None:
     raw = firewall(*(fw_rule(name) for name in ("A", "B", "C", "D")))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         seen: list[str] = []
         for r in rules:
             seen.append(r.name)
@@ -701,7 +703,7 @@ def test_a_node_under_a_default_whose_container_is_written_then_deleted_raises()
 def test_operations_on_a_2000_rule_list_do_not_rescan_it() -> None:
     raw = firewall(*(fw_rule(f"R{i}") for i in range(2000)))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         items(rules)["R0"].logging_enabled = True
         started = time.perf_counter()
         for i in range(50):
@@ -738,7 +740,7 @@ def partial(name: str) -> FirewallOutboundRule:
 def test_an_appended_partial_rule_is_completed_as_its_document_reads_it() -> None:
     raw = firewall(fw_rule("Web"))
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         rules.append(partial("Mail"))
         rules.insert(0, partial("First"))
         _ = items(rules).add(partial("Dns"), before="Web")
@@ -757,7 +759,7 @@ def test_an_appended_partial_rule_is_completed_as_its_document_reads_it() -> Non
 def test_a_partial_rule_put_in_place_of_another_is_completed() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"))
     with profile_edit(raw) as (fw, d):
-        fw.segment("Global Segment").outbound[0] = partial("Www")
+        segment_entry(fw, "Global Segment").outbound[0] = partial("Www")
     template = cast("dict[str, Json]", template_for(rule_place(), PROFILE_FW))
     (added,) = (e for e in d.edits()[FIREWALL] if isinstance(e, Add))
     assert is_dict(added.item)
@@ -768,7 +770,7 @@ def test_a_partial_rule_put_in_place_of_another_is_completed() -> None:
 def test_a_deprecated_choice_value_is_refused_at_the_line() -> None:
     raw = qos(target_rule("a"))
     with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
-        route = items(q.segment("Global Segment").rules)["a"].action
+        route = items(segment_entry(q, "Global Segment").rules)["a"].action
         cfg = route.edge_to_cloud_route_action.route_cfg
         with pytest.raises(DocumentError) as raised:
             cfg.backhaul_edges_auto_selection = True
@@ -796,7 +798,7 @@ def test_a_list_of_layered_items_set_whole_gives_its_edits() -> None:
 def test_a_rename_no_lasting_id_ties_is_a_new_item_completed_as_it_reads() -> None:
     raw = firewall(fw_rule("Web"))
     with profile_edit(raw) as (fw, d):
-        web = fw.segment("Global Segment").outbound[0]
+        web = segment_entry(fw, "Global Segment").outbound[0]
         web.name = "Mail"
         web.logging_enabled = True
     edits = d.edits()[FIREWALL]
@@ -810,7 +812,7 @@ def test_a_rename_no_lasting_id_ties_is_a_new_item_completed_as_it_reads() -> No
 def test_a_whole_list_set_completes_its_new_items_as_the_document_reads_them() -> None:
     raw = firewall(fw_rule("Web"))
     with profile_edit(raw) as (fw, d):
-        fw.segment("Global Segment").outbound = [rule("Web"), rule("Mail")]
+        segment_entry(fw, "Global Segment").outbound = [rule("Web"), rule("Mail")]
     edits = d.edits()[FIREWALL]
     assert names(edits) == ["Add"]
     assert cast("dict[str, Any]", cast("Add", edits[0]).item)["match"] != {}
@@ -881,7 +883,7 @@ def test_a_route_type_set_on_a_stored_rule_reads_back_as_exact_json(
 ) -> None:
     raw = qos(target_rule("a"))
     with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        rule_a = items(q.segment("Global Segment").rules)["a"]
+        rule_a = items(segment_entry(q, "Global Segment").rules)["a"]
         rule_a.action.route_type = route_type
         held = value_of(rule_a.action).model_dump(by_alias=True, exclude_unset=True)
         assert held["edge2DataCenterRouteAction"] == {"routeCfg": {}}
@@ -891,7 +893,7 @@ def test_a_route_type_set_on_a_stored_rule_reads_back_as_exact_json(
 def test_a_route_type_set_on_an_added_rule_reads_back_as_exact_json() -> None:
     raw = qos(target_rule("a"))
     with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        rules = q.segment("Global Segment").rules
+        rules = segment_entry(q, "Global Segment").rules
         rules.append(value_of(rules[0]).model_copy(update={"name": "b"}))
         items(rules)["b"].action.route_type = "edge2Cloud"
     c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, {})
@@ -900,7 +902,7 @@ def test_a_route_type_set_on_an_added_rule_reads_back_as_exact_json() -> None:
 def test_a_field_set_beside_a_route_type_keeps_the_rule_read_back() -> None:
     raw = qos(target_rule("a"))
     with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        rule_a = items(q.segment("Global Segment").rules)["a"]
+        rule_a = items(segment_entry(q, "Global Segment").rules)["a"]
         rule_a.action.route_type = "edge2Cloud"
         rule_a.match.source_ip = "10.0.0.1"
     c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, {})
@@ -924,7 +926,7 @@ def test_a_segment_id_changed_and_changed_back_reads_over_its_stored_segment(
 def test_a_field_set_on_an_added_rule_reads_back_as_its_document_builds_it() -> None:
     raw = qos(target_rule("a"))
     with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
-        rules = q.segment("Global Segment").rules
+        rules = segment_entry(q, "Global Segment").rules
         rules.append(value_of(rules[0]).model_copy(update={"name": "b"}))
         items(rules)["b"].action.edge_to_edge_route_action.link_policy = "auto"
     c6_holds(d, QOS_PROFILE, schema_of(QosData[Profile]), raw, None)
@@ -949,7 +951,7 @@ def test_a_refused_whole_read_of_a_stored_rule_rolls_its_write_back(
 ) -> None:
     raw = qos(target_rule("a"))
     with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        rule_a = items(q.segment("Global Segment").rules)["a"]
+        rule_a = items(segment_entry(q, "Global Segment").rules)["a"]
         monkeypatch.setattr(draft_module, "read_item", refuses)
         with pytest.raises(DocumentError) as raised:
             rule_a.action.route_type = "edge2Cloud"
@@ -964,7 +966,7 @@ def test_a_refused_whole_read_of_an_added_rule_rolls_its_write_back(
     raw = qos(target_rule("a"))
 
     def appended(q: Any) -> None:
-        rules = q.segment("Global Segment").rules
+        rules = segment_entry(q, "Global Segment").rules
         rules.append(value_of(rules[0]).model_copy(update={"name": "b"}))
 
     with edit_one(QosData[Profile], raw, layer="profile") as (q, only):
@@ -972,7 +974,7 @@ def test_a_refused_whole_read_of_an_added_rule_rolls_its_write_back(
     with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
         appended(q)
         monkeypatch.setattr(draft_module, "read_added", refuses)
-        route = items(q.segment("Global Segment").rules)["b"].action
+        route = items(segment_entry(q, "Global Segment").rules)["b"].action
         with pytest.raises(DocumentError) as raised:
             route.edge_to_edge_route_action.link_policy = "auto"
         assert raised.value.rule == "invalid"

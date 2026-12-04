@@ -20,6 +20,7 @@ TEMPLATE_FILE: Final = "new_segment_templates.json"
 TEMPLATE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
     {"deviceSettings": "deviceSettings", "QOS": "qos", "firewall": "firewall"}
 )
+# The VCO refuses a deviceSettings segment entry without routes.static.
 EMPTY_LISTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {"firewall": ("outbound",), "QOS": ("rules",), "deviceSettings": ("routes.static",)}
 )
@@ -161,6 +162,39 @@ def _completed(
     return tuple(found)
 
 
+def _named(
+    items: list[Json], known: Mapping[str, tuple[int, Json]]
+) -> dict[int, tuple[int, Json]]:
+    """Each entry naming a segment without its number, by that segment's number."""
+    found: dict[int, tuple[int, Json]] = {}
+    for index, entry in enumerate(items):
+        held = entry.get("segment") if is_dict(entry) else None
+        name = held.get("name") if is_dict(held) else None
+        if segment_id(entry) is None and isinstance(name, str) and name in known:
+            number, descriptor = known[name]
+            found.setdefault(number, (index, descriptor))
+    return found
+
+
+def _described(
+    module: str,
+    items: list[Json],
+    named: Mapping[int, tuple[int, Json]],
+    scope: Scope,
+) -> tuple[Set, ...]:
+    field = _segments_field(module)
+    if field is None or not named:
+        return ()
+    place = field_place(root_place(schema_of(MODULE_ROOTS[module])), field)
+    keys = ListKeys(place, items, scope)
+    found: list[Set] = []
+    for index, descriptor in named.values():
+        entry = cast("dict[str, Json]", items[index])
+        at = place.path.child(keys.step(items, index)).child(FieldStep("segment"))
+        found.append(Set(at, entry["segment"], copy_json(descriptor)))
+    return tuple(found)
+
+
 def _disagreements(was: Mapping[str, _Held]) -> list[Finding]:
     found: list[Finding] = []
     numbers = dict.fromkeys(n for held in was.values() for n in held)
@@ -241,19 +275,26 @@ def shared_segments(
         for number, (_, entry) in held.items():
             if number not in was.get(module, {}):
                 new.setdefault(number, entry["segment"])
+    known = {
+        name: (number, entry["segment"])
+        for held in now.values()
+        for number, (name, entry) in held.items()
+    }
     edits: dict[str, tuple[Edit, ...]] = {}
     for module in group:
         items = _items(given.get(module))
         if module not in now or items is None:
             continue
+        named = _named(items, known)
         wanted = (
             template_entry(module, descriptor)
             for number, descriptor in new.items()
-            if number not in now[module]
+            if number not in now[module] and number not in named
         )
         at = Scope(scope.layer, module)
         stated = (n for n in now[module] if n not in was.get(module, {}))
         found = (
+            *_described(module, items, named, at),
             *_completed(module, items, stated, at),
             *_added(module, items, wanted, at),
         )

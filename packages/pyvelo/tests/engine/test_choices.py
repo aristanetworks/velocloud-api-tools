@@ -1298,8 +1298,9 @@ def kept_by_template(
     if isinstance(switched, Absent):
         switched = held_at(obj, template.rule, template.switch)
     dropped = template.drops.get(switched, ()) if isinstance(switched, str) else ()
+    puts = dict(template.sets.get(switched, ())) if isinstance(switched, str) else {}
     return [
-        (steps, value)
+        (steps, puts.get(steps, value))
         for steps, value in template_leaves(template.rule)
         if not owned_below(place, steps, scope)
         and not any(steps[: len(d)] == d for d in dropped)

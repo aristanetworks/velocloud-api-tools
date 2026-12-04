@@ -70,6 +70,8 @@ from pyvelo.engine.schema import (
     module_of,
     schema_of,
 )
+from pyvelo.engine.secrets import SecretProvider, is_secret, referenced
+from pyvelo.engine.templates import family_change_of
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -522,7 +524,7 @@ class _Unit:
     ) -> Json | None:
         """A stored item as read whole, where it states a choice or a family move."""
         scope, here = self.unit.scope, item_place(place, step)
-        if not choices.declared(here, scope):
+        if not choices.declared(here, scope) and family_change_of(here, scope) is None:
             return None
         stored = self.stored_at(here.path)
         if not is_dict(stored):
@@ -628,6 +630,8 @@ class _Unit:
         after = _dumped(
             place.path, lambda v: field_json(obj, field, v, at.scope.layer), value
         )
+        if is_secret(field):
+            after = referenced(after, self.draft.secrets)
         self.set_field(at, place, self.json_at(place.path), after)
 
     def delete_attr(self, at: At, name: str) -> None:
@@ -1150,10 +1154,13 @@ class _Unit:
 
 @final
 class Draft:
-    __slots__ = ("_ctx", "_documents", "_edits", "_pins", "_units", "closed")
+    __slots__ = ("_ctx", "_documents", "_edits", "_pins", "_units", "closed", "secrets")
 
-    def __init__(self, ctx: Context | None = None) -> None:
+    def __init__(
+        self, ctx: Context | None = None, *, secrets: SecretProvider | None = None
+    ) -> None:
         self._ctx: Context = Context() if ctx is None else ctx
+        self.secrets: SecretProvider = SecretProvider() if secrets is None else secrets
         self.closed: bool = False
         self._units: dict[UnitKey, _Unit] = {}
         self._edits: dict[UnitKey, tuple[Edit, ...]] | None = None
@@ -1252,8 +1259,10 @@ class Draft:
 
 
 @contextlib.contextmanager
-def edit(ctx: Context | None = None) -> Generator[Draft]:
-    draft = Draft(ctx)
+def edit(
+    ctx: Context | None = None, *, secrets: SecretProvider | None = None
+) -> Generator[Draft]:
+    draft = Draft(ctx, secrets=secrets)
     try:
         yield draft
     except BaseException:

@@ -1,5 +1,6 @@
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any, cast
 
 import pytest
@@ -14,9 +15,11 @@ from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MISSING
 from pyvelo.engine.views import (
+    ListNode,
     ViewWriteError,
     effective_of,
     items,
+    segment_entry,
     value_of,
     view,
 )
@@ -64,12 +67,12 @@ def profile_firewall(raw: Json) -> FirewallData[Profile]:
 def test_a_scalar_reads_as_its_type() -> None:
     held = profile_firewall(firewall(fw_rule("Web"), firewall_enabled=False))
     assert held.firewall_enabled is False
-    descriptor = held.segment("Global Segment").segment
+    descriptor = segment_entry(held, "Global Segment").segment
     assert descriptor.segment_id == 0
     assert descriptor.segment_logical_id == LOGICAL_ID
     assert descriptor.type_ == "CDE"
     assert type(descriptor.type_) is str
-    assert held.segment("Global Segment").outbound[0].name == "Web"
+    assert segment_entry(held, "Global Segment").outbound[0].name == "Web"
 
 
 def test_an_absent_field_reads_its_default() -> None:
@@ -78,14 +81,14 @@ def test_an_absent_field_reads_its_default() -> None:
     ssh = held.services.ssh
     assert ssh is not MISSING
     assert ssh.enabled is False
-    rule = held.segment("Global Segment").outbound[0]
+    rule = segment_entry(held, "Global Segment").outbound[0]
     assert rule.security_service_group is None
     assert len(held.inbound) == 0
 
 
 def test_a_list_is_indexed_and_iterated_as_a_list() -> None:
     held = profile_firewall(firewall(fw_rule("Web"), fw_rule("Mail")))
-    outbound = held.segment("Global Segment").outbound
+    outbound = segment_entry(held, "Global Segment").outbound
     assert len(outbound) == 2
     assert outbound[1].name == "Mail"
     assert outbound[-1].name == "Mail"
@@ -98,7 +101,7 @@ def test_a_list_is_indexed_and_iterated_as_a_list() -> None:
 
 def test_a_list_indexed_by_a_name_points_to_items() -> None:
     held = profile_firewall(firewall(fw_rule("Web")))
-    outbound = cast("Any", held.segment("Global Segment").outbound)
+    outbound = cast("Any", segment_entry(held, "Global Segment").outbound)
     with pytest.raises(TypeError, match=r"items\("):
         _ = outbound["Web"]
 
@@ -106,7 +109,7 @@ def test_a_list_indexed_by_a_name_points_to_items() -> None:
 def test_items_selects_by_name_by_key_and_by_position() -> None:
     raw = firewall(fw_rule("Web", ruleLogicalId=WEB_ID), fw_rule("Mail"))
     held = profile_firewall(raw)
-    rules = items(held.segment("Global Segment").outbound)
+    rules = items(segment_entry(held, "Global Segment").outbound)
     assert rules["Mail"].name == "Mail"
     assert rules[WEB_ID].name == "Web"
     assert rules[1].name == "Mail"
@@ -122,7 +125,7 @@ def test_items_selects_by_name_by_key_and_by_position() -> None:
 def test_a_name_held_by_two_items_is_refused_with_both_positions() -> None:
     held = profile_firewall(firewall(fw_rule("Web"), fw_rule("Web")))
     with pytest.raises(DocumentError) as raised:
-        _ = items(held.segment("Global Segment").outbound)["Web"]
+        _ = items(segment_entry(held, "Global Segment").outbound)["Web"]
     assert raised.value.rule == "several_items"
     assert raised.value.path == OUTBOUND.child(ItemStep("Web"))
     assert raised.value.data["positions"] == [0, 1]
@@ -130,7 +133,7 @@ def test_a_name_held_by_two_items_is_refused_with_both_positions() -> None:
 
 def test_a_selector_naming_nothing_is_refused() -> None:
     held = profile_firewall(firewall(fw_rule("Web")))
-    rules = items(held.segment("Global Segment").outbound)
+    rules = items(segment_entry(held, "Global Segment").outbound)
     with pytest.raises(DocumentError) as raised:
         _ = rules["Mail"]
     assert raised.value.rule == "no_item"
@@ -143,15 +146,15 @@ def test_a_selector_naming_nothing_is_refused() -> None:
         _ = items(cast("list[Any]", cast("object", held.services)))
 
 
-def test_segment_selects_the_entry_by_segment_name() -> None:
+def test_segment_entry_selects_the_entry_by_segment_name() -> None:
     held = profile_firewall(firewall(fw_rule("Web")))
-    assert held.segment("Guest").segment.segment_id == 1
+    assert segment_entry(held, "Guest").segment.segment_id == 1
     shaped = view(QosData[Profile], qos(), layer="profile")
-    assert shaped.segment("Global Segment").segment.segment_id == 0
+    assert segment_entry(shaped, "Global Segment").segment.segment_id == 0
     settings = view(DeviceSettingsData, device_settings(), layer="profile")
-    assert settings.segment("Guest").segment.segment_id == 1
+    assert segment_entry(settings, "Guest").segment.segment_id == 1
     with pytest.raises(DocumentError) as raised:
-        _ = held.segment("Voice")
+        _ = segment_entry(held, "Voice")
     assert raised.value.rule == "no_item"
 
 
@@ -192,15 +195,15 @@ def test_a_layered_class_needs_a_layer_that_agrees_with_it() -> None:
 def test_value_of_is_a_model_copy() -> None:
     raw = firewall(fw_rule("Web"), fw_rule("Mail"))
     held = profile_firewall(raw)
-    segment = value_of(held.segment("Global Segment"))
+    segment = value_of(segment_entry(held, "Global Segment"))
     assert isinstance(segment, FirewallSegment)
     assert [rule.name for rule in segment.outbound] == ["Web", "Mail"]
-    again = value_of(held.segment("Global Segment"))
+    again = value_of(segment_entry(held, "Global Segment"))
     assert again == segment
     assert again is not segment
     assert again.outbound is not segment.outbound
     assert again.outbound[0] is not segment.outbound[0]
-    rules = value_of(held.segment("Global Segment").outbound)
+    rules = value_of(segment_entry(held, "Global Segment").outbound)
     assert [rule.name for rule in rules] == ["Web", "Mail"]
     whole = value_of(held)
     assert isinstance(whole, FirewallData)
@@ -212,12 +215,12 @@ def test_a_view_does_not_follow_the_raw_json_it_was_given() -> None:
     held = profile_firewall(raw)
     assert isinstance(raw, dict)
     raw["segments"] = []
-    assert held.segment("Global Segment").outbound[0].name == "Web"
+    assert segment_entry(held, "Global Segment").outbound[0].name == "Web"
 
 
 def test_every_write_through_a_view_raises() -> None:
     held = profile_firewall(firewall(fw_rule("Web")))
-    segment = held.segment("Global Segment")
+    segment = segment_entry(held, "Global Segment")
     rule = segment.outbound[0]
     with pytest.raises(ViewWriteError, match="edit"):
         held.syslog_forwarding = True
@@ -245,7 +248,7 @@ def test_a_method_of_the_model_other_than_segment_names_value_of() -> None:
     with pytest.raises(AttributeError, match="value_of"):
         _ = held.model_dump()
     with pytest.raises(AttributeError, match="value_of"):
-        _ = held.segment("Global Segment").outbound[0].model_copy()
+        _ = segment_entry(held, "Global Segment").outbound[0].model_copy()
     with pytest.raises(AttributeError) as raised:
         _ = cast("Any", held).no_such_field
     assert "value_of" not in str(raised.value)
@@ -257,7 +260,7 @@ def qos_segment(**fields: Json) -> Json:
 
 def test_an_absent_default_below_an_item_reads_at_its_real_path() -> None:
     held = view(QosData[Profile], qos_segment(webProxy={}), layer="profile")
-    segment = held.segment("Global Segment")
+    segment = segment_entry(held, "Global Segment")
     high = segment.cos_mapping.transactional.high
     assert high.value == 20
     assert high.ratelimit is False
@@ -276,7 +279,7 @@ def test_an_absent_default_below_an_item_reads_at_its_real_path() -> None:
     assert missing.value.path == at.child(FieldStep("webProxy")).child(
         FieldStep("providers")
     ).child(ItemStep("Zscaler"))
-    guest = profile_firewall(firewall()).segment("Guest")
+    guest = segment_entry(profile_firewall(firewall()), "Guest")
     assert len(guest.outbound) == 0
 
 
@@ -304,7 +307,7 @@ def test_an_owned_place_reads_the_profile_value_it_inherits() -> None:
     }
     profile = qos_segment(cosMapping=mapping)
     edge = view(QosData[Edge], qos_segment(), layer="edge", profile=profile)
-    held = edge.segment("Global Segment").cos_mapping
+    held = segment_entry(edge, "Global Segment").cos_mapping
     assert not held.is_local
     assert effective_of(held).bulk.high.value == 1
 
@@ -316,5 +319,21 @@ def test_reading_an_inherited_place_does_not_copy_the_profile() -> None:
     )
     start = time.perf_counter()
     for _ in range(20):
-        _ = effective_of(edge.segment("Global Segment").cos_mapping)
+        _ = effective_of(segment_entry(edge, "Global Segment").cos_mapping)
     assert time.perf_counter() - start < 0.05
+
+
+@dataclass
+class _Plain:
+    segments: list[str]
+
+
+def test_segment_entry_selects_a_view_entry_by_name_and_refuses_a_plain_model() -> None:
+    viewed = view(DeviceSettingsData, device_settings(), layer="profile")
+    assert segment_entry(viewed, "Guest").segment.segment_id == 1
+    with pytest.raises(TypeError, match="takes a module node"):
+        _ = segment_entry(_Plain([]), "Guest")
+
+
+def test_a_list_node_offers_no_segment_of_its_own() -> None:
+    assert not hasattr(ListNode, "segment")
