@@ -2,6 +2,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping
+from pathlib import Path as FilePath
 
 LAW = re.compile(r"^test_[a-z][0-9]+[a-z]?_")
 
@@ -37,3 +38,10 @@ def summary_line(counts: Mapping[str, int]) -> str:
         f"law counts: {len(counts)} laws judged {sum(counts.values())} cases, "
         f"the fewest {least} (see .pytest_cache/law-counts.json)"
     )
+
+
+def write_report(path: FilePath, report: Mapping[str, object]) -> None:
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True)
+        _ = (path.parent / ".gitignore").write_text("*\n")
+    _ = path.write_text(json.dumps(report, indent=1) + "\n")

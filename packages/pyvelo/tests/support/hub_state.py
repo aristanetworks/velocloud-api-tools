@@ -37,7 +37,6 @@ from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.schemas.configuration import EdgeConfiguration
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.resolver import ResolverContext
-from pyvelo.core import delete
 from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.identity import HubIdentity
 from pyvelo.testing import ModuleStore, make_module_json
@@ -383,7 +382,7 @@ DS = "deviceSettings"
 QOS = "QOS"
 SERVICE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SERVICE_ID = 601
-GONE = {HUB_A.name: delete()}
+GONE = {HUB_A.name: {"_op": "delete"}}
 FROM_BOTH_LISTS: dict[str, Any] = {
     "segments": {
         "Guest": {

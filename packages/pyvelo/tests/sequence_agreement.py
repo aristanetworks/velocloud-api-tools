@@ -1,25 +1,116 @@
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from typing import cast
 
 from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.diff import Edit, Move, Set, diff
 from pyvelo.engine.document import Context, DocumentError, compose, target
-from pyvelo.engine.json import Absent, Json
-from pyvelo.engine.paths import Path
-from pyvelo.engine.places import Scope
-from pyvelo.engine.schema import Object
+from pyvelo.engine.json import Absent, Json, is_dict, is_list
+from pyvelo.engine.pairing import alt_of, key_of
+from pyvelo.engine.paths import AtStep, Path
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    item_place,
+    object_children,
+    root_place,
+    tuple_place,
+    variant,
+)
+from pyvelo.engine.schema import List, Map, Object, Tuple
 from pyvelo.engine.stated import stated
+from pyvelo.engine.text import KeyScalar, key_text
 
 from tests.engine.strategies import (  # pyright: ignore[reportImplicitRelativeImport]
     fields_at,
 )
-from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
-    blank_new_ids,
-    lasting_ids,
-)
 
 SEEN: Counter[str] = Counter()
+
+NEW_ID = "<new>"
+_UNSCOPED = Scope()
+
+
+def _children(place: Place, value: Json) -> Iterator[tuple[str | int, Place]]:
+    chosen = variant(place, value)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        yield from object_children(chosen, value)
+    elif isinstance(node, List) and is_list(value):
+        for index in range(len(value)):
+            yield index, item_place(chosen, AtStep(index))
+    elif isinstance(node, Tuple) and is_list(value):
+        for index in range(min(len(value), len(node.items))):
+            yield index, tuple_place(chosen, index)
+    elif isinstance(node, Map) and is_dict(value):
+        for key in value:
+            yield key, entry_place(chosen, key)
+
+
+def _is_new_id(place: Place) -> bool:
+    return place.field is not None and place.field.annotation(NewItemId) is not None
+
+
+def _child(value: Json, key: str | int) -> Json:
+    if is_dict(value):
+        return value[cast("str", key)]
+    return cast("list[Json]", value)[cast("int", key)]
+
+
+def _ids(place: Place, value: Json) -> Iterator[Json]:
+    for key, child in _children(place, value):
+        below = _child(value, key)
+        if _is_new_id(child) and isinstance(below, str | int):
+            yield below
+        yield from _ids(child, below)
+
+
+def _blank(place: Place, value: Json, known: frozenset[Json]) -> Json:
+    if not is_dict(value) and not is_list(value):
+        return value
+    out: dict[str, Json] | list[Json] = dict(value) if is_dict(value) else list(value)
+    for key, child in _children(place, value):
+        below = _child(value, key)
+        if _is_new_id(child) and isinstance(below, str | int) and below not in known:
+            blanked: Json = NEW_ID
+        else:
+            blanked = _blank(child, below, known)
+        if isinstance(out, dict):
+            out[cast("str", key)] = blanked
+        else:
+            out[cast("int", key)] = blanked
+    return out
+
+
+def blank_new_ids(root: Object, before: Json, value: Json) -> Json:
+    known = frozenset(_ids(root_place(root), before))
+    return _blank(root_place(root), value, known)
+
+
+def _alts(place: Place, value: Json, at: str) -> Iterator[tuple[str, KeyScalar]]:
+    chosen = variant(place, value)
+    listed = chosen is not None and isinstance(chosen.node, List) and is_list(value)
+    for key, child in _children(place, value):
+        below = _child(value, key)
+        label = key
+        if listed:
+            alt = alt_of(cast("Place", chosen), below, _UNSCOPED)
+            named = key_of(cast("Place", chosen), below, _UNSCOPED)
+            label = key if named is None else key_text(named)
+            if alt is not None:
+                yield f"{at}[{label}]", alt
+        yield from _alts(child, below, f"{at}/{label}")
+
+
+def lasting_ids(root: Object, before: Json, value: Json) -> dict[str, KeyScalar]:
+    known = {alt for _, alt in _alts(root_place(root), before, "")}
+    return {at: alt for at, alt in _alts(root_place(root), value, "") if alt in known}
+
 
 AGREE = "agree"
 

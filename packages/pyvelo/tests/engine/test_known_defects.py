@@ -34,7 +34,7 @@ from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
 from pyvelo.engine.views import items
 
-from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
+from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
     lasting_ids,
 )
