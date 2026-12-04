@@ -519,7 +519,7 @@ def test_a_stored_field_section_without_its_flag_inherits() -> None:
     assert not layers.is_local(field, {"mode": "MAC"})
 
 
-HA_BUILT: Final = {
+HA_BUILT: Final[dict[str, Json]] = {
     "interface": "",
     "enabled": False,
     "vmacoverride": False,
