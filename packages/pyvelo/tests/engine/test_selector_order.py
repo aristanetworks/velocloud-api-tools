@@ -323,3 +323,58 @@ def test_an_edge_given_a_port_of_its_family_is_one_write() -> None:
         stored=_edge(), documents={"deviceSettings": {"routedInterfaces": rows}}
     )
     assert _rounds(plan) == [["deviceSettings"]]
+
+
+def _profile_with(
+    *, networks: list[Raw] | None = None, block: Raw | None = None
+) -> Raw:
+    settings: Raw = {"segments": [ds_entry(GLOBAL)]}
+    if networks is not None:
+        settings["lan"] = {"interfaces": [], "networks": networks}
+    if block is not None:
+        settings["models"] = {"edge6X0": block}
+    return {"deviceSettings": settings}
+
+
+def test_an_edge_dropping_its_own_vlan_its_profile_also_has_keeps_the_rule() -> None:
+    plan = _plan(
+        stored=_edge(vlans=[20, 30], firewall=_matching(svlan=20)),
+        documents={"deviceSettings": _drop_vlan(20)},
+        profile=_profile_with(networks=[_network(20)]),
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_an_edge_dropping_a_subinterface_its_profile_also_has_keeps_the_route() -> None:
+    subinterface = {"subinterfaceId": 10, "segmentId": -1, "vlanId": None}
+    block = {
+        "routedInterfaces": [{"name": "GE3", "subinterfaces": [subinterface]}],
+        "lan": {"interfaces": []},
+    }
+    plan = _plan(
+        stored=_edge(subinterfaces={"GE3": [10]}, qos=_route_via("GE3", 10)),
+        documents={"deviceSettings": _drop_subinterface("GE3", 10)},
+        profile=_profile_with(block=block),
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_an_edge_dropping_a_port_row_its_profile_also_has_keeps_the_rule() -> None:
+    port = {
+        "name": "LAN2",
+        "type": "wired",
+        "portMode": "access",
+        "untaggedId": 1,
+        "vlanIds": [1],
+        "disabled": False,
+    }
+    stored = _edge(qos=[_qos_rule(match={"sInterface": "LAN2"})])
+    stored["deviceSettings"]["lan"]["interfaces"] = [dict(port)]
+    plan = _plan(
+        stored=stored,
+        documents={"deviceSettings": {"lan": {"interfaces": {"LAN2": DELETE}}}},
+        profile=_profile_with(
+            block={"routedInterfaces": [], "lan": {"interfaces": [port]}}
+        ),
+    )
+    assert _rounds(plan) == [["deviceSettings"]]
