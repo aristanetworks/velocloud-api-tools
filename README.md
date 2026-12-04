@@ -81,13 +81,13 @@ asyncio.run(main())
 
 ## pyvelo.config: change configuration safely
 
-This example loads an edge by name, adds a firewall rule at the top of a segment's outbound rules, and previews the save. The preview names the edge and lists each change, with where the new rule goes:
+This example loads an edge by name, adds a firewall rule at the top of a segment's outbound rules, shows the planned writes, and saves them:
 
 ```python
 import asyncio
 
 from pyvelo.client import VcoClient, get_vco_credentials
-from pyvelo.config import add, build_default_pipeline
+from pyvelo.config import build_default_pipeline
 
 
 async def main() -> None:
@@ -95,45 +95,40 @@ async def main() -> None:
     async with VcoClient(host, token) as client:
         pipeline = build_default_pipeline(client)
         state = await pipeline.load("branch-nyc", enterprise_id=1)
-
-        # The address names the list and the patch names its items: add()
-        # makes a new rule, a plain object changes one, delete() and move()
-        # remove and reorder. A patch that fails raises PatchError and
-        # changes nothing. apply edits state in place and returns it.
         state = await pipeline.apply(
             state,
-            module="firewall",
-            segment="Global Segment",
-            path="outbound",
-            patch={
-                "block-ssh": add(
-                    {
-                        "action": {"allow_or_deny": "deny"},
-                        "match": {"proto": 6, "dport_low": 22, "dport_high": 22},
-                    },
-                    first=True,
-                )
+            {
+                "segments": {
+                    "Global Segment": {
+                        "outbound": {
+                            "block-ssh": {
+                                "_op": "add",
+                                "_position": "first",
+                                "action": {"allow_or_deny": "deny"},
+                                "match": {
+                                    "proto": 6,
+                                    "dport_low": 22,
+                                    "dport_high": 22,
+                                },
+                            }
+                        }
+                    }
+                }
             },
+            at="firewall",
         )
-
-        result = await pipeline.save(state, dry_run=True)  # drop dry_run to write
-        result.raise_for_errors()
-        print(result.plan.render())
-        # edge 101, enterprise 1, configuration 10
-        # firewall: update
-        #   + segments["Global Segment"].outbound[block-ssh] (first): {"action": {"allow_or_deny": "deny"}, "comments": null, "loggingEnabled": false,…
+        planned = pipeline.plan(state)  # reads nothing, sends nothing
+        print(planned.plan.rounds)
+        result = await pipeline.save(state, expect=planned)
+        print(result.ok, dict(result.lost))
 
 
 asyncio.run(main())
 ```
 
-Without `dry_run`, the save asks the VCO for each module it writes, as stored, and the state continues from it: no reload is needed, the rule ID the VCO gives `block-ssh` is in the state, `state.plan()` is empty, and the state takes more edits and saves. A write the VCO did not store as planned raises `ConfigConflictError` or `WriteNotAppliedError`, whose `redo_patch()` is the patch that redoes the lost edits. A write whose stored module could not be read back raises `WriteOutcomeUnknownError`.
+A document names only what it changes, and names list items by their key. `pipeline.edit(state)` gives a draft of typed models to edit instead. A document the engine refuses raises `PlanRefused` at `apply`; a save whose plan changed since `expect` raises `PlanChanged` and sends nothing. A hub is added to or removed from a profile segment's VPN lists by a device settings document; the plan holds the hub role calls it needs, and the save sends them in the order the VCO needs.
 
-A profile's segment is assigned with `pipeline.assign_segment(state, "Guest")`, which adds the UI's entry for it to the profile's device settings, QoS and firewall modules for the next save to write.
-
-A hub is added to a profile's segment as a patch to its device settings, `{"segments": {"Global Segment": {"vpn": {"edgeToEdgeHub": {"vpnHubs": {"+": add({"name": "Hub-A"})}}}}}}`, or removed with `delete()`; the plan shows the role calls it needs as `steps`, and the save sends them before it writes the module and the hub's row (see "Hubs" in the [configuration guide](packages/pyvelo/CONFIGURATION.md)).
-
-The [configuration guide](packages/pyvelo/CONFIGURATION.md) covers the patch format, what a save writes and reports, validators, resolvers, and the limits of the save path.
+The [pyvelo README](packages/pyvelo/README.md) describes documents, drafts, plans, saves and secrets, and the [configuration guide](packages/pyvelo/CONFIGURATION.md) gives a short tour.
 
 ## Development
 
