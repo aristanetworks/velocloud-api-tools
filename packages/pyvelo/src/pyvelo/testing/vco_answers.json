@@ -21,6 +21,18 @@
         "asPathMultipathRelax": false
       },
       "source": "stated by Nick, 2026-11-28"
+    },
+    {
+      "module": "firewall",
+      "layer": "edge",
+      "on": "insert",
+      "path": "services.icmp",
+      "sent": {
+        "enabled": true,
+        "allowSelectedIp": []
+      },
+      "any_sent": true,
+      "source": "recorded in lab session 1, 2026-12-04"
     }
   ],
   "errors": [

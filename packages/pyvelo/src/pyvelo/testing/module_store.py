@@ -530,7 +530,7 @@ class ModuleStore:
             "version": self._new_version(),
             "metadata": None,
             "name": name,
-            "data": stored_as(name, self._layer(configuration_id), data),
+            "data": stored_as(name, self._layer(configuration_id), data, "insert"),
         }
         if params.get("refs"):
             self._replace_refs(row, params["refs"], module_id=module_id)
@@ -1192,9 +1192,17 @@ class ModuleStore:
         self._rule_count += 1
         return self._rule_count
 
+    def _issue_service_ids(self, new: dict[str, Any]) -> None:
+        services = (new.get("data") or {}).get("services")
+        for service in services.values() if isinstance(services, dict) else ():
+            if isinstance(service, dict):
+                service[_RULE_ID] = f"rule-id-{self._next_rule_number():014d}"
+
     def _issue_rule_ids(self, new: dict[str, Any], old: dict[str, Any] | None) -> None:
         """The rule IDs of module row *new*, given *old*, the row it replaces."""
         if new.get("name") == "firewall":
+            if old is None:
+                self._issue_service_ids(new)
             before = {
                 rule[_RULE_ID]: rule
                 for rules in _rule_lists(old, "firewall")

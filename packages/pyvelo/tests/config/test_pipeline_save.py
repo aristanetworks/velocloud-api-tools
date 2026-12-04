@@ -9,6 +9,7 @@ from engine_save_support import (
     EDGE_ID,
     GLOBAL_NAME,
     MODULE_IDS,
+    firewall_services,
     global_rules,
     in_global,
     qos_rule,
@@ -20,7 +21,10 @@ from pyvelo.client.plan_send import PlanChanged
 from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.diff import Set
+from pyvelo.engine.export import named
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient
 from refs_helpers import CONFIG
 
@@ -266,6 +270,39 @@ async def test_a_module_the_edge_lacks_is_inserted_and_then_updated() -> None:
     client.store.requests.clear()
     assert (await pipeline.save(later)).ok
     assert [m for m, _ in writes(client)] == [UPDATE]
+
+
+async def test_an_edge_firewall_inserted_again_holds_its_services_and_then_plans_nothing() -> (  # noqa: E501 (a long test name)
+    None
+):
+    client = world(issue_rule_ids=True)
+    profile = client.store.rows[MODULE_IDS["profile", "firewall"]]["data"]
+    profile["services"] = firewall_services("profile", ssh=False)
+    client.store.rows[EDGE_FW_ID]["data"]["services"] = firewall_services(
+        "edge", ssh=True
+    )
+    pipeline = ConfigPipeline(client)
+    unit = (await pipeline.load(EDGE_ID)).units["firewall"]
+    root = schema_of(MODULE_ROOTS["firewall"])
+    exported = named(root, unit.raw, Scope("edge", "firewall"))
+    del client.store.rows[EDGE_FW_ID]
+    state = await pipeline.apply(await pipeline.load(EDGE_ID), exported, at="firewall")
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+    assert result.ok
+    assert (result.lost, result.server_changes) == ({}, {})
+    assert [m for m, _ in client.store.requests if m in {UPDATE, INSERT}] == [INSERT]
+    (row,) = [
+        r
+        for r in client.store.rows.values()
+        if (r["configurationId"], r["name"]) == (EDGE_CONFIG, "firewall")
+    ]
+    stored = row["data"]["services"]
+    assert "icmp" not in stored
+    assert stored["ssh"]["enabled"] is True
+    assert stored["ssh"]["ruleLogicalId"] not in {"edge-ssh", "profile-ssh"}
+    again = await pipeline.apply(await pipeline.load(EDGE_ID), exported, at="firewall")
+    assert (await pipeline.plan(again)).plan.rounds == ()
 
 
 async def test_an_insert_whose_answer_was_lost_is_found_by_the_next_save() -> None:

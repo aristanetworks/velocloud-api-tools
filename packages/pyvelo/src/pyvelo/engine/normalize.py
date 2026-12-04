@@ -77,6 +77,10 @@ MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
             # VCO: rewrites IPv6 text anywhere in the module; no field marks which
             ipv6=True,
         ),
+        "firewall": ModuleRules(
+            # VCO: drops services.icmp on insert; the Edge reads no ICMP service
+            server_owned=(("services", "icmp"),),
+        ),
     }
 )
 

@@ -17,6 +17,7 @@ from pyvelo.engine.json import (
 )
 
 type Layer = Literal["edge", "profile"]
+type Write = Literal["insert", "update"]
 
 ANSWERS_FILE: Final = "vco_answers.json"
 _ITEMS: Final = "[]"
@@ -24,7 +25,10 @@ _ITEMS: Final = "[]"
 
 @dataclass(frozen=True)
 class Rewrite:
-    """A value the VCO stores in place of the one sent; ABSENT is a key left out."""
+    """A value the VCO stores in place of the one sent; ABSENT is a key left out.
+
+    *on* limits it to one kind of write; *any_sent* makes it match whatever is sent.
+    """
 
     module: str
     layer: Layer | None
@@ -32,6 +36,8 @@ class Rewrite:
     sent: Value
     stored: Value
     source: str
+    on: Write | None = None
+    any_sent: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,8 @@ def _loaded() -> tuple[tuple[Rewrite, ...], tuple[ErrorAnswer, ...]]:
             sent=_value(entry, "sent"),
             stored=_value(entry, "stored"),
             source=cast("str", entry["source"]),
+            on=cast("Write | None", entry.get("on")),
+            any_sent=entry.get("any_sent") is True,
         )
         for entry in data["rewrites"]
     )
@@ -101,7 +109,9 @@ def _rewrite(value: Json, steps: tuple[str, ...], rewrite: Rewrite) -> None:
         return
     held = value.get(head, ABSENT)
     matched = (
-        isinstance(held, Absent)
+        not isinstance(held, Absent)
+        if rewrite.any_sent
+        else isinstance(held, Absent)
         if isinstance(rewrite.sent, Absent)
         else not isinstance(held, Absent) and same_json(held, rewrite.sent)
     )
@@ -113,10 +123,16 @@ def _rewrite(value: Json, steps: tuple[str, ...], rewrite: Rewrite) -> None:
         value[head] = copy_json(rewrite.stored)
 
 
-def stored_as(module: str, layer: str | None, data: Json) -> Json:
-    """*data* as the VCO stores it in *module* of *layer*."""
+def stored_as(
+    module: str, layer: str | None, data: Json, write: Write = "update"
+) -> Json:
+    """*data* as the VCO stores it in *module* of *layer* on a *write*."""
     out = copy_json(data)
     for rewrite in ANSWERS:
-        if rewrite.module == module and rewrite.layer in {None, layer}:
+        if (
+            rewrite.module == module
+            and rewrite.layer in {None, layer}
+            and rewrite.on in {None, write}
+        ):
             _rewrite(out, _steps(rewrite.path), rewrite)
     return out

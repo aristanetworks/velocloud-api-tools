@@ -332,6 +332,24 @@ async def profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
     return client
 
 
+def firewall_services(owner: str, *, ssh: bool) -> dict[str, Any]:
+    return {
+        "loggingEnabled": False,
+        "ssh": {"enabled": ssh, "allowSelectedIp": [], "ruleLogicalId": f"{owner}-ssh"},
+        "localUi": {
+            "enabled": False,
+            "allowSelectedIp": [],
+            "ruleLogicalId": f"{owner}-ui",
+        },
+        "console": {"enabled": False, "ruleLogicalId": f"{owner}-console"},
+        "icmp": {
+            "enabled": True,
+            "allowSelectedIp": [],
+            "ruleLogicalId": f"{owner}-icmp",
+        },
+    }
+
+
 async def profile_with_a_cluster_hub() -> MockVcoClient:
     refs = profile_hub_rows(
         segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),

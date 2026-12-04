@@ -1,5 +1,5 @@
 from importlib.resources import files
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from pyvelo.client.exceptions import PRECONDITION_FAILED
@@ -14,7 +14,10 @@ from pyvelo.testing import ModuleStore, RpcError
 from pyvelo.testing.answers import ANSWERS, ERRORS, ErrorAnswer, Rewrite, stored_as
 
 GLOBAL: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
-BASES: dict[str, dict[str, Json]] = {"deviceSettings": {"segments": [GLOBAL]}}
+BASES: dict[str, dict[str, Json]] = {
+    "deviceSettings": {"segments": [GLOBAL]},
+    "firewall": {"services": {}},
+}
 UPDATE = "configuration/updateConfigurationModule"
 INSERT = "configuration/insertConfigurationModule"
 EDGE_CONFIG = 1
@@ -61,7 +64,7 @@ def test_every_rewrite_is_covered_by_a_normalizer(rewrite: Rewrite) -> None:
     root = schema_of(MODULE_ROOTS[rewrite.module])
     scope = Scope(rewrite.layer or "profile", rewrite.module)
     sent = _sent_document(rewrite)
-    stored = stored_as(rewrite.module, scope.layer, sent)
+    stored = stored_as(rewrite.module, scope.layer, sent, rewrite.on or "update")
     assert stored != sent
     edits = diff(root, stored, sent, scope, "exact")
     assert edits
@@ -218,3 +221,19 @@ def test_a_stale_version_is_the_precondition_the_client_reads() -> None:
     assert data["error"] == [
         {"code": PRECONDITION_FAILED, "path": "configuration.updateConfigurationModule"}
     ]
+
+
+@pytest.mark.parametrize(
+    ("write", "held"), [("insert", ["console"]), ("update", ["console", "icmp"])]
+)
+def test_an_edge_firewalls_icmp_service_is_dropped_on_insert_only(
+    write: Literal["insert", "update"], held: list[str]
+) -> None:
+    sent: Json = {
+        "services": {"icmp": {"enabled": False}, "console": {"enabled": True}}
+    }
+    stored = stored_as("firewall", "edge", sent, write)
+    assert is_dict(stored)
+    services = stored["services"]
+    assert is_dict(services)
+    assert sorted(services) == held
