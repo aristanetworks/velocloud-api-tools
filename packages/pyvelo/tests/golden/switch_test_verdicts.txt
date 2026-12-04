@@ -3,14 +3,9 @@
 packages/pyvelo/tests/engine/test_derive_segments.py trim: the comparisons with the old module write go
 packages/pyvelo/tests/engine/test_schedule.py trim: the comparisons with the old hub steps go
 packages/pyvelo/tests/engine/test_secrets.py trim: the comparisons with the old secrets and rebase paths go
-packages/pyvelo/tests/engine/test_target_parity.py trim: the parity with the old merge goes with its golden
 packages/pyvelo/tests/engine/test_validate.py trim: the comparisons with the old hub steps go
 packages/pyvelo/tests/integration/test_engine_save_live.py trim: the derived refs import goes; the live checks stay
-packages/pyvelo/tests/test_changes_patch.py retire: packages/pyvelo/tests/engine/test_compose.py::test_c8b_the_later_level_holds
-packages/pyvelo/tests/test_configuration_accessors.py retire: packages/pyvelo/tests/engine/test_views.py::test_a_scalar_reads_as_its_type
 packages/pyvelo/tests/test_convenience_reexports.py trim: the re-exports of merge, patch, rebase and mending go
-packages/pyvelo/tests/test_detached.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_the_stored_data_is_not_changed
-packages/pyvelo/tests/test_effective.py retire: packages/pyvelo/tests/engine/test_layers.py::test_local_and_inherited_values_read_by_the_encoding
 packages/pyvelo/tests/test_engine_constants.py trim: the comparisons with the old derived refs, ref owners, hub calls and profile segments go
 packages/pyvelo/tests/test_engine_save.py trim: the two tests that compare with the old pipeline go with the write-method recorder
 packages/pyvelo/tests/test_error_copies.py trim: the copies of the old write errors go; transport errors stay
@@ -20,38 +15,12 @@ packages/pyvelo/tests/test_firewall_markers.py trim: the keyed merge goes; the m
 packages/pyvelo/tests/test_keyfield_marker.py trim: the rebase path import goes; the marker stays until the old markers go
 packages/pyvelo/tests/test_lan_annotations.py trim: the change and rebase checks go; the annotation declarations stay
 packages/pyvelo/tests/test_layer_readers.py trim: the readers of deleted machinery go; field_kind stays until the old markers go
-packages/pyvelo/tests/test_layer_typing.py retire: packages/pyvelo/tests/engine/test_view_typing.py::test_a_typed_chain_reads_the_rule_name
 packages/pyvelo/tests/test_layers.py trim: the merge-time encodings go; the layer declarations stay
 packages/pyvelo/tests/test_list_kinds.py trim: the patch models import goes; the list kinds stay until the old markers go
 packages/pyvelo/tests/test_live_support.py trim: the offline checks of the old write and response check go
-packages/pyvelo/tests/test_mending.py retire: packages/pyvelo/tests/engine/test_repairs.py::test_a_repair_is_found_and_its_fix_settles_it
-packages/pyvelo/tests/test_merge_owned.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_list_keeps_only_what_is_named
-packages/pyvelo/tests/test_merge_thorough.py retire: packages/pyvelo/tests/engine/test_compose.py::test_c8d_nothing_else_changes
-packages/pyvelo/tests/test_module_raw_capture.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_the_stored_data_is_not_changed
-packages/pyvelo/tests/test_named_keys.py trim: the old secrets import goes; the key naming stays
-packages/pyvelo/tests/test_names.py retire: packages/pyvelo/tests/engine/test_paths.py::test_keys_that_need_quoting_round_trip
 packages/pyvelo/tests/test_operations.py trim: the tests of write_module and the module check go; the transport tests stay
 packages/pyvelo/tests/test_owned.py trim: Owned's assignment, patch and merge paths go; the declarations stay
-packages/pyvelo/tests/test_patch_address.py retire: packages/pyvelo/tests/engine/test_document_types.py::test_an_address_parses_in_either_form
-packages/pyvelo/tests/test_patch_fixed_list.py retire: packages/pyvelo/tests/engine/test_configuration.py::test_a_document_removing_a_default_is_refused
-packages/pyvelo/tests/test_patch_helpers.py retire: packages/pyvelo/tests/engine/test_target_lists.py::test_a_plain_object_under_a_new_name_creates_it
-packages/pyvelo/tests/test_patch_keys.py retire: packages/pyvelo/tests/engine/test_pairing_documents.py::test_an_alt_key_pairs_first
-packages/pyvelo/tests/test_patch_lists.py retire: packages/pyvelo/tests/engine/test_target_lists.py::test_add_of_an_existing_name_is_refused
-packages/pyvelo/tests/test_patch_messages.py retire: packages/pyvelo/tests/engine/test_findings.py::test_a_refused_plan_carries_its_findings
-packages/pyvelo/tests/test_patch_places.py retire: packages/pyvelo/tests/engine/test_places.py::test_a_declared_key_and_an_unknown_key
-packages/pyvelo/tests/test_patch_strict.py retire: packages/pyvelo/tests/engine/test_target_lists.py::test_strict_names_raise_on_a_delete_of_nothing
-packages/pyvelo/tests/test_patch_validators.py retire: packages/pyvelo/tests/engine/test_target_objects.py::test_an_unknown_key_is_refused
-packages/pyvelo/tests/test_rebase.py retire: packages/pyvelo/tests/engine/test_three_way.py::test_c2_every_edit_the_three_way_reading_sends_is_held
-packages/pyvelo/tests/test_rebase_lossy.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it
-packages/pyvelo/tests/test_rebase_maps.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it
-packages/pyvelo/tests/test_rebase_paired_lists.py retire: packages/pyvelo/tests/engine/test_pairing.py::test_repeated_keys_never_pair_the_wrong_items
-packages/pyvelo/tests/test_rebase_paths.py retire: packages/pyvelo/tests/engine/test_paths.py::test_keys_that_need_quoting_round_trip
 packages/pyvelo/tests/test_ref_markers.py trim: the ref-filling checks go; the markers stay until the old markers go
 packages/pyvelo/tests/test_reference_markers.py trim: the hub services import moves to the hub reads; the markers stay until the old markers go
 packages/pyvelo/tests/test_resolver_error.py trim: rebase.Path swaps for the engine's Path
-packages/pyvelo/tests/test_response_check.py retire: packages/pyvelo/tests/engine/test_check.py::test_another_writers_change_is_a_server_change
-packages/pyvelo/tests/test_response_rewrites.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_ipv6_address_stored_in_another_form_is_held
-packages/pyvelo/tests/test_segment_get_or_create.py retire: packages/pyvelo/tests/engine/test_derive_segments.py::test_a_segment_added_to_device_settings_is_added_to_qos_and_firewall
-packages/pyvelo/tests/test_show.py retire: packages/pyvelo/tests/engine/test_text.py::test_a_composite_key_and_a_position
 packages/pyvelo/tests/test_union_hierarchy.py trim: core.kinds swaps for engine.schema
-packages/pyvelo/tests/test_walk.py retire: packages/pyvelo/tests/engine/test_secrets.py::test_masked_walks_into_list_items
