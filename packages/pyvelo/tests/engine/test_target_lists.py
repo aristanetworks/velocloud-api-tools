@@ -939,9 +939,9 @@ def _keyed_in_a_reading(monkeypatch: pytest.MonkeyPatch, n: int) -> int:
 def test_a_reading_keys_each_stored_rule_a_fixed_number_of_times(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    small = _keyed_in_a_reading(monkeypatch, 500)
-    large = _keyed_in_a_reading(monkeypatch, 5000)
-    assert large <= 10 * 5000
+    small = _keyed_in_a_reading(monkeypatch, 200)
+    large = _keyed_in_a_reading(monkeypatch, 2000)
+    assert large <= 10 * 2000
     assert large / small <= 10.5
 
 

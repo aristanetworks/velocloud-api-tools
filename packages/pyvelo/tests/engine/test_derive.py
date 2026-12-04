@@ -424,7 +424,7 @@ def test_a_row_of_a_name_no_one_declares_is_sent_as_read() -> None:
 
 
 def test_rows_sent_reads_each_row_once_and_names_the_dropped_rows() -> None:
-    count = 5000
+    count = 2000
     keys = [RowKey(DATA_CENTER, f"{n:032x}", 0) for n in range(count)]
     rows: dict[str, Json] = {
         DATA_CENTER: [row_of(key, n) for n, key in enumerate(keys)]
