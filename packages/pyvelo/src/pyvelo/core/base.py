@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import sys
 import types
 from collections.abc import (
@@ -59,6 +60,7 @@ from .fields import (
     apply_vco_markers,
     get_context_defaults,
     get_key_spec,
+    get_ref_only,
     is_positional,
 )
 from .owned import Owned, unwrap
@@ -201,6 +203,16 @@ def _register_parametrization(cls: type[BaseModel]) -> None:
         _ = module.__dict__.setdefault(cls.__qualname__, cls)
 
 
+@functools.cache
+def _ref_only_keys(cls: type[BaseModel]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for name, field_info in cls.model_fields.items():
+        if get_ref_only(field_info) is not None:
+            found[name] = name
+            found[_field_alias(field_info, name)] = name
+    return found
+
+
 class VcoModel(BaseModel):
     """The base of every VCO model: python field names, camelCase on the wire."""
 
@@ -214,6 +226,22 @@ class VcoModel(BaseModel):
     )
 
     _config_context: ConfigContext | None = PrivateAttr(default=None)
+
+    def __init__(self, /, **data: object) -> None:
+        """Build the model from *data*; a ``RefOnly`` field given here is refused."""
+        keys = _ref_only_keys(type(self))
+        given = sorted({keys[key] for key in data if key in keys})
+        if given:
+            name = type(self).__name__
+            raise TypeError(
+                f"{name}.{given[0]} is a RefOnly field (it stands for a ref row and"
+                " a constructor never reads it): assign it after construction, or"
+                " state it in a draft or a document"
+            )
+        super().__init__(**data)
+
+    # pydantic validates input through a subclass's own __init__ unless it is marked so.
+    __init__.__pydantic_base_init__ = True  # pyright: ignore[reportFunctionMemberAccess] (pydantic's own marker)
 
     @override
     def model_post_init(self, validation_context: object, /) -> None:

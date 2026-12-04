@@ -373,3 +373,11 @@ def test_service_type_of_says_what_a_provider_field_takes() -> None:
     assert service_type_of(CssProviderRef, "ref") is None
     assert service_type_of(DeviceSegment, "segment") is None
     assert set(SERVICE_TYPES.values()) <= {t.value for t in EnterpriseServiceType}
+
+
+def test_a_ref_only_field_given_to_a_constructor_is_refused() -> None:
+    with pytest.raises(TypeError, match=r"Stub\.service .*assign it after"):
+        _ = Stub(service=UUID(DNS_A))
+    with pytest.raises(TypeError, match=r"SegmentAuthentication\.service"):
+        _ = SegmentAuthentication(service=UUID(DNS_A))
+    assert Stub(note="kept").service is MISSING
