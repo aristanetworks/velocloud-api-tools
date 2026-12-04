@@ -149,6 +149,7 @@ class _Planning:
                 ids=RowIds(self.configuration_id, unit.id),
                 extra=extra,
                 read=self.reads.get(module),
+                inherited=self.facts.inherited if self.kind == "edge" else None,
             )
         except DocumentError as error:
             self.findings.append(of_error(_unit_path(module), error))

@@ -585,7 +585,8 @@ def _judged(
 
 def _repairs(stored: Raw, layer: Layer, module: str) -> tuple[Repair, ...]:
     root = schema_of(MODULE_ROOTS[module])
-    return stored_repairs(root, stored, Scope(layer, module))
+    inherited = INHERITED if layer == "edge" else None
+    return stored_repairs(root, stored, Scope(layer, module), inherited=inherited)
 
 
 def _repair_rules(stored: Raw, layer: Layer, module: str) -> set[str]:
@@ -705,3 +706,33 @@ def test_a_vlan_of_minus_one_is_never_a_member() -> None:
     _row(raw, "GE3", "routedInterfaces")["vlanId"] = -1
     _row(raw, "GE3", "routedInterfaces")["subinterfaces"][0]["vlanId"] = -1
     assert -1 not in provided(DS, raw, EDGE)[("vlan", None)]
+
+
+def _ha_on(port: str) -> Raw:
+    segment = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    return {
+        "segments": [{"segment": segment}],
+        "routedInterfaces": [{"name": "GE3"}],
+        "lan": {"interfaces": []},
+        "ha": {"enabled": True, "interface": port},
+    }
+
+
+def _unknown_repairs(raw: Raw, inherited: Sets | None) -> list[str]:
+    return [
+        render(r.path, DS, "wire")
+        for r in stored_repairs(DS, raw, EDGE, inherited=inherited)
+        if isinstance(r.reason, dict) and r.reason.get("rule") == "reference_unknown"
+    ]
+
+
+def test_a_ha_port_only_the_profile_block_holds_is_no_repair() -> None:
+    assert _unknown_repairs(_ha_on("GE1"), INHERITED) == []
+
+
+def test_an_edge_read_without_its_profile_gets_no_unknown_reference_repair() -> None:
+    assert _unknown_repairs(_ha_on("GE1"), None) == []
+
+
+def test_a_ha_port_named_nowhere_is_a_repair_once_the_profile_is_read() -> None:
+    assert _unknown_repairs(_ha_on("GE99"), INHERITED) == ["ha.interface"]
