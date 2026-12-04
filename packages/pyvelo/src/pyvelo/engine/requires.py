@@ -213,6 +213,16 @@ class Unbound:
     path: Path
 
 
+@dataclass(frozen=True, slots=True)
+class Unassigned:
+    """A hub listed in a segment its own profile does not assign."""
+
+    hub: str
+    profile: int
+    segment: int
+    path: Path
+
+
 type Fact = SetMember | SegmentOn | RoleEnabled | HubListed | EdgeKnown | Unbound
 
 
@@ -797,6 +807,7 @@ class Jobs:
     unplaced: tuple[Unplaced[Fact], ...]
     pointers: Callable[[Mapping[str, Json]], Mapping[Fact, tuple[Pointer, ...]]]
     layer: Layer
+    unassigned: tuple[tuple[str, Unassigned], ...] = ()
 
 
 def _unbound(
@@ -812,6 +823,39 @@ def _unbound(
             (module, Unbound(template, binding, path))
             for (template, binding), path in added(after, before)
         )
+    return tuple(found)
+
+
+def _unassigned_one(
+    found: Requirement, config: int | None, facts: Facts
+) -> Unassigned | None:
+    if found.template.parts[0][0].name != "edges":
+        return None
+    target = named(found.template, found.bindings, facts)
+    hub = found.bindings.item
+    if not isinstance(target, SegmentOn) or target.configuration == config:
+        return None
+    assigned = facts.profile_segments.get(target.configuration)
+    if not isinstance(hub, str) or assigned is None or target.segment in assigned:
+        return None
+    return Unassigned(hub.lower(), target.configuration, target.segment, found.path)
+
+
+def _unassigned(
+    ends: Mapping[str, Ends], config: int | None, facts: Facts, layer: Layer
+) -> tuple[tuple[str, Unassigned], ...]:
+    found: dict[tuple[str, Unassigned], None] = {}
+    for module, at in ends.items():
+        held = {
+            (r.template.text, r.path)
+            for r in requirements(module, at.start, config, layer)
+        }
+        for each in requirements(module, at.end, config, layer):
+            if (each.template.text, each.path) in held:
+                continue
+            made = _unassigned_one(each, config, facts)
+            if made is not None:
+                found[module, made] = None
     return tuple(found)
 
 
@@ -855,4 +899,5 @@ def jobs_of(
         unplaced,
         lambda units: pointers_of(units, footprint),
         state.layer,
+        _unassigned(ends, config, state.facts, state.layer),
     )

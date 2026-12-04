@@ -13,6 +13,7 @@ from engine_save_support import (
     EDGE_ID,
     EDGE_QOS_ID,
     GLOBAL_NAME,
+    HUB_PROFILE,
     HUB_SERVICE,
     MODULE_IDS,
     NSD_EDGE,
@@ -1454,6 +1455,30 @@ async def test_an_edge_plan_adding_a_hub_is_refused_as_a_profile_section() -> No
     vpn = Path((FieldStep("segments"), ItemStep(GLOBAL_NAME), FieldStep("vpn")))
     assert [(f.rule, f.severity, f.path) for f in planned.plan.findings] == [
         ("layer", "refusal", vpn)
+    ]
+
+
+async def test_a_hub_whose_profile_does_not_assign_the_segment_is_refused_by_name() -> (
+    None
+):
+    client = await profile_with_a_used_hub()
+    hub_b_on_a_profile_without_global(client)
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], _adding_hub_b(GLOBAL_NAME, flags=True)
+    )
+    assert planned.plan.rounds == ()
+    assert [(f.rule, f.severity, f.data) for f in planned.plan.findings] == [
+        (
+            "hub_segment_unassigned",
+            "refusal",
+            {
+                "hub": HUB_B.logical_id,
+                "name": HUB_B.name,
+                "segment_id": GLOBAL[0],
+                "segment": GLOBAL_NAME,
+                "hub_profile": HUB_PROFILE,
+            },
+        )
     ]
 
 

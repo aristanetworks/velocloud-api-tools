@@ -6,6 +6,7 @@ from pyvelo.engine.emit import (
     Exclusive,
     Step,
     emit,
+    unassigned_refusals,
     unbound_refusals,
     unplaced_refusals,
 )
@@ -50,6 +51,8 @@ def schedule(
     made = jobs_of(pending, roles, state)
     if made.unbound:
         return Plan((), unbound_refusals(made.unbound))
+    if made.unassigned:
+        return Plan((), unassigned_refusals(made.unassigned, state.facts))
     if made.unplaced:
         return Plan((), unplaced_refusals(made.unplaced))
     emitted = emit(
