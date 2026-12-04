@@ -229,3 +229,41 @@ def test_a_stored_object_renamed_in_the_save_is_named_by_its_new_name_only() -> 
         "names",
         {"identity": "NetworkServiceIdentity", "text": "Edge DNS"},
     )
+
+
+def _collector(logical_id: str, name: str) -> Json:
+    return {
+        "id": IDS[logical_id],
+        "logicalId": logical_id,
+        "name": name,
+        "enterpriseId": 7,
+        "type": "netflowCollector",
+        "data": {"address": "10.2.2.2", "name": name, "port": 2055},
+    }
+
+
+def test_a_netflow_collector_swap_moves_its_data_name_through_the_temporary_name() -> (
+    None
+):
+    rows = [_collector(CORP, "A"), _collector(BRANCH, "B")]
+    stored = stored_objects({"services.netflowCollector": rows})
+    document: Json = {
+        "services": {
+            "netflowCollector": {"A": {"logicalId": BRANCH}, "B": {"logicalId": CORP}}
+        }
+    }
+    found = plan_save([], plan_objects(stored, document, CTX), Facts(), CTX)
+    assert refusals(found.findings) == ()
+    steps = [each[0] for each in found.rounds]
+    assert all(isinstance(s, ObjectStep) for s in steps)
+    seen = [
+        (s.id, s.row["name"], s.row["data"]["name"])
+        for s in steps
+        if isinstance(s, ObjectStep) and isinstance(s.row, dict)
+        if isinstance(s.row["data"], dict)
+    ]
+    assert seen == [
+        (5, "A ~11111111", "A ~11111111"),
+        (6, "A", "A"),
+        (5, "B", "B"),
+    ]

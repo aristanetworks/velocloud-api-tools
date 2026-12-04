@@ -519,14 +519,14 @@ def _through_temporary(unit: ObjectUnit) -> tuple[ObjectUnit, ObjectUnit]:
     logical = _logical_id(held)
     temporary = temporary_name(old, logical if isinstance(logical, str) else "")
     parked: dict[str, Json] = {**held, "name": temporary}
-    at = _item_path(unit.kind, old).child(FieldStep("name"))
-    first = ObjectUnit(
-        unit.kind,
-        f"{unit.kind}[{temporary}]",
-        held,
-        parked,
-        (Set(at, old, temporary),),
-    )
+    at = _item_path(unit.kind, old)
+    edits: tuple[Edit, ...] = (Set(at.child(FieldStep("name")), old, temporary),)
+    data = held.get("data")
+    if unit.kind in _NAME_IN_DATA and is_dict(data) and "name" in data:
+        parked["data"] = {**data, "name": temporary}
+        shown = at.child(FieldStep("data")).child(FieldStep("name"))
+        edits = (*edits, Set(shown, data["name"], temporary))
+    first = ObjectUnit(unit.kind, f"{unit.kind}[{temporary}]", held, parked, edits)
     return first, ObjectUnit(unit.kind, unit.address, parked, unit.end, unit.edits)
 
 
