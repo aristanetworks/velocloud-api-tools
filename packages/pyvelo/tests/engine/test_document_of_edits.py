@@ -25,8 +25,8 @@ from pyvelo.engine.document import (
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.pairing import value_at
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
-from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
+from pyvelo.engine.places import Layer, Place, Scope
 from pyvelo.engine.reading import read_added
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -491,6 +491,10 @@ def _under_a_selector_neither_side_runs_local(
         above = Path(steps[:count])
         place = place_at(root, t, above, scope) or place_at(root, read, above, scope)
         field = None if place is None else place.field
+        if place is not None and _inheriting_item_takes(
+            root, scope, (t, read), place, steps[count:]
+        ):
+            return True
         if (
             field is None
             or not layers.inherits_here(field, scope)
@@ -504,6 +508,30 @@ def _under_a_selector_neither_side_runs_local(
         if not any(layers.runs_local(field, side) for side in sides):
             return True
     return False
+
+
+def _inheriting_item_takes(
+    root: Object,
+    scope: Scope,
+    values: tuple[Json, Json],
+    place: Place,
+    rest: tuple[Step, ...],
+) -> bool:
+    at, node = place.path, place.node
+    if not isinstance(node, Object) or not rest or not isinstance(rest[0], FieldStep):
+        return False
+    shown = [f for f in layers.flag_fields(node) if not layers.is_marker(f)]
+    if not shown or not isinstance(at.steps[-1], ItemStep):
+        return False
+    sides = [value_at(root, value, at, scope=scope) for value in values]
+    if not all(layers.inherits_item(node, side) for side in sides):
+        return False
+    taken = {
+        f.wire
+        for f, kept, only in layers.judged_fields(node)
+        if not kept and only is None
+    }
+    return rest[0].wire in taken | {f.wire for f in shown}
 
 
 def _only_hidden_markers(
