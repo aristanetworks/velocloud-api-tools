@@ -11,21 +11,11 @@ from pyvelo.core import base, fields, mending, merge, patch, rebase
 class TestSaveErrorReexports:
     def test_save_errors_are_importable_from_client_and_top_level(self) -> None:
         for name in (
-            "ComposedModuleError",
             "ConfigConflictError",
-            "DanglingReferenceError",
-            "FixedListError",
             "GroupOwnershipError",
             "HubListError",
             "LayerUnknownError",
-            "LossyFieldError",
-            "ModuleWriteError",
-            "RefsDroppedError",
-            "RefsNotLoadedError",
-            "SegmentSetError",
             "UnboundError",
-            "WriteNotAppliedError",
-            "WriteOutcomeUnknownError",
         ):
             error = getattr(exceptions, name)
             assert getattr(pyvelo.client, name) is error

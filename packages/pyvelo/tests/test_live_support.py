@@ -31,10 +31,9 @@ from pyvelo.client import (
     VcoEmptyResultError,
     VcoHttpError,
     VcoOperationError,
-    WriteNotAppliedError,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
-from pyvelo.client.exceptions import PRECONDITION_FAILED, LossyFieldError
+from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.schemas import edge as edge_schemas
 from pyvelo.client.schemas import enterprise as enterprise_schemas
@@ -57,8 +56,8 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import PatchError, RowsModifiedConfirmation
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path, RawChange
-from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.core.rebase import Key, Path
+from pyvelo.core.response_check import PlannedChange
 from pyvelo.testing import (
     ModuleStore,
     make_jsonrpc_response,
@@ -256,49 +255,6 @@ def test_where_redacts_paths_and_marks_refs() -> None:
     assert live.where([]) == "none"
 
 
-def test_stored_otherwise_goes_to_the_deepest_difference() -> None:
-    lost = [
-        planned(
-            Path(("links", SECRET)),
-            {"mtu": 1500},
-            {"mtu": 1400, "description": "a"},
-            {"mtu": 1500, "description": "a"},
-        )
-    ]
-    assert [str(p) for p in live.stored_otherwise(lost)] == [
-        "links[secret-lab-name].mtu"
-    ]
-
-
-def test_outcome_names_the_class_and_redacted_paths_only() -> None:
-    error = WriteNotAppliedError(
-        1,
-        "v1",
-        module_name="firewall",
-        plan=None,  # pyright: ignore[reportArgumentType]
-        module=None,  # pyright: ignore[reportArgumentType]
-        lost_edits=[
-            planned(Path(("segments", SECRET, "x")), "lab-a", "lab-b", "lab-c")
-        ],
-        applied=[
-            planned(
-                Path(("firewall_enabled",)), as_read=True, intended=False, stored=False
-            )
-        ],
-        server_changes=[ServerChange(Path(("future",)), 1, 2)],
-    )
-    text = live.outcome(error)
-    assert text == (
-        "WriteNotAppliedError on the firewall module: lost edits segments[*].x; "
-        "stored otherwise than sent at segments[*].x; applied firewall_enabled; "
-        "server changes future"
-    )
-    conflict = ConfigConflictError(1, "v1", "the VCO refused the version")
-    assert live.outcome(conflict).startswith(
-        "ConfigConflictError (the VCO refused the version) on the unnamed module: "
-    )
-
-
 def test_same_value_ignores_the_keys_the_orchestrator_assigns() -> None:
     assert live.same_value({"name": "a", "ruleLogicalId": "x"}, {"name": "a"})
     assert not live.same_value({"name": "a"}, {"name": "b"})
@@ -310,19 +266,6 @@ def test_value_at_follows_names_only() -> None:
     assert live.value_at(document, Path(("qoe", "voice", "latency", "red"))) == 5
     assert live.value_at(document, Path(("qoe", "video"))) is MISSING
     assert live.value_at(document, Path(("links", Key("x")))) is MISSING
-
-
-def test_the_checks_fail_with_redacted_paths() -> None:
-    change = RawChange(Path(("segments", SECRET, "x")), 1, 2)
-    live.check_paths("edit", "the plan", [change], [change.path])
-    with pytest.raises(pytest.fail.Exception) as caught:
-        live.check_paths("edit", "the plan", [change], [Path(("y",))])
-    assert str(caught.value) == "edit: the plan lists ~ segments[*].x; expected y"
-    entry = planned(Path(("segments", SECRET, "x")), 1, 2, 1)
-    live.check_entries("save", "lost_edits", [entry], [entry.path])
-    with pytest.raises(pytest.fail.Exception) as caught:
-        live.check_entries("save", "lost_edits", [entry], [])
-    assert str(caught.value) == "save: lost_edits lists segments[*].x; expected none"
 
 
 def test_check_as_read_compares_version_and_raw_data() -> None:
@@ -502,18 +445,6 @@ def test_a_refused_patch_shows_its_kind_and_where() -> None:
     path = Path(("segments", SECRET, "outbound"))
     error = PatchError("secret-lab-name is already in the list", path, "exists")
     assert live.failure_text(error) == "PatchError (exists) at segments[*].outbound"
-
-
-def test_an_edit_a_save_cannot_write_shows_where() -> None:
-    error = LossyFieldError("firewall", [Path(("segments", SECRET, "x"))])
-    assert live.failure_text(error) == (
-        "LossyFieldError in the firewall module at segments[*].x"
-    )
-
-
-def test_a_write_error_shows_its_outcome() -> None:
-    error = ConfigConflictError(1, "v1", "the VCO refused the version")
-    assert live.failure_text(error) == live.outcome(error)
 
 
 def test_validator_errors_show_their_codes() -> None:

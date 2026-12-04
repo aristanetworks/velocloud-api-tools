@@ -8,21 +8,27 @@ import pickle
 import uuid
 from typing import Any
 
-import pytest
 from pyvelo.client.exceptions import (
-    BackhaulWithoutHubError,
-    ComposedModuleError,
     ConfigConflictError,
-    DanglingReferenceError,
     DetachedObjectError,
-    FixedListError,
-    HublessBackhaul,
+    GroupOwnershipError,
     HubListError,
-    LossyFieldError,
-    RefsNotLoadedError,
-    SegmentSetError,
+    LayerUnknownError,
+    UnboundError,
+    VcoApiError,
+    VcoClientNotInitializedError,
+    VcoCredentialsError,
+    VcoEmptyResultError,
+    VcoError,
     VcoHttpError,
     VcoOperationError,
+    VcoRateLimitError,
+    VcoUserTypeUnknownError,
+    VcoWebSocketConnectionError,
+    VcoWebSocketDisconnectedError,
+    VcoWebSocketError,
+    VcoWebSocketTimeoutError,
+    VcoWebSocketValidationError,
     VersionRequiredError,
 )
 from pyvelo.core.identity import (
@@ -34,60 +40,12 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     resolution_error,
 )
-from pyvelo.core.mending import backhaul_hub_mending
 from pyvelo.core.patch import PatchError
 from pyvelo.core.rebase import Key, Path
-from pyvelo.core.references import Reference
 
 
 def copies(error: Exception) -> list[Any]:
     return [pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)]
-
-
-def test_a_fixed_list_error_keeps_its_module_paths_and_message_through_copies() -> None:
-    paths = (Path(("segments", Key("Guest"), "defaults")),)
-    error = FixedListError("QOS", [(paths[0], "the list is gone")])
-    for copied in copies(error):
-        assert type(copied) is FixedListError
-        assert (copied.module_name, copied.paths) == ("business_policy", paths)
-        assert str(copied) == str(error)
-
-
-def test_a_dangling_reference_error_keeps_its_references_and_message_through_copies() -> (  # noqa: E501 (a test's name)
-    None
-):
-    references = (
-        Reference(
-            "deviceSettings",
-            Path(("lan", "networks", Key(100), "segment_id")),
-            7,
-            "segment",
-            None,
-        ),
-        Reference(
-            "QOS", Path(("segments", Key("Guest"))), uuid.UUID(int=5), "backhaul_hub", 2
-        ),
-    )
-    error = DanglingReferenceError(references)
-    for copied in copies(error):
-        assert type(copied) is DanglingReferenceError
-        assert copied.references == references
-        assert str(copied) == str(error)
-
-
-def test_a_backhaul_without_hub_error_keeps_its_places_and_message_through_copies() -> (
-    None
-):
-    path = Path(("segments", Key("Guest"), "rules", Key("Web"), "action"))
-    places = (
-        HublessBackhaul("QOS", path, "Guest", "Web", ("segments", "Guest")),
-        HublessBackhaul("QOS", path, None, "Mail"),
-    )
-    error = BackhaulWithoutHubError(places)
-    for copied in copies(error):
-        assert type(copied) is BackhaulWithoutHubError
-        assert copied.places == places
-        assert str(copied) == str(error)
 
 
 def test_a_hub_list_error_keeps_its_attributes_and_message_through_copies() -> None:
@@ -107,53 +65,6 @@ def test_a_hub_list_error_keeps_its_attributes_and_message_through_copies() -> N
             ((31, "Branch-1"),),
         )
         assert str(copied) == str(error)
-
-
-def test_a_segment_set_error_keeps_its_attributes_and_message_through_copies() -> None:
-    error = SegmentSetError(
-        "one module cannot add a segment",
-        module_name="QOS",
-        segments=("Guest",),
-        modules=("QOS",),
-    )
-    for copied in copies(error):
-        assert type(copied) is SegmentSetError
-        assert (copied.module_name, copied.segments, copied.modules) == (
-            "business_policy",
-            ("Guest",),
-            ("business_policy",),
-        )
-        assert str(copied) == str(error)
-
-
-def test_errors_built_from_several_values_survive_pickling() -> None:
-    path = Path(("segments", 0, "outbound"))
-    operation = VcoOperationError("update", "boom", code=5, data={"x": 1})
-    lossy = LossyFieldError("firewall", [path], [path])
-    http = VcoHttpError(502, "bad gateway")
-    detached = DetachedObjectError("changed", (path,))
-    for error in (operation, lossy, http, detached):
-        for copied in copies(error):
-            assert type(copied) is type(error)
-            assert str(copied) == str(error)
-            assert vars(copied) == vars(error)
-
-
-def test_a_refs_not_loaded_error_keeps_its_module_paths_and_message_through_copies() -> (  # noqa: E501 (a test's name)
-    None
-):
-    paths = (Path(("segments", 0, "dns")),)
-    for error in (
-        RefsNotLoadedError("deviceSettings", paths),
-        RefsNotLoadedError("QOS"),
-    ):
-        for copied in copies(error):
-            assert type(copied) is RefsNotLoadedError
-            assert (copied.module_name, copied.paths) == (
-                error.module_name,
-                error.paths,
-            )
-            assert str(copied) == str(error)
 
 
 def test_a_copy_does_not_share_the_error_s_notes_or_attributes() -> None:
@@ -176,6 +87,53 @@ def all_subclasses(cls: type) -> set[type]:
     return found
 
 
+def test_every_error_of_the_module_round_trips() -> None:
+    path = Path(("segments", 0))
+    errors: list[VcoError] = [
+        VcoError("plain"),
+        VcoClientNotInitializedError(),
+        VcoApiError(-32000, "denied", data={"error": [{"code": "X", "path": "a"}]}),
+        VcoEmptyResultError("enterprise/get"),
+        VcoOperationError("update", "boom", code=5, data={"x": 1}),
+        VcoHttpError(502, "bad gateway"),
+        VcoRateLimitError(3),
+        VcoWebSocketError("closed"),
+        VcoWebSocketConnectionError("no handshake"),
+        VcoWebSocketTimeoutError("slow", timeout=2.5),
+        VcoWebSocketDisconnectedError("gone"),
+        VcoWebSocketValidationError("rejected"),
+        VcoUserTypeUnknownError(),
+        VcoCredentialsError("VCO_HOST is not set"),
+        ConfigConflictError(1, "v1", "the VCO refused the version"),
+        UnboundError("not bound"),
+        LayerUnknownError(
+            "the row has no layer", module_id=1, answer={"id": 1, "data": {}}
+        ),
+        GroupOwnershipError(
+            "one member", group="stateful", field="stateful_firewall_enabled"
+        ),
+        DetachedObjectError("changed", (path,)),
+        VersionRequiredError("firewall"),
+        HubListError(
+            "no",
+            segment="Global Segment",
+            lists=("vpn.backHaulEdges",),
+            hubs=("Hub-A",),
+            edges=((31, "Hub-A"),),
+        ),
+    ]
+    library = {
+        sub for sub in all_subclasses(VcoError) if sub.__module__ != "live_support"
+    }
+    assert {type(error) for error in errors} == library | {VcoError}
+    for error in errors:
+        for copied in copies(error):
+            assert type(copied) is type(error)
+            assert copied.args == error.args
+            assert str(copied) == str(error)
+            assert vars(copied) == vars(error)
+
+
 def test_an_attribute_that_refers_back_to_the_error_survives() -> None:
     error = VcoOperationError("update", "boom", code=5)
     error.me = error  # pyright: ignore[reportAttributeAccessIssue]
@@ -190,24 +148,6 @@ def test_an_attribute_that_refers_back_to_the_error_survives() -> None:
     assert shallow.me is error  # pyright: ignore[reportAttributeAccessIssue]
     shallow.add_note("two")
     assert error.__notes__ == ["one"]
-
-
-def test_a_composed_module_error_keeps_its_module_through_copies() -> None:
-    error = ComposedModuleError("the firewall module is null", module="firewall")
-    for copied in copies(error):
-        assert type(copied) is ComposedModuleError
-        assert copied.module == "firewall"
-        assert str(copied) == "the firewall module is null"
-
-
-def test_the_stored_parts_of_a_write_error_survive_a_deep_copy() -> None:
-    parts = {Path(("segments", 0)): 0, Path(("segments", 1)): Key("b")}
-    error = ConfigConflictError(
-        1, "v1", "stale", module_name="firewall", stored_parts=parts
-    )
-    for copied in copies(error):
-        assert copied.stored_parts == parts
-    assert copy.deepcopy(error).stored_parts is not error.stored_parts
 
 
 def test_a_resolution_error_keeps_its_message_and_attributes_through_copies() -> None:
@@ -324,23 +264,6 @@ def test_a_patch_error_keeps_its_path_kind_and_notes_through_copies() -> None:
         assert copied.__notes__ == ["in the second patch"]
 
 
-def test_a_dangling_reference_error_for_an_edge_keeps_that_through_copies() -> None:
-    reference = Reference("QOS", Path(("x",)), uuid.UUID(int=5), "backhaul_hub", 2)
-    error = DanglingReferenceError([reference], on_edge=True)
-    for copied in copies(error):
-        assert copied.on_edge is True
-        assert str(copied) == str(error)
-
-
-def test_a_dangling_reference_error_keeps_its_mending_through_copies() -> None:
-    reference = Reference("QOS", Path(("x",)), uuid.UUID(int=5), "backhaul_hub", 2)
-    mending = [backhaul_hub_mending("Guest", "Hub-A")]
-    error = DanglingReferenceError([reference], mending=mending)
-    for copied in copies(error):
-        assert copied.mending == tuple(mending)
-        assert str(copied) == str(error)
-
-
 def test_a_hub_service_message_names_the_hub_by_logical_id_when_it_has_no_name() -> (
     None
 ):
@@ -356,47 +279,3 @@ def test_a_hub_service_message_names_the_hub_by_logical_id_when_it_has_no_name()
     assert '"logical_id"' not in str(named)
     assert f'"logical_id": "{logical_id}"' in str(unnamed)
     assert '"name"' not in str(unnamed)
-
-
-# --- an error names its module by its python name -----------------------------------
-
-
-@pytest.mark.parametrize(
-    ("given", "named"),
-    [
-        ("deviceSettings", "device_settings"),
-        ("QOS", "business_policy"),
-        ("business_policy", "business_policy"),
-        ("firewall", "firewall"),
-    ],
-)
-def test_an_error_names_its_module_by_the_python_name_in_its_field_and_its_text(
-    given: str, named: str
-) -> None:
-    path = Path(("segments", Key("Guest"), "defaults"))
-    lossy = LossyFieldError(given, [path])
-    fixed = FixedListError(given, [(path, "the list is gone")])
-    no_refs = RefsNotLoadedError(given, (path,))
-    no_version = VersionRequiredError(given)
-    composed = ComposedModuleError("no data", module=given)
-    segment_set = SegmentSetError("no", module_name=given, modules=(given, "firewall"))
-
-    assert (lossy.module, fixed.module_name, no_refs.module_name) == (named,) * 3
-    assert (no_version.module_name, composed.module) == (named, named)
-    assert (segment_set.module_name, segment_set.modules) == (
-        named,
-        (named, "firewall"),
-    )
-    for error in (lossy, fixed, no_version):
-        assert str(error).startswith(f"{named}: ")
-    assert str(no_refs).startswith(f"{named} was read without its refs")
-    assert str(RefsNotLoadedError(given)).startswith(
-        f"{named} was read without its refs"
-    )
-
-
-def test_a_segment_set_error_about_several_modules_names_none() -> None:
-    error = SegmentSetError("no", modules=("deviceSettings", "QOS"))
-
-    assert error.module_name is None
-    assert error.modules == ("device_settings", "business_policy")

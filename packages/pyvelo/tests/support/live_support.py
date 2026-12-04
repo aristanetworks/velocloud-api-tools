@@ -193,19 +193,13 @@ from pyvelo.client import (
     VcoEmptyResultError,
     VcoHttpError,
     VcoOperationError,
-    WriteNotAppliedError,
-    WriteOutcomeUnknownError,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import (
     GetConfigurationWith,
     GetEnterpriseConfigurationsWith,
 )
-from pyvelo.client.exceptions import (
-    LossyFieldError,
-    ModuleWriteError,
-    is_precondition_answer,
-)
+from pyvelo.client.exceptions import is_precondition_answer
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleBase,
@@ -798,11 +792,7 @@ def _stored_nothing(exc: BaseException, *, unsent: bool) -> bool:
     """
     if unsent or isinstance(exc, ConfigConflictError):
         return True
-    return (
-        isinstance(exc, VcoOperationError)
-        and not isinstance(exc, WriteOutcomeUnknownError)
-        and _states_errors(exc)
-    )
+    return isinstance(exc, VcoOperationError) and _states_errors(exc)
 
 
 _CUT_OFF = (
@@ -2574,103 +2564,6 @@ def where(changes: Iterable[PlannedChange | ServerChange]) -> str:
     return ", ".join(shown(change) for change in changes) or "none"
 
 
-def stored_otherwise(lost_edits: Iterable[PlannedChange]) -> list[Path]:
-    """Where in each lost edit the value stored is not the value sent.
-
-    Each is at the deepest path.
-    """
-    return [
-        Path((*change.path.parts, *inner.path.parts))
-        for change in lost_edits
-        for inner in raw_changes(change.intended, change.stored)
-    ]
-
-
-def outcome(error: ModuleWriteError) -> str:
-    """*error* as its class and its paths, redacted.
-
-    Its own message names segments and rules of the lab and shows their
-    values, so a test reports this in its place. Where a lost edit was
-    stored otherwise than sent is a candidate for ``MODULE_REWRITES``. A
-    ``WriteOutcomeUnknownError`` lists no lost edit, so it is reported by its
-    detail, with each run of digits (the lab's IDs) shown as ``#``, what the
-    Orchestrator answered, and the paths that were sent.
-    """
-    name = error.module_name or "unnamed"
-    if isinstance(error, WriteOutcomeUnknownError):
-        sent = describe(error.plan.changes) if error.plan is not None else "unknown"
-        detail = re.sub(r"\d+", "#", error.detail)
-        return (
-            f"WriteOutcomeUnknownError ({detail}; answer {error.answer}) "
-            f"on the {name} module: sent {sent}"
-        )
-    kind = type(error).__name__
-    if isinstance(error, ConfigConflictError):
-        kind += f" ({error.detail})"
-    otherwise = ", ".join(redact(p) for p in stored_otherwise(error.lost_edits))
-    return (
-        f"{kind} on the {name} module: "
-        f"lost edits {where(error.lost_edits)}; "
-        f"stored otherwise than sent at {otherwise or 'none'}; "
-        f"applied {where(error.applied)}; "
-        f"server changes {where(error.server_changes)}"
-    )
-
-
-def _stated_refusal(error: ModuleWriteError) -> str:
-    """How the Orchestrator stated a refusal.
-
-    It is read from the conflict ``update_configuration_module`` raised.
-
-    ``write_module`` raises its error from that conflict, or while handling it
-    when the module could not be read back. The conflict is found by walking
-    the chain from *error*: each link's ``__cause__``, else its
-    ``__context__``, until a ``ConfigConflictError``. One with a cause of its
-    own was raised from the Orchestrator's precondition error, whatever HTTP
-    status carried it; one without is a row count of zero. With no such
-    conflict in the chain, the refusal is only ``refused``: that is so where a
-    read-back failed to parse, as the error is then raised from a pydantic
-    ``ValidationError``, which has no ``__context__`` to lead to the conflict.
-    """
-    seen = {id(error)}
-    link = error.__cause__ if error.__cause__ is not None else error.__context__
-    while link is not None and id(link) not in seen:
-        if isinstance(link, ConfigConflictError):
-            if link.__cause__ is not None:
-                return "refused with the precondition error"
-            return "refused with a row count of zero"
-        seen.add(id(link))
-        link = link.__cause__ if link.__cause__ is not None else link.__context__
-    return "refused"
-
-
-def refusal_form(error: ModuleWriteError) -> str:
-    """How the Orchestrator answered the stale write that raised *error*, as a clause.
-
-    A ``WriteOutcomeUnknownError`` says what the Orchestrator answered of the
-    write: a counted write is no refusal, a stated refusal is told as above
-    with the note that the module could not be read, and a row that could not
-    be used is no refusal either. A ``WriteNotAppliedError`` is no refusal:
-    the Orchestrator counted the write or answered with a row, and stored it
-    otherwise than sent (a refusal it stated always raises a
-    ``ConfigConflictError``). A ``ConfigConflictError`` that is ``stated`` is
-    a stated refusal; one that is not was inferred from the module row the
-    Orchestrator answered with.
-    """
-    unread = ", and the module as stored could not be read"
-    if isinstance(error, WriteOutcomeUnknownError):
-        if error.answer == "counted":
-            return "not refused: the write was counted" + unread
-        if error.answer == "refused":
-            return _stated_refusal(error) + unread
-        return "answered with a row that could not be taken as this module"
-    if isinstance(error, WriteNotAppliedError):
-        return "not refused: stored otherwise than sent"
-    if isinstance(error, ConfigConflictError) and error.stated:
-        return _stated_refusal(error)
-    return "refused with the module row as stored"
-
-
 def record(capsys: pytest.CaptureFixture[str], line: str) -> None:
     """Print *line* on a line of its own, past the capture.
 
@@ -2678,28 +2571,6 @@ def record(capsys: pytest.CaptureFixture[str], line: str) -> None:
     """
     with capsys.disabled():
         print(f"\n{line}")  # noqa: T201  # record prints past the capture, so a passing test shows the line
-
-
-def record_refusal(
-    capsys: pytest.CaptureFixture[str], label: str, error: ModuleWriteError
-) -> None:
-    """Print, past the capture, the form of the refusal and the error it made."""
-    record(capsys, f"{label}: {refusal_form(error)} ({type(error).__name__})")
-
-
-def check_entries(
-    label: str,
-    what: str,
-    changes: Sequence[PlannedChange | ServerChange],
-    expected: Sequence[Path],
-) -> None:
-    got = sorted(str(c.path) for c in changes)
-    want = sorted(str(p) for p in expected)
-    check(
-        got == want,
-        f"{label}: {what} lists {where(changes)}; expected "
-        f"{', '.join(redact(p) for p in expected) or 'none'}",
-    )
 
 
 def check_as_read(
@@ -2955,17 +2826,14 @@ def failure_text(error: BaseException) -> str | None:  # noqa: PLR0911 (existing
         return None
     if isinstance(error, LiveSuiteError):
         return str(error)
-    if isinstance(error, ModuleWriteError):
-        return outcome(error)
+    if isinstance(error, ConfigConflictError):
+        return f"{kind} ({error.detail})"
     if isinstance(error, VcoOperationError):
         return f"{kind} in {error.operation}: {refusal_codes(error)}"
     if isinstance(error, VcoHttpError):
         return f"{kind}: HTTP {error.status_code}"
     if isinstance(error, PatchError):
         return f"{kind} ({error.kind}) at {redact(error.path)}"
-    if isinstance(error, LossyFieldError):
-        paths = ", ".join(redact(path) for path in error.paths)
-        return f"{kind} in the {error.module} module at {paths}"
     if isinstance(error, ValidationError):
         types = sorted({str(entry["type"]) for entry in error.errors()})
         return (

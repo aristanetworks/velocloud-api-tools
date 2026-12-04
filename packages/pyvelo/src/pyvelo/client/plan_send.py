@@ -426,7 +426,7 @@ class _Sender:
         if found:
             raise UnsentValues(found)
         if not step.insert and (not isinstance(version, str) or not version):
-            raise VersionRequiredError(step.module, unconditional=False)
+            raise VersionRequiredError(step.module)
         self.was_read = False
         data = (
             step.data

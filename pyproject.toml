@@ -140,8 +140,7 @@ exclude = [
     "**/node_modules",
     "**/__pycache__",
     "**/.*",
-    # Old pipeline code and tests, skipped until the switch ports or deletes them.
-    "packages/pyvelo/src/pyvelo/config/profile_segments.py",
+    # Old test support, kept until the switch ports or deletes it.
     "packages/pyvelo/tests/support/hub_state.py",
 ]
 extraPaths = ["packages/pyvelo/tests/support"]
