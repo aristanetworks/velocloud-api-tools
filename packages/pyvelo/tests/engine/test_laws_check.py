@@ -5,9 +5,19 @@ import pytest
 from hypothesis import assume, event, given
 from hypothesis import strategies as st
 from pyvelo.engine.check import check
-from pyvelo.engine.diff import Add, Edit, EditError, Move, Remove, Rules, apply, diff
+from pyvelo.engine.diff import (
+    Add,
+    Edit,
+    EditError,
+    Move,
+    Remove,
+    Rules,
+    Set,
+    apply,
+    diff,
+)
 from pyvelo.engine.json import Json, same_json
-from pyvelo.engine.paths import AtStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
@@ -49,6 +59,16 @@ def _moves(edits: Sequence[Edit]) -> bool:
     return any(isinstance(edit, Move) for edit in edits)
 
 
+def _renames_segments(edits: Sequence[Edit]) -> bool:
+    return any(
+        isinstance(edit, Set)
+        and len(edit.path.steps) == 4
+        and edit.path.steps[0] == FieldStep("segments")
+        and edit.path.steps[2:] == (FieldStep("segment"), FieldStep("name"))
+        for edit in edits
+    )
+
+
 def _applied(
     root: Object, edits: tuple[Edit, ...], raw: Json, scope: Scope
 ) -> Json | None:
@@ -67,6 +87,7 @@ def test_s1_edits_applied_by_the_vco_are_all_held(
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     raw, wanted = data.draw(raw_and_edits(root))
     edits = diff(root, raw, wanted, scope, rules)
+    assume(not _renames_segments(edits))
     sent = apply(root, edits, raw, scope)
     judged()
     found = check(root, edits, sent, sent, scope)

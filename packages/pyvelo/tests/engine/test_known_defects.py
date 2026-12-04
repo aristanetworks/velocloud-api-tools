@@ -39,7 +39,16 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
     lasting_ids,
 )
 
-from .document_support import EDGE_QOS, PROFILE_QOS, QOS, built_rule, css_config, qos
+from .document_support import (
+    EDGE_QOS,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    built_rule,
+    css_config,
+    qos,
+)
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
 from .test_draft_layers import c6_holds, reads_back
@@ -1232,3 +1241,22 @@ def test_a_dropped_move_of_a_segment_is_the_only_loss_beside_another_edit() -> N
     sent = apply(root, edits, held, scope)
     stored = apply(root, edits[:1], held, scope)
     assert check(root, edits, sent, stored, scope).lost == edits[1:]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a check fault, atypical: a firewall document renames a segment, whose "
+        "name is its key one field below the item; the check looks for the new "
+        "name under the old key and reports the stored rename lost"
+    ),
+)
+def test_a_segment_renamed_in_a_firewall_document_is_held() -> None:
+    def segments(name: str) -> Json:
+        return {"segments": [{"segment": {"name": name, "segmentId": 0}}]}
+
+    edits = diff(FIREWALL, segments("2"), segments("b"), PROFILE_FW)
+    assert len(edits) == 1
+    sent = apply(FIREWALL, edits, segments("2"), PROFILE_FW)
+    assert check(FIREWALL, edits, sent, sent, PROFILE_FW).lost == ()
