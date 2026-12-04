@@ -79,8 +79,10 @@ from pyvelo.testing import (
     make_transport,
     stored_as,
 )
+from pyvelo.testing.answers import RpcError
 from refs_helpers import (
     DNS_A,
+    PRIMARY,
     SEG0,
     SEG0_OBJECT,
     SEGMENT,
@@ -1140,6 +1142,59 @@ async def test_a_restore_of_a_module_with_segments_sends_the_refs_as_read(
     assert SEGMENT in restore["refs"]
     # The backup holds none of them.
     assert list(backups.iterdir()) == []
+
+
+async def test_a_restore_puts_back_a_ref_the_test_changed_with_the_data_unchanged(
+    backups: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = ds_lab()
+    fake.store.add_object(
+        701,
+        logical_id=DNS_A,
+        name="DNS A",
+        type_="dns",
+        object_="NETWORK_SERVICE",
+        data={"ipv4Servers": ["192.0.2.53"]},
+    )
+    original = copy.deepcopy(fake.data(4))
+    lab = await opened(fake, monkeypatch)
+    site = lab.profile_site(20, DS)
+    async with live.restoring(site):
+        module = await site.read_present()
+        refs = live.refs_as_read(module, cast("dict[str, Any]", module.raw_data))
+        assert isinstance(refs, dict)
+        refs[PRIMARY] = service_row(PRIMARY, DNS_A, 701, SEG0_OBJECT, SEG0)
+        _ = await lab.client.update_configuration_module(
+            UpdateConfigurationModule(
+                configuration_module_id=module.id_,
+                version=module.version or MISSING,
+                update=ConfigurationModuleUpdate(
+                    data=copy.deepcopy(cast("dict[str, Any]", module.raw_data)),
+                    refs=refs,
+                ),
+            )
+        )
+        assert PRIMARY in fake.store.rows[4]["refs"]
+        assert PRIMARY in live.ref_associations((await site.read_present()).raw_refs)
+    assert fake.data(4) == original
+    assert PRIMARY not in fake.store.rows[4]["refs"]
+    assert SEGMENT in fake.store.rows[4]["refs"]
+    assert list(backups.iterdir()) == []
+
+
+def test_ref_associations_name_segments_and_objects_and_leave_out_role_and_append_only_refs() -> (  # noqa: E501 (a test's name)
+    None
+):
+    row = service_row(PRIMARY, DNS_A, 701, SEG0_OBJECT, SEG0)
+    refs = {
+        PRIMARY: row,
+        VNFS_EDGE: row,
+        "deviceSettings:vpn:edgeHub": [row],
+        "deviceSettings:clientConnector:config": {"token": "x"},
+    }
+    assert live.ref_associations(refs) == {PRIMARY: [(SEG0, row["logicalId"])]}
+    reissued = {PRIMARY: {**row, "id": 1}}
+    assert live.ref_associations(reissued) == live.ref_associations({PRIMARY: row})
 
 
 async def test_a_write_of_a_module_with_segments_carries_the_refs_but_not_the_append_only_ones(  # noqa: E501 (a test's name)
@@ -4227,6 +4282,26 @@ async def test_an_object_named_for_the_suite_is_inserted_renamed_and_deleted_by_
         "delete",
     ]
     assert object_id not in fake.store.objects
+
+
+async def test_a_refused_write_of_the_suites_own_object_carries_its_code_and_no_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = object_lab()
+    lab = await opened(fake, monkeypatch)
+    object_id = await insert_object(lab.client, "service", "pyvelo-it-made")
+
+    def refuse(_: dict[str, Any]) -> object:
+        raise RpcError(-32603, "edge HQ-Branch-7 can't use it, it's 12 'Munich'", None)
+
+    fake.store._methods["enterprise/deleteEnterpriseService"] = refuse  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(VcoOperationError) as caught:
+        await delete_object(lab.client, "service", object_id)
+    shown = str(caught.value)
+    assert caught.value.code == -32603
+    assert caught.value.operation == "enterprise/deleteEnterpriseService"
+    for word in ("HQ", "Branch", "Munich", "12"):
+        assert word not in shown
 
 
 @pytest.mark.parametrize("family", FAMILIES)

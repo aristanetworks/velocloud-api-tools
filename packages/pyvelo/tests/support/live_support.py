@@ -883,15 +883,9 @@ def _left_unanswered(exc: BaseException, *, begun: bool) -> bool:
     )
 
 
-def _plain_text(exc: VcoOperationError) -> str:
-    """The Orchestrator's text with every number and quoted string hidden."""
-    return re.sub(r"\d+", "#", re.sub(r"\"[^\"]*\"|'[^']*'", "'*'", exc.error))
+def _redacted(exc: VcoOperationError) -> VcoOperationError:
+    """*exc* with each error code and field kept and no message.
 
-
-def _redacted(exc: VcoOperationError, *, text: bool = False) -> VcoOperationError:
-    """*exc* with each error code and field kept, and no message but *text*'s.
-
-    With *text*, a refusal that states no errors keeps ``_plain_text``.
     ``refusal_codes`` reads it as it reads *exc*.
 
     A refusal that states its errors in its data is a ``DataRefusedError``; any other
@@ -906,10 +900,7 @@ def _redacted(exc: VcoOperationError, *, text: bool = False) -> VcoOperationErro
             exc.operation, refusal_codes(exc), code=exc.code, data={"error": errors}
         )
     return VcoOperationError(
-        exc.operation,
-        _plain_text(exc) if text else "refused",
-        code=exc.code,
-        data={"error": errors},
+        exc.operation, "refused", code=exc.code, data={"error": errors}
     )
 
 
@@ -1700,7 +1691,7 @@ def _guarded_own[R, A](
             with _sends(method):
                 answer = await original(request)
         except VcoOperationError as exc:
-            raise _redacted(exc, text=True) from None
+            raise _redacted(exc) from None
         made(request, answer)
         return answer
 
@@ -2284,7 +2275,7 @@ class Original:
     module_id: int
     data: object
     refs: object
-    """Only to insert the module again if a test deleted it."""
+    """To insert the module again, and to put back the rows ``restored_refs`` keeps."""
     beside: frozenset[int] = frozenset()
     """The IDs of the other modules of the name, where the read that found this
     one listed more than one. The block deals with this one alone; the others
@@ -2557,12 +2548,80 @@ def refs_as_read(
     }
 
 
-async def write_data(site: Site, module: AnyStoredModule, data: object) -> None:
+_ROLE_REF_WORDS = ("edgeHub", "backHaul", "Bridge", "dataCenter", "clientConnector")
+
+
+def _restorable(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and name not in APPEND_ONLY_REF_NAMES
+        and not any(word in name for word in _ROLE_REF_WORDS)
+    )
+
+
+def _ref_rows(rows: object) -> list[dict[str, Any]]:
+    held = rows if isinstance(rows, list) else [rows]
+    return [
+        cast("dict[str, Any]", r)
+        for r in cast("list[object]", held)
+        if isinstance(r, dict)
+    ]
+
+
+def _ref_key(row: Mapping[str, Any]) -> tuple[object, object]:
+    segment = row.get("segmentLogicalId") or row.get("segmentObjectId")
+    return segment, row.get("logicalId") or row.get("enterpriseObjectId")
+
+
+def ref_associations(refs: object) -> dict[str, list[tuple[object, object]]]:
+    """What each restorable ref names: segment and object, never row IDs or tokens."""
+    if not isinstance(refs, dict):
+        return {}
+    found = {
+        str(name): sorted((_ref_key(row) for row in _ref_rows(rows)), key=repr)
+        for name, rows in cast("dict[object, object]", refs).items()
+        if _restorable(name)
+    }
+    return {name: keys for name, keys in found.items() if keys}
+
+
+def restored_refs(original: object, current: Mapping[str, Any]) -> dict[str, Any]:
+    """*current* with each restorable ref set back to the rows *original* held.
+
+    A row still there is sent as read; one gone is sent as the original had it,
+    less its row ID.
+    """
+    out = dict(current)
+    held = cast("dict[object, object]", original) if isinstance(original, dict) else {}
+    for name in {*held, *current}:
+        if not _restorable(name):
+            continue
+        now = {_ref_key(row): row for row in _ref_rows(current.get(str(name)))}
+        rows = [
+            copy.deepcopy(now.get(_ref_key(row)))
+            or {k: copy.deepcopy(v) for k, v in row.items() if k != "id"}
+            for row in _ref_rows(held.get(name))
+        ]
+        if not rows:
+            _ = out.pop(str(name), None)
+        else:
+            was = held.get(name)
+            out[str(name)] = rows if isinstance(was, list) or len(rows) > 1 else rows[0]
+    return out
+
+
+async def write_data(
+    site: Site, module: AnyStoredModule, data: object, refs: object = None
+) -> None:
     """Send *data* to the module as it stands (its version).
 
-    Send it with the refs a library write of it carries (``refs_as_read``).
+    Send it with the refs a library write of it carries (``refs_as_read``), or
+    with the restorable refs of *refs* put back (``restored_refs``).
     """
     document = expect(data, dict, "the data to write")
+    sent = refs_as_read(module, document)
+    if refs is not None and sent is not MISSING:
+        sent = restored_refs(refs, sent)
     _ = await site.client.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=module.id_,
@@ -2570,9 +2629,7 @@ async def write_data(site: Site, module: AnyStoredModule, data: object) -> None:
                 site.enterprise_id if site.enterprise_id is not None else MISSING
             ),
             version=module.version or MISSING,
-            update=ConfigurationModuleUpdate(
-                data=copy.deepcopy(document), refs=refs_as_read(module, document)
-            ),
+            update=ConfigurationModuleUpdate(data=copy.deepcopy(document), refs=sent),
             return_data=True,
         ),
         level=module.config_context,
@@ -2666,8 +2723,11 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
                 f"this run's changes; check who else changed the {name} module, "
                 "and put the original back by hand if it is wanted",
             )
-        if changes_between(site.name, original.data, current.raw_data):
-            await write_data(site, current, original.data)
+        if changes_between(site.name, original.data, current.raw_data) or (
+            _refs_sent(current, original.data)
+            and ref_associations(original.refs) != ref_associations(current.raw_refs)
+        ):
+            await write_data(site, current, original.data, original.refs)
     after = await site.read()
     check(after is not None, f"restore: the {name} module is missing")
     assert after is not None
@@ -2685,6 +2745,21 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
         not changes,
         f"restore: the {name} module differs from the original after "
         f"writing it back: {describe(changes)}",
+    )
+    if _refs_sent(after, original.data):
+        now, was = ref_associations(after.raw_refs), ref_associations(original.refs)
+        differ = sorted(n for n in {*now, *was} if now.get(n) != was.get(n))
+        check(
+            not differ,
+            f"restore: the refs of the {name} module differ from the original "
+            f"after writing it back: {', '.join(differ)}",
+        )
+
+
+def _refs_sent(module: AnyStoredModule, data: object) -> bool:
+    return (
+        isinstance(data, dict)
+        and refs_as_read(module, cast("Mapping[str, Any]", data)) is not MISSING
     )
 
 
