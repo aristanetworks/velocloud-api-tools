@@ -1087,12 +1087,6 @@ def test_c8b_the_later_level_holds(case: Pair) -> None:
     assert c8b_changes(root, ctx, q, t) == ()
 
 
-def _route_with_a_text_prefix(edit: Edit) -> bool:
-    item = edit.item if isinstance(edit, Add) else None
-    prefix = item.get("cidrPrefix") if is_dict(item) else None
-    return isinstance(prefix, str) and not prefix.isdigit()
-
-
 def c8b_changes(root: Object, ctx: Context, q: Json, t: Json) -> tuple[Edit, ...]:
     reading = _reading(root, ctx, q, t)
     assert reading is not None
@@ -1140,9 +1134,6 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     if taken:
         event("an edge take-over filled with what the edge ran with")
     left = [e for e in left if e not in taken]
-    if left and all(_route_with_a_text_prefix(e) for e in left):
-        event("a route whose prefix is not a number, added by its key (pinned)")
-        return
     assert left == []
 
 

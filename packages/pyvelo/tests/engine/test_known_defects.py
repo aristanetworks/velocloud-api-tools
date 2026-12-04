@@ -1124,16 +1124,6 @@ def test_a_route_with_a_text_prefix_deleted_later_is_gone_from_the_composition()
     _later_level_holds(scope, s, first, second)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault, atypical: an IPv6 static route whose prefix is not a "
-        "number, stated by its key beside a stored route of another gateway, is "
-        "added at a place the documents do not state; the composition law leaves "
-        "this shape out"
-    ),
-)
 def test_a_static_route_with_a_text_prefix_added_by_its_key_changes_nothing_else() -> (
     None
 ):
