@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+import pyvelo
 import pyvelo.engine
 from pyvelo.engine.annotations import OWNERS, Check
 from pyvelo.engine.schema import ROOTS, schema_of
@@ -19,15 +20,92 @@ ORDER = f"{ENGINE}.order"
 OWNER_OF = {cls.__name__: owner for cls, owner in OWNERS.items()}
 
 
-def engine_sources() -> dict[str, str]:
-    root = Path(pyvelo.engine.__path__[0])
+def _sources(package: str, root: Path) -> dict[str, str]:
     sources: dict[str, str] = {}
     for path in sorted(root.rglob("*.py")):
         parts = path.relative_to(root).with_suffix("").parts
         if parts[-1] == "__init__":
             parts = parts[:-1]
-        sources[".".join((ENGINE, *parts))] = path.read_text()
+        sources[".".join((package, *parts))] = path.read_text()
     return sources
+
+
+def engine_sources() -> dict[str, str]:
+    return _sources(ENGINE, Path(pyvelo.engine.__path__[0]))
+
+
+def src_sources() -> dict[str, str]:
+    return _sources("pyvelo", Path(pyvelo.__path__[0]))
+
+
+def _annotation_names(tree: ast.Module) -> tuple[dict[str, str], set[str]]:
+    names: dict[str, str] = {}
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == ANNOTATIONS:
+            names.update(
+                (alias.asname or alias.name, alias.name)
+                for alias in node.names
+                if alias.name in OWNER_OF
+            )
+        elif isinstance(node, ast.ImportFrom) and node.module == ENGINE:
+            modules.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "annotations"
+            )
+        elif isinstance(node, ast.Import):
+            modules.update(
+                alias.asname
+                for alias in node.names
+                if alias.name == ANNOTATIONS and alias.asname
+            )
+    return names, modules
+
+
+def _marker(node: ast.expr, names: dict[str, str], modules: set[str]) -> list[str]:
+    match node:
+        case ast.Name(id=name) if name in names:
+            return [names[name]]
+        case ast.Attribute(value=ast.Name(id=module), attr=attr) if (
+            module in modules and attr in OWNER_OF
+        ):
+            return [attr]
+        case ast.Tuple(elts=items):
+            return [m for item in items for m in _marker(item, names, modules)]
+        case ast.BinOp(left=left, right=right):
+            return [*_marker(left, names, modules), *_marker(right, names, modules)]
+        case _:
+            return []
+
+
+def _reads(node: ast.AST, names: dict[str, str], modules: set[str]) -> list[str]:
+    match node:
+        case ast.Call(func=ast.Name(id="isinstance" | "issubclass"), args=[_, kinds]):
+            return _marker(kinds, names, modules)
+        case ast.Call(func=ast.Attribute(attr="annotation"), args=[kind]):
+            return _marker(kind, names, modules)
+        case ast.MatchClass(cls=kind):
+            return _marker(kind, names, modules)
+        case _:
+            return []
+
+
+def source_read_violations(sources: Mapping[str, str]) -> list[str]:
+    found: list[str] = []
+    for module, source in sources.items():
+        if module in {ANNOTATIONS, SCHEMA}:
+            continue
+        tree = ast.parse(source)
+        names, modules = _annotation_names(tree)
+        for node in ast.walk(tree):
+            for name in _reads(node, names, modules):
+                if OWNER_OF[name] != module:
+                    line = getattr(node, "lineno", 0)
+                    found.append(
+                        f"{module}:{line}: A1: {name} is read outside {OWNER_OF[name]}"
+                    )
+    return found
 
 
 def _within(name: str, root: str) -> bool:
@@ -186,6 +264,49 @@ def test_the_engine_reads_markers_only_where_it_should() -> None:
     } == {f"{ENGINE}.validate"}
     assert OWNER_OF["Requires"] == f"{ENGINE}.requires"
     assert owner_violations(sources) == []
+
+
+def test_no_marker_is_read_outside_its_owner_anywhere_in_src() -> None:
+    sources = src_sources()
+    assert "pyvelo.client.models.configuration.firewall.root" in sources
+    assert "pyvelo.core.owned" in sources
+    assert source_read_violations(sources) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from pyvelo.engine.annotations import Layering\nisinstance(x, Layering)\n",
+        "from pyvelo.engine.annotations import Member as M\nissubclass(x, (int, M))\n",
+        "from pyvelo.engine import annotations as a\nf.annotation(a.Layering)\n",
+        (
+            "from pyvelo.engine.annotations import Flag, Layering\n"
+            "match x:\n    case Layering():\n        pass\n"
+        ),
+        (
+            "from pyvelo.engine.annotations import Layering, Secret\n"
+            "isinstance(x, Secret | Layering)\n"
+        ),
+    ],
+)
+def test_a_marker_read_outside_its_owner_in_src_is_found(source: str) -> None:
+    found = source_read_violations({"pyvelo.client.models.x": source})
+    assert found
+    assert all("A1" in line and "pyvelo.client.models.x:" in line for line in found)
+
+
+def test_a_marker_may_be_read_by_its_owner_in_src() -> None:
+    source = "from pyvelo.engine.annotations import Layering\nisinstance(x, Layering)\n"
+    assert source_read_violations({OWNER_OF["Layering"]: source}) == []
+
+
+def test_a_model_may_declare_a_marker() -> None:
+    source = (
+        "from pyvelo.engine.annotations import Layering, Member\n"
+        "from pyvelo.engine import annotations as rules\n"
+        "x: Annotated[int, Layering('edge_only'), rules.Member('g')] = 0\n"
+    )
+    assert source_read_violations({"pyvelo.client.models.x": source}) == []
 
 
 def test_a_violation_is_found() -> None:
