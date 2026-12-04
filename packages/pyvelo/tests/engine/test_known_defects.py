@@ -1211,3 +1211,24 @@ def test_one_dropped_add_in_a_list_with_no_item_identity_is_the_only_loss() -> N
     sent = apply(root, edits, held, scope)
     stored = apply(root, edits[:1], held, scope)
     assert check(root, edits, sent, stored, scope).lost == edits[1:]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a check fault, atypical: a segments list reordered in the same write as "
+        "another edit; a move is judged held by adjacency to its anchor, so "
+        "leaving one of the two edits out of stored reports both lost"
+    ),
+)
+def test_a_dropped_move_of_a_segment_is_the_only_loss_beside_another_edit() -> None:
+    root, scope = DS, Scope("profile", "deviceSettings")
+    rule_: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
+    held: Json = _ds(_seg(0, nat={"dualRules": []}), _seg(1))
+    wanted: Json = _ds(_seg(1), _seg(0, nat={"dualRules": [rule_]}))
+    edits = diff(root, held, wanted, scope)
+    assert len(edits) == 2
+    sent = apply(root, edits, held, scope)
+    stored = apply(root, edits[:1], held, scope)
+    assert check(root, edits, sent, stored, scope).lost == edits[1:]
