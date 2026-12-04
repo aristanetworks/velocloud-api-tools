@@ -19,7 +19,7 @@ from pyvelo.client.engine_save import (
     plan_configuration_document,
     save_module_document,
 )
-from pyvelo.client.exceptions import ConfigConflictError
+from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -30,7 +30,9 @@ from pyvelo.client.plan_send import (
 )
 from pyvelo.client.schemas import NetworkSegment
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
+from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
+from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.schedule import Plan
 from pyvelo.testing import MockVcoClient, network_segment_wire
 from refs_helpers import CONFIG, DS_ID, segment_row
@@ -351,11 +353,11 @@ async def test_a_lost_answer_with_another_writers_change_stops_the_unit_as_stale
 
     client.get_configuration_modules = read_after_another_writer  # pyright: ignore[reportAttributeAccessIssue] (another writer between the lost answer and the read back)
     result = await send_plan(client, PROFILE, planned)
+    steps = steps_of(planned)
     assert result.failed is None
     assert result.stale == ("deviceSettings",)
-    (held,) = result.not_sent
-    assert isinstance(held, ModuleStep)
-    assert held.module == "deviceSettings"
+    assert result.not_sent == (steps[3], steps[4])
+    assert ENABLE not in [m for m, _ in client.store.requests]
     assert result.server_changes["deviceSettings"]
     assert not result.ok
     ds_writes = [p for m, p in sends(client) if m == UPDATE and p["id"] == DS_ID]
@@ -488,3 +490,77 @@ async def test_a_refused_plan_sends_nothing() -> None:
     assert result.sent == ()
     assert sends(client) == []
     assert planned.plan == Plan((), planned.plan.findings)
+
+
+@pytest.mark.parametrize("version", [None, ""])
+async def test_an_update_of_a_module_with_no_version_fails_with_nothing_sent(
+    version: str | None,
+) -> None:
+    client = world()
+    planned = await plan_configuration_document(client, PROFILE, {"firewall": DENY_B})
+    (step,) = steps_of(planned)
+    assert isinstance(step, ModuleStep)
+    unversioned = replace(step, version=version)
+    client.store.requests.clear()
+    result = await send_plan(client, PROFILE, with_rounds(planned, (unversioned,)))
+    assert result.failed is not None
+    assert result.failed[0] is unversioned
+    assert isinstance(result.failed[1], VersionRequiredError)
+    assert result.sent == ()
+    assert [m for m, _ in sends(client) if m == UPDATE] == []
+    assert not result.ok
+
+
+def drop_the_guest_add_from_the_first_write(client: MockVcoClient) -> None:
+    update = client.update_configuration_module
+    dropped: list[bool] = []
+
+    async def write_without_guest(request: Any, **kwargs: Any) -> Any:
+        if not dropped and request.configuration_module_id == DS_ID:
+            dropped.append(True)
+            request = request.model_copy(deep=True)
+            data = request.update.data
+            data["segments"] = [s for s in data["segments"] if GUEST[2] not in repr(s)]
+        return await update(request, **kwargs)
+
+    client.update_configuration_module = write_without_guest  # pyright: ignore[reportAttributeAccessIssue] (the VCO stores the write without the new segment)
+
+
+async def test_a_lost_segment_add_holds_back_the_enable_of_the_next_round() -> None:
+    client = await hub_world()
+    planned = await three_rounds(client)
+    client.store.lose_answers = {1}
+    drop_the_guest_add_from_the_first_write(client)
+    result = await send_plan(client, PROFILE, planned)
+    steps = steps_of(planned)
+    assert result.failed is None
+    assert result.lost["deviceSettings"]
+    assert result.stale == ("deviceSettings",)
+    assert ENABLE not in [m for m, _ in client.store.requests]
+    assert steps[3] in result.not_sent
+    assert steps[4] in result.not_sent
+    assert not result.ok
+
+
+async def test_a_replan_with_a_refusal_sends_nothing() -> None:
+    client = world()
+    planned = await plan_configuration_document(client, PROFILE, {"firewall": DENY_B})
+    refusal = Finding(
+        Path((FieldStep("firewall"),)), Path(()), "refused", "refusal", {}
+    )
+    refused = replace(planned, plan=replace(planned.plan, findings=(refusal,)))
+
+    async def changed(*_: object) -> frozenset[str]:
+        return frozenset({"firewall"})
+
+    async def replan() -> ConfigurationPlan:
+        return refused
+
+    client.store.requests.clear()
+    result = await send_plan(
+        client, PROFILE, planned, changed_since=changed, replan=replan
+    )
+    assert result.sent == ()
+    assert result.findings == (refusal,)
+    assert not result.ok
+    assert [m for m, _ in sends(client) if m == UPDATE] == []

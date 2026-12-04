@@ -1895,3 +1895,38 @@ def test_a_delete_never_goes_before_the_write_that_unuses_its_pointer() -> None:
                 (ge3,) = data["routedInterfaces"]
                 (lan1,) = data["lan"]["interfaces"]
                 assert ge3["vlanId"] == 20 or lan1["disabled"] is True
+
+
+def hub_added_to_a_stored_segment() -> Plan:
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {"deviceSettings": segments(ds_with_vpn(GLOBAL, hubs=(HUB_A,)))}
+    role_key = key(HUB_A, "hub")
+    return plan_of(stored, wanted, (RoleEdit(role_key, None, entry(HUB_A, "hub")),))
+
+
+@pytest.mark.parametrize(
+    ("planned", "needed"),
+    [
+        (hub_added_to_a_stored_segment, ()),
+        (lambda: hub_in_use_case(released=True), ("QOS",)),
+        (three_round_case, ("deviceSettings",)),
+    ],
+    ids=["hub-add", "hub-removal", "new-segment-with-hub"],
+)
+def test_a_role_call_is_in_a_round_after_every_write_it_needs(
+    planned: Any, needed: tuple[str, ...]
+) -> None:
+    plan: Plan = planned()
+    assert plan.findings == ()
+    calls = [
+        n for n, each in enumerate(plan.rounds) for s in each if isinstance(s, CallStep)
+    ]
+    assert calls
+    for call_round in calls:
+        assert all(isinstance(s, CallStep) for s in plan.rounds[call_round])
+        for module in needed:
+            assert any(
+                isinstance(s, ModuleStep) and s.module == module
+                for each in plan.rounds[:call_round]
+                for s in each
+            )

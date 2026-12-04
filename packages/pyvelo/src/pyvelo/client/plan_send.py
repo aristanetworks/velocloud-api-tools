@@ -7,7 +7,7 @@ from typing import Any, Final, Literal, cast
 import httpx
 from pydantic import MISSING
 
-from pyvelo.client.exceptions import ConfigConflictError
+from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -399,6 +399,8 @@ class _Sender:
         ]
         if found:
             raise UnsentValues(found)
+        if not step.insert and (not isinstance(version, str) or not version):
+            raise VersionRequiredError(step.module)
         self.was_read = False
         if step.insert:
             row = await self.insert(step, cast("dict[str, Any] | None", refs))
@@ -444,7 +446,7 @@ class _Sender:
         request = UpdateConfigurationModule(
             configuration_module_id=cast("int", module_id),
             enterprise_id=self.enterprise_id,
-            version=version if isinstance(version, str) else MISSING,
+            version=cast("str", version),
             update=ConfigurationModuleUpdate(
                 data=cast("dict[str, Any]", step.data),
                 refs=MISSING if refs is None else cast("dict[str, Any]", refs),
@@ -582,6 +584,8 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
         changed_since=changed_since,
         replan=replan,
     )
+    if refusals(chosen.plan.findings):
+        return SaveResult((), None, (), (), chosen.plan.findings, layer)
     steps = _steps(chosen)
     rounds = [n for n, each in enumerate(chosen.plan.rounds) for _ in each]
     sender = _Sender(client, target, chosen, steps)
@@ -623,6 +627,7 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
             and (checked.lost or checked.server)
         ):
             held_back.add(module)
+            unsent_rounds.add(rounds[number])
     return SaveResult(
         tuple(sender.sent[n] for n in sorted(sender.sent)),
         failed,
