@@ -27,7 +27,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of, is_owned
-from pyvelo.engine.pairing import index_of, item_step, value_at
+from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -54,7 +54,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import MASK, is_secret
-from pyvelo.engine.stated import StatedPlaces, stated
+from pyvelo.engine.stated import stated
 
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
@@ -67,6 +67,7 @@ from .strategies import (
     fills_a_default_ref,
     patches,
     strip_secrets,
+    takes_over_what_the_edge_ran_with,
 )
 from .test_names import LOOKUP
 from .test_target_lists import rule
@@ -343,7 +344,7 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
     if len(left) < len(unheld):
         event("a built object given its default ref (a pinned defect)")
-    taken = [e for e in left if _takes_over_what_the_edge_ran_with(root, found, e, ctx)]
+    taken = [e for e in left if takes_over_what_the_edge_ran_with(root, found, e, ctx)]
     if taken:
         event("an edge take-over filled with what the edge ran with")
     left = [e for e in left if e not in taken]
@@ -351,40 +352,6 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     if routes:
         event("an IPv6 static route added with its netmask (a pinned defect)")
     assert [e for e in left if e not in routes] == []
-
-
-def _takes_over_what_the_edge_ran_with(
-    root: Object, held: StatedPlaces, edit: Edit, ctx: Context
-) -> bool:
-    scope = ctx.scope
-    if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
-        return False
-    after = edit.after
-    if scope.layer != "edge" or not is_dict(after):
-        return False
-    profile = (
-        ABSENT
-        if isinstance(ctx.profile, Absent)
-        else value_at(
-            root, ctx.profile, edit.path, scope=Scope("profile", scope.module)
-        )
-    )
-    for field in fields_at(root, edit.path):
-        if not layers.inherits_here(field, scope) or layers.flag_key(field) is not None:
-            continue
-        ran = layers.runs_with(field, ABSENT, profile, scope)
-        if not is_dict(ran):
-            continue
-        rest = {
-            key: value
-            for key, value in after.items()
-            if key not in ran or not same_json(ran[key], value)
-        }
-        if len(rest) < len(after) and not held.unheld(
-            [Set(edit.path, edit.before, rest)]
-        ):
-            return True
-    return False
 
 
 def _adds_a_v6_route_with_its_netmask(edit: Edit) -> bool:

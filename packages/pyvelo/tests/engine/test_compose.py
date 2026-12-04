@@ -67,6 +67,7 @@ from .strategies import (
     patches,
     reachable_edits,
     strip_secrets,
+    takes_over_what_the_edge_ran_with,
 )
 from .test_target_lists import body, names_of, rule
 
@@ -1139,6 +1140,10 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     if built:
         event("a built object given the defaults its layer fills")
     left = [e for e in left if e not in built]
+    taken = [e for e in left if takes_over_what_the_edge_ran_with(root, held, e, ctx)]
+    if taken:
+        event("an edge take-over filled with what the edge ran with")
+    left = [e for e in left if e not in taken]
     if left and all(_route_with_a_text_prefix(e) for e in left):
         event("a route whose prefix is not a number, added by its key (pinned)")
         return

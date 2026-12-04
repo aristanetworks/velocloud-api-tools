@@ -1712,3 +1712,37 @@ def object_cases(draw: st.DrawFn) -> ObjectCase:
     provider = draw(st.none() | st.sampled_from(ends)) if ends else None
     event(f"provider: {'named' if provider else 'none'}")
     return ObjectCase(stored, cast("Json", document), provider)
+
+
+def takes_over_what_the_edge_ran_with(
+    root: Object, held: StatedPlaces, edit: Edit, ctx: Context
+) -> bool:
+    scope = ctx.scope
+    if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
+        return False
+    after = edit.after
+    if scope.layer != "edge" or not is_dict(after):
+        return False
+    profile = (
+        ABSENT
+        if isinstance(ctx.profile, Absent)
+        else value_at(
+            root, ctx.profile, edit.path, scope=Scope("profile", scope.module)
+        )
+    )
+    for field in fields_at(root, edit.path):
+        if not layers.inherits_here(field, scope) or layers.flag_key(field) is not None:
+            continue
+        ran = layers.runs_with(field, ABSENT, profile, scope)
+        if not is_dict(ran):
+            continue
+        rest = {
+            key: value
+            for key, value in after.items()
+            if key not in ran or not same_json(ran[key], value)
+        }
+        if len(rest) < len(after) and not held.unheld(
+            [Set(edit.path, edit.before, rest)]
+        ):
+            return True
+    return False
