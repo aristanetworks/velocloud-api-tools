@@ -47,7 +47,7 @@ from pyvelo.core.enums import ModelNumber
 from pyvelo.core.identity import LicenseSku
 from pyvelo.engine.contracts import CallStep, CreateStep, ObjectStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import is_dict
+from pyvelo.engine.json import is_dict, is_list
 from pyvelo.engine.objects import OBJECT_KINDS
 
 if TYPE_CHECKING:
@@ -700,7 +700,18 @@ def _guest_gone(guest: str) -> dict[str, Json]:
     return {"deviceSettings": {"segments": {guest: {"_op": "delete"}}}}
 
 
-async def _guest(lab: Lab) -> SegmentIdentity:
+async def _held_segments(lab: Lab, profile_id: int) -> list[Json]:
+    settings = find_module(
+        await read_profile(lab.client, profile_id, lab.enterprise_id),
+        Name.DEVICE_SETTINGS,
+    )
+    data = None if settings is None else settings.raw_data
+    entries = data.get("segments") if is_dict(data) else None
+    held = [e.get("segment") for e in entries if is_dict(e)] if is_list(entries) else []
+    return [segment.get("segmentId") for segment in held if is_dict(segment)]
+
+
+async def _guest(lab: Lab, targets: Targets) -> SegmentIdentity:
     name = os.environ.get(SEGMENT_ENV, "").strip()
     if not name:
         pytest.skip(
@@ -708,6 +719,12 @@ async def _guest(lab: Lab) -> SegmentIdentity:
         )
     found = [s for s in await _segments(lab) if s.name == name]
     check(len(found) == 1, f"{SEGMENT_ENV} names no single segment of the enterprise")
+    for profile_id in (targets.first, targets.second):
+        check(
+            found[0].segment_id not in await _held_segments(lab, profile_id),
+            f"a marked profile already holds the segment {SEGMENT_ENV} names; "
+            "nothing was written; name a segment neither profile holds",
+        )
     return found[0]
 
 
@@ -778,7 +795,7 @@ async def test_two_profiles_each_take_the_others_edge_as_hub_of_a_segment_in_one
     lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     targets = await _targets(lab)
-    guest = await _guest(lab)
+    guest = await _guest(lab, targets)
     first_hub, second_hub = await _hubs(lab, targets)
     first, second = targets.target(targets.first), targets.target(targets.second)
     pairs = [(targets.first, second_hub.edge_id), (targets.second, first_hub.edge_id)]
@@ -841,7 +858,7 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
             "an edge never activated takes a hub role"
         )
     targets = await _targets(lab)
-    guest = await _guest(lab)
+    guest = await _guest(lab, targets)
     license_sku = _license()
     request = GetEnterpriseConfigurations()
     if lab.enterprise_id is not None:

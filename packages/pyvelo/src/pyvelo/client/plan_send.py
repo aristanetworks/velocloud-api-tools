@@ -582,9 +582,10 @@ class _Sender:
         module_id = self.filled(step.id)
         version = await self.filled_version(part, step)
         refs = None if step.refs is None else self.filled(cast("Json", step.refs))
+        wanted = self.filled(step.data)
         root, scope = _root(step.module), Scope(part.layer, step.module)
         found = [
-            *_unsent(step.data, root, scope, self.secrets),
+            *_unsent(wanted, root, scope, self.secrets),
             *(_unsent(refs) if refs is not None else []),
             *_unsent(module_id),
             *_unsent(version),
@@ -595,9 +596,9 @@ class _Sender:
             raise VersionRequiredError(step.module)
         self.was_read = False
         data = (
-            step.data
+            wanted
             if self.secrets is None
-            else filled(step.data, masked(root, step.data, scope), self.secrets)
+            else filled(wanted, masked(root, wanted, scope), self.secrets)
         )
         if step.insert:
             row = await self.insert(
@@ -614,12 +615,12 @@ class _Sender:
             _ = self.read.pop(part.configuration_id, None)
         stored = row.get("data") if is_dict(row) else None
         if is_dict(row) and "data" in row:
-            stored = restored(root, stored, step.data, scope)
+            stored = restored(root, stored, wanted, scope)
             row = {**row, "data": stored}
         key = (part.configuration_id, step.module)
         before = self.data.get(key, part.units[step.module].raw)
-        edits = diff(root, before, step.data, scope)
-        checked = check(root, edits, step.data, stored, scope)
+        edits = diff(root, before, wanted, scope)
+        checked = check(root, edits, wanted, stored, scope)
         if not self.was_read and checked.lost and not checked.held:
             raise ConfigConflictError(
                 cast("int", module_id),

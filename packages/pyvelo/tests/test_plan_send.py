@@ -222,7 +222,7 @@ async def test_a_placeholder_left_in_a_payload_stops_the_step_with_nothing_sent(
     (step,) = steps_of(planned)
     assert isinstance(step, ModuleStep)
     data = copy.deepcopy(cast("dict[str, Any]", step.data))
-    global_rules(data, "outbound")[0]["name"] = placeholder("answer", 7, "name")
+    global_rules(data, "outbound")[0]["name"] = placeholder("version", 7)
     bad = replace(step, data=data)
     client.store.requests.clear()
     result = await send_plan(client, PROFILE, with_rounds(planned, (bad,)))

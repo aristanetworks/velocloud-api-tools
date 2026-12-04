@@ -598,3 +598,30 @@ async def test_a_new_segment_stating_delegation_off_is_reported_lost_as_the_vco_
     assert result.ok
     again = await _plan(client, objects={"segments": {"Next": on}})
     assert again.plan.rounds == ()
+
+
+async def test_a_new_address_group_named_by_a_firewall_rule_is_sent_by_its_logical_id() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    rule: Json = {
+        "match": {"proto": 6, "destination_address_group": "Lab hosts"},
+        "action": {"allow_or_deny": "allow"},
+    }
+    added: Json = {"firewall": {"segments": {GLOBAL[1]: {"outbound": {"Web": rule}}}}}
+    objects: Json = {"object_groups": {"address": {"Lab hosts": {"data": []}}}}
+    configurations = {ModuleTarget(profile_id=P1): added}
+    planned = await _plan(client, objects=objects, configurations=configurations)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.lost)
+    (made,) = [o for o in client.store.objects.values() if o["name"] == "Lab hosts"]
+    (write,) = [p for m, p in _writes(client) if m.endswith("ConfigurationModule")]
+    (sent,) = [
+        r
+        for r in write["_update"]["data"]["segments"][0]["outbound"]
+        if r["name"] == "Web"
+    ]
+    assert sent["match"]["dAddressGroup"] == made["logicalId"]
+    again = await _plan(client, objects=objects, configurations=configurations)
+    assert again.plan.rounds == ()
