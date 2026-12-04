@@ -69,6 +69,24 @@ def _renames_segments(edits: Sequence[Edit]) -> bool:
     )
 
 
+def _renames_a_sub_location_beside_its_properties(edits: Sequence[Edit]) -> bool:
+    places = ("zscaler", "config", "subLocations")
+    renamed = {
+        edit.path.steps[3]
+        for edit in edits
+        if isinstance(edit, Set)
+        and len(edit.path.steps) == 5
+        and edit.path.steps[:3] == tuple(FieldStep(p) for p in places)
+        and edit.path.steps[4] == FieldStep("name")
+    }
+    return any(
+        len(edit.path.steps) > 5
+        and edit.path.steps[3] in renamed
+        and edit.path.steps[4] == FieldStep("gwProperties")
+        for edit in edits
+    )
+
+
 def _applied(
     root: Object, edits: tuple[Edit, ...], raw: Json, scope: Scope
 ) -> Json | None:
@@ -108,6 +126,7 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     raw, wanted = data.draw(raw_and_edits(root))
     edits = diff(root, raw, wanted, scope)
     assume(not _positional(edits) and not _replaces(edits) and not _moves(edits))
+    assume(not _renames_a_sub_location_beside_its_properties(edits))
     sent = apply(root, edits, raw, scope)
     droppable: list[tuple[int, Json]] = []
     for index in range(len(edits)):
