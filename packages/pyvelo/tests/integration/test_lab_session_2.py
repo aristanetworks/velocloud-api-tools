@@ -52,8 +52,6 @@ LEFTOVER = (
 
 @dataclass(frozen=True)
 class Setup:
-    host: str
-    token: str
     holder: int
     home: int
     license_id: int
@@ -92,10 +90,6 @@ async def _setup(lab: Lab) -> Setup:
     license_name = os.environ.get(LICENSE_ENV, "").strip()
     if not license_name:
         pytest.skip(f"{LICENSE_ENV} not set: the name of the Edge license to use")
-    host = os.environ.get("VCO_HOST", "")
-    token = os.environ.get("VCO_TOKEN", "")
-    if not host or not token:
-        pytest.skip("VCO_HOST and VCO_TOKEN are needed")
     targets = [entry.profile_id for entry in lab.profiles if entry.target]
     if len(targets) < 2:
         pytest.skip(NOT_TWO_PROFILES)
@@ -114,8 +108,6 @@ async def _setup(lab: Lab) -> Setup:
     check(settings is not None, "the marked profile has no device settings module")
     assert settings is not None
     return Setup(
-        host,
-        token,
         targets[0],
         targets[1],
         license_id,
@@ -194,16 +186,14 @@ async def test_a_created_edge_never_activated_takes_a_hub_role(
     enabled: EnableEdgeHub | None = None
     left: list[str] = []
     answer = "no: not asked"
-    # lab.client's guard refuses create_edge and delete_edge; this client writes
-    # only after the opt-in checked in _setup, and only to profiles marked as targets.
-    async with VcoClient(vco_fqdn=setup.host, token=setup.token) as writer:
-        try:
-            edge_id = (await writer.create_edge(creation)).id_
-            enabled = _enable_request(lab.enterprise_id, setup, edge_id)
-            answer, message = await _ask(writer, enabled)
-            record(capsys, f"HUB_ROLE_REFUSAL_MESSAGE={message}")
-        finally:
-            left = await _clean_up(writer, lab.enterprise_id, edge_id, enabled)
+    writer = lab.client
+    try:
+        edge_id = (await writer.create_edge(creation)).id_
+        enabled = _enable_request(lab.enterprise_id, setup, edge_id)
+        answer, message = await _ask(writer, enabled)
+        record(capsys, f"HUB_ROLE_REFUSAL_MESSAGE={message}")
+    finally:
+        left = await _clean_up(writer, lab.enterprise_id, edge_id, enabled)
     record(capsys, f"HUB_ROLE_ON_NEW_EDGE={answer}")
     check(not left, "; ".join(left))
     check(not await _named_here(lab), "the cleanup left something named for the suite")

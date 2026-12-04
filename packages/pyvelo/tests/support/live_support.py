@@ -72,7 +72,10 @@ A test that writes is marked ``live_write``. The client the suite connects
   ``list`` or ``is``. This covers a raw ``client.portal(...)`` and every other
   write method of the client (``create_edge``, ``delete_edge``, the enterprise,
   object-group and network-segment writes, the diagnostic bundles and the
-  rest);
+  rest). The one exception is a probe's edge: ``create_edge`` of an edge named
+  with ``pyvelo-it-`` on a profile marked as a target, ``delete_edge`` of an
+  edge that call created, and ``enable_edge_hub`` and ``disable_edge_hub`` for
+  it on a marked profile, outside any ``restoring`` block;
 * those three writes from a test that is not marked ``live_write``, outside a
   ``restoring`` block, or to a module no open block found or inserted: the
   suite can only write what it will put back. A delete names its module by ID
@@ -249,6 +252,13 @@ if TYPE_CHECKING:
         Sequence,
     )
 
+    from pyvelo.client.schemas.edge import (
+        CreateEdge,
+        CreateEdgeResult,
+        DeleteEdge,
+        DisableEdgeHub,
+        EnableEdgeHub,
+    )
     from pyvelo.engine.json import Json
 
 SYNTHETIC_PREFIX = "pyvelo-it-"
@@ -1175,6 +1185,10 @@ class LiveRun:
     (``take_unanswered``). An entry goes when its block closes: a module that a
     later block finds there is not known to be this run's.
     """
+    target_profiles: frozenset[int] = frozenset()
+    """The ID of each profile marked as a target and fit to be written."""
+    edges: set[int] = field(default_factory=set[int])
+    """The ID of each edge this run created with ``create_edge`` and has not deleted."""
     sent: int = 0
     """How many portal calls that are not reads the client has begun: a write that
     raised with this unchanged sent nothing.
@@ -1192,6 +1206,30 @@ class LiveRun:
             raise WritesRefusedError(self.access.refusal)
         if not self.open:
             raise WritesRefusedError(OUTSIDE_RESTORING)
+
+    def _may_write_edges(self) -> bool:
+        return _writer.marked and self.access.granted
+
+    def may_create_edge(self, request: CreateEdge) -> bool:
+        """Whether *request* creates an edge named for the suite on a target profile."""
+        return (
+            self._may_write_edges()
+            and isinstance(request.name, str)
+            and request.name.startswith(SYNTHETIC_PREFIX)
+            and request.configuration_id in self.target_profiles
+        )
+
+    def may_delete_edge(self, request: DeleteEdge) -> bool:
+        """Whether *request* deletes an edge this run created."""
+        return self._may_write_edges() and request.id_ in self.edges
+
+    def may_role_call_edge(self, request: EnableEdgeHub | DisableEdgeHub) -> bool:
+        """Whether *request* is for an edge this run created, on a target profile."""
+        return (
+            self._may_write_edges()
+            and request.id_ in self.edges
+            and request.configuration_id in self.target_profiles
+        )
 
     def _covers(self, module_id: int) -> bool:
         """Whether an open block found module *module_id* or inserted it."""
@@ -1471,7 +1509,8 @@ def check_call(method: str) -> None:
         "checks; nothing was sent; the live suite writes only module updates, "
         "inserts and deletes, and the role calls of the hub it admitted, each "
         "through the client's own methods (a delete through delete_module too) "
-        "and inside a restoring block, so leave this call out of a live test"
+        "and inside a restoring block, and the edges it creates for a probe, "
+        "so leave this call out of a live test"
     )
 
 
@@ -1538,14 +1577,67 @@ def _guarded_role_call(
     """
 
     async def guarded(request: Any) -> Any:
-        run.check_role_call(
-            kind, request.configuration_id, request.module_id, request.id_
-        )
+        if not (method in EDGE_PROBE_CALLS and run.may_role_call_edge(request)):
+            run.check_role_call(
+                kind, request.configuration_id, request.module_id, request.id_
+            )
         try:
             with _sends(method):
                 return await original(request)
         except VcoOperationError as exc:
             raise _redacted(exc) from None
+
+    return guarded
+
+
+EDGE_PROBE_CALLS = frozenset(
+    {"edge/enableEdgeForEdgeHub", "edge/disableEdgeForEdgeHub"}
+)
+"""The role calls a test may send for an edge it created, with no hub admitted."""
+
+
+def _guarded_create_edge(
+    run: LiveRun, create: Callable[..., Awaitable[CreateEdgeResult]]
+) -> Callable[..., Awaitable[CreateEdgeResult]]:
+    """*create*, the client's edge create, which sends only for a test edge.
+
+    That is an edge named for the suite on a target profile. The edge is kept
+    in ``run.edges``. Any other create goes to the portal, which refuses it.
+    """
+
+    async def guarded(request: CreateEdge) -> CreateEdgeResult:
+        if not run.may_create_edge(request):
+            return await create(request)
+        try:
+            with _sends("edge/edgeProvision"):
+                created = await create(request)
+        except VcoOperationError as exc:
+            raise _redacted(exc) from None
+        run.edges.add(created.id_)
+        return created
+
+    return guarded
+
+
+def _guarded_delete_edge(
+    run: LiveRun, delete: Callable[..., Awaitable[None]]
+) -> Callable[..., Awaitable[None]]:
+    """*delete*, the client's edge delete, which sends only for a test edge.
+
+    That is an edge this run created. Any other delete goes to the portal,
+    which refuses it.
+    """
+
+    async def guarded(request: DeleteEdge) -> None:
+        if not run.may_delete_edge(request):
+            await delete(request)
+            return
+        try:
+            with _sends("edge/deleteEdge"):
+                await delete(request)
+        except VcoOperationError as exc:
+            raise _redacted(exc) from None
+        run.edges.discard(request.id_)
 
     return guarded
 
@@ -1810,6 +1902,8 @@ def run_of(client: VcoClient) -> LiveRun:
     attributes["delete_configuration_module"] = _guarded_delete(
         run, client.delete_configuration_module
     )
+    attributes["create_edge"] = _guarded_create_edge(run, client.create_edge)
+    attributes["delete_edge"] = _guarded_delete_edge(run, client.delete_edge)
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
         attributes[name] = _guarded_role_call(run, getattr(client, name), method, kind)
@@ -1836,12 +1930,15 @@ async def connect() -> AsyncGenerator[VcoClient]:
 
 
 async def discover_lab(client: VcoClient, enterprise_id: int | None) -> Lab:
-    run_of(client).access = await check_write_access(client, enterprise_id)
+    run = run_of(client)
+    run.access = await check_write_access(client, enterprise_id)
+    profiles = await list_profiles(client, enterprise_id)
+    run.target_profiles = frozenset(p.profile_id for p in profiles if p.target)
     return Lab(
         client=client,
         enterprise_id=enterprise_id,
         layouts=await discover_layouts(client, enterprise_id),
-        profiles=await list_profiles(client, enterprise_id),
+        profiles=profiles,
     )
 
 

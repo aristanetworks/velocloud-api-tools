@@ -45,7 +45,10 @@ from pyvelo.client.schemas.configuration import (
     InsertQosConfigurationModule,
     UpdateConfigurationModule,
 )
-from pyvelo.client.schemas.edge import DeleteEdge
+from pyvelo.client.schemas.edge import (
+    CreateEdge,
+    DeleteEdge,
+)
 from pyvelo.client.schemas.enterprise import (
     GetEnterprise,
     GetEnterpriseEdges,
@@ -54,6 +57,7 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import RowsModifiedConfirmation
+from pyvelo.core.enums import ModelNumber
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.testing import (
     ModuleStore,
@@ -674,6 +678,8 @@ class FakeLab:
             result = {"metaData": {"more": False}, "data": list(self.edges.values())}
         elif method == "enterprise/getEnterpriseConfigurations":
             result = list(self.profiles.values())
+        elif method in EDGE_ANSWERS:
+            result = EDGE_ANSWERS[method]
         elif method == "enterprise/getEnterpriseNetworkSegments":
             result = []  # what a pipeline's load asks for; no module here has one
         elif (
@@ -685,6 +691,12 @@ class FakeLab:
             return self.store(request)
         return httpx.Response(200, json=make_jsonrpc_response(result=result))
 
+
+PROBE_EDGE_ID = 900
+EDGE_ANSWERS: dict[str, dict[str, Any]] = {
+    "edge/edgeProvision": {"id": PROBE_EDGE_ID, "activationKey": "key"},
+    "edge/deleteEdge": {"rows": 1},
+}
 
 OPT_IN = {live.WRITE_HOST_ENV: HOST, live.WRITE_ENTERPRISE_ENV: str(ENTERPRISE)}
 
@@ -3962,3 +3974,85 @@ async def test_a_restore_that_writes_back_the_same_module_accepts_no_difference(
             await live.write_data(site, module, data)
     assert "~ services.ssh.ruleLogicalId" in str(caught.value)
     assert run.noted == []
+
+
+def probe_edge(name: str = "pyvelo-it-hub-probe", profile: int = 20) -> CreateEdge:
+    return CreateEdge(
+        configuration_id=profile,
+        name=name,
+        model_number=ModelNumber.VIRTUAL,
+        edge_license_id=1,
+    )
+
+
+async def test_a_probe_edge_is_created_and_deleted_by_the_id_that_was_created(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = hub_lab()
+    lab = await opened(fake, monkeypatch)
+    run = live.run_of(lab.client)
+    created = await lab.client.create_edge(probe_edge())
+    assert created.id_ == PROBE_EDGE_ID
+    assert run.edges == {PROBE_EDGE_ID}
+    await lab.client.delete_edge(DeleteEdge(id_=PROBE_EDGE_ID))
+    assert run.edges == set()
+    assert fake.methods()[-2:] == ["edgeProvision", "deleteEdge"]
+
+
+@pytest.mark.parametrize(
+    ("name", "profile"),
+    [
+        ("lab-edge", 20),  # not named for the suite
+        ("pyvelo-it-hub-probe", 21),  # a profile that is not marked
+    ],
+)
+async def test_an_edge_not_named_for_the_suite_or_on_an_unmarked_profile_is_not_created(
+    name: str, profile: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = hub_lab()
+    fake.add_profile(21)
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to edge/edgeProvision"):
+        _ = await lab.client.create_edge(probe_edge(name, profile))
+    assert "edgeProvision" not in fake.methods()
+
+
+async def test_an_edge_this_run_did_not_create_is_not_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = hub_lab()
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to edge/deleteEdge"):
+        await lab.client.delete_edge(DeleteEdge(id_=OTHER_EDGE_ID))
+    assert "deleteEdge" not in fake.methods()
+
+
+async def test_an_edge_create_of_a_test_that_is_not_marked_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = hub_lab()
+    lab = await opened(fake, monkeypatch)
+    with (
+        live.writer_test(marked=False),
+        pytest.raises(live.WritesRefusedError, match=r"^a call to edge/edgeProvision"),
+    ):
+        _ = await lab.client.create_edge(probe_edge())
+    assert "edgeProvision" not in fake.methods()
+
+
+async def test_a_hub_role_call_for_a_created_edge_needs_a_marked_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab = await opened(hub_lab(), monkeypatch)
+    run = live.run_of(lab.client)
+    _ = await lab.client.create_edge(probe_edge())
+    own = role_request("enable_edge_hub", PROBE_EDGE_ID)
+    other_profile = role_request("enable_edge_hub", PROBE_EDGE_ID, configuration_id=21)
+    other_edge = role_request("enable_edge_hub", OTHER_EDGE_ID)
+    with live.writer_test(marked=True):
+        assert run.may_role_call_edge(own)
+        assert not run.may_role_call_edge(other_profile)
+        assert not run.may_role_call_edge(other_edge)
+    for method in ("enable_edge_to_edge_bridge", "enable_edge_backhaul"):
+        with pytest.raises(live.WritesRefusedError):
+            _ = await getattr(lab.client, method)(role_request(method, PROBE_EDGE_ID))
