@@ -65,6 +65,7 @@ from .strategies import (
     documents,
     fields_at,
     fills_a_default_ref,
+    fills_its_layer_defaults,
     patches,
     strip_secrets,
     takes_over_what_the_edge_ran_with,
@@ -354,6 +355,10 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
     if len(left) < len(unheld):
         event("a built object given its default ref (a pinned defect)")
+    built = [e for e in left if fills_its_layer_defaults(root, found, e, ctx.scope)]
+    if built:
+        event("a built object given the defaults its layer fills")
+    left = [e for e in left if e not in built]
     taken = [e for e in left if takes_over_what_the_edge_ran_with(root, found, e, ctx)]
     if taken:
         event("an edge take-over filled with what the edge ran with")

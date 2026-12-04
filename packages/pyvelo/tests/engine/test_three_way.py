@@ -55,7 +55,12 @@ from .document_names import is_segment_entry, names_of
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
 from .document_support import rules_of as qos_rules
 from .laws import judged
-from .strategies import PROPERTY_SETTINGS, ThreeWayCase, three_way_cases
+from .strategies import (
+    PROPERTY_SETTINGS,
+    ThreeWayCase,
+    fills_its_layer_defaults,
+    three_way_cases,
+)
 from .test_names import LOOKUP
 from .test_owners import engine_sources
 from .test_target_lists import rule
@@ -1202,10 +1207,15 @@ def _without_dual_rule_moves(left: list[Edit], sent: tuple[Edit, ...]) -> list[E
 @PROPERTY_SETTINGS
 @given(three_way_cases(LOOKUP))
 def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
-    root, ctx, _, _, stored, _ = case
+    root, ctx, _, after, stored, _ = case
     change = _three_way(case)
     assume(not change.clashes)
     left, unheld = _unheld_and_unnamed(case, change.payload)
+    stating = stated(root, after, stored, ctx.scope)
+    built = [e for e in left if fills_its_layer_defaults(root, stating, e, ctx.scope)]
+    if built:
+        event("a built object given the defaults its layer fills")
+    left = [e for e in left if e not in built]
     if unheld:
         event("an edit held by what the before stated")
     judged()
