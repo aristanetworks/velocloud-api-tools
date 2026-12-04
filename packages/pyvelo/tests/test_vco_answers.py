@@ -4,11 +4,11 @@ from typing import Any, Literal
 import pytest
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.models.configuration.device_settings.segment import SegmentEcmp
-from pyvelo.engine.annotations import Default
+from pyvelo.engine.annotations import NoDefault
 from pyvelo.engine.check import check
 from pyvelo.engine.diff import diff
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
-from pyvelo.engine.legacy import context_default
+from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.testing import ModuleStore, RpcError
@@ -101,13 +101,10 @@ def test_the_answers_stay_small() -> None:
 def _declared(obj: Object) -> dict[str, Json]:
     out: dict[str, Json] = {}
     for field in obj.fields:
-        on_profile = context_default(field, "profile")
-        default = field.annotation(Default)
-        if isinstance(on_profile, Absent):
-            continue
-        if default is not None:
-            out[field.wire] = default.json
-        else:
+        found = default_of(field, Scope("profile", "deviceSettings"))
+        if not isinstance(found, Absent):
+            out[field.wire] = found
+        elif field.annotation(NoDefault) is None:
             assert isinstance(field.node, Object)
             out[field.wire] = _declared(field.node)
     return out

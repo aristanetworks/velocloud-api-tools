@@ -1011,7 +1011,7 @@ def test_a_refused_item_of_an_extend_leaves_the_list_as_it_was(how: str) -> None
 def test_a_marker_is_not_a_view_attribute_and_a_draft_setting_it_is_refused() -> None:
     raw: Json = {"segments": [{"segment": GLOBAL, "bfd": {"override": False}}]}
     with edit_one(DeviceSettingsData, raw, layer="edge") as (ds, d):
-        bfd = cast("Any", ds.segment("Global Segment").bfd)
+        bfd = cast("Any", ds.segments[0]).bfd
         with pytest.raises(AttributeError):
             _ = bfd.override
         with pytest.raises(DocumentError) as raised:
