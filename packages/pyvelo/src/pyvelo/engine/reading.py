@@ -56,7 +56,6 @@ from pyvelo.engine.normalize import (
     is_owned,
     new_item_id_field,
     own_order,
-    strip_owned,
 )
 from pyvelo.engine.owned import OwnedIndex, Owns, owned_index
 from pyvelo.engine.pairing import (
@@ -631,10 +630,7 @@ class Reader:
         """What a stored field the before stated and the after leaves out reads as."""
         if isinstance(named.held_value(within.held), Absent):
             return None
-        if is_owned(there, self.scope) or (
-            layers.kind(named) != "unconverted"
-            and not layers.writable(named, self.scope.layer)
-        ):
+        if layers.refused_at(there, self.scope) is not None:
             return None
         if self.scope.layer == "edge" and (
             layers.group_of(within.obj, named) is not None
@@ -1056,12 +1052,7 @@ class Reader:
         return layers.make_local(slot.named, new)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
-        runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
-        if isinstance(runs, Absent):
-            return False
-        was = layers.make_local(slot.named, runs)
-        now = layers.make_local(slot.named, new)
-        return not differs(slot.here, was, now, self.scope)
+        return layers.runs_as(slot.here, slot.old, slot.profile, new, self.scope)
 
     def plain(self, here: Place, stmt: Statement, old: Value, profile: Value) -> Json:
         if _is_mapping(stmt):
@@ -1476,7 +1467,10 @@ class Reader:
         if not local and all(equal for _, equal in read.values()):
             return dict.fromkeys(given, _KEEP)
         if not local:
-            _ = self.source(next(s for s in slots if s.named is anchor), group)
+            held = next(s for s in slots if s.named is anchor)
+            _ = layers.group_source(
+                held.here, held.old, held.profile, self.scope, group
+            )
         outcomes: dict[str, _Outcome] = {}
         for slot in slots:
             out = read.get(slot.named.wire, (_KEEP, True))[0]
@@ -1489,18 +1483,8 @@ class Reader:
             outcomes[slot.named.wire] = out
         return outcomes
 
-    def source(self, slot: _Slot, group: Group) -> Json:
-        member = slot.named
-        source = layers.runs_with(member, slot.old, slot.profile, self.scope)
-        if _absent_or_null(source):
-            source = default_of(member, Scope("profile", self.scope.module))
-        if isinstance(source, Absent) or source is None:
-            raise DocumentError(slot.here.path, "layer", {"group": group.name})
-        return source
-
     def copied(self, slot: _Slot, group: Group) -> Json:
-        source = self.source(slot, group)
-        return layers.make_local(slot.named, strip_owned(slot.here, source, self.scope))
+        return layers.group_copy(slot.here, slot.old, slot.profile, self.scope, group)
 
 
 @dataclass(slots=True)
@@ -2032,6 +2016,41 @@ def _along(value: Json, chain: tuple[Field, ...]) -> Json:
             return None
         value = value[key]
     return value
+
+
+def read_added(
+    here: Place, step: ItemStep | AtStep, item: Json, profile: Value, ctx: Context
+) -> Json:
+    """*item* added to the list at *here*, completed as a document reads it."""
+    at = item_place(here, step)
+    if not node_objects(at.node):
+        return item
+    scope = ctx.scope
+    prof = layers.profile_counterpart(here, profile, AtStep(0), item, scope)
+    given = parse_value(at, item, scope)
+    return Reader(ctx).built(at, given, prof, step_text(step), whole=False)
+
+
+def read_field(  # noqa: PLR0913 (the field's place, statement, values and context)
+    here: Place,
+    stmt: Statement,
+    old: Value,
+    profile: Value,
+    ctx: Context,
+    *,
+    pinned: bool = False,
+) -> Value:
+    """The value *stmt* gives the field at *here*, held as *old*."""
+    slot = _Slot(here, cast("Field", here.field), old, profile)
+    found = Reader(ctx).value(slot, stmt, pinned=pinned)
+    return old if isinstance(found, _Keep) else found
+
+
+def read_item(
+    here: Place, stmt: Statement, old: Json, profile: Value, ctx: Context
+) -> Json:
+    """The stored item *old* at *here* as *stmt* changes it, as a document reads it."""
+    return Reader(ctx).item(here, stmt, old, profile)
 
 
 def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes them)

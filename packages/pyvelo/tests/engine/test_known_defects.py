@@ -5,7 +5,9 @@ from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
     ImageUpdateData,
+    QosData,
 )
+from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.change import three_way
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.derive import client_refs, plan_rows
@@ -21,6 +23,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
+from pyvelo.engine.draft import UnitKey, edit_one
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.pairing import key_of, selector_of
@@ -29,6 +32,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
+from pyvelo.engine.views import items
 
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -38,6 +42,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 from .document_support import EDGE_QOS, QOS, css_config, qos
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
+from .test_draft_layers import c6_holds, reads_back
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
 from .test_target_lists import rule
@@ -965,3 +970,116 @@ def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> Non
     assert change.clashes == ()
     left, _ = _unheld_and_unnamed(case, change.payload)
     assert left == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason="a stored key the model does not know: a pin of the stored object "
+    "carries it into the draft's document, where reading refuses it",
+)
+def test_a_pinned_qos_object_holding_an_unknown_key_reads_back() -> None:
+    raw: Json = {
+        "serviceRateLimit": {"inputType": "percent"},
+        "qoe": {"video": {"latency": {"yellow": 0, "red": 0}, "__extra_0": None}},
+    }
+    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
+    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
+        _ = qos.qoe.localize()
+    reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, profile)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason="a stored key the model does not know: a pin of the stored object "
+    "carries it into the draft's document, where reading refuses it",
+)
+def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
+    raw: Json = {"services": {"localUi": {"enabled": False, "__extra_0": None}}}
+    profile: Json = {"services": {}}
+    with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile) as (fw, d):
+        _ = fw.services.localize()
+    reads_back(d, UnitKey("firewall", "edge"), FirewallData[Edge], raw, profile)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="same configuration, another form: after an object is removed and the "
+    "writer states it exactly, a later removal inside it reads as absent where the "
+    "draft holds the default it reads as at its own place",
+)
+def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> None:
+    qoe: Json = {"voice": {"latency": {"yellow": 0, "red": 0}}, "eventTime": ""}
+    raw: Json = {"serviceRateLimit": {"inputType": "percent", "value": 0}, "qoe": qoe}
+    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
+        del qos.qoe
+        qos.qoe.voice.latency.yellow = 0
+        del qos.qoe.voice
+    reads_back(d, UnitKey("QOS", "profile"), QosData[Profile], raw, None)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a rule moved to one address family that keeps an address of the "
+    "other, set in a draft: the draft drops the address as the reading does, and "
+    "its document states that removal as the default, which the reading keeps",
+)
+def test_a_drafted_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
+    raw = qos(rule("a", match={"sipV6": "2001:db8::1"}))
+    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
+        items(q.segment("Global Segment").rules)["a"].match.ip_version = "IPv4"
+    reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, {})
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason="two stored segments holding one segment ID, which the VCO does not "
+    "store: after another segment's ID changes in a draft, the reading of its "
+    "document refuses the repeated ID",
+)
+def test_a_segment_id_changed_beside_two_segments_holding_one_id_reads_back() -> None:
+    allow: Json = {"allow_or_deny": "allow"}
+    raw: Json = {
+        "segments": [
+            {"segment": {"segmentId": 2, "name": "b"}},
+            {
+                "segment": {"segmentId": 0, "name": "1"},
+                "outbound": [{"name": "a", "match": {}, "action": allow}],
+            },
+            {
+                "segment": {"name": "a", "segmentId": 2},
+                "outbound": [{"name": "a", "match": {}, "action": allow}],
+            },
+        ]
+    }
+    with edit_one(FirewallData[Profile], raw, layer="profile") as (fw, d):
+        items(fw.segments)["1"].segment.segment_id = 1
+    root = schema_of(FirewallData[Profile])
+    c6_holds(d, UnitKey("firewall", "profile"), root, raw, None)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a pin inside a segment whose segment ID a draft changes: the writer "
+    "states the segment list whole and leaves the pin out of it, so the reading "
+    "holds no pin",
+)
+def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin() -> None:
+    zero: Json = {"high": {"value": 0}, "normal": {"value": 0}, "low": {"value": 0}}
+    cos: Json = {"transactional": zero, "realtime": copy_json(zero)}
+    raw: Json = {
+        "segments": [{"segment": {"name": "1", "segmentId": 0}, "cosMapping": cos}],
+        "serviceRateLimit": {"inputType": "percent"},
+        "qoe": {},
+    }
+    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
+    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (q, d):
+        segment = items(q.segments)["1"]
+        segment.cos_mapping.localize()
+        segment.segment.segment_id = 1
+    c6_holds(d, UnitKey("QOS", "edge"), schema_of(QosData[Edge]), raw, profile)

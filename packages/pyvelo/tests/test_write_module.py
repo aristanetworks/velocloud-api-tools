@@ -52,7 +52,7 @@ from refs_helpers import (
     changing_after_the_version_read,
     copy_of_data,
     primary_provider_module,
-    set_primary_provider,
+    with_primary_provider,
 )
 
 from ._type_support import MockVcoClientFactory, parse_json_object
@@ -377,7 +377,7 @@ async def test_refs_only_write_meeting_a_changed_version_raises_before_sending(
 ) -> None:
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     plan = plan_module(module, current)
     assert (plan.operation, plan.changes) == ("update", ())
     store = store_of(module)
@@ -795,7 +795,7 @@ async def test_an_unknown_outcome_names_the_refs_it_sent(
 ) -> None:
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     plan = plan_module(module, current)
     store = store_of(module, conditional_check=True)
     # The module changes after the version read, so the update itself is refused.

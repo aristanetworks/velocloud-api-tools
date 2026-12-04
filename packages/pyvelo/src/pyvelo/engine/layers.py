@@ -1,8 +1,9 @@
 import functools
-from typing import Literal
+from typing import Literal, cast
 
 from pyvelo.engine import legacy
 from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
+from pyvelo.engine.diff import differs
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -13,7 +14,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, strip_owned
+from pyvelo.engine.normalize import default_of, is_owned, strip_owned
 from pyvelo.engine.pairing import index_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
 from pyvelo.engine.places import (
@@ -25,6 +26,7 @@ from pyvelo.engine.places import (
     object_children,
     variant,
 )
+from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     Field,
     Group,
@@ -109,6 +111,19 @@ def _placed_below(node: Node, seen: frozenset[type]) -> bool:
 def placed_below(node: Node) -> bool:
     """Whether a field of only one layer is at or below *node*."""
     return _placed_below(node, frozenset())
+
+
+type PlaceRefusal = Literal["server_owned", "layer"]
+
+
+def refused_at(place: Place, scope: Scope) -> PlaceRefusal | None:
+    """Why no document may write a place, if none may."""
+    if is_owned(place, scope):
+        return "server_owned"
+    field, layer = place.field, scope.layer
+    if field is not None and layer is not None and misplaced(field, layer):
+        return "layer"
+    return None
 
 
 def inherits_here(field: Field, scope: Scope) -> bool:
@@ -213,6 +228,36 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     return {}
 
 
+def runs_as(place: Place, edge: Value, profile: Value, new: Json, scope: Scope) -> bool:
+    """Whether the edge already runs with *new* at the inheritable field *place*."""
+    field = cast("Field", place.field)
+    runs = runs_with(field, edge, profile, scope)
+    if isinstance(runs, Absent):
+        return False
+    was, now = make_local(field, runs), make_local(field, new)
+    return not differs(place, was, now, scope)
+
+
+def group_source(
+    place: Place, edge: Value, profile: Value, scope: Scope, group: Group
+) -> Json:
+    """The value a member of *group* is made local with when the group becomes local."""
+    field = cast("Field", place.field)
+    source = runs_with(field, edge, profile, scope)
+    if source is None or isinstance(source, Absent):
+        source = _display_default(field, scope)
+    if source is None or isinstance(source, Absent):
+        raise DocumentError(place.path, "layer", {"group": group.name})
+    return source
+
+
+def group_copy(
+    place: Place, edge: Value, profile: Value, scope: Scope, group: Group
+) -> Json:
+    source = group_source(place, edge, profile, scope, group)
+    return make_local(cast("Field", place.field), strip_owned(place, source, scope))
+
+
 def group_of(obj: Object, field: Field) -> Group | None:
     member = field.annotation(Member)
     if member is None:
@@ -268,18 +313,25 @@ def _field_value(place: Place, profile: dict[str, Json], wire: str) -> Value:
 def profile_counterpart(
     place: Place, profile: Value, step: Step, edge_item: Json | None, scope: Scope
 ) -> Value:
+    return copy_json(counterpart(place, profile, step, edge_item, scope))
+
+
+def counterpart(
+    place: Place, profile: Value, step: Step, edge_item: Json | None, scope: Scope
+) -> Value:
+    """The profile's value below *step*, shared with *profile*, not copied."""
     if isinstance(profile, Absent):
         return ABSENT
     chosen = variant(place, profile) or place
     match step:
         case FieldStep(wire) if is_dict(profile):
-            return copy_json(_field_value(chosen, profile, wire))
+            return _field_value(chosen, profile, wire)
         case EntryStep(key) if is_dict(profile):
-            return copy_json(profile.get(str(key), ABSENT))
+            return profile.get(str(key), ABSENT)
         case ItemStep() | AtStep() if is_list(profile) and isinstance(
             chosen.node, List
         ):
-            return copy_json(_item(chosen, profile, step, edge_item, scope))
+            return _item(chosen, profile, step, edge_item, scope)
         case _:
             return ABSENT
 

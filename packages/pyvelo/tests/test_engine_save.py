@@ -7,6 +7,8 @@ from typing import Any, Final, NamedTuple, cast
 import hub_helpers
 import pytest
 from engine_save_support import (
+    BRANCH_EDGE,
+    BRANCH_QOS,
     CSS,
     EDGE_CONFIG,
     EDGE_ID,
@@ -21,7 +23,9 @@ from engine_save_support import (
     Service,
     firewall_rule,
     global_rules,
+    hub_b_on_a_profile_without_global,
     in_global,
+    profile_with_a_used_hub,
     qos_rule,
     service_world,
     stored_data,
@@ -29,7 +33,6 @@ from engine_save_support import (
     world,
 )
 from hub_helpers import HUB_A, HUB_B, backhaul_entry, backhaul_rule
-from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
@@ -44,7 +47,6 @@ from pyvelo.client.engine_save import (
 )
 from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_services import BACKHAUL_REF
-from pyvelo.client.schemas import NetworkSegment
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
@@ -61,15 +63,13 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
-from refs_helpers import CONFIG, QOS_ID, segment_row
+from pyvelo.testing import MockVcoClient, make_module_json
+from refs_helpers import CONFIG, QOS_ID
 from segment_helpers import (
     GLOBAL,
     GUEST,
     descriptor,
     ds_entry,
-    firewall_entry,
-    qos_entry,
 )
 from write_methods import is_write
 
@@ -1403,78 +1403,8 @@ async def test_a_reset_puts_an_unstated_field_back_without_the_document(
     assert _dscp_in(sent["_update"]["data"], "web") == -1
 
 
-BRANCH_EDGE: Final = 34
-BRANCH_CONFIG: Final = 50
-BRANCH_QOS: Final = 52
-
-
-async def _profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
-    service = 600 + HUB_A.id
-    refs = profile_hub_rows(
-        segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
-        segment_row(GUEST[0], GUEST[3], GUEST[2]),
-        hub_helpers.hub_row(
-            HUB_A,
-            service_id=service,
-            service_logical_id=str(uuid.UUID(int=service)),
-            segment=GLOBAL,
-            roles=("hub", "backhaul") if backhaul else ("hub",),
-        ),
-    )
-    listed = hub_helpers.ds_with_vpn(
-        GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,) if backhaul else ()
-    )
-    state = await hub_profile_state(
-        [listed, ds_entry(GUEST)],
-        [qos_entry(GLOBAL), qos_entry(GUEST)],
-        [firewall_entry(GLOBAL), firewall_entry(GUEST)],
-        ds_refs=refs,
-    )
-    pipeline, store = hub_pipeline(state)
-    store.add_edge(BRANCH_EDGE, logical_id=str(uuid.UUID(int=BRANCH_EDGE)), name="B")
-    row = {
-        "id": 9900,
-        "enterpriseObjectId": service,
-        "configurationId": BRANCH_CONFIG,
-        "moduleId": BRANCH_QOS,
-        "segmentObjectId": GLOBAL[3],
-        "ref": BACKHAUL_REF,
-    }
-    store.add_configuration(
-        {
-            "id": BRANCH_CONFIG,
-            "name": "Edge Specific Profile of B",
-            "modules": [
-                make_module_json(
-                    "QOS",
-                    {"segments": []},
-                    module_id=BRANCH_QOS,
-                    configuration_id=BRANCH_CONFIG,
-                    refs={BACKHAUL_REF: [row]},
-                )
-            ],
-        }
-    )
-    store.add_stack(BRANCH_CONFIG, CONFIG, edge_id=BRANCH_EDGE)
-    client = cast("MockVcoClient", pipeline.client)
-    served = [
-        NetworkSegment.model_validate(
-            network_segment_wire(
-                name, number, object_id=object_id, logical_id=uuid.UUID(logical)
-            )
-        )
-        for number, name, logical, object_id in (GLOBAL, GUEST)
-    ]
-
-    async def segments(_: object) -> list[NetworkSegment]:
-        return served
-
-    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (the store serves one segment of its own)
-    return client
-
-
 async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -> None:
-    client = await _profile_with_a_used_hub()
+    client = await profile_with_a_used_hub()
     gone: Any = {HUB_A.logical_id: {"_op": "delete"}}
     vpn: Any = {"hub_edges": {"enabled": False, "vpn_hubs": gone}}
     documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
@@ -1494,7 +1424,7 @@ async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -
 
 
 async def test_an_edge_plan_adds_a_backhaul_rule_to_a_hub_of_its_profile() -> None:
-    client = await _profile_with_a_used_hub(backhaul=True)
+    client = await profile_with_a_used_hub(backhaul=True)
     rule: Any = {
         "_op": "add",
         "match": {"appid": 5},
@@ -1527,7 +1457,7 @@ def services_requests(client: MockVcoClient) -> list[dict[str, Any]]:
 
 
 async def test_an_edge_plan_of_a_firewall_document_reads_no_hub_services() -> None:
-    client = await _profile_with_a_used_hub(backhaul=True)
+    client = await profile_with_a_used_hub(backhaul=True)
     document = a_change("firewall")
     _ = await plan_configuration_document(
         client, ModuleTarget(edge_id=BRANCH_EDGE), {"firewall": document}
@@ -1536,7 +1466,7 @@ async def test_an_edge_plan_of_a_firewall_document_reads_no_hub_services() -> No
 
 
 async def test_an_edge_qos_plan_reads_the_services_without_qos_usage() -> None:
-    client = await _profile_with_a_used_hub(backhaul=True)
+    client = await profile_with_a_used_hub(backhaul=True)
     rule: Any = {
         "_op": "add",
         "match": {"appid": 5},
@@ -1585,14 +1515,14 @@ def stacks_read(client: MockVcoClient) -> list[Any]:
 
 @pytest.mark.parametrize("documents", [{}, {"deviceSettings": {}}])
 async def test_an_edge_plan_reads_only_its_own_stack(documents: Any) -> None:
-    client = await _profile_with_a_used_hub()
+    client = await profile_with_a_used_hub()
     target = ModuleTarget(edge_id=BRANCH_EDGE)
     _ = await plan_configuration_document(client, target, documents)
     assert stacks_read(client) == [BRANCH_EDGE]
 
 
 async def test_a_profile_plan_reads_the_stack_of_each_hub_it_adds() -> None:
-    client = await _profile_with_a_used_hub()
+    client = await profile_with_a_used_hub()
     added: Any = {
         HUB_B.logical_id: {"_op": "add", "name": HUB_B.name, "type": "edgeHub"}
     }
@@ -1600,36 +1530,6 @@ async def test_a_profile_plan_reads_the_stack_of_each_hub_it_adds() -> None:
     documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
     _ = await plan_configuration_document(client, TARGETS["profile"], documents)
     assert stacks_read(client) == [HUB_B.id]
-
-
-HUB_PROFILE: Final = 70
-HUB_CONFIG: Final = 71
-
-
-def _hub_b_on_a_profile_without_global(client: MockVcoClient) -> None:
-    (settings,) = [
-        row["data"]
-        for row in client.store.rows.values()
-        if row["name"] == "deviceSettings"
-    ]
-    client.store.add_configuration(
-        {
-            "id": HUB_PROFILE,
-            "name": "Hub profile",
-            "modules": [
-                make_module_json(
-                    "deviceSettings",
-                    {**settings, "segments": [ds_entry(GUEST)]},
-                    module_id=HUB_PROFILE + 100,
-                    configuration_id=HUB_PROFILE,
-                )
-            ],
-        }
-    )
-    client.store.add_configuration(
-        {"id": HUB_CONFIG, "name": "Edge Specific Profile of Hub-B", "modules": []}
-    )
-    client.store.add_stack(HUB_CONFIG, HUB_PROFILE, edge_id=HUB_B.id)
 
 
 def _adding_hub_b(segment: str, *, flags: bool = False) -> Any:
@@ -1643,8 +1543,8 @@ def _adding_hub_b(segment: str, *, flags: bool = False) -> Any:
 
 
 async def test_an_edge_plan_adding_a_hub_is_refused_as_a_profile_section() -> None:
-    client = await _profile_with_a_used_hub()
-    _hub_b_on_a_profile_without_global(client)
+    client = await profile_with_a_used_hub()
+    hub_b_on_a_profile_without_global(client)
     planned = await plan_configuration_document(
         client,
         ModuleTarget(edge_id=BRANCH_EDGE),
@@ -1661,7 +1561,7 @@ HUB_EDGE_TEMPLATE = "edges[$item].profile -> device_settings.segments[$segment]"
 
 
 async def test_a_profile_plan_whose_hub_stack_read_fails_refuses_that_hub() -> None:
-    client = await _profile_with_a_used_hub()
+    client = await profile_with_a_used_hub()
     planned = await plan_configuration_document(
         client, TARGETS["profile"], _adding_hub_b(GLOBAL_NAME)
     )
@@ -1691,7 +1591,7 @@ async def test_a_profile_plan_whose_hub_stack_read_fails_refuses_that_hub() -> N
 async def test_a_profile_plan_reads_its_device_settings_document_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = await _profile_with_a_used_hub()
+    client = await profile_with_a_used_hub()
     added: Any = {
         HUB_B.logical_id: {"_op": "add", "name": HUB_B.name, "type": "edgeHub"}
     }

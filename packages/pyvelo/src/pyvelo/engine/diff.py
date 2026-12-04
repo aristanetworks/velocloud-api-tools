@@ -127,6 +127,9 @@ class _Applier:
     scope: Scope
     cache: dict[int, tuple[list[Json], ListKeys]] = field(default_factory=dict)
     owned: dict[int, Json] | None = None
+    positions: dict[int, tuple[list[Json], dict[int, int]]] = field(
+        default_factory=dict
+    )
 
     def own(self, value: Json) -> Json:
         if self.owned is None or self.owned.get(id(value)) is value:
@@ -235,6 +238,7 @@ class _Applier:
                     raise EditError(edit, "an item is removed, not set to nothing")
                 index = self.index(place, holder, step, edit)
                 holder[index] = copy_json(after)
+                _ = self.positions.pop(id(holder), None)
                 return (holder, index) if isinstance(place.node, List) else None
 
     def remove(self, place: Place, holder: Json, step: Step, edit: Edit) -> None:
@@ -242,6 +246,7 @@ class _Applier:
             raise EditError(edit, "not a list")
         index = self.index(place, holder, step, edit)
         del holder[index]
+        _ = self.positions.pop(id(holder), None)
         keys = self.known(holder)
         if keys is not None:
             keys.pop(index)
@@ -255,6 +260,7 @@ class _Applier:
             raise EditError(edit, "an item cannot go after itself")
         target = at + 1 if at < source else at
         holder.insert(target, holder.pop(source))
+        _ = self.positions.pop(id(holder), None)
         keys = self.known(holder)
         if keys is not None:
             keys.move(source, target)
@@ -264,6 +270,7 @@ class _Applier:
             raise EditError(edit, "not a list")
         at = -1 if edit.after is None else self.index(place, holder, edit.after, edit)
         holder.insert(at + 1, copy_json(edit.item))
+        _ = self.positions.pop(id(holder), None)
         keys = self.known(holder)
         if keys is not None:
             keys.insert(holder, at + 1)
@@ -313,7 +320,7 @@ def apply_shared(root: Object, edits: Sequence[Edit], doc: Json, scope: Scope) -
 
 
 class Locator:
-    """Places in one value, its list keys read once; the value must not change."""
+    """Places in one value, its list keys read once and kept as its edits change it."""
 
     def __init__(self, root: Object, value: Json, scope: Scope) -> None:
         self.root: Object = root
@@ -328,6 +335,33 @@ class Locator:
             )[0]
         except EditError:
             return None
+
+    def value_at(self, path: Path) -> Value:
+        try:
+            return self.applier.walk(
+                root_place(self.root), self.value, path.steps, Move(path, None)
+            )[1]
+        except EditError:
+            return ABSENT
+
+    def keys(self, place: Place, items: list[Json]) -> ListKeys:
+        return self.applier.keys(place, items)
+
+    def change(self, edit: Edit) -> None:
+        self.value = self.applier.run(
+            root_place(self.root), self.value, edit.path.steps, edit
+        )
+
+    def position(self, items: list[Json], item: Json, hint: int) -> int | None:
+        """The index of the object *item* in *items*, found by identity."""
+        for near in (hint, hint - 1, hint + 1):
+            if 0 <= near < len(items) and items[near] is item:
+                return near
+        found = self.applier.positions.get(id(items))
+        if found is None or found[0] is not items:
+            found = (items, {id(held): i for i, held in enumerate(items)})
+            self.applier.positions[id(items)] = found
+        return found[1].get(id(item))
 
 
 def place_at(root: Object, value: Json, path: Path, scope: Scope) -> Place | None:

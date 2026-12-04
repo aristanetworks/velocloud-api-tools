@@ -6,6 +6,7 @@ from typing import cast
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Edit,
+    Remove,
     Replace,
     apply_shared,
     diff_at,
@@ -19,6 +20,7 @@ from pyvelo.engine.grammar import (
     is_exact,
     parse,
     parse_at,
+    pinned,
     selector_at,
     selector_step,
     unmodeled,
@@ -43,6 +45,7 @@ from pyvelo.engine.normalize import (
     own_order,
     strip_owned,
 )
+from pyvelo.engine.owned import nest, step_name
 from pyvelo.engine.pairing import (
     ListKeys,
     held_key,
@@ -51,6 +54,7 @@ from pyvelo.engine.pairing import (
     key_of,
     pair_document,
     pair_items,
+    place_at,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -99,7 +103,7 @@ def _refused(path: Path, kind: str) -> DocumentError:
     return DocumentError(path, "not_expressible", {"kind": kind})
 
 
-def _removal(child: Place, scope: Scope) -> Json:
+def removal(child: Place, scope: Scope) -> Json:
     named = child.field
     if named is None:
         raise _refused(child.path, "a_stored_key_the_model_does_not_know")
@@ -245,7 +249,7 @@ class _Writer:
                 continue
             child = field_place(now, new)
             if new.wire not in stated and not is_owned(child, self.scope):
-                out[new.wire] = _removal(child, self.scope)
+                out[new.wire] = removal(child, self.scope)
         return out
 
     def within(self, place: Place, a: Json, b: Json, *, exact: bool) -> Statement:
@@ -266,13 +270,9 @@ class _Writer:
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope):
                 continue
-            after = {key: b[key]} if key in b else {}
-            if (
-                fixed_record(child.field) is not None
-                and key in a
-                and self.changed(place, {key: a[key]}, after, exact=exact)
-            ):
-                raise _refused(child.path, "a_changed_value_fixed_once_stored")
+            self.refuse_fixed(
+                place, key, child, a.get(key, ABSENT), b.get(key, ABSENT), exact=exact
+            )
             try:
                 found = self.field(
                     place,
@@ -297,6 +297,28 @@ class _Writer:
             else:
                 stated.append(unmodeled(key, unparse(found)))
         return self.choosing(place, a, b, Fields(place.path, tuple(stated)))
+
+    def refuse_fixed(  # noqa: PLR0913 (the field's place, key and both values)
+        self,
+        place: Place,
+        key: str,
+        child: Place,
+        before: Value,
+        after: Value,
+        *,
+        exact: bool,
+    ) -> None:
+        if (
+            fixed_record(child.field) is not None
+            and not isinstance(before, Absent)
+            and self.changed(
+                place,
+                {key: before},
+                {} if isinstance(after, Absent) else {key: after},
+                exact=exact,
+            )
+        ):
+            raise _refused(child.path, "a_changed_value_fixed_once_stored")
 
     def exactly(
         self,
@@ -351,12 +373,12 @@ class _Writer:
             place, {key: before}, {}, exact=exact
         ):
             return ABSENT
-        removal = _removal(child, self.scope)
-        if is_dict(before) and is_dict(removal):
-            found = self.value(child, before, removal, exact=exact)
+        removed = removal(child, self.scope)
+        if is_dict(before) and is_dict(removed):
+            found = self.value(child, before, removed, exact=exact)
             if not isinstance(found, Absent):
                 return found
-        return parse_at(child, removal, self.scope)
+        return parse_at(child, removed, self.scope)
 
     def inheritable(  # noqa: PLR0913 (as field)
         self,
@@ -558,8 +580,93 @@ class _Writer:
         return Entries(place.path, node, tuple(entries))
 
 
+def written_field(
+    parent: Place, child: Place, before: Value, after: Value, scope: Scope
+) -> Statement | Absent:
+    """The statement a document gives *child* changed from *before* to *after*."""
+    named, writer = cast("Field", child.field), _Writer(scope)
+    writer.refuse_fixed(parent, named.wire, child, before, after, exact=False)
+    return writer.field(parent, named.wire, child, before, after, exact=False)
+
+
+def written_value(
+    place: Place, before: Json, after: Json, scope: Scope
+) -> Statement | Absent:
+    """The statement a document gives *place* changed from *before* to *after*."""
+    return _Writer(scope).value(place, before, after)
+
+
+def _held_in(document: Json, path: Path) -> tuple[dict[str, Json], str] | None:
+    here = document
+    keys = [step_name(step) for step in path.steps]
+    for key in keys[:-1]:
+        if not is_dict(here) or key not in here:
+            return None
+        here = here[key]
+    if not is_dict(here) or keys[-1] not in here:
+        return None
+    return here, keys[-1]
+
+
+def _pin_value(
+    root: Object, stored: Json, after: Json, path: Path, scope: Scope
+) -> Json | Absent:
+    found = place_at(root, after, path, scope=scope) or place_at(
+        root, stored, path, scope=scope
+    )
+    if found is None:
+        return ABSENT
+    place, value = found
+    if not isinstance(value, Absent) or place.field is None:
+        return value
+    return default_of(place.field, scope)
+
+
+def within(path: Path, outer: Path) -> bool:
+    """Whether *path* is *outer* or a path below it."""
+    return path.steps[: len(outer.steps)] == outer.steps
+
+
+def _kept(pins: Sequence[Path], edits: Sequence[Edit]) -> list[Path]:
+    removed = [e.path for e in edits if isinstance(e, Remove)]
+    return [
+        pin
+        for pin in dict.fromkeys(pins)
+        if not any(within(pin, gone) for gone in removed)
+        and not any(other != pin and within(pin, other) for other in pins)
+    ]
+
+
+def _pinned(
+    document: Json, pins: Sequence[Path], read: Callable[[Path], Json | Absent]
+) -> Json:
+    for pin in sorted(pins, key=lambda p: -len(p.steps)):
+        if not pin.steps:
+            raise _refused(pin, "a_pin_at_the_root")
+        held = _held_in(document, pin)
+        if held is not None:
+            parent, key = held
+            parent[key] = pinned(parent[key])
+            continue
+        value = read(pin)
+        if isinstance(value, Absent):
+            raise _refused(pin, "a_pin_with_no_value")
+        document = _merged_json(document, nest(pin, pinned(copy_json(value))))
+    return document
+
+
+def _merged_json(base: Json, over: Json) -> Json:
+    if not is_dict(base) or not is_dict(over):
+        raise _refused(Path(), "a_pin_the_document_cannot_state")
+    return _merged(base, over)
+
+
 def document_parsed(
-    root: Object, edits: Sequence[Edit], stored: Json, scope: Scope
+    root: Object,
+    edits: Sequence[Edit],
+    stored: Json,
+    scope: Scope,
+    pins: Sequence[Path] = (),
 ) -> Parsed:
     base = copy_json(stored)
     after = apply_shared(root, edits, base, scope)
@@ -568,8 +675,21 @@ def document_parsed(
         written = Fields(Path(), ())
     if not isinstance(written, Fields):
         raise _refused(Path(), "a_document_that_is_not_an_object")
-    return parse(root, unparse(written), scope)
+    shown = unparse(written)
+    if pins:
+        shown = _pinned(
+            shown,
+            _kept(pins, edits),
+            lambda pin: _pin_value(root, base, after, pin, scope),
+        )
+    return parse(root, shown, scope)
 
 
-def document(root: Object, edits: Sequence[Edit], stored: Json, scope: Scope) -> Json:
-    return unparse(document_parsed(root, edits, stored, scope))
+def document(
+    root: Object,
+    edits: Sequence[Edit],
+    stored: Json,
+    scope: Scope,
+    pins: Sequence[Path] = (),
+) -> Json:
+    return unparse(document_parsed(root, edits, stored, scope, pins))

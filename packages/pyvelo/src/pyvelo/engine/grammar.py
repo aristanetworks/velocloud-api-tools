@@ -398,6 +398,10 @@ def _reading(
             return None
 
 
+def pinned(value: Json) -> Json:
+    return {PIN: value}
+
+
 def is_exact(statement: Statement) -> bool:
     match statement:
         case Fields(exact=exact):

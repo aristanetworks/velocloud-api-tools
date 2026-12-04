@@ -10,19 +10,22 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceSfpDsl,
 )
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Remove, Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
     document,
     nest,
+    plan_edits,
+    read_document,
     target,
 )
-from pyvelo.engine.json import Json, copy_json, same_json
+from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.reading import read_added
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -30,7 +33,16 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.text import key_text
 
-from .document_support import PROFILE_QOS, QOS, RULES, built_rule, qos
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    built_rule,
+    qos,
+    rules_of,
+    rules_place,
+)
 from .laws import judged
 from .strategies import (
     LAW_MODULES,
@@ -127,6 +139,20 @@ def test_an_add_after_a_named_item_writes_its_place() -> None:
         "_position": {"after": "Web"},
     }
     assert doc == nest(RULES, {"Voice": expected})
+
+
+@pytest.mark.parametrize("scope", [EDGE_QOS, PROFILE_QOS])
+def test_an_added_rule_stating_a_default_a_choice_sets_otherwise_reads_back_as_stated(
+    scope: Scope,
+) -> None:
+    s = qos(rule("Web"))
+    center: Json = {"routeCfg": {"backhaulEdgesAutoSelection": False}}
+    body: Json = {"name": "Voice", "action": {"edge2DataCenterRouteAction": center}}
+    added = read_added(rules_place(), AtStep(0), body, ABSENT, Context(scope))
+    t = copy_json(s)
+    rules_of(t).insert(0, added)
+    doc = document(QOS, diff(QOS, s, t, scope), s, scope)
+    assert target(QOS, doc, s, ctx=Context(scope)) == t
 
 
 def test_a_delete_writes_the_delete_op() -> None:
@@ -479,3 +505,103 @@ def _ds_at(value: Json, *keys: str) -> dict[str, Json]:
         value = value[key]
     assert isinstance(value, dict)
     return value
+
+
+WEB_MATCH = RULES.child(ItemStep("Web")).child(FieldStep("match"))
+
+
+def test_a_pinned_place_with_an_edit_is_written_as_a_pin() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"))
+    t = qos(rule("Web2", ruleLogicalId="a"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    pin = edits[0].path
+    doc = document(QOS, edits, s, PROFILE_QOS, [pin])
+    assert doc == nest(pin, {"_pin": "Web2"})
+    assert document(QOS, edits, s, PROFILE_QOS) == nest(pin, "Web2")
+
+
+def test_a_pinned_place_no_edit_reaches_states_its_value_as_a_pin() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    held = RULES.child(ItemStep("Web")).child(FieldStep("name"))
+    assert document(QOS, [], s, PROFILE_QOS, [held]) == nest(held, {"_pin": "Web"})
+    unset = WEB_MATCH.child(FieldStep("sip"))
+    assert document(QOS, [], s, PROFILE_QOS, [unset]) == nest(unset, {"_pin": "any"})
+
+
+def test_a_pin_beside_an_edit_is_merged_into_the_same_document() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    t = qos(rule("Web"))
+    unset = WEB_MATCH.child(FieldStep("sip"))
+    doc = document(QOS, diff(QOS, s, t, PROFILE_QOS), s, PROFILE_QOS, [unset])
+    assert doc == nest(
+        RULES,
+        {"Mail": {"_op": "delete"}, "Web": {"match": {"sip": {"_pin": "any"}}}},
+    )
+
+
+def test_c9_a_pinned_document_reads_back_to_its_edits_plus_the_pin() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"), rule("Mail", ruleLogicalId="b"))
+    t = qos(rule("Web2", ruleLogicalId="a"), rule("Mail", ruleLogicalId="b"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    unset = WEB_MATCH.child(FieldStep("sip"))
+    pins = [edits[0].path, unset]
+    doc = document(QOS, edits, s, PROFILE_QOS, pins)
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    pin_sets = (Set(unset, ABSENT, ABSENT),)
+    assert plan_edits(QOS, s, reading, PROFILE_QOS) == (*edits, *pin_sets)
+
+
+def test_a_pin_inside_a_pinned_place_is_left_to_the_pin_above_it() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    inside = WEB_MATCH.child(FieldStep("sip"))
+    doc = document(QOS, [], s, PROFILE_QOS, [WEB_MATCH, inside])
+    assert doc == nest(WEB_MATCH, {"_pin": {}})
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    assert reading.pins == (WEB_MATCH,)
+
+
+def test_a_pin_inside_an_edited_pinned_place_is_left_to_the_pin_above_it() -> None:
+    s = qos(rule("Web", ruleLogicalId="a"))
+    t = qos(rule("Web2", ruleLogicalId="a"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    name = edits[0].path
+    inside = name.child(FieldStep("x"))
+    assert document(QOS, edits, s, PROFILE_QOS, [name, inside]) == document(
+        QOS, edits, s, PROFILE_QOS, [name]
+    )
+
+
+def test_a_pin_under_a_removed_item_is_dropped() -> None:
+    s = qos(rule("Web"), rule("Mail"))
+    t = qos(rule("Web"))
+    edits = diff(QOS, s, t, PROFILE_QOS)
+    assert isinstance(edits[0], Remove)
+    mail = RULES.child(ItemStep("Mail"))
+    pins = [mail, mail.child(FieldStep("name"))]
+    doc = document(QOS, edits, s, PROFILE_QOS, pins)
+    assert doc == nest(RULES, {"Mail": {"_op": "delete"}})
+    reading = read_document(QOS, doc, s, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, s, reading, PROFILE_QOS) == tuple(edits)
+
+
+def test_a_pin_with_no_value_and_no_default_is_refused() -> None:
+    s = qos(rule("Web"))
+    nowhere = RULES.child(ItemStep("Nope")).child(FieldStep("name"))
+    with pytest.raises(DocumentError) as raised:
+        _ = document(QOS, [], s, PROFILE_QOS, [nowhere])
+    assert raised.value.rule == "not_expressible"
+    assert raised.value.path == nowhere
+
+
+def test_c9_a_pinned_object_reads_back_pinned() -> None:
+    s = qos(rule("Web"))
+    ctx = Context(PROFILE_QOS)
+    held = read_document(
+        QOS, document(QOS, [], s, PROFILE_QOS, [WEB_MATCH]), s, ctx=ctx
+    )
+    assert held.pins == (WEB_MATCH,)
+    assert plan_edits(QOS, s, held, PROFILE_QOS) == ()
+    qoe = Path((FieldStep("qoe"),))
+    unset = read_document(QOS, document(QOS, [], s, PROFILE_QOS, [qoe]), s, ctx=ctx)
+    fallback = default_of(QOS.field("qoe"), PROFILE_QOS)
+    assert plan_edits(QOS, s, unset, PROFILE_QOS) == (Set(qoe, ABSENT, fallback),)

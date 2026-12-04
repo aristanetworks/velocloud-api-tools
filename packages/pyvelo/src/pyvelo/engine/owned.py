@@ -80,7 +80,7 @@ def owned_index(owns: Owns) -> OwnedIndex:
     return OwnedIndex(patterns, places, leading)
 
 
-def _step_name(step: Step) -> str:
+def step_name(step: Step) -> str:
     match step:
         case FieldStep(wire):
             return wire
@@ -95,7 +95,7 @@ def _step_name(step: Step) -> str:
 def nest(path: Path, document: Json) -> Json:
     nested: Json = document
     for step in reversed(path.steps):
-        nested = {_step_name(step): nested}
+        nested = {step_name(step): nested}
     return nested
 
 

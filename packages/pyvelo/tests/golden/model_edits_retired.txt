@@ -1,0 +1,84 @@
+# The files listed are removed or ported when the configuration save moves to the new engine.
+packages/pyvelo/tests/config/test_apply_detached.py retire: apply refuses a module that holds a detached object
+packages/pyvelo/tests/config/test_backhaul_apply.py port: a QoS rule's new backhaul hub gets its service row for the segment, or the save is refused
+packages/pyvelo/tests/config/test_backhaul_refs_state.py port: a save writes the backhaul row of a QoS rule's hub and refuses a hub with no service
+packages/pyvelo/tests/config/test_backhaul_without_hub.py port: a QoS rule that backhauls and names no hub is refused before anything is sent
+packages/pyvelo/tests/config/test_concurrent_use.py port: two saves of one configuration at once write each module once, and a cancelled save releases the state
+packages/pyvelo/tests/config/test_config_state.py retire: ConfigState snapshots and its field-change detection; port: validation warnings (their defaults, and a warning at a segment names it)
+packages/pyvelo/tests/config/test_domain_validators.py port: duplicate rule names, overlapping networks and unknown interfaces are refused at their place
+packages/pyvelo/tests/config/test_firewall_ownership.py port: an edge firewall section is copied from the profile, localized or inherited as a whole group
+packages/pyvelo/tests/config/test_helpers.py port: confirm_save shows the plan it is given
+packages/pyvelo/tests/config/test_hub_checks.py port: a hub list edit that breaks the UI's rules is refused before any call
+packages/pyvelo/tests/config/test_hub_save.py port: a save that adds or removes hubs sends the role steps first
+packages/pyvelo/tests/config/test_hub_steps.py port: a hub added to or removed from a segment's hub lists plans its role steps
+packages/pyvelo/tests/config/test_layered_save_scenarios.py port: an edge save keeps inherited sections, explicit local values, stored keys and the profile's segment descriptors
+packages/pyvelo/tests/config/test_no_secret_shown.py port: no shown output of a plan, a save or a write error holds a secret
+packages/pyvelo/tests/config/test_pipeline_apply.py port: apply's patches reach the fields, keyed items and segments they name
+packages/pyvelo/tests/config/test_pipeline_save.py port: a save writes only the changed modules, a dry run sends nothing, a module without a version is refused
+packages/pyvelo/tests/config/test_profile_segment_set.py port: a profile's three modules hold the same segments, and device settings is planned first
+packages/pyvelo/tests/config/test_qos_ownership.py port: edge QoS values are localized from the profile or inherited, and a patch naming the CoS mapping flag is refused
+packages/pyvelo/tests/config/test_revert.py port: a revert takes back one module's edits and deletes a new module whose insert was stored
+packages/pyvelo/tests/config/test_save_outcome.py port: a save's result, and how far it got when it raised
+packages/pyvelo/tests/config/test_save_refs.py port: a save resolves provider names to services and refuses a service of the wrong type
+packages/pyvelo/tests/config/test_shown_changes_random.py port: every change of random keyed-list edits is shown as the item it is about
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py port: a path the plan shows is taken back by apply to its place
+packages/pyvelo/tests/config/test_shown_plan.py port: the text of a plan names modules, fields and items as pyvelo shows them
+packages/pyvelo/tests/config/test_state_plan.py port: a plan names its target and its missing segments, and a save sends the payload with its version
+packages/pyvelo/tests/config/test_state_references.py port: a value naming a segment or hub the configuration lacks is refused, or warned when left as read
+packages/pyvelo/tests/config/test_state_replace.py retire: ConfigState.replace_module and the detaching of objects taken before it
+packages/pyvelo/tests/config/test_unconfirmed_insert.py port: a write whose answer was lost is found stored, or sent again, by the next save
+packages/pyvelo/tests/config/test_unsaved_layer.py retire: an edge state's profile layer refuses edits, a layer a draft of an edge does not hold
+packages/pyvelo/tests/config/test_validation_framework.py port: a save's validators block it or warn, saying what to do
+packages/pyvelo/tests/config/test_write_back.py port: a save continues from the modules the VCO returns, with their versions
+packages/pyvelo/tests/config/test_write_error_name_clashes.py retire: the redo patch of a write error keeps an item's key beside an added item
+packages/pyvelo/tests/config/test_write_error_names.py port: a write error names lost fields, items and orders as the plan's text does
+packages/pyvelo/tests/integration/test_config_save_live.py retire: live checks of the model-diff module write, replaced by the lab checklist
+packages/pyvelo/tests/integration/test_intent_save_live.py retire: live checks of the ConfigPipeline save, replaced by the lab checklist
+packages/pyvelo/tests/integration/test_revert_live.py retire: live checks of a revert of a new module, replaced by the lab checklist
+packages/pyvelo/tests/test_backhaul_refs.py retire: the backhaul row a QoS rule's hub derives through the model diff
+packages/pyvelo/tests/test_configuration_accessors.py port: typed module accessors, get_module, missing-module and wrong-class errors (the mutable-data copy goes)
+packages/pyvelo/tests/test_css_sites.py port: an edit beside the cloud security sites leaves a site without credentials as read
+packages/pyvelo/tests/test_defaults_repair.py port: a QoS profile segment's four defaults are paired, and the missing ones repaired from the template
+packages/pyvelo/tests/test_derive_refs.py retire: ref rows derived by difference of the model's declared owners
+packages/pyvelo/tests/test_detached.py retire: objects a save replaced refuse assignment and merge_patch
+packages/pyvelo/tests/test_ds_model_wire.py port: device settings NSD routes and retyped fields are sent as stored beside an edit
+packages/pyvelo/tests/test_effective.py port: an edge's effective values and where each comes from
+packages/pyvelo/tests/test_equal_values.py port: a value given back equal to what is stored plans nothing
+packages/pyvelo/tests/test_error_copies.py port: write errors keep their attributes and message through pickle and copy
+packages/pyvelo/tests/test_firewall_layers.py port: the value an unset firewall field shows: its template default at the profile, and nothing held at an edge that stores none
+packages/pyvelo/tests/test_firewall_markers.py retire: the firewall's keyed merge and override flag markers on the model
+packages/pyvelo/tests/test_firewall_scenarios.py port: firewall ownership: inherited sections stay absent, local false is kept, the stateful group goes whole
+packages/pyvelo/tests/test_fixed_list_check.py port: a change to a fixed part of the QoS defaults is refused
+packages/pyvelo/tests/test_ids_as_read.py port: IDs are sent as read, and none is made up for an item read without one
+packages/pyvelo/tests/test_lan_annotations.py port: a LAN reservation is selected by its MAC in any case and keeps its own unknown keys
+packages/pyvelo/tests/test_layer_readers.py retire: every reader of a model field goes through field_kind
+packages/pyvelo/tests/test_layered_containers.py port: a firewall save sends what it did before the containers were typed per layer
+packages/pyvelo/tests/test_layers.py retire: the encodings of Owned and Inheritable on the layer-parametrized models
+packages/pyvelo/tests/test_live_support.py port: the live support's offline checks of a changed module and state
+packages/pyvelo/tests/test_merge_owned.py retire: merge_patch on an Inheritable of either layer
+packages/pyvelo/tests/test_module_check.py port: the outcome of one module write: applied, lost, conflict or refused
+packages/pyvelo/tests/test_module_raw_capture.py retire: the raw data a model captures for the model-diff save
+packages/pyvelo/tests/test_module_write.py port: a module write keeps inherited keys absent and stored keys and order as read, and sends only the edit
+packages/pyvelo/tests/test_names.py port: a path and a value as pyvelo shows them
+packages/pyvelo/tests/test_new_item_ids.py port: an item the caller builds gets a new ID and a parsed item keeps the one it read
+packages/pyvelo/tests/test_operations.py port: configuration operations send the raw payload with its version and raise on an error field
+packages/pyvelo/tests/test_owned.py retire: Owned's encodings, intents and coupled groups
+packages/pyvelo/tests/test_qos_layers.py port: the value an unset QoS field shows at the profile
+packages/pyvelo/tests/test_qos_rule_ids.py port: a QoS rule's ID is the VCO's, and a rule added is sent without one
+packages/pyvelo/tests/test_qos_rule_match.py port: a QoS rule match is written with the address fields of its IP version only
+packages/pyvelo/tests/test_qos_scenarios.py port: QoS ownership: the CoS mapping and rate limit are localized, inherited or written whole
+packages/pyvelo/tests/test_rebase_additions.py retire: rebase_onto of a module carrying additions and repaired defaults
+packages/pyvelo/tests/test_rebase_lossy.py retire: lossy assignment detection of the model-diff save
+packages/pyvelo/tests/test_rebase_maps.py retire: rebase and lossy detection below a map of models
+packages/pyvelo/tests/test_rebase_paths.py port: a plan path renders and parses back
+packages/pyvelo/tests/test_rebase_write.py retire: a module rebased after a profile device settings write
+packages/pyvelo/tests/test_redo_additions.py retire: the redo patch of a write that lost an added segment
+packages/pyvelo/tests/test_ref_markers.py retire: the OwnsRef and RefOnly markers of the model
+packages/pyvelo/tests/test_ref_owners.py retire: the device settings ref owners found on the model
+packages/pyvelo/tests/test_same_json.py port: a value of another JSON type is a change, and the response check holds the VCO to the type
+packages/pyvelo/tests/test_secrets.py port: configuration secrets stay out of the text of errors, plans and messages
+packages/pyvelo/tests/test_segment_additions.py port: a segment or defaults a save adds to a profile are written as the template, and edits to them as changes from it
+packages/pyvelo/tests/test_segment_get_or_create.py retire: get_or_create_segment's placeholder segments
+packages/pyvelo/tests/test_stored_keys.py port: fields are read and written under the key the VCO stores them at
+packages/pyvelo/tests/test_version_read.py port: a module write that sends refs reads the module's version first
+packages/pyvelo/tests/test_write_module.py port: write_module sends a planned module, checks what was stored and reports a stale version
