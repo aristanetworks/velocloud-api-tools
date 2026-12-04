@@ -8,7 +8,16 @@ import pathlib
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from live_support import Lab, Site, check, record, restoring, write_data
+from live_support import (
+    Lab,
+    Site,
+    check,
+    delete_module,
+    insert_module,
+    record,
+    restoring,
+    write_data,
+)
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.engine.json import ABSENT, Absent, Value, same_json
 from pyvelo.testing.answers import ANSWERS, ERRORS, Rewrite
@@ -22,6 +31,10 @@ RECORD_TO = "PYVELO_RECORD_ANSWERS"
 ITEMS = "[]"
 
 type Place = tuple[str | int, ...]
+
+
+class Unprobed:
+    pass
 
 
 def steps_of(path: str) -> tuple[str, ...]:
@@ -65,12 +78,19 @@ def value_at(data: Any, place: Place) -> Value:
 async def site_for(lab: Lab, rewrite: Rewrite) -> Site:
     name = Name(rewrite.module)
     if rewrite.layer == "edge":
-        return lab.edge_site(await lab.pick_writable_edge(name), name)
+        layout = await lab.pick_writable_edge(
+            name, replace_modules=rewrite.on == "insert"
+        )
+        return lab.edge_site(layout, name)
+    check(rewrite.on != "insert", f"no probe inserts a {rewrite.module} profile module")
     return lab.profile_site(await lab.pick_writable_profile(name), name)
 
 
-async def probe(lab: Lab, rewrite: Rewrite) -> Value:
-    site = await site_for(lab, rewrite)
+async def probe(lab: Lab, rewrite: Rewrite) -> Value | Unprobed:
+    try:
+        site = await site_for(lab, rewrite)
+    except pytest.skip.Exception:
+        return Unprobed()
     async with restoring(site):
         module = await site.read_present()
         data = copy.deepcopy(module.raw_data)
@@ -82,7 +102,11 @@ async def probe(lab: Lab, rewrite: Rewrite) -> Value:
             _ = parent.pop(place[-1], None)
         else:
             parent[place[-1]] = copy.deepcopy(rewrite.sent)
-        await write_data(site, module, data)
+        if rewrite.on == "insert":
+            await delete_module(site, module.id_)
+            await insert_module(site, data, module.raw_refs)
+        else:
+            await write_data(site, module, data)
         stored = await site.read_present()
         return value_at(stored.raw_data, place)
 
@@ -91,13 +115,21 @@ def entry_of(rewrite: Rewrite, stored: Value, source: str) -> dict[str, Json]:
     entry: dict[str, Json] = {"module": rewrite.module}
     if rewrite.layer is not None:
         entry["layer"] = rewrite.layer
+    if rewrite.on is not None:
+        entry["on"] = rewrite.on
     entry["path"] = rewrite.path
     if not isinstance(rewrite.sent, Absent):
         entry["sent"] = rewrite.sent
     if not isinstance(stored, Absent):
         entry["stored"] = stored
+    if rewrite.any_sent:
+        entry["any_sent"] = True
     entry["source"] = source
     return entry
+
+
+def kept(rewrite: Rewrite) -> dict[str, Json]:
+    return entry_of(rewrite, rewrite.stored, rewrite.source)
 
 
 def rewritten(sent: Value, stored: Value) -> bool:
@@ -126,6 +158,10 @@ async def test_each_rewrite_is_recorded_from_one_probe(
     recorded: list[dict[str, Json]] = []
     for rewrite in ANSWERS:
         stored = await probe(lab, rewrite)
+        if isinstance(stored, Unprobed):
+            record(capsys, f"answer, {rewrite.module} {rewrite.path}: kept, no site")
+            recorded.append(kept(rewrite))
+            continue
         record(
             capsys,
             f"answer, {rewrite.module} {rewrite.layer} {rewrite.path}: "

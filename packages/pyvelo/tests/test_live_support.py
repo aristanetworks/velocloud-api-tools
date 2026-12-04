@@ -3861,3 +3861,81 @@ class TestAdmitHub:
         lab = await live.discover_lab(client_over(hub_lab()), None)
         with pytest.raises(pytest.fail.Exception, match=r"^writes refused: "):
             _ = await live.admit_hub(lab.client, None)
+
+
+SERVICES: dict[str, Any] = {
+    "icmp": {"enabled": True, "allowSelectedIp": [], "ruleLogicalId": "rule-id-1"},
+    "ssh": {"enabled": False, "allowSelectedIp": [], "ruleLogicalId": "rule-id-2"},
+}
+
+
+def firewall_lab() -> FakeLab:
+    fake = replaceable_lab()
+    fake.store.issue_rule_ids = True
+    fake.module(8, 10, "firewall", {**FIREWALL, "services": SERVICES})
+    return fake
+
+
+async def test_a_restore_that_inserts_again_accepts_only_what_the_vco_owns_on_insert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+    run = live.run_of(lab.client)
+    async with live.restoring(site):
+        await live.delete_module(site, 8)
+    back = (await site.read_present()).raw_data
+    assert isinstance(back, dict)
+    services = cast("dict[str, Any]", back)["services"]
+    assert sorted(services) == ["ssh"]
+    assert services["ssh"]["ruleLogicalId"] != "rule-id-2"
+    assert run.noted == [
+        (
+            "restore: the firewall module was inserted again; the Orchestrator's "
+            "own on an insert: ~ services.ssh.ruleLogicalId; - services.icmp"
+        )
+    ]
+
+
+async def test_a_restore_that_inserts_again_still_fails_on_any_other_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+
+    def drop_ssh(row: dict[str, Any], _old: object) -> None:
+        if row["name"] == "firewall":
+            row["data"]["services"].pop("ssh", None)
+
+    fake.store.on_store.append(drop_ssh)
+    with pytest.raises(pytest.fail.Exception) as caught:
+        async with live.restoring(site):
+            await live.delete_module(site, 8)
+    assert "differs from the original after writing it back: - services.ssh" in str(
+        caught.value
+    )
+
+
+async def test_a_restore_that_writes_back_the_same_module_accepts_no_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+    run = live.run_of(lab.client)
+
+    def new_ids(row: dict[str, Any], _old: object) -> None:
+        if row["name"] == "firewall":
+            row["data"]["services"]["ssh"]["ruleLogicalId"] = "rule-id-9"
+
+    with pytest.raises(pytest.fail.Exception) as caught:  # noqa: PT012  # restoring raises as it exits, so the block holds the run it restores
+        async with live.restoring(site):
+            module = await site.read_present()
+            data = copy.deepcopy(cast("dict[str, Any]", module.raw_data))
+            data["firewall_enabled"] = False
+            fake.store.on_store.append(new_ids)
+            await live.write_data(site, module, data)
+    assert "~ services.ssh.ruleLogicalId" in str(caught.value)
+    assert run.noted == []

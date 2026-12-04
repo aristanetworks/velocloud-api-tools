@@ -231,8 +231,9 @@ from pyvelo.core import (
 from pyvelo.core.identity import HubLogicalId, ResolutionError
 from pyvelo.engine.configuration import ALWAYS_SEND_REFS
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
-from pyvelo.engine.diff import Add, Edit, Remove, Set, diff
+from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, diff
 from pyvelo.engine.json import ABSENT
+from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -1182,6 +1183,8 @@ class LiveRun:
     """Each module's raw data as the Orchestrator last answered this run's write with,
     or ``_UNKNOWN``.
     """
+    noted: list[str] = field(default_factory=list[str])
+    """What each restore accepted as the Orchestrator's own on an insert."""
 
     def _check_may_write(self) -> None:
         if not _writer.marked:
@@ -2080,6 +2083,19 @@ def changes_between(
     return diff(root, cast("Json", before), settled, Scope(module=name.value), "exact")
 
 
+def vco_own_on_insert(
+    name: ConfigurationModuleName, before: object, changes: Sequence[Edit]
+) -> tuple[tuple[Edit, ...], tuple[Edit, ...]]:
+    scope = Scope(module=name.value)
+    locator = Locator(schema_of(MODULE_ROOTS[name.value]), cast("Json", before), scope)
+    own: list[Edit] = []
+    rest: list[Edit] = []
+    for change in changes:
+        place = locator.place_at(change.path)
+        (own if place is not None and is_owned(place, scope) else rest).append(change)
+    return tuple(own), tuple(rest)
+
+
 def has_key(value: object, key: str) -> bool:
     """Whether *key* is a key of *value* or of anything inside it."""
     if isinstance(value, dict):
@@ -2305,7 +2321,9 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
     module this run inserted is deleted; one it deleted is inserted again; one
     it wrote gets the original data. Where the module is not as the
     Orchestrator last answered this run (another writer changed, added or
-    removed it) nothing is written and the test fails.
+    removed it) nothing is written and the test fails. A module inserted again
+    may differ from the original only where the engine declares the value the
+    Orchestrator's own (``vco_own_on_insert``); that is noted in ``LiveRun.noted``.
 
     One module that the run was never told of counts as its own: the module
     that an insert left which ended with no answer on what became of it
@@ -2387,6 +2405,15 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
     check(after is not None, f"restore: the {name} module is missing")
     assert after is not None
     changes = changes_between(site.name, original.data, after.raw_data)
+    if after.id_ != original.module_id:
+        own, changes = vco_own_on_insert(site.name, original.data, changes)
+        if own:
+            line = (
+                f"restore: the {name} module was inserted again; the Orchestrator's "
+                f"own on an insert: {describe(own)}"
+            )
+            run.noted.append(line)
+            _print_to_stderr(line)
     check(
         not changes,
         f"restore: the {name} module differs from the original after "
