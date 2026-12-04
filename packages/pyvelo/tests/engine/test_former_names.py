@@ -33,7 +33,15 @@ from pyvelo.engine.schema import MODULE_ROOTS, Keyed, List, Object, schema_of
 from pyvelo.engine.text import key_text
 from pyvelo.engine.writing import document as written_document
 
-from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
+from .document_support import (
+    EDGE_FW,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    qos,
+)
 from .laws import judged
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, documents, strip_secrets
 from .test_alt_key_workflows import NEIGHBORS
@@ -518,12 +526,17 @@ def test_r1_a_rename_keeps_the_item(case: RuleCase) -> None:
 
 def _others(case: RuleCase) -> list[str]:
     items = case.found(case.s)[1]
-    return [
-        selector_of(case.place, items, index, case.scope)
-        for index in range(len(items))
-        if index != case.index
-        and isinstance(item_step(case.place, items, index, case.scope), ItemStep)
-    ]
+    found: list[str] = []
+    for index in range(len(items)):
+        step = item_step(case.place, items, index, case.scope)
+        selector = selector_of(case.place, items, index, case.scope)
+        if (
+            index != case.index
+            and isinstance(step, ItemStep)
+            and selector == key_text(step.key)
+        ):
+            found.append(selector)
+    return found
 
 
 @PROPERTY_SETTINGS
@@ -559,3 +572,16 @@ def test_r2_a_former_name_is_idempotent_from_each_state(case: RuleCase) -> None:
         )
         again = case.read(document, t)
         assert plan_edits(case.root, t, again, case.scope) == ()
+
+
+def test_r2_anchors_only_on_a_rule_its_name_selects() -> None:
+    action: Json = {"type": "port_forwarding"}
+    s: Json = {
+        "inboundV6": [
+            {"name": "a", "match": {}, "action": action, "ruleLogicalId": "1"},
+            {"name": "1", "match": {}, "action": action},
+            {"name": "b", "match": {}, "action": action},
+        ]
+    }
+    case = RuleCase(FIREWALL, Context(EDGE_FW, names=LOOKUP), s, 0, 0, "renamed a")
+    assert _others(case) == ["b"]

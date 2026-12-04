@@ -129,6 +129,23 @@ def key_of(place: Place, item: Json, scope: Scope) -> KeyValue | None:
             return None
 
 
+def held_key(place: Place, item: Json) -> KeyValue | None:
+    """An item's key as its fields hold it, before the key's canonical form."""
+    match _identity(place):
+        case Keyed(key=paths, optional=optional):
+            item_at = _item(place)
+            parts: list[KeyScalar | None] = []
+            for path in paths:
+                found = read_attr(item_at, item, path)
+                value = None if found is None else found[1]
+                parts.append(
+                    value if isinstance(value, str | int | float | bool) else None
+                )
+            return _key(parts, paths, optional)
+        case _:
+            return None
+
+
 def _alt_path(place: Place, item: Json) -> str | None:
     chosen = variant(place, item)
     if chosen is None or not isinstance(chosen.node, Object):

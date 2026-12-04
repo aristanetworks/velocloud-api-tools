@@ -1319,3 +1319,37 @@ def test_a_reset_of_items_or_lists_is_refused(text: str) -> None:
     with pytest.raises(DocumentError) as refused:
         parse_reset(text, QOS)
     assert refused.value.rule == "reset_place"
+
+
+def _v6_rule(name: str, rule_id: str | None) -> dict[str, Json]:
+    ids: dict[str, Json] = {} if rule_id is None else {"ruleLogicalId": rule_id}
+    return {"name": name, "match": {}, "action": {"type": "port_forwarding"}, **ids}
+
+
+@pytest.mark.parametrize("deleted_id", [None, "a"], ids=["plain", "with an id"])
+def test_a_rename_into_a_name_the_document_deletes_sends_only_what_it_states(
+    deleted_id: str | None,
+) -> None:
+    ctx = Context(Scope("edge", "firewall"), names=LOOKUP)
+    stored: Json = {
+        "firewall_enabled": True,
+        "inboundV6": [_v6_rule("x", "x"), _v6_rule("A", deleted_id)],
+    }
+    after: Json = {"inboundV6": {"A": {"_op": "delete"}, "x": {"name": "A"}}}
+    case: ThreeWayCase = (FIREWALL, ctx, {}, after, stored, True)
+    change = _three_way(case)
+    assert change.clashes == ()
+    assert change.payload == {**stored, "inboundV6": [_v6_rule("A", "x")]}
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    assert left == []
+
+
+def test_a_business_policy_rename_into_a_name_the_document_deletes_is_held() -> None:
+    stored = qos(rule("x", ruleLogicalId="x"), rule("A"))
+    after = _rules({"A": {"_op": "delete"}, "x": {"name": "A"}})
+    case: ThreeWayCase = (QOS, CTX, {}, after, stored, True)
+    change = _three_way(case)
+    assert change.clashes == ()
+    assert qos_rules(change.payload) == [rule("A", ruleLogicalId="x")]
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    assert left == []
