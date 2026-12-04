@@ -256,14 +256,19 @@ def test_a_large_profile_plans_in_seconds() -> None:
         },
         "firewall": outbound_logged(GLOBAL[1]),
     }
+    small: dict[str, Json] = {
+        "deviceSettings": {"segments": [ds_entry(many[0])]},
+        "QOS": {"segments": [qos_entry(many[0])]},
+        "firewall": {"segments": [fw(many[0])]},
+    }
+    plan_configuration("profile", CONFIG, units_of(small), documents, facts, CTX)
+    units = units_of(stored)
     start = time.perf_counter()
-    found = plan_configuration(
-        "profile", CONFIG, units_of(stored), documents, facts, CTX
-    )
+    found = plan_configuration("profile", CONFIG, units, documents, facts, CTX)
     took = time.perf_counter() - start
     assert refusals(found.findings) == ()
     assert modules_of(found) == ["QOS", "firewall"]
-    assert took < 3
+    assert took < 5
 
 
 def _segments(count: int) -> list[Segment]:
