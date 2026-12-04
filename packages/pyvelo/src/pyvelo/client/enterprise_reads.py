@@ -1,11 +1,15 @@
 """An enterprise's objects, records and configurations read, and their save planned."""
 
+import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
+from pydantic import MISSING
+
 from pyvelo.client.engine_save import ConfigurationRead, read_configuration
+from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.enums.enterprise import (
     EnterpriseNetworkSegmentsParamsWith,
     EnterpriseServicesParamsWith,
@@ -14,8 +18,15 @@ from pyvelo.client.enums.enterprise import (
 )
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.configuration import (
+    Configuration,
+    EnterpriseConfiguration,
+    EnterpriseConfigurationProfile,
+)
+from pyvelo.client.schemas.edge import Site
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
+    GetEnterpriseEdgeListItem,
     GetEnterpriseNetworkSegments,
     GetEnterpriseServices,
     GetObjectGroups,
@@ -49,9 +60,8 @@ _NO_CONFIGURATIONS: Final[Mapping[ModuleTarget, Mapping[str, Json]]] = MappingPr
 )
 
 
-def _enterprise(request: object, enterprise_id: int | None) -> None:
-    if enterprise_id is not None:
-        request.enterprise_id = enterprise_id  # pyright: ignore[reportAttributeAccessIssue] (every listing request has the field)
+def _enterprise(enterprise_id: int | None) -> int | MISSING:
+    return MISSING if enterprise_id is None else enterprise_id
 
 
 async def _rows_of(
@@ -59,15 +69,18 @@ async def _rows_of(
 ) -> list[Json]:
     held = OBJECT_KINDS[kind]
     if held.family == "service":
-        services = GetEnterpriseServices(type_=EnterpriseServiceType(held.type_text))
-        _enterprise(services, enterprise_id)
+        services = GetEnterpriseServices(
+            type_=EnterpriseServiceType(held.type_text),
+            enterprise_id=_enterprise(enterprise_id),
+        )
         return cast("list[Json]", await client.get_enterprise_service_rows(services))
     if held.family == "object_group":
-        groups = GetObjectGroups(type_=ObjectGroupType(held.type_text))
-        _enterprise(groups, enterprise_id)
+        groups = GetObjectGroups(
+            type_=ObjectGroupType(held.type_text),
+            enterprise_id=_enterprise(enterprise_id),
+        )
         return cast("list[Json]", await client.get_object_group_rows(groups))
-    segments = GetEnterpriseNetworkSegments()
-    _enterprise(segments, enterprise_id)
+    segments = GetEnterpriseNetworkSegments(enterprise_id=_enterprise(enterprise_id))
     return cast(
         "list[Json]", await client.get_enterprise_network_segment_rows(segments)
     )
@@ -96,8 +109,8 @@ async def object_usage(
                 EnterpriseServicesParamsWith.CONFIGURATION,
                 EnterpriseServicesParamsWith.EDGE_USAGE,
             ],
+            enterprise_id=_enterprise(enterprise_id),
         )
-        _enterprise(request, enterprise_id)
         for row in await client.get_enterprise_service_rows(request):
             if row.get("id") == object_id:
                 users = [
@@ -108,9 +121,9 @@ async def object_usage(
         return ()
     if held.family == "segment":
         segments = GetEnterpriseNetworkSegments(
-            with_=[EnterpriseNetworkSegmentsParamsWith.PROFILE_COUNT]
+            with_=[EnterpriseNetworkSegmentsParamsWith.PROFILE_COUNT],
+            enterprise_id=_enterprise(enterprise_id),
         )
-        _enterprise(segments, enterprise_id)
         for row in await client.get_enterprise_network_segment_rows(segments):
             count = row.get("profileCount")
             if row.get("id") == object_id and isinstance(count, int) and count:
@@ -166,23 +179,67 @@ async def _names(
     return registry
 
 
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _record(
+    held: int | None | MISSING,
+    logical: uuid.UUID | None | MISSING,
+    name: str | None | MISSING,
+    description: str | None | MISSING,
+) -> dict[str, Json]:
+    return {
+        "id": held if isinstance(held, int) else None,
+        "logicalId": str(logical) if isinstance(logical, uuid.UUID) else None,
+        "name": _text(name),
+        "description": _text(description),
+    }
+
+
+def _profile_record(profile: EnterpriseConfigurationProfile) -> Json:
+    return _record(profile.id_, profile.logical_id, profile.name, profile.description)
+
+
+def _edge_record(edge: GetEnterpriseEdgeListItem) -> Json:
+    record = _record(edge.id_, edge.logical_id, edge.name, edge.description)
+    configuration = edge.configuration
+    profile = (
+        configuration.enterprise if isinstance(configuration, Configuration) else None
+    )
+    licenses = edge.licenses if isinstance(edge.licenses, list) else []
+    record["profile"] = (
+        _text(profile.name) if isinstance(profile, EnterpriseConfiguration) else None
+    )
+    record["model"] = _text(edge.model_number)
+    record["license"] = _text(licenses[0].name) if licenses else None
+    if isinstance(edge.site, Site):
+        record["site"] = cast("Json", edge.site.model_dump(mode="json", by_alias=True))
+    return record
+
+
 async def _records(client: VcoClientProtocol, enterprise_id: int | None) -> Json:
-    request = GetEnterpriseConfigurations()
-    _enterprise(request, enterprise_id)
-    profiles = await client.get_enterprise_configuration_rows(request)
-    edges = GetEnterpriseEdgeList()
-    _enterprise(edges, enterprise_id)
-    listed = await client.get_enterprise_edge_list(edges)
-    held: list[Json] = [
-        {key: row[key] for key in ("id", "logicalId", "name") if key in row}
-        for row in profiles
-    ]
-    made: list[Json] = [
-        {"id": edge.id_, "logicalId": str(edge.logical_id), "name": edge.name}
-        for edge in listed
-        if isinstance(edge.id_, int) and isinstance(edge.name, str)
-    ]
-    return {"profiles": held, "edges": made}
+    profiles = await client.get_enterprise_configurations(
+        GetEnterpriseConfigurations(enterprise_id=_enterprise(enterprise_id))
+    )
+    edges = await client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(
+            with_=[
+                GetEnterpriseEdgeListWith.CONFIGURATION,
+                GetEnterpriseEdgeListWith.LICENSES,
+                GetEnterpriseEdgeListWith.SITE,
+            ],
+            enterprise_id=_enterprise(enterprise_id),
+        )
+    )
+    return {
+        "profiles": [_profile_record(p) for p in profiles if isinstance(p.id_, int)],
+        "edges": [
+            _edge_record(e)
+            for e in edges
+            if isinstance(e.id_, int) and isinstance(e.name, str)
+        ],
+    }
 
 
 def _edges_named(creates: Json) -> bool:

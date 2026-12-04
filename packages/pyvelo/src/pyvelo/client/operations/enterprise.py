@@ -198,17 +198,6 @@ class EnterpriseMixin(Protocol):
         )
 
     @domain_tag(CONFIG)
-    async def get_enterprise_configuration_rows(
-        self: VcoClientBaseProtocol,
-        request: GetEnterpriseConfigurations,
-    ) -> list[dict[str, Any]]:
-        """List the configuration profiles, each as the JSON object it came as."""
-        rows = await self.portal_list(
-            "enterprise/getEnterpriseConfigurations", request, _Row
-        )
-        return [row.root for row in rows]
-
-    @domain_tag(CONFIG)
     async def get_enterprise_services(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseServices,

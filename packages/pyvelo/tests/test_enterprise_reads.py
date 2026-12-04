@@ -10,10 +10,13 @@ from pyvelo.client.enterprise_reads import (
 )
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas import NetworkSegment
+from pyvelo.client.schemas.edge import CreateEdge, Site
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseService,
     InsertEnterpriseService,
 )
+from pyvelo.client.schemas.profiles import CreateProfile
+from pyvelo.core.enums import ModelNumber
 from pyvelo.engine.contracts import CallStep, ModuleStep, ObjectStep, placeholder
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
@@ -285,4 +288,40 @@ async def test_objects_stated_as_the_store_holds_them_plan_nothing() -> None:
     }
     planned = await plan_enterprise_save(client, None, objects=objects)
     assert refusals(planned.plan.findings) == ()
+    assert planned.plan.rounds == ()
+
+
+async def test_creates_stated_as_the_vco_made_them_plan_nothing() -> None:
+    client = _client((P1, "P1"))
+    client.store.object_store.template = P1
+    client.store.object_store.licenses = [
+        {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
+    ]
+    profile = await client.create_enterprise_profile(
+        CreateProfile(name="Branch", description="new branch")
+    )
+    _ = await client.create_edge(
+        CreateEdge(
+            configuration_id=profile.id_,
+            name="Store-9",
+            model_number=ModelNumber.EDGE6_X0,
+            edge_license_id=9,
+            description="till",
+            site=Site(name="Store 9", city="Leeds"),
+        )
+    )
+    creates: Any = {
+        "profiles": {"Branch": {"description": "new branch"}},
+        "edges": {
+            "Store-9": {
+                "profile": "Branch",
+                "model": "edge6X0",
+                "license": "Standard",
+                "description": "till",
+                "site": {"name": "Store 9", "city": "Leeds"},
+            }
+        },
+    }
+    planned = await plan_enterprise_save(client, None, creates=creates)
+    assert planned.plan.findings == ()
     assert planned.plan.rounds == ()

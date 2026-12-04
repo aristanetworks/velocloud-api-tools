@@ -66,7 +66,10 @@ def _flat_refs(refs: object) -> list[dict[str, Any]]:
 
 
 class ObjectStore:
-    """Services, object groups, segments, profiles and edges, as the VCO answers."""
+    """Services, object groups, segments, profiles and edges, as the VCO answers.
+
+    A write is numbered once its required keys are given, even when then refused.
+    """
 
     store: Tables
     template: int | None
@@ -130,6 +133,7 @@ class ObjectStore:
             "configuration/deleteConfiguration": self._delete_configuration,
             "edge/edgeProvision": self._provision_edge,
             "edge/deleteEdge": self._delete_edge,
+            "enterprise/getEnterpriseEdgeList": self._list_edges,
             "license/getEnterpriseEdgeLicenses": self._list_licenses,
         }
 
@@ -268,6 +272,7 @@ class ObjectStore:
         path = "enterprise/updateEnterpriseService"
         object_id = self._required(params, "id", path)
         update: dict[str, Any] = self._required(params, "_update", path)
+        self._write()
         row = self._object(_SERVICE, object_id)
         if row is None:
             raise self._validation(
@@ -275,7 +280,6 @@ class ObjectStore:
                 f"service not found with ID: {object_id}",
                 "UPDATE_ENTERPRISE_SERVICE_0005",
             )
-        self._write()
         if "data" not in update:
             if row["type"] == "dns":
                 raise self._refused("DNS service requires at least one server")
@@ -288,6 +292,7 @@ class ObjectStore:
         return {"rows": 1}
 
     def _delete_service(self, params: dict[str, Any]) -> object:
+        self._write()
         object_id = params.get("id")
         if object_id is None and "logicalId" in params:
             object_id = next(
@@ -304,7 +309,6 @@ class ObjectStore:
                 f"service not found with ID: {object_id}",
                 "DELETE_ENTERPRISE_SERVICE_0003",
             )
-        self._write()
         if self._users(cast("int", object_id)):
             raise self._refused(
                 "unable to delete, enterprise service is used by other configurations",
@@ -346,9 +350,9 @@ class ObjectStore:
         name: str = self._required(params, "name", path)
         type_: str = params.get("type") or "address_group"
         data = self._required(params, "data", path)
+        self._write()
         if type_ not in _GROUP_TYPES:
             raise self._validation("type", f"unknown object group type {type_}")
-        self._write()
         if self._named(_GROUP, type_, name):
             raise self._refused("Name must be Unique")
         row = self._new_object(_GROUP, type_, name, data, params.get("description"))
@@ -449,10 +453,10 @@ class ObjectStore:
         path = "enterprise/updateEnterpriseNetworkSegment"
         object_id = self._required(params, "id", path)
         update: dict[str, Any] = self._required(params, "_update", path)
+        self._write()
         row = self._object(_SEGMENT, object_id)
         if row is None:
             raise self._validation("id", f"segment not found with ID: {object_id}")
-        self._write()
         data = update.get("data")
         if data is not None:
             sent = cast("dict[str, Any]", data).get("segmentId")
@@ -553,20 +557,28 @@ class ObjectStore:
         model = self._required(params, "modelNumber", path)
         _ = self._required(params, "edgeLicenseId", path)
         name = params.get("name")
+        self._write()
         if profile not in self.store.configurations:
             raise self._validation("configurationId", f"no configuration {profile}")
-        self._write()
         if name is not None and any(
             e["name"] == name for e in self.store.edges.values()
         ):
             raise self._validation("name", "Name must be unique")
         edge_id = self._new_id()
+        site = params.get("site")
         self.store.edges[edge_id] = {
             "id": edge_id,
             "logicalId": _logical_id(edge_id),
             "name": name,
             "cluster": None,
             "modelNumber": model,
+            "description": params.get("description"),
+            "edgeLicenseId": params["edgeLicenseId"],
+            "site": {
+                "id": edge_id,
+                "logicalId": _logical_id(edge_id),
+                **(copy.deepcopy(site) if isinstance(site, dict) else {}),
+            },
         }
         config_id = self._new_id()
         self.store.configurations[config_id] = {
@@ -577,6 +589,33 @@ class ObjectStore:
         }
         self.store.stacks[edge_id] = (config_id, profile)
         return {"id": edge_id, "activationKey": f"KEY-{edge_id}"}
+
+    def _edge_row(self, edge: Mapping[str, Any], with_: object) -> dict[str, Any]:
+        keys = ("id", "logicalId", "name", "modelNumber", "description")
+        row = {k: edge[k] for k in keys if edge.get(k) is not None}
+        named = cast("list[str]", with_)
+        stack = self.store.stacks.get(edge["id"])
+        profile = None if stack is None else self.store.configurations.get(stack[1])
+        if "configuration" in named and profile is not None:
+            row["configuration"] = {
+                "enterprise": {"id": profile["id"], "name": profile.get("name")}
+            }
+        if "licenses" in named:
+            row["licenses"] = [
+                copy.deepcopy(held)
+                for held in self.licenses
+                if held.get("id") == edge.get("edgeLicenseId")
+            ]
+        if "site" in named:
+            row["site"] = copy.deepcopy(edge.get("site"))
+        return row | self._enterprise()
+
+    def _list_edges(self, params: dict[str, Any]) -> object:
+        with_ = params.get("with") or []
+        return {
+            "metaData": {"more": False, "limit": params.get("limit")},
+            "data": [self._edge_row(e, with_) for e in self.store.edges.values()],
+        }
 
     def _delete_edge(self, params: dict[str, Any]) -> object:
         edge_id = self._required(params, "id", "edge/deleteEdge")

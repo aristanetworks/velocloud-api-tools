@@ -403,7 +403,7 @@ def _template(client: MockVcoClient) -> None:
         {
             "id": TEMPLATE,
             "name": "Enterprise Template",
-            "logicalId": "template",
+            "logicalId": "00000000-0000-0000-0000-000000000032",
             "modules": [
                 {"id": 51, "name": "deviceSettings", "data": {"segments": []}},
                 {"id": 52, "name": "QOS", "data": {"segments": []}},
@@ -425,14 +425,14 @@ async def test_a_new_profile_is_a_clone_of_the_enterprise_template() -> None:
     )
     config = client.store.configurations[made.id_]
     assert (config["name"], config["description"]) == ("Branch-2", "new")
-    assert config["logicalId"] != "template"
+    assert config["logicalId"] != "00000000-0000-0000-0000-000000000032"
     modules = [
         r for r in client.store.rows.values() if r["configurationId"] == made.id_
     ]
     assert sorted(m["name"] for m in modules) == ["QOS", "deviceSettings"]
     assert {m["id"] for m in modules}.isdisjoint({51, 52})
-    rows = await client.get_enterprise_configuration_rows(GetEnterpriseConfigurations())
-    assert {r["name"] for r in rows} == {"Enterprise Template", "Branch-2"}
+    listed = await client.get_enterprise_configurations(GetEnterpriseConfigurations())
+    assert {p.name for p in listed} == {"Enterprise Template", "Branch-2"}
     gone = await client.delete_enterprise_profile(DeleteConfiguration(id_=made.id_))
     assert gone.rows == 1
     assert made.id_ not in client.store.configurations

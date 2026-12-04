@@ -49,7 +49,6 @@ if TYPE_CHECKING:
     from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
     from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
-    from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
     from pyvelo.config.state import ConfigState
     from pyvelo.core import ConfigContext, RowsModifiedConfirmation
     from pyvelo.engine.configuration import Unit
@@ -310,13 +309,6 @@ class MockVcoClient(VcoClient):
     ) -> Sequence[GetEnterpriseEdgesItem]:
         self.calls.append(("get_enterprise_edges", request))
         return self._edges
-
-    @override
-    async def get_enterprise_configurations(
-        self, request: GetEnterpriseConfigurations
-    ) -> Sequence[EnterpriseConfigurationProfile]:
-        self.calls.append(("get_enterprise_configurations", request))
-        return []
 
     @override
     async def get_enterprise_network_segments(

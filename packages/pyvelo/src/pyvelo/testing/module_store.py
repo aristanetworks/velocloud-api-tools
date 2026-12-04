@@ -299,7 +299,6 @@ class ModuleStore:
             "edge/getEdgeConfigurationModules": self._get_edge_configuration_modules,
             "enterprise/getEnterpriseServices": self._get_enterprise_services,
             "enterprise/getSecurityObjects": self._get_security_objects,
-            "enterprise/getEnterpriseEdgeList": self._get_enterprise_edge_list,
         }
         for role, suffix in _ROLES.items():
             for enable in (True, False):
@@ -634,20 +633,6 @@ class ModuleStore:
             for obj in self.objects.values()
             if obj["object"] == _SERVICE_OBJECT and kind in (None, obj["type"])
         ]
-
-    def _get_enterprise_edge_list(self, params: dict[str, Any]) -> object:
-        return {
-            "metaData": {"more": False, "limit": params.get("limit")},
-            "data": [
-                {
-                    key: edge[key]
-                    for key in ("id", "logicalId", "name")
-                    if edge[key] is not None
-                }
-                | self._enterprise_key()
-                for edge in self.edges.values()
-            ],
-        }
 
     def _get_edge(self, params: dict[str, Any]) -> object:
         edge_id: int = _required(params, "id", "edge/getEdge")
