@@ -14,6 +14,7 @@ from pyvelo.engine.diff import (
     Replace,
     Set,
     diff,
+    diff_at,
     differs,
 )
 from pyvelo.engine.grammar import selector_step
@@ -51,6 +52,7 @@ from pyvelo.engine.pairing import (
     key_of,
     pairs_alone,
 )
+from pyvelo.engine.parsed import Fields
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, Scope, entry_place, item_place
 from pyvelo.engine.reading import read_added, read_field, read_item
@@ -450,7 +452,43 @@ class _Unit:
             found.clear()
             found.update(ranked)
 
-    def write(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
+    def write(self, at: At, op: Write) -> object:
+        found = self.written(at, op)
+        anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
+        while anchor is not None:
+            if anchor.key is None:
+                self.reread(at, anchor)
+            anchor = anchor.parent
+        return found
+
+    def reread(self, at: At, anchor: _Anchor) -> None:
+        """Read the item at *anchor* whole where a choice or family move states it."""
+        try:
+            found = Path(self.found(anchor))
+        except _Stale:
+            return
+        scope = self.unit.scope
+        here = Place(found, cast("List", anchor.place.node).item, None)
+        if not choices.declared(here, scope):
+            return
+        stored, item = self.stored_at(found), self.json_at(found)
+        if not (is_dict(stored) and is_dict(item)):
+            return
+        stated = written_value(here, stored, item, scope)
+        if not isinstance(stated, Fields) or not (
+            choices.chosen_of(here, scope, stated)
+            or choices.moved_family(here, scope, stated, stored)
+        ):
+            return
+        profile = profile_counterpart(
+            anchor.place, anchor.profile(), AtStep(0), item, scope
+        )
+        read = read_item(here, stated, stored, profile, self.ctx)
+        quiet = replace(at, defaults=())
+        for edit in diff_at(here, item, read, scope, "exact"):
+            self.change(quiet, edit)
+
+    def written(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
         self._open()
         args, options = op.args, op.options
         match op.what:
@@ -1096,6 +1134,11 @@ class Draft:
                 root, edits.get(key, ()), unit.raw, scope, pins=self._pins.get(key, ())
             )
         return copy_json(self._documents[key])
+
+    def working(self, key: UnitKey) -> Json:
+        """The unit's JSON as the draft holds it, which its document reads back to."""
+        _ = self._ended()
+        return copy_json(self._units[key].working())
 
     def documents(self) -> Mapping[UnitKey, Json]:
         keys = dict.fromkeys((*self._ended(), *self._pins))

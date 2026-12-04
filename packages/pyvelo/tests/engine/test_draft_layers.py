@@ -85,8 +85,10 @@ def c6_holds(d: Draft, key: UnitKey, root: Object, raw: Json, profile: Json) -> 
     edits = d.edits().get(key, ())
     ctx = Context(scope, ABSENT if profile is None else copy_json(profile))
     reading = read_document(root, d.as_document(key), raw, ctx=ctx)
-    working = apply(root, edits, copy_json(raw), scope)
+    working = d.working(key)
     assert same_json(reading.value, working), diff(root, working, reading.value, scope)
+    applied = apply(root, edits, copy_json(raw), scope)
+    assert not diff(root, applied, reading.value, scope)
     assert set(reading.pins) == set(d.pins().get(key, ()))
     if not d.pins().get(key):
         assert _by_path(diff(root, raw, reading.value, scope)) == _by_path(edits)

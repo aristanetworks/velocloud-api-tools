@@ -8,6 +8,7 @@ from pyvelo.client.models.configuration.device_settings.root import LoopbackInte
 from pyvelo.client.models.configuration.firewall import FirewallOutboundRule
 from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
 from pyvelo.client.models.configuration.qos import QosSegment
+from pyvelo.client.models.configuration.qos.common import RouteType
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.enterprise import DomainAddressEntry
 from pyvelo.client.schemas.enterprise import AddressObjectGroup
@@ -868,3 +869,37 @@ def test_an_item_replaced_by_one_of_the_same_key_reads_as_its_document_states() 
     root, scope = schema_of(QosData[Profile]), Scope("profile", "QOS")
     reading = read_document(root, d.as_document(QOS_PROFILE), raw, ctx=Context(scope))
     assert plan_edits(root, raw, reading, scope) == d.edits()[QOS_PROFILE]
+
+
+EDGE_QOS = UnitKey("QOS", "edge")
+
+
+@pytest.mark.parametrize("route_type", ["edge2Cloud", "edge2Edge"])
+def test_a_route_type_set_on_a_stored_rule_reads_back_as_exact_json(
+    route_type: RouteType,
+) -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
+        rule_a = items(q.segment("Global Segment").rules)["a"]
+        rule_a.action.route_type = route_type
+        held = value_of(rule_a.action).model_dump(by_alias=True, exclude_unset=True)
+        assert held["edge2DataCenterRouteAction"] == {"routeCfg": {}}
+    c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, {})
+
+
+def test_a_route_type_set_on_an_added_rule_reads_back_as_exact_json() -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
+        rules = q.segment("Global Segment").rules
+        rules.append(value_of(rules[0]).model_copy(update={"name": "b"}))
+        items(rules)["b"].action.route_type = "edge2Cloud"
+    c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, {})
+
+
+def test_a_field_set_beside_a_route_type_keeps_the_rule_read_back() -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
+        rule_a = items(q.segment("Global Segment").rules)["a"]
+        rule_a.action.route_type = "edge2Cloud"
+        rule_a.match.source_ip = "10.0.0.1"
+    c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, {})

@@ -42,7 +42,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 from .document_support import EDGE_QOS, QOS, css_config, qos
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
-from .test_draft_layers import c6_holds, reads_back
+from .test_draft_layers import reads_back
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
 from .test_target_lists import rule
@@ -1024,25 +1024,11 @@ def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> N
     strict=True,
     raises=AssertionError,
     reason="a rule moved to one address family that keeps an address of the "
-    "other, set in a draft: the reading drops the address the document does not "
-    "state, the draft keeps it",
+    "other, set in a draft: the draft drops the address as the reading does, and "
+    "its document states that removal as the default, which the reading keeps",
 )
 def test_a_drafted_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
     raw = qos(rule("a", match={"sipV6": "2001:db8::1"}))
     with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
         items(q.segment("Global Segment").rules)["a"].match.ip_version = "IPv4"
     reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, {})
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a route type set on a stored rule: the reading merges the choice's "
-    "empty routeCfg object into the stored data center route action, which the "
-    "diff counts as no change and the draft does not hold",
-)
-def test_a_route_type_set_in_a_draft_reads_back_as_exact_json() -> None:
-    raw = qos(rule("a"))
-    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        items(q.segment("Global Segment").rules)["a"].action.route_type = "edge2Cloud"
-    c6_holds(d, UnitKey("QOS", "edge"), schema_of(QosData[Edge]), raw, {})
