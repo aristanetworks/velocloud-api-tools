@@ -2,7 +2,6 @@ import functools
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from ipaddress import IPv6Interface
 from types import MappingProxyType
 from typing import cast
 
@@ -15,6 +14,7 @@ from pyvelo.engine.annotations import (
     OwnOrder,
     Readded,
     ServerOwned,
+    ipv6_text,
 )
 from pyvelo.engine.json import (
     ABSENT,
@@ -190,13 +190,6 @@ def is_readded(place: Place, scope: Scope) -> bool:
     return _matches_any(place.path, _rules(scope).readded)
 
 
-def _ipv6(text: str) -> str:
-    try:
-        return str(IPv6Interface(text))
-    except ValueError:
-        return text
-
-
 def written_form(field: Field, value: Json) -> Json:
     """*value* in the form *field*'s ``Equivalent`` gives, as it is sent."""
     equivalent = field.annotation(Equivalent)
@@ -206,9 +199,7 @@ def written_form(field: Field, value: Json) -> Json:
 def canon(place: Place, value: Json, scope: Scope) -> Json:
     equivalent = None if place.field is None else place.field.annotation(Equivalent)
     out = value if equivalent is None else equivalent.canon(value)
-    if isinstance(out, str) and _rules(scope).ipv6:
-        return _ipv6(out)
-    return out
+    return ipv6_text(out) if _rules(scope).ipv6 else out
 
 
 def new_item_id_field(obj: Object) -> Field | None:

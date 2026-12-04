@@ -11,7 +11,7 @@ from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.engine import normalize as normalize_module
-from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
+from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned, ipv6_text
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.legacy import context_default
 from pyvelo.engine.normalize import (
@@ -116,6 +116,7 @@ def test_two_spellings_of_an_ipv6_address_are_one() -> None:
     assert canon(place, "2001:db8:0:0::1/64", PROFILE) == canon(
         place, "2001:db8::1/64", PROFILE
     )
+    assert canon(place, "2001:DB8:0::1", PROFILE) == ipv6_text("2001:DB8:0::1")
     assert canon(place, "not an address", PROFILE) == "not an address"
     assert canon(place, "2001:db8:0:0::1/64", Scope()) == "2001:db8:0:0::1/64"
 
