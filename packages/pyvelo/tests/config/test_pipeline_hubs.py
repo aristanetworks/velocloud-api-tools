@@ -112,7 +112,7 @@ async def test_a_hub_added_to_a_new_segment_is_written_enabled_and_its_row_writt
     fresh = await pipeline.apply(
         await pipeline.load_profile(CONFIG), GUEST_WITH_HUB, at="deviceSettings"
     )
-    assert pipeline.plan(fresh).plan.rounds == ()
+    assert (await pipeline.plan(fresh)).plan.rounds == ()
 
 
 async def test_a_hub_in_use_removed_is_refused_naming_its_edges_and_nothing_is_sent() -> (  # noqa: E501 (a long test name)
@@ -218,7 +218,7 @@ async def test_a_qos_rule_backhauling_to_a_hub_writes_the_hubs_row_with_the_rule
     state = await pipeline.apply(
         await pipeline.load_profile(CONFIG), document, at="QOS"
     )
-    ((step,),) = pipeline.plan(state).plan.rounds
+    ((step,),) = (await pipeline.plan(state)).plan.rounds
     assert isinstance(step, ModuleStep)
     client.store.requests.clear()
     result = await pipeline.save(state)

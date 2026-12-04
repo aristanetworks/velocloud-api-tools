@@ -98,7 +98,7 @@ async def test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_not
     assert stored[2]["ruleLogicalId"]
     fresh = await pipeline.apply(await pipeline.load(EDGE_ID), added, at="firewall")
     assert fresh.units["firewall"].raw == stored_data(client, "edge", "firewall")
-    assert pipeline.plan(fresh).plan.rounds == ()
+    assert (await pipeline.plan(fresh)).plan.rounds == ()
 
 
 async def test_a_failed_write_is_the_failed_step_and_the_later_modules_are_not_sent() -> (  # noqa: E501 (a long test name)
@@ -110,7 +110,7 @@ async def test_a_failed_write_is_the_failed_step_and_the_later_modules_are_not_s
         await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
     )
     state = await pipeline.apply(state, VOICE_5, at="QOS")
-    steps = [s for r in pipeline.plan(state).plan.rounds for s in r]
+    steps = [s for r in (await pipeline.plan(state)).plan.rounds for s in r]
     assert len(steps) == 2
     client.store.fail_writes = {1}
     client.store.requests.clear()
@@ -190,7 +190,7 @@ async def test_another_writer_between_the_guard_and_the_write_is_a_conflict() ->
         await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
     )
     state = await pipeline.apply(state, VOICE_5, at="QOS")
-    ((first, second),) = pipeline.plan(state).plan.rounds
+    ((first, second),) = (await pipeline.plan(state)).plan.rounds
     assert isinstance(first, ModuleStep)
     update = client.update_configuration_module
     changed: list[bool] = []
@@ -279,7 +279,7 @@ async def test_an_insert_whose_answer_was_lost_is_found_by_the_next_save() -> No
     assert isinstance(result.failed[1], httpx.TimeoutException)
     client.store.requests.clear()
     again = await pipeline.apply(await pipeline.load(EDGE_ID), DENY_B, at="firewall")
-    assert pipeline.plan(again).plan.rounds == ()
+    assert (await pipeline.plan(again)).plan.rounds == ()
     assert (await pipeline.save(again)).ok
     assert writes(client) == []
 

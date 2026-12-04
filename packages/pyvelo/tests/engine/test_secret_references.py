@@ -74,7 +74,7 @@ async def test_a_secret_set_in_a_draft_is_a_reference_in_its_document() -> None:
 
 async def test_a_reference_is_filled_only_in_the_request_sent() -> None:
     client, pipeline, state = await drafted()
-    planned = pipeline.plan(state)
+    planned = await pipeline.plan(state)
     assert community(settings_step(planned).data) == community(
         state.documents["deviceSettings"]
     )
@@ -128,7 +128,7 @@ async def test_a_stored_encrypted_value_restated_applies_and_plans_no_write() ->
     state = await pipeline.load_profile(CONFIG)
     restated: Json = {"snmp": {"snmpv2c": {"community": ENCRYPTED}}}
     state = await pipeline.apply(state, restated, at="deviceSettings")
-    assert pipeline.plan(state).plan.rounds == ()
+    assert (await pipeline.plan(state)).plan.rounds == ()
 
 
 async def test_a_list_of_secrets_set_in_a_draft_holds_a_reference_per_item() -> None:

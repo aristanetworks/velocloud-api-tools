@@ -117,7 +117,7 @@ async def main() -> None:
             },
             at="firewall",
         )
-        planned = pipeline.plan(state)  # reads nothing, sends nothing
+        planned = await pipeline.plan(state)  # reads as save does, sends nothing
         print(planned.plan.rounds)
         result = await pipeline.save(state, expect=planned)
         print(result.ok, dict(result.lost))

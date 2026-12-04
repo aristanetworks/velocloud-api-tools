@@ -48,7 +48,7 @@ async def test_no_secret_read_or_set_is_in_the_state_the_plan_or_the_result() ->
         snmp.v2c.enabled = False
     state = draft.state
     assert state is not None
-    planned = pipeline.plan(state)
+    planned = await pipeline.plan(state)
     result = await pipeline.save(state)
     assert result.ok
     assert [(s["community"], s["enabled"]) for s in snmp_sent(client)] == [(NEW, False)]
@@ -63,7 +63,7 @@ async def test_a_mask_in_a_document_is_no_edit() -> None:
     state = await pipeline.apply(
         await pipeline.load_profile(CONFIG), masked, at="deviceSettings"
     )
-    assert pipeline.plan(state).plan.rounds == ()
+    assert (await pipeline.plan(state)).plan.rounds == ()
     beside: Json = {"snmp": {"snmpv2c": {"community": MASK, "enabled": False}}}
     state = await pipeline.apply(
         await pipeline.load_profile(CONFIG), beside, at="deviceSettings"
@@ -102,7 +102,7 @@ async def test_no_ref_row_secret_is_in_the_state_the_plan_or_the_result() -> Non
         snmp.v2c.enabled = False
     state = draft.state
     assert state is not None
-    planned = pipeline.plan(state)
+    planned = await pipeline.plan(state)
     result = await pipeline.save(state)
     assert result.ok
     assert [s.step.refs for s in result.sent if isinstance(s.step, ModuleStep)] != []

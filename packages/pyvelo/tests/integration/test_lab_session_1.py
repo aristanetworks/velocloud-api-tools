@@ -74,8 +74,8 @@ def loader_of(
     return load
 
 
-def rounds_of(pipeline: ConfigPipeline, state: ConfigState) -> int:
-    return len(pipeline.plan(state).plan.rounds)
+async def rounds_of(pipeline: ConfigPipeline, state: ConfigState) -> int:
+    return len((await pipeline.plan(state)).plan.rounds)
 
 
 def segment_of(state: ConfigState, module: str) -> str | None:
@@ -147,7 +147,7 @@ async def settled(
 ) -> None:
     state = await applied(pipeline, await load(), documents)
     check(
-        rounds_of(pipeline, state) == 0,
+        (await rounds_of(pipeline, state)) == 0,
         f"{label}: a fresh load with the same document still plans a write",
     )
 
@@ -210,7 +210,7 @@ async def test_l0_each_module_exported_from_the_profile_and_the_edge_plans_nothi
                 rules = sorted({finding.rule for finding in refused.findings})
                 planned.append(f"{layer} {module} refused {rules}")
                 continue
-            count = rounds_of(pipeline, done)
+            count = await rounds_of(pipeline, done)
             record(capsys, f"L0 {layer} {module}: {count} rounds")
             if count:
                 planned.append(f"{layer} {module} plans {count} rounds")
@@ -251,7 +251,7 @@ async def test_l1_the_edges_firewall_module_deleted_is_inserted_again(
         exported = named(root, unit.raw, Scope("edge", "firewall"))
         await delete_module(site, unit.id)
         state = await pipeline.apply(await load(), exported, at="firewall")
-        steps = [s for each in pipeline.plan(state).plan.rounds for s in each]
+        steps = [s for each in (await pipeline.plan(state)).plan.rounds for s in each]
         check(
             any(isinstance(s, ModuleStep) and s.insert for s in steps),
             "L1 insert: the plan does not insert the firewall module",
@@ -298,7 +298,7 @@ async def test_l3_a_rate_limit_made_local_on_the_edge_and_inherited_again(
             assert state is not None
             sent = [
                 s
-                for each in pipeline.plan(state).plan.rounds
+                for each in (await pipeline.plan(state)).plan.rounds
                 for s in each
                 if isinstance(s, ModuleStep) and s.module == "QOS"
             ]
@@ -332,7 +332,7 @@ async def test_l4_a_policy_rule_inserted_with_a_position_applied_twice_plans_not
         _ = await saved(pipeline, state, "L4")
         again = await pipeline.apply(await load(), document, at="QOS")
         again = await pipeline.apply(again, document, at="QOS")
-        check(rounds_of(pipeline, again) == 0, "L4: the second plan has rounds")
+        check((await rounds_of(pipeline, again)) == 0, "L4: the second plan has rounds")
 
 
 @pytest.mark.live_write
@@ -360,7 +360,10 @@ async def test_l5_an_ipv6_destination_in_another_form_plans_nothing_after_save(
             "Json", in_segment("firewall", segment, {synthetic_name(): body})
         )
         state = await pipeline.apply(await load(), document, at="firewall")
-        check(rounds_of(pipeline, state) == 1, "L5: the first plan is not one write")
+        check(
+            (await rounds_of(pipeline, state)) == 1,
+            "L5: the first plan is not one write",
+        )
         _ = await saved(pipeline, state, "L5")
         await settled(pipeline, load, {"firewall": document}, "L5")
 
@@ -375,13 +378,13 @@ def guest_of(state: ConfigState) -> str | None:
     return None
 
 
-def round_kinds(pipeline: ConfigPipeline, state: ConfigState) -> list[list[str]]:
+async def round_kinds(pipeline: ConfigPipeline, state: ConfigState) -> list[list[str]]:
     return [
         [
             f"call {s.method}" if isinstance(s, CallStep) else f"write {s.module}"
             for s in each
         ]
-        for each in pipeline.plan(state, in_use="warn").plan.rounds
+        for each in (await pipeline.plan(state, in_use="warn")).plan.rounds
     ]
 
 
@@ -438,7 +441,7 @@ async def test_l6_l7_a_hub_added_to_a_segment_and_removed_again(
             state = await pipeline.apply(
                 await load(), cast("Json", document), at="deviceSettings"
             )
-            kinds = round_kinds(pipeline, state)
+            kinds = await round_kinds(pipeline, state)
             record(capsys, f"{label} rounds: {kinds}")
             check(
                 call_before_write(kinds, verb),

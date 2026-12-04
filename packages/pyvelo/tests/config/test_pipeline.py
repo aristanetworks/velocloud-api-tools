@@ -20,7 +20,7 @@ from pyvelo.client.plan_send import PlanChanged, Sent
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
-from pyvelo.engine.findings import PlanRefused
+from pyvelo.engine.findings import PlanRefused, refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -74,12 +74,14 @@ def methods(client: MockVcoClient) -> list[str]:
     return [method for method, _ in client.store.requests]
 
 
-def steps(state: ConfigState, pipeline: ConfigPipeline) -> list[ModuleStep | CallStep]:
-    return [step for each in pipeline.plan(state).plan.rounds for step in each]
+async def steps(
+    state: ConfigState, pipeline: ConfigPipeline
+) -> list[ModuleStep | CallStep]:
+    return [step for each in (await pipeline.plan(state)).plan.rounds for step in each]
 
 
-def dscp(state: ConfigState, pipeline: ConfigPipeline, rule: str) -> object:
-    ((step,),) = pipeline.plan(state).plan.rounds
+async def dscp(state: ConfigState, pipeline: ConfigPipeline, rule: str) -> object:
+    ((step,),) = (await pipeline.plan(state)).plan.rounds
     assert isinstance(step, ModuleStep)
     data: Any = step.data
     (found,) = [r for r in global_rules(data, "rules") if r["name"] == rule]
@@ -143,7 +145,7 @@ async def test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_
     both = await pipeline.apply(
         await pipeline.apply(state, DENY_B, at="firewall"), deny_a, at="firewall"
     )
-    ((step,),) = pipeline.plan(both).plan.rounds
+    ((step,),) = (await pipeline.plan(both)).plan.rounds
     assert isinstance(step, ModuleStep)
     data: Any = step.data
     assert [r["action"]["allow_or_deny"] for r in global_rules(data, "outbound")] == [
@@ -188,8 +190,8 @@ async def test_a_draft_and_an_apply_on_one_module_compose_in_order(
             items(draft.qos.segment(GLOBAL_NAME).rules)["web"].match.dscp = 5
         assert draft.state is not None
         state = draft.state
-    assert dscp(state, pipeline, "web") == (9 if draft_first else 5)
-    assert dscp(state, pipeline, "voice") == 7
+    assert await dscp(state, pipeline, "web") == (9 if draft_first else 5)
+    assert await dscp(state, pipeline, "voice") == 7
 
 
 async def test_a_draft_that_sets_the_stored_value_after_an_apply_wins() -> None:
@@ -209,7 +211,7 @@ async def test_a_draft_that_sets_the_stored_value_after_an_apply_wins() -> None:
         assert web.match.dscp == 9
         web.match.dscp = stored[0]
     assert draft.state is not None
-    assert pipeline.plan(draft.state).plan.rounds == ()
+    assert (await pipeline.plan(draft.state)).plan.rounds == ()
 
 
 async def test_a_draft_edits_a_rule_an_earlier_apply_added() -> None:
@@ -222,7 +224,7 @@ async def test_a_draft_edits_a_rule_an_earlier_apply_added() -> None:
     async with pipeline.edit(state) as draft:
         items(draft.qos.segment(GLOBAL_NAME).rules)["video"].match.dscp = 3
     assert draft.state is not None
-    assert dscp(draft.state, pipeline, "video") == 3
+    assert await dscp(draft.state, pipeline, "video") == 3
     result = await pipeline.save(draft.state)
     assert result.ok
     names = global_rules(stored_data(client, "profile", "QOS"), "rules")
@@ -251,14 +253,32 @@ async def test_a_state_given_a_document_saves_as_one_the_document_was_applied_to
     assert any(isinstance(sent.step, CallStep) for sent in result.sent)
 
 
-async def test_plan_reads_nothing() -> None:
+async def test_a_state_given_a_document_plans_what_save_sends() -> None:
+    client = await hub_world()
+    pipeline = ConfigPipeline(client)
+    given = (await pipeline.load_profile(CONFIG)).with_document(
+        "deviceSettings", GUEST_WITH_HUB
+    )
+    planned = await pipeline.plan(given)
+    assert refusals(planned.plan.findings) == ()
+    shown = [
+        step.module if isinstance(step, ModuleStep) else step.method
+        for each in planned.plan.rounds
+        for step in each
+    ]
+    result = await pipeline.save(given)
+    assert result.ok
+    assert shown == written(result.sent)
+
+
+async def test_a_plan_after_an_apply_reads_nothing_more() -> None:
     client = world()
     pipeline = ConfigPipeline(client)
     state = await pipeline.apply(
         await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
     )
     client.store.requests.clear()
-    assert steps(state, pipeline)
+    assert await steps(state, pipeline)
     assert client.store.requests == []
 
 
@@ -278,7 +298,7 @@ async def test_save_sends_the_plan_and_a_fresh_load_plans_nothing() -> None:
         await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
     )
     again = await pipeline.apply(again, voice_dscp, at="QOS")
-    assert pipeline.plan(again).plan.rounds == ()
+    assert (await pipeline.plan(again)).plan.rounds == ()
 
     hubs = await hub_world()
     hub_pipeline_ = ConfigPipeline(hubs)
@@ -291,7 +311,7 @@ async def test_save_sends_the_plan_and_a_fresh_load_plans_nothing() -> None:
     fresh = await hub_pipeline_.apply(
         await hub_pipeline_.load_profile(CONFIG), GUEST_WITH_HUB, at="deviceSettings"
     )
-    assert hub_pipeline_.plan(fresh).plan.rounds == ()
+    assert (await hub_pipeline_.plan(fresh)).plan.rounds == ()
 
 
 async def test_save_with_expect_refuses_a_changed_vco_with_the_fresh_plan() -> None:
@@ -300,7 +320,7 @@ async def test_save_with_expect_refuses_a_changed_vco_with_the_fresh_plan() -> N
     state = await pipeline.apply(
         await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
     )
-    planned = pipeline.plan(state)
+    planned = await pipeline.plan(state)
 
     def deny_b(row: dict[str, Any]) -> None:
         global_rules(row["data"], "outbound")[1]["action"]["allow_or_deny"] = "deny"
@@ -328,7 +348,7 @@ async def test_a_policy_rule_inserted_with_position_twice_plans_nothing_the_seco
     names = global_rules(stored_data(client, "profile", "QOS"), "rules")
     assert [r["name"] for r in names] == ["voice", "video", "web"]
     again = await pipeline.apply(await pipeline.load_profile(CONFIG), added, at="QOS")
-    assert pipeline.plan(again).plan.rounds == ()
+    assert (await pipeline.plan(again)).plan.rounds == ()
 
 
 async def test_an_ipv6_address_in_another_form_plans_nothing_after_save_and_after_a_fresh_load() -> (  # noqa: E501 (a long test name)
@@ -347,7 +367,7 @@ async def test_an_ipv6_address_in_another_form_plans_nothing_after_save_and_afte
     again = await pipeline.apply(
         await pipeline.load(EDGE_ID), written, at="deviceSettings"
     )
-    assert pipeline.plan(again).plan.rounds == ()
+    assert (await pipeline.plan(again)).plan.rounds == ()
 
 
 async def test_revert_drops_the_modules_document() -> None:
@@ -358,5 +378,5 @@ async def test_revert_drops_the_modules_document() -> None:
     )
     reverted = pipeline.revert(state, module="firewall")
     assert "firewall" not in reverted.documents
-    assert pipeline.plan(reverted).plan.rounds == ()
+    assert (await pipeline.plan(reverted)).plan.rounds == ()
     assert "firewall" in state.documents

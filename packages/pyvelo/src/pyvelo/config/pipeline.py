@@ -159,7 +159,9 @@ class ConfigPipeline:
     @contextlib.asynccontextmanager
     async def _edited(self, state: ConfigState) -> AsyncGenerator[StateDraft]:
         ctx = Context(names=state.names, route_services=state.facts)
-        ends = self.plan(state, in_use="warn").plan.ends if state.documents else {}
+        ends = (
+            (await self.plan(state, in_use="warn")).plan.ends if state.documents else {}
+        )
         with edit(ctx, secrets=state.secrets) as draft:
             made = StateDraft(draft, state, ends, ctx)
             yield made
@@ -168,11 +170,14 @@ class ConfigPipeline:
             applied = await self.apply(applied, document, at=module)
         made.state = applied
 
-    def plan(
+    async def plan(
         self, state: ConfigState, *, in_use: InUse = "refuse"
     ) -> ConfigurationPlan:
-        """The rounds that take the state's units to its documents; reads nothing."""
-        return plan_loaded(state.loaded, dict(state.documents), in_use=in_use)
+        """The rounds from the state's units to its documents; reads what save reads."""
+        _, planned = await self._read(
+            state.loaded, dict(state.documents), in_use=in_use
+        )
+        return planned
 
     async def save(
         self,

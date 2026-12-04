@@ -47,7 +47,8 @@ document; applying it plans nothing.
 
 ## Plan and save
 
-`pipeline.plan(state)` reads nothing and gives a `ConfigurationPlan`:
+`await pipeline.plan(state)` makes the reads `save` makes and gives a
+`ConfigurationPlan`:
 `plan.rounds` (module writes and hub role calls, in the order the VCO needs)
 and `plan.findings`. `pipeline.save(state, expect=planned)` checks the
 versions read, raises `PlanChanged` (with the fresh plan, sending nothing) when

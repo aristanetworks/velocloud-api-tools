@@ -51,7 +51,7 @@ async def test_a_segment_stated_in_device_settings_is_added_to_the_profiles_thre
     state = await pipeline.apply(
         await pipeline.load_profile(CONFIG), added, at="deviceSettings"
     )
-    ((first, *rest),) = pipeline.plan(state).plan.rounds
+    ((first, *rest),) = (await pipeline.plan(state)).plan.rounds
     assert isinstance(first, ModuleStep)
     assert first.module == "deviceSettings"
     assert {s.module for s in rest if isinstance(s, ModuleStep)} == {"QOS", "firewall"}
@@ -82,7 +82,7 @@ async def test_a_segment_stated_in_device_settings_is_added_to_the_profiles_thre
     fresh = await pipeline.apply(
         await pipeline.load_profile(CONFIG), stated, at="deviceSettings"
     )
-    assert pipeline.plan(fresh).plan.rounds == ()
+    assert (await pipeline.plan(fresh)).plan.rounds == ()
 
 
 async def test_an_edge_entry_takes_its_segment_from_the_profile_and_lacks_none() -> (
