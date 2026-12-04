@@ -36,7 +36,9 @@ class QosData(Layered[L]):
     segments: Annotated[
         list[QosSegment[L]],
         KeyField("segment.name", alt="segment.segment_id", lasting=True),
-        RefersTo("segment_name", at="segment.name", if_loaded=True),
+        RefersTo(
+            "segment_name", at="segment.name", if_loaded=True, refused_if_stated=True
+        ),
     ] = Field(default_factory=list)
     service_rate_limit: Annotated[
         Inheritable[ServiceRateLimit],

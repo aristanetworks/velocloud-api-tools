@@ -68,7 +68,9 @@ class FirewallData(Layered[L]):
     segments: Annotated[
         list[FirewallSegment[L]],
         KeyField("segment.name", alt="segment.segment_id", lasting=True),
-        RefersTo("segment_name", at="segment.name", if_loaded=True),
+        RefersTo(
+            "segment_name", at="segment.name", if_loaded=True, refused_if_stated=True
+        ),
     ] = Field(default_factory=list)
     syslog_forwarding: Annotated[
         Inheritable[Annotated[bool, DefaultingScalar(bool, default=False)]],

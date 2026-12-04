@@ -15,6 +15,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.core.base import VcoModel
+from pyvelo.engine.annotations import RefersTo
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
@@ -855,6 +856,17 @@ def test_a_segment_removed_from_device_settings_with_entries_left_is_refused() -
     found = refusals(plan(stored, documents).findings)
     assert _unassigned("QOS") in found
     assert _unassigned("firewall") in found
+
+
+@pytest.mark.parametrize("module", ["QOS", "firewall"])
+def test_a_segment_entry_declares_its_stated_unknown_segment_refused(
+    module: str,
+) -> None:
+    field = schema_of(MODULE_ROOTS[module]).by_key("segments")
+    assert field is not None
+    refers = field.annotation(RefersTo)
+    assert refers is not None
+    assert refers.refused_if_stated
 
 
 def test_a_stored_entry_for_an_unassigned_segment_only_warns() -> None:

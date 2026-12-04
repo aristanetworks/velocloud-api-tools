@@ -20,6 +20,7 @@ class Finding:
     rule: str
     severity: Severity
     data: Mapping[str, Json] = field(default=_NO_DATA)
+    refused_if_stated: bool = field(default=False, compare=False, repr=False)
 
     @property
     def names(self) -> tuple[str, ...]:

@@ -60,9 +60,6 @@ class Unit:
     refs: Mapping[str, Json] = field(repr=False)
 
 
-_SEGMENT_NAME: Final = "segment_name"
-
-
 def _root(module: str) -> Object:
     return schema_of(MODULE_ROOTS[module])
 
@@ -208,11 +205,11 @@ class _Planning:
     def entry_stated(
         self, found: Finding, named: dict[str, frozenset[Path]]
     ) -> Finding:
-        """A stored unassigned segment entry its document states is refused."""
+        """A stored unknown reference its document states, declared so, is refused."""
         if (
             found.severity != "warning"
             or found.rule != "reference_unknown"
-            or found.data.get("set") != _SEGMENT_NAME
+            or not found.refused_if_stated
         ):
             return found
         (step,) = found.unit.steps

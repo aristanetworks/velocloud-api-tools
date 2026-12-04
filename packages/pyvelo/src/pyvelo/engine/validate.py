@@ -98,6 +98,7 @@ class Violation:
     path: Path
     rule: str
     data: Mapping[str, Json] = field(default=_NO_DATA)
+    refused_if_stated: bool = field(default=False, compare=False)
 
 
 def _member(value: Json) -> Member | None:
@@ -797,7 +798,12 @@ class _Walk:
             if member is None or member not in held:
                 data: dict[str, Json] = {"set": refers.set, "value": pending.value}
                 self.found.append(
-                    Violation(_path(pending.trail), "reference_unknown", data)
+                    Violation(
+                        _path(pending.trail),
+                        "reference_unknown",
+                        data,
+                        refused_if_stated=refers.refused_if_stated,
+                    )
                 )
 
 
@@ -938,4 +944,14 @@ def judge(
         kept = (found.path, found.rule, _data_text(found.data)) in held
         return "warning" if kept else "refusal"
 
-    return tuple(Finding(unit, v.path, v.rule, severity(v), v.data) for v in after)
+    return tuple(
+        Finding(
+            unit,
+            v.path,
+            v.rule,
+            severity(v),
+            v.data,
+            refused_if_stated=v.refused_if_stated,
+        )
+        for v in after
+    )

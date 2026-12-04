@@ -148,6 +148,7 @@ class RefersTo:
     beside: str | None = None
     at: str | None = None
     if_loaded: bool = False
+    refused_if_stated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
