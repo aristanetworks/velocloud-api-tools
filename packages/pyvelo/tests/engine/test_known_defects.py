@@ -1139,7 +1139,7 @@ def test_a_static_route_with_a_text_prefix_added_by_its_key_changes_nothing_else
 ):
     scope = Scope("edge", "deviceSettings")
 
-    def route(gateway: str) -> Json:
+    def route(gateway: str) -> dict[str, Json]:
         return {
             "destination": "2001:db8:2::",
             "netmask": "A72",
