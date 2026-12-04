@@ -473,7 +473,7 @@ def _null_removes(named: Field | None, scope: Scope) -> bool:
     return named is not None and layers.null_reads_as(named, scope) == "remove"
 
 
-type _Unreachable = Literal["flag turned on", "readded removed", "inherited changed"]
+type _Unreachable = Literal["readded removed", "inherited changed"]
 
 _UNREACHABLE: tuple[_Unreachable, ...] = get_args(_Unreachable.__value__)
 
@@ -493,7 +493,7 @@ class _Reachable:
         if isinstance(node, Object) and is_dict(b):
             was = place_variant(place, a) if is_dict(a) else None
             rebuilt = was is not None and was.node != node
-            return self.object(chosen, ABSENT if rebuilt else a, b, rebuilt=rebuilt)
+            return self.object(chosen, ABSENT if rebuilt else a, b)
         if isinstance(node, List) and is_list(b):
             return self.items(chosen, a, b)
         if isinstance(node, Map) and is_dict(b):
@@ -504,9 +504,7 @@ class _Reachable:
             }
         return b
 
-    def object(
-        self, chosen: Place, a: Value, b: dict[str, Json], *, rebuilt: bool
-    ) -> Json:
+    def object(self, chosen: Place, a: Value, b: dict[str, Json]) -> Json:
         held = a if is_dict(a) else {}
         out: dict[str, Json] = {}
         for key, child in object_children(chosen, b):
@@ -525,14 +523,19 @@ class _Reachable:
             for key, child in object_children(chosen, held):
                 if key not in b and is_readded(child, self.scope):
                     out[key] = held[key]
-        if self.rule != "flag turned on":
-            return out
+        return self.flagged(chosen, a, out)
+
+    def flagged(self, chosen: Place, a: Value, out: dict[str, Json]) -> Json:
         node = chosen.node
         assert isinstance(node, Object)
+        held = a if is_dict(a) else {}
+        for flag in layers.flag_fields(node):
+            if layers.is_marker(flag):
+                out.pop(flag.wire, None)
+                if flag.wire in held:
+                    out[flag.wire] = held[flag.wire]
         before = held if is_dict(a) else ABSENT
-        return turn_on_flags(
-            node, before, out, self.scope, rebuilt=rebuilt, place=chosen
-        )
+        return turn_on_flags(node, before, out, self.scope, place=chosen)
 
     def field(self, child: Place, a: Value, b: Json) -> Value:
         named = child.field

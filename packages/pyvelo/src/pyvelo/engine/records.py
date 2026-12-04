@@ -42,6 +42,7 @@ type DocumentRule = Literal[
     "compose",
     "not_expressible",
     "flag_contradicts",
+    "marker_stated",
     "choice_and_field",
     "choice_unsupported",
     "deprecated",
@@ -55,6 +56,12 @@ type DocumentRule = Literal[
     "reference_not_secret",
     "literal_secret",
 ]
+
+
+MARKER_STATED = (
+    "the VCO never reads this key and decides by presence; the engine sets it as "
+    "the UI does when this object changes, so leave it out"
+)
 
 
 type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]

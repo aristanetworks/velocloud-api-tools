@@ -2,7 +2,14 @@ import functools
 from typing import Literal, cast
 
 from pyvelo.engine import legacy
-from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
+from pyvelo.engine.annotations import (
+    Flag,
+    LayerFlag,
+    Layering,
+    LayerKind,
+    Member,
+    Presence,
+)
 from pyvelo.engine.diff import differs
 from pyvelo.engine.json import (
     ABSENT,
@@ -53,13 +60,74 @@ def kind(field: Field | None) -> LayerKind:
     return "structural" if found is None else found.kind
 
 
-def governed(obj: Object) -> tuple[Field, ...]:
-    flags = legacy.flag_fields(obj)
+def _layer_flags(obj: Object) -> tuple[tuple[Field, LayerFlag], ...]:
     return tuple(
-        f
-        for f in obj.fields
-        if f not in flags and not legacy.is_edge_local(f) and kind(f) != "inheritable"
+        (f, found) for f in obj.fields if (found := f.annotation(LayerFlag)) is not None
     )
+
+
+def flag_fields(obj: Object) -> tuple[Field, ...]:
+    return tuple(f for f, _ in _layer_flags(obj))
+
+
+def is_marker(field: Field) -> bool:
+    found = field.annotation(LayerFlag)
+    return found is not None and not found.shown
+
+
+def kept_paths(obj: Object) -> tuple[str, ...]:
+    return tuple(path for _, flag in _layer_flags(obj) for path in flag.keep)
+
+
+def inherited_paths(obj: Object) -> tuple[str, ...] | None:
+    """The only paths the profile decides, when a flag of *obj* names them."""
+    found = [
+        flag.inherits for _, flag in _layer_flags(obj) if flag.inherits is not None
+    ]
+    return None if not found else tuple(path for paths in found for path in paths)
+
+
+def _holds_flagged_items(node: Node) -> bool:
+    match node:
+        case List(item) | Map(_, item):
+            return any(
+                isinstance(v, Object) and bool(flag_fields(v))
+                for v in (item.variants if isinstance(item, Union) else (item,))
+            )
+        case _:
+            return False
+
+
+def _below(paths: tuple[str, ...], wire: str) -> tuple[str, ...]:
+    return tuple(p.removeprefix(f"{wire}.") for p in paths if p.startswith(f"{wire}."))
+
+
+type Judged = tuple[Field, tuple[str, ...], tuple[str, ...] | None]
+
+
+def judged_below(
+    obj: Object, kept: tuple[str, ...], only: tuple[str, ...] | None
+) -> tuple[Judged, ...]:
+    """The fields a flag above *obj* is judged by, with what each keeps and takes."""
+    flags = flag_fields(obj)
+    found: list[Judged] = []
+    for f in obj.fields:
+        if (
+            f in flags
+            or f.wire in kept
+            or kind(f) == "inheritable"
+            or _holds_flagged_items(f.node)
+        ):
+            continue
+        inner = None if only is None or f.wire in only else _below(only, f.wire)
+        if inner != ():
+            found.append((f, _below(kept, f.wire), inner))
+    return tuple(found)
+
+
+def judged_fields(obj: Object) -> tuple[Judged, ...]:
+    """The fields whose change turns the flags of *obj* on."""
+    return judged_below(obj, kept_paths(obj), inherited_paths(obj))
 
 
 def _encoding(field: Field) -> Presence | Flag:
@@ -340,6 +408,28 @@ def counterpart(
             return _item(chosen, profile, step, edge_item, scope)
         case _:
             return ABSENT
+
+
+def without_markers(here: Place, value: Json) -> Json:
+    """*value* without the markers the reading sets, at any depth."""
+    chosen = variant(here, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None:
+        return value
+    if isinstance(node, List) and is_list(value):
+        return [
+            without_markers(item_place(chosen, AtStep(i)), item)
+            for i, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        return {k: without_markers(entry_place(chosen, k), v) for k, v in value.items()}
+    if not isinstance(node, Object) or not is_dict(value):
+        return value
+    markers = {f.wire for f in flag_fields(node) if is_marker(f)}
+    kept = {k: v for k, v in value.items() if k not in markers}
+    for key, child in object_children(chosen, kept):
+        kept[key] = without_markers(child, kept[key])
+    return kept
 
 
 def holds_flags(here: Place, value: Json) -> bool:

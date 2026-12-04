@@ -759,7 +759,7 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
         for attr in group.members
         if attr not in named
     ]
-    if named & {f.attr for f in layers.governed(obj)}:
+    if named & {f.attr for f, _, _ in layers.judged_fields(obj)}:
         wires.extend(flag.wire for flag in legacy.flag_fields(obj))
     found = {here.path.child(FieldStep(wire)) for wire in wires}
     for attr in named:

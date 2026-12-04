@@ -12,7 +12,7 @@ from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import StatedPlaces, stated
 
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS, RULES, qos
-from .test_legacy_flags import EDGE_DS, routed_interface_fields
+from .test_layer_flags import EDGE_DS, routed_interface_fields
 from .test_target_lists import rule
 
 
@@ -69,9 +69,9 @@ def test_an_nsd_rule_states_its_row_and_its_family_markers() -> None:
     assert v4.states(_at(web, "match", "ipVersion"))
 
 
-def test_a_stated_governed_field_holds_its_legacy_flag() -> None:
+def test_a_stated_judged_field_holds_its_flag() -> None:
     obj, flag, sibling = routed_interface_fields()
-    assert sibling in layers.governed(obj)
+    assert sibling in [f for f, _, _ in layers.judged_fields(obj)]
     held: dict[str, Json] = {flag: False, sibling.wire: False}
     found = stated(obj, {sibling.wire: True}, held, EDGE_DS)
     assert found.holds(Set(Path((FieldStep(flag),)), before=False, after=True))

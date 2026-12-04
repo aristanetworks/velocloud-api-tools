@@ -99,6 +99,10 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.text import key_text
 
 
+def _stripped(place: Place, value: Json, scope: Scope) -> Json:
+    return layers.without_markers(place, strip_owned(place, value, scope))
+
+
 def _refused(path: Path, kind: str) -> DocumentError:
     return DocumentError(path, "not_expressible", {"kind": kind})
 
@@ -176,10 +180,10 @@ class _Writer:
         return differs(place, a, b, self.scope, "exact" if exact else "vco")
 
     def whole(self, place: Place, value: Json) -> Statement:
-        return parse_at(place, strip_owned(place, value, self.scope), self.scope)
+        return parse_at(place, _stripped(place, value, self.scope), self.scope)
 
     def built(self, place: Place, value: Json) -> Statement:
-        out = strip_owned(place, value, self.scope)
+        out = _stripped(place, value, self.scope)
         if layers.fills(place, out, self.scope):
             raise _refused(
                 place.path, "a_built_object_that_lacks_a_default_the_reading_fills"
@@ -240,7 +244,7 @@ class _Writer:
     def rebuilt(
         self, was: Place, now: Place, a: dict[str, Json], b: dict[str, Json]
     ) -> dict[str, Json]:
-        out = cast("dict[str, Json]", strip_owned(now, b, self.scope))
+        out = cast("dict[str, Json]", _stripped(now, b, self.scope))
         before, after = cast("Object", was.node), cast("Object", now.node)
         stated = {f.wire for key in b if (f := after.by_key(key)) is not None}
         for key in a:
@@ -248,7 +252,11 @@ class _Writer:
             if then is None or new is None or then.wire != new.wire:
                 continue
             child = field_place(now, new)
-            if new.wire not in stated and not is_owned(child, self.scope):
+            if (
+                new.wire not in stated
+                and not is_owned(child, self.scope)
+                and not layers.is_marker(new)
+            ):
                 out[new.wire] = removal(child, self.scope)
         return out
 
@@ -268,7 +276,9 @@ class _Writer:
         stated: list[Stated | Refused] = []
         keys: dict[str, Json] = dict.fromkeys([*b, *(k for k in a if k not in b)])
         for key, child in object_children(place, keys):
-            if is_owned(child, self.scope):
+            if is_owned(child, self.scope) or (
+                child.field is not None and layers.is_marker(child.field)
+            ):
                 continue
             self.refuse_fixed(
                 place, key, child, a.get(key, ABSENT), b.get(key, ABSENT), exact=exact
@@ -336,7 +346,7 @@ class _Writer:
             or any(k not in b or not same_json(b[k], v) for k, v in kept.items())
         ):
             raise error
-        found = exactly(parse_at(place, strip_owned(place, b, self.scope), self.scope))
+        found = exactly(parse_at(place, _stripped(place, b, self.scope), self.scope))
         declared = Place(place.path, place.field.node, place.field)
         if not isinstance(found, Fields) or not is_exact(
             parse_at(declared, unparse(found), self.scope)
@@ -516,7 +526,7 @@ class _Writer:
         self, place: Place, node: List, a: list[Json], b: list[Json]
     ) -> Statement:
         bodies = [
-            strip_owned(item_place(place, AtStep(j)), item, self.scope)
+            _stripped(item_place(place, AtStep(j)), item, self.scope)
             for j, item in enumerate(b)
         ]
         if isinstance(node.identity, ByValue):
@@ -617,9 +627,9 @@ def _pin_value(
     if found is None:
         return ABSENT
     place, value = found
-    if not isinstance(value, Absent) or place.field is None:
-        return value
-    return default_of(place.field, scope)
+    if isinstance(value, Absent) and place.field is not None:
+        value = default_of(place.field, scope)
+    return value if isinstance(value, Absent) else layers.without_markers(place, value)
 
 
 def within(path: Path, outer: Path) -> bool:

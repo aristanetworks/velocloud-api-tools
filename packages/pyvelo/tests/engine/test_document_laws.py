@@ -176,6 +176,7 @@ def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json
         chosen = variant(place, value)
         if (
             place.field is not None
+            and not layers.is_marker(place.field)
             and chosen is not None
             and isinstance(chosen.node, Scalar)
             and value is not None
@@ -207,6 +208,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
             fallback = default_of(child, scope)
             if isinstance(fallback, Absent) or fallback is None:
                 continue
+            fallback = layers.without_markers(here, fallback)
             if (
                 not any(k in value for k in (child.wire, *child.keys))
                 and layers.writable(child, scope.layer)
@@ -304,39 +306,8 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     assume(not any(n.rule == "not_idempotent" for n in first.notes))
     judged()
     t = apply(root, plan_edits(root, s, first, scope), s, scope)
-    try:
-        again = read_document(root, d, t, ctx=ctx)
-    except DocumentError as error:
-        if error.rule == "flag_contradicts" and _network_flag(scope, error.path):
-            event("a network's flag turned on when read again (pinned)")
-            return
-        raise
-    edits = plan_edits(root, t, again, scope)
-    if edits and all(
-        isinstance(e, Set) and e.after is True and _network_flag(scope, e.path)
-        for e in edits
-    ):
-        event("a network's flag turned on when read again (pinned)")
-        return
-    assert edits == ()
-
-
-def _network_flag(scope: Scope, path: Path) -> bool:
-    steps = path.steps
-    if scope.module != "deviceSettings" or len(steps) < 4:
-        return False
-    flags = {
-        "profile": ((FieldStep("override"),),),
-        "edge": (
-            (FieldStep("override"),),
-            (FieldStep("dhcp"), FieldStep("override")),
-        ),
-    }
-    return (
-        steps[:2] == (FieldStep("lan"), FieldStep("networks"))
-        and isinstance(steps[2], ItemStep | AtStep)
-        and steps[3:] in flags.get(str(scope.layer), ())
-    )
+    again = read_document(root, d, t, ctx=ctx)
+    assert plan_edits(root, t, again, scope) == ()
 
 
 @PROPERTY_SETTINGS

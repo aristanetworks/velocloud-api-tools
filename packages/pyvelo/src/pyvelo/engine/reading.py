@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated
 from pyvelo.engine.derive import row_type
 from pyvelo.engine.diff import (
@@ -126,6 +126,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    MARKER_STATED,
     Context,
     DocumentError,
     DocumentRule,
@@ -170,22 +171,31 @@ def _object_variant(
     return chosen, chosen.node
 
 
-def field_changed(
+def _judged_changed(
     place: Place,
-    field: Field,
+    judged: layers.Judged,
     before: dict[str, Json],
     after: dict[str, Json],
     scope: Scope,
 ) -> bool:
+    field, kept, only = judged
     old = before.get(field.wire, ABSENT)
     new = after.get(field.wire, ABSENT)
-    if is_dict(old) and is_dict(new):
-        inner = _object_variant(place, field, old)
-        if inner is not None and inner == _object_variant(place, field, new):
-            return changed(inner[1], old, new, scope, place=inner[0])
-    was = {} if isinstance(old, Absent) else {field.wire: old}
-    now = {} if isinstance(new, Absent) else {field.wire: new}
-    return differs(place, was, now, scope)
+    narrowed = bool(kept) or only is not None
+    if (is_dict(old) or narrowed) and (is_dict(new) or narrowed):
+        was = _object_variant(place, field, old) if is_dict(old) else None
+        now = _object_variant(place, field, new) if is_dict(new) else None
+        inner = was or now
+        if inner is not None and (was is None or now is None or was == now):
+            held = old if is_dict(old) else {}
+            made = new if is_dict(new) else {}
+            return any(
+                _judged_changed(inner[0], below, held, made, scope)
+                for below in layers.judged_below(inner[1], kept, only)
+            )
+    was_held = {} if isinstance(old, Absent) else {field.wire: old}
+    now_held = {} if isinstance(new, Absent) else {field.wire: new}
+    return differs(place, was_held, now_held, scope)
 
 
 def changed(
@@ -196,29 +206,30 @@ def changed(
     *,
     place: Place | None = None,
 ) -> bool:
+    """Whether *after* differs from *before* outside the flags and kept paths."""
     here = root_place(obj) if place is None else place
     held = before if is_dict(before) else {}
     return any(
-        field_changed(here, field, held, after, scope) for field in layers.governed(obj)
+        _judged_changed(here, judged, held, after, scope)
+        for judged in layers.judged_fields(obj)
     )
 
 
-def turn_on_flags(  # noqa: PLR0913 (the place is optional, as in changed)
+def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     obj: Object,
     before: Value,
     after: dict[str, Json],
     scope: Scope,
     *,
-    rebuilt: bool = False,
     place: Place | None = None,
+    base: Value = None,
 ) -> dict[str, Json]:
-    flags = tuple(
-        flag
-        for flag in legacy.flag_fields(obj)
-        if not is_dict(before)
-        or not isinstance(legacy.context_default(flag, scope.layer), Absent)
-    )
-    if not flags or not (rebuilt or changed(obj, before, after, scope, place=place)):
+    """*after* with its flags on when an edge document creates or changes it."""
+    flags = layers.flag_fields(obj)
+    if scope.layer != "edge" or not flags:
+        return after
+    compared = before if base is None else base
+    if is_dict(before) and not changed(obj, compared, after, scope, place=place):
         return after
     turned = copy_json(after)
     for flag in flags:
@@ -343,6 +354,16 @@ def _without_pin(path: Path, stmt: Statement) -> tuple[bool, Statement]:
     if isinstance(stmt, Refused):
         raise DocumentError(path, stmt.rule)
     return (True, stmt.value) if isinstance(stmt, Pin) else (False, stmt)
+
+
+def _refuse_markers(place: Place, given: _Given) -> None:
+    for wire, (named, _) in given.items():
+        if layers.is_marker(named):
+            raise DocumentError(
+                place.path.child(FieldStep(wire)),
+                "marker_stated",
+                {"why": MARKER_STATED},
+            )
 
 
 def _given(place: Place, fields: Fields) -> _Given:
@@ -577,6 +598,7 @@ class Reader:
     index: OwnedIndex | None = None
     exact_lists: set[Path] = field(default_factory=set[Path])
     left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
+    rebuilds: dict[Path, Json] = field(default_factory=dict[Path, Json])
 
     @property
     def scope(self) -> Scope:
@@ -731,7 +753,11 @@ class Reader:
             raise TypeError(f"{type(obj).__name__} has no fields")
         original, stored = stored, self.cleared(place, obj, fields, stored)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
-        stated = self.with_owned(within, _given(place, fields))
+        given = _given(place, fields)
+        _refuse_markers(place, given)
+        if not is_dict(original):
+            self.rebuilding_below(place, obj)
+        stated = self.with_owned(within, given)
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
             for group in obj.groups:
@@ -747,13 +773,26 @@ class Reader:
             return stored if is_dict(stored) else {}
         result = self.belonging(place, obj, original, result)
         result = self.stubbed(obj, original, result)
-        turned = (
-            result
-            if self.building
-            else turn_on_flags(obj, original, result, self.scope, place=place)
-        )
+        return self.flagged(place, obj, stated, original, result)
+
+    def flagged(
+        self,
+        place: Place,
+        obj: Object,
+        stated: _Given,
+        original: Value,
+        result: dict[str, Json],
+    ) -> dict[str, Json]:
+        flags = layers.flag_fields(obj)
+        base = original if is_dict(original) else self.rebuilds.get(place.path)
+        if is_dict(base) and not is_dict(original):
+            result = {
+                **{f.wire: base[f.wire] for f in flags if f.wire in base},
+                **result,
+            }
+        turned = turn_on_flags(obj, base, result, self.scope, place=place)
         if turned is not result:
-            for flag in legacy.flag_fields(obj):
+            for flag in flags:
                 at = place.path.child(FieldStep(flag.wire))
                 if flag.wire in stated and result.get(flag.wire) is not True:
                     raise DocumentError(at, "flag_contradicts")
@@ -775,7 +814,7 @@ class Reader:
             return stored
         if not is_dict(stored):
             return stored
-        flags = legacy.flag_fields(obj)
+        flags = layers.flag_fields(obj)
         stated = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
         kept: dict[str, Json] = {}
         for key, value in stored.items():
@@ -1149,6 +1188,24 @@ class Reader:
             filled[id_field.wire] = self.ctx.new_id(here.path)
         return filled
 
+    def rebuilding_below(self, place: Place, obj: Object) -> None:
+        base = self.rebuilds.get(place.path)
+        if not is_dict(base):
+            return
+        for named in obj.fields:
+            held = named.held_value(base)
+            if is_dict(held):
+                self.rebuilds[place.path.child(FieldStep(named.wire))] = held
+
+    def rebuilt_from(self, at: Place, base: Json, build: Callable[[], Json]) -> Json:
+        """*build*, with flags judged against *base*, the value it replaces."""
+        before = dict(self.rebuilds)
+        self.rebuilds[at.path] = base
+        try:
+            return build()
+        finally:
+            self.rebuilds = before
+
     def replaced(
         self, here: Place, at: Place, body: Statement, item: Json, profile: Value
     ) -> Json:
@@ -1163,7 +1220,12 @@ class Reader:
                     owned.append(chain)
                     parts[index] = None
             body = keyed(here, body, tuple(parts), self.scope, at.path, keep=True)
-        value = self.built(at, body, profile, step_text(at.path.steps[-1]), whole=False)
+        text = step_text(at.path.steps[-1])
+        value = self.rebuilt_from(
+            at,
+            item,
+            functools.partial(self.built, at, body, profile, text, whole=False),
+        )
         for chain in (*owned, *alt_fields(here, item)):
             value = _restored(value, item, chain)
         return value
@@ -1413,7 +1475,12 @@ class Reader:
                 if entry.op == "add":
                     raise DocumentError(at.path, "exists")
                 if entry.op == "replace":
-                    result[key] = self.built(at, _body(entry), prof, key, whole=False)
+                    body = _body(entry)
+                    result[key] = self.rebuilt_from(
+                        at,
+                        stored[key],
+                        functools.partial(self.built, at, body, prof, key, whole=False),
+                    )
                 else:
                     result[key] = self.item(at, _body(entry), stored[key], prof)
             else:
@@ -1486,7 +1553,7 @@ class Reader:
                 and not _refused_literal(now.node, item)
             ):
                 result[now.wire] = copy_json(item)
-        return turn_on_flags(obj, old, result, self.scope, rebuilt=True, place=chosen)
+        return result
 
     def group(
         self, within: _Within, group: Group, stated: _Given
