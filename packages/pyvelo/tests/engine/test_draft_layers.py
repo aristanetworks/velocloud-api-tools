@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, cast
 
@@ -12,10 +13,10 @@ from pyvelo.client.models.configuration.qos import QosSegment
 from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.diff import Add, Edit, Set
+from pyvelo.engine.diff import Add, Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit_one
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -73,6 +74,22 @@ def reads_back(
     ctx = Context(scope, copy_json(profile))
     reading = read_document(root, d.as_document(key), raw, ctx=ctx)
     assert plan_edits(root, raw, reading, scope) == d.edits().get(key, ())
+
+
+def _by_path(edits: Sequence[Edit]) -> list[Edit]:
+    return sorted(edits, key=lambda e: (str(e.path), repr(e)))
+
+
+def c6_holds(d: Draft, key: UnitKey, root: Object, raw: Json, profile: Json) -> None:
+    scope = Scope(key.layer, key.module)
+    edits = d.edits().get(key, ())
+    ctx = Context(scope, ABSENT if profile is None else copy_json(profile))
+    reading = read_document(root, d.as_document(key), raw, ctx=ctx)
+    working = apply(root, edits, copy_json(raw), scope)
+    assert same_json(reading.value, working), diff(root, working, reading.value, scope)
+    assert set(reading.pins) == set(d.pins().get(key, ()))
+    if not d.pins().get(key):
+        assert _by_path(diff(root, raw, reading.value, scope)) == _by_path(edits)
 
 
 def test_set_local_with_the_profile_value_pins_the_place() -> None:

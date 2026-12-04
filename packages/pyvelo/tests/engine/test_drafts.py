@@ -6,6 +6,7 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData, QosData
 from pyvelo.client.models.configuration.device_settings.root import LoopbackInterface
 from pyvelo.client.models.configuration.firewall import FirewallOutboundRule
+from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
 from pyvelo.client.models.configuration.qos import QosSegment
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.enterprise import DomainAddressEntry
@@ -32,6 +33,7 @@ from pyvelo.engine.templates import template_for
 from pyvelo.engine.views import items, value_of
 
 from .document_support import qos
+from .test_draft_layers import c6_holds
 from .test_target_lists import rule as target_rule
 
 GLOBAL: Json = {"segmentId": 0, "name": "Global Segment"}
@@ -192,6 +194,34 @@ def test_a_segment_id_another_segment_holds_is_refused() -> None:
         assert raised.value.path == Path((FieldStep("segments"), ItemStep(0)))
         assert fw.segment("Guest").segment.segment_id == 1
     assert d.edits() == {}
+
+
+def test_a_set_after_an_insert_ahead_reads_over_its_own_stored_item() -> None:
+    sports: Json = {"hostname": "c", "sport_low": 10, "sport_high": 20}
+    raw = firewall(
+        fw_rule("Web", match={"hostname": "a"}),
+        fw_rule("Web"),
+        fw_rule("Web", match=sports),
+    )
+    https = {"dport_low": 443, "dport_high": 443}
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        rules.insert(0, rule("New"))
+        rules[2].match = OutboundRuleMatch.model_validate(https)
+        held = value_of(rules[2].match).model_dump(by_alias=True, exclude_unset=True)
+        assert held == https
+    c6_holds(d, FIREWALL, schema_of(FirewallData[Profile]), raw, None)
+
+
+def test_a_field_deleted_after_a_rename_kept_by_a_lasting_id_reads_as_stored() -> None:
+    raw = firewall(fw_rule("Web", ruleLogicalId="w1", loggingEnabled=True))
+    with profile_edit(raw) as (fw, d):
+        rules = fw.segment("Global Segment").outbound
+        items(rules)["Web"].name = "Web2"
+        del items(rules)["Web2"].logging_enabled
+    logging = OUTBOUND.child(ItemStep("Web2")).child(FieldStep("loggingEnabled"))
+    assert Set(logging, before=True, after=False) in d.edits()[FIREWALL]
+    c6_holds(d, FIREWALL, schema_of(FirewallData[Profile]), raw, None)
 
 
 def test_adding_an_item_whose_key_exists_is_refused() -> None:

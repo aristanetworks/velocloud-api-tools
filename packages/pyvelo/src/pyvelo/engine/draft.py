@@ -174,6 +174,17 @@ def _paired(default: Json, placed: Json, found: dict[int, Json]) -> None:
             _paired(value, held, found)
 
 
+def _origins(stored: Json, working: Json, found: dict[int, tuple[Json, Json]]) -> None:
+    if is_dict(stored) and is_dict(working):
+        for key, value in stored.items():
+            if key in working:
+                _origins(value, working[key], found)
+    elif is_list(stored) and is_list(working):
+        for held, copied in zip(stored, working, strict=True):
+            found[id(copied)] = (copied, held)
+            _origins(held, copied, found)
+
+
 type _Made = tuple[int | None, tuple[Step, ...]]
 
 
@@ -223,6 +234,7 @@ class _Unit:
         "draft",
         "locator",
         "made",
+        "origins",
         "pins",
         "raw",
         "read",
@@ -242,6 +254,7 @@ class _Unit:
         self.locator: Locator = self.stored
         self.touched: bool = False
         self.copies: dict[int, Json] = {}
+        self.origins: dict[int, tuple[Json, Json]] = {}
         self.replaced: list[Json] = []
         self.version: int = 0
         self.read: dict[Path, Value] = {}
@@ -377,9 +390,33 @@ class _Unit:
     def working(self) -> Json:
         return self.locator.value
 
+    def stored_at(self, path: Path) -> Value:
+        """The stored value the working value at *path* was copied from."""
+        if not self.touched:
+            return self.stored.value_at(path)
+        steps: list[Step] = []
+        for depth, step in enumerate(path.steps):
+            if not isinstance(step, ItemStep | AtStep):
+                steps.append(step)
+                continue
+            found = self.locator.value_at(Path(path.steps[: depth + 1]))
+            if isinstance(found, Absent):
+                steps.append(step)
+                continue
+            origin = self.origins.get(id(found))
+            held = self.stored.value_at(Path(tuple(steps)))
+            if origin is None or origin[0] is not found or not is_list(held):
+                return ABSENT
+            index = self.stored.position(held, origin[1], 0)
+            if index is None:
+                return ABSENT
+            steps.append(AtStep(index))
+        return self.stored.value_at(Path(tuple(steps)))
+
     def change(self, at: At, edit: Edit) -> None:
         if not self.touched:
             copied = copy_json(self.raw, self.copies)
+            _origins(self.raw, copied, self.origins)
             self.locator = Locator(self.unit.root, copied, self.unit.scope)
             self.touched = True
         self.version += 1
@@ -405,7 +442,7 @@ class _Unit:
     def in_stored_order(self, path: Path) -> None:
         """Put a key added back where the stored JSON holds it."""
         holder = Path(path.steps[:-1])
-        found, stored = self.locator.value_at(holder), self.stored.value_at(holder)
+        found, stored = self.locator.value_at(holder), self.stored_at(holder)
         if not (is_dict(found) and is_dict(stored)) or found is stored:
             return
         order = {key: i for i, key in enumerate(stored)}
@@ -527,7 +564,7 @@ class _Unit:
             if anchor.key is None:
                 found = Path(self.found(anchor))
                 item = Place(found, cast("List", anchor.place.node).item, None)
-                stored = self.stored.value_at(found)
+                stored = self.stored_at(found)
                 choices.deprecated_set(item, at.scope, path, value, stored)
             anchor = anchor.parent
 
@@ -593,7 +630,7 @@ class _Unit:
     def stated(
         self, parent: Place, place: Place, after: Value, profile: Value, *, pinned: bool
     ) -> Value:
-        stored = self.stored.value_at(place.path)
+        stored = self.stored_at(place.path)
         found = written_field(parent, place, stored, after, self.unit.scope)
         if not isinstance(found, Absent):
             stored = read_field(place, found, stored, profile, self.ctx, pinned=pinned)
@@ -809,7 +846,7 @@ class _Unit:
 
     def as_stored(self, at: At, item: Json) -> Json:
         """*item* as its document reads where the stored list holds it by key or ID."""
-        scope, stored = at.scope, self.stored.value_at(at.place.path)
+        scope, stored = at.scope, self.stored_at(at.place.path)
         alt, key = alt_of(at.place, item, scope), key_of(at.place, item, scope)
         if not is_list(stored) or (alt is None and key is None):
             return item

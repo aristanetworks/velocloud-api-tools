@@ -1,5 +1,4 @@
 import time
-from collections.abc import Sequence
 from typing import Any, cast
 
 import pytest
@@ -7,10 +6,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.diff import Edit, apply, diff
-from pyvelo.engine.document import read_document, target
+from pyvelo.engine.document import target
 from pyvelo.engine.draft import UnitKey
-from pyvelo.engine.json import ABSENT, copy_json, same_json
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -25,6 +22,7 @@ from .strategies import (
     strip_extras,
     strip_secrets,
 )
+from .test_draft_layers import c6_holds
 from .test_drafts import (
     FIREWALL,
     PROFILE_FW,
@@ -58,18 +56,7 @@ def test_c6_a_drafts_document_reads_back_to_its_edits(
     )
     d = run(root, raw, scope, data.draw(scripts(root, raw, scope)), profile)
     judged()
-    edits = d.edits().get(key, ())
-    ctx = Context(scope, ABSENT if profile is None else copy_json(profile))
-    reading = read_document(root, d.as_document(key), raw, ctx=ctx)
-    working = apply(root, edits, copy_json(raw), scope)
-    assert same_json(reading.value, working), diff(root, working, reading.value, scope)
-    assert set(reading.pins) == set(d.pins().get(key, ()))
-    if not d.pins().get(key):
-        assert _sorted(diff(root, raw, reading.value, scope)) == _sorted(edits)
-
-
-def _sorted(edits: Sequence[Edit]) -> list[Edit]:
-    return sorted(edits, key=lambda e: (str(e.path), repr(e)))
+    c6_holds(d, key, root, raw, profile)
 
 
 def test_a_repeated_name_edited_by_position_reaches_only_that_item_or_is_not_expressible() -> (  # noqa: E501 (the law's name)
