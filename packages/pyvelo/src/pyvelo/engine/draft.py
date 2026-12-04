@@ -71,6 +71,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import SecretProvider, is_secret, referenced
+from pyvelo.engine.templates import family_change_of
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -523,7 +524,7 @@ class _Unit:
     ) -> Json | None:
         """A stored item as read whole, where it states a choice or a family move."""
         scope, here = self.unit.scope, item_place(place, step)
-        if not choices.declared(here, scope):
+        if not choices.declared(here, scope) and family_change_of(here, scope) is None:
             return None
         stored = self.stored_at(here.path)
         if not is_dict(stored):

@@ -39,6 +39,7 @@ from pyvelo.engine.templates import (
     PACKAGE,
     Declared,
     declaration,
+    family_change_of,
     family_changed,
     held_at,
 )
@@ -323,6 +324,10 @@ def _option_at(
         table, under = found
     option = table.spelled(key)
     return None if option is None or option.under != under else (table, option)
+
+
+def has_table(place: Place, scope: Scope | None) -> bool:
+    return _table(place, scope) is not None
 
 
 def declared(place: Place, scope: Scope | None) -> Mapping[str, Mapping[str, Row]]:
@@ -1268,14 +1273,15 @@ def _picks(place: Place, scope: Scope | None, fields: Fields) -> dict[str, Json]
 
 def reach(place: Place, scope: Scope | None, fields: Fields, held: Value) -> Reach:
     """The places the choices stated in *fields* write, and the places they empty."""
-    table = _table(place, scope)
-    if table is None:
-        return Reach()
     moved = moved_family(place, scope, fields, held)
     picks = _picks(place, scope, fields)
     if not picks and moved is None:
         return Reach()
-    found = _reach(place, _rows(place, scope, picks, fields, held))
+    found = (
+        Reach()
+        if _table(place, scope) is None
+        else _reach(place, _rows(place, scope, picks, fields, held))
+    )
     if moved is None or not is_dict(held):
         return found
     _, changed = family_changed(
@@ -1314,11 +1320,25 @@ def moved_family(
 ) -> str | None:
     """The family the fields state, where it is not the stored item's."""
     table = _table(place, scope)
-    if table is None or not is_dict(stored):
+    if table is None:
+        return _moved_variant(place, scope, stated, stored)
+    if not is_dict(stored):
         return None
     given = _planner(None, stated)(table.family_at)
     look = _Look(place, scope or Scope())
     moved = isinstance(given, str) and given != _family(look, table, stored)
+    return cast("str", given) if moved else None
+
+
+def _moved_variant(
+    place: Place, scope: Scope | None, stated: Fields, stored: Value
+) -> str | None:
+    switch = None if scope is None else family_change_of(place, scope)
+    if not switch or not is_dict(stored) or not isinstance(place.node, Object):
+        return None
+    given = _planner(None, stated)(switch)
+    held = held_at(place.node, stored, switch)
+    moved = isinstance(given, str) and isinstance(held, str) and given != held
     return cast("str", given) if moved else None
 
 

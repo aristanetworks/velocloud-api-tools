@@ -803,7 +803,7 @@ class Reader:
         family = choices.moved_family(place, self.scope, fields, stored)
         if family is not None and result is not None:
             result = self.family_changed(place, fields, result, family)
-        if not picks and family is None:
+        if not picks and (family is None or not choices.has_table(place, self.scope)):
             return result
         resolve = self.resolver(place, found)
         expansion = choices.expand(place, self.scope, picks, fields, stored, resolve)

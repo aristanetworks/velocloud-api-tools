@@ -49,5 +49,11 @@
         "match.dsm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
       }
     }
+  },
+  "family_change": {
+    "drop": {
+      "IPv4": ["match.sipV6", "match.dipV6"],
+      "IPv6": ["match.sip", "match.dip"]
+    }
   }
 }
