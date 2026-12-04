@@ -43,6 +43,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
+    WRITTEN_ROOTS,
     List,
     Map,
     Object,
@@ -58,7 +59,6 @@ from pyvelo.engine.stated import stated
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
 from .laws import judged
-from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,

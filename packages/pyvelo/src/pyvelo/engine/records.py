@@ -51,6 +51,7 @@ type DocumentRule = Literal[
     "record",
     "both_changed",
     "item_incomplete",
+    "vco_generated",
 ]
 
 

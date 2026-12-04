@@ -5,10 +5,10 @@ from pydantic import MISSING
 from pydantic import Field as PydanticField
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData, WanData
 from pyvelo.client.models.configuration.common import SegmentMetadata
+from pyvelo.client.models.configuration.device_settings.root import LoopbackInterface
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceSfpDsl,
 )
-from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.engine import diff as diff_module
@@ -70,18 +70,21 @@ def test_repeated_keys_round_trip() -> None:
 
 
 def test_null_and_absent() -> None:
-    event_time = schema_of(QoeSettings).field("event_time")
-    assert event_time.nullable
-    assert event_time.annotation(Default) is None
+    description = schema_of(LoopbackInterface).field("description")
+    assert description.nullable
+    assert description.annotation(Default) is None
     logical = schema_of(SegmentMetadata).field("segment_logical_id")
     default = logical.annotation(Default)
     assert default is not None
     assert default.json is None
 
-    a: Json = {**cast("dict[str, Json]", doc()), "qoe": {}}
-    b: Json = {**cast("dict[str, Json]", doc()), "qoe": {"eventTime": None}}
-    assert diff(QOS, a, b, PROFILE) == (
-        Set(Path((FieldStep("qoe"), FieldStep("eventTime"))), ABSENT, None),
+    ds, edge = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    lo: dict[str, Json] = {"cidrIp": "10.0.0.1"}
+    a: Json = {"loopbackInterfaces": {"lo1": lo}}
+    b: Json = {"loopbackInterfaces": {"lo1": {**lo, "description": None}}}
+    at = Path((FieldStep("loopbackInterfaces"), EntryStep("lo1")))
+    assert diff(ds, a, b, edge) == (
+        Set(at.child(FieldStep("description")), ABSENT, None),
     )
 
     c = doc()

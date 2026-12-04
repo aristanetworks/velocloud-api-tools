@@ -62,6 +62,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.records import DocumentError, DocumentRule
 from pyvelo.engine.schema import (
+    VCO_GENERATED,
     Field,
     Keyed,
     List,
@@ -69,6 +70,7 @@ from pyvelo.engine.schema import (
     Node,
     Object,
     Union,
+    module_of,
     node_objects,
     node_variants,
 )
@@ -504,7 +506,15 @@ def parse_at(place: Place, value: Json, scope: Scope | None) -> Statement:
     return _field(place, place.field, value, scope)
 
 
+def check_written(root: Object) -> None:
+    """Refuse a document for a module the VCO generates on every save."""
+    module = module_of(root)
+    if module in VCO_GENERATED:
+        raise DocumentError(Path(), "vco_generated", {"module": module})
+
+
 def parse(root: Object, document: Json, scope: Scope | None) -> Parsed:
+    check_written(root)
     check_json(document, Path())
     if not is_dict(document):
         raise DocumentError(Path(), "not_json")

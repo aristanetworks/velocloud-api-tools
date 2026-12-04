@@ -1,6 +1,5 @@
 import dataclasses
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Final
+from collections.abc import Callable, Iterator, Sequence
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -39,8 +38,8 @@ from pyvelo.engine.json import Absent, Json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (
-    MODULE_ROOTS,
     ROOTS,
+    WRITTEN_ROOTS,
     ByValue,
     Field,
     Keyed,
@@ -57,11 +56,6 @@ from pyvelo.engine.schema import (
     Whole,
     schema_of,
 )
-
-VCO_GENERATED: Final = frozenset({"controlPlane", "imageUpdate", "managementPlane"})
-WRITTEN_ROOTS: Final[Mapping[str, type[BaseModel]]] = {
-    module: root for module, root in MODULE_ROOTS.items() if module not in VCO_GENERATED
-}
 
 
 def _objects_in(node: Node) -> Iterator[Object]:

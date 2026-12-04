@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import MISSING, Field
 
-from pyvelo.core import Alias, VcoModel
+from pyvelo.core import Alias, ServerOwned, VcoModel
 
 
 class QoeThreshold(VcoModel):
@@ -32,4 +32,4 @@ class QoeSettings(VcoModel):
             latency=QoeThreshold(yellow=50, red=80)
         )
     )
-    event_time: str | None | MISSING = MISSING
+    event_time: Annotated[str | None | MISSING, ServerOwned()] = MISSING

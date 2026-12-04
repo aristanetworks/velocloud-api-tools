@@ -1242,7 +1242,7 @@ pyvelo.client.models.configuration.management_plane.ManagementPlaneProxyDetail.f
 pyvelo.client.models.configuration.management_plane.ManagementPlaneProxyDetail.ip_v4 | wire=ipV4 | keys=['ip_v4', 'ipV4'] | optional | non-null | Scalar(builtins.str) | []
 pyvelo.client.models.configuration.management_plane.ManagementPlaneProxyDetail.ip_v6 | wire=ipV6 | keys=['ip_v6', 'ipV6'] | optional | non-null | Scalar(builtins.str) | []
 pyvelo.client.models.configuration.qos.qoe.QoeLatencyThreshold.latency | wire=latency | keys=['latency'] | required | non-null | Object(pyvelo.client.models.configuration.qos.qoe.QoeThreshold) | []
-pyvelo.client.models.configuration.qos.qoe.QoeSettings.event_time | wire=eventTime | keys=['event_time', 'eventTime'] | optional | nullable | Scalar(builtins.str) | []
+pyvelo.client.models.configuration.qos.qoe.QoeSettings.event_time | wire=eventTime | keys=['event_time', 'eventTime'] | optional | nullable | Scalar(builtins.str) | [ServerOwned()]
 pyvelo.client.models.configuration.qos.qoe.QoeSettings.transactional | wire=trans | keys=['transactional', 'trans'] | optional | non-null | Object(pyvelo.client.models.configuration.qos.qoe.QoeLatencyThreshold) | [Default(json={'latency': {'yellow': 50, 'red': 80}}, layers=None)]
 pyvelo.client.models.configuration.qos.qoe.QoeSettings.video | wire=video | keys=['video'] | optional | non-null | Object(pyvelo.client.models.configuration.qos.qoe.QoeLatencyThreshold) | [Default(json={'latency': {'yellow': 25, 'red': 65}}, layers=None)]
 pyvelo.client.models.configuration.qos.qoe.QoeSettings.voice | wire=voice | keys=['voice'] | optional | non-null | Object(pyvelo.client.models.configuration.qos.qoe.QoeLatencyThreshold) | [Default(json={'latency': {'yellow': 25, 'red': 65}}, layers=None)]
