@@ -1194,8 +1194,18 @@ class Reader:
             return
         for named in obj.fields:
             held = named.held_value(base)
-            if is_dict(held):
+            if is_dict(held) or is_list(held):
                 self.rebuilds[place.path.child(FieldStep(named.wire))] = held
+
+    def rebuilt_items(
+        self, here: Place, old: Value, given: list[Json]
+    ) -> dict[int, Json]:
+        """The stored item each given item of a rebuilt list replaces, by index."""
+        base = self.rebuilds.get(here.path)
+        if is_list(old) or not is_list(base):
+            return {}
+        matching = pair_document(here, base, given, self.scope)
+        return {j: base[i] for i, j in matching.pairs}
 
     def rebuilt_from(self, at: Place, base: Json, build: Callable[[], Json]) -> Json:
         """*build*, with flags judged against *base*, the value it replaces."""
@@ -1302,6 +1312,7 @@ class Reader:
         matching = pair_document(here, stored, given, self.scope)
         paired = {j: i for i, j in matching.pairs}
         self.refuse_repeats(here, given, paired)
+        rebuilt = self.rebuilt_items(here, old, given)
         result: list[Json] = []
         keys = ListKeys(here, given, self.scope)
         stored_keys = functools.cache(lambda: ListKeys(here, stored, self.scope))
@@ -1325,7 +1336,13 @@ class Reader:
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
                 self.refuse_named(here, at.path, stored, given[index], paired)
-                result.append(self.built(at, item, prof, step_text(step)))
+                build = functools.partial(self.built, at, item, prof, step_text(step))
+                was_base = rebuilt.get(index)
+                result.append(
+                    build()
+                    if was_base is None
+                    else self.rebuilt_from(at, was_base, build)
+                )
                 refuse_generated(at, result[-1])
                 self.refuse_unrecorded(here, at.path, result[-1])
                 self.close(here, at.path, result[-1], view)

@@ -360,6 +360,39 @@ def test_a_subinterface_added_to_an_inherited_parent_leaves_the_parent_flag() ->
     )
 
 
+def _replaced_parent(**sub: Json) -> tuple[Json, Json, Json]:
+    stored = _ds(
+        routedInterfaces=[_routed(override=True, subinterfaces=[_sub(override=False)])]
+    )
+    profile = _ds(routedInterfaces=[_routed(subinterfaces=[_sub()])])
+    body = {"_op": "replace", **_routed(subinterfaces=[_sub(**sub)])}
+    return stored, profile, {"routedInterfaces": {"GE3": body}}
+
+
+def test_a_subinterface_restated_under_a_replaced_parent_keeps_its_flag() -> None:
+    stored, profile, doc = _replaced_parent()
+    edits, _ = _read_and_apply(stored, doc, profile=profile)
+    assert _flag_sets(edits) == []
+
+
+def test_a_subinterface_restated_as_exported_under_a_replaced_parent_is_no_change() -> (
+    None
+):
+    stored, profile, doc = _replaced_parent(override=False)
+    edits, _ = _read_and_apply(stored, doc, profile=profile)
+    assert edits == ()
+
+
+def test_a_new_subinterface_under_a_replaced_parent_is_created_with_its_flag_on() -> (
+    None
+):
+    stored, profile, doc = _replaced_parent(subinterfaceId=2)
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    (sub,) = cast("list[Json]", _held(saved, ("routedInterfaces", 0, "subinterfaces")))
+    assert is_dict(sub)
+    assert (sub["subinterfaceId"], sub["override"]) == (2, True)
+
+
 def test_a_changed_sibling_turns_the_flag_on() -> None:
     obj, flag, sibling = routed_interface_fields()
     before: Json = {flag: False, sibling.wire: False}
