@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Final, NamedTuple, cast
 
 import hub_helpers
-from hub_helpers import HUB_A, HUB_B
+from hub_helpers import CLUSTER, HUB_A, HUB_B
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
 from pyvelo.client.hub_reads import BACKHAUL_REF
@@ -327,6 +327,28 @@ async def profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
         }
     )
     store.add_stack(BRANCH_CONFIG, CONFIG, edge_id=BRANCH_EDGE)
+    client = cast("MockVcoClient", pipeline.client)
+    serve_segments(client)
+    return client
+
+
+async def profile_with_a_cluster_hub() -> MockVcoClient:
+    refs = profile_hub_rows(
+        segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
+        hub_helpers.hub_row(
+            CLUSTER,
+            service_id=CLUSTER.id,
+            service_logical_id=CLUSTER.logical_id,
+            segment=GLOBAL,
+        ),
+    )
+    state = await hub_profile_state(
+        [hub_helpers.ds_with_vpn(GLOBAL, hubs=(CLUSTER,))],
+        [qos_entry(GLOBAL)],
+        [firewall_entry(GLOBAL)],
+        ds_refs=refs,
+    )
+    pipeline, _ = hub_pipeline(state)
     client = cast("MockVcoClient", pipeline.client)
     serve_segments(client)
     return client

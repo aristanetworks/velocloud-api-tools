@@ -24,6 +24,7 @@ from engine_save_support import (
     global_rules,
     hub_b_on_a_profile_without_global,
     in_global,
+    profile_with_a_cluster_hub,
     profile_with_a_used_hub,
     qos_rule,
     service_world,
@@ -31,7 +32,7 @@ from engine_save_support import (
     updates,
     world,
 )
-from hub_helpers import HUB_A, HUB_B, backhaul_entry, backhaul_rule
+from hub_helpers import CLUSTER, HUB_A, HUB_B, backhaul_entry, backhaul_rule
 from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
@@ -1304,6 +1305,21 @@ async def test_a_profile_plan_knows_the_roles_held_and_the_edges_using_a_hub() -
     calls = [s for each in found.rounds for s in each if isinstance(s, CallStep)]
     assert [(c.key, c.enable) for c in calls] == [
         (RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub"), False)
+    ]
+
+
+async def test_a_profile_plan_reads_the_roles_a_cluster_holds() -> None:
+    client = await profile_with_a_cluster_hub()
+    gone: Any = {CLUSTER.logical_id: {"_op": "delete"}}
+    vpn: Any = {"hub_edges": {"enabled": False, "vpn_hubs": gone}}
+    documents: Any = {"deviceSettings": {"segments": {GLOBAL_NAME: {"vpn": vpn}}}}
+    planned = await plan_configuration_document(
+        client, TARGETS["profile"], documents, in_use="warn"
+    )
+    found = planned.plan
+    calls = [s for each in found.rounds for s in each if isinstance(s, CallStep)]
+    assert [(c.key, c.enable) for c in calls] == [
+        (RoleKey(CLUSTER.logical_id, CONFIG, GLOBAL[0], "hub"), False)
     ]
 
 
