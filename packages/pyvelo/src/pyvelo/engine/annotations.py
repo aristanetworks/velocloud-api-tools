@@ -65,6 +65,7 @@ class PairedBy:
 class Generated:
     field: str
     values: tuple[Json, ...]
+    absent: bool = False
 
 
 @dataclass(frozen=True, slots=True)

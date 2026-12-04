@@ -112,6 +112,12 @@ def test_an_empty_list_of_links_keeps_the_auto_discovered_link() -> None:
     assert value["networks"] == [COMCAST_NET]
 
 
+def test_an_empty_list_of_links_keeps_a_stored_link_with_no_discovery() -> None:
+    unmarked = {k: v for k, v in COMCAST.items() if k != "discovery"}
+    held: dict[str, Json] = {"links": [MPLS, unmarked], "networks": [MPLS_NET]}
+    assert read({"links": []}, held)["links"] == [unmarked]
+
+
 def test_a_list_of_networks_keeps_the_entries_of_the_links_that_stay() -> None:
     value = read({"links": [{"name": "MPLS"}], "networks": []}, stored())
     assert value["networks"] == [MPLS_NET, COMCAST_NET]

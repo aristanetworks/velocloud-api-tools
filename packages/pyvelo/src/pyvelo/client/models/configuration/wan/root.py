@@ -25,5 +25,5 @@ class WanData(VcoModel):
         KeyField("internal_id", "addressing_version", label="name"),
         EdgeLocal,
         PairedBy(("name", "interfaces")),
-        Generated("discovery", ("AUTO_DISCOVERED",)),
+        Generated("discovery", ("AUTO_DISCOVERED",), absent=True),
     ] = MISSING

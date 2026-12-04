@@ -1297,10 +1297,7 @@ class Reader:
             return set()
         at = item_place(here, AtStep(0))
         return {
-            i
-            for i in left
-            if (found := read_attr(at, stored[i], made.field)) is not None
-            and found[1] in made.values
+            i for i in left if _generated(made, read_attr(at, stored[i], made.field))
         }
 
     def belonging(
@@ -2067,6 +2064,10 @@ def _keyed_objects(named: Field) -> bool:
         and isinstance(node.identity, Keyed)
         and bool(node_objects(node.item))
     )
+
+
+def _generated(made: Generated, found: tuple[Place, Json] | None) -> bool:
+    return made.absent if found is None else found[1] in made.values
 
 
 def _restored(value: Json, stored: Json, chain: tuple[Field, ...]) -> Json:
