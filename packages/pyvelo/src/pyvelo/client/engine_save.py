@@ -57,7 +57,7 @@ from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Edit
-from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit
+from pyvelo.engine.draft import Draft, UnitKey, edit
 from pyvelo.engine.facts import (
     ClusterFact,
     EdgeFact,
@@ -502,13 +502,17 @@ async def save_module_document(  # noqa: PLR0913 (a public operation: each argum
     )
 
 
+def _raw(stored: AnyStoredModule) -> Json | None:
+    return None if stored.raw_data is MISSING else cast("Json", stored.raw_data)
+
+
 def _unit(stored: AnyStoredModule) -> Unit:
     version = stored.version if isinstance(stored.version, str) else None
     return Unit(
         stored.name,
         None if stored.is_new else stored.id_,
         version,
-        cast("Json", stored.raw_data) if stored.raw_data is not MISSING else None,
+        _raw(stored),
         _refs_read(stored),
     )
 
@@ -823,9 +827,7 @@ async def plan_configuration_document(
 
 def _raw_of(config: _Configuration, module: str) -> Json | None:
     stored = _module(config, module)
-    if stored is None or stored.raw_data is MISSING:
-        return None
-    return cast("Json", stored.raw_data)
+    return None if stored is None else _raw(stored)
 
 
 @final
@@ -839,16 +841,12 @@ class ProfileModules:
         self._config: _Configuration = config
         self._draft: Draft = draft
 
-    def _open(self) -> None:
-        if self._draft.closed:
-            raise DraftClosed
-
     def _view[M: BaseModel](self, module: str, cls: type[M]) -> M:
-        self._open()
+        self._draft.ensure_open()
         raw = _raw_of(self._config, module)
         if raw is None:
             raise LookupError(f"the profile has no {module} module")
-        return profile_view(cls, raw, self._open)
+        return profile_view(cls, raw, self._draft.ensure_open)
 
     @property
     def qos(self) -> QosData[Profile]:
@@ -902,8 +900,7 @@ class ConfigurationDraft:
     def _unit[E: BaseModel, P: BaseModel](
         self, module: str, edge: type[E], profile: type[P]
     ) -> E | P:
-        if self.draft.closed:
-            raise DraftClosed
+        self.draft.ensure_open()
         found = self._nodes.get(module)
         if found is not None:
             return cast("E | P", found)

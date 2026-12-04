@@ -622,7 +622,8 @@ def _pin_value(
     return default_of(place.field, scope)
 
 
-def _within(path: Path, outer: Path) -> bool:
+def within(path: Path, outer: Path) -> bool:
+    """Whether *path* is *outer* or a path below it."""
     return path.steps[: len(outer.steps)] == outer.steps
 
 
@@ -631,8 +632,8 @@ def _kept(pins: Sequence[Path], edits: Sequence[Edit]) -> list[Path]:
     return [
         pin
         for pin in dict.fromkeys(pins)
-        if not any(_within(pin, gone) for gone in removed)
-        and not any(other != pin and _within(pin, other) for other in pins)
+        if not any(within(pin, gone) for gone in removed)
+        and not any(other != pin and within(pin, other) for other in pins)
     ]
 
 

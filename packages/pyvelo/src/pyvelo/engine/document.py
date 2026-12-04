@@ -55,7 +55,7 @@ from pyvelo.engine.records import (
 from pyvelo.engine.schema import (
     Object,
 )
-from pyvelo.engine.writing import document
+from pyvelo.engine.writing import document, within
 
 __all__ = [
     "AnyItem",
@@ -123,14 +123,10 @@ def target(  # noqa: PLR0913 (the reading's inputs)
     return read_document(root, document, stored, owns=owns, ctx=ctx, at=at).value
 
 
-def _within(path: Path, outer: Path) -> bool:
-    return path.steps[: len(outer.steps)] == outer.steps
-
-
 def _carries(edit: Edit, pin: Path) -> bool:
-    if _within(edit.path, pin):
+    if within(edit.path, pin):
         return True
-    return isinstance(edit, Set | Add | Replace) and _within(pin, edit.path)
+    return isinstance(edit, Set | Add | Replace) and within(pin, edit.path)
 
 
 def plan_edits(

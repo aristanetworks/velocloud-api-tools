@@ -67,6 +67,8 @@ from pyvelo.engine.schema import (
     Object,
     field_json,
     item_json,
+    module_of,
+    schema_of,
 )
 from pyvelo.engine.views import (
     At,
@@ -264,10 +266,6 @@ class _Unit:
         self.pins: list[At] = []
         self.fresh: set[int] = set()
 
-    def _open(self) -> None:
-        if self.draft.closed:
-            raise DraftClosed
-
     def now(self, found: Json) -> Json:
         """*found* as the working copy holds it now: copied or completed."""
         while (later := self.copies.get(id(found), found)) is not found:
@@ -275,7 +273,7 @@ class _Unit:
         return found
 
     def current(self, at: At) -> At:
-        self._open()
+        self.draft.ensure_open()
         anchor = at.anchor
         if isinstance(anchor, _Anchor):
             try:
@@ -374,11 +372,11 @@ class _Unit:
         return replace(child, anchor=made)
 
     def index_of(self, items: list[Json], item: Json, hint: int) -> int | None:
-        self._open()
+        self.draft.ensure_open()
         return self.locator.position(items, self.now(item), hint)
 
     def json_at(self, path: Path) -> Value:
-        self._open()
+        self.draft.ensure_open()
         found = self.read.get(path, self)
         if found is self:
             found = self.read[path] = self.locator.value_at(path)
@@ -547,7 +545,7 @@ class _Unit:
         if not same_json(strip_owned(here, item, scope), item) or any(
             pin.steps[:depth] == here.path.steps for pin in self.pinned()
         ):
-            return None, None  # its owned places read through their pins
+            return None, None
         return self.whole(place, step, item, anchor.profile())
 
     def whole(
@@ -560,7 +558,7 @@ class _Unit:
         return read_added(place, step, item, profile, self.ctx), None
 
     def written(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
-        self._open()
+        self.draft.ensure_open()
         args, options = op.args, op.options
         match op.what:
             case "set_attr":
@@ -1172,8 +1170,7 @@ class Draft:
         ctx: Context | None = None,
     ) -> M:
         """Register a unit's stored JSON and give its root node."""
-        if self.closed:
-            raise DraftClosed
+        self.ensure_open()
         if key in self._units:
             raise ValueError(f"{key} is already in this draft")
         made = unit_of(cls, layer=key.layer, profile=profile)
@@ -1185,15 +1182,15 @@ class Draft:
 
     def profile[M: BaseModel](self, key: UnitKey, cls: type[M]) -> M:
         """The profile an edge unit was given, as *cls*; a write raises ``layer``."""
-        if self.closed:
-            raise DraftClosed
+        self.ensure_open()
         match self._units[key].unit.profile():
             case Absent():
                 raise ValueError(f"{key} was given no profile")
             case held:
-                return profile_view(cls, held, self._open)
+                return profile_view(cls, held, self.ensure_open)
 
-    def _open(self) -> None:
+    def ensure_open(self) -> None:
+        """Raise ``DraftClosed`` once the draft's block has ended."""
         if self.closed:
             raise DraftClosed
 
@@ -1273,7 +1270,7 @@ def edit_one[M: BaseModel](
     profile: Json | None = None,
     ctx: Context | None = None,
 ) -> Generator[tuple[M, Draft]]:
-    made = unit_of(cls, layer=layer, profile=profile)
-    key = UnitKey(made.scope.module or made.root.cls.__name__, layer)
+    root = schema_of(cls)
+    key = UnitKey(module_of(root) or root.cls.__name__, layer)
     with edit(ctx) as draft:
         yield draft.unit(key, cls, raw, profile=profile), draft
