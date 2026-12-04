@@ -1,13 +1,13 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from pyvelo.engine.contracts import ObjectStep, read_edits
 from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.findings import Finding, of_error
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
-from pyvelo.engine.normalize import strip_owned, without_stale_derived
+from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.records import Context, DocumentError
@@ -59,6 +59,8 @@ _NAME_IN_DATA: Final = frozenset(
 ROOT: Final = schema_of(OBJECTS_ROOT)
 _SCOPE: Final = Scope()
 
+type _Derived = dict[tuple[str, str], dict[str, Json]]
+
 
 def _steps(kind: str) -> tuple[str, ...]:
     return tuple(OBJECT_KINDS[kind].collection.split("."))
@@ -74,6 +76,10 @@ def _row_of(kind: str) -> Object:
     if not isinstance(node, List) or not isinstance(node.item, Object):
         raise SchemaError(f"objects root: {kind} is not a list of rows")
     return node.item
+
+
+def _derived_wires(kind: str) -> frozenset[str]:
+    return derived_wires(_row_of(kind).field("data").node)
 
 
 def _held(value: Json, steps: Sequence[str]) -> Json:
@@ -180,7 +186,7 @@ def _row_entry(kind: str, name: str, body: Json, names: set[str], where: Path) -
     return out
 
 
-def _rows_document(document: Json, stored: Json) -> Json:
+def _rows_document(document: Json, stored: Json, derived: _Derived) -> Json:
     """The document with each flat entry split into its row and its data."""
     if not is_dict(document):
         return document
@@ -193,7 +199,7 @@ def _rows_document(document: Json, stored: Json) -> Json:
                 continue
             raise _ReadOnly(Path((FieldStep(key),)), key)
         if isinstance(field.node, List):
-            out[key] = _kind_entries((field.wire,), value, stored)
+            out[key] = _kind_entries((field.wire,), value, stored, derived)
             continue
         if not isinstance(field.node, Object) or not is_dict(value):
             out[key] = value
@@ -208,23 +214,53 @@ def _rows_document(document: Json, stored: Json) -> Json:
                     continue
                 path = Path(tuple(FieldStep(s) for s in steps))
                 raise _ReadOnly(path, ".".join(steps))
-            inner[sub] = _kind_entries(steps, entries, stored)
+            inner[sub] = _kind_entries(steps, entries, stored, derived)
         out[key] = inner
     return out
 
 
-def _kind_entries(steps: tuple[str, ...], entries: Json, stored: Json) -> Json:
+def _split_derived(kind: str, name: str, entry: Json, derived: _Derived) -> Json:
+    held = entry.get("data") if is_dict(entry) else None
+    wires = _derived_wires(kind)
+    if not is_dict(entry) or not is_dict(held) or not wires & held.keys():
+        return entry
+    derived[kind, name] = {k: v for k, v in held.items() if k in wires}
+    return {**entry, "data": {k: v for k, v in held.items() if k not in wires}}
+
+
+def _by_number(entry: Json, name: str, stored: Json, names: set[str]) -> Json:
+    if not is_dict(entry) or name in names or "_was" in entry or "logicalId" in entry:
+        return entry
+    data = entry.get("data")
+    number = data.get("segmentId") if is_dict(data) else None
+    if number is None:
+        return entry
+    for row in _rows(stored, ("segments",)):
+        held = row.get("data")
+        if is_dict(held) and held.get("segmentId") == number:
+            return {**entry, "logicalId": _logical_id(row)}
+    return entry
+
+
+def _kind_entries(
+    steps: tuple[str, ...], entries: Json, stored: Json, derived: _Derived
+) -> Json:
     kind = _kind_of(steps)
     if kind is None or not is_dict(entries):
         return entries
     where = Path(tuple(FieldStep(s) for s in steps))
     names = _stored_names(stored, kind)
-    return {
-        name: body
-        if name.startswith("_")
-        else _row_entry(kind, name, body, names, where)
-        for name, body in entries.items()
-    }
+    out: dict[str, Json] = {}
+    for name, body in entries.items():
+        if name.startswith("_"):
+            out[name] = body
+            continue
+        entry = _row_entry(kind, name, body, names, where)
+        entry = _split_derived(kind, name, entry, derived)
+        if kind == "segments":
+            entry = _by_number(entry, name, stored, names)
+        out[name] = entry
+    return out
 
 
 def _item_key(edit: Edit, depth: int) -> str | None:
@@ -249,29 +285,52 @@ def _name(row: Json) -> str:
     return found if isinstance(found, str) else ""
 
 
-def _following(unit: ObjectUnit, depth: int) -> ObjectUnit:
+def _inserted(unit: ObjectUnit, data: dict[str, Json], depth: int) -> ObjectUnit:
+    fixed: dict[str, Json] = {**cast("dict[str, Json]", unit.end), "data": data}
+    edits = tuple(
+        Add(e.path, fixed, e.after)
+        if isinstance(e, Add) and len(e.path.steps) == depth
+        else e
+        for e in unit.edits
+    )
+    return ObjectUnit(unit.kind, unit.address, None, fixed, edits)
+
+
+def _with_derived(unit: ObjectUnit, derived: _Derived, depth: int) -> ObjectUnit:
+    end = unit.end
+    if unit.stored is not None or not is_dict(end):
+        return unit
+    stated = derived.get((unit.kind, _name(end)))
+    data = end.get("data")
+    if not stated or not is_dict(data):
+        return unit
+    return _inserted(unit, {**data, **stated}, depth)
+
+
+def _following(unit: ObjectUnit, depth: int) -> tuple[ObjectUnit, tuple[Finding, ...]]:
     end, held = unit.end, unit.stored
     if unit.kind not in _NAME_IN_DATA or not is_dict(end):
-        return unit
+        return unit, ()
     data = end.get("data")
     if not is_dict(data) or data.get("name") == end.get("name"):
-        return unit
+        return unit, ()
     if held is not None and _name(held) == _name(end):
-        return unit
-    named: dict[str, Json] = {**data, "name": end.get("name")}
-    fixed: dict[str, Json] = {**end, "data": named}
-    if held is None:
-        edits = tuple(
-            Add(e.path, fixed, e.after)
-            if isinstance(e, Add) and len(e.path.steps) == depth
-            else e
-            for e in unit.edits
+        if "name" not in data:
+            return unit, ()
+        at = _item_path(unit.kind, _name(end)).child(FieldStep("data"))
+        shown = {"stored": data["name"], "name": end.get("name")}
+        warning = Finding(
+            Path(()), at.child(FieldStep("name")), "data_name_differs", "warning", shown
         )
-    else:
-        at = _item_path(unit.kind, _name(held)).child(FieldStep("data"))
-        before = data.get("name", ABSENT)
-        edits = (*unit.edits, Set(at.child(FieldStep("name")), before, end.get("name")))
-    return ObjectUnit(unit.kind, unit.address, held, fixed, edits)
+        return unit, (warning,)
+    named: dict[str, Json] = {**data, "name": end.get("name")}
+    if held is None:
+        return _inserted(unit, named, depth), ()
+    fixed: dict[str, Json] = {**end, "data": named}
+    at = _item_path(unit.kind, _name(held)).child(FieldStep("data"))
+    before = data.get("name", ABSENT)
+    edits = (*unit.edits, Set(at.child(FieldStep("name")), before, end.get("name")))
+    return ObjectUnit(unit.kind, unit.address, held, fixed, edits), ()
 
 
 def _item_path(kind: str, name: str) -> Path:
@@ -287,8 +346,8 @@ type _Pair = tuple[dict[str, Json] | None, dict[str, Json] | None]
 
 
 def _kind_units(
-    kind: str, stored: Json, end: Json, edits: tuple[Edit, ...]
-) -> list[ObjectUnit]:
+    kind: str, stored: Json, end: Json, edits: tuple[Edit, ...], derived: _Derived
+) -> tuple[list[ObjectUnit], list[Finding]]:
     steps = _steps(kind)
     depth = len(steps)
     after_rows = _rows(end, steps)
@@ -309,12 +368,15 @@ def _kind_units(
         if key is not None and key in by_key:
             grouped.setdefault(by_key[key], []).append(edit)
     out: list[ObjectUnit] = []
+    findings: list[Finding] = []
     for index, mine in sorted(grouped.items()):
         held, now = pairs[index]
         shown = held if now is None else now
         unit = ObjectUnit(kind, f"{kind}[{_name(shown)}]", held, now, tuple(mine))
-        out.append(_following(unit, depth))
-    return out
+        unit, found = _following(_with_derived(unit, derived, depth), depth)
+        out.append(unit)
+        findings.extend(found)
+    return out, findings
 
 
 def plan_objects(
@@ -322,9 +384,10 @@ def plan_objects(
 ) -> ObjectPlan:
     """The document read against the stored objects, its edits grouped by object."""
     stored = _completed(stored, {})
+    derived: _Derived = {}
     try:
-        rows = _rows_document(document, stored)
-        was = None if before is None else _rows_document(before, stored)
+        rows = _rows_document(document, stored, derived)
+        was = None if before is None else _rows_document(before, stored, {})
         edits = read_edits(ROOT, stored, rows, ctx, was)
     except _ReadOnly as refused:
         return ObjectPlan({}, (refused.finding,))
@@ -332,15 +395,18 @@ def plan_objects(
         return ObjectPlan({}, (of_error(Path(()), error),))
     end = apply(ROOT, edits, stored, ctx.scope)
     units: dict[str, ObjectUnit] = {}
+    findings: list[Finding] = []
     for kind in OBJECT_KINDS:
-        for unit in _kind_units(kind, stored, end, edits):
+        planned, found = _kind_units(kind, stored, end, edits, derived)
+        findings.extend(found)
+        for unit in planned:
             address = unit.address
             if address in units:
                 address = f"{address}#{_logical_id(unit.stored)}"
             units[address] = ObjectUnit(
                 unit.kind, address, unit.stored, unit.end, unit.edits
             )
-    return ObjectPlan(MappingProxyType(units), ())
+    return ObjectPlan(MappingProxyType(units), tuple(findings))
 
 
 def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
@@ -353,15 +419,17 @@ def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
     place = field_place(root_place(row), row.field("data"))
     if held is None:
         sent = strip_owned(place, data, _SCOPE)
+        if is_dict(sent) and is_dict(data):
+            wires = _derived_wires(unit.kind)
+            sent = {**sent, **{k: v for k, v in data.items() if k in wires}}
         op: Literal["insert", "update"] = "insert"
     else:
         stored_data = held.get("data") if is_dict(held) else None
         sent = without_stale_derived(place, stored_data, data)
         op = "update"
-    out: dict[str, Json] = {
-        "name": end.get("name"),
-        "description": end.get("description"),
-    }
+    out: dict[str, Json] = {"name": end.get("name")}
+    if end.get("description") is not None:
+        out["description"] = end.get("description")
     if unit.kind == "segments":
         out["type"] = end.get("type")
     out["data"] = sent

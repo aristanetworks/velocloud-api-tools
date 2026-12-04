@@ -50,6 +50,7 @@ from pyvelo.engine.schema import (
     Opaque,
     Tuple,
     Union,
+    node_variants,
     schema_of,
 )
 from pyvelo.engine.text import key_text
@@ -199,6 +200,17 @@ def _sources_changed(
         ):
             return True
     return False
+
+
+def derived_wires(node: Node) -> frozenset[str]:
+    """The wire keys of *node*'s fields that the VCO derives from others."""
+    return frozenset(
+        field.wire
+        for obj in node_variants(node)
+        if isinstance(obj, Object)
+        for field in obj.fields
+        if field.annotation(DerivedFrom) is not None
+    )
 
 
 def without_stale_derived(place: Place, stored: Value, sent: Json) -> Json:

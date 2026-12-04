@@ -32,7 +32,6 @@ def _row(row_id: int, logical_id: str, name: str, data: Json, **row: Json) -> Js
         "modified": "2026-12-01 10:00:00",
         "enterpriseId": 7,
         "alertsEnabled": 1,
-        "description": None,
         "data": data,
         **row,
     }
@@ -100,7 +99,6 @@ def test_a_dns_service_changed_is_one_update_with_its_whole_data() -> None:
     assert (step.op, step.id, step.unit) == ("update", 5, "services.dns[Corp DNS]")
     assert step.row == {
         "name": "Corp DNS",
-        "description": None,
         "data": {
             "isPrivate": True,
             "ipv4Servers": ["10.0.0.1"],
@@ -122,7 +120,6 @@ def test_a_dns_update_of_its_servers_leaves_out_primary_and_secondary() -> None:
     step = _step(_only(_plan({"services.dns": [stored]}, document)))
     assert step.row == {
         "name": "Corp DNS",
-        "description": None,
         "data": {"isPrivate": False, "ipv4Servers": ["10.0.0.3"]},
     }
 
@@ -156,7 +153,6 @@ def test_a_renamed_service_pairs_by_its_former_name_and_by_a_stated_logical_id(
     assert (step.op, step.id, step.unit) == ("update", 5, "services.dns[Corp DNS 2]")
     assert step.row == {
         "name": "Corp DNS 2",
-        "description": None,
         "data": {"isPrivate": False, "ipv4Servers": ["10.0.0.1"]},
     }
 
@@ -198,7 +194,6 @@ def test_a_segment_keeps_its_number_and_a_changed_number_is_refused() -> None:
     step = _step(_only(kept))
     assert step.row == {
         "name": "Guest",
-        "description": None,
         "type": "REGULAR",
         "data": {
             "segmentId": 1,
@@ -226,7 +221,6 @@ def test_a_new_segment_is_inserted_without_a_number() -> None:
         "insert",
         {
             "name": "Voice",
-            "description": None,
             "type": "REGULAR",
             "data": {"delegateToEnterprise": True, "delegateToEnterpriseProxy": False},
         },
@@ -241,8 +235,8 @@ def test_a_port_group_entry_is_tcp_udp_or_icmp_and_more_than_256_are_refused() -
     tcp: Json = {"proto": 6, "port_low": 80, "port_high": 443}
     icmp: Json = {"proto": 1, "type": 8, "code_low": 0, "code_high": 0}
     step = _step(_only(_plan({}, _ports([tcp, icmp]))))
-    assert step.row == {"name": "Web", "description": None, "data": [tcp, icmp]}
-    gre: Json = {"proto": 47, "port_low": 1}
+    assert step.row == {"name": "Web", "data": [tcp, icmp]}
+    gre: Json = {"proto": 47, "port_low": 1, "port_high": 1}
     unknown = _refusal(_plan({}, _ports([gre])))
     assert unknown.rule == "invalid"
     many: list[Json] = [
@@ -279,7 +273,6 @@ def test_netflow_collector_data_name_follows_the_row_on_insert_and_rename() -> N
     inserted = _step(_only(_plan({}, {"services": {"netflowCollector": new}})))
     assert inserted.row == {
         "name": "Flows",
-        "description": None,
         "data": {"address": "10.2.2.2", "port": 2055, "name": "Flows"},
     }
     rows = {"services.netflowCollector": [_collector("Flows", "flows-old")]}
@@ -287,14 +280,13 @@ def test_netflow_collector_data_name_follows_the_row_on_insert_and_rename() -> N
     step = _step(_only(_plan(rows, renamed)))
     assert step.row == {
         "name": "Flows 2",
-        "description": None,
         "data": {"address": "10.2.2.2", "name": "Flows 2", "port": 2055},
     }
     kept: Json = {"services": {"netflowCollector": {"Flows": {"port": 9995}}}}
-    as_read = _step(_only(_plan(rows, kept)))
+    (as_read_unit,) = _plan(rows, kept).units.values()
+    as_read = _step(as_read_unit)
     assert as_read.row == {
         "name": "Flows",
-        "description": None,
         "data": {"address": "10.2.2.2", "name": "flows-old", "port": 9995},
     }
 
@@ -309,3 +301,93 @@ def test_the_kinds_are_the_seven_of_this_phase() -> None:
         "object_groups.port",
         "segments",
     }
+
+
+def test_a_segment_stated_under_a_new_name_with_its_number_is_a_rename() -> None:
+    rows = {"segments": [_segment(9, GUEST, "Guest", 1)]}
+    document: Json = {
+        "segments": {"Guest2": {"segmentId": 1, "delegateToEnterprise": False}}
+    }
+    step = _step(_only(_plan(rows, document)))
+    assert (step.op, step.id, step.unit) == ("update", 9, "segments[Guest2]")
+    assert step.row == {
+        "name": "Guest2",
+        "type": "REGULAR",
+        "data": {
+            "segmentId": 1,
+            "delegateToEnterprise": False,
+            "delegateToEnterpriseProxy": True,
+        },
+    }
+
+
+def test_a_dns_update_stating_other_primary_and_secondary_ignores_them() -> None:
+    stored = _dns(5, CORP, "Corp DNS", primary="10.0.0.1", secondary="10.0.0.2")
+    document: Json = {
+        "services": {
+            "dns": {
+                "Corp DNS": {
+                    "isPrivate": True,
+                    "primary": "10.9.9.9",
+                    "secondary": "10.9.9.8",
+                }
+            }
+        }
+    }
+    step = _step(_only(_plan({"services.dns": [stored]}, document)))
+    assert step.row == {
+        "name": "Corp DNS",
+        "data": {
+            "isPrivate": True,
+            "ipv4Servers": ["10.0.0.1"],
+            "primary": "10.0.0.1",
+            "secondary": "10.0.0.2",
+        },
+    }
+    only_derived: Json = {"services": {"dns": {"Corp DNS": {"primary": "10.9.9.9"}}}}
+    plan = _plan({"services.dns": [stored]}, only_derived)
+    assert (plan.units, plan.findings) == ({}, ())
+
+
+def test_a_new_dns_service_stated_with_primary_only_is_inserted_as_stated() -> None:
+    document: Json = {
+        "services": {"dns": {"Corp DNS": {"isPrivate": False, "primary": "10.1.1.1"}}}
+    }
+    step = _step(_only(_plan({}, document)))
+    assert (step.op, step.row) == (
+        "insert",
+        {"name": "Corp DNS", "data": {"isPrivate": False, "primary": "10.1.1.1"}},
+    )
+
+
+def test_a_stored_port_group_entry_without_a_protocol_reads_as_before() -> None:
+    entries: list[Json] = [
+        {"port_low": 80, "port_high": 443},
+        {"type": 8, "code_low": 0, "code_high": 0},
+    ]
+    stored = _row(3, GUEST, "Web", entries, type="port_group")
+    document: Json = {"object_groups": {"port": {"Web": {"description": "web"}}}}
+    step = _step(_only(_plan({"object_groups.port": [stored]}, document)))
+    assert step.row == {"name": "Web", "description": "web", "data": entries}
+
+
+def test_a_netflow_row_whose_data_name_differs_is_planned_with_a_warning() -> None:
+    rows = {"services.netflowCollector": [_collector("Flows", "flows-old")]}
+    plan = _plan(rows, {"services": {"netflowCollector": {"Flows": {"port": 9995}}}})
+    assert len(plan.units) == 1
+    (found,) = plan.findings
+    where = Path(
+        (
+            FieldStep("services"),
+            FieldStep("netflowCollector"),
+            ItemStep("Flows"),
+            FieldStep("data"),
+            FieldStep("name"),
+        )
+    )
+    assert (found.rule, found.severity, found.path, dict(found.data)) == (
+        "data_name_differs",
+        "warning",
+        where,
+        {"stored": "flows-old", "name": "Flows"},
+    )
