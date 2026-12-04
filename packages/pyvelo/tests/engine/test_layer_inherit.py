@@ -70,6 +70,19 @@ def test_an_edge_change_takes_ntp_over_from_the_profiles_value() -> None:
     }
 
 
+def test_an_edge_ntp_taken_over_with_no_profile_starts_from_the_profile_default() -> (
+    None
+):
+    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, ABSENT)
+    assert is_dict(saved)
+    assert saved["ntp"] == {
+        "override": True,
+        "enabled": False,
+        "servers": [],
+        "sourceInterface": "091",
+    }
+
+
 def test_a_pinned_empty_ntp_takes_the_profiles_value_as_is() -> None:
     _, saved = _read(_ds(), {"ntp": {"_pin": {}}}, NTP_PROFILE)
     assert is_dict(saved)
