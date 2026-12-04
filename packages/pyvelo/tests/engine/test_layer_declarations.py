@@ -1,14 +1,18 @@
-import re
 from importlib import import_module
-from pathlib import Path
 from typing import cast
 
-import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
     QosData,
     WanData,
+)
+from pyvelo.core import Layered
+from pyvelo.core.fields import (
+    get_context_defaults,
+    get_normalizer,
+    has_override_flag,
+    is_edge_local,
 )
 from pyvelo.engine.annotations import (
     IPV6_TEXT,
@@ -23,11 +27,10 @@ from pyvelo.engine.annotations import (
     NoDefault,
     Presence,
 )
-from pyvelo.engine.schema import Field, List, Object, schema_of
+from pyvelo.engine.schema import ROOTS, Field, List, Object, schema_of
 
 from .schema_support import reachable_classes
 
-GOLDEN = Path(__file__).parent / "golden" / "declarations.txt"
 MODELS = "pyvelo.client.models.configuration"
 
 ON_EDGE: tuple[LayerName, ...] = ("edge", "composed")
@@ -500,18 +503,6 @@ def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
     }
 
 
-def _legacy_lines() -> list[tuple[str, str, list[str]]]:
-    found: list[tuple[str, str, list[str]]] = []
-    for line in GOLDEN.read_text().splitlines():
-        kinds = re.findall(r"Legacy\w+", line)
-        if not kinds:
-            continue
-        qualified = line.split(" | ")[0].removeprefix(MODELS + ".")
-        owner, _, attr = qualified.rpartition(".")
-        found.append((owner, attr, kinds))
-    return found
-
-
 NOT_KEPT_ANY_MORE = {
     ("device_settings.lan.LanManagement", "cidr_ip"),
     *(
@@ -563,28 +554,27 @@ def _all_fields(
     return found
 
 
-def test_every_legacy_field_has_a_declaration() -> None:
+def test_every_old_marker_has_a_declaration() -> None:
     kept = _kept_fields()
-    for owner, attr, kinds in _legacy_lines():
-        cls = _class(owner)
-        field = schema_of(cls).field(attr)
-        names = {a.__class__.__name__ for a in _declared(field)}
-        default_layers = any(
-            isinstance(a, Default) and a.layers is not None for a in field.annotations
-        )
-        for kind in kinds:
-            match kind:
-                case "LegacyOverrideFlag":
-                    assert "LayerFlag" in names, (owner, attr)
-                case "LegacyContextDefault":
-                    assert (
-                        "LayerFlag" in names or "NoDefault" in names or default_layers
-                    ), (owner, attr)
-                case "LegacyNormalizer":
-                    assert "Equivalent" in names, (owner, attr)
-                case "LegacyEdgeLocal":
-                    if (owner, attr) in NOT_KEPT_ANY_MORE:
-                        continue
-                    assert (owner, attr) in kept or "Layering" in names, (owner, attr)
-                case _:
-                    pytest.fail(f"unknown legacy marker {kind}")
+    for cls in reachable_classes(ROOTS):
+        if issubclass(cls, Layered):
+            continue
+        for attr, info in cls.model_fields.items():
+            owner = _qualname(cls)
+            field = schema_of(cls).field(attr)
+            names = {a.__class__.__name__ for a in _declared(field)}
+            default_layers = any(
+                isinstance(a, Default) and a.layers is not None
+                for a in field.annotations
+            )
+            if has_override_flag(info):
+                assert "LayerFlag" in names, (owner, attr)
+            if get_context_defaults(info) is not None:
+                assert "LayerFlag" in names or "NoDefault" in names or default_layers, (
+                    owner,
+                    attr,
+                )
+            if get_normalizer(info) is not None:
+                assert "Equivalent" in names, (owner, attr)
+            if is_edge_local(info) and (owner, attr) not in NOT_KEPT_ANY_MORE:
+                assert (owner, attr) in kept or "Layering" in names, (owner, attr)
