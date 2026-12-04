@@ -471,7 +471,26 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
         event("only hidden markers differ (a document cannot state them)")
         return
+    if changes and all(_only_false_flags(root, scope, read, e) for e in changes):
+        event("an inherited object read back as its false flags (inherit again)")
+        return
     assert changes == ()
+
+
+def _only_false_flags(root: Object, scope: Scope, read: Json, edit: object) -> bool:
+    if scope.layer != "edge" or not isinstance(edit, Set) or edit.before is not ABSENT:
+        return False
+    place = place_at(root, read, edit.path, scope)
+    if place is None or not isinstance(place.node, Object):
+        return False
+    shown = {f.wire for f in layers.flag_fields(place.node) if not layers.is_marker(f)}
+    after = edit.after
+    return (
+        is_dict(after)
+        and bool(after)
+        and set(after) <= shown
+        and not any(after.values())
+    )
 
 
 def _only_hidden_markers(
