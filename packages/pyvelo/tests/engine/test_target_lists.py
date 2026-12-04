@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.device_settings.segment import SegmentDn
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import KeyField, Positional, VcoModel
 from pyvelo.engine import diff as differ
-from pyvelo.engine import legacy, pairing, reading
+from pyvelo.engine import pairing, reading
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -21,6 +21,7 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.normalize import layer_default
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
@@ -501,8 +502,7 @@ def test_a_new_profile_segment_gets_its_context_defaults() -> None:
     filled = [
         (f.wire, found)
         for f in segments.node.item.fields
-        if (found := legacy.context_default(f, "profile")) is not None
-        and is_dict(found)
+        if is_dict(found := layer_default(f, Scope("profile", "deviceSettings")))
     ]
     assert filled
     doc = {segments.wire: {"Guest": {}}}

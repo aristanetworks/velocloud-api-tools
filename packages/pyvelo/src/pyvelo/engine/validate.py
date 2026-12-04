@@ -490,7 +490,8 @@ class _Walk:
             return False
         if not layers.misplaced(found, layer):
             return False
-        if not self.plain(place, held):
+        owner = Scope("edge" if layer == "profile" else "profile", self.scope.module)
+        if not self.plain(place, held, owner):
             self.found.append(Violation(_path(trail), "wrong_layer"))
         return True
 
@@ -589,7 +590,9 @@ class _Walk:
             case MostItems() if is_list(held):
                 self.counted(annotation, held, trail)
             case OnlyOnGlobalSegment() if not isinstance(held, Absent):
-                if within.segment not in (None, 0) and not self.plain(place, held):
+                if within.segment not in (None, 0) and not self.plain(
+                    place, held, self.scope
+                ):
                     self.found.append(Violation(_path(trail), "global_segment_only"))
             case Unique() if not isinstance(held, Absent):
                 self.unique(annotation, place, held, (trail, within))
@@ -637,9 +640,8 @@ class _Walk:
             data = {"least": most.least}
             self.found.append(Violation(_path(trail), "too_few_items", data))
 
-    def plain(self, place: Place, value: Json) -> bool:
-        """Whether *value* is its field's model default form, on any layer."""
-        model = Scope(None, self.scope.module)
+    def plain(self, place: Place, value: Json, model: Scope) -> bool:
+        """Whether *value* is its field's default form on the layer *model* names."""
         named = place.field
         if named is not None and not isinstance(default_of(named, model), Absent):
             if (value is None and not named.nullable) or holds_default(
@@ -654,7 +656,7 @@ class _Walk:
             return False
         if isinstance(chosen.node, Object) and is_dict(value):
             return all(
-                child.field is not None and self.plain(child, value[key])
+                child.field is not None and self.plain(child, value[key], model)
                 for key, child in object_children(chosen, value)
             )
         if is_list(value) or is_dict(value):

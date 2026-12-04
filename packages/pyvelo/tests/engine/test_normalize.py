@@ -19,7 +19,6 @@ from pyvelo.engine.annotations import (
     ipv6_text,
 )
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
-from pyvelo.engine.legacy import context_default
 from pyvelo.engine.normalize import (
     MODULE_RULES,
     NO_REWRITE_FACTS,
@@ -28,6 +27,7 @@ from pyvelo.engine.normalize import (
     default_of,
     is_owned,
     is_readded,
+    layer_default,
     new_item_id_field,
     normalize,
     own_order,
@@ -117,10 +117,10 @@ def test_a_field_without_a_default_has_none() -> None:
     assert default_of(field, PROFILE) is ABSENT
 
 
-def test_the_context_default_is_none_without_a_layer_or_a_marker() -> None:
+def test_a_field_with_only_the_models_default_has_no_layer_default() -> None:
     field = schema_of(_Row).field("size")
-    assert context_default(field, "edge") is None
-    assert context_default(field, None) is None
+    assert layer_default(field, EDGE) is ABSENT
+    assert layer_default(field, Scope()) is ABSENT
 
 
 def test_ecmp_is_readded_on_a_profile_only_here() -> None:

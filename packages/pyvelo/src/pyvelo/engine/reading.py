@@ -913,7 +913,7 @@ class Reader:
         result = _assembled(obj, stored if is_dict(stored) else {}, outcomes)
         if is_dict(stored) or place.field is None:
             return result
-        return layers.context_free(obj, result or {}, self.scope.layer) or result
+        return layers.with_defaults(obj, result or {}, self.scope) or result
 
     def slot(self, within: _Within, named: Field) -> _Slot:
         profile = layers.profile_counterpart(
@@ -1142,7 +1142,7 @@ class Reader:
             return value
         places = places_at(here, given, ABSENT, self.scope)
         value = templated(chosen, self.scope, value, _Reached(places, self.owns_place))
-        defaulted = self.defaulted(chosen.node, value)
+        defaulted = layers.with_defaults(chosen.node, value, self.scope) or value
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)
         if id_field is not None and id_field.held_key(filled) is None:
@@ -1175,18 +1175,6 @@ class Reader:
                 return False
             place = field_place(place, named)
         return place is not None and is_owned(place, self.scope)
-
-    def defaulted(self, obj: Object, value: dict[str, Json]) -> dict[str, Json]:
-        result = dict(value)
-        for named in obj.fields:
-            found = legacy.context_default(named, self.scope.layer)
-            if (
-                found is not None
-                and not isinstance(found, Absent)
-                and named.held_key(result) is None
-            ):
-                result[named.wire] = copy_json(found)
-        return result
 
     def filled(
         self, here: Place, obj: Object, value: dict[str, Json], text: str

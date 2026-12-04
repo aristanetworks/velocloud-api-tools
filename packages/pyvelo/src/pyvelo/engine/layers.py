@@ -14,7 +14,12 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, is_owned, strip_owned
+from pyvelo.engine.normalize import (
+    default_of,
+    is_owned,
+    layer_default,
+    strip_owned,
+)
 from pyvelo.engine.pairing import index_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
 from pyvelo.engine.places import (
@@ -37,6 +42,7 @@ from pyvelo.engine.schema import (
     Object,
     Tuple,
     Union,
+    is_layered,
 )
 
 _PRESENCE = Presence()
@@ -356,40 +362,35 @@ def holds_flags(here: Place, value: Json) -> bool:
     )
 
 
-def context_free(
-    obj: Object, result: dict[str, Json], layer: Layer | None
+def with_defaults(
+    obj: Object, result: dict[str, Json], scope: Scope
 ) -> dict[str, Json] | None:
+    if is_layered(obj.cls):
+        return None
     filled = dict(result)
-    flags = legacy.flag_fields(obj)
     for named in obj.fields:
-        if named in flags:
-            continue
-        default = default_of(named, Scope())
-        if (
-            named.wire not in filled
-            and isinstance(legacy.context_default(named, layer), Absent)
-            and not isinstance(default, Absent)
-        ):
+        default = layer_default(named, scope)
+        if named.held_key(filled) is None and not isinstance(default, Absent):
             filled[named.wire] = copy_json(default)
     return filled if len(filled) > len(result) else None
 
 
-def fills(here: Place, value: Json, layer: Layer | None) -> bool:
+def fills(here: Place, value: Json, scope: Scope) -> bool:
     chosen = variant(here, value)
     node = None if chosen is None else chosen.node
     if chosen is None:
         return False
     if isinstance(node, List) and is_list(value):
         return any(
-            fills(item_place(chosen, AtStep(i)), item, layer)
+            fills(item_place(chosen, AtStep(i)), item, scope)
             for i, item in enumerate(value)
         )
     if isinstance(node, Map) and is_dict(value):
-        return any(fills(entry_place(chosen, k), v, layer) for k, v in value.items())
+        return any(fills(entry_place(chosen, k), v, scope) for k, v in value.items())
     if not isinstance(node, Object) or not is_dict(value):
         return False
-    if here.field is not None and context_free(node, value, layer) is not None:
+    if here.field is not None and with_defaults(node, value, scope) is not None:
         return True
     return any(
-        fills(child, value[key], layer) for key, child in object_children(chosen, value)
+        fills(child, value[key], scope) for key, child in object_children(chosen, value)
     )

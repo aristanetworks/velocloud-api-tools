@@ -859,6 +859,8 @@ def _annotations(
     out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(written)
+    if any(isinstance(m, LayerFlag) for m in written):
+        out.append(NoDefault())
     _check_derived(cls, where, tuple(out))
     return tuple(out)
 

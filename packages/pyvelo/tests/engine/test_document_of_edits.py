@@ -409,6 +409,15 @@ def test_c9_each_not_expressible_kind_has_an_edit_that_is_refused_as_it(
     assert listed_kind(refusal(root, s, t, scope)) == kind
 
 
+def test_c9_a_built_object_the_reading_fills_is_the_kind_listed_for_it() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    s: Json = {"lan": {}}
+    t: Json = {"lan": {}, "ha": {"enabled": True}}
+    error = refusal(root, s, t, Scope("edge", "deviceSettings"))
+    assert listed_kind(error) == "a_built_object_that_lacks_a_default_the_reading_fills"
+    assert error.path == Path((FieldStep("ha"),))
+
+
 @st.composite
 def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))

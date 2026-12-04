@@ -5,13 +5,13 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import cast
 
-from pyvelo.engine import legacy
 from pyvelo.engine.annotations import (
     Default,
     DerivedFrom,
     Equivalent,
     FixedOnceStored,
     NewItemId,
+    NoDefault,
     OwnOrder,
     Readded,
     ServerOwned,
@@ -29,6 +29,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import (
+    Layer,
     Place,
     Scope,
     entry_place,
@@ -132,14 +133,33 @@ def _matches_any(path: Path, patterns: tuple[Pattern, ...]) -> bool:
     return _owned_at(field_names(path), patterns)
 
 
+def _held_on(field: Field, layer: Layer | None) -> bool:
+    if layer is None:
+        return True
+    declared = [d for d in field.annotations if isinstance(d, Default)]
+    if declared:
+        return any(d.layers is None or layer in d.layers for d in declared)
+    return field.annotation(NoDefault) is None
+
+
+def layer_default(field: Field, scope: Scope) -> Value:
+    """The default a field declares for the layer alone, not the model's own."""
+    for default in field.annotations:
+        if (
+            isinstance(default, Default)
+            and default.layers is not None
+            and scope.layer in default.layers
+        ):
+            return default.json
+    return ABSENT
+
+
 def default_of(field: Field, scope: Scope) -> Value:
-    found = legacy.context_default(field, scope.layer)
-    if found is not None:
+    found = layer_default(field, scope)
+    if not isinstance(found, Absent):
         return found
     for default in field.annotations:
-        if not isinstance(default, Default):
-            continue
-        if default.layers is None or scope.layer in default.layers:
+        if isinstance(default, Default) and default.layers is None:
             return default.json
     return ABSENT
 
@@ -395,8 +415,7 @@ def _held_at(place: Place, value: Json, scope: Scope) -> Json:
     return {
         key: _held_at(child, value[key], scope)
         for key, child in object_children(chosen, value)
-        if child.field is None
-        or not isinstance(legacy.context_default(child.field, scope.layer), Absent)
+        if child.field is None or _held_on(child.field, scope.layer)
     }
 
 

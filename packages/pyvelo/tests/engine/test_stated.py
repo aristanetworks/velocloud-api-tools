@@ -252,6 +252,7 @@ def test_stated_keys_each_list_once() -> None:
 def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
     s = _nat_segment(_nat("10.0.0.0"))
+    cast("Any", s)["segments"][0]["nat"]["override"] = True
     given = {
         "type": "source",
         "inside_cidr_ip": "10.1.0.0",

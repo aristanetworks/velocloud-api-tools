@@ -359,13 +359,12 @@ def _class(name: str) -> type:
 
 
 def _declared(field: Field) -> list[Annotation]:
+    flagged = field.annotation(LayerFlag) is not None
     return [
         a
         for a in field.annotations
-        if (
-            isinstance(a, LayerFlag | NoDefault | Layering | Equivalent)
-            and a != IPV6_TEXT
-        )
+        if (isinstance(a, LayerFlag | Layering | Equivalent) and a != IPV6_TEXT)
+        or (isinstance(a, NoDefault) and not flagged)
         or (isinstance(a, Default) and a.layers is not None)
     ]
 

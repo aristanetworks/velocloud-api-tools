@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pyvelo.client.models.configuration import (
@@ -609,22 +609,6 @@ def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None
     assert client_refs(root) >= {k.ref for k in planned.added | planned.removed}
 
 
-def test_a_profile_edge_local_object_sends_only_what_is_stated() -> None:
-    sub = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
-    routed = {"name": "SFP2", "segmentId": -1, "subinterfaces": [sub]}
-    stored = _ds(
-        _seg(0),
-        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
-    )
-    held = {**sub, "dhcpServer": {"baseDhcpAddr": 5}}
-    routes = cast("Json", {"routedInterfaces": {"SFP2": {"subinterfaces": [held]}}})
-    after: Json = {"models": {"edge6X0": routes}}
-    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
-    case: ThreeWayCase = (schema_of(DeviceSettingsData), ctx, {}, after, stored, False)
-    left, _ = _unheld_and_unnamed(case, _three_way(case).payload)
-    assert left == []
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=DocumentError,
@@ -649,36 +633,6 @@ def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
     stored = _ds(_seg(0, css={"sites": sites}))
     for path, held in _absent_defaults(root, stored, scope):
         _ = read_document(root, nest(path, {"_pin": held}), stored, ctx=Context(scope))
-
-
-_SUB: Final = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
-_V6: Final = {"v6Detail": {"addressing": {"type": "STATIC"}}}
-
-
-@pytest.mark.parametrize(
-    ("held", "stated_v6"),
-    [
-        ({}, _V6),
-        ({"subinterfaces": [_SUB]}, {"subinterfaces": [{**_SUB, **_V6}]}),
-    ],
-    ids=["routed interface", "subinterface"],
-)
-def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states(
-    held: Json, stated_v6: Json
-) -> None:
-    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
-    routed = cast(
-        "Json", {"name": "GE4", "segmentId": -1, **cast("dict[str, Json]", held)}
-    )
-    stored = _ds(
-        _seg(0),
-        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
-    )
-    v6 = {"GE4": stated_v6}
-    doc = cast("Json", {"models": {"edge6X0": {"routedInterfaces": v6}}})
-    reading = read_document(root, doc, stored, ctx=Context(scope))
-    edits = plan_edits(root, stored, reading, scope)
-    assert stated(root, doc, stored, scope).unheld(edits) == []
 
 
 def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:

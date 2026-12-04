@@ -180,7 +180,7 @@ class _Writer:
 
     def built(self, place: Place, value: Json) -> Statement:
         out = strip_owned(place, value, self.scope)
-        if layers.fills(place, out, self.scope.layer):
+        if layers.fills(place, out, self.scope):
             raise _refused(
                 place.path, "a_built_object_that_lacks_a_default_the_reading_fills"
             )
