@@ -1,6 +1,7 @@
 """The VCO's answers the mock gives: value rewrites on a write, and error answers."""
 
 import json
+import uuid
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast
@@ -20,6 +21,7 @@ type Layer = Literal["edge", "profile"]
 type Write = Literal["insert", "update"]
 
 ANSWERS_FILE: Final = "vco_answers.json"
+GENERATED: Final = "<generated>"
 _ITEMS: Final = "[]"
 
 
@@ -27,7 +29,7 @@ _ITEMS: Final = "[]"
 class Rewrite:
     """A value the VCO stores in place of the one sent; ABSENT is a key left out.
 
-    *on* limits it to one kind of write; *any_sent* makes it match whatever is sent.
+    *on* limits it to one kind of write; GENERATED in *stored* is a new ID each time.
     """
 
     module: str
@@ -37,7 +39,6 @@ class Rewrite:
     stored: Value
     source: str
     on: Write | None = None
-    any_sent: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,6 @@ def _loaded() -> tuple[tuple[Rewrite, ...], tuple[ErrorAnswer, ...]]:
             stored=_value(entry, "stored"),
             source=cast("str", entry["source"]),
             on=cast("Write | None", entry.get("on")),
-            any_sent=entry.get("any_sent") is True,
         )
         for entry in data["rewrites"]
     )
@@ -109,9 +109,7 @@ def _rewrite(value: Json, steps: tuple[str, ...], rewrite: Rewrite) -> None:
         return
     held = value.get(head, ABSENT)
     matched = (
-        not isinstance(held, Absent)
-        if rewrite.any_sent
-        else isinstance(held, Absent)
+        isinstance(held, Absent)
         if isinstance(rewrite.sent, Absent)
         else not isinstance(held, Absent) and same_json(held, rewrite.sent)
     )
@@ -120,7 +118,17 @@ def _rewrite(value: Json, steps: tuple[str, ...], rewrite: Rewrite) -> None:
     if isinstance(rewrite.stored, Absent):
         del value[head]
     else:
-        value[head] = copy_json(rewrite.stored)
+        value[head] = _generated(rewrite.stored)
+
+
+def _generated(value: Json) -> Json:
+    if value == GENERATED:
+        return str(uuid.uuid4())
+    if is_dict(value):
+        return {k: _generated(v) for k, v in value.items()}
+    if is_list(value):
+        return [_generated(v) for v in value]
+    return value
 
 
 def stored_as(

@@ -3888,32 +3888,55 @@ async def test_a_restore_that_inserts_again_accepts_only_what_the_vco_owns_on_in
     back = (await site.read_present()).raw_data
     assert isinstance(back, dict)
     services = cast("dict[str, Any]", back)["services"]
-    assert sorted(services) == ["ssh"]
+    assert sorted(services) == ["icmp", "ssh"]
+    assert services["icmp"]["ruleLogicalId"] != "rule-id-1"
     assert services["ssh"]["ruleLogicalId"] != "rule-id-2"
     assert run.noted == [
         (
             "restore: the firewall module was inserted again; the Orchestrator's "
-            "own on an insert: ~ services.ssh.ruleLogicalId; - services.icmp"
+            "own on an insert: ~ services.icmp; ~ services.ssh.ruleLogicalId"
         )
     ]
 
 
+@pytest.mark.parametrize("service", ["ssh", "icmp"])
 async def test_a_restore_that_inserts_again_still_fails_on_any_other_difference(
+    monkeypatch: pytest.MonkeyPatch, service: str
+) -> None:
+    fake = firewall_lab()
+    lab = await opened(fake, monkeypatch)
+    site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
+
+    def drop(row: dict[str, Any], _old: object) -> None:
+        if row["name"] == "firewall":
+            row["data"]["services"].pop(service, None)
+
+    fake.store.on_store.append(drop)
+    with pytest.raises(pytest.fail.Exception) as caught:
+        async with live.restoring(site):
+            await live.delete_module(site, 8)
+    assert (
+        f"differs from the original after writing it back: - services.{service}"
+        in str(caught.value)
+    )
+
+
+async def test_a_restore_that_inserts_again_fails_on_icmp_beyond_its_rule_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = firewall_lab()
     lab = await opened(fake, monkeypatch)
     site = lab.edge_site(lab.layouts[0], Name.FIREWALL)
 
-    def drop_ssh(row: dict[str, Any], _old: object) -> None:
+    def disable_icmp(row: dict[str, Any], _old: object) -> None:
         if row["name"] == "firewall":
-            row["data"]["services"].pop("ssh", None)
+            row["data"]["services"]["icmp"]["enabled"] = False
 
-    fake.store.on_store.append(drop_ssh)
+    fake.store.on_store.append(disable_icmp)
     with pytest.raises(pytest.fail.Exception) as caught:
         async with live.restoring(site):
             await live.delete_module(site, 8)
-    assert "differs from the original after writing it back: - services.ssh" in str(
+    assert "differs from the original after writing it back: ~ services.icmp" in str(
         caught.value
     )
 

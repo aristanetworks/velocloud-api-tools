@@ -19,7 +19,7 @@
         },
         "asPathMultipathRelax": false
       },
-      "source": "recorded in lab session 1, 2026-12-04"
+      "source": "recorded 2026-12-04"
     },
     {
       "module": "firewall",
@@ -30,8 +30,12 @@
         "enabled": true,
         "allowSelectedIp": []
       },
-      "any_sent": true,
-      "source": "recorded in lab session 1, 2026-12-04"
+      "stored": {
+        "enabled": true,
+        "allowSelectedIp": [],
+        "ruleLogicalId": "<generated>"
+      },
+      "source": "recorded 2026-12-04"
     }
   ],
   "errors": [

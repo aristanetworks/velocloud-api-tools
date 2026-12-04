@@ -20,7 +20,7 @@ from live_support import (
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.engine.json import ABSENT, Absent, Value, same_json
-from pyvelo.testing.answers import ANSWERS, ERRORS, Rewrite
+from pyvelo.testing.answers import ANSWERS, ERRORS, GENERATED, Rewrite
 
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
@@ -121,11 +121,17 @@ def entry_of(rewrite: Rewrite, stored: Value, source: str) -> dict[str, Json]:
     if not isinstance(rewrite.sent, Absent):
         entry["sent"] = rewrite.sent
     if not isinstance(stored, Absent):
-        entry["stored"] = stored
-    if rewrite.any_sent:
-        entry["any_sent"] = True
+        entry["stored"] = marked(rewrite.stored, stored)
     entry["source"] = source
     return entry
+
+
+def marked(old: Value, stored: Json) -> Json:
+    if old == GENERATED:
+        return GENERATED
+    if isinstance(old, dict) and isinstance(stored, dict):
+        return {k: marked(old.get(k, ABSENT), v) for k, v in stored.items()}
+    return stored
 
 
 def kept(rewrite: Rewrite) -> dict[str, Json]:

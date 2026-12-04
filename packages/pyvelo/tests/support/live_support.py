@@ -232,8 +232,8 @@ from pyvelo.core.identity import HubLogicalId, ResolutionError
 from pyvelo.engine.configuration import ALWAYS_SEND_REFS
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, diff
-from pyvelo.engine.json import ABSENT
-from pyvelo.engine.normalize import is_owned
+from pyvelo.engine.json import ABSENT, Absent
+from pyvelo.engine.normalize import is_owned, strip_owned
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -2092,7 +2092,17 @@ def vco_own_on_insert(
     rest: list[Edit] = []
     for change in changes:
         place = locator.place_at(change.path)
-        (own if place is not None and is_owned(place, scope) else rest).append(change)
+        owned = place is not None and (
+            is_owned(place, scope)
+            or (
+                isinstance(change, Set)
+                and not isinstance(change.before, Absent)
+                and not isinstance(change.after, Absent)
+                and strip_owned(place, change.before, scope)
+                == strip_owned(place, change.after, scope)
+            )
+        )
+        (own if owned else rest).append(change)
     return tuple(own), tuple(rest)
 
 

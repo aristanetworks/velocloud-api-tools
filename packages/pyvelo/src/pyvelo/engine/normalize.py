@@ -78,8 +78,8 @@ MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
             ipv6=True,
         ),
         "firewall": ModuleRules(
-            # VCO: drops services.icmp on insert; the Edge reads no ICMP service
-            server_owned=(("services", "icmp"),),
+            # VCO: gives services.icmp a new rule ID on insert; no model reads icmp
+            server_owned=(("services", "icmp", "ruleLogicalId"),),
         ),
     }
 )

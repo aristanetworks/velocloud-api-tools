@@ -113,7 +113,7 @@ def test_the_recorded_ecmp_is_the_declared_profile_default() -> None:
             path="segments[].ecmp",
             sent=ABSENT,
             stored=_declared(schema_of(SegmentEcmp)),
-            source="recorded in lab session 1, 2026-12-04",
+            source="recorded 2026-12-04",
         )
         == ECMP
     )
@@ -227,17 +227,25 @@ def test_a_stale_version_is_the_precondition_the_client_reads() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    ("write", "held"), [("insert", ["console"]), ("update", ["console", "icmp"])]
-)
-def test_an_edge_firewalls_icmp_service_is_dropped_on_insert_only(
-    write: Literal["insert", "update"], held: list[str]
-) -> None:
-    sent: Json = {
-        "services": {"icmp": {"enabled": False}, "console": {"enabled": True}}
-    }
-    stored = stored_as("firewall", "edge", sent, write)
+ICMP: dict[str, Json] = {"enabled": True, "allowSelectedIp": []}
+
+
+def _icmp_stored(write: Literal["insert", "update"]) -> dict[str, Json]:
+    stored = stored_as("firewall", "edge", {"services": {"icmp": ICMP}}, write)
     assert is_dict(stored)
     services = stored["services"]
     assert is_dict(services)
-    assert sorted(services) == held
+    icmp = services["icmp"]
+    assert is_dict(icmp)
+    return icmp
+
+
+def test_an_edge_firewalls_icmp_service_gets_a_new_rule_id_on_each_insert() -> None:
+    first, second = _icmp_stored("insert"), _icmp_stored("insert")
+    assert {**first, "ruleLogicalId": None} == {**ICMP, "ruleLogicalId": None}
+    assert isinstance(first["ruleLogicalId"], str)
+    assert first["ruleLogicalId"] != second["ruleLogicalId"]
+
+
+def test_an_edge_firewalls_icmp_service_is_stored_as_sent_on_an_update() -> None:
+    assert _icmp_stored("update") == ICMP

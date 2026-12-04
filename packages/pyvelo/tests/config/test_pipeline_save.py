@@ -272,12 +272,14 @@ async def test_a_module_the_edge_lacks_is_inserted_and_then_updated() -> None:
     assert [m for m, _ in writes(client)] == [UPDATE]
 
 
-async def test_an_edge_firewall_inserted_again_holds_its_services_and_then_plans_nothing() -> (  # noqa: E501 (a long test name)
-    None
-):
+@pytest.mark.parametrize("icmp_enabled", [True, False])
+async def test_an_edge_firewall_inserted_again_holds_its_services_and_then_plans_nothing(  # noqa: E501 (a long test name)
+    icmp_enabled: bool,  # noqa: FBT001 (a parameter)
+) -> None:
     client = world(issue_rule_ids=True)
     profile = client.store.rows[MODULE_IDS["profile", "firewall"]]["data"]
     profile["services"] = firewall_services("profile", ssh=False)
+    profile["services"]["icmp"]["enabled"] = icmp_enabled
     client.store.rows[EDGE_FW_ID]["data"]["services"] = firewall_services(
         "edge", ssh=True
     )
@@ -298,7 +300,11 @@ async def test_an_edge_firewall_inserted_again_holds_its_services_and_then_plans
         if (r["configurationId"], r["name"]) == (EDGE_CONFIG, "firewall")
     ]
     stored = row["data"]["services"]
-    assert "icmp" not in stored
+    assert {k: v for k, v in stored["icmp"].items() if k != "ruleLogicalId"} == {
+        "enabled": icmp_enabled,
+        "allowSelectedIp": [],
+    }
+    assert stored["icmp"]["ruleLogicalId"] not in {"edge-icmp", "profile-icmp"}
     assert stored["ssh"]["enabled"] is True
     assert stored["ssh"]["ruleLogicalId"] not in {"edge-ssh", "profile-ssh"}
     again = await pipeline.apply(await pipeline.load(EDGE_ID), exported, at="firewall")

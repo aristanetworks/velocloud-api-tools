@@ -189,7 +189,9 @@ def test_the_other_modules_have_no_rewrite_facts() -> None:
         "deviceSettings",
         "firewall",
     }
-    assert vco_rewrites("firewall").server_owned == (("services", "icmp"),)
+    assert vco_rewrites("firewall").server_owned == (
+        ("services", "icmp", "ruleLogicalId"),
+    )
 
 
 def _routes_after_normalizing(route: Json) -> Json:
