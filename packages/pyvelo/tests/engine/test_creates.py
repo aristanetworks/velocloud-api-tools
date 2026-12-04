@@ -5,20 +5,21 @@ from typing import Any, Final
 from hub_helpers import HUB_B, ds_with_vpn
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import CallStep, CreateStep, ModuleStep, placeholder
-from pyvelo.engine.creates import CreatePlan, plan_creates
+from pyvelo.engine.creates import CreatePlan, create_jobs, plan_creates
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.minted import is_minted, unbound_answer
 from pyvelo.engine.objects import ObjectPlan
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
+from pyvelo.engine.requires import EdgeKnown, ProfileKnown, SegmentOn
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.save import ConfigurationPart, plan_save
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import HubIdentity, LicenseIdentity, SegmentIdentity
-from segment_helpers import GLOBAL, GUEST, ds_entry
+from segment_helpers import GLOBAL, GUEST, Segment, ds_entry
 
 from .test_names import StubLookup, StubTable
 
@@ -367,3 +368,71 @@ def test_a_document_for_the_modules_of_a_profile_created_in_this_save_is_refused
         Path(()),
         {"kind": "profile", "name": "Branch-2"},
     )
+
+
+def _hub_on_new_profile(segment: Segment, held: Sequence[Segment]) -> ConfigurationPart:
+    data: Json = {"segments": [ds_with_vpn(s) for s in held]}
+    units = {"deviceSettings": Unit("deviceSettings", P1 + 10, 5, data, {})}
+    hubs: Json = {"E": {"_op": "add", "name": "E", "type": "edgeHub"}}
+    listed: Json = {"vpn": {"hub_edges": {"enabled": True, "vpn_hubs": hubs}}}
+    document: Mapping[str, Json] = {
+        "deviceSettings": {"segments": {segment[1]: listed}}
+    }
+    return ConfigurationPart("profile", P1, units, document)
+
+
+def _new_profile_and_edge() -> CreatePlan:
+    return _creates({"profiles": {"Branch-2": {}}, "edges": {"E": _edge("Branch-2")}})
+
+
+def test_a_new_edge_on_a_new_profile_is_a_hub_on_the_global_segment() -> None:
+    part = _hub_on_new_profile(GLOBAL, (GLOBAL,))
+    found = plan_save([part], NO_OBJECTS, FACTS, CTX, creates=_new_profile_and_edge())
+    assert refusals(found.findings) == ()
+    profile = _create(found, "profiles[Branch-2]")
+    edge = _create(found, "edges[E]")
+    (call,) = [s for s in _flat(found) if isinstance(s, CallStep)]
+    written = [s for s in _flat(found) if isinstance(s, ModuleStep)]
+    assert _round_of(found, profile) < _round_of(found, edge)
+    assert _round_of(found, edge) < _round_of(found, call)
+    assert _round_of(found, call) < max(_round_of(found, s) for s in written)
+    assert is_dict(call.params)
+    assert call.params["id"] == placeholder("answer", _index(found, edge), "id")
+    _no_unbound(found)
+
+
+def test_a_new_edge_on_a_new_profile_is_not_a_hub_on_another_segment() -> None:
+    part = _hub_on_new_profile(GUEST, (GLOBAL, GUEST))
+    found = plan_save([part], NO_OBJECTS, FACTS, CTX, creates=_new_profile_and_edge())
+    assert found.rounds == ()
+    (refused,) = refusals(found.findings)
+    hubs = Path(
+        (
+            FieldStep("segments"),
+            ItemStep(GUEST[1]),
+            FieldStep("vpn"),
+            FieldStep("edgeToEdgeHub"),
+            FieldStep("vpnHubs"),
+        )
+    )
+    assert (refused.rule, refused.unit, refused.path, refused.data) == (
+        "segment_on_created_profile",
+        Path((FieldStep(f"configurations[{P1}].deviceSettings"),)),
+        hubs,
+        {"profile": "Branch-2", "segment": GUEST[1]},
+    )
+
+
+def test_a_created_profile_holds_the_global_segment_and_a_created_edge_is_known() -> (
+    None
+):
+    logical = {"profiles[Branch-2]": "p-logical", "edges[E]": "E-LOGICAL"}
+    ids = {"profiles[Branch-2]": -1, "edges[E]": -2}
+    jobs = {
+        j.job.target: j.job for j in create_jobs(_new_profile_and_edge(), logical, ids)
+    }
+    assert jobs["profiles[Branch-2]"].creates == {
+        ProfileKnown("Branch-2"),
+        SegmentOn(-1, GLOBAL[0]),
+    }
+    assert jobs["edges[E]"].creates == {EdgeKnown("e-logical")}

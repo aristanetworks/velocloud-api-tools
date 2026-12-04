@@ -11,6 +11,7 @@ from pyvelo.engine.contracts import (
     ObjectStep,
     placeholder,
 )
+from pyvelo.engine.creates import CreatePlan, CreateUnit
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
@@ -272,4 +273,16 @@ def test_a_minted_value_named_before_its_unit_is_made_raises() -> None:
         _ = minted.bound({"service": logical}, {})
     assert minted.bound({"service": logical}, {"services.dns[Corp DNS]": 3}) == {
         "service": placeholder("answer", 3, "logicalId")
+    }
+
+
+def test_a_new_edges_minted_id_under_edge_id_is_bound_to_its_create() -> None:
+    end: Json = {"name": "E", "configurationId": P}
+    unit = CreateUnit("edge", "edges[E]", None, end)
+    minted = mint(ObjectPlan({}, ()), CreatePlan({"edges[E]": unit}, ()))
+    ((object_id, made),) = minted.object_ids.items()
+    assert made == "edges[E]"
+    held: Json = {"backhaul": [{"edgeId": object_id}]}
+    assert minted.bound(held, {"edges[E]": 4}) == {
+        "backhaul": [{"edgeId": placeholder("answer", 4, "id")}]
     }

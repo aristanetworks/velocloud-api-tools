@@ -20,7 +20,7 @@ from pyvelo.engine.schema import (
 )
 
 MINTED_PREFIX: Final = "00000000-0000-8000-8000-"
-REFERENT_KEYS: Final = frozenset({"enterpriseObjectId"})
+REFERENT_KEYS: Final = frozenset({"enterpriseObjectId", "edgeId"})
 _EDGES: Final = "edges"
 _ANSWER_PARTS: Final = 3
 

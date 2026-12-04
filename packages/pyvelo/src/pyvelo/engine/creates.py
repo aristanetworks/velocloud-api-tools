@@ -14,7 +14,7 @@ from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context, DocumentError
-from pyvelo.engine.requires import EdgeKnown, Fact, ProfileKnown
+from pyvelo.engine.requires import EdgeKnown, Fact, ProfileKnown, SegmentOn
 from pyvelo.engine.schema import CREATES_ROOT, LicenseIdentity, schema_of
 
 type CreateKind = Literal["profile", "edge"]
@@ -24,6 +24,7 @@ COLLECTIONS: Final[Mapping[CreateKind, str]] = MappingProxyType(
 )
 ROOT: Final = schema_of(CREATES_ROOT)
 _SENT_ONLY: Final = frozenset({"profile"})
+GLOBAL_SEGMENT: Final = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,19 +224,23 @@ def _created_profiles(plan: CreatePlan) -> frozenset[str]:
 
 
 def _job(
-    unit: CreateUnit, created: frozenset[str], minted: str | None
+    unit: CreateUnit,
+    created: frozenset[str],
+    logical: Mapping[str, str],
+    ids: Mapping[str, int],
 ) -> Job[Fact, Pointer]:
     if unit.kind == "profile":
         known = ProfileKnown(_name(unit))
         if unit.end is None:
             return Job(unit.address, deletes=(known,))
-        return Job(unit.address, creates=frozenset({known}))
+        made = SegmentOn(ids[unit.address], GLOBAL_SEGMENT)
+        return Job(unit.address, creates=frozenset({known, made}))
     if unit.end is None:
-        logical = _held(unit.stored, "logicalId")
+        stored = _held(unit.stored, "logicalId")
         profile = _held(unit.stored, "profile")
         return Job(
             unit.address,
-            deletes=(EdgeKnown(logical.lower()),) if logical else (),
+            deletes=(EdgeKnown(stored.lower()),) if stored else (),
             stops_pointing=frozenset(
                 {(ProfileKnown(profile), _pointer(unit))} if profile else ()
             ),
@@ -244,7 +249,7 @@ def _job(
     return Job(
         unit.address,
         needs_before=(ProfileKnown(profile),) if profile in created else (),
-        creates=frozenset({EdgeKnown(minted.lower())} if minted else ()),
+        creates=frozenset({EdgeKnown(logical[unit.address].lower())}),
         starts_pointing=((ProfileKnown(profile), _pointer(unit)),),
     )
 
@@ -257,16 +262,15 @@ def _edit(unit: CreateUnit) -> Edit:
 
 
 def create_jobs(
-    plan: CreatePlan, minted: Mapping[str, str] | None = None
+    plan: CreatePlan, logical: Mapping[str, str], ids: Mapping[str, int]
 ) -> tuple[EditJob[Edit, Fact], ...]:
     """One job per create or delete; an edge waits for a profile this save creates."""
     created = _created_profiles(plan)
-    logical = minted or {}
     return tuple(
         EditJob(
             _edit(unit),
             _item_path(unit.kind, _name(unit)),
-            _job(unit, created, logical.get(unit.address)),
+            _job(unit, created, logical, ids),
         )
         for unit in plan.units.values()
     )

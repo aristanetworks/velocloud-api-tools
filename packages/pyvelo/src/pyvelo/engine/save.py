@@ -7,6 +7,7 @@ from typing import Literal
 
 from pyvelo.engine.configuration import Prepared, Unit, prepare_configuration
 from pyvelo.engine.creates import (
+    GLOBAL_SEGMENT,
     NO_CREATES,
     CreatePlan,
     address_of,
@@ -27,7 +28,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.jobs import EditJob, Pointer
 from pyvelo.engine.json import Json, is_dict
-from pyvelo.engine.minted import Minted, mint
+from pyvelo.engine.minted import Minted, is_minted, mint
 from pyvelo.engine.objects import (
     ObjectPlan,
     break_name_cycles,
@@ -255,6 +256,41 @@ def _hub_waits_for_edge(
     return EditJob(edit, job.path, replace(job.job, needs_before=needs))
 
 
+def _without_minted_item(path: Path) -> Path:
+    last = path.steps[-1] if path.steps else None
+    if isinstance(last, ItemStep) and isinstance(last.key, str) and is_minted(last.key):
+        return Path(path.steps[:-1])
+    return path
+
+
+def _segments_on_created(
+    jobs: Sequence[EditJob[Edit | RoleEdit, Fact]], minted: Minted, facts: Facts
+) -> list[Finding]:
+    found: list[Finding] = []
+    for each in jobs:
+        for fact in (*each.job.needs_before, *each.job.needs_at_write):
+            if not isinstance(fact, SegmentOn) or fact.segment == GLOBAL_SEGMENT:
+                continue
+            unit = minted.object_ids.get(fact.configuration)
+            if unit is None:
+                continue
+            held = facts.segments.get(fact.segment)
+            about: dict[str, Json] = {
+                "profile": minted.named[unit][1],
+                "segment": fact.segment if held is None else held.name,
+            }
+            found.append(
+                Finding(
+                    Path((FieldStep(each.job.target),)),
+                    _without_minted_item(each.path),
+                    "segment_on_created_profile",
+                    "refusal",
+                    about,
+                )
+            )
+    return found
+
+
 def _minted_context(
     minted: Minted, facts: Facts, ctx: Context
 ) -> tuple[Facts, Context]:
@@ -332,6 +368,9 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     )
     if new_edges:
         joined.jobs[:] = [_hub_waits_for_edge(j, new_edges) for j in joined.jobs]
+        held = _segments_on_created(joined.jobs, minted, facts)
+        if held:
+            return Plan((), (*findings, *held))
     broken = break_name_cycles(objects)
     logical_of = minted.logical_of()
     joined.jobs.extend(
@@ -339,7 +378,10 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
         for j in object_jobs(broken, _names(rows), logical_of)
     )
     joined.jobs.extend(
-        EditJob(j.edit, j.path, j.job) for j in create_jobs(records, logical_of)
+        EditJob(j.edit, j.path, j.job)
+        for j in create_jobs(
+            records, logical_of, {u: n for n, u in minted.object_ids.items()}
+        )
     )
     for fact, held in create_pointers(records).items():
         joined.pointers[fact] = (*joined.pointers.get(fact, ()), *held)
