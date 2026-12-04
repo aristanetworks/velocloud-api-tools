@@ -14,7 +14,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.views import items
+from pyvelo.engine.views import items, segment_entry
 
 from .draft_scripts import (
     Op,
@@ -76,7 +76,7 @@ def test_a_repeated_name_edited_by_position_reaches_only_that_item_or_is_not_exp
     first = fw_rule("Web")
     raw = firewall(first, fw_rule("Web", loggingEnabled=True))
     with profile_edit(raw) as (fw, d):
-        fw.segment("Global Segment").outbound[1].name = "Mail"
+        segment_entry(fw, "Global Segment").outbound[1].name = "Mail"
     doc = d.as_document(FIREWALL)
     read = target(schema_of(FirewallData[Profile]), doc, raw, ctx=Context(PROFILE_FW))
     held = cast("dict[str, Any]", read)["segments"][0]["outbound"]
@@ -91,7 +91,7 @@ def test_a_rename_then_a_move_is_one_item_statement() -> None:
         fw_rule("Mail", ruleLogicalId="m1"), fw_rule("Web", ruleLogicalId="w1")
     )
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         items(rules)["Web"].name = "Web2"
         items(rules).move("Web2", first=True)
     assert names(d.edits()[FIREWALL]) == ["Set", "Move"]
@@ -107,7 +107,7 @@ def test_an_edit_a_rename_and_an_add_in_a_2000_rule_firewall_finish_in_time() ->
     raw = firewall(*(fw_rule(f"R{i}") for i in range(2000)))
     started = time.perf_counter()
     with profile_edit(raw) as (fw, d):
-        rules = fw.segment("Global Segment").outbound
+        rules = segment_entry(fw, "Global Segment").outbound
         items(rules)["R1000"].logging_enabled = True
         items(rules)["R100"].name = "Renamed"
         rules.append(rule("New"))
@@ -122,7 +122,7 @@ def test_an_edit_a_rename_and_an_add_in_a_2000_rule_firewall_finish_in_time() ->
 def test_edits_in_a_2000_rule_segment_whose_id_changed_finish_in_time() -> None:
     raw = firewall(*(fw_rule(f"R{i}") for i in range(2000)))
     with profile_edit(raw) as (fw, d):
-        segment = fw.segment("Global Segment")
+        segment = segment_entry(fw, "Global Segment")
         segment.segment.segment_id = 7
         rules = segment.outbound
         started = time.perf_counter()

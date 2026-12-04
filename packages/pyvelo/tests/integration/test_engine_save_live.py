@@ -59,7 +59,7 @@ from pyvelo.engine.schema import schema_of
 from pyvelo.engine.templates import TABLE, loaded
 from pyvelo.engine.text import key_text
 from pyvelo.engine.views import items as keyed
-from pyvelo.engine.views import value_of
+from pyvelo.engine.views import segment_entry, value_of
 
 if TYPE_CHECKING:
     from pyvelo.engine.change import Change
@@ -1689,7 +1689,7 @@ class Scenario:
         client, target = self.ops.lab.client, self.ops.target
         async with edit_configuration(client, target) as draft:
             module = draft.firewall if self.module == "firewall" else draft.qos
-            rules = getattr(module.segment(self.segment), ATTR[self.module])
+            rules = getattr(segment_entry(module, self.segment), ATTR[self.module])
             listed = keyed(rules)
             if change_b is not None:
                 b_rule = listed[tag("b")]
@@ -2002,7 +2002,7 @@ async def swap_in_one_update(
     ops: Ops, segment: str, first: str, second: str
 ) -> str | None:
     async with edit_configuration(ops.lab.client, ops.target) as draft:
-        listed = keyed(draft.qos.segment(segment).rules)
+        listed = keyed(segment_entry(draft.qos, segment).rules)
         listed[first].name = tag("swap")
         listed[second].name = first
         listed[tag("swap")].name = second

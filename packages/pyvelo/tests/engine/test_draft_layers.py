@@ -28,6 +28,7 @@ from pyvelo.engine.views import (
     field_at,
     items,
     node_at,
+    segment_entry,
     value_of,
     view,
 )
@@ -279,10 +280,10 @@ def test_segment_on_an_edge_adds_the_entry_an_edge_document_naming_it_reads_to(
     key = UnitKey(module, "edge")
     with edit_one(cls, raw, layer="edge", profile=profile) as (made, d):
         unit = cast("Any", made)
-        guest = unit.segment("Guest")
+        guest = segment_entry(unit, "Guest")
         assert guest.segment.name == "Guest"
         with pytest.raises(DocumentError) as raised:
-            _ = unit.segment("Voice")
+            _ = segment_entry(unit, "Voice")
         assert raised.value.rule == "no_item"
     segments = Path((FieldStep("segments"),))
     (added,) = d.edits()[key]
@@ -298,7 +299,7 @@ def test_segment_in_a_view_of_an_edge_names_only_the_edges_segments() -> None:
     )
     held = view(FirewallData[Edge], firewall(), layer="edge", profile=profile)
     with pytest.raises(DocumentError) as raised:
-        _ = held.segment("Guest")
+        _ = segment_entry(held, "Guest")
     assert raised.value.rule == "no_item"
 
 
@@ -319,7 +320,7 @@ def test_a_profile_node_of_an_edge_draft_is_closed_with_the_block() -> None:
     raw, profile = firewall(), firewall(syslog_forwarding=True)
     with fw_edge(raw, profile) as (_, d):
         held = d.profile(EDGE_FW, FirewallData[Profile])
-        segment = held.segment("Global Segment")
+        segment = segment_entry(held, "Global Segment")
     with pytest.raises(DraftClosed):
         _ = held.syslog_forwarding
     with pytest.raises(DraftClosed):
@@ -358,7 +359,7 @@ def test_a_pin_inside_a_removed_item_is_dropped() -> None:
     }
     raw: Json = {"segments": [{"segment": {"name": "Guest"}, "rules": []}]}
     with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
-        _ = qos.segment("Guest").cos_mapping.localize()
+        _ = segment_entry(qos, "Guest").cos_mapping.localize()
         del items(qos.segments)["Guest"]
     assert d.pins() == {}
     reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)
@@ -390,7 +391,7 @@ def test_a_held_owned_node_follows_its_renamed_segment() -> None:
     }
     raw: Json = {"segments": [{"segment": {"name": "Guest"}, "rules": []}]}
     with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
-        cos = qos.segment("Guest").cos_mapping
+        cos = segment_entry(qos, "Guest").cos_mapping
         assert effective_of(cos).bulk.high.value == 11
         items(qos.segments)["Guest"].segment.name = "Voice"
         assert effective_of(cos).bulk.high.value == 22
@@ -453,7 +454,7 @@ def test_an_edge_segment_with_names_loaded_reads_back_with_them() -> None:
         fw,
         d,
     ):
-        _ = fw.segment("Guest")
+        _ = segment_entry(fw, "Guest")
     (added,) = d.edits()[EDGE_FW]
     assert isinstance(added, Add)
     assert is_dict(added.item)

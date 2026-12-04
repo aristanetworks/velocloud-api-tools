@@ -159,10 +159,6 @@ class FirewallData(Layered[L]):
         ),
     ] = Field(default=...)
 
-    def segment(self, name: str) -> FirewallSegment[L]:
-        """The segment called *name*; a draft adds one the layer lacks."""
-        return find_segment(self.segments, name=name)
-
     def get_segment(
         self, *, name: str | None = None, segment_id: int | None = None
     ) -> FirewallSegment[L]:

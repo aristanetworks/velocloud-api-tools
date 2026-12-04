@@ -32,7 +32,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
-from pyvelo.engine.views import items
+from pyvelo.engine.views import items, segment_entry
 
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -1050,7 +1050,7 @@ def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> N
 def test_a_drafted_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
     raw = qos(rule("a", match={"sipV6": "2001:db8::1"}))
     with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        items(q.segment("Global Segment").rules)["a"].match.ip_version = "IPv4"
+        items(segment_entry(q, "Global Segment").rules)["a"].match.ip_version = "IPv4"
     reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, {})
 
 

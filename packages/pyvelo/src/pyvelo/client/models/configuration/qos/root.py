@@ -49,10 +49,6 @@ class QosData(Layered[L]):
         Default(factory=template_default(QoeSettings, "QOS", "qoe")),
     ] = Field(default=...)
 
-    def segment(self, name: str) -> QosSegment[L]:
-        """The segment called *name*; a draft adds one the layer lacks."""
-        return find_segment(self.segments, name=name)
-
     def get_segment(
         self, *, name: str | None = None, segment_id: int | None = None
     ) -> QosSegment[L]:

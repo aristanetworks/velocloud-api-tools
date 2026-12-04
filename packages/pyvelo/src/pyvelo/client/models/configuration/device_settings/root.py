@@ -398,10 +398,6 @@ class DeviceSettingsData(VcoModel):
         ContextDefault(edge=MISSING, profile=EdgeWirelessLinkManagement),
     ] = MISSING
 
-    def segment(self, name: str) -> DeviceSegment:
-        """The segment called *name*; a draft adds one the layer lacks."""
-        return find_segment(self.segments, name=name)
-
     def get_segment(
         self, *, name: str | None = None, segment_id: int | None = None
     ) -> DeviceSegment:

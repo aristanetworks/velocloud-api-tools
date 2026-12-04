@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import ClassVar, Literal, Never, Protocol, Self, cast, final, override
 
@@ -344,12 +344,6 @@ def _locked(place: Place, scope: Scope) -> tuple[Path, PlaceRefusal] | None:
     return None if refusal is None else (place.path, refusal)
 
 
-def _has_segments(obj: Object) -> bool:
-    return obj.by_key("segments") is not None and callable(
-        getattr(obj.cls, "segment", None)
-    )
-
-
 def _now(made: list[At], first: Json) -> Json:
     if not made:
         return first
@@ -375,8 +369,6 @@ class ObjectNode(Node):
         obj = self._object()
         field = self._field(attr)
         if field is None:
-            if attr == "segment" and _has_segments(obj):
-                return self._segment
             name = obj.cls.__name__
             if hasattr(obj.cls, attr):
                 raise AttributeError(f"{name}.{attr}: call it on value_of(node)")
@@ -401,12 +393,6 @@ class ObjectNode(Node):
         if inherits_here(field, self._at.scope):
             return OwnedNode(at)
         return _read(at, value)
-
-    def _segment(self, name: str) -> object:
-        segments = cast("ListNode", self.__getattr__("segments"))
-        if self._at.scope.layer == "edge" and segments.position(name) is None:
-            _ = segments._write("add_segment", name)
-        return segments.select_item(name)
 
     @override
     def _copy(self) -> object:
@@ -465,6 +451,12 @@ class ListNode(Node):
 
     def move_item(self, selector: str | int, **options: object) -> None:
         _ = self._write("move_item", selector, **options)
+
+    def segment(self, name: str) -> object:
+        """The segment entry called *name*; an edge draft adds one its layer lacks."""
+        if self._at.scope.layer == "edge" and self.position(name) is None:
+            _ = self._write("add_segment", name)
+        return self.select_item(name)
 
     def remove_item(self, selector: str | int) -> None:
         _ = self._write("remove_item", selector)
@@ -713,6 +705,21 @@ def items[T](xs: list[T]) -> Items[T]:
     if not isinstance(xs, ListNode):
         raise TypeError(f"items() takes a list node, not {type(xs).__name__}")
     return Items[T](xs)
+
+
+class _Segmented[S](Protocol):
+    @property
+    def segments(self) -> Sequence[S]: ...
+
+
+def segment_entry[S](module: _Segmented[S], name: str) -> S:
+    """The segment entry called *name* of a module node; an edge draft adds one."""
+    listed = module.segments
+    if not isinstance(listed, ListNode):
+        raise TypeError(
+            f"segment_entry() takes a module node, not {type(module).__name__}"
+        )
+    return cast("S", listed.segment(name))
 
 
 def node(at: At) -> object:

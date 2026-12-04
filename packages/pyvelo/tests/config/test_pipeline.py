@@ -25,7 +25,7 @@ from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.views import items
+from pyvelo.engine.views import items, segment_entry
 from pyvelo.engine.writing import document
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG
@@ -181,13 +181,13 @@ async def test_a_draft_and_an_apply_on_one_module_compose_in_order(
 
     if draft_first:
         async with pipeline.edit(state) as draft:
-            items(draft.qos.segment(GLOBAL_NAME).rules)["web"].match.dscp = 5
+            items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.dscp = 5
         assert draft.state is not None
         state = await pipeline.apply(draft.state, applied, at="QOS")
     else:
         state = await pipeline.apply(state, applied, at="QOS")
         async with pipeline.edit(state) as draft:
-            items(draft.qos.segment(GLOBAL_NAME).rules)["web"].match.dscp = 5
+            items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.dscp = 5
         assert draft.state is not None
         state = draft.state
     assert await dscp(state, pipeline, "web") == (9 if draft_first else 5)
@@ -207,7 +207,7 @@ async def test_a_draft_that_sets_the_stored_value_after_an_apply_wins() -> None:
         state, in_global("rules", {"web": {"match": {"dscp": 9}}}), at="QOS"
     )
     async with pipeline.edit(state) as draft:
-        web = items(draft.qos.segment(GLOBAL_NAME).rules)["web"]
+        web = items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"]
         assert web.match.dscp == 9
         web.match.dscp = stored[0]
     assert draft.state is not None
@@ -222,7 +222,7 @@ async def test_a_draft_edits_a_rule_an_earlier_apply_added() -> None:
     added = in_global("rules", {"video": {**rule, "_position": {"after": "voice"}}})
     state = await pipeline.apply(await pipeline.load_profile(CONFIG), added, at="QOS")
     async with pipeline.edit(state) as draft:
-        items(draft.qos.segment(GLOBAL_NAME).rules)["video"].match.dscp = 3
+        items(segment_entry(draft.qos, GLOBAL_NAME).rules)["video"].match.dscp = 3
     assert draft.state is not None
     assert await dscp(draft.state, pipeline, "video") == 3
     result = await pipeline.save(draft.state)
