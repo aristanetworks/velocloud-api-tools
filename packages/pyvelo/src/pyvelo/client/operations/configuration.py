@@ -360,24 +360,13 @@ class ConfigurationMixin(Protocol):
     ) -> AnyStoredModule | None:
         """Update an existing configuration module's data and, optionally, refs.
 
-        Raises ``ConfigConflictError`` if the request carries a ``version`` that
-        is not the module's current one and the VCO says so: a VCO with its
-        conditional check on refuses it with a precondition error, also when
-        the request asks for data, whatever HTTP status it comes with, and one
-        with the check off answers that no rows were modified. A request
-        without a version is not checked.
-
-        With ``return_data`` the result is the module row as stored, validated
-        as a module at config level *level* and of the layer it names, with
-        its raw data and refs captured as on any read; a row that does not
-        validate raises as a read does. A firewall row needs *level*: the
-        request does not name its module, so ``LayerUnknownError`` (carrying
-        the row as answered) is raised after it was sent when the answer is a
-        firewall module and there is none. At this level a stale ``version``
-        cannot be told from a write: a VCO with the check off answers both
-        with a row, the stale one with the current row unchanged. Without
-        ``return_data``, or from a VCO that ignores it and answers with a row
-        count, the result is None.
+        A ``version`` that is not current raises ``ConfigConflictError``: a VCO
+        with its conditional check on refuses with a precondition error (whatever
+        the HTTP status), one with it off answers that no rows were modified, or,
+        with ``return_data``, the current row unchanged, which reads as a write.
+        With ``return_data`` the result is the stored row validated at *level*; a
+        firewall row needs *level* (else ``LayerUnknownError``, after the send).
+        Without it, or when the VCO answers a row count, the result is None.
         """
         version = request.version
         result: AnyStoredModule | RowsModifiedConfirmation

@@ -84,7 +84,7 @@ def test_the_config_level_reaches_inside_owned() -> None:
 
 def test_an_owned_is_not_a_condition() -> None:
     owned = Owned(True)
-    with pytest.raises(TypeError, match=r"\.local.*\.stored.*\.is_local"):
+    with pytest.raises(TypeError, match=r"\.stored.*views\.view"):
         bool(owned)
     with pytest.raises(TypeError):  # noqa: PT012  # the test is that an if statement on an Owned is refused
         if owned:

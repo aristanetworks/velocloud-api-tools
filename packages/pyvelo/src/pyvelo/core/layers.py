@@ -1,34 +1,4 @@
-"""Layers, field kinds and their carriers, display defaults, and ``Layered`` models.
-
-A configuration model has four faces, one per layer: ``Edge`` and ``Profile``
-(what each stores, and the only ones a caller writes), ``Effective`` (what an
-edge shows once its profile is applied; computed) and ``Composed`` (what the
-server returns for an edge; read only). One declaration gives all four::
-
-    class Data(Layered[L]):
-        segments: Annotated[list[Seg[L]], KeyField("segment.name")]
-        enabled: Annotated[
-            Inheritable[bool],
-            Layering("inheritable", Presence(null_inherits=True)),
-            Default(True),
-        ] = Field(default=...)
-
-``Data[Edge]`` holds ``Owned[bool]`` in ``enabled``, ``Data[Profile]`` a
-``bool``. The field *kind* (``Inheritable``, ``EdgeOnly``, ``ProfileOnly``,
-``Additive``, ``Unconverted``, or none: structural) decides the type each layer
-gives. At runtime ``Kind[T]`` is a *carrier*, generic over the layer and ``T``;
-pydantic substitutes the layer when the model is parametrized and the
-carrier's schema is the one for that layer. For the type checker ``Kind[T]``
-is a descriptor whose ``__get__`` is overloaded on the layer, so an access a
-layer does not allow is an error. ``field_kind`` is the one place that looks
-inside a carrier.
-
-Where a marker goes: those that describe the field as a whole (``Alias``,
-``KeyField``, the encoding, ``Default``) are written in the field's own
-``Annotated``, outside the kind. A validator that must see the raw value
-before it becomes an ``Owned`` (``DefaultingScalar``, ``Lenient``) goes inside
-the kind's type argument: ``Inheritable[Annotated[bool, DefaultingScalar(...)]]``.
-"""
+"""Layers (``Edge``, ``Profile``, ``Effective``, ``Composed``), kinds, ``Layered``."""
 
 import copy
 import functools
@@ -213,19 +183,9 @@ class Default:
 @final
 @dataclass(frozen=True)
 class Authority:
-    """Annotated marker: the profile's value wins when *rule* holds.
+    """Annotated marker: the profile's value wins when *rule* holds of it.
 
-    When *rule* holds, the profile's value replaces the effective value of an
-    ``Inheritable`` field.
-
-    ``rule`` is called with the profile layer's value of the field (what it
-    stores, or the display default), and when it returns true the effective
-    value is that value with the origin ``PROFILE``, whatever the edge holds.
-    It is the VCO's own rule for a few fields: the effective ``firewall_enabled``
-    is ``false`` whenever the profile's is. Only the effective view reads it.
-
-    Usage: ``Annotated[Inheritable[bool], Layering(...), Default(True),
-    Authority(lambda profile_value: profile_value is False)]``
+    The VCO's rule: ``firewall_enabled`` is false whenever the profile's is.
     """
 
     rule: Callable[[object], bool]
@@ -270,7 +230,7 @@ def _refuse_effective(_value: object) -> object:
     raise TypeError(
         "the effective view is computed from an edge layer and a profile layer, "
         "not validated from data: validate the model for the Edge or Profile "
-        "layer, and read state.effective for the view"
+        "layer, and read state.view(module) for the view"
     )
 
 
@@ -481,8 +441,7 @@ if TYPE_CHECKING:
     class Unconverted[T]:
         """Field kind: inheritance not declared yet.
 
-        ``T`` on the stored and composed layers, exactly as the field is today;
-        not available on the effective view.
+        ``T`` on the stored and composed layers, exactly as the field is today.
         """
 
         @overload
@@ -527,8 +486,7 @@ else:
     class Unconverted:
         """Field kind: inheritance not declared yet.
 
-        ``T`` on the stored and composed layers, exactly as the field is today;
-        not available on the effective view.
+        ``T`` on the stored and composed layers, exactly as the field is today.
         """
 
         def __class_getitem__(cls, item: object) -> object:
@@ -716,23 +674,9 @@ _FIELD_VALIDATOR_MARKERS = {
 
 @functools.cache
 def inner_adapter(model_cls: type[VcoModel], name: str) -> TypeAdapter[object]:
-    """A validator for the value of field *name* of *model_cls*.
+    """A validator of the value of *model_cls*'s field *name*, as on parse.
 
-    The value is validated as pydantic validates it on parse.
-
-    It validates the type the field holds (``field_kind(...).inner_type``: the
-    field's annotation for a plain field, the type inside its kind for a
-    carrier) with every marker of the field, so value validators
-    (``DefaultingScalar``) and constraints apply to the value itself, with the
-    discriminator of a union, the class's ``@field_validator``s for the field
-    (``"*"`` ones too) applied after the metadata in the order defined, as
-    pydantic does, and the class's config (``use_enum_values`` and the
-    rest). Model validators are not field validation and do not run here. When
-    a model instance is the value, as the merge gives one, the class's
-    ``after`` and ``wrap`` model validators do run on it.
-
-    It reads a value and gives a value: on the edge layer the ``Owned`` around
-    it is not made.
+    The field's markers and field validators apply; no ``Owned`` is made around it.
     """
     field_info = model_cls.model_fields[name]
     found = field_kind(field_info)
@@ -763,7 +707,8 @@ def inner_adapter(model_cls: type[VcoModel], name: str) -> TypeAdapter[object]:
 
 _READ_ONLY_MESSAGE = (
     "{model}.{name}: this is the {layer} layer, which is computed or read from the "
-    "server and not edited; edit state.edge or state.profile"
+    "server and not edited; change the configuration in a draft "
+    "(pipeline.edit(state)) or a document"
 )
 
 
@@ -782,13 +727,8 @@ def _refuse_validators_after_the_kind(cls: type[VcoModel], name: str) -> None:
 
     *name* is an ``Inheritable`` field of *cls*.
 
-    Pydantic runs a class's field validators, and the validator markers in the
-    field's own ``Annotated`` (``AfterValidator``, ``WrapValidator``,
-    ``PlainValidator``), outside the field's type, so on an edge parse one of
-    those would be given the ``Owned`` and everywhere else (profile, composed,
-    ``set_local``, a patch) the value. A ``before`` one, ``BeforeValidator``
-    included, runs ahead of the kind on the raw value on every path, and is
-    allowed.
+    Pydantic runs those validators outside the field's type, so an edge parse would
+    give them the ``Owned``; a ``before`` one runs on the raw value and is allowed.
     """
     for function, decorator in cls.__pydantic_decorators__.field_validators.items():
         info = decorator.info
@@ -873,7 +813,7 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
                 f"{cls.__name__}: the effective view is computed from an edge layer "
                 "and a profile layer, not validated from data: validate "
                 f"{base.__name__}[Edge] or {base.__name__}[Profile], and read "
-                "state.effective for the view"
+                "state.view(module) for the view"
             )
         model = handler(data)
         # A field of the other layer holds MISSING, whatever its default says.
@@ -916,11 +856,7 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
 
     @override
     def __copy__(self) -> Self:
-        # model_copy() (with or without update=) and copy.copy come here. The
-        # copy gets an Owned of its own for each field, holding the same stored
-        # object, so an intent on the copy leaves the original as it was. Written
-        # past __setattr__: an assignment would be refused on a detached copy,
-        # and pydantic's would validate. The binding is private, so it is copied.
+        # Written past __setattr__, which refuses an assignment on a model.
         copied = super().__copy__()
         for name in type(self)._owned_fields():
             owned: object = copied.__dict__.get(name)
@@ -931,8 +867,6 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
 
     @override
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
-        # The copy's Owned values are copies without an owner (the binding is
-        # shared, not copied); the copy attaches them to itself.
         copied = super().__deepcopy__(memo)
         copied._attach_owned()
         return copied
@@ -1010,12 +944,10 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
         if layer is Edge and name in cls._owned_fields():
             key = wire_name(cls, name)
             raise TypeError(
-                f"{cls.__name__}.{name}: the edge layer holds who owns this "
-                "value, and assigning a plain value would lose that. Use "
-                f".{name}.set_local(value) to override the profile, "
-                f".{name}.inherit() to inherit it, .{name}.localize() to "
-                "copy the profile's value in and edit it; in a patch, "
-                f'{{"{key}": <value>}} overrides and {{"{key}": null}} inherits'
+                f"{cls.__name__}.{name}: a model instance is read-only. Read "
+                "who owns the value through pyvelo.engine.views.view (or "
+                "state.view(module)); change it in a draft (pipeline.edit(state)) "
+                f'or a document, where {{"{key}": <value>}} overrides the profile'
             )
 
     @override

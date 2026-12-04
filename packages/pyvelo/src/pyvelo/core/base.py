@@ -426,9 +426,7 @@ type ListKind = Literal["keyed", "value", "positional", "undeclared", "untyped",
 """How the items of a list field are told apart (``list_kind``).
 
 ``"undeclared"`` is a list of models with neither ``KeyField`` nor
-``Positional()``. A patch names its items as it names those of a
-``"positional"`` list, by position; the value is kept apart so that such
-lists can be counted and declared.
+``Positional()``, kept apart from ``"positional"`` so that such lists can be counted.
 """
 
 

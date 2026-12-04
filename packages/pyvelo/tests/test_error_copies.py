@@ -171,7 +171,7 @@ def test_a_resolver_not_loaded_error_keeps_its_class_message_and_identity_type_t
         assert type(copied) is ResolverNotLoadedError
         assert copied.args == error.args
         assert str(copied) == str(error)
-        assert "load_resolvers(state, NetworkServiceIdentity)" in str(copied)
+        assert "NetworkServiceIdentity lookups are not loaded" in str(copied)
         assert copied.identity_type is NetworkServiceIdentity
         assert (copied.name, copied.candidates) == ("", [])
         assert copied.__notes__ == ["while resolving a ref"]

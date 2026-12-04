@@ -337,18 +337,14 @@ CoerceInt = BeforeValidator(_coerce_int)
 
 
 def _in_patch(info: ValidationInfo) -> bool:
-    """Whether this validation is of a value from a patch (context ``{"patch": True}``).
-
-    The defaulting markers do not fall back to a default there.
-    """
+    """Whether the engine validates this value (context ``{"patch": True}``)."""
     return bool((info.context or {}).get("patch"))
 
 
 def Lenient(rewrite: Callable[[Any], Any]) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
     """Annotated marker: *rewrite* a value on parse, to tolerate a bad one from the VCO.
 
-    Not in a patch (see ``_in_patch``): there the value is left as it is, and
-    the field's type accepts it or raises.
+    Not when the engine validates a value (``_in_patch``): then the type decides.
 
     Usage: ``lease: Annotated[int, Lenient(lambda v: 86400 if v is None else v)]``
     """
@@ -390,7 +386,7 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
 
     The default is what *default_factory* returns, else ``model_type()``. The bad
     value is appended to the validation context's ``audit`` list, when it has one.
-    Not in a patch (see ``_in_patch``): there a failure raises.
+    Not when the engine validates a value (``_in_patch``): a failure raises.
 
     Usage: ``networks: Annotated[list[BgpNetwork], DefaultingModel(list[BgpNetwork],
     default_factory=list)]``
@@ -417,7 +413,7 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
 def DefaultingScalar(model_type: Any, *, default: Any) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
     """Annotated marker: fall back to *default* when validation fails.
 
-    Not in a patch (see ``_in_patch``): there a failure raises.
+    Not when the engine validates a value (``_in_patch``): a failure raises.
 
     Usage: duplex: Annotated[PortDuplex, DefaultingScalar(PortDuplex,
     default="FULL")] = "FULL"
@@ -663,10 +659,6 @@ class AddedKeys:
 class OverrideFlag:
     """Annotated marker: this boolean field is an override indicator.
 
-    When the merge engine modifies any non-EdgeLocal sibling field (or
-    descendant) in the containing model, fields marked OverrideFlag are
-    auto-set to True.
-
     Self-contained: automatically implies EdgeOnly (override fields are
     inherently edge-only) and coerces None → False. Fields using this
     marker only need ``Annotated[bool, OverrideFlag]``.
@@ -903,13 +895,7 @@ class ServerOwned:
 
 @dataclass(frozen=True, slots=True)
 class NewItemId:
-    """Annotated marker: a UUID the library makes when it builds the item.
-
-    That is a patch ``add``, or the model's constructor. A parse leaves the
-    field as read: unset when the document lacks it.
-
-    Usage: ``id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING``
-    """
+    """Annotated marker: an item ID the VCO makes; an added item is sent without one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -920,8 +906,7 @@ class Secret:
     ref row is marked too: it is the data of the object the row refers to,
     which can hold a service's credentials.
 
-    ``hide_secrets`` shows ``***`` in its place; the value itself is read,
-    compared and written like any other.
+    ``pyvelo.engine.secrets.masked`` shows ``***`` in its place.
 
     Usage: ``password: Annotated[str, Secret()] = ""``
     """
@@ -1027,29 +1012,15 @@ class HubRole:
 
 
 def _ref_only_is_not_read(value: Any, info: ValidationInfo) -> Any:
-    """What a ``RefOnly`` field takes from validated input.
-
-    The input is not read, except from a patch.
-    """
+    """A ``RefOnly`` field reads nothing from input, unless the engine validates."""
     return value if _in_patch(info) else MISSING
 
 
 @dataclass(frozen=True, slots=True)
 class RefOnly:
-    """Annotated marker: this field stands for a ref row.
+    """Annotated marker: this field stands for a ref row and is never in the wire data.
 
-    It is never part of the wire data.
-
-    A dump leaves it out, and validation does not read a key of its name: the
-    field stays ``MISSING`` and the key is not kept as an extra. That holds
-    for validated input (``model_validate``, a parent's validation of its
-    data). An attribute assignment sets it: ``MISSING`` says the module was
-    read without refs, ``None`` says there is no row. The ref name is the value
-    of the sibling ``ref`` field of the same model; *default* is the name for a
-    model whose ``ref`` is ``MISSING``.
-
-    Usage: ``service: Annotated[uuid.UUID | None | MISSING,
-    RefOnly(default="deviceSettings:authentication")] = MISSING``
+    A dump leaves it out, validation leaves it ``MISSING``; *default* is a ref name.
     """
 
     default: str | None = None
@@ -1057,10 +1028,7 @@ class RefOnly:
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> CoreSchema:
-        """The field's schema, after a validator that leaves validated input unread.
-
-        The input is kept only from a patch; otherwise the field is ``MISSING``.
-        """
+        """The field's schema, after a validator that leaves validated input unread."""
         return core_schema.with_info_before_validator_function(
             _ref_only_is_not_read, handler(source)
         )

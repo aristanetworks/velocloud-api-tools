@@ -224,7 +224,7 @@ async def test_before_its_load_the_resolver_says_it_is_not_loaded(
     with pytest.raises(ResolverNotLoadedError) as caught:
         _ = registry.lookup(HubIdentity, "Hub-A")
     assert caught.value.identity_type is HubIdentity
-    assert "load_resolvers(state, HubIdentity)" in str(caught.value)
+    assert "The HubIdentity lookups are not loaded" in str(caught.value)
     with pytest.raises(ResolverNotLoadedError):
         _ = registry.lookup_by(HubIdentity, lambda h: h.edge_id, HUB_A.id)
     with pytest.raises(ResolverNotLoadedError):

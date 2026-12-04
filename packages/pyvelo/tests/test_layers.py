@@ -150,8 +150,8 @@ def test_assignment_to_an_edge_inheritable_raises() -> None:
     with pytest.raises(TypeError) as raised:
         edge.enabled = True
     message = str(raised.value)
-    assert "set_local" in message
-    assert '{"enabled": null}' in message
+    assert "pipeline.edit(state)" in message
+    assert '{"enabled": <value>}' in message
     assert edge.enabled == Owned(MISSING)
 
     profile = Mod[Profile].model_validate(mod_json())
@@ -167,9 +167,9 @@ def test_edge_assignment_of_other_fields_is_ordinary() -> None:
 
 def test_effective_and_composed_are_read_only() -> None:
     composed = Mod[Composed].model_validate({"segments": []})
-    with pytest.raises(TypeError, match=r"state\.edge"):
+    with pytest.raises(TypeError, match=r"pipeline\.edit\(state\)"):
         composed.enabled = False
-    with pytest.raises(TypeError, match=r"state\.edge"):
+    with pytest.raises(TypeError, match=r"pipeline\.edit\(state\)"):
         composed.edge_note = "x"
     with pytest.raises(TypeError, match="Effective"):
         Mod[Effective].model_validate({})
@@ -177,7 +177,9 @@ def test_effective_and_composed_are_read_only() -> None:
 
 def test_a_model_copy_update_cannot_replace_who_owns_an_edge_value() -> None:
     edge = Mod[Edge].model_validate(mod_json())
-    with pytest.raises(TypeError, match=r"set_local.*\{\"enabled\": null\}") as raised:
+    with pytest.raises(
+        TypeError, match=r"read-only.*\{\"enabled\": <value>\}"
+    ) as raised:
         edge.model_copy(update={"enabled": True})
     assert "Mod[Edge].enabled" in str(raised.value)
     assert edge.enabled == Owned(MISSING)
@@ -191,7 +193,7 @@ def test_a_model_copy_update_cannot_replace_who_owns_an_edge_value() -> None:
 def test_a_model_copy_update_of_a_read_only_layer_raises() -> None:
     composed = Mod[Composed].model_validate({"segments": []})
     for key in ("enabled", "edge_note"):
-        with pytest.raises(TypeError, match=r"state\.edge"):
+        with pytest.raises(TypeError, match=r"pipeline\.edit\(state\)"):
             composed.model_copy(update={key: False})
     assert composed.model_copy().enabled == composed.enabled
 

@@ -32,18 +32,9 @@ from pyvelo.core.enums import ModelNumber, NetworkSegmentType
 
 
 class ResolutionError(KeyError):
-    """Raised when a resolver cannot find a name.
+    """Raised when a resolver cannot find a name; *candidates* are the names listed.
 
-    It is a ``KeyError``, so a caller that catches a missing key catches it.
-    *identity_type* is the identity class looked up. *candidates* holds the
-    names the message lists: the close matches, or, when none is close, the
-    available names (at most 20). *wanted* is the type of service a provider
-    field takes, else ``None``.
-
-    Like the client errors, it is pickled and copied from its class, its
-    ``args`` and its attributes (notes included), not by calling the
-    constructor again, which takes keywords only. ``__cause__``,
-    ``__context__`` and the traceback are not carried.
+    Pickled and copied from its class, args and attributes, not by its constructor.
     """
 
     def __init__(
@@ -167,11 +158,9 @@ class ResolverNotLoadedError(ResolutionError):
             candidates=[],
             message=(
                 f"The {type_name} lookups are not loaded, so a {label} cannot be "
-                "found yet. With a ConfigState, a save, a dry run and apply load "
-                f"them themselves; `await pipeline.load_resolvers(state, {type_name})` "
-                "loads them now. With plan_module or update_module, pass "
-                f"resolvers= a registry in which a loaded resolver for {type_name} "
-                "is registered."
+                "found yet. ConfigPipeline's apply, plan and save load the lookups "
+                "they need; outside the pipeline, load the resolver first "
+                "(`await resolver.load(ResolverContext(...))`)."
             ),
         )
 

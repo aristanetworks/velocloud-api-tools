@@ -65,22 +65,17 @@ class Owned[T]:
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Owned[T]:
         """A copy of *stored* in an ``Owned`` that belongs to no model."""
-        # The copy belongs to no model until the model that holds it attaches it.
         return Owned(copy.deepcopy(self.stored, memo))
 
     def __bool__(self) -> bool:
-        """Raise ``TypeError``: an ``Owned`` is not a condition.
-
-        The message names what to read instead: ``local``, ``stored`` or ``is_local``.
-        """
+        """Raise ``TypeError``: an ``Owned`` is not a condition."""
         key = f" ({self._field})" if self._field else ""
         raise TypeError(
             f"an Owned{key} is not a condition: it holds what the edge stores "
             "at the key, and a test of it would be true whatever that is, "
             "and a comparison with a plain value is always False. Read "
-            ".local (the edge's own value, MISSING when it inherits), "
-            ".stored (what the key holds) or .is_local (whether the edge "
-            "overrides the profile)"
+            ".stored (what the key holds), or who owns it through "
+            "pyvelo.engine.views.view (or state.view(module))"
         )
 
     @override

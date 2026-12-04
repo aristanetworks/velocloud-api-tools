@@ -193,8 +193,7 @@ class ConfigurationModuleBase(VcoModel):
     def additions(self) -> tuple[SegmentAddition, ...]:
         """The entries the pipeline added to this profile module, in the order added.
 
-        A plan of the module is made against its raw data plus these
-        (``plan_module``), so an added entry nobody edited plans no change.
+        An added entry nobody edited plans no change against the raw data plus these.
         """
         return self._additions
 
