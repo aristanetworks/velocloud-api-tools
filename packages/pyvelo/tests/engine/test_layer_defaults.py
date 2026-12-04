@@ -110,3 +110,30 @@ def test_a_flag_field_takes_no_default_on_any_layer(layer: Layer | None) -> None
     flag = schema_of(Ntp).field("override")
     assert flag.annotation(LayerFlag) is not None
     assert default_of(flag, Scope(layer, "deviceSettings")) is ABSENT
+
+
+_LOCAL_SFP: Final = {
+    "name": "SFP1",
+    "override": True,
+    "segmentId": 0,
+    "addressing": {"type": "PPPOE", "netmask": "b51"},
+    "wanOverlay": "USER_DEFINED",
+}
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [{}, {"v6Detail": {"trusted": True, "advertise": False}}],
+    ids=["no v6Detail", "v6Detail fragment"],
+)
+def test_an_edge_local_routed_interface_gets_no_dhcp_section_it_does_not_hold(
+    fragment: Json,
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    stored = _ds(_seg(0), routedInterfaces=[_LOCAL_SFP])
+    item = {**_LOCAL_SFP, **cast("dict[str, Json]", fragment)}
+    doc = cast("Json", {"routedInterfaces": [item]})
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
+    assert stated(root, doc, stored, scope).unheld(edits) == []
+    assert all("dhcpServer" not in repr(e) for e in edits)

@@ -1245,7 +1245,9 @@ class Reader:
             return value
         places = places_at(here, given, ABSENT, self.scope)
         value = templated(chosen, self.scope, value, _Reached(places, self.owns_place))
-        defaulted = layers.with_defaults(chosen.node, value, self.scope) or value
+        defaulted = (
+            layers.with_defaults(chosen.node, value, self.scope, sections=True) or value
+        )
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)
         if id_field is not None and id_field.held_key(filled) is None:

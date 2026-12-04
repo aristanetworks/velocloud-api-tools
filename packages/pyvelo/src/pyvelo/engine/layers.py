@@ -542,13 +542,16 @@ def holds_flags(here: Place, value: Json) -> bool:
 
 
 def with_defaults(
-    obj: Object, result: dict[str, Json], scope: Scope
+    obj: Object, result: dict[str, Json], scope: Scope, *, sections: bool = False
 ) -> dict[str, Json] | None:
+    """*result* with its layer's defaults; a default section only when *sections*."""
     if is_layered(obj.cls):
         return None
     filled = dict(result)
     for named in obj.fields:
         default = layer_default(named, scope)
+        if is_dict(default) and not sections:
+            continue
         if named.held_key(filled) is None and not isinstance(default, Absent):
             filled[named.wire] = copy_json(default)
     return filled if len(filled) > len(result) else None
