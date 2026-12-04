@@ -9,7 +9,7 @@ from typing import ClassVar, Final, cast
 from pyvelo.engine.contracts import placeholder
 from pyvelo.engine.facts import Answer, Facts, ServiceFact
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.names import NameLookup, NameTable
+from pyvelo.engine.names import NameLookup, NameNotFound, NameTable
 from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan
 from pyvelo.engine.schema import (
     AddressGroupIdentity,
@@ -48,12 +48,25 @@ class _Ready:
     loaded: bool = True
 
 
+def _logical(identity: object) -> str:
+    return str(getattr(identity, "logical_id", "")).lower()
+
+
 class _Overlay:
     def __init__(
-        self, base: NameLookup, added: Mapping[type, tuple[object, ...]]
+        self,
+        base: NameLookup,
+        added: Mapping[type, tuple[object, ...]],
+        moved: frozenset[str],
     ) -> None:
         self._base: NameLookup = base
         self._added: Mapping[type, tuple[object, ...]] = added
+        self._moved: frozenset[str] = moved
+
+    def _kept[T](self, key: type[T], name: str, found: T) -> T:
+        if self._moved and _logical(found) in self._moved:
+            raise NameNotFound(key, name)
+        return found
 
     def resolver_for[T](self, identity_type: type[T], /) -> NameTable | None:
         found = self._base.resolver_for(identity_type)
@@ -71,7 +84,7 @@ class _Overlay:
                 held: object = getattr(identity, "name", None)
                 if isinstance(held, str) and same(held):
                     return cast("T", identity)
-        return self._base.lookup(key, name)
+        return self._kept(key, name, self._base.lookup(key, name))
 
     def lookup_by[T](
         self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
@@ -89,7 +102,7 @@ class _Overlay:
             if not added:
                 raise
             held = []
-        return [*added, *held]
+        return [*added, *(i for i in held if _logical(i) not in self._moved)]
 
 
 def _identity(kind: str, name: str, logical: str, object_id: int) -> object | None:
@@ -104,12 +117,24 @@ def _identity(kind: str, name: str, logical: str, object_id: int) -> object | No
     return None
 
 
+def _renamed(kind: str, held: dict[str, Json], end: dict[str, Json]) -> list[object]:
+    name, logical, object_id = end.get("name"), held.get("logicalId"), held.get("id")
+    if name == held.get("name") or not isinstance(name, str):
+        return []
+    if not isinstance(logical, str) or not isinstance(object_id, int):
+        return []
+    identity = _identity(kind, name, logical, object_id)
+    return [] if identity is None else [identity]
+
+
 @dataclass(frozen=True)
 class Minted:
     logical: Mapping[str, str]
     object_ids: Mapping[int, str]
     named: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     """The kind and name of each new unit, by address."""
+    renamed: tuple[object, ...] = ()
+    """Each stored object the save renames, as its new name will find it."""
 
     def logical_of(self) -> dict[str, str]:
         return {unit: value for value, unit in self.logical.items()}
@@ -122,12 +147,15 @@ class Minted:
             identity = _identity(kind, name, logical, ids[unit])
             if identity is not None:
                 found.setdefault(type(identity), []).append(identity)
+        for identity in self.renamed:
+            found.setdefault(type(identity), []).append(identity)
         return {tp: tuple(held) for tp, held in found.items()}
 
     def names(self, base: NameLookup) -> NameLookup:
-        """``base`` with each new object's name, found within its own kind only."""
+        """``base`` with each new or renamed object's name, found within its kind."""
         added = self._added()
-        return _Overlay(base, MappingProxyType(added)) if added else base
+        moved = frozenset(_logical(i) for i in self.renamed)
+        return _Overlay(base, MappingProxyType(added), moved) if added else base
 
     def facts(self, base: Facts) -> Facts:
         """``base`` with a service fact for each new service, its ID the answer's."""
@@ -179,9 +207,13 @@ def mint(plan: ObjectPlan) -> Minted:
     logical: dict[str, str] = {}
     object_ids: dict[int, str] = {}
     named: dict[str, tuple[str, str]] = {}
+    renamed: list[object] = []
     number = 0
     for unit in plan.units.values():
         end = unit.end
+        if is_dict(unit.stored) and is_dict(end):
+            renamed.extend(_renamed(unit.kind, unit.stored, end))
+            continue
         if unit.stored is not None or not is_dict(end):
             continue
         number += 1
@@ -189,10 +221,11 @@ def mint(plan: ObjectPlan) -> Minted:
         logical[f"{MINTED_PREFIX}{number:012x}"] = unit.address
         object_ids[-number] = unit.address
         named[unit.address] = (unit.kind, name if isinstance(name, str) else "")
-    if not logical:
+    if not logical and not renamed:
         return NO_MINTED
     return Minted(
         MappingProxyType(logical),
         MappingProxyType(object_ids),
         MappingProxyType(named),
+        tuple(renamed),
     )

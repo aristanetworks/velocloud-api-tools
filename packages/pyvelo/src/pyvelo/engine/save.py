@@ -21,6 +21,7 @@ from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.minted import Minted, mint
 from pyvelo.engine.objects import (
     ObjectPlan,
+    break_name_cycles,
     object_jobs,
     stored_rows,
     unit_step,
@@ -218,7 +219,7 @@ def _segments_created(
 def _minted_context(
     minted: Minted, facts: Facts, ctx: Context
 ) -> tuple[Facts, Context]:
-    if not minted.logical:
+    if not minted.logical and not minted.renamed:
         return facts, ctx
     names = None if ctx.names is None else minted.names(ctx.names)
     return minted.facts(facts), replace(ctx, names=names)
@@ -284,9 +285,10 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     joined = _Joined([], {}, {}, {}, [])
     for (part, ready), (_, jobs) in zip(prepared, made, strict=True):
         joined.add(address(part.configuration_id), part, ready, jobs)
+    broken = break_name_cycles(objects)
     joined.jobs.extend(
         EditJob(j.edit, j.path, j.job)
-        for j in object_jobs(objects, _names(rows), minted.logical_of())
+        for j in object_jobs(broken, _names(rows), minted.logical_of())
     )
     roles = {k: v for _, r in prepared for k, v in r.state.roles.items()}
     rest = Exists(SimState({}, roles, facts, "profile"), None, objects=rows)
@@ -307,7 +309,7 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
         layer=prepared[0][0].kind if prepared else "profile",
         targets=joined.targets,
         objects={
-            name: unit_step(unit) for name, unit in objects.units.items() if unit.edits
+            name: unit_step(unit) for name, unit in broken.units.items() if unit.edits
         },
         minted=minted,
     )

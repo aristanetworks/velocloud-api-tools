@@ -4,10 +4,10 @@ from types import MappingProxyType
 from typing import Final, Literal, cast
 
 from pyvelo.engine.contracts import ObjectStep, read_edits
-from pyvelo.engine.diff import Add, Edit, Set, apply
+from pyvelo.engine.diff import Add, Edit, Locator, Set
 from pyvelo.engine.findings import Finding, of_error
 from pyvelo.engine.jobs import EditJob, Pointer
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
 from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -254,6 +254,7 @@ def _kind_entries(
         return entries
     where = Path(tuple(FieldStep(s) for s in steps))
     names = _stored_names(stored, kind)
+    held = _ids_by_name(stored, kind)
     out: dict[str, Json] = {}
     for name, body in entries.items():
         if name.startswith("_"):
@@ -263,21 +264,27 @@ def _kind_entries(
         entry = _split_derived(kind, name, entry, derived)
         if kind == "segments":
             entry = _by_number(entry, name, stored, names)
-        out[name] = entry
+        key, entry = _by_stated_id(name, entry, held)
+        out[key] = entry
     return out
 
 
-def _item_key(edit: Edit, depth: int) -> str | None:
-    steps = edit.path.steps
-    if isinstance(edit, Add) and len(steps) == depth:
-        name = edit.item.get("name") if is_dict(edit.item) else None
-        return name if isinstance(name, str) else None
-    if len(steps) <= depth:
-        return None
-    step = steps[depth]
-    return (
-        step.key if isinstance(step, ItemStep) and isinstance(step.key, str) else None
-    )
+def _ids_by_name(stored: Json, kind: str) -> dict[str, str]:
+    return {
+        _name(row): found
+        for row in _rows(stored, _steps(kind))
+        if isinstance(found := _logical_id(row), str)
+    }
+
+
+def _by_stated_id(name: str, entry: Json, held: Mapping[str, str]) -> tuple[str, Json]:
+    stated = entry.get("logicalId") if is_dict(entry) else None
+    other = held.get(name)
+    if not is_dict(entry) or not isinstance(stated, str) or other is None:
+        return name, entry
+    if other.lower() == stated.lower():
+        return name, entry
+    return stated, {**entry, "name": name}
 
 
 def _logical_id(row: Json) -> Json:
@@ -347,10 +354,49 @@ def _rows(value: Json, steps: Sequence[str]) -> list[dict[str, Json]]:
 
 
 type _Pair = tuple[dict[str, Json] | None, dict[str, Json] | None]
+type _Owner = tuple[Literal["id", "name"], str]
+
+
+def _owner(row: Json) -> _Owner | None:
+    found = _logical_id(row)
+    if isinstance(found, str) and found:
+        return "id", found.lower()
+    name = row.get("name") if is_dict(row) else None
+    return ("name", name) if isinstance(name, str) else None
+
+
+def _owned_edits(
+    stored: Json, edits: Sequence[Edit], ctx: Context
+) -> tuple[Json, dict[str, dict[_Owner, list[Edit]]]]:
+    """The end value, and each edit by its kind and the row it changes when applied."""
+    locator = Locator(ROOT, copy_json(stored), ctx.scope)
+    prefixes = {
+        kind: tuple(FieldStep(s) for s in _steps(kind)) for kind in OBJECT_KINDS
+    }
+    owned: dict[str, dict[_Owner, list[Edit]]] = {}
+    for edit in edits:
+        steps = edit.path.steps
+        kind = next((k for k, p in prefixes.items() if steps[: len(p)] == p), None)
+        owner = None
+        if kind is not None:
+            depth = len(prefixes[kind])
+            if isinstance(edit, Add) and len(steps) == depth:
+                owner = _owner(edit.item)
+            elif len(steps) > depth:
+                row = locator.value_at(Path(steps[: depth + 1]))
+                owner = None if isinstance(row, Absent) else _owner(row)
+        if kind is not None and owner is not None:
+            owned.setdefault(kind, {}).setdefault(owner, []).append(edit)
+        locator.change(edit)
+    return locator.value, owned
 
 
 def _kind_units(
-    kind: str, stored: Json, end: Json, edits: tuple[Edit, ...], derived: _Derived
+    kind: str,
+    stored: Json,
+    end: Json,
+    owned: Mapping[_Owner, Sequence[Edit]],
+    derived: _Derived,
 ) -> tuple[list[ObjectUnit], list[Finding]]:
     steps = _steps(kind)
     depth = len(steps)
@@ -358,29 +404,47 @@ def _kind_units(
     by_id = {_logical_id(r): r for r in after_rows if _logical_id(r) is not None}
     pairs: list[_Pair] = [(r, by_id.get(_logical_id(r))) for r in _rows(stored, steps)]
     pairs.extend((None, r) for r in after_rows if _logical_id(r) is None)
-    by_key: dict[str, int] = {}
-    for index, (held, _) in enumerate(pairs):
-        if held is not None:
-            by_key[_name(held)] = index
-    for index, (_, now) in enumerate(pairs):
-        if now is not None:
-            _ = by_key.setdefault(_name(now), index)
-    grouped: dict[int, list[Edit]] = {}
-    prefix = tuple(FieldStep(s) for s in steps)
-    for edit in edits:
-        key = _item_key(edit, depth) if edit.path.steps[:depth] == prefix else None
-        if key is not None and key in by_key:
-            grouped.setdefault(by_key[key], []).append(edit)
     out: list[ObjectUnit] = []
     findings: list[Finding] = []
-    for index, mine in sorted(grouped.items()):
-        held, now = pairs[index]
+    for held, now in pairs:
+        owner = _owner(held if held is not None else now)
+        mine = owned.get(owner) if owner is not None else None
+        if not mine:
+            continue
         shown = held if now is None else now
         unit = ObjectUnit(kind, f"{kind}[{_name(shown)}]", held, now, tuple(mine))
         unit, found = _following(_with_derived(unit, derived, depth), depth)
         out.append(unit)
         findings.extend(found)
     return out, findings
+
+
+def temporary_name(name: str, logical_id: str) -> str:
+    """The name a rename in a cycle holds between its two writes."""
+    return f"{name} ~{logical_id[:8]}"
+
+
+def _temporary_rows(value: Json, kinds: Sequence[str]) -> tuple[Finding, ...]:
+    found: list[Finding] = []
+    for kind in kinds:
+        for row in _rows(value, _steps(kind)):
+            name, logical = _name(row), _logical_id(row)
+            if isinstance(logical, str) and name.lower().endswith(
+                f" ~{logical[:8].lower()}"
+            ):
+                data: dict[str, Json] = {"name": name, "logicalId": logical}
+                at = _item_path(kind, name)
+                found.append(Finding(Path(()), at, "temporary_name", "refusal", data))
+    return tuple(found)
+
+
+def _stated_kinds(rows: Json) -> tuple[str, ...]:
+    return tuple(
+        kind
+        for kind in OBJECT_KINDS
+        if is_dict(held := _held(rows, _steps(kind)))
+        and any(not key.startswith("_") for key in held)
+    )
 
 
 def plan_objects(
@@ -392,16 +456,24 @@ def plan_objects(
     try:
         rows = _rows_document(document, stored, derived)
         was = None if before is None else _rows_document(before, stored, {})
-        edits = read_edits(ROOT, stored, rows, ctx, was)
     except _ReadOnly as refused:
         return ObjectPlan({}, (refused.finding,), stored)
     except DocumentError as error:
         return ObjectPlan({}, (of_error(Path(()), error),), stored)
-    end = apply(ROOT, edits, stored, ctx.scope)
+    stated = _stated_kinds(rows)
+    try:
+        edits = read_edits(ROOT, stored, rows, ctx, was)
+    except DocumentError as error:
+        held = _temporary_rows(stored, stated)
+        return ObjectPlan({}, (of_error(Path(()), error), *held), stored)
+    end, owned = _owned_edits(stored, edits, ctx)
+    held = _temporary_rows(end, stated)
+    if held:
+        return ObjectPlan({}, held, stored)
     units: dict[str, ObjectUnit] = {}
     findings: list[Finding] = []
     for kind in OBJECT_KINDS:
-        planned, found = _kind_units(kind, stored, end, edits, derived)
+        planned, found = _kind_units(kind, stored, end, owned.get(kind, {}), derived)
         findings.extend(found)
         for unit in planned:
             address = unit.address
@@ -411,6 +483,65 @@ def plan_objects(
                 unit.kind, address, unit.stored, unit.end, unit.edits
             )
     return ObjectPlan(MappingProxyType(units), tuple(findings), stored)
+
+
+def _renamed(unit: ObjectUnit) -> tuple[str, str] | None:
+    held, end = unit.stored, unit.end
+    if not is_dict(held) or not is_dict(end) or _name(held) == _name(end):
+        return None
+    return _name(held), _name(end)
+
+
+def _cycle_heads(units: Sequence[ObjectUnit]) -> set[int]:
+    by_old: dict[str, int] = {}
+    for index, unit in enumerate(units):
+        names = _renamed(unit)
+        if names is not None:
+            by_old[names[0]] = index
+    heads: set[int] = set()
+    seen: set[int] = set()
+    for start in by_old.values():
+        walk: list[int] = []
+        at: int | None = start
+        while at is not None and at not in seen:
+            seen.add(at)
+            walk.append(at)
+            names = _renamed(units[at])
+            at = by_old.get(names[1]) if names is not None else None
+        if at is not None and at in walk:
+            heads.add(min(walk[walk.index(at) :]))
+    return heads
+
+
+def _through_temporary(unit: ObjectUnit) -> tuple[ObjectUnit, ObjectUnit]:
+    held = cast("dict[str, Json]", unit.stored)
+    old = _name(held)
+    logical = _logical_id(held)
+    temporary = temporary_name(old, logical if isinstance(logical, str) else "")
+    parked: dict[str, Json] = {**held, "name": temporary}
+    at = _item_path(unit.kind, old).child(FieldStep("name"))
+    first = ObjectUnit(
+        unit.kind,
+        f"{unit.kind}[{temporary}]",
+        held,
+        parked,
+        (Set(at, old, temporary),),
+    )
+    return first, ObjectUnit(unit.kind, unit.address, parked, unit.end, unit.edits)
+
+
+def break_name_cycles(plan: ObjectPlan) -> ObjectPlan:
+    """The plan with each cycle of renames opened through a temporary name."""
+    found: list[ObjectUnit] = []
+    for kind in OBJECT_KINDS:
+        mine = [u for u in plan.units.values() if u.kind == kind]
+        heads = _cycle_heads(mine)
+        for index, unit in enumerate(mine):
+            found.extend(_through_temporary(unit) if index in heads else (unit,))
+    if len(found) == len(plan.units):
+        return plan
+    units = {unit.address: unit for unit in found}
+    return ObjectPlan(MappingProxyType(units), plan.findings, plan.stored)
 
 
 def stored_rows(plan: ObjectPlan) -> dict[str, list[Json]] | None:
