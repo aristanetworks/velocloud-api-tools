@@ -809,13 +809,22 @@ class Reader:
                 **result,
             }
         runs = self.runs_with(place, obj, base, profile)
-        turned = turn_on_flags(obj, base, result, self.scope, place=place)
-        if turned is not result and runs is not None:
-            turned = turn_on_flags(
-                obj, base, result, self.scope, place=place, base=runs
-            )
-        if turned is result and runs is not None and layers.inherits_item(obj, result):
-            return cast("dict[str, Json]", layers.item_runs_with(obj, result, base))
+        turned = turn_on_flags(obj, base, result, self.scope, place=place, base=runs)
+        if turned is not result and runs is not None and _states_off(flags, stated):
+            turned = turn_on_flags(obj, base, result, self.scope, place=place)
+        if (
+            turned is result
+            and place.field is None
+            and is_dict(base)
+            and layers.inherits_item(obj, result)
+        ):
+            kept = result if runs is None else layers.item_runs_with(obj, result, base)
+            unset = {f.wire for f in flags if f.wire not in base}
+            return {
+                k: v
+                for k, v in cast("dict[str, Json]", kept).items()
+                if not (k in unset and v is False)
+            }
         if turned is not result:
             for flag in flags:
                 at = place.path.child(FieldStep(flag.wire))
@@ -1124,7 +1133,9 @@ class Reader:
         local = layers.is_local(slot.named, slot.old)
         if _blank(stmt) and not pinned and not local:
             return _KEEP
-        if not pinned and not local and self.restates(slot, stmt):
+        key = layers.flag_key(slot.named)
+        states_false = key is not None and _states_false(slot.named, stmt, key)
+        if not pinned and not local and states_false and self.restates(slot, stmt):
             return _KEEP
         if _is_mapping(stmt):
             base = self.base(slot, whole=whole)
@@ -1133,8 +1144,7 @@ class Reader:
             new = self.plain(slot.here, stmt, ABSENT, slot.profile)
         if not pinned and not _takes_over(slot.named, stmt) and self.runs_as(slot, new):
             return _KEEP
-        key = layers.flag_key(slot.named)
-        if key is not None and _states_false(slot.named, stmt, key):
+        if key is not None and states_false:
             raise DocumentError(
                 slot.here.path.child(FieldStep(key)), "flag_contradicts"
             )
@@ -1142,7 +1152,7 @@ class Reader:
 
     def restates(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether *stmt* read over the edge's inheriting copy leaves it as stored."""
-        if not is_dict(slot.old) or _takes_over(slot.named, stmt):
+        if not is_dict(slot.old):
             return False
         notes, pins, exact = len(self.notes), len(self.pins), set(self.exact_lists)
         try:
@@ -2272,6 +2282,15 @@ def _states_flag(named: Field, stmt: Statement, key: str, *, true: bool) -> bool
         and e.field.wire == key
         and (isinstance(e.value, Given) and e.value.value is True) == true
         for e in stmt.stated
+    )
+
+
+def _states_off(flags: Sequence[Field], stated: _Given) -> bool:
+    return any(
+        f.wire in stated
+        and isinstance(given := stated[f.wire][1], Given)
+        and given.value is False
+        for f in flags
     )
 
 

@@ -185,10 +185,28 @@ def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json
     return found
 
 
+def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
+    if scope.layer != "edge":
+        return []
+    return [
+        place.path
+        for place, value in _walk(root_place(root), s, scope)
+        if place.field is not None
+        and layers.flag_key(place.field) is not None
+        and layers.inherits_here(place.field, scope)
+        and not layers.runs_local(place.field, value)
+    ]
+
+
 @st.composite
 def cases_with_place(draw: st.DrawFn) -> PlaceCase:
     root, ctx, s = draw(cases_of_one())
-    found = _scalar_places(root, s, ctx.scope)
+    inheriting = _inheriting_selectors(root, s, ctx.scope)
+    found = [
+        (path, value)
+        for path, value in _scalar_places(root, s, ctx.scope)
+        if not any(is_prefix(at, path) for at in inheriting)
+    ]
     if not found:
         event("no scalar place")
         reject()

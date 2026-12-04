@@ -70,6 +70,26 @@ def derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
     return frozenset(flags)
 
 
+def inheriting_flags(
+    place: Place, obj: Object, value: dict[str, Json], scope: Scope
+) -> tuple[str, ...]:
+    """The flag attributes an export states false on an inheriting edge object."""
+    if scope.layer != "edge":
+        return ()
+    here = place.field
+    if here is None:
+        if not layers.inherits_item(obj, value):
+            return ()
+        return tuple(f.attr for f in layers.flag_fields(obj) if not layers.is_marker(f))
+    key = layers.flag_key(here)
+    if key is None or not layers.inherits_here(here, scope):
+        return ()
+    if layers.runs_local(here, value):
+        return ()
+    found = obj.by_key(key)
+    return (key if found is None else found.attr,)
+
+
 def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
     return value is None and layers.null_reads_as(named, scope) not in {
         "inherit",
@@ -128,6 +148,8 @@ def _named(
                 if child.path in above and shown == {}:
                     continue
                 out[child.field.attr] = shown
+        for flag in inheriting_flags(chosen, node, value, scope):
+            out[flag] = False
         return choices.shown_with(node, out, giving)
     if isinstance(node, List) and is_list(value):
         return [
