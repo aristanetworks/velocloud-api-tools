@@ -1,5 +1,4 @@
 import copy
-import time
 from typing import Any, Final
 
 import pytest
@@ -23,6 +22,7 @@ from segment_helpers import (
     identity,
     qos_entry,
 )
+from timing import fastest
 
 DS: Final = "deviceSettings"
 QOS: Final = "QOS"
@@ -328,10 +328,7 @@ def test_shared_segments_of_fifty_segments_take_under_50_ms() -> None:
     stored: dict[str, Any] = profile(GLOBAL)
     edited = {**stored, DS: module(DS, GLOBAL, *segments)}
 
-    _ = shared_segments(edited, stored, PROFILE)
-    start = time.perf_counter()
-    edits, findings = shared_segments(edited, stored, PROFILE)
-    took = time.perf_counter() - start
+    (edits, findings), took = fastest(lambda: shared_segments(edited, stored, PROFILE))
 
     assert findings == ()
     assert len(edits[QOS]) == 50

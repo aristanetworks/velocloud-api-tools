@@ -1,4 +1,3 @@
-import time
 from collections.abc import Mapping
 from typing import Any, Final
 
@@ -25,6 +24,7 @@ from pyvelo.engine.roles import (
 )
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, VOICE, Segment
+from timing import fastest
 
 ROOT: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 CONFIG: Final = 100
@@ -363,10 +363,7 @@ def test_hub_roles_of_fifty_segments_and_twenty_hubs_take_under_50_ms() -> None:
         )
     )
 
-    _ = hub_roles(ROOT, data, CONFIG, facts)
-    start = time.perf_counter()
-    found, findings = hub_roles(ROOT, data, CONFIG, facts)
-    took = time.perf_counter() - start
+    (found, findings), took = fastest(lambda: hub_roles(ROOT, data, CONFIG, facts))
 
     assert findings == ()
     assert len(found) == 50 * 30

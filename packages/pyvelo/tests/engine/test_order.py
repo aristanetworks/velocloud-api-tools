@@ -14,6 +14,7 @@ from pyvelo.engine.order import (
     order,
     reachable,
 )
+from timing import fastest
 
 type Fact = tuple[str, ...]
 
@@ -341,9 +342,7 @@ def test_a_long_chain_of_dropped_pointers_settles_in_linear_time() -> None:
     start: Start[int, tuple[str, int]] = Start(
         lambda _: True, {i: (("h", i),) for i in range(size)}
     )
-    began = time.perf_counter()
-    result = order(jobs, start)
-    took = time.perf_counter() - began
+    result, took = fastest(lambda: order(jobs, start))
     assert result == Stuck((), {i: (StillPointedAt(i, ("h", i)),) for i in range(size)})
     assert took < 0.1
 

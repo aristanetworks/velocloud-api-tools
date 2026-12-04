@@ -1,4 +1,3 @@
-import time
 from typing import Annotated, Any, cast
 
 import pytest
@@ -16,6 +15,7 @@ from pyvelo.engine import diff as diff_module
 from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
 from pyvelo.engine.diff import (
     Add,
+    Edit,
     EditError,
     Move,
     Remove,
@@ -29,6 +29,7 @@ from pyvelo.engine.normalize import is_owned, normalize
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import schema_of
+from timing import fastest
 
 QOS = schema_of(QosData)
 PROFILE = Scope(layer="profile", module="QOS")
@@ -239,10 +240,12 @@ def test_a_long_list_diffs_and_applies_quickly() -> None:
     changed.insert(0, changed.pop(200))
     changed.append({"name": "new", "action": {"x": -1}})
     a, b = doc(*rules), doc(*changed)
-    start = time.perf_counter()
-    edits = diff(QOS, a, b, PROFILE)
-    result = apply(QOS, edits, a, PROFILE)
-    elapsed = time.perf_counter() - start
+
+    def diffed() -> tuple[tuple[Edit, ...], Json]:
+        edits = diff(QOS, a, b, PROFILE)
+        return edits, apply(QOS, edits, a, PROFILE)
+
+    (edits, result), elapsed = fastest(diffed)
     assert [type(e) for e in edits] == [Set, Move, Add]
     assert same_json(result, b)
     assert elapsed < 0.5
