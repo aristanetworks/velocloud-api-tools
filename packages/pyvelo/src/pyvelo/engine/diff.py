@@ -476,7 +476,9 @@ class _Checked:
         stored = self.held(place, holder, steps[-1], edit)
         if isinstance(stored, Absent):
             return None
-        if self.alike(place, steps[-1], stored, edit.item):
+        if isinstance(steps[-1], ItemStep) or self.alike(
+            place, steps[-1], stored, edit.item
+        ):
             return edit
         self.clash(edit.path, edit.item, ABSENT, stored)
         return None
