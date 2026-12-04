@@ -22,6 +22,7 @@ type Write = Literal["insert", "update"]
 
 ANSWERS_FILE: Final = "vco_answers.json"
 GENERATED: Final = "<generated>"
+ANY: Final = "<any>"
 _ITEMS: Final = "[]"
 
 
@@ -29,7 +30,8 @@ _ITEMS: Final = "[]"
 class Rewrite:
     """A value the VCO stores in place of the one sent; ABSENT is a key left out.
 
-    *on* limits it to one kind of write; GENERATED in *stored* is a new ID each time.
+    *on* limits it to one kind of write; GENERATED in *stored* is a new ID each time;
+    ANY as *sent* matches any value or none.
     """
 
     module: str
@@ -108,7 +110,7 @@ def _rewrite(value: Json, steps: tuple[str, ...], rewrite: Rewrite) -> None:
             _rewrite(value[head], rest, rewrite)
         return
     held = value.get(head, ABSENT)
-    matched = (
+    matched = rewrite.sent == ANY or (
         isinstance(held, Absent)
         if isinstance(rewrite.sent, Absent)
         else not isinstance(held, Absent) and same_json(held, rewrite.sent)

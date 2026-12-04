@@ -12,7 +12,14 @@ from pyvelo.engine.legacy import context_default
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.testing import ModuleStore, RpcError
-from pyvelo.testing.answers import ANSWERS, ERRORS, ErrorAnswer, Rewrite, stored_as
+from pyvelo.testing.answers import (
+    ANSWERS,
+    ANY,
+    ERRORS,
+    ErrorAnswer,
+    Rewrite,
+    stored_as,
+)
 
 GLOBAL: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
 BASES: dict[str, dict[str, Json]] = {
@@ -47,7 +54,7 @@ def _put(value: Json, steps: list[str], put: Value) -> None:
         return
     assert is_dict(value)
     if rest:
-        _put(value[head], rest, put)
+        _put(value.setdefault(head, {}), rest, put)
     elif isinstance(put, Absent):
         _ = value.pop(head, None)
     else:
@@ -56,7 +63,8 @@ def _put(value: Json, steps: list[str], put: Value) -> None:
 
 def _sent_document(rewrite: Rewrite) -> Json:
     document: Json = copy_json(BASES[rewrite.module])
-    _put(document, _steps(rewrite.path), rewrite.sent)
+    sent = ABSENT if rewrite.sent == ANY else rewrite.sent
+    _put(document, _steps(rewrite.path), sent)
     return document
 
 
@@ -230,8 +238,10 @@ def test_a_stale_version_is_the_precondition_the_client_reads() -> None:
 ICMP: dict[str, Json] = {"enabled": True, "allowSelectedIp": []}
 
 
-def _icmp_stored(write: Literal["insert", "update"]) -> dict[str, Json]:
-    stored = stored_as("firewall", "edge", {"services": {"icmp": ICMP}}, write)
+def _icmp_stored(
+    write: Literal["insert", "update"], sent: dict[str, Json] = ICMP
+) -> dict[str, Json]:
+    stored = stored_as("firewall", "edge", {"services": {"icmp": sent}}, write)
     assert is_dict(stored)
     services = stored["services"]
     assert is_dict(services)
@@ -245,6 +255,23 @@ def test_an_edge_firewalls_icmp_service_gets_a_new_rule_id_on_each_insert() -> N
     assert {**first, "ruleLogicalId": None} == {**ICMP, "ruleLogicalId": None}
     assert isinstance(first["ruleLogicalId"], str)
     assert first["ruleLogicalId"] != second["ruleLogicalId"]
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"enabled": False},
+        {"enabled": True, "allowSelectedIp": ["10.0.0.1"]},
+        {**ICMP, "ruleLogicalId": "11111111-1111-4111-9111-111111111111"},
+    ],
+)
+def test_any_icmp_service_sent_on_an_insert_gets_a_new_rule_id(
+    sent: dict[str, Json],
+) -> None:
+    stored = _icmp_stored("insert", sent)
+    assert {**stored, "ruleLogicalId": None} == {**sent, "ruleLogicalId": None}
+    assert isinstance(stored["ruleLogicalId"], str)
+    assert stored["ruleLogicalId"] != sent.get("ruleLogicalId")
 
 
 def test_an_edge_firewalls_icmp_service_is_stored_as_sent_on_an_update() -> None:

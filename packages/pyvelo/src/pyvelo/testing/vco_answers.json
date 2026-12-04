@@ -25,16 +25,9 @@
       "module": "firewall",
       "layer": "edge",
       "on": "insert",
-      "path": "services.icmp",
-      "sent": {
-        "enabled": true,
-        "allowSelectedIp": []
-      },
-      "stored": {
-        "enabled": true,
-        "allowSelectedIp": [],
-        "ruleLogicalId": "<generated>"
-      },
+      "path": "services.icmp.ruleLogicalId",
+      "sent": "<any>",
+      "stored": "<generated>",
       "source": "recorded 2026-12-04"
     }
   ],
