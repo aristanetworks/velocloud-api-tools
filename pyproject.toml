@@ -81,8 +81,6 @@ extend-allowed-calls = [
     "pyvelo.core.Default",
     "pyvelo.core.kind_default",
     "pyvelo.core.Owned",
-    "pyvelo.core.Resolved",
-    "pyvelo.core.rebase.Key",
     "pyvelo.core.missing_or",
     "pyvelo.core.fields._none_to",
 ]
