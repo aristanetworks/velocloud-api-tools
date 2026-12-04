@@ -864,3 +864,14 @@ def test_a_stored_entry_for_an_unassigned_segment_only_warns() -> None:
     assert refusals(found.findings) == ()
     assert replace(_unassigned("firewall"), severity="warning") in found.findings
     assert modules_of(found) == ["firewall"]
+
+
+@pytest.mark.parametrize("module", ["QOS", "firewall"])
+def test_a_stored_entry_for_an_unassigned_segment_a_document_edits_is_refused(
+    module: str,
+) -> None:
+    stored = profile_of(GLOBAL)
+    stored[module] = profile_of(GLOBAL, GUEST)[module]
+    found = plan(stored, {module: _GUEST_ENTRY[module]})
+    assert refusals(found.findings) == (_unassigned(module),)
+    assert found.rounds == ()

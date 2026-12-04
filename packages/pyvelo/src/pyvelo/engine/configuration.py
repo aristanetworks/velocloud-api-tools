@@ -41,6 +41,7 @@ from pyvelo.engine.segments import (
     segment_id,
     shared_segments,
 )
+from pyvelo.engine.stated import stated
 from pyvelo.engine.validate import Sets, provided, violations
 from pyvelo.engine.validate import judge as judged
 
@@ -57,6 +58,9 @@ class Unit:
     version: Json
     raw: Json = field(repr=False)
     refs: Mapping[str, Json] = field(repr=False)
+
+
+_SEGMENT_NAME: Final = "segment_name"
 
 
 def _root(module: str) -> Object:
@@ -197,9 +201,37 @@ class _Planning:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
         inherited = self.facts.inherited if self.kind == "edge" else None
-        self.findings.extend(
-            judge_save(self.kind, stored, ends, inherited, whole=self.loaded)
-        )
+        found = judge_save(self.kind, stored, ends, inherited, whole=self.loaded)
+        named: dict[str, frozenset[Path]] = {}
+        self.findings.extend(self.entry_stated(f, named) for f in found)
+
+    def entry_stated(
+        self, found: Finding, named: dict[str, frozenset[Path]]
+    ) -> Finding:
+        """A stored unassigned segment entry its document states is refused."""
+        if (
+            found.severity != "warning"
+            or found.rule != "reference_unknown"
+            or found.data.get("set") != _SEGMENT_NAME
+        ):
+            return found
+        (step,) = found.unit.steps
+        module = step.wire if isinstance(step, FieldStep) else ""
+        document = self.documents.get(module)
+        if document is None:
+            return found
+        if module not in named:
+            places = stated(
+                _root(module),
+                document,
+                self.units[module].raw,
+                Scope(self.kind, module),
+            )
+            named[module] = places.places | places.created | places.selecting
+        depth = len(found.path.steps)
+        if any(p.steps[:depth] == found.path.steps for p in named[module]):
+            return replace(found, severity="refusal")
+        return found
 
     def repairs(self, module: str, payload: Json, settings: Json) -> list[Edit]:
         unit = self.units[module]
