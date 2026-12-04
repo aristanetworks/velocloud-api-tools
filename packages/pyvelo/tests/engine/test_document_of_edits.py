@@ -599,3 +599,21 @@ def test_c9_a_pinned_object_reads_back_pinned() -> None:
     unset = read_document(QOS, document(QOS, [], s, PROFILE_QOS, [qoe]), s, ctx=ctx)
     fallback = default_of(QOS.field("qoe"), PROFILE_QOS)
     assert plan_edits(QOS, s, unset, PROFILE_QOS) == (Set(qoe, ABSENT, fallback),)
+
+
+@pytest.mark.parametrize("scope", [EDGE_QOS, PROFILE_QOS])
+def test_a_stated_full_mask_is_sent_as_stated(scope: Scope) -> None:
+    s = qos(rule("Web", match={"ssm": "255.255.255.0"}))
+    doc = nest(RULES, {"Web": {"match": {"ssm": "255.255.255.255"}}})
+    t = target(QOS, doc, s, ctx=Context(scope))
+    match = cast("dict[str, Json]", rules_of(t)[0])["match"]
+    assert isinstance(match, dict)
+    assert match["ssm"] == "255.255.255.255"
+
+
+@pytest.mark.parametrize("scope", [EDGE_QOS, PROFILE_QOS])
+def test_a_stated_full_mask_beside_a_stored_any_is_no_change(scope: Scope) -> None:
+    s = qos(rule("Web", match={"ssm": "any"}))
+    doc = nest(RULES, {"Web": {"match": {"ssm": "255.255.255.255"}}})
+    reading = read_document(QOS, doc, s, ctx=Context(scope))
+    assert not plan_edits(QOS, s, reading, scope)

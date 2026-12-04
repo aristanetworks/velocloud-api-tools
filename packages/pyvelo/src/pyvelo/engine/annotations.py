@@ -24,6 +24,7 @@ class NoDefault:
 class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
+    sent_as_stated: bool = False
 
 
 def ipv6_text(value: Json) -> Json:

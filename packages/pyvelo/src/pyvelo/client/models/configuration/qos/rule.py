@@ -87,13 +87,17 @@ class QosRuleMatch(VcoModel):
         str,
         Alias("ssm"),
         Normalizer(_subnet_mask_normalizer),
-        rules.Equivalent("_subnet_mask_normalizer", _subnet_mask_normalizer),
+        rules.Equivalent(
+            "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
+        ),
     ] = "255.255.255.255"
     destination_subnet_mask: Annotated[
         str,
         Alias("dsm"),
         Normalizer(_subnet_mask_normalizer),
-        rules.Equivalent("_subnet_mask_normalizer", _subnet_mask_normalizer),
+        rules.Equivalent(
+            "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
+        ),
     ] = "255.255.255.255"
 
     # Port ranges

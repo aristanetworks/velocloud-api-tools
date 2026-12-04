@@ -241,7 +241,9 @@ def is_readded(place: Place, scope: Scope) -> bool:
 def written_form(field: Field, value: Json) -> Json:
     """*value* in the form *field*'s ``Equivalent`` gives, as it is sent."""
     equivalent = field.annotation(Equivalent)
-    return value if equivalent is None else equivalent.canon(value)
+    if equivalent is None or equivalent.sent_as_stated:
+        return value
+    return equivalent.canon(value)
 
 
 def canon(place: Place, value: Json, scope: Scope) -> Json:

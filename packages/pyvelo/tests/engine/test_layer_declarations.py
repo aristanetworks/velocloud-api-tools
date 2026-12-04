@@ -255,10 +255,10 @@ def _routed(table: Table) -> None:
         _default([], ON_EDGE)
     ]
     table["routed_interface.RoutedInterfaceOspf", "area"] = [
-        Equivalent("_one_area", str)
+        Equivalent("_one_area", str, sent_as_stated=True)
     ]
     table["routed_interface.RoutedInterfaceOspfBase", "area"] = [
-        Equivalent("_one_area", str)
+        Equivalent("_one_area", str, sent_as_stated=True)
     ]
 
 
@@ -337,7 +337,9 @@ def _other_modules(table: Table) -> None:
     table["wan.root.WanData", "links"] = [Layering("edge_only"), NoDefault()]
     for name in ("qos.rule.QosRuleMatch", "firewall.rule_match.OutboundRuleMatch"):
         for attr in ("source_subnet_mask", "destination_subnet_mask"):
-            table[name, attr] = [Equivalent("_subnet_mask_normalizer", str)]
+            table[name, attr] = [
+                Equivalent("_subnet_mask_normalizer", str, sent_as_stated=True)
+            ]
 
 
 def _class(name: str) -> type:
