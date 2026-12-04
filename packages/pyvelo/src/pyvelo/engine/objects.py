@@ -428,7 +428,8 @@ def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
         sent = without_stale_derived(place, stored_data, data)
         op = "update"
     out: dict[str, Json] = {"name": end.get("name")}
-    if end.get("description") is not None:
+    was = held.get("description") if is_dict(held) else None
+    if end.get("description") is not None or was is not None:
         out["description"] = end.get("description")
     if unit.kind == "segments":
         out["type"] = end.get("type")

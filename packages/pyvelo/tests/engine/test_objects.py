@@ -391,3 +391,18 @@ def test_a_netflow_row_whose_data_name_differs_is_planned_with_a_warning() -> No
         where,
         {"stored": "flows-old", "name": "Flows"},
     )
+
+
+def test_a_cleared_description_is_sent_as_null() -> None:
+    data: Json = {"isPrivate": False}
+    stored = _row(5, CORP, "Corp DNS", data, type="dns", description="old")
+    document: Json = {"services": {"dns": {"Corp DNS": {"description": None}}}}
+    step = _step(_only(_plan({"services.dns": [stored]}, document)))
+    assert (step.op, step.row) == (
+        "update",
+        {
+            "name": "Corp DNS",
+            "description": None,
+            "data": {"isPrivate": False},
+        },
+    )
