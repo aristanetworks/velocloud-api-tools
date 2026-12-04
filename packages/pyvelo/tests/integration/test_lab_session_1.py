@@ -179,10 +179,11 @@ async def rule_cycle(
     await step(pipeline, load, module, doc({first: change_body(module)}), label)
     last = first
     if rename:
-        await step(pipeline, load, module, doc({first: {"name": second}}), label)
-        await settled(
-            pipeline, load, {module: cast("Json", doc({second: {}}))}, f"{label} rename"
-        )
+        renamed = cast("Json", doc({first: {"name": second}}))
+        state = await pipeline.apply(await load(), renamed, at=module)
+        _ = await saved(pipeline, state, f"{label} rename")
+        was = cast("Json", doc({second: {"_was": [first]}}))
+        await settled(pipeline, load, {module: was}, f"{label} rename")
         last = second
     await step(pipeline, load, module, doc({last: {"_op": "delete"}}), label)
 
