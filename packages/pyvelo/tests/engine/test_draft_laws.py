@@ -6,14 +6,24 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.core.layers import Edge, Profile
+from pyvelo.engine.diff import Locator
 from pyvelo.engine.document import target
 from pyvelo.engine.draft import UnitKey
+from pyvelo.engine.json import Json
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items
 
-from .draft_scripts import distinct_segment_ids, run, scripts
+from .draft_scripts import (
+    Op,
+    distinct_segment_ids,
+    held_sites,
+    run,
+    scripts,
+    still_held,
+)
 from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -25,6 +35,7 @@ from .strategies import (
 from .test_draft_layers import c6_holds
 from .test_drafts import (
     FIREWALL,
+    OUTBOUND,
     PROFILE_FW,
     drafted_reads_back,
     firewall,
@@ -136,3 +147,25 @@ def test_appending_many_rules_to_a_new_segment_finishes_in_time() -> None:
     assert spent < 2
     held = cast("dict[str, Any]", d.working(FIREWALL))["segments"][1]["outbound"]
     assert [r["name"] for r in held] == [f"N{i}" for i in range(1000)]
+
+
+@pytest.mark.parametrize(
+    ("value", "drawn"),
+    [
+        ({"hostname": "b.example"}, {"set", "delete"}),
+        ({"dip": "10.0.0.1"}, {"set"}),
+    ],
+)
+def test_a_field_under_a_replaced_object_is_drawn_where_the_value_holds_it(
+    value: dict[str, Json], drawn: set[str]
+) -> None:
+    raw = firewall(fw_rule("Web", match={"hostname": "a.example"}))
+    root = schema_of(FirewallData[Profile])
+    match = OUTBOUND.child(ItemStep("Web")).child(FieldStep("match"))
+    place = Locator(root, raw, PROFILE_FW).place_at(match)
+    assert place is not None
+    replaced = [(match, held_sites(place, Op("set", match, value), PROFILE_FW))]
+    hostname = match.child(FieldStep("hostname"))
+    found = {k for k in ("set", "delete") if still_held(k, hostname, replaced)}
+    assert found == drawn
+    assert not still_held("set", Path((*hostname.steps, FieldStep("x"))), replaced)

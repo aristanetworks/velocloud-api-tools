@@ -277,20 +277,35 @@ def _op(draw: st.DrawFn, site: _Site, scope: Scope) -> Op:
     return Op(site.kind, site.path, value)
 
 
+type Replaced = list[tuple[Path, frozenset[tuple[OpKind, Path]]]]
+
+
+def held_sites(place: Place, op: Op, scope: Scope) -> frozenset[tuple[OpKind, Path]]:
+    if op.kind == "inherit":
+        return frozenset()
+    return frozenset((site.kind, site.path) for site in _sites(place, op.value, scope))
+
+
+def still_held(kind: OpKind, path: Path, replaced: Replaced) -> bool:
+    return all(
+        (kind, path) in held for at, held in replaced if path != at and _under(path, at)
+    )
+
+
 @st.composite
 def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]:
     found = _sites(root_place(root), raw, scope)
     count = draw(st.integers(min_value=1, max_value=5))
     ops: list[Op] = []
     gone: list[Path] = []
-    replaced: list[Path] = []
+    replaced: Replaced = []
     for _ in range(count):
         by_kind: dict[OpKind, list[_Site]] = {}
         pinned = any(op.kind in _PINNING for op in ops)
         moved = any(op.path.steps[-1:] == (_SEGMENT_ID,) for op in ops)
         for site in found:
-            if not any(_under(site.path, path) for path in gone) and not any(
-                site.path != path and _under(site.path, path) for path in replaced
+            if not any(_under(site.path, path) for path in gone) and still_held(
+                site.kind, site.path, replaced
             ):
                 if (pinned and site.path.steps[-1:] == (_SEGMENT_ID,)) or (
                     moved and site.kind in _PINNING
@@ -305,7 +320,7 @@ def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]
         if kind in _GONE:
             gone.append(site.path)
         if kind in _REPLACED:
-            replaced.append(site.path)
+            replaced.append((site.path, held_sites(site.place, ops[-1], scope)))
         gone.extend(site.covers)
     return ops
 
