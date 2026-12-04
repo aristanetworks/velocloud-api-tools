@@ -27,6 +27,7 @@ from pyvelo.testing.module_store import (
     module_row,
     store_of,
 )
+from pyvelo.testing.object_store import ObjectStore
 
 __all__ = [
     "ANSWERS",
@@ -37,6 +38,7 @@ __all__ = [
     "FakeSegmentData",
     "MockVcoClient",
     "ModuleStore",
+    "ObjectStore",
     "Rewrite",
     "RpcError",
     "StoreHook",

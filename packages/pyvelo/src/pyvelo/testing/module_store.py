@@ -62,6 +62,7 @@ from pyvelo.core import ConfigContext
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.testing.answers import ERRORS, stored_as
 from pyvelo.testing.fixtures import make_jsonrpc_response
+from pyvelo.testing.object_store import ObjectStore
 
 type StoreHook = Callable[[dict[str, Any], dict[str, Any] | None], None]
 """Called with the row about to be stored and the row it replaces (None for an insert);
@@ -251,6 +252,8 @@ class ModuleStore:
     fail_calls: set[str]
     """Method names whose next call is answered with ``simulated failure``, and then
     removed."""
+    object_store: ObjectStore
+    """The enterprise object and create calls, over these tables."""
 
     def __init__(
         self,
@@ -309,6 +312,13 @@ class ModuleStore:
                 self._methods[cluster_path] = functools.partial(
                     self._cluster_role, cluster_path, role, enable=enable
                 )
+        self.object_store = ObjectStore(
+            self,
+            self._count_write,
+            self._methods["enterprise/getEnterpriseServices"],
+            RpcError,
+        )
+        self._methods.update(self.object_store.handlers())
 
     def add_configuration(self, row: Mapping[str, Any]) -> None:
         """Hold the configuration *row*.
