@@ -24,8 +24,8 @@ def dropped(made: Jobs, facts: Facts) -> list[Dropped]:
         return []
     found: list[Dropped] = []
     for module, at in made.ends.items():
-        before = marks(module, at.start, made.config, facts)
-        after = marks(module, at.end, made.config, facts)
+        before = marks(module, at.start, made.config, facts, made.layer)
+        after = marks(module, at.end, made.config, facts, made.layer)
         jobs = [each.job for each in made.jobs if each.job.target == module]
 
         def fact(f: Fact, _: Path) -> Fact:

@@ -131,7 +131,7 @@ def plan_of(
         module: unit(module, data, (refs or {}).get(module))
         for module, data in stored.items()
     }
-    return schedule(pending, roles, SimState(units, held or {}, FACTS))
+    return schedule(pending, roles, SimState(units, held or {}, FACTS, "profile"))
 
 
 def modules_of(step_round: tuple[Any, ...]) -> list[str]:
@@ -258,7 +258,7 @@ def new_ds_plan(
     ds = units["deviceSettings"]
     assert isinstance(ds, dict)
     del ds["id"]
-    return schedule(pending, roles, SimState(units, {}, FACTS))
+    return schedule(pending, roles, SimState(units, {}, FACTS, "profile"))
 
 
 def test_a_unit_inserted_by_the_plan_is_named_by_the_inserts_answer() -> None:
@@ -706,7 +706,7 @@ def replaced_hub_plan(*, rename_rule: bool) -> Plan:
         "QOS": (replaced,),
     }
     units = {module: unit(module, data) for module, data in stored.items()}
-    return schedule(pending, roles, SimState(units, held, FACTS))
+    return schedule(pending, roles, SimState(units, held, FACTS, "profile"))
 
 
 def assert_refused_unordered(plan: Plan) -> None:
@@ -837,7 +837,9 @@ def test_an_operator_save_names_the_enterprise_in_its_calls() -> None:
     plan = schedule(
         {"deviceSettings": edits("deviceSettings", stored, wanted)},
         (RoleEdit(role_key, None, entry(HUB_A, "hub")),),
-        SimState({"deviceSettings": unit("deviceSettings", stored)}, {}, FACTS),
+        SimState(
+            {"deviceSettings": unit("deviceSettings", stored)}, {}, FACTS, "profile"
+        ),
         enterprise_id=7,
     )
     (call,), _ = plan.rounds
@@ -961,7 +963,7 @@ def test_a_large_profile_schedules_in_seconds() -> None:
     for rule in changed["segments"][0]["rules"]:
         rule["action"]["QoS"]["type"] = "realtime"
     pending = {"QOS": edits("QOS", stored["QOS"], changed)}
-    state = SimState({"QOS": unit("QOS", stored["QOS"])}, {}, FACTS)
+    state = SimState({"QOS": unit("QOS", stored["QOS"])}, {}, FACTS, "profile")
     began = time.perf_counter()
     plan = schedule(pending, (), state)
     took = time.perf_counter() - began
@@ -995,7 +997,9 @@ def test_many_segments_and_hubs_schedule_in_seconds() -> None:
         RoleEdit(key(h, "hub", s), None, entry(h, "hub", s)) for s in many for h in hubs
     )
     pending = {"deviceSettings": edits("deviceSettings", stored, wanted)}
-    state = SimState({"deviceSettings": unit("deviceSettings", stored)}, {}, facts)
+    state = SimState(
+        {"deviceSettings": unit("deviceSettings", stored)}, {}, facts, "profile"
+    )
     began = time.perf_counter()
     plan = schedule(pending, roles, state)
     took = time.perf_counter() - began
@@ -1037,7 +1041,9 @@ def test_a_long_chain_of_new_segments_schedules_in_seconds(
         for h in hubs
     )
     pending = {"deviceSettings": edits("deviceSettings", stored, wanted)}
-    state = SimState({"deviceSettings": unit("deviceSettings", stored)}, {}, facts)
+    state = SimState(
+        {"deviceSettings": unit("deviceSettings", stored)}, {}, facts, "profile"
+    )
     began = time.perf_counter()
     plan = schedule(pending, roles, state)
     took = time.perf_counter() - began
@@ -1091,7 +1097,7 @@ def test_a_thousand_rules_through_hubs_new_to_the_backhaul_lists_schedule_in_sec
     pending = {m: edits(m, stored[m], wanted[m]) for m in wanted}
     units = {m: unit(m, data) for m, data in stored.items()}
     began = time.perf_counter()
-    plan = schedule(pending, (), SimState(units, held, facts))
+    plan = schedule(pending, (), SimState(units, held, facts, "profile"))
     took = time.perf_counter() - began
     assert plan.findings == ()
     assert [modules_of(r) for r in plan.rounds] == [["deviceSettings"], ["QOS"]]
@@ -1112,7 +1118,9 @@ def test_an_insert_sends_no_version() -> None:
         "QOS": {"configurationId": CONFIG, "data": stored["QOS"]},
     }
     pending = {m: edits(m, stored[m], wanted[m]) for m in wanted}
-    ((ds_step, qos_step),) = schedule(pending, (), SimState(units, {}, FACTS)).rounds
+    ((ds_step, qos_step),) = schedule(
+        pending, (), SimState(units, {}, FACTS, "profile")
+    ).rounds
     assert isinstance(ds_step, ModuleStep)
     assert qos_step == ModuleStep("QOS", None, None, wanted["QOS"], None, insert=True)
 
@@ -1137,7 +1145,7 @@ def test_a_touched_module_nothing_edits_is_written_last_at_its_stale_version() -
     plan = schedule(
         pending,
         (),
-        SimState(units, {}, FACTS),
+        SimState(units, {}, FACTS, "profile"),
         touched=("firewall", "deviceSettings", "QOS"),
     )
     assert plan.findings == ()
@@ -1206,7 +1214,7 @@ def test_a_hub_whose_profile_was_not_read_is_refused_as_unbound() -> None:
         )
     }
     units = {"deviceSettings": unit("deviceSettings", stored["deviceSettings"])}
-    plan = schedule(pending, (), SimState(units, {}, unread))
+    plan = schedule(pending, (), SimState(units, {}, unread, "profile"))
     assert plan.rounds == ()
     vpn_hubs = (FieldStep("vpn"), FieldStep("edgeToEdgeHub"), FieldStep("vpnHubs"))
     assert [(f.rule, f.unit, f.path, f.severity, f.data) for f in plan.findings] == [
@@ -1299,7 +1307,9 @@ def test_a_cycle_lists_deleted_facts_in_todays_order() -> None:
         for s in both
         for role in ("hub", "backhaul")
     }
-    plan = schedule({"deviceSettings": (replace,)}, (), SimState(units, held, FACTS))
+    plan = schedule(
+        {"deviceSettings": (replace,)}, (), SimState(units, held, FACTS, "profile")
+    )
     assert plan.rounds == ()
 
     def by_role(segment: Segment) -> Json:
@@ -1543,7 +1553,10 @@ def test_a_keyed_subinterface_naming_a_segment_behind_an_edit_is_planned(
     }
     unit: Json = {"id": 11, "version": 1, "configurationId": 100, "data": stored}
     state = SimState(
-        {"deviceSettings": unit}, {}, Facts(profile_segments={100: frozenset({0})})
+        {"deviceSettings": unit},
+        {},
+        Facts(profile_segments={100: frozenset({0})}),
+        "profile",
     )
     plan = schedule(pending, (), state)
     assert refusals(plan.findings) == ()
@@ -1711,7 +1724,7 @@ def test_a_positional_item_naming_a_set_member_shifted_by_an_edit_ahead_is_plann
         scope = Scope("profile", SHIFTED)
         pending = {SHIFTED: diff(schema_of(ShiftedData), stored, wanted, scope)}
         unit: Json = {"id": 11, "version": 1, "configurationId": 100, "data": stored}
-        state = SimState({SHIFTED: unit}, {}, Facts())
+        state = SimState({SHIFTED: unit}, {}, Facts(), "profile")
         plan = schedule(pending, (), state)
         assert refusals(plan.findings) == ()
         assert len(plan.rounds) == 1
@@ -1741,7 +1754,10 @@ def test_disabling_ospf_on_a_routed_interface_is_sent() -> None:
     }
     unit: Json = {"id": 11, "version": 1, "configurationId": CONFIG, "data": raw}
     state = SimState(
-        {"deviceSettings": unit}, {}, Facts(profile_segments={CONFIG: frozenset({0})})
+        {"deviceSettings": unit},
+        {},
+        Facts(profile_segments={CONFIG: frozenset({0})}),
+        "profile",
     )
     plan = schedule(pending, (), state)
     assert plan.findings == ()
@@ -1769,7 +1785,10 @@ def _case(
     }
     unit: Json = {"id": 11, "version": 1, "configurationId": CONFIG, "data": stored}
     state = SimState(
-        {"deviceSettings": unit}, {}, Facts(profile_segments={CONFIG: frozenset({0})})
+        {"deviceSettings": unit},
+        {},
+        Facts(profile_segments={CONFIG: frozenset({0})}),
+        "profile",
     )
     return schedule(pending, (), state), pending, state
 

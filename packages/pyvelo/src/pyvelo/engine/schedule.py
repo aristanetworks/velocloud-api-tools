@@ -26,7 +26,7 @@ class SimState:
     units: Mapping[str, Json]
     roles: Mapping[RoleKey, Json]
     facts: Facts
-    layer: Layer = "profile"
+    layer: Layer
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +60,7 @@ def schedule(
         enterprise_id=enterprise_id,
         touched=touched,
         reread=made.pointers,
+        layer=state.layer,
     )
     return Plan(
         emitted.rounds, emitted.findings, emitted.must_precede, emitted.exclusive

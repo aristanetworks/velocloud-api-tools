@@ -466,7 +466,7 @@ def cases(draw: st.DrawFn) -> Case:
         *(RoleEdit(k, None, _entry(k)) for k in added),
     )
     held = {k: _entry(k) for k in stored}
-    return Case(pending, roles, SimState(units, held, FACTS))
+    return Case(pending, roles, SimState(units, held, FACTS, "profile"))
 
 
 def _after(state: SimState, step_round: tuple[ModuleStep | CallStep, ...]) -> SimState:
@@ -483,7 +483,7 @@ def _after(state: SimState, step_round: tuple[ModuleStep | CallStep, ...]) -> Si
         else:
             for gone in (step.key, *removed_with(step.key)):
                 _ = roles.pop(gone, None)
-    return SimState(units, roles, state.facts)
+    return SimState(units, roles, state.facts, state.layer)
 
 
 def _states(case: Case, plan: Plan) -> list[SimState]:
@@ -497,7 +497,7 @@ def _unmet(state: SimState) -> set[tuple[str, str, Json]]:
     unmet: set[tuple[str, str, Json]] = set()
     for module, held in state.units.items():
         data = held.get("data") if is_dict(held) else None
-        for found in requirements(module, data, CONFIG):
+        for found in requirements(module, data, CONFIG, state.layer):
             if not holds(state, found.template, found.bindings):
                 unmet.add((module, found.template.text, repr(found.bindings)))
     return unmet
@@ -509,7 +509,7 @@ def _shuffled(case: Case) -> Case:
     return Case(
         pending,
         tuple(reversed(case.roles)),
-        SimState(case.state.units, roles, case.state.facts),
+        SimState(case.state.units, roles, case.state.facts, case.state.layer),
     )
 
 
@@ -717,6 +717,7 @@ def test_every_order_of_a_round_that_keeps_its_must_precede_sends_the_same_reque
             touched=(),
             reread=made.pointers,
             orders=orders,
+            layer=case.state.layer,
         )
         return _requests(found.rounds)
 
@@ -729,6 +730,7 @@ def test_every_order_of_a_round_that_keeps_its_must_precede_sends_the_same_reque
         enterprise_id=None,
         touched=(),
         reread=made.pointers,
+        layer=case.state.layer,
     )
     every = [
         _extensions(len(sent), pairs)

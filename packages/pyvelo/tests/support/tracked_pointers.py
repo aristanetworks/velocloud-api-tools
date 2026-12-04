@@ -27,7 +27,7 @@ def after_round(state: SimState, sent: tuple[ModuleStep | CallStep, ...]) -> Sim
         else:
             for gone in (step.key, *removed_with(step.key)):
                 _ = roles.pop(gone, None)
-    return SimState(units, roles, state.facts)
+    return SimState(units, roles, state.facts, state.layer)
 
 
 def states_of(state: SimState, plan: Plan) -> list[SimState]:

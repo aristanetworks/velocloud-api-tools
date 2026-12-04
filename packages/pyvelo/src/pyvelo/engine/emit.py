@@ -31,6 +31,7 @@ from pyvelo.engine.order import (
     Wait,
 )
 from pyvelo.engine.paths import FieldStep, Path, PathError, render
+from pyvelo.engine.places import Layer
 from pyvelo.engine.requires import (
     DEVICE_SETTINGS,
     Fact,
@@ -228,6 +229,7 @@ class _Emitter:
     positions: tuple[dict[RoleKey, int], dict[RoleKey, int]]
     units: dict[str, Json]
     orders: Mapping[int, Sequence[int]]
+    layer: Layer
     left: set[int] = field(default_factory=set[int])
     written: set[str] = field(default_factory=set[str])
     steps: int = 0
@@ -372,7 +374,9 @@ class _Emitter:
         since: tuple[int, ...] | None,
     ) -> ModuleStep:
         record = record_of(self.units.get(module))
-        data = apply(root_of(module), edits, record.get("data"), scope_of(module))
+        data = apply(
+            root_of(module), edits, record.get("data"), scope_of(module, self.layer)
+        )
         known = self.unit_id(module)
         insert = known is None
         version = (
@@ -470,6 +474,7 @@ def emit(  # noqa: PLR0913 (what the steps are made from)
     touched: Collection[str],
     reread: Reread | None = None,
     orders: Mapping[int, Sequence[int]] | None = None,
+    layer: Layer,
 ) -> Emitted:
     """The steps of each round, or the rounds sent and why the rest are stuck."""
     held = ends.get(DEVICE_SETTINGS)
@@ -480,6 +485,7 @@ def emit(  # noqa: PLR0913 (what the steps are made from)
         (_listed(held, config, end=False), _listed(held, config, end=True)),
         dict(units),
         orders or {},
+        layer,
         set(range(len(jobs))),
     )
     rounds = [emitter.send(sent) for sent in result.rounds]

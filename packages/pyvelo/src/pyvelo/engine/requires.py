@@ -520,7 +520,7 @@ def requirements(
     module: str,
     data: Json,
     configuration_id: int | None,
-    layer: Layer = "profile",
+    layer: Layer,
 ) -> tuple[Requirement, ...]:
     if module not in MODULE_ROOTS:
         return ()
@@ -557,7 +557,7 @@ def read_marks(
     data: Json,
     config: int | None,
     facts: Facts,
-    layer: Layer = "profile",
+    layer: Layer,
 ) -> tuple[Footprint[Fact], tuple[Unbound, ...]]:
     """The module data's footprint, and the requirements it cannot bind."""
     root, scope = root_of(module), scope_of(module, layer)
@@ -602,7 +602,7 @@ def marks(
     data: Json,
     config: int | None,
     facts: Facts,
-    layer: Layer = "profile",
+    layer: Layer,
 ) -> Footprint[Fact]:
     return read_marks(module, data, config, facts, layer)[0]
 
@@ -796,6 +796,7 @@ class Jobs:
     unbound: tuple[tuple[str, Unbound], ...]
     unplaced: tuple[Unplaced[Fact], ...]
     pointers: Callable[[Mapping[str, Json]], Mapping[Fact, tuple[Pointer, ...]]]
+    layer: Layer
 
 
 def _unbound(
@@ -828,7 +829,7 @@ def jobs_of(
 
     order = read_order(state.units)
     modules = sorted((m for m in pending if m in MODULE_ROOTS), key=order.__getitem__)
-    ends = ends_of(pending, state.units, modules)
+    ends = ends_of(pending, state.units, modules, state.layer)
     start = _start(state, config, footprint)
     calls = role_jobs(roles)
     edited = module_jobs(
@@ -838,6 +839,7 @@ def jobs_of(
         exists=start.exists,
         ordered=fact_order,
         others=[_role_job(call.edit, sent=True) for call in calls],
+        layer=state.layer,
     )
     every: list[EditJob[Edit | RoleEdit, Fact]] = [
         EditJob(call.edit, call.path, call.job) for call in calls
@@ -852,4 +854,5 @@ def jobs_of(
         _unbound(ends, read),
         unplaced,
         lambda units: pointers_of(units, footprint),
+        state.layer,
     )
