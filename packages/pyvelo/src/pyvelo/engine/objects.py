@@ -460,7 +460,9 @@ def _known(kind: str, row: Json) -> tuple[Fact, ...]:
     )
 
 
-def _object_job(unit: ObjectUnit, names: frozenset[str]) -> Job[Fact, Pointer]:
+def _object_job(
+    unit: ObjectUnit, names: frozenset[str], minted: str | None
+) -> Job[Fact, Pointer]:
     kind, held, end = unit.kind, unit.stored, unit.end
 
     def taken(name: str) -> tuple[Fact, ...]:
@@ -468,7 +470,9 @@ def _object_job(unit: ObjectUnit, names: frozenset[str]) -> Job[Fact, Pointer]:
 
     if held is None:
         free = taken(_name(end))
-        known = frozenset(_known(kind, end))
+        known = frozenset(
+            _known(kind, end) or ((ObjectKnown(kind, minted),) if minted else ())
+        )
         return Job(unit.address, needs_before=free, creates=known, deletes=free)
     if end is None:
         freed = frozenset({NameFree(kind, _name(held))})
@@ -482,14 +486,21 @@ def _object_job(unit: ObjectUnit, names: frozenset[str]) -> Job[Fact, Pointer]:
 
 
 def object_jobs(
-    plan: ObjectPlan, stored_names: Mapping[str, frozenset[str]]
+    plan: ObjectPlan,
+    stored_names: Mapping[str, frozenset[str]],
+    minted: Mapping[str, str] | None = None,
 ) -> tuple[EditJob[Edit, Fact], ...]:
     """One job per object write; a name only a stored object holds is waited for."""
+    logical = minted or {}
     return tuple(
         EditJob(
             unit.edits[0],
             _item_path(unit.kind, _name(unit.stored if unit.end is None else unit.end)),
-            _object_job(unit, stored_names.get(unit.kind, frozenset())),
+            _object_job(
+                unit,
+                stored_names.get(unit.kind, frozenset()),
+                logical.get(unit.address),
+            ),
         )
         for unit in plan.units.values()
         if unit.edits

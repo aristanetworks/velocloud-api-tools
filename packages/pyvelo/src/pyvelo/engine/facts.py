@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal
 
+from pyvelo.engine.json import Json
+
 _EMPTY: Mapping[object, object] = MappingProxyType({})
 
 
@@ -14,8 +16,20 @@ class SegmentFact:
 
 
 @dataclass(frozen=True, slots=True)
+class Answer:
+    """A field of the answer of the step that makes ``unit``."""
+
+    unit: str
+    field: str
+
+
+def answer_of(answer: Answer) -> Json:
+    return {"_placeholder": ["answer", answer.unit, answer.field]}
+
+
+@dataclass(frozen=True, slots=True)
 class ServiceFact:
-    id: int
+    id: int | Answer
     type: str
 
 

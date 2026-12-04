@@ -18,6 +18,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.jobs import EditJob, Pointer
 from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.minted import Minted, mint
 from pyvelo.engine.objects import (
     ObjectPlan,
     object_jobs,
@@ -25,7 +26,7 @@ from pyvelo.engine.objects import (
     unit_step,
 )
 from pyvelo.engine.order import Start, order
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.requires import (
     Exists,
@@ -40,7 +41,7 @@ from pyvelo.engine.requires import (
 )
 from pyvelo.engine.roles import ROLE_UNIT, RoleEdit, RoleKey
 from pyvelo.engine.schedule import Plan, SimState
-from pyvelo.engine.schema import MODULE_ROOTS
+from pyvelo.engine.schema import MODULE_ROOTS, SEGMENT_MODULES
 
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
 
@@ -172,6 +173,57 @@ def _prepared(
     return found, findings
 
 
+def _segments_created(
+    parts: Sequence[ConfigurationPart],
+    objects: ObjectPlan,
+    address: Callable[[int], str | None],
+) -> list[Finding]:
+    created = {
+        name.casefold(): name
+        for unit in objects.units.values()
+        if unit.kind == "segments"
+        and unit.stored is None
+        and is_dict(unit.end)
+        and isinstance(name := unit.end.get("name"), str)
+    }
+    found: list[Finding] = []
+    if not created:
+        return found
+    for part in parts:
+        at = address(part.configuration_id)
+        for module in SEGMENT_MODULES:
+            document = part.documents.get(module)
+            held = document.get("segments") if is_dict(document) else None
+            if not is_dict(held):
+                continue
+            for key in held:
+                name = created.get(key.casefold())
+                if name is None:
+                    continue
+                unit = module if at is None else f"{at}.{module}"
+                path = Path((FieldStep("segments"), ItemStep(key)))
+                about: dict[str, Json] = {"segment": name}
+                found.append(
+                    Finding(
+                        Path((FieldStep(unit),)),
+                        path,
+                        "segment_created_in_this_save",
+                        "refusal",
+                        about,
+                    )
+                )
+    return found
+
+
+def _minted_context(
+    minted: Minted, facts: Facts, ctx: Context
+) -> tuple[Facts, Context]:
+    if not minted.logical:
+        return facts, ctx
+    names = None if ctx.names is None else minted.names(ctx.names)
+    return minted.facts(facts), replace(ctx, names=names)
+
+
 def _reread(
     made: Sequence[Jobs],
 ) -> Callable[[Mapping[str, Json]], Mapping[Fact, Sequence[Pointer]]]:
@@ -200,6 +252,11 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     def address(config: int) -> str | None:
         return _address(config) if qualified else None
 
+    created = _segments_created(parts, objects, address)
+    if created:
+        return Plan((), (*objects.findings, *created))
+    minted = mint(objects)
+    facts, ctx = _minted_context(minted, facts, ctx)
     prepared, findings = _prepared(parts, facts, ctx, in_use, address)
     findings = [*objects.findings, *findings]
     if refusals(findings):
@@ -228,7 +285,8 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     for (part, ready), (_, jobs) in zip(prepared, made, strict=True):
         joined.add(address(part.configuration_id), part, ready, jobs)
     joined.jobs.extend(
-        EditJob(j.edit, j.path, j.job) for j in object_jobs(objects, _names(rows))
+        EditJob(j.edit, j.path, j.job)
+        for j in object_jobs(objects, _names(rows), minted.logical_of())
     )
     roles = {k: v for _, r in prepared for k, v in r.state.roles.items()}
     rest = Exists(SimState({}, roles, facts, "profile"), None, objects=rows)
@@ -251,6 +309,7 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
         objects={
             name: unit_step(unit) for name, unit in objects.units.items() if unit.edits
         },
+        minted=minted,
     )
     return Plan(
         emitted.rounds,

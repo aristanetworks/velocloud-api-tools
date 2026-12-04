@@ -1,6 +1,7 @@
 import heapq
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from dataclasses import replace as replaced
 from itertools import groupby
 from typing import Final, cast
 
@@ -25,6 +26,7 @@ from pyvelo.engine.jobs import (
     scope_of,
 )
 from pyvelo.engine.json import Json, is_dict, is_list, whole
+from pyvelo.engine.minted import NO_MINTED, Minted
 from pyvelo.engine.order import (
     Missing,
     Rounds,
@@ -272,10 +274,12 @@ class _Emitter:
     targets: Mapping[str, Target]
     objects: Mapping[str, ObjectStep]
     starts: Mapping[str, Json]
+    minted: Minted = NO_MINTED
     left: set[int] = field(default_factory=set[int])
     written: set[str] = field(default_factory=set[str])
     steps: int = 0
     inserted: dict[str, int] = field(default_factory=dict[str, int])
+    made: dict[str, int] = field(default_factory=dict[str, int])
     since: dict[str, tuple[int, ...]] = field(
         default_factory=dict[str, tuple[int, ...]]
     )
@@ -401,21 +405,15 @@ class _Emitter:
         steps: list[SaveStep] = []
         for place, index in enumerate(sequence):
             item = items[index]
-            step: SaveStep
-            if item.call is not None:
-                step = item.call
-                if step.enable:
-                    self.answered[step.key] = self.steps
-            elif item.object is not None:
-                step = item.object
-            else:
+            step = self.made_step(item)
+            if step is None:
                 changed = fresh.get(item.target)
                 since = (
                     tuple(begin + c for c in _last(changed, after, count))
                     if changed
                     else self.since.get(item.target)
                 )
-                step = self.write(item.target, item.edits, waiting, since)
+                step = self.bound(self.write(item.target, item.edits, waiting, since))
                 fresh[item.target] = []
             for target in self.changes(item.target):
                 fresh.setdefault(target, []).append(place)
@@ -431,6 +429,36 @@ class _Emitter:
             tuple(Exclusive(lock, tuple(held)) for lock, held in locks.items())
         )
         return tuple(steps)
+
+    def made_step(self, item: _Item) -> SaveStep | None:
+        if item.call is not None:
+            call = self.bound(item.call)
+            if call.enable:
+                self.answered[call.key] = self.steps
+            return call
+        if item.object is not None:
+            made = self.bound(item.object)
+            if made.op == "insert":
+                self.made[made.unit] = self.steps
+            return made
+        return None
+
+    def bound[S: SaveStep](self, step: S) -> S:
+        if not self.minted.logical:
+            return step
+        made = self.made
+        match step:
+            case ModuleStep():
+                refs = self.minted.bound(step.refs, made)
+                return replaced(
+                    step,
+                    data=self.minted.bound(step.data, made),
+                    refs=cast("dict[str, Json] | None", refs),
+                )
+            case ObjectStep():
+                return replaced(step, row=self.minted.bound(step.row, made))
+            case CallStep():
+                return replaced(step, params=self.minted.bound(step.params, made))
 
     def write(
         self,
@@ -613,6 +641,7 @@ def emit_save(  # noqa: PLR0913 (what the steps are made from)
     layer: Layer,
     targets: Mapping[str, Target] | None = None,
     objects: Mapping[str, ObjectStep] | None = None,
+    minted: Minted = NO_MINTED,
 ) -> Emitted[SaveStep]:
     """As ``emit``, with an ``ObjectStep`` for each object unit's jobs in a round."""
     found = targets or {}
@@ -627,6 +656,7 @@ def emit_save(  # noqa: PLR0913 (what the steps are made from)
         found,
         objects or {},
         {name: record_of(unit).get("data") for name, unit in units.items()},
+        minted,
         set(range(len(jobs))),
     )
     rounds = [emitter.send(sent) for sent in result.rounds]

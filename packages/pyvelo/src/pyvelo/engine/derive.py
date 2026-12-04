@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pyvelo.engine.annotations import RefRow
-from pyvelo.engine.facts import Facts
+from pyvelo.engine.facts import Answer, Facts, answer_of
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.paths import Path
@@ -61,12 +61,17 @@ _SERVICE_KINDS: Final[Mapping[str, str]] = MappingProxyType(
 ROW_ANNOTATIONS: Final = (RefRow,)
 
 
-def row_kind(field: Field) -> str | None:
-    """The enterprise service kind whose logical ID the field's ref row names."""
+def row_type(field: Field) -> str | None:
+    """The service type whose logical ID the field's ref row names."""
     row = field.annotation(RefRow)
     if row is None or row.name is None or row.value is not None:
         return None
-    return _SERVICE_KINDS.get(_OBJECT_TYPES.get(row.name, ""))
+    return _OBJECT_TYPES.get(row.name)
+
+
+def row_kind(field: Field) -> str | None:
+    """The enterprise service kind whose logical ID the field's ref row names."""
+    return _SERVICE_KINDS.get(row_type(field) or "")
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -481,7 +486,7 @@ def _refused(rule: str, data: dict[str, Json]) -> Finding:
 
 def _object_id(
     key: RowKey, row: RefRow, segment_object: int | None, facts: Facts
-) -> int | Finding:
+) -> int | Answer | Finding:
     if _referent(row) == "segment" and segment_object is not None:
         return segment_object
     if _referent(row) == "hub_service":
@@ -522,7 +527,9 @@ def new_row(
     row: dict[str, Json] = {"configurationId": configuration_id}
     if module_id is not None:
         row["moduleId"] = module_id
-    row["enterpriseObjectId"] = object_id
+    row["enterpriseObjectId"] = (
+        answer_of(object_id) if isinstance(object_id, Answer) else object_id
+    )
     row["ref"] = key.ref
     if _scoped(held):
         row["segmentObjectId"] = segment_object

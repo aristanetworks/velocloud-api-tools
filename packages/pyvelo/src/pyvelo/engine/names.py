@@ -182,12 +182,21 @@ def _lookup(identity_type: type, text: str, names: NameLookup) -> object:
         raise NameNotFound(identity_type, text) from error
 
 
-def resolve_text(field: Field, text: str, names: NameLookup | None) -> Json:
+def resolve_text(
+    field: Field, text: str, names: NameLookup | None, types: tuple[str, ...] = ()
+) -> Json:
     found = names_of(field)
     if found is None or found.attribute is None or not is_name(field, text):
         raise ValueError(f"{text!r} is not a name at {field.wire}")
     if names is None or _state(names, found.identity) != "ready":
         raise NamesNotLoaded(found.identity)
+    if types:
+        try:
+            typed = service_named(names, found.identity, text, types)
+        except LookupError:
+            typed = None
+        if typed is not None:
+            return _attribute(typed, found.attribute)
     return _attribute(_lookup(found.identity, text, names), found.attribute)
 
 
