@@ -11,13 +11,14 @@ from pyvelo.engine.diff import (
     Replace,
     Set,
     diff,
+    diff_at,
     judge_each,
 )
-from pyvelo.engine.json import Absent, Json, same_json
+from pyvelo.engine.json import Absent, Json, is_dict, same_json
 from pyvelo.engine.normalize import is_owned, is_readded
 from pyvelo.engine.pairing import key_of, value_at
-from pyvelo.engine.paths import AtStep, FieldStep, Path
-from pyvelo.engine.places import Place, Scope, object_children
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import Place, Scope, item_place, object_children, variant
 from pyvelo.engine.schema import List, Object
 from pyvelo.engine.secrets import masked
 from pyvelo.engine.writing import document
@@ -119,6 +120,59 @@ class _Places:
         return listed_a == listed_b and self.same_item(listed_a, a, b)
 
 
+def _adopted(place: Place, old: Json, new: Json, scope: Scope) -> Json:
+    chosen = variant(place, old)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return old
+    if not is_dict(old) or not is_dict(new):
+        return old
+    out = dict(old)
+    for key, child in object_children(chosen, {**new, **old}):
+        if is_owned(child, scope):
+            if key in new:
+                out[key] = new[key]
+            else:
+                _ = out.pop(key, None)
+        elif key in old and key in new:
+            out[key] = _adopted(child, old[key], new[key], scope)
+    return out
+
+
+def _settled(places: _Places, changes: Sequence[Edit]) -> list[Edit]:
+    adds = [c for c in changes if isinstance(c, Add)]
+    twins: dict[int, tuple[Place, Add]] = {}
+    for change in changes:
+        if not isinstance(change, Remove):
+            continue
+        step = change.path.steps[-1]
+        listing = Path(change.path.steps[:-1])
+        parent = places.locator.place_at(listing)
+        if parent is None or not isinstance(step, ItemStep | AtStep):
+            continue
+        twin = next(
+            (
+                a
+                for a in adds
+                if a.path == listing and places.alike(listing, change.item, a.item)
+            ),
+            None,
+        )
+        if twin is not None:
+            adds.remove(twin)
+            twins[id(change)] = (item_place(parent, step), twin)
+    paired = {id(twin) for _, twin in twins.values()}
+    settled: list[Edit] = []
+    for change in changes:
+        found = twins.get(id(change))
+        if found is not None and isinstance(change, Remove):
+            place, twin = found
+            aligned = _adopted(place, change.item, twin.item, places.scope)
+            settled.extend(diff_at(place, aligned, twin.item, places.scope))
+        elif id(change) not in paired:
+            settled.append(change)
+    return settled
+
+
 def _shifted(edit: Edit, groups: set[Path]) -> Path | None:
     if not isinstance(edit, Set | Replace):
         return None
@@ -169,7 +223,7 @@ def check(
         for edit, listing in zip(edits, unkeyed, strict=True)
     ]
     unplaced = frozenset(i for i, listing in enumerate(lists) if listing is not None)
-    changes = diff(root, sent, stored, scope)
+    changes = _settled(places, diff(root, sent, stored, scope))
     held: list[Edit] = []
     left_out: list[Edit] = []
     lost: list[Edit] = []

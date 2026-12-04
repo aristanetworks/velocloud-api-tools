@@ -1,5 +1,6 @@
 from typing import Annotated
 
+import pytest
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import VcoModel
@@ -12,7 +13,17 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import MASK
 
-from .document_support import PROFILE_QOS, QOS, built_rule, qos, rules_of
+from .document_support import (
+    EDGE_FW,
+    EDGE_QOS,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    built_rule,
+    qos,
+    rules_of,
+)
 from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 
 DS = schema_of(DeviceSettingsData)
@@ -120,6 +131,69 @@ def test_another_writers_change_is_a_server_change() -> None:
     assert isinstance(found.server[0], Add)
     assert is_dict(found.server[0].item)
     assert found.server[0].item["name"] == "Mail"
+
+
+def _outbound(*rules: dict[str, Json]) -> Json:
+    segment: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
+    return {"segments": [{"segment": segment, "outbound": list(rules)}]}
+
+
+def _fw_rule(dscp: int, rule_id: str, **extra: Json) -> dict[str, Json]:
+    return {
+        "name": "Web",
+        "match": {"dscp": dscp},
+        "action": {"allow_or_deny": "allow"},
+        "loggingEnabled": False,
+        "ruleLogicalId": rule_id,
+        **extra,
+    }
+
+
+@pytest.mark.parametrize("scope", [PROFILE_FW, EDGE_FW])
+def test_a_firewall_edit_whose_rule_id_the_vco_reissued_is_held_with_no_server_change(
+    scope: Scope,
+) -> None:
+    edits = diff(
+        FIREWALL, _outbound(_fw_rule(1, "a")), _outbound(_fw_rule(2, "a")), scope
+    )
+    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a")), scope)
+    found = check(FIREWALL, edits, sent, _outbound(_fw_rule(2, "b")), scope)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
+
+
+@pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS])
+def test_a_qos_edit_whose_rule_id_the_vco_reissued_is_held_with_no_server_change(
+    scope: Scope,
+) -> None:
+    def rule(appid: int, rule_id: str) -> Json:
+        return qos(
+            built_rule(
+                {"name": "Web", "match": {"appid": appid}, "ruleLogicalId": rule_id},
+                scope,
+            )
+        )
+
+    edits = diff(QOS, rule(5, "a"), rule(6, "a"), scope)
+    sent = apply(QOS, edits, rule(5, "a"), scope)
+    found = check(QOS, edits, sent, rule(6, "b"), scope)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
+
+
+@pytest.mark.parametrize("scope", [PROFILE_FW, EDGE_FW])
+def test_another_writers_change_to_a_reissued_rule_is_still_a_server_change(
+    scope: Scope,
+) -> None:
+    edits = diff(
+        FIREWALL, _outbound(_fw_rule(1, "a")), _outbound(_fw_rule(2, "a")), scope
+    )
+    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a")), scope)
+    stored = _outbound(_fw_rule(2, "b", loggingEnabled=True))
+    found = check(FIREWALL, edits, sent, stored, scope)
+    assert found.held == edits
+    (change,) = found.server
+    assert isinstance(change, Set)
+    assert (change.before, change.after) == (False, True)
+    assert change.path.steps[-1].wire == "loggingEnabled"  # pyright: ignore[reportAttributeAccessIssue]
 
 
 class _Login(VcoModel):
