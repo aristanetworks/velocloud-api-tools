@@ -49,8 +49,7 @@ from pyvelo.engine.pairing import (
     alt_of,
     key_fields,
     key_of,
-    pair_document,
-    pair_items,
+    pairs_alone,
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, Scope, entry_place, item_place
@@ -590,7 +589,7 @@ class _Unit:
             return
         index = self.locator.position(items, item, anchor.hint)
         if index is not None:
-            keys = ListKeys(anchor.place, items, at.scope)
+            keys = self.locator.keys(anchor.place, items)
             _refuse_held(anchor.place, at.scope, item, (items, keys), index)
 
     def renamed(self, at: At, anchor: _Anchor, old: Json) -> bool:
@@ -605,11 +604,7 @@ class _Unit:
             list_place, old, scope
         ) == alt_of(list_place, item, scope):
             return False
-        stored = [*items[:index], old, *items[index + 1 :]]
-        matching = pair_items(list_place, stored, items, scope)
-        if matching.whole:
-            matching = pair_document(list_place, stored, items, scope)
-        if any(j == index for _, j in matching.pairs):
+        if pairs_alone(list_place, old, item, scope):
             return False
         key = key_of(list_place, item, scope)
         step = AtStep(index) if key is None else ItemStep(key)

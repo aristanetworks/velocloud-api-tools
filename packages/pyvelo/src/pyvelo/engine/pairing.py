@@ -466,6 +466,14 @@ def pair_document(
     return run.matching(whole=False)
 
 
+def pairs_alone(place: Place, before: Json, after: Json, scope: Scope) -> bool:
+    """Whether *before* and *after* pair, each the one item of its list."""
+    matching = pair_items(place, [before], [after], scope)
+    if matching.whole:
+        matching = pair_document(place, [before], [after], scope)
+    return bool(matching.pairs)
+
+
 def _pair_by(
     run: _Pairing,
     open_b: Sequence[int],

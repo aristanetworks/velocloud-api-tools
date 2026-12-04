@@ -92,14 +92,16 @@ def test_a_rename_then_a_move_is_one_item_statement() -> None:
 
 
 @pytest.mark.slow
-def test_one_edit_and_one_add_in_a_5000_rule_firewall_finish_in_time() -> None:
+def test_an_edit_a_rename_and_an_add_in_a_5000_rule_firewall_finish_in_time() -> None:
     raw = firewall(*(fw_rule(f"R{i}") for i in range(5000)))
     started = time.perf_counter()
     with profile_edit(raw) as (fw, d):
         rules = fw.segment("Global Segment").outbound
         items(rules)["R2500"].logging_enabled = True
+        items(rules)["R100"].name = "Renamed"
         rules.append(rule("New"))
     doc = cast("dict[str, Any]", d.as_document(FIREWALL))
     spent = time.perf_counter() - started
     assert spent < 2
-    assert set(doc["segments"]['"Global Segment"']["outbound"]) == {"R2500", "New"}
+    held = set(doc["segments"]['"Global Segment"']["outbound"])
+    assert held == {"R2500", "R100", "Renamed", "New"}
