@@ -1086,21 +1086,29 @@ def test_a_thousand_rules_through_hubs_new_to_the_backhaul_lists_schedule_in_sec
         return found
 
     stored = {
-        "deviceSettings": segments(*(ds_with_vpn(s) for s in many)),
+        "deviceSettings": segments(*(ds_with_vpn(s, hubs=hubs) for s in many)),
         "QOS": segments(*(qos_entry(s) for s in many)),
     }
     wanted = {
-        "deviceSettings": segments(*(ds_with_vpn(s, backhaul=hubs) for s in many)),
+        "deviceSettings": segments(
+            *(ds_with_vpn(s, hubs=hubs, backhaul=hubs) for s in many)
+        ),
         "QOS": segments(*(qos_entry(s, rules=rules(s)) for s in many)),
     }
     held = {key(h, "hub", s): entry(h, "hub", s) for s in many for h in hubs}
+    roles = tuple(
+        RoleEdit(key(h, "backhaul", s), None, entry(h, "backhaul", s))
+        for s in many
+        for h in hubs
+    )
     pending = {m: edits(m, stored[m], wanted[m]) for m in wanted}
     units = {m: unit(m, data) for m, data in stored.items()}
     began = time.perf_counter()
-    plan = schedule(pending, (), SimState(units, held, facts, "profile"))
+    plan = schedule(pending, roles, SimState(units, held, facts, "profile"))
     took = time.perf_counter() - began
     assert plan.findings == ()
-    assert [modules_of(r) for r in plan.rounds] == [["deviceSettings"], ["QOS"]]
+    assert [len(r) for r in plan.rounds] == [len(roles), 1, 1]
+    assert [modules_of(r) for r in plan.rounds[1:]] == [["deviceSettings"], ["QOS"]]
     assert took < 3
 
 
