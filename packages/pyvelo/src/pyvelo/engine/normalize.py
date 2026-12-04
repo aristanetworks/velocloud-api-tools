@@ -136,11 +136,11 @@ def default_of(field: Field, scope: Scope) -> Value:
     found = legacy.context_default(field, scope.layer)
     if found is not None:
         return found
-    default = field.annotation(Default)
-    if default is None:
-        return ABSENT
-    if default.layers is None or scope.layer is None or scope.layer in default.layers:
-        return default.json
+    for default in field.annotations:
+        if not isinstance(default, Default):
+            continue
+        if default.layers is None or scope.layer in default.layers:
+            return default.json
     return ABSENT
 
 

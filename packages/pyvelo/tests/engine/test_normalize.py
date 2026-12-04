@@ -11,7 +11,13 @@ from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.engine import normalize as normalize_module
-from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned, ipv6_text
+from pyvelo.engine.annotations import (
+    Default,
+    NoDefault,
+    OwnOrder,
+    ServerOwned,
+    ipv6_text,
+)
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.legacy import context_default
 from pyvelo.engine.normalize import (
@@ -64,6 +70,40 @@ def test_a_display_default_reads_on_a_profile_only() -> None:
     assert default is not None
     assert default_of(field, Scope(layer="profile")) == default.json
     assert default_of(field, Scope(layer="edge")) is ABSENT
+
+
+class _PerLayer(VcoModel):
+    size: Annotated[int, Default(1, ("edge", "composed")), Default(2, ("profile",))] = 0
+    bare: Annotated[int, Default(7, ("edge",))] = 5
+    everywhere: Annotated[int, Default(9)] = 0
+    dropped: Annotated[int, NoDefault()] = 4
+
+
+def test_a_field_takes_the_default_of_its_layer() -> None:
+    field = schema_of(_PerLayer).field("size")
+    assert default_of(field, EDGE) == 1
+    assert default_of(field, PROFILE) == 2
+    assert default_of(field, Scope()) is ABSENT
+
+
+def test_a_default_without_layers_applies_on_every_layer() -> None:
+    field = schema_of(_PerLayer).field("everywhere")
+    assert default_of(field, EDGE) == 9
+    assert default_of(field, PROFILE) == 9
+    assert default_of(field, Scope()) == 9
+
+
+def test_a_layer_default_is_absent_on_the_other_layer() -> None:
+    field = schema_of(_PerLayer).field("bare")
+    assert default_of(field, EDGE) == 7
+    assert default_of(field, PROFILE) is ABSENT
+
+
+def test_no_default_is_absent_on_every_layer() -> None:
+    field = schema_of(_PerLayer).field("dropped")
+    assert default_of(field, EDGE) is ABSENT
+    assert default_of(field, PROFILE) is ABSENT
+    assert default_of(field, Scope()) is ABSENT
 
 
 def test_the_new_item_id_field_of_an_object() -> None:

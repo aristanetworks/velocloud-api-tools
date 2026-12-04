@@ -16,6 +16,11 @@ class Default:
 
 
 @dataclass(frozen=True, slots=True)
+class NoDefault:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
@@ -116,6 +121,14 @@ class Flag:
     flag: str
     presence_wins: bool = False
     inherit_as: Json | None = None
+    absent_local: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LayerFlag:
+    shown: bool
+    keep: tuple[str, ...] = ()
+    inherits: tuple[str, ...] | None = None
 
 
 type Encoding = Presence | Flag
@@ -282,6 +295,8 @@ class LegacyNormalizer:
 
 type Annotation = (
     Default
+    | NoDefault
+    | LayerFlag
     | Equivalent
     | Readded
     | OwnOrder
@@ -322,6 +337,8 @@ type Annotation = (
 
 OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
+    NoDefault: "pyvelo.engine.normalize",
+    LayerFlag: "pyvelo.engine.layers",
     ServerOwned: "pyvelo.engine.normalize",
     DerivedFrom: "pyvelo.engine.normalize",
     FixedOnceStored: "pyvelo.engine.normalize",

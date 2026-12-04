@@ -28,12 +28,14 @@ from pyvelo.engine.annotations import (
     Default,
     Equivalent,
     Flag,
+    LayerFlag,
     Layering,
     LegacyContextDefault,
     LegacyEdgeLocal,
     LegacyNormalizer,
     LegacyOverrideFlag,
     Member,
+    NoDefault,
     OwnOrder,
     Presence,
     Readded,
@@ -348,3 +350,76 @@ def test_a_cycle_of_also_changes_is_refused_at_load() -> None:
                 QosData: AlsoChanges(("deviceSettings",)),
             }
         )
+
+
+class _Layered(VcoModel):
+    size: Annotated[int, Default(1, ("edge", "composed")), Default(2, ("profile",))] = 0
+    plain: Annotated[int, Default(5)] = 3
+    dropped: Annotated[int, NoDefault()] = 4
+    flagged: Annotated[bool, LayerFlag(shown=True)] = False
+
+
+class _Overlapping(VcoModel):
+    size: Annotated[
+        int, Default(1, ("edge", "composed")), Default(2, ("profile", "composed"))
+    ] = 0
+
+
+class _Unscoped(VcoModel):
+    size: Annotated[int, Default(1), Default(2, ("profile",))] = 0
+
+
+class _DefaultBesideNoDefault(VcoModel):
+    size: Annotated[int, Default(1), NoDefault()] = 0
+
+
+class _DefaultOnAFlag(VcoModel):
+    flag: Annotated[bool, LayerFlag(shown=True), Default(json=True)] = False
+
+
+class _KeepAndInherits(VcoModel):
+    flag: Annotated[bool, LayerFlag(shown=True, keep=("a",), inherits=("b",))] = False
+
+
+def test_a_written_default_replaces_the_python_default() -> None:
+    fields = schema_of(_Layered)
+    assert [a for a in fields.field("plain").annotations if isinstance(a, Default)] == [
+        Default(5)
+    ]
+    assert [a for a in fields.field("size").annotations if isinstance(a, Default)] == [
+        Default(1, ("edge", "composed")),
+        Default(2, ("profile",)),
+    ]
+
+
+def test_no_default_drops_the_python_default() -> None:
+    field = schema_of(_Layered).field("dropped")
+    assert field.annotation(NoDefault) == NoDefault()
+    assert field.annotation(Default) is None
+
+
+def test_a_layer_flag_takes_no_default() -> None:
+    field = schema_of(_Layered).field("flagged")
+    assert field.annotation(LayerFlag) == LayerFlag(shown=True)
+    assert field.annotation(Default) is None
+
+
+@pytest.mark.parametrize("cls", [_Overlapping, _Unscoped])
+def test_overlapping_layer_defaults_are_refused(cls: type[VcoModel]) -> None:
+    with pytest.raises(SchemaError, match=rf"{cls.__name__}\.size"):
+        _ = schema_of(cls).fields
+
+
+def test_a_default_beside_no_default_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_DefaultBesideNoDefault\.size"):
+        _ = schema_of(_DefaultBesideNoDefault).fields
+
+
+def test_a_default_on_a_layer_flag_is_refused() -> None:
+    with pytest.raises(SchemaError, match=r"_DefaultOnAFlag\.flag"):
+        _ = schema_of(_DefaultOnAFlag).fields
+
+
+def test_a_layer_flag_keeps_or_inherits_not_both() -> None:
+    with pytest.raises(SchemaError, match=r"_KeepAndInherits\.flag"):
+        _ = schema_of(_KeepAndInherits).fields

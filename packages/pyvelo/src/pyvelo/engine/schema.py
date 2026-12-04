@@ -102,6 +102,7 @@ from pyvelo.engine.annotations import (
     HubRole,
     InheritedItems,
     Json,
+    LayerFlag,
     Layering,
     LegacyContextDefault,
     LegacyEdgeLocal,
@@ -110,6 +111,7 @@ from pyvelo.engine.annotations import (
     Member,
     Names,
     NewItemId,
+    NoDefault,
     OwnOrder,
     Provides,
     RefersTo,
@@ -797,6 +799,7 @@ def _written_annotations(
     ]
     if any(isinstance(m, OwnOrder) for m in out) and not isinstance(node, List):
         raise SchemaError(f"{where}: OwnOrder on a field that is not a list")
+    _check_defaults(where, out)
     return out
 
 
@@ -807,6 +810,24 @@ def _check_derived(
         unknown = [attr for attr in derived.fields if attr not in cls.model_fields]
         if unknown or not derived.fields:
             raise SchemaError(f"{where}: DerivedFrom names no field of it: {unknown}")
+
+
+def _overlap(a: Default, b: Default) -> bool:
+    return a.layers is None or b.layers is None or bool(set(a.layers) & set(b.layers))
+
+
+def _check_defaults(where: str, written: list[Annotation]) -> None:
+    defaults = [m for m in written if isinstance(m, Default)]
+    if defaults and any(isinstance(m, NoDefault) for m in written):
+        raise SchemaError(f"{where}: Default beside NoDefault")
+    flags = [m for m in written if isinstance(m, LayerFlag)]
+    if defaults and flags:
+        raise SchemaError(f"{where}: Default on a LayerFlag field")
+    if any(f.keep and f.inherits for f in flags):
+        raise SchemaError(f"{where}: LayerFlag with both keep and inherits")
+    for n, first in enumerate(defaults):
+        if any(_overlap(first, other) for other in defaults[n + 1 :]):
+            raise SchemaError(f"{where}: Defaults for overlapping layers")
 
 
 def _annotations(
@@ -822,7 +843,10 @@ def _annotations(
         out.extend(_layered_annotations(fi, where))
     else:
         out.extend(_legacy_annotations(cls, attr, fi, own))
-    if own is not None:
+    written = _written_annotations(fi, where, node, layered=layered)
+    if own is not None and not any(
+        isinstance(m, Default | NoDefault | LayerFlag) for m in written
+    ):
         out.append(own)
     if (cls, attr) in ENGINE_REF_ROWS:
         out.append(ENGINE_REF_ROWS[cls, attr])
@@ -834,7 +858,7 @@ def _annotations(
     out.extend(ENGINE_CHECKS.get((cls, attr), ()))
     out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
     out.extend(_read_markers(_MARKER_READERS, fi))
-    out.extend(_written_annotations(fi, where, node, layered=layered))
+    out.extend(written)
     _check_derived(cls, where, tuple(out))
     return tuple(out)
 
