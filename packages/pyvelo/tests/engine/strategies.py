@@ -1642,7 +1642,9 @@ def object_cases(draw: st.DrawFn) -> ObjectCase:
     document: dict[str, dict[str, dict[str, Json]]] = {}
     ends: list[str] = []
     for kind in OBJECT_LAW_KINDS:
-        names = draw(st.lists(st.sampled_from(_OBJECT_NAMES), max_size=3, unique=True))
+        names = draw(
+            st.lists(st.sampled_from(_OBJECT_NAMES), max_size=3, unique_by=str.casefold)
+        )
         rows = [{"name": name, "data": draw(_object_data(kind))} for name in names]
         stored[kind] = tuple(rows)
         stated: list[dict[str, Json]] = []
@@ -1658,9 +1660,12 @@ def object_cases(draw: st.DrawFn) -> ObjectCase:
                     deleted.append(row)
                 case _:
                     omitted.append(cast("str", row["name"]))
-        free = [n for n in _OBJECT_NAMES if n not in names]
+        kept = {
+            cast("str", row["name"]).casefold() for row in rows if row not in deleted
+        }
+        free = [n for n in _OBJECT_NAMES if n not in names and n.casefold() not in kept]
         added = (
-            draw(st.lists(st.sampled_from(free), max_size=2, unique=True))
+            draw(st.lists(st.sampled_from(free), max_size=2, unique_by=str.casefold))
             if free
             else []
         )

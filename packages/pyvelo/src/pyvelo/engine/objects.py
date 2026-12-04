@@ -651,9 +651,10 @@ def _object_job(
     unit: ObjectUnit, names: frozenset[str], minted: str | None
 ) -> Job[Fact, Pointer]:
     kind, held, end = unit.kind, unit.stored, unit.end
+    folded = {name.casefold() for name in names}
 
     def taken(name: str) -> tuple[Fact, ...]:
-        return (NameFree(kind, name),) if name.casefold() in names else ()
+        return (NameFree(kind, name),) if name.casefold() in folded else ()
 
     if held is None:
         free = taken(_name(end))

@@ -257,11 +257,7 @@ def test_minted_values_are_a_form_no_vco_issues() -> None:
 
 
 def test_a_segment_created_and_named_in_one_save_is_refused() -> None:
-    voice: Json = {
-        "type": "REGULAR",
-        "delegateToEnterprise": True,
-        "delegateToEnterpriseProxy": False,
-    }
+    voice: Json = {"type": "REGULAR"}
     created: Json = {"segments": {"Voice": voice}}
     objects = _objects(created)
     entry: Json = {"segment": {"name": "Voice"}, "_op": "add"}

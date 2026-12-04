@@ -188,17 +188,16 @@ def _segment(row_id: int, logical_id: str, name: str, number: int) -> Json:
 
 def test_a_segment_keeps_its_number_and_a_changed_number_is_refused() -> None:
     rows = {"segments": [_segment(9, GUEST, "Guest", 1)]}
-    kept = _plan(
-        rows, {"segments": {"Guest": {"segmentId": 1, "delegateToEnterprise": False}}}
-    )
+    kept = _plan(rows, {"segments": {"Guest": {"segmentId": 1, "serviceVlan": 5}}})
     step = _step(_only(kept))
     assert step.row == {
         "name": "Guest",
         "type": "REGULAR",
         "data": {
             "segmentId": 1,
-            "delegateToEnterprise": False,
+            "delegateToEnterprise": True,
             "delegateToEnterpriseProxy": True,
+            "serviceVlan": 5,
         },
     }
     changed = _refusal(_plan(rows, {"segments": {"Guest": {"segmentId": 2}}}))
@@ -207,22 +206,14 @@ def test_a_segment_keeps_its_number_and_a_changed_number_is_refused() -> None:
 
 
 def test_a_new_segment_is_inserted_without_a_number() -> None:
-    document: Json = {
-        "segments": {
-            "Voice": {
-                "type": "REGULAR",
-                "delegateToEnterprise": True,
-                "delegateToEnterpriseProxy": False,
-            }
-        }
-    }
+    document: Json = {"segments": {"Voice": {"type": "REGULAR"}}}
     step = _step(_only(_plan({"segments": [_segment(9, GUEST, "Guest", 1)]}, document)))
     assert (step.op, step.row) == (
         "insert",
         {
             "name": "Voice",
             "type": "REGULAR",
-            "data": {"delegateToEnterprise": True, "delegateToEnterpriseProxy": False},
+            "data": {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True},
         },
     )
 
@@ -305,9 +296,7 @@ def test_the_kinds_are_the_seven_of_this_phase() -> None:
 
 def test_a_segment_stated_under_a_new_name_with_its_number_is_a_rename() -> None:
     rows = {"segments": [_segment(9, GUEST, "Guest", 1)]}
-    document: Json = {
-        "segments": {"Guest2": {"segmentId": 1, "delegateToEnterprise": False}}
-    }
+    document: Json = {"segments": {"Guest2": {"segmentId": 1}}}
     step = _step(_only(_plan(rows, document)))
     assert (step.op, step.id, step.unit) == ("update", 9, "segments[Guest2]")
     assert step.row == {
@@ -315,7 +304,7 @@ def test_a_segment_stated_under_a_new_name_with_its_number_is_a_rename() -> None
         "type": "REGULAR",
         "data": {
             "segmentId": 1,
-            "delegateToEnterprise": False,
+            "delegateToEnterprise": True,
             "delegateToEnterpriseProxy": True,
         },
     }
