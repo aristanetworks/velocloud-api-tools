@@ -364,7 +364,10 @@ class LanSettings(VcoModel):
     management_traffic: Annotated[
         EdgeManagementTraffic, rules.Layering("edge_only")
     ] = Field(default_factory=EdgeManagementTraffic)
-    visibility: EdgeClientVisibility | MISSING = MISSING
+    visibility: Annotated[
+        EdgeClientVisibility | MISSING,
+        rules.Layering("inheritable", rules.Flag("override")),
+    ] = MISSING
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],
         EdgeOnly,

@@ -27,7 +27,7 @@ from pyvelo.engine.normalize import (
     strip_owned,
 )
 from pyvelo.engine.pairing import index_of, read_attr
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -233,7 +233,10 @@ def flag_key(field: Field) -> str | None:
 def is_local(field: Field, edge: Value) -> bool:
     encoding = _encoding(field)
     if isinstance(encoding, Flag):
-        return is_dict(edge) and edge.get(_flag_key(field, encoding)) is True
+        if not is_dict(edge):
+            return False
+        key = _flag_key(field, encoding)
+        return edge.get(key) is True or (encoding.absent_local and key not in edge)
     if isinstance(edge, Absent):
         return False
     return not (edge is None and encoding.null_inherits)
@@ -284,7 +287,63 @@ def make_local(field: Field, value: Json) -> Json:
     encoding = _encoding(field)
     if isinstance(encoding, Flag) and is_dict(value):
         return {**copy_json(value), _flag_key(field, encoding): True}
+    node = field.node
+    if isinstance(node, Object) and is_dict(value):
+        markers = {f.wire: True for f in flag_fields(node) if is_marker(f)}
+        return {**copy_json(value), **markers}
     return copy_json(value)
+
+
+def holds_as(place: Place, edge: Value, new: Json, scope: Scope) -> bool:
+    """Whether *new* restates what the edge stores at the inheritable field *place*."""
+    field = cast("Field", place.field)
+    if not is_dict(edge):
+        return False
+    was, now = make_local(field, edge), make_local(field, new)
+    return not differs(place, was, now, scope)
+
+
+def inherits_item(obj: Object, item: Value) -> bool:
+    """Whether the list item *item* runs with its profile counterpart."""
+    shown = [f for f, flag in _layer_flags(obj) if flag.shown]
+    if not shown or not is_dict(item):
+        return False
+    return all(item.get(f.wire) is not True for f in shown)
+
+
+def _object_at(field: Field, value: Json) -> Object | None:
+    chosen = variant(Place(Path(), field.node, field), value)
+    node = None if chosen is None else chosen.node
+    return node if isinstance(node, Object) else None
+
+
+def _laid(
+    under: dict[str, Json], over: dict[str, Json], judged: tuple[Judged, ...]
+) -> dict[str, Json]:
+    out = copy_json(under)
+    for field, kept, only in judged:
+        mine, theirs = field.held_value(under), field.held_value(over)
+        if (kept or only is not None) and is_dict(mine):
+            held = theirs if is_dict(theirs) else {}
+            inner = _object_at(field, held or mine)
+            if inner is not None:
+                out[field.held_key(under) or field.wire] = _laid(
+                    mine, held, judged_below(inner, kept, only)
+                )
+                continue
+        key = field.held_key(under)
+        if key is not None:
+            del out[key]
+        if not isinstance(theirs, Absent):
+            out[field.wire] = copy_json(theirs)
+    return out
+
+
+def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:
+    """The profile's item with what the edge keeps laid over it."""
+    if not is_dict(edge_item) or not is_dict(profile_item):
+        return copy_json(edge_item)
+    return _laid(edge_item, profile_item, judged_fields(obj))
 
 
 def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:

@@ -644,7 +644,9 @@ def test_an_exact_object_that_drops_a_compared_field_changes_it(layer: Layer) ->
     scope = Scope(layer=layer, module="deviceSettings")
     stored: Json = {"ntp": {"enabled": True, "override": False}}
     doc: Json = {"ntp": {"_exact": {"enabled": False}}}
-    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    profile: Json = {"ntp": {"enabled": True}}
+    ctx = Context(scope, profile=profile if layer == "edge" else ABSENT)
+    reading = read_document(DS, doc, stored, ctx=ctx)
     edits = plan_edits(DS, stored, reading, scope)
     at = Path((FieldStep("ntp"), FieldStep("enabled")))
     assert any(e.path == at for e in edits)

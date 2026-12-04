@@ -137,6 +137,8 @@ class _Planning:
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
+        if module == DEVICE_SETTINGS and not isinstance(held, Absent):
+            held = block_view(held, self.facts.models.get(self.configuration_id))
         return replace(self.ctx, scope=Scope(self.kind, module), profile=held)
 
     def row(self, module: str, extra: Sequence[Edit] = ()) -> RowPlan | None:

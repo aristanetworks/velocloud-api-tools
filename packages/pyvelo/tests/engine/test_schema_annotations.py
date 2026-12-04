@@ -180,7 +180,7 @@ def test_a_qos_rule_id_is_server_owned() -> None:
     )
 
 
-def test_an_old_world_class_has_legacy_markers_and_only_placement_layering() -> None:
+def test_an_old_world_class_has_legacy_markers_and_written_layering() -> None:
     fields = [
         f
         for cls in reachable_classes((DeviceSettingsData,))
@@ -188,7 +188,11 @@ def test_an_old_world_class_has_legacy_markers_and_only_placement_layering() -> 
     ]
     assert any(f.annotation(LegacyOverrideFlag) for f in fields)
     layerings = {f.annotation(Layering) for f in fields} - {None}
-    assert layerings == {Layering("edge_only"), Layering("profile_only")}
+    assert {found.kind for found in layerings if found is not None} == {
+        "edge_only",
+        "profile_only",
+        "inheritable",
+    }
 
 
 def test_a_layered_class_has_no_legacy_markers() -> None:

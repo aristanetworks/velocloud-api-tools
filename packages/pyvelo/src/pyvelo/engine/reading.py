@@ -751,7 +751,9 @@ class Reader:
         obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
-        original, stored = stored, self.cleared(place, obj, fields, stored)
+        runs = self.runs_with(place, obj, stored, profile)
+        original = stored
+        stored = self.cleared(place, obj, fields, stored if runs is None else runs)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
         given = _given(place, fields)
         _refuse_markers(place, given)
@@ -769,20 +771,36 @@ class Reader:
                 )
         result = self.assembled(place, obj, stored, outcomes)
         result = self.chosen(place, fields, stored, result)
-        if result is None:
+        if result is None and runs is None:
             return stored if is_dict(stored) else {}
+        if result is None:
+            result = dict(cast("dict[str, Json]", stored))
         result = self.belonging(place, obj, original, result)
         result = self.stubbed(obj, original, result)
-        return self.flagged(place, obj, stated, original, result)
+        return self.flagged(place, obj, stated, (original, profile), result)
+
+    def runs_with(
+        self, place: Place, obj: Object, stored: Value, profile: Value
+    ) -> Json | None:
+        """What an inheriting edge item runs with, read in place of what it stores."""
+        if (
+            self.scope.layer != "edge"
+            or place.field is not None
+            or not is_dict(profile)
+            or not layers.inherits_item(obj, stored)
+        ):
+            return None
+        return layers.item_runs_with(obj, cast("Json", stored), profile)
 
     def flagged(
         self,
         place: Place,
         obj: Object,
         stated: _Given,
-        original: Value,
+        held: tuple[Value, Value],
         result: dict[str, Json],
     ) -> dict[str, Json]:
+        original, profile = held
         flags = layers.flag_fields(obj)
         base = original if is_dict(original) else self.rebuilds.get(place.path)
         if is_dict(base) and not is_dict(original):
@@ -790,7 +808,14 @@ class Reader:
                 **{f.wire: base[f.wire] for f in flags if f.wire in base},
                 **result,
             }
+        runs = self.runs_with(place, obj, base, profile)
         turned = turn_on_flags(obj, base, result, self.scope, place=place)
+        if turned is not result and runs is not None:
+            turned = turn_on_flags(
+                obj, base, result, self.scope, place=place, base=runs
+            )
+        if turned is result and runs is not None and layers.inherits_item(obj, result):
+            return cast("dict[str, Json]", layers.item_runs_with(obj, result, base))
         if turned is not result:
             for flag in flags:
                 at = place.path.child(FieldStep(flag.wire))
@@ -1084,6 +1109,13 @@ class Reader:
         outcome = self.inherited(there, body, pinned=pinned, whole=whole)
         if isinstance(outcome, _Keep) and back is not slot.old:
             return back
+        if (
+            not pinned
+            and back is not slot.old
+            and not isinstance(outcome, _Keep | Absent)
+            and layers.holds_as(slot.here, slot.old, outcome, self.scope)
+        ):
+            return _KEEP
         return outcome
 
     def inherited(
@@ -1092,12 +1124,14 @@ class Reader:
         local = layers.is_local(slot.named, slot.old)
         if _blank(stmt) and not pinned and not local:
             return _KEEP
+        if not pinned and not local and self.restates(slot, stmt):
+            return _KEEP
         if _is_mapping(stmt):
             base = self.base(slot, whole=whole)
             new = self.plain(slot.here, stmt, base, slot.profile)
         else:
             new = self.plain(slot.here, stmt, ABSENT, slot.profile)
-        if not pinned and self.runs_as(slot, new):
+        if not pinned and not _takes_over(slot.named, stmt) and self.runs_as(slot, new):
             return _KEEP
         key = layers.flag_key(slot.named)
         if key is not None and _states_false(slot.named, stmt, key):
@@ -1105,6 +1139,21 @@ class Reader:
                 slot.here.path.child(FieldStep(key)), "flag_contradicts"
             )
         return layers.make_local(slot.named, new)
+
+    def restates(self, slot: _Slot, stmt: Statement) -> bool:
+        """Whether *stmt* read over the edge's inheriting copy leaves it as stored."""
+        if not is_dict(slot.old) or _takes_over(slot.named, stmt):
+            return False
+        notes, pins, exact = len(self.notes), len(self.pins), set(self.exact_lists)
+        try:
+            held = self.plain(slot.here, stmt, slot.old, slot.profile)
+        except DocumentError:
+            return False
+        finally:
+            del self.notes[notes:]
+            del self.pins[pins:]
+            self.exact_lists = exact
+        return layers.holds_as(slot.here, slot.old, held, self.scope)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
         return layers.runs_as(slot.here, slot.old, slot.profile, new, self.scope)
@@ -2215,15 +2264,24 @@ def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
     return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
 
 
-def _states_false(named: Field, stmt: Statement, key: str) -> bool:
+def _states_flag(named: Field, stmt: Statement, key: str, *, true: bool) -> bool:
     if not isinstance(named.node, Object) or not isinstance(stmt, Fields):
         return False
     return any(
         isinstance(e, Stated)
         and e.field.wire == key
-        and not (isinstance(e.value, Given) and e.value.value is True)
+        and (isinstance(e.value, Given) and e.value.value is True) == true
         for e in stmt.stated
     )
+
+
+def _takes_over(named: Field, stmt: Statement) -> bool:
+    key = layers.flag_key(named)
+    return key is not None and _states_flag(named, stmt, key, true=True)
+
+
+def _states_false(named: Field, stmt: Statement, key: str) -> bool:
+    return _states_flag(named, stmt, key, true=False)
 
 
 NO_CONTEXT = Context()

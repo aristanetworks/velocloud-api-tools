@@ -66,6 +66,7 @@ from .common import (
 
 MARKER = LayerFlag(shown=False)
 SELECTOR = LayerFlag(shown=True)
+_INHERITS = Layering("inheritable", rules.Presence())
 
 
 class BfdRuleBase(VcoModel):
@@ -1057,16 +1058,18 @@ class DeviceSegment(VcoModel):
     ref row: the row goes with the segment ID.
     """
 
-    bfd: SegmentBfd | MISSING = MISSING
-    edge_direct: SegmentEdgeDirect | MISSING = MISSING
+    bfd: Annotated[SegmentBfd | MISSING, _INHERITS] = MISSING
+    edge_direct: Annotated[
+        SegmentEdgeDirect | MISSING, Layering("inheritable", rules.Flag("override"))
+    ] = MISSING
     hub_interconnect: Annotated[
         SegmentHubInterconnect | MISSING, rules.Layering("profile_only")
     ] = MISSING
     handoff_controllers: Annotated[
-        SegmentHandoffGateways | MISSING, Alias("handOffControllers")
+        SegmentHandoffGateways | MISSING, Alias("handOffControllers"), _INHERITS
     ] = MISSING
     handoff_gateways: Annotated[
-        SegmentHandoffGateways | MISSING, Alias("handOffGateways")
+        SegmentHandoffGateways | MISSING, Alias("handOffGateways"), _INHERITS
     ] = MISSING
     segment: Annotated[
         SegmentMetadata,
@@ -1116,20 +1119,22 @@ class DeviceSegment(VcoModel):
             ON_PROFILE,
         ),
     ] = Field(default_factory=SegmentVpn)
-    multicast: Annotated[SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment()] = (
-        MISSING
-    )
+    multicast: Annotated[
+        SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS
+    ] = MISSING
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
-    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",))] = MISSING
+    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes
     )
     authentication: Annotated[
         SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
     ] = MISSING
-    nat: SegmentNat | MISSING = MISSING
-    netflow: SegmentNetflow | MISSING = MISSING
-    syslog: SegmentSyslog | MISSING = MISSING
-    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment()] = MISSING
-    css: SegmentCss | MISSING = MISSING
+    nat: Annotated[SegmentNat | MISSING, _INHERITS] = MISSING
+    netflow: Annotated[SegmentNetflow | MISSING, _INHERITS] = MISSING
+    syslog: Annotated[SegmentSyslog | MISSING, _INHERITS] = MISSING
+    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS] = (
+        MISSING
+    )
+    css: Annotated[SegmentCss | MISSING, _INHERITS] = MISSING

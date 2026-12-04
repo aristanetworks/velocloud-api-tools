@@ -15,11 +15,13 @@ from pyvelo.engine.annotations import (
     Annotation,
     Default,
     Equivalent,
+    Flag,
     Json,
     LayerFlag,
     Layering,
     LayerName,
     NoDefault,
+    Presence,
 )
 from pyvelo.engine.schema import Field, List, Object, schema_of
 
@@ -274,7 +276,36 @@ def _lan(table: Table) -> None:
     ]
     table["lan.LanSettings", "interfaces"] = [_default([], ON_EDGE)]
     table["lan.LanSettings", "management_traffic"] = [Layering("edge_only")]
+    table["lan.LanSettings", "visibility"] = [Layering("inheritable", Flag("override"))]
     table["root.EdgeZscaler.ZscalerConfig", "override"] = _selector()
+    table["root.EdgeZscaler", "config_"] = [
+        Layering("inheritable", Flag("override", absent_local=True))
+    ]
+
+
+INHERITS = Layering("inheritable", Presence())
+INHERITING_ROOT = (
+    "ntp",
+    "ntp_server",
+    "snmp",
+    "l2_settings",
+    "global_ipv6_settings",
+    "cc_firewall",
+    "radio_settings",
+    "vnfs",
+)
+INHERITING_SEGMENT = (
+    "bfd",
+    "nat",
+    "dns",
+    "syslog",
+    "netflow",
+    "ecmp",
+    "multicast",
+    "handoff_gateways",
+    "handoff_controllers",
+    "css",
+)
 
 
 def _segment(table: Table) -> None:
@@ -294,6 +325,11 @@ def _segment(table: Table) -> None:
     table["segment.DeviceSegment", "hub_interconnect"] = [Layering("profile_only")]
     table["segment.DeviceSegment", "ospf"] = [Layering("profile_only")]
     table["segment.DeviceSegment", "routes"] = [Layering("edge_only")]
+    table["segment.DeviceSegment", "edge_direct"] = [
+        Layering("inheritable", Flag("override"))
+    ]
+    for attr in INHERITING_SEGMENT:
+        table["segment.DeviceSegment", attr] = [INHERITS]
 
 
 def _root(table: Table) -> None:
@@ -314,6 +350,12 @@ def _root(table: Table) -> None:
     ]
     table[root, "radio_settings"] = [NoDefault()]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
+    for attr in INHERITING_ROOT:
+        table[root, attr] = [INHERITS, *table[root, attr]]
+    table[root, "wireless_link_management"] = [
+        Layering("inheritable", Presence(null_inherits=True)),
+        *table[root, "wireless_link_management"],
+    ]
     table["root.EdgeZscaler", "deployment"] = [Layering("edge_only")]
     table["routed_interface.RoutedInterfaceLag", "slave_interfaces"] = [
         Layering("edge_only")

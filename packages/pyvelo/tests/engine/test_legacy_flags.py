@@ -17,7 +17,7 @@ from pyvelo.engine.document import (
     read_document,
     turn_on_flags,
 )
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.legacy import flag_fields, is_edge_local
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
@@ -176,7 +176,9 @@ def test_an_exact_object_that_drops_a_governed_field_changes_it(layer: Layer) ->
     scope = Scope(layer=layer, module="deviceSettings")
     stored: Json = {"ntp": {"enabled": True, "override": False}}
     doc: Json = {"ntp": {"_exact": {"enabled": False}}}
-    reading = read_document(root, doc, stored, ctx=Context(scope))
+    profile: Json = {"ntp": {"enabled": True}}
+    ctx = Context(scope, profile=profile if layer == "edge" else ABSENT)
+    reading = read_document(root, doc, stored, ctx=ctx)
     edits = plan_edits(root, stored, reading, scope)
     at = Path((FieldStep("ntp"), FieldStep("enabled")))
     assert any(e.path == at for e in edits)

@@ -54,6 +54,8 @@ class EdgeHaNode(VcoModel):
 
 
 _HA_EDGE = rules.Layering("edge_only")
+_INHERITS = rules.Layering("inheritable", rules.Presence())
+_INHERITS_OR_NULL = rules.Layering("inheritable", rules.Presence(null_inherits=True))
 
 
 # for edge, most fields are filled
@@ -317,9 +319,11 @@ class EdgeZscaler(VcoModel):
             list[SubLocation], KeyField("name", alt="internal_id", renames=True)
         ] = Field(default_factory=list)
 
-    config_: Annotated[ZscalerConfig, Alias("config")] = Field(
-        default_factory=ZscalerConfig
-    )
+    config_: Annotated[
+        ZscalerConfig,
+        Alias("config"),
+        rules.Layering("inheritable", rules.Flag("override", absent_local=True)),
+    ] = Field(default_factory=ZscalerConfig)
     deployment: Annotated[dict[str, Any] | MISSING, rules.Layering("edge_only")] = (
         MISSING
     )
@@ -402,11 +406,13 @@ class DeviceSettingsData(VcoModel):
     ] = Field(default_factory=dict)
     ntp: Annotated[
         Ntp | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=Ntp),
         rules.Default({"override": True, "enabled": False, "servers": []}, ON_PROFILE),
     ] = MISSING
     ntp_server: Annotated[
         NtpServer | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=NtpServer),
         rules.Default(
             {"override": True, "enabled": False, "authentication": "NONE", "keys": []},
@@ -415,11 +421,13 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     radio_settings: Annotated[
         RadioSettings | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=RadioSettings),
         rules.NoDefault(),
     ] = MISSING
     l2_settings: Annotated[
         Layer2Settings | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=Layer2Settings),
         rules.Default(
             {
@@ -434,6 +442,7 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     global_ipv6_settings: Annotated[
         GlobalIpv6Settings | MISSING,
+        _INHERITS,
         Alias("globalIPv6Settings"),
         ContextDefault(edge=MISSING, profile=GlobalIpv6Settings),
         rules.Default(
@@ -478,6 +487,7 @@ class DeviceSettingsData(VcoModel):
     ]
     snmp: Annotated[
         EdgeSnmp | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=EdgeSnmp),
         rules.Default(
             {
@@ -504,16 +514,19 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     cc_firewall: Annotated[
         EdgeCcFirewall | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=EdgeCcFirewall),
         rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     vnfs: Annotated[
         EdgeVnfs | MISSING,
+        _INHERITS,
         ContextDefault(edge=MISSING, profile=EdgeVnfs),
         rules.Default({}, ON_PROFILE),
     ] = MISSING
     wireless_link_management: Annotated[
         EdgeWirelessLinkManagement | MISSING,
+        _INHERITS_OR_NULL,
         ContextDefault(edge=MISSING, profile=EdgeWirelessLinkManagement),
         rules.Default({"limitControlTrafficFrequency": False}, ON_PROFILE),
     ] = MISSING
