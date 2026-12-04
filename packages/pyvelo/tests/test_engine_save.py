@@ -41,11 +41,13 @@ from pyvelo.client.engine_save import (
     SlicePlan,
     _identity_named,  # pyright: ignore[reportPrivateUsage]
     _unknown_segment,  # pyright: ignore[reportPrivateUsage]
+    edit_configuration,
     plan_configuration_document,
     plan_module_document,
     save_module_document,
 )
 from pyvelo.client.hub_reads import BACKHAUL_REF
+from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.core.identity import HubServiceNotFoundError
@@ -55,6 +57,7 @@ from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
+from pyvelo.engine.draft import UnitKey
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.owned import parse_reset
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -62,6 +65,7 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.views import items as items_of
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG, QOS_ID
 from segment_helpers import (
@@ -1607,3 +1611,105 @@ async def test_an_edge_whose_read_has_no_model_is_planned_without_ports(
     )
     assert "edge/getEdge" in [m for m, _ in client.store.requests]
     assert not _ports_flagged(planned)
+
+
+def _ge3(**held: Any) -> dict[str, Any]:
+    return {"name": "GE3", "segmentId": -1, **held}
+
+
+def _static(cidr: str, prefix: int) -> dict[str, Any]:
+    return {"type": "STATIC", "cidrIp": cidr, "cidrPrefix": prefix}
+
+
+def _inheriting_ge3(client: MockVcoClient) -> MockVcoClient:
+    (profile,) = [
+        row
+        for row in client.store.rows.values()
+        if row["name"] == "deviceSettings" and row["configurationId"] == CONFIG
+    ]
+    profile["data"] = {
+        **profile["data"],
+        "routedInterfaces": [_ge3(override=False, natDirect=False)],
+        "models": {
+            "edge510": {
+                "routedInterfaces": [
+                    _ge3(
+                        override=False,
+                        advertise=False,
+                        natDirect=True,
+                        addressing=_static("1.1.1.1", 30),
+                    )
+                ],
+                "lan": {"interfaces": [], "networks": []},
+            }
+        },
+    }
+    edge = _ge3(
+        override=False,
+        advertise=False,
+        natDirect=False,
+        addressing=_static("10.0.0.1", 24),
+    )
+    data = {
+        "segments": [ds_entry(GLOBAL)],
+        "routedInterfaces": [edge],
+        "lan": {"interfaces": [], "networks": []},
+    }
+    client.store.rows[EDGE_DS_ID] = make_module_json(
+        "deviceSettings", data, module_id=EDGE_DS_ID, configuration_id=EDGE_CONFIG
+    )
+    return client
+
+
+async def test_an_edge_save_takes_a_routed_interface_over_from_its_model_block() -> (
+    None
+):
+    client = _inheriting_ge3(_held_edge(world(), "edge510"))
+    documents: Any = {
+        "deviceSettings": {"routedInterfaces": {"GE3": {"advertise": True}}}
+    }
+    planned = await plan_configuration_document(client, TARGETS["edge"], documents)
+    assert refusals(planned.plan.findings) == ()
+    (step,) = [s for each in planned.plan.rounds for s in each]
+    assert isinstance(step, ModuleStep)
+    data: Any = step.data
+    assert data["routedInterfaces"] == [
+        _ge3(
+            override=True,
+            advertise=True,
+            natDirect=True,
+            addressing=_static("10.0.0.1", 24),
+        )
+    ]
+
+
+async def test_an_edge_save_restating_what_its_model_block_runs_plans_nothing() -> None:
+    client = _inheriting_ge3(_held_edge(world(), "edge510"))
+    documents: Any = {
+        "deviceSettings": {"routedInterfaces": {"GE3": {"natDirect": True}}}
+    }
+    planned = await plan_configuration_document(client, TARGETS["edge"], documents)
+    assert refusals(planned.plan.findings) == ()
+    assert planned.plan.rounds == ()
+
+
+async def test_a_draft_on_an_edge_sees_its_profile_through_its_model_block() -> None:
+    client = _inheriting_ge3(_held_edge(world(), "edge510"))
+    async with edit_configuration(client, TARGETS["edge"]) as draft:
+        _ = draft.device_settings
+        held = draft.draft.profile(
+            UnitKey("deviceSettings", "edge"), DeviceSettingsData
+        )
+        assert held.routed_interfaces is not None
+        assert items_of(held.routed_interfaces)["GE3"].nat_direct is True
+
+
+async def test_a_module_plan_restating_what_its_model_block_runs_changes_nothing() -> (
+    None
+):
+    client = _inheriting_ge3(_held_edge(world(), "edge510"))
+    document: Any = {"routedInterfaces": {"GE3": {"natDirect": True}}}
+    planned = await plan_module_document(
+        client, TARGETS["edge"], "deviceSettings", document
+    )
+    assert planned.row.edits == ()

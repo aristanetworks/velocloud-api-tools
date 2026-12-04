@@ -19,7 +19,7 @@ from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
 from pyvelo.engine.inventory import block_view, port_members
-from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -94,6 +94,13 @@ def profile_sets(profile: Mapping[str, Json], model: str | None = None) -> Sets:
     return _sets("profile", {**profile, DEVICE_SETTINGS: block_view(held, model)})
 
 
+def edge_profile(module: str, held: Value, model: str | None) -> Value:
+    """The profile's *module* as an edge of *model* reads it."""
+    if module != DEVICE_SETTINGS or isinstance(held, Absent):
+        return held
+    return block_view(held, model)
+
+
 def judge_save(
     kind: Literal["edge", "profile"],
     stored: Mapping[str, Json],
@@ -137,8 +144,8 @@ class _Planning:
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
-        if module == DEVICE_SETTINGS and not isinstance(held, Absent):
-            held = block_view(held, self.facts.models.get(self.configuration_id))
+        model = self.facts.models.get(self.configuration_id)
+        held = edge_profile(module, held, model)
         return replace(self.ctx, scope=Scope(self.kind, module), profile=held)
 
     def row(self, module: str, extra: Sequence[Edit] = ()) -> RowPlan | None:

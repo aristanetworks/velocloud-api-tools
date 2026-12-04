@@ -59,7 +59,12 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
 )
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.configuration import ALWAYS_SEND_REFS, Unit, plan_configuration
+from pyvelo.engine.configuration import (
+    ALWAYS_SEND_REFS,
+    Unit,
+    edge_profile,
+    plan_configuration,
+)
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Edit
@@ -73,7 +78,7 @@ from pyvelo.engine.facts import (
     ServiceFact,
 )
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list, whole
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, whole
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
@@ -424,6 +429,8 @@ async def plan_module_document(  # noqa: PLR0913 (a public operation: each argum
     edge = target.edge_id is not None
     inherited = _module(profile, module) if edge else None
     held: Value = ABSENT if inherited is None else cast("Json", inherited.raw_data)
+    if edge and module == "deviceSettings":
+        held = edge_profile(module, held, await _model(client, target))
     registry = _registry(client, target, own)
     layer = "edge" if edge else "profile"
     basis = await _basis(registry, stored, profile)
@@ -799,7 +806,11 @@ def _settings_read(  # noqa: PLR0913 (the documents and how they are read)
     edge = loaded.target.edge_id is not None
     scoped = Context(
         scope=Scope("edge" if edge else "profile", "deviceSettings"),
-        profile=(_profile_raw(loaded) or {}).get("deviceSettings", ABSENT),
+        profile=edge_profile(
+            "deviceSettings",
+            (_profile_raw(loaded) or {}).get("deviceSettings", ABSENT),
+            loaded.facts.models.get(loaded.configuration_id),
+        ),
         names=loaded.names,
         route_services=loaded.facts,
     )
@@ -1041,6 +1052,7 @@ class ConfigurationDraft:
     __slots__: tuple[str, ...] = (
         "_ctx",
         "_held",
+        "_model",
         "_nodes",
         "_own",
         "draft",
@@ -1053,12 +1065,14 @@ class ConfigurationDraft:
         own: Mapping[str, Unit],
         profile: Mapping[str, Unit] | None,
         ctx: Context,
+        model: str | None = None,
     ) -> None:
-        """Hold the configuration's units; *profile* is given on an edge."""
+        """Hold the units; *profile* and *model* are given on an edge."""
         self.draft: Draft = draft
         self._own: Mapping[str, Unit] = own
         self._held: Mapping[str, Unit] | None = profile
         self._ctx: Context = ctx
+        self._model: str | None = model
         self._nodes: dict[str, object] = {}
         self.profile: ProfileModules | None = (
             None if profile is None else ProfileModules(profile, draft)
@@ -1075,14 +1089,12 @@ class ConfigurationDraft:
         if raw is None:
             raise LookupError(f"the configuration has no {module} module")
         layer: Layer = "profile" if self._held is None else "edge"
-        held = None if self._held is None else _raw_of(self._held, module)
-        ctx = replace(
-            self._ctx,
-            scope=Scope(layer, module),
-            profile=ABSENT if held is None else held,
-        )
+        found = None if self._held is None else _raw_of(self._held, module)
+        held = ABSENT if found is None else edge_profile(module, found, self._model)
+        ctx = replace(self._ctx, scope=Scope(layer, module), profile=held)
         cls = profile if self._held is None else edge
-        made = self.draft.unit(UnitKey(module, layer), cls, raw, profile=held, ctx=ctx)
+        given = None if isinstance(held, Absent) else held
+        made = self.draft.unit(UnitKey(module, layer), cls, raw, profile=given, ctx=ctx)
         self._nodes[module] = made
         return made
 
@@ -1123,8 +1135,9 @@ async def edit_configuration(
     """Read the configuration once and give a draft over its modules; sends nothing."""
     loaded = await load_configuration(client, target)
     ctx = Context(names=loaded.names, route_services=loaded.facts)
+    model = loaded.facts.models.get(loaded.configuration_id)
     with edit(ctx) as draft:
-        yield ConfigurationDraft(draft, loaded.units, loaded.profile_units, ctx)
+        yield ConfigurationDraft(draft, loaded.units, loaded.profile_units, ctx, model)
 
 
 async def plan_draft(
