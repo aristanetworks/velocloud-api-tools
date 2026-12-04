@@ -29,6 +29,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
+    WRITTEN_ROOTS,
     Keyed,
     List,
     Map,
@@ -43,7 +44,6 @@ from pyvelo.engine.schema import (
 from .document_support import EDGE_QOS, FIREWALL, css_config, qos
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
-from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,

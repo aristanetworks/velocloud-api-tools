@@ -30,10 +30,17 @@ from pyvelo.engine.places import (
     root_place,
     variant,
 )
-from pyvelo.engine.schema import MODULE_ROOTS, List, Map, Object, schema_of
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    WRITTEN_ROOTS,
+    List,
+    Map,
+    Object,
+    schema_of,
+)
 
 from .laws import judged
-from .schema_support import WRITTEN_ROOTS, stated_defaults
+from .schema_support import stated_defaults
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,

@@ -1006,6 +1006,14 @@ MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
     }
 )
 
+VCO_GENERATED: frozenset[str] = frozenset(
+    {"controlPlane", "imageUpdate", "managementPlane"}
+)
+
+WRITTEN_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
+    {m: cls for m, cls in MODULE_ROOTS.items() if m not in VCO_GENERATED}
+)
+
 
 ENGINE_ALSO_CHANGES: Mapping[type[BaseModel], AlsoChanges] = MappingProxyType(
     {DeviceSettingsData: AlsoChanges(("QOS", "firewall"))}

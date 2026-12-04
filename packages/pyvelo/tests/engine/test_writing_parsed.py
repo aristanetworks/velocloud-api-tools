@@ -12,12 +12,11 @@ from pyvelo.engine.grammar import parse, refusals, unparse
 from pyvelo.engine.json import Json, same_json
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, WRITTEN_ROOTS, Object, schema_of
 from pyvelo.engine.writing import document, document_parsed
 
 from .document_support import PROFILE_QOS, QOS, qos
 from .laws import judged
-from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     PROPERTY_SETTINGS,
     cases_of_two,

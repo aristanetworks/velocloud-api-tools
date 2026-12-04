@@ -997,13 +997,17 @@ def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
     "draft holds the default it reads as at its own place",
 )
 def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> None:
-    qoe: Json = {"voice": {"latency": {"yellow": 0, "red": 0}}, "eventTime": ""}
-    raw: Json = {"serviceRateLimit": {"inputType": "percent", "value": 0}, "qoe": qoe}
-    with edit_one(QosData[Profile], raw, layer="profile") as (qos, d):
-        del qos.qoe
-        qos.qoe.voice.latency.yellow = 0
-        del qos.qoe.voice
-    reads_back(d, UnitKey("QOS", "profile"), QosData[Profile], raw, None)
+    routed: Json = {"name": "GE3", "addressing": {"type": "PPPOE", "username": "u"}}
+    raw: Json = {
+        "segments": [_seg(0)],
+        "models": {"edge500": {"routedInterfaces": [routed]}},
+    }
+    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, d):
+        ge3 = items(ds.models["edge500"].routed_interfaces)["GE3"]
+        del ge3.addressing
+        ge3.addressing.type_ = "PPPOE"
+        del ge3.addressing.type_
+    reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)
 
 
 @pytest.mark.xfail(

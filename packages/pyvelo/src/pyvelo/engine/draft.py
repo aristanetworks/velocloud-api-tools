@@ -17,7 +17,7 @@ from pyvelo.engine.diff import (
     diff_at,
     differs,
 )
-from pyvelo.engine.grammar import selector_step
+from pyvelo.engine.grammar import check_written, selector_step
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -1174,6 +1174,7 @@ class Draft:
         if key in self._units:
             raise ValueError(f"{key} is already in this draft")
         made = unit_of(cls, layer=key.layer, profile=profile)
+        check_written(made.root)
         if made.scope.module not in {None, key.module}:
             raise ValueError(f"{cls.__name__} is the {made.scope.module} module")
         given = self._ctx if ctx is None else ctx

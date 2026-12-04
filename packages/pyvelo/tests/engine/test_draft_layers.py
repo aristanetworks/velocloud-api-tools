@@ -470,12 +470,12 @@ def test_an_edge_segment_with_names_loaded_reads_back_with_them() -> None:
 def test_a_set_local_dropping_a_field_no_document_states_is_refused_at_the_line() -> (
     None
 ):
-    raw: Json = {"qoe": {"eventTime": ""}}
+    raw: Json = {"qoe": {"__extra": ""}}
     with edit_one(QosData[Edge], raw, layer="edge", profile={"qoe": {}}) as (qos, d):
         with pytest.raises(DocumentError) as raised:
             qos.qoe.set_local(QoeSettings.model_validate({}))
         assert raised.value.rule == "not_expressible"
-        assert raised.value.path == Path((FieldStep("qoe"), FieldStep("eventTime")))
+        assert raised.value.path == Path((FieldStep("qoe"), FieldStep("__extra")))
     assert d.edits() == {}
 
 
