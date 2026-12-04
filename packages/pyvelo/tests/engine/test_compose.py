@@ -63,6 +63,7 @@ from .strategies import (
     documents,
     expected_refusal,
     fills_a_default_ref,
+    fills_its_layer_defaults,
     patches,
     reachable_edits,
     strip_secrets,
@@ -1134,6 +1135,10 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     left = [e for e in outside if not fills_a_default_ref(root, held, e, ctx.scope)]
     if len(left) < len(outside):
         event("a built object given its default ref (a pinned defect)")
+    built = [e for e in left if fills_its_layer_defaults(root, held, e, ctx.scope)]
+    if built:
+        event("a built object given the defaults its layer fills")
+    left = [e for e in left if e not in built]
     if left and all(_route_with_a_text_prefix(e) for e in left):
         event("a route whose prefix is not a number, added by its key (pinned)")
         return

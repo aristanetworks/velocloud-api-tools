@@ -36,6 +36,7 @@ from pyvelo.engine.normalize import (
     default_of,
     is_owned,
     is_readded,
+    layer_default,
     new_item_id_field,
 )
 from pyvelo.engine.objects import stored_objects
@@ -754,13 +755,15 @@ def _generic_ike_key_read_as_zscaler(
     )
 
 
-def _without_default_refs(node: Node, value: Json, scope: Scope) -> Json:
+def _without_default_refs(
+    node: Node, value: Json, scope: Scope, *, filled: bool = False
+) -> Json:
     nodes = list(flat([node]))
     if is_list(value):
         items = [n.item for n in nodes if isinstance(n, List)]
         if not items:
             return value
-        return [_without_default_refs(items[0], v, scope) for v in value]
+        return [_without_default_refs(items[0], v, scope, filled=filled) for v in value]
     if not is_dict(value):
         return value
     objects = [o for n in nodes for o in node_objects(n)]
@@ -769,13 +772,22 @@ def _without_default_refs(node: Node, value: Json, scope: Scope) -> Json:
         field = next((f for o in objects if (f := o.by_key(key)) is not None), None)
         if field is None:
             kept[key] = held
-        elif key != "ref" or default_of(field, scope) != held:
-            kept[key] = _without_default_refs(field.node, held, scope)
+        elif not _is_default(field, key, held, scope, filled=filled):
+            kept[key] = _without_default_refs(field.node, held, scope, filled=filled)
     return kept
 
 
-def fills_a_default_ref(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
+def _is_default(
+    field: Field, key: str, held: Json, scope: Scope, *, filled: bool
+) -> bool:
+    if key == "ref":
+        return default_of(field, scope) == held
+    layered = layer_default(field, scope)
+    return filled and not isinstance(layered, Absent) and same_json(layered, held)
+
+
+def _fills_defaults(
+    root: Object, held: StatedPlaces, edit: Edit, scope: Scope, *, filled: bool
 ) -> bool:
     if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
         return False
@@ -783,12 +795,24 @@ def fills_a_default_ref(
     if not is_dict(after):
         return False
     for found in fields_at(root, edit.path):
-        rest = _without_default_refs(found.node, after, scope)
+        rest = _without_default_refs(found.node, after, scope, filled=filled)
         if not same_json(rest, after) and not held.unheld(
             [Set(edit.path, edit.before, rest)]
         ):
             return True
     return False
+
+
+def fills_a_default_ref(
+    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
+) -> bool:
+    return _fills_defaults(root, held, edit, scope, filled=False)
+
+
+def fills_its_layer_defaults(
+    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
+) -> bool:
+    return _fills_defaults(root, held, edit, scope, filled=True)
 
 
 def expected_refusal(

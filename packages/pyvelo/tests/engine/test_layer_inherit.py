@@ -19,7 +19,10 @@ from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
+from pyvelo.engine.stated import stated
 from segment_helpers import GLOBAL, ds_entry
+
+from .strategies import fills_its_layer_defaults
 
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
 DS: Final = schema_of(DeviceSettingsData)
@@ -514,3 +517,30 @@ def test_a_stored_field_section_without_its_flag_inherits() -> None:
     visibility = DS.field("lan").node
     field = cast("Any", visibility).field("visibility")
     assert not layers.is_local(field, {"mode": "MAC"})
+
+
+HA_BUILT: Final = {
+    "interface": "",
+    "enabled": False,
+    "vmacoverride": False,
+    "wanmacoverride": False,
+    "haGracefulSwitchover": False,
+    "haFailoverCount": 7.0,
+    "preEmptSwitchover": False,
+}
+
+
+def test_an_edge_ha_built_from_a_fragment_holds_the_defaults_its_layer_fills() -> None:
+    stored: Json = {"lan": {}, "segments": []}
+    reading = read_document(DS, {"ha": {"interface": ""}}, stored, ctx=Context(EDGE))
+    assert is_dict(reading.value)
+    assert reading.value["ha"] == HA_BUILT
+
+
+def test_a_built_object_given_its_layer_defaults_is_held_by_its_fragment() -> None:
+    stored: Json = {"lan": {}, "segments": []}
+    held = stated(DS, {"ha": {"interface": ""}}, stored, EDGE)
+    built = Set(_at("ha"), ABSENT, HA_BUILT)
+    assert fills_its_layer_defaults(DS, held, built, EDGE)
+    other = Set(_at("ha"), ABSENT, {**HA_BUILT, "haFailoverCount": 9.0})
+    assert not fills_its_layer_defaults(DS, held, other, EDGE)
