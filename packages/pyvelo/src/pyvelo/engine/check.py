@@ -91,6 +91,16 @@ class _Places:
                 pass
         return None
 
+    def concerns(self, change: Edit) -> Path:
+        """The path a change reaches: a keyed item's own place for an Add."""
+        if not isinstance(change, Add):
+            return change.path
+        place = self.locator.place_at(change.path)
+        if place is None or not isinstance(place.node, List):
+            return change.path
+        key = key_of(place, change.item, self.scope)
+        return change.path if key is None else change.path.child(ItemStep(key))
+
     def alike(self, listing: Path, a: Json, b: Json) -> bool:
         if same_json(a, b):
             return True
@@ -228,6 +238,7 @@ def check(
         if same_json(sent, stored)
         else _settled(places, diff(root, sent, stored, scope))
     )
+    reached = [places.concerns(change) for change in changes]
     held: list[Edit] = []
     left_out: list[Edit] = []
     lost: list[Edit] = []
@@ -236,7 +247,7 @@ def check(
         if listing is None:
             stands = verdict
         else:
-            stands = not any(_overlap(listing, change.path) for change in changes)
+            stands = not any(_overlap(listing, path) for path in reached)
         if not stands:
             lost.append(edit)
         elif _owns(places, root, stored, edit):
@@ -245,9 +256,9 @@ def check(
             held.append(edit)
     server = tuple(
         change
-        for change in changes
+        for change, path in zip(changes, reached, strict=True)
         if not any(
-            _overlap(listing, change.path)
+            _overlap(listing, path)
             if listing is not None
             else places.related(change, edit)
             for edit, listing in zip(edits, lists, strict=True)

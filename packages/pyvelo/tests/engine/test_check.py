@@ -6,7 +6,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
 from pyvelo.engine.check import Checked, check, redo
-from pyvelo.engine.diff import Add, Edit, Set, apply, diff
+from pyvelo.engine.diff import Add, Edit, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.places import Scope
@@ -116,6 +116,29 @@ def test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it(
     document = redo(QOS, found.lost, stored, PROFILE_QOS)
     read = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
     assert diff(QOS, sent, read, PROFILE_QOS) == ()
+
+
+def _routed_lag(*filters: dict[str, Json]) -> dict[str, Json]:
+    learning: Json = {"defaultAction": "LEARN", "filters": list(filters)}
+    return {"name": "LAG1", "ospf": {"inboundRouteLearning": learning}}
+
+
+def test_an_ospf_filter_is_held_when_the_vco_keeps_a_removed_interface() -> None:
+    route: dict[str, Json] = {
+        "cidrIp": "10.1.0.0",
+        "cidrPrefix": "16",
+        "exactMatch": True,
+        "action": "IGNORE",
+    }
+    before = _ds(routedInterfaces=[_routed_lag(), {"name": "SFP1"}])
+    wanted = _ds(routedInterfaces=[_routed_lag(route)])
+    edits = diff(DS, before, wanted, EDGE_DS)
+    assert {type(edit) for edit in edits} == {Add, Remove}
+    sent = apply(DS, edits, before, EDGE_DS)
+    stored = _ds(routedInterfaces=[_routed_lag(route), {"name": "SFP1"}])
+    found = check(DS, edits, sent, stored, EDGE_DS)
+    assert found.held == tuple(edit for edit in edits if isinstance(edit, Add))
+    assert found.lost == tuple(edit for edit in edits if isinstance(edit, Remove))
 
 
 def test_another_writers_change_is_a_server_change() -> None:
