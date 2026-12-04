@@ -51,6 +51,7 @@ def _derived_dns(data: dict[str, Any]) -> dict[str, Any]:
         out["primary"] = held[0] if held else ""
     if "secondary" not in out:
         out["secondary"] = held[1] if len(held) > 1 else ""
+    out.setdefault("ipv6Servers", [])
     return out
 
 

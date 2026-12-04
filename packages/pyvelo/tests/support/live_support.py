@@ -883,9 +883,15 @@ def _left_unanswered(exc: BaseException, *, begun: bool) -> bool:
     )
 
 
-def _redacted(exc: VcoOperationError) -> VcoOperationError:
-    """*exc* with each error code and field kept and no message.
+def _plain_text(exc: VcoOperationError) -> str:
+    """The Orchestrator's text with every number and quoted string hidden."""
+    return re.sub(r"\d+", "#", re.sub(r"\"[^\"]*\"|'[^']*'", "'*'", exc.error))
 
+
+def _redacted(exc: VcoOperationError, *, text: bool = False) -> VcoOperationError:
+    """*exc* with each error code and field kept, and no message but *text*'s.
+
+    With *text*, a refusal that states no errors keeps ``_plain_text``.
     ``refusal_codes`` reads it as it reads *exc*.
 
     A refusal that states its errors in its data is a ``DataRefusedError``; any other
@@ -900,7 +906,10 @@ def _redacted(exc: VcoOperationError) -> VcoOperationError:
             exc.operation, refusal_codes(exc), code=exc.code, data={"error": errors}
         )
     return VcoOperationError(
-        exc.operation, "refused", code=exc.code, data={"error": errors}
+        exc.operation,
+        _plain_text(exc) if text else "refused",
+        code=exc.code,
+        data={"error": errors},
     )
 
 
@@ -1691,7 +1700,7 @@ def _guarded_own[R, A](
             with _sends(method):
                 answer = await original(request)
         except VcoOperationError as exc:
-            raise _redacted(exc) from None
+            raise _redacted(exc, text=True) from None
         made(request, answer)
         return answer
 

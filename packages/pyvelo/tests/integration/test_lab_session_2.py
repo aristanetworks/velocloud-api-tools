@@ -245,6 +245,7 @@ NEW_SEGMENT: dict[str, Json] = {
     "delegateToEnterpriseProxy": False,
 }
 RULE_PORT = 65013
+PRIMARY_PROVIDER = "deviceSettings:dns:primaryProvider"
 
 type Documents = dict[ModuleTarget, dict[str, Json]]
 
@@ -360,6 +361,12 @@ def _enterprise(lab: Lab) -> int | MISSING:
     return MISSING if lab.enterprise_id is None else lab.enterprise_id
 
 
+def _why(error: BaseException) -> str:
+    if isinstance(error, VcoOperationError):
+        return f"{type(error).__name__} {error.code}: {error.error}"
+    return type(error).__name__
+
+
 async def _remove_made(lab: Lab) -> list[str]:
     run = run_of(lab.client)
     left: list[str] = []
@@ -370,19 +377,19 @@ async def _remove_made(lab: Lab) -> list[str]:
                 DeleteEdge(id_=edge_id, enterprise_id=enterprise)
             )
         except Exception as exc:  # noqa: BLE001 (every cleanup step runs; the test fails on what is left)
-            left.append(f"deleting an edge failed ({type(exc).__name__})")
+            left.append(f"deleting an edge failed ({_why(exc)})")
     for family, object_id in sorted(run.objects):
         try:
             await _delete_object(lab, family, object_id)
         except Exception as exc:  # noqa: BLE001 (as above)
-            left.append(f"deleting a {family} failed ({type(exc).__name__})")
+            left.append(f"deleting a {family} failed ({_why(exc)})")
     for profile_id in sorted(run.profiles):
         try:
             _ = await lab.client.delete_enterprise_profile(
                 DeleteConfiguration(id_=profile_id, enterprise_id=enterprise)
             )
         except Exception as exc:  # noqa: BLE001 (as above)
-            left.append(f"deleting a profile failed ({type(exc).__name__})")
+            left.append(f"deleting a profile failed ({_why(exc)})")
     return left
 
 
@@ -425,6 +432,39 @@ async def _rows_named(lab: Lab, kind: str) -> dict[str, dict[str, Any]]:
     }
 
 
+async def _primary_provider(lab: Lab, profile_id: int) -> str | None:
+    settings = find_module(
+        await read_profile(lab.client, profile_id, lab.enterprise_id),
+        Name.DEVICE_SETTINGS,
+    )
+    refs = None if settings is None else settings.raw_refs
+    held = refs.get(PRIMARY_PROVIDER) if is_dict(refs) else None
+    rows = held if isinstance(held, list) else [held]
+    names = [row.get("name") for row in rows if is_dict(row)]
+    return names[0] if len(names) == 1 and isinstance(names[0], str) else None
+
+
+@asynccontextmanager
+async def _provider_kept(lab: Lab, targets: Targets) -> AsyncGenerator[None]:
+    original = await _primary_provider(lab, targets.first)
+    check(
+        original is not None and not original.startswith(SYNTHETIC_PREFIX),
+        "the marked profile names no single primary DNS provider of its own; "
+        "nothing was written",
+    )
+    assert original is not None
+    try:
+        yield
+    finally:
+        if await _primary_provider(lab, targets.first) != original:
+            back = {
+                targets.target(targets.first): _provider(
+                    targets.global_segment.name, original
+                )
+            }
+            _ = await _save(lab, await _plan(lab, configurations=back))
+
+
 @pytest.mark.live_write
 async def test_a_dns_service_is_created_and_named_by_a_profile_in_one_document(
     lab: Lab, capsys: pytest.CaptureFixture[str]
@@ -437,7 +477,10 @@ async def test_a_dns_service_is_created_and_named_by_a_profile_in_one_document(
     }
     left: list[str] = []
     try:
-        async with restoring(lab.profile_site(targets.first, Name.DEVICE_SETTINGS)):
+        async with (
+            restoring(lab.profile_site(targets.first, Name.DEVICE_SETTINGS)),
+            _provider_kept(lab, targets),
+        ):
             planned = await _plan(lab, objects=objects, configurations=configurations)
             check(
                 _shape(planned) == [["services.dns insert"], ["deviceSettings"]],

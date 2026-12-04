@@ -457,6 +457,17 @@ def _description(row: Mapping[str, Json]) -> str | None | MISSING:
     return held if held is MISSING or held is None or isinstance(held, str) else MISSING
 
 
+def _over_stored(stored: dict[str, Json], row: Json) -> Json:
+    """*row* over the *stored* row, and its data over the stored data key by key."""
+    if not is_dict(row):
+        return row
+    out: dict[str, Json] = {**stored, **row}
+    held, sent = stored.get("data"), row.get("data")
+    if is_dict(held) and is_dict(sent):
+        out["data"] = {**held, **sent}
+    return out
+
+
 def _on_one_row(edit: Edit, depth: int) -> Edit:
     steps = edit.path.steps
     if len(steps) <= depth or not isinstance(steps[depth], AtStep):
@@ -870,12 +881,12 @@ class _Sender:
         listing = Path(tuple(FieldStep(s) for s in step.kind.split(".")))
         edits = tuple(_on_one_row(e, len(listing.steps)) for e in unit.edits)
         if is_dict(prior):
-            made: dict[str, Json] = {**prior, **row}
+            made: Json = {**prior, **row}
         else:
-            made = {**stored, **row}
+            made = _over_stored(stored, row)
             edits = tuple(
-                Add(e.path, {**stored, **e.item}, e.after)
-                if isinstance(e, Add) and e.path == listing and is_dict(e.item)
+                Add(e.path, _over_stored(stored, e.item), e.after)
+                if isinstance(e, Add) and e.path == listing
                 else e
                 for e in edits
             )

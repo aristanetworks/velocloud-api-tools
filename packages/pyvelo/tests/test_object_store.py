@@ -94,6 +94,7 @@ async def test_a_service_insert_answers_its_id_and_rows_and_reads_back_with_its_
     assert held["name"] == "Corp"
     assert held["data"]["primary"] == "10.0.0.1"
     assert held["data"]["secondary"] == "10.0.0.2"
+    assert held["data"]["ipv6Servers"] == []
     assert isinstance(held["logicalId"], str)
     raw = client.store.handle(
         "enterprise/insertEnterpriseService",
@@ -164,6 +165,7 @@ async def test_an_update_replaces_data_whole_and_moves_the_version_only_when_dat
         "extra": 1,
         "primary": "10.0.0.9",
         "secondary": "",
+        "ipv6Servers": [],
     }
 
 
