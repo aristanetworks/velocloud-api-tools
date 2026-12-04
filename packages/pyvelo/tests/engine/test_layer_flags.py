@@ -648,3 +648,53 @@ def test_an_exact_object_that_drops_a_compared_field_changes_it(layer: Layer) ->
     edits = plan_edits(DS, stored, reading, scope)
     at = Path((FieldStep("ntp"), FieldStep("enabled")))
     assert any(e.path == at for e in edits)
+
+
+def _holds_key(value: Json, key: str) -> bool:
+    if is_dict(value):
+        return key in value or any(_holds_key(v, key) for v in value.values())
+    if isinstance(value, list):
+        return any(_holds_key(v, key) for v in value)
+    return False
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+@pytest.mark.parametrize("marker", MARKERS)
+def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
+    stored, _, _, _ = MARKERS[marker]
+    exported = named(DS, stored, Scope(layer=layer, module="deviceSettings"))
+    assert not _holds_key(exported, "override")
+
+
+@pytest.mark.parametrize("selector", SELECTORS)
+def test_a_profile_export_holds_the_selector(selector: str) -> None:
+    stored, _, _, _ = _selector_stored(flag=True)[selector]
+    assert _holds_key(named(DS, stored, PROFILE_DS), "override")
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_a_profile_export_read_back_plans_nothing(marker: str) -> None:
+    stored, _, _, _ = MARKERS[marker]
+    exported = named(DS, stored, PROFILE_DS)
+    reading = read_document(DS, exported, stored, ctx=Context(PROFILE_DS))
+    assert plan_edits(DS, stored, reading, PROFILE_DS) == ()
+
+
+@pytest.mark.parametrize("selector", SELECTORS)
+def test_a_profile_export_of_a_selector_read_back_plans_nothing(selector: str) -> None:
+    stored, _, _, _ = _selector_stored(flag=False)[selector]
+    exported = named(DS, stored, PROFILE_DS)
+    reading = read_document(DS, exported, stored, ctx=Context(PROFILE_DS))
+    assert plan_edits(DS, stored, reading, PROFILE_DS) == ()
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_the_places_of_a_change_include_its_marker(marker: str) -> None:
+    stored, keys, change, _ = MARKERS[marker]
+    doc = _nest(keys, change)
+    reading = read_document(DS, doc, stored, ctx=Context(EDGE_DS))
+    edits = plan_edits(DS, stored, reading, EDGE_DS)
+    flags = _flag_sets(edits)
+    assert flags != []
+    found = stated(DS, doc, stored, EDGE_DS)
+    assert all(found.holds(flag) for flag in flags)

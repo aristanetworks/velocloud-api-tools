@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import cast
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
 from pyvelo.engine.grammar import (
     entry_step,
@@ -760,7 +760,7 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
         if attr not in named
     ]
     if named & {f.attr for f, _, _ in layers.judged_fields(obj)}:
-        wires.extend(flag.wire for flag in legacy.flag_fields(obj))
+        wires.extend(flag.wire for flag in layers.flag_fields(obj))
     found = {here.path.child(FieldStep(wire)) for wire in wires}
     for attr in named:
         flag = layers.flag_key(obj.field(attr))

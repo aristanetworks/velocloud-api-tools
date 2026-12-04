@@ -1006,3 +1006,18 @@ def test_a_refused_item_of_an_extend_leaves_the_list_as_it_was(how: str) -> None
         ).child(FieldStep("name"))
         assert list(qos.segments) == []
     assert names(d.edits()[QOS_PROFILE]) == ["Remove"]
+
+
+def test_a_marker_is_not_a_view_attribute_and_a_draft_setting_it_is_refused() -> None:
+    raw: Json = {"segments": [{"segment": GLOBAL, "bfd": {"override": False}}]}
+    with edit_one(DeviceSettingsData, raw, layer="edge") as (ds, d):
+        bfd = cast("Any", ds.segment("Global Segment").bfd)
+        with pytest.raises(AttributeError):
+            _ = bfd.override
+        with pytest.raises(DocumentError) as raised:
+            bfd.override = True
+        assert raised.value.rule == "marker_stated"
+        with pytest.raises(DocumentError) as deleted:
+            del bfd.override
+        assert deleted.value.rule == "marker_stated"
+    assert d.edits() == {}

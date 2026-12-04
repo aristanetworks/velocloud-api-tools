@@ -1,6 +1,6 @@
 from typing import cast
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, layers
 from pyvelo.engine.json import (
     Json,
     copy_json,
@@ -61,8 +61,8 @@ def _named_item(
 
 
 def derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
-    """The wires of the flags an export leaves out because the engine derives them."""
-    flags = {f.wire for f in legacy.flag_fields(obj)}
+    """The wires an export leaves out: hidden markers and an inheriting flag key."""
+    flags = {f.wire for f in layers.flag_fields(obj) if layers.is_marker(f)}
     here = place.field
     key = None if here is None else layers.flag_key(here)
     if here is not None and key is not None and layers.inherits_here(here, scope):

@@ -1,7 +1,6 @@
 import functools
 from typing import Literal, cast
 
-from pyvelo.engine import legacy
 from pyvelo.engine.annotations import (
     Flag,
     LayerFlag,
@@ -447,7 +446,7 @@ def holds_flags(here: Place, value: Json) -> bool:
         return any(holds_flags(entry_place(chosen, k), v) for k, v in value.items())
     if not isinstance(node, Object) or not is_dict(value):
         return False
-    return bool(legacy.flag_fields(node)) or any(
+    return bool(flag_fields(node)) or any(
         holds_flags(child, value[key]) for key, child in object_children(chosen, value)
     )
 
