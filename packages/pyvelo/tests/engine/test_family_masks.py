@@ -66,3 +66,41 @@ def test_a_mask_stated_beside_a_family_change_is_kept(
     changed = nest(where, {"r": {"match": {"ipVersion": "IPv6", "dsm": stated}}})
     match = _match(root, read_document(root, changed, first, ctx=ctx).value)
     assert (match["ssm"], match["dsm"]) == (V6_MASK, stated)
+
+
+@pytest.mark.parametrize(("root", "scope", "where"), CASES)
+@pytest.mark.parametrize(("before", "after"), [("IPv4", "IPv4v6"), ("IPv4v6", "IPv4")])
+def test_a_family_change_between_ipv4_mask_families_keeps_a_stored_mask(
+    root: Object, scope: Scope, where: Path, before: str, after: str
+) -> None:
+    ctx = Context(scope)
+    rule = _added(root, before)
+    rule["match"] = {
+        **rule["match"],
+        "sip": "10.1.0.0",
+        "ssm": "255.255.0.0",
+        "dip": "10.2.0.0",
+        "dsm": "255.255.0.0",
+    }
+    first = read_document(root, nest(where, {"r": rule}), _stored(root), ctx=ctx).value
+    assert _match(root, first)["ssm"] == "255.255.0.0"
+    changed = nest(where, {"r": {"match": {"ipVersion": after}}})
+    match = _match(root, read_document(root, changed, first, ctx=ctx).value)
+    assert (match["ipVersion"], match["ssm"], match["dsm"]) == (
+        after,
+        "255.255.0.0",
+        "255.255.0.0",
+    )
+
+
+@pytest.mark.parametrize(("root", "scope", "where"), CASES)
+def test_a_stored_rule_without_a_family_moves_from_ipv4(
+    root: Object, scope: Scope, where: Path
+) -> None:
+    ctx = Context(scope)
+    added = nest(where, {"r": _added(root, "IPv4")})
+    first = read_document(root, added, _stored(root), ctx=ctx).value
+    del _match(root, first)["ipVersion"]
+    changed = nest(where, {"r": {"match": {"ipVersion": "IPv6"}}})
+    match = _match(root, read_document(root, changed, first, ctx=ctx).value)
+    assert (match["ipVersion"], match["ssm"], match["dsm"]) == ("IPv6", V6_MASK, V6_MASK)

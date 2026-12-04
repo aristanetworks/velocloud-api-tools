@@ -802,7 +802,7 @@ class Reader:
         picks = {e.name: e.value for e in found}
         family = choices.moved_family(place, self.scope, fields, stored)
         if family is not None and result is not None:
-            result = self.family_changed(place, fields, result, family)
+            result = self.family_changed(place, fields, result, family, stored)
         if not picks and (family is None or not choices.has_table(place, self.scope)):
             return result
         resolve = self.resolver(place, found)
@@ -814,7 +814,12 @@ class Reader:
         return after
 
     def family_changed(
-        self, place: Place, fields: Fields, result: dict[str, Json], family: str
+        self,
+        place: Place,
+        fields: Fields,
+        result: dict[str, Json],
+        family: str,
+        stored: Value,
     ) -> dict[str, Json]:
         result, _ = family_changed(
             place,
@@ -822,6 +827,7 @@ class Reader:
             result,
             family,
             functools.partial(choices.states, fields),
+            stored,
         )
         return result
 

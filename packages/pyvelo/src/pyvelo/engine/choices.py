@@ -41,6 +41,7 @@ from pyvelo.engine.templates import (
     declaration,
     family_change_of,
     family_changed,
+    held_family,
     held_at,
 )
 
@@ -1285,7 +1286,7 @@ def reach(place: Place, scope: Scope | None, fields: Fields, held: Value) -> Rea
     if moved is None or not is_dict(held):
         return found
     _, changed = family_changed(
-        place, scope or Scope(), held, moved, functools.partial(states, fields)
+        place, scope or Scope(), held, moved, functools.partial(states, fields), held
     )
     return replace(found, places=found.places | {_path(place, s) for s in changed})
 
@@ -1337,7 +1338,7 @@ def _moved_variant(
     if not switch or not is_dict(stored) or not isinstance(place.node, Object):
         return None
     given = _planner(None, stated)(switch)
-    held = held_at(place.node, stored, switch)
+    held = held_family(place, scope or Scope(), stored)
     moved = isinstance(given, str) and isinstance(held, str) and given != held
     return cast("str", given) if moved else None
 

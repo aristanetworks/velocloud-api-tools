@@ -249,13 +249,29 @@ def _rule_value(rule: Json, steps: Steps) -> Value:
     return copy_json(rule)
 
 
-def _variant_values(template: Template, family: str) -> tuple[tuple[Steps, Value], ...]:
+def _variant_values(
+    template: Template, was: str | None, family: str
+) -> tuple[tuple[Steps, Value], ...]:
     own = dict(template.sets.get(family, ()))
-    governed = dict.fromkeys(s for sets in template.sets.values() for s, _ in sets)
+    governed = dict.fromkeys(
+        s for f in (was, family) if f is not None for s, _ in template.sets.get(f, ())
+    )
     return tuple(
         (steps, own[steps] if steps in own else _rule_value(template.rule, steps))
         for steps in governed
     )
+
+
+def held_family(place: Place, scope: Scope, stored: Value) -> str | None:
+    """The stored item's family, the template's where it states none."""
+    row = _declared(place, scope)
+    if row is None or not isinstance(place.node, Object):
+        return None
+    template = loaded(row.file)
+    found = held_at(place.node, stored, template.switch)
+    if isinstance(found, Absent):
+        found = held_at(place.node, template.rule, template.switch)
+    return found if isinstance(found, str) else None
 
 
 def family_change_of(place: Place, scope: Scope) -> Steps | None:
@@ -272,6 +288,7 @@ def family_changed(
     value: dict[str, Json],
     family: str,
     stated: Callable[[Steps], bool],
+    stored: Value,
 ) -> tuple[dict[str, Json], tuple[Steps, ...]]:
     """The item with the keys another family holds dropped or reset, unless stated."""
     row = _declared(place, scope)
@@ -280,7 +297,7 @@ def family_changed(
     if template is None or change is None:
         return value, ()
     puts = [
-        *_variant_values(template, family),
+        *_variant_values(template, held_family(place, scope, stored), family),
         *((steps, ABSENT) for steps in change.drop.get(family, ())),
         *change.reset.get(family, ()),
     ]
