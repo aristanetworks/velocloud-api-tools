@@ -105,3 +105,34 @@ def test_an_edit_a_rename_and_an_add_in_a_5000_rule_firewall_finish_in_time() ->
     assert spent < 2
     held = set(doc["segments"]['"Global Segment"']["outbound"])
     assert held == {"R2500", "R100", "Renamed", "New"}
+
+
+@pytest.mark.slow
+def test_edits_in_a_5000_rule_segment_whose_id_changed_finish_in_time() -> None:
+    raw = firewall(*(fw_rule(f"R{i}") for i in range(5000)))
+    with profile_edit(raw) as (fw, d):
+        segment = fw.segment("Global Segment")
+        segment.segment.segment_id = 7
+        rules = segment.outbound
+        started = time.perf_counter()
+        for i in range(40):
+            items(rules)[f"R{i * 100}"].logging_enabled = True
+        spent = time.perf_counter() - started
+    assert spent < 2
+    held = cast("dict[str, Any]", d.working(FIREWALL))["segments"][0]["outbound"]
+    assert sum(r["loggingEnabled"] is True for r in held) == 40
+
+
+@pytest.mark.slow
+def test_appending_many_rules_to_a_new_segment_finishes_in_time() -> None:
+    raw = firewall()
+    with profile_edit(raw) as (fw, d):
+        segment = items(fw.segments)["Guest"]
+        segment.segment.segment_id = 9
+        started = time.perf_counter()
+        for i in range(1000):
+            segment.outbound.append(rule(f"N{i}"))
+        spent = time.perf_counter() - started
+    assert spent < 2
+    held = cast("dict[str, Any]", d.working(FIREWALL))["segments"][1]["outbound"]
+    assert [r["name"] for r in held] == [f"N{i}" for i in range(1000)]

@@ -13,6 +13,7 @@ from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.enterprise import DomainAddressEntry
 from pyvelo.client.schemas.enterprise import AddressObjectGroup
 from pyvelo.core.layers import Edge, Profile
+from pyvelo.engine import draft as draft_module
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -937,3 +938,43 @@ def test_a_rule_field_set_in_a_segment_whose_id_changed_reads_back() -> None:
         route = items(segment.rules)["a"].action.edge_to_edge_route_action
         route.link_policy = "auto"
     c6_holds(d, QOS_PROFILE, schema_of(QosData[Profile]), raw, None)
+
+
+def refuses(*_: object) -> Json:
+    raise DocumentError(Path(()), "invalid")
+
+
+def test_a_refused_whole_read_of_a_stored_rule_rolls_its_write_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
+        rule_a = items(q.segment("Global Segment").rules)["a"]
+        monkeypatch.setattr(draft_module, "read_item", refuses)
+        with pytest.raises(DocumentError) as raised:
+            rule_a.action.route_type = "edge2Cloud"
+        assert raised.value.rule == "invalid"
+    assert EDGE_QOS not in d.edits()
+    assert d.working(EDGE_QOS) == raw
+
+
+def test_a_refused_whole_read_of_an_added_rule_rolls_its_write_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = qos(target_rule("a"))
+
+    def appended(q: Any) -> None:
+        rules = q.segment("Global Segment").rules
+        rules.append(value_of(rules[0]).model_copy(update={"name": "b"}))
+
+    with edit_one(QosData[Profile], raw, layer="profile") as (q, only):
+        appended(q)
+    with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
+        appended(q)
+        monkeypatch.setattr(draft_module, "read_added", refuses)
+        route = items(q.segment("Global Segment").rules)["b"].action
+        with pytest.raises(DocumentError) as raised:
+            route.edge_to_edge_route_action.link_policy = "auto"
+        assert raised.value.rule == "invalid"
+    assert d.edits() == only.edits()
+    assert d.working(QOS_PROFILE) == only.working(QOS_PROFILE)

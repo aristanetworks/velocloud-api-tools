@@ -233,6 +233,7 @@ class _Unit:
         "copies",
         "ctx",
         "draft",
+        "fresh",
         "locator",
         "made",
         "origins",
@@ -261,6 +262,7 @@ class _Unit:
         self.read: dict[Path, Value] = {}
         self.made: dict[_Made, tuple[Json, dict[int, Json]]] = {}
         self.pins: list[At] = []
+        self.fresh: set[int] = set()
 
     def _open(self) -> None:
         if self.draft.closed:
@@ -453,15 +455,39 @@ class _Unit:
             found.update(ranked)
 
     def write(self, at: At, op: Write) -> object:
-        found = self.written(at, op)
+        self.fresh.clear()
+        anchors: list[_Anchor] = []
         anchor = at.anchor if isinstance(at.anchor, _Anchor) else None
         while anchor is not None:
             if anchor.key is None:
-                self.reread(at, anchor)
+                anchors.append(anchor)
             anchor = anchor.parent
+        listed = isinstance(at.place.node, List)
+        kept = [self.held(a, made=i == 0 and not listed) for i, a in enumerate(anchors)]
+        found = self.written(at, op)
+        for anchor, copied in zip(anchors, kept, strict=True):
+            if copied is not None:
+                self.reread(at, anchor, copied)
         return found
 
-    def reread(self, at: At, anchor: _Anchor) -> None:
+    def held(self, anchor: _Anchor, *, made: bool) -> Json | None:
+        """A copy of the item at *anchor* if the write may read it whole."""
+        try:
+            prefix = self.found(anchor)
+        except _Stale:
+            return None
+        item = self.json_at(Path(prefix))
+        if not is_dict(item):
+            return None
+        origin = self.origins.get(id(item))
+        stored = not self.touched or (origin is not None and origin[0] is item)
+        if not stored:
+            return copy_json(item) if made else None
+        step = cast("ItemStep | AtStep", prefix[-1])
+        here = item_place(replace(anchor.place, path=Path(prefix[:-1])), step)
+        return copy_json(item) if choices.declared(here, self.unit.scope) else None
+
+    def reread(self, at: At, anchor: _Anchor, kept: Json) -> None:
         """Read the item at *anchor* whole where the reading of its document would."""
         if not self.touched:
             return
@@ -470,21 +496,25 @@ class _Unit:
         except _Stale:
             return
         item = self.json_at(Path(prefix))
-        if not is_dict(item):
+        if not is_dict(item) or id(item) in self.fresh:
             return
         place = replace(anchor.place, path=Path(prefix[:-1]))
         step = cast("ItemStep | AtStep", prefix[-1])
+        here = item_place(place, step)
+        quiet = replace(at, defaults=())
         origin = self.origins.get(id(item))
-        if origin is not None and origin[0] is item:
-            read, held = self.chosen_read(place, step, anchor, item), origin[1]
-        else:
-            read, held = self.made_read(place, step, anchor, item)
+        try:
+            if origin is not None and origin[0] is item:
+                read, held = self.chosen_read(place, step, anchor, item), origin[1]
+            else:
+                read, held = self.made_read(place, step, anchor, item)
+        except DocumentError:
+            for edit in diff_at(here, item, kept, self.unit.scope, "exact"):
+                self.change(quiet, edit)
+            raise
         if read is None:
             return
-        quiet = replace(at, defaults=())
-        for edit in diff_at(
-            item_place(place, step), item, read, self.unit.scope, "exact"
-        ):
+        for edit in diff_at(here, item, read, self.unit.scope, "exact"):
             self.change(quiet, edit)
         if held is not None:
             self.origins[id(item)] = (item, held)
@@ -518,10 +548,16 @@ class _Unit:
             pin.steps[:depth] == here.path.steps for pin in self.pinned()
         ):
             return None, None  # its owned places read through their pins
+        return self.whole(place, step, item, anchor.profile())
+
+    def whole(
+        self, place: Place, step: ItemStep | AtStep, item: Json, profile: Value
+    ) -> tuple[Json, Json | None]:
+        """A made item read over the one stored item it pairs with, or as added."""
         match = self.stored_match(place, item)
-        if match is not None and pairs_alone(place, match[1], item, scope):
-            return self.as_stored(place, anchor.profile(), item), match[1]
-        return read_added(place, step, item, anchor.profile(), self.ctx), None
+        if match is not None and pairs_alone(place, match[1], item, self.unit.scope):
+            return self.as_stored(place, profile, item), match[1]
+        return read_added(place, step, item, profile, self.ctx), None
 
     def written(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
         self._open()
@@ -681,11 +717,14 @@ class _Unit:
         key = key_of(list_place, item, scope)
         step = AtStep(index) if key is None else ItemStep(key)
         body = strip_owned(item_place(list_place, step), item, scope)
-        new = read_added(list_place, step, body, anchor.profile(), self.ctx)
+        new, held = self.whole(list_place, step, body, anchor.profile())
         self.change(at, Replace(Path(prefix), item, new))
         placed = cast("list[Json]", self.json_at(Path(prefix[:-1])))[index]
         _paired(item, placed, self.copies)
         self.replaced.append(item)  # keeps its id in copies from being reused
+        if held is not None:
+            self.origins[id(placed)] = (placed, held)
+        self.fresh.add(id(placed))
         return True
 
     def read_back(self, at: At, place: Place, after: Value) -> Value:
