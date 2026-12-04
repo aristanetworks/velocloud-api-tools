@@ -394,6 +394,42 @@ def test_a_business_policy_rule_of_one_family_loses_the_other_familys_keys() -> 
     assert [k for k in v6_gone if at(v6, f"match.{k}") is not ABSENT] == []
 
 
+V6_MASK = "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+V4_MASK = "255.255.255.255"
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "firewall/templates/outbound_rule.json",
+        "qos/templates/business_policy_rule.json",
+    ],
+)
+def test_a_variant_sets_values_loaded_from_its_template(file: str) -> None:
+    sets = templates.loaded(file).sets
+    assert sets["IPv6"] == ((("match", "ssm"), V6_MASK), (("match", "dsm"), V6_MASK))
+    assert "IPv4" not in sets
+
+
+@pytest.mark.parametrize(
+    ("family", "mask"), [("IPv4", V4_MASK), ("IPv6", V6_MASK), ("IPv4v6", V4_MASK)]
+)
+def test_an_added_rule_takes_the_masks_of_its_family(family: str, mask: str) -> None:
+    firewall: dict[str, Json] = {**STATED_FIREWALL, "match": {"ipVersion": family}}
+    policy: dict[str, Json] = {"match": {"ipVersion": family}, "action": {"QoS": {}}}
+    for added in (added_firewall(EDGE_FW, firewall), added_qos(EDGE_QOS, policy)):
+        assert (at(added, "match.ssm"), at(added, "match.dsm")) == (mask, mask)
+
+
+def test_a_stated_mask_wins_over_the_variants_value() -> None:
+    stated: dict[str, Json] = {
+        **STATED_FIREWALL,
+        "match": {"ipVersion": "IPv6", "ssm": "ffff:ffff::"},
+    }
+    added = added_firewall(EDGE_FW, stated)
+    assert (at(added, "match.ssm"), at(added, "match.dsm")) == ("ffff:ffff::", V6_MASK)
+
+
 def test_a_stated_address_of_the_other_family_is_kept_as_stated() -> None:
     stated: dict[str, Json] = {
         **STATED_FIREWALL,
@@ -502,6 +538,9 @@ def test_the_variants_of_a_template_name_keys_the_template_holds() -> None:
         loaded = templates.loaded(row.file)
         for paths in loaded.drops.values():
             for steps in paths:
+                assert at(loaded.rule, ".".join(steps)) is not ABSENT
+        for puts in loaded.sets.values():
+            for steps, _ in puts:
                 assert at(loaded.rule, ".".join(steps)) is not ABSENT
         if loaded.switch:
             assert at(loaded.rule, ".".join(loaded.switch)) is not ABSENT

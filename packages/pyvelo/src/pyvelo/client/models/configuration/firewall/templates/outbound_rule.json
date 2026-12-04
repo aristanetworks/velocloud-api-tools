@@ -42,6 +42,12 @@
         "match.sip",
         "match.dip"
       ]
+    },
+    "set": {
+      "IPv6": {
+        "match.ssm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        "match.dsm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+      }
     }
   }
 }

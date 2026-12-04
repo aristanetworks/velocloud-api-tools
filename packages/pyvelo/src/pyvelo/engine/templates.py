@@ -1,7 +1,7 @@
 import functools
 import json
 from collections.abc import Callable, Container, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
 from typing import Final, Literal, cast
 
@@ -65,6 +65,9 @@ class Template:
     switch: tuple[str, ...]
     drops: Mapping[str, tuple[tuple[str, ...], ...]]
     family_change: FamilyChange | None = None
+    sets: Mapping[str, tuple[tuple[Steps, Json], ...]] = field(
+        default_factory=dict[str, tuple[tuple[Steps, Json], ...]]
+    )
 
 
 def _steps(text: str) -> tuple[str, ...]:
@@ -77,12 +80,21 @@ def loaded(file: str) -> Template:
     data = cast("dict[str, Json]", json.loads(text))
     variants = cast("dict[str, Json] | None", data.get("variants"))
     drop = {} if variants is None else cast("dict[str, list[str]]", variants["drop"])
+    puts = (
+        {}
+        if variants is None
+        else cast("dict[str, dict[str, Json]]", variants.get("set", {}))
+    )
     change = cast("dict[str, dict[str, Json]] | None", data.get("family_change"))
     return Template(
         cast("dict[str, Json]", data["template"]),
         () if variants is None else _steps(cast("str", variants["at"])),
         {value: tuple(_steps(path) for path in paths) for value, paths in drop.items()},
         None if change is None else _family_change(change),
+        {
+            value: tuple((_steps(path), put) for path, put in values.items())
+            for value, values in puts.items()
+        },
     )
 
 
@@ -210,6 +222,8 @@ def templated(
     if isinstance(switched, str):
         for steps in template.drops.get(switched, ()):
             _pruned(rule, steps)
+        for steps, put in template.sets.get(switched, ()):
+            rule = _changed(rule, steps, put)
     return _merged(place, scope, rule, value, stated)
 
 
