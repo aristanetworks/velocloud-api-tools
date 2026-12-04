@@ -1,50 +1,84 @@
 """Send a configuration's planned rounds, check each write, and report the save."""
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
 import httpx
 from pydantic import MISSING
 
+from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
+from pyvelo.client.object_reads import object_usage, read_objects
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleUpdate,
+    DeleteConfiguration,
+    GetConfiguration,
     GetConfigurationModules,
     InsertFirewallConfigurationModule,
     InsertQosConfigurationModule,
     UpdateConfigurationModule,
 )
 from pyvelo.client.schemas.edge import (
+    CreateEdge,
+    DeleteEdge,
     DisableEdgeBackHaul,
     DisableEdgeHub,
     DisableEdgeToEdgeBridge,
     EnableEdgeBackHaul,
     EnableEdgeHub,
     EnableEdgeToEdgeBridge,
+    GetEdge,
 )
 from pyvelo.client.schemas.enterprise import (
+    DeleteEnterpriseNetworkSegment,
+    DeleteEnterpriseService,
+    DeleteObjectGroup,
     DisableClusterBackHaul,
     DisableClusterHub,
     DisableClusterToEdgeBridge,
     EnableClusterBackHaul,
     EnableClusterHub,
     EnableClusterToEdgeBridge,
+    EnterpriseServiceFields,
+    GetEnterpriseService,
+    InsertEnterpriseNetworkSegment,
+    InsertEnterpriseService,
+    InsertObjectGroup,
+    NetworkSegmentFields,
+    UpdateEnterpriseNetworkSegment,
+    UpdateEnterpriseService,
+    UpdateObjectGroup,
 )
+from pyvelo.client.schemas.profiles import CreateProfile
 from pyvelo.core import ConfigContext, VcoModel
+from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.check import Checked, check, redo
 from pyvelo.engine.configuration import Unit
-from pyvelo.engine.contracts import CallStep, ModuleStep
-from pyvelo.engine.diff import Edit, diff
+from pyvelo.engine.contracts import CallStep, CreateStep, ModuleStep, ObjectStep
+from pyvelo.engine.creates import CreatePlan
+from pyvelo.engine.diff import Add, Edit, diff
+from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.json import Json, is_dict, is_list, same_json
+from pyvelo.engine.minted import REFERENT_KEYS, Minted, is_minted
+from pyvelo.engine.objects import (
+    OBJECT_KINDS,
+    ObjectPlan,
+    ObjectUnit,
+    break_name_cycles,
+    stored_objects,
+    stored_rows,
+)
+from pyvelo.engine.objects import ROOT as OBJECTS
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.requires import changes
 from pyvelo.engine.roles import ROLE_UNIT
+from pyvelo.engine.save import ConfigurationPart
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.secrets import (
@@ -79,6 +113,19 @@ class ConfigurationPlan:
     plan: Plan
     units: Mapping[str, Unit]
     configuration_id: int
+
+
+@dataclass(frozen=True)
+class SavePlan:
+    """A planned enterprise save: its rounds and everything they were planned from."""
+
+    plan: Plan[SaveStep]
+    parts: tuple[ConfigurationPart, ...]
+    objects: ObjectPlan
+    creates: CreatePlan | None
+    minted: Minted
+    enterprise_id: int | None
+    targets: tuple[ModuleTarget, ...]
 
 
 type Step = ModuleStep | CallStep
@@ -125,7 +172,7 @@ _ROLE_CALLS: Final[Mapping[str, tuple[str, type[VcoModel]]]] = {
 class Sent:
     """A step sent, its answer (or the row read back in its place) and its check."""
 
-    step: ModuleStep | CallStep
+    step: SaveStep
     answer: Json = field(repr=False)
     checked: Checked | None
 
@@ -135,8 +182,8 @@ class SaveResult:
     """What a save sent, the step that failed, what it did not send and why."""
 
     sent: tuple[Sent, ...]
-    failed: tuple[ModuleStep | CallStep, BaseException] | None
-    not_sent: tuple[ModuleStep | CallStep, ...]
+    failed: tuple[SaveStep, BaseException] | None
+    not_sent: tuple[SaveStep, ...]
     stale: tuple[str, ...]
     findings: tuple[Finding, ...]
     layer: Literal["edge", "profile"] = "profile"
@@ -153,12 +200,12 @@ class SaveResult:
 
     @property
     def lost(self) -> Mapping[str, tuple[Edit, ...]]:
-        """The edits the VCO did not store, by module."""
+        """The edits the VCO did not store, by module or object."""
         return self._by_module(lambda checked: checked.lost)
 
     @property
     def server_changes(self) -> Mapping[str, tuple[Edit, ...]]:
-        """What the VCO stored that no edit explains, by module."""
+        """What the VCO stored that no edit explains, by module or object."""
         return self._by_module(lambda checked: checked.server)
 
     @property
@@ -167,10 +214,15 @@ class SaveResult:
         found: dict[str, Json] = {}
         for module, lost in self.lost.items():
             stored = next(
-                s.answer
-                for s in reversed(self.sent)
-                if isinstance(s.step, ModuleStep) and s.step.module == module
+                (
+                    s.answer
+                    for s in reversed(self.sent)
+                    if isinstance(s.step, ModuleStep) and s.step.module == module
+                ),
+                None,
             )
+            if stored is None:
+                continue
             data = stored.get("data") if is_dict(stored) else None
             scope = Scope(self.layer, module)
             found[module] = redo(_root(module), lost, data, scope)
@@ -181,10 +233,11 @@ class SaveResult:
     ) -> Mapping[str, tuple[Edit, ...]]:
         found: dict[str, tuple[Edit, ...]] = {}
         for sent in self.sent:
-            if isinstance(sent.step, ModuleStep) and sent.checked is not None:
+            step = sent.step
+            if isinstance(step, ModuleStep | ObjectStep) and sent.checked is not None:
                 edits = part(sent.checked)
                 if edits:
-                    module = sent.step.module
+                    module = step.module if isinstance(step, ModuleStep) else step.unit
                     found[module] = (*found.get(module, ()), *edits)
         return found
 
@@ -193,10 +246,10 @@ class PlanChanged(Exception):  # noqa: N818 (a plan that is no longer the one re
     """A unit changed since the plan's read, and its plan is not the one reviewed."""
 
     findings: tuple[Finding, ...]
-    fresh: ConfigurationPlan | None
+    fresh: ConfigurationPlan | SavePlan | None
 
     def __init__(
-        self, findings: Sequence[Finding], fresh: ConfigurationPlan | None
+        self, findings: Sequence[Finding], fresh: ConfigurationPlan | SavePlan | None
     ) -> None:
         """Hold the units whose plan changed and the plan made afresh, if any."""
         super().__init__("the plan changed since it was read; nothing was sent")
@@ -205,7 +258,7 @@ class PlanChanged(Exception):  # noqa: N818 (a plan that is no longer the one re
 
 
 class UnsentValues(Exception):  # noqa: N818 (a payload holding what is never sent)
-    """A payload holds a placeholder, a mask or a secret token; it was not sent."""
+    """A payload holds a value that is never sent; it was not sent."""
 
     paths: tuple[Path, ...]
 
@@ -273,7 +326,7 @@ def _unsent(
     scope: Scope | None = None,
     secrets: SecretProvider | None = None,
 ) -> list[Path]:
-    """Where *payload* holds a placeholder, an unknown secret, or a mask at a secret."""
+    """Where *payload* holds a placeholder, an unknown secret, a mask or a minted value."""
     marked = (
         masked(root, payload, scope) if root is not None and scope is not None else None
     )
@@ -282,19 +335,26 @@ def _unsent(
     return found
 
 
+def _minted_at(value: Json, key: str | None) -> bool:
+    if isinstance(value, str):
+        return is_minted(value)
+    return key in REFERENT_KEYS and isinstance(value, int) and is_minted(value)
+
+
 def _find(
     value: Json,
     marked: Json,
     at: tuple[Path, SecretProvider | None],
     found: list[Path],
+    key: str | None = None,
 ) -> None:
     path, secrets = at
     if is_dict(value):
-        key = reference_key(value)
+        reference = reference_key(value)
         if (
-            key is not None
+            reference is not None
             and secrets is not None
-            and key in secrets
+            and reference in secrets
             and is_mask(marked)
         ):
             return
@@ -303,7 +363,9 @@ def _find(
             return
         below = marked if is_dict(marked) else {}
         for name, item in value.items():
-            _find(item, below.get(name), (path.child(FieldStep(name)), secrets), found)
+            _find(
+                item, below.get(name), (path.child(FieldStep(name)), secrets), found, name
+            )
     elif is_list(value):
         below = marked if is_list(marked) and len(marked) == len(value) else None
         for index, item in enumerate(value):
@@ -312,8 +374,9 @@ def _find(
                 marked if is_mask(marked) else None if below is None else below[index],
                 (path.child(AtStep(index)), secrets),
                 found,
+                key,
             )
-    elif value == MASK and marked == MASK:
+    elif (value == MASK and marked == MASK) or _minted_at(value, key):
         found.append(path)
 
 
@@ -336,19 +399,11 @@ def _row(module: AnyStoredModule) -> Json:
     return row
 
 
-@dataclass
-class _Sender:
-    client: VcoClientProtocol
+@dataclass(frozen=True, slots=True)
+class _Part:
     target: ModuleTarget
-    planned: ConfigurationPlan
-    steps: tuple[Step, ...]
-    data: dict[str, Json] = field(default_factory=dict[str, Json])
-    ids: dict[str, Json] = field(default_factory=dict[str, Json])
-    versions: dict[int, Json] = field(default_factory=dict[int, Json])
-    sent: dict[int, Sent] = field(default_factory=dict[int, Sent])
-    read: Mapping[str, Json] | None = None
-    was_read: bool = False
-    secrets: SecretProvider | None = None
+    configuration_id: int
+    units: Mapping[str, Unit]
 
     @property
     def layer(self) -> Literal["edge", "profile"]:
@@ -363,13 +418,84 @@ class _Sender:
         found = self.target.enterprise_id
         return MISSING if found is None else found
 
-    async def versions_now(self) -> Mapping[str, Json]:
-        if self.read is None:
-            rows = await self.client.get_configuration_module_versions(
-                _module_request(self.target, self.planned.configuration_id)
-            )
-            self.read = {row.name: row.version for row in rows}
-        return self.read
+    def modules(self) -> GetConfigurationModules:
+        return _module_request(self.target, self.configuration_id)
+
+
+def _description(row: Mapping[str, Json]) -> str | None | MISSING:
+    held = row.get("description", MISSING)
+    return held if held is MISSING or held is None or isinstance(held, str) else MISSING
+
+
+def _text(row: Mapping[str, Json]) -> str | MISSING:
+    held = row.get("description")
+    return held if isinstance(held, str) else MISSING
+
+
+def _on_one_row(edit: Edit, depth: int) -> Edit:
+    steps = edit.path.steps
+    if len(steps) <= depth or not isinstance(steps[depth], AtStep):
+        return edit
+    return replace(edit, path=Path((*steps[:depth], AtStep(0), *steps[depth + 1 :])))
+
+
+@dataclass
+class _Sender:
+    client: VcoClientProtocol
+    parts: Mapping[int, _Part]
+    first: int
+    qualified: bool = False
+    enterprise: int | None = None
+    objects: Mapping[str, ObjectUnit] = field(default_factory=dict[str, ObjectUnit])
+    rows: dict[int, Json] = field(default_factory=dict[int, Json])
+    data: dict[tuple[int, str], Json] = field(
+        default_factory=dict[tuple[int, str], Json]
+    )
+    versions: dict[int, Json] = field(default_factory=dict[int, Json])
+    sent: dict[int, Sent] = field(default_factory=dict[int, Sent])
+    read: dict[int, Mapping[str, Json]] = field(
+        default_factory=dict[int, Mapping[str, Json]]
+    )
+    was_read: bool = False
+    secrets: SecretProvider | None = None
+
+    @property
+    def enterprise_id(self) -> int | MISSING:
+        return MISSING if self.enterprise is None else self.enterprise
+
+    def with_enterprise(self, params: dict[str, Json]) -> dict[str, Json]:
+        if self.enterprise is None:
+            return params
+        return {**params, "enterpriseId": self.enterprise}
+
+    def part(self, step: ModuleStep) -> _Part:
+        held = step.configuration_id
+        return (
+            self.parts.get(held, self.parts[self.first])
+            if isinstance(held, int)
+            else self.parts[self.first]
+        )
+
+    def unit_of(self, step: SaveStep) -> str | None:
+        match step:
+            case ModuleStep(configuration_id=int() as config) if self.qualified:
+                return f"configurations[{config}].{step.module}"
+            case ModuleStep():
+                return step.module
+            case ObjectStep(id=int() as object_id):
+                return f"{step.kind}#{object_id}"
+            case ObjectStep() | CreateStep():
+                return step.unit
+            case CallStep():
+                return None
+
+    async def versions_now(self, part: _Part) -> Mapping[str, Json]:
+        held = self.read.get(part.configuration_id)
+        if held is None:
+            rows = await self.client.get_configuration_module_versions(part.modules())
+            held = {row.name: row.version for row in rows}
+            self.read[part.configuration_id] = held
+        return held
 
     def answered(self, number: Json, rest: Sequence[Json]) -> Json:
         if not isinstance(number, int) or number not in self.sent:
@@ -385,14 +511,18 @@ class _Sender:
             value = value[key]
         return value
 
-    async def version(self, module: str, numbers: Sequence[Json]) -> Json:
+    async def version(self, part: _Part, module: str, numbers: Sequence[Json]) -> Json:
         if any(not isinstance(n, int) or n not in self.sent for n in numbers):
             raise _NotSendable
         if len(numbers) == 1:
             only = self.sent[cast("int", numbers[0])].step
-            if isinstance(only, ModuleStep) and only.module == module:
+            if (
+                isinstance(only, ModuleStep)
+                and only.module == module
+                and self.part(only) is part
+            ):
                 return self.versions[cast("int", numbers[0])]
-        return (await self.versions_now()).get(module)
+        return (await self.versions_now(part)).get(module)
 
     def filled(self, value: Json) -> Json:
         if is_dict(value):
@@ -404,19 +534,29 @@ class _Sender:
             return [self.filled(item) for item in value]
         return value
 
-    async def filled_version(self, step: ModuleStep) -> Json:
+    async def filled_version(self, part: _Part, step: ModuleStep) -> Json:
         held = step.version.get("_placeholder") if is_dict(step.version) else None
         if is_list(held) and held[:1] == ["version"]:
-            return await self.version(step.module, held[1:])
+            return await self.version(part, step.module, held[1:])
         return step.version
 
-    async def send(self, number: int, step: Step) -> Sent:
-        if isinstance(step, CallStep):
-            return await self.call(step)
+    async def send(self, number: int, step: SaveStep) -> Sent:
+        match step:
+            case CallStep():
+                return await self.call(step)
+            case ObjectStep():
+                return await self.write_object(step)
+            case CreateStep():
+                return await self.create(step)
+            case ModuleStep():
+                return await self.write(number, step)
+
+    async def write(self, number: int, step: ModuleStep) -> Sent:
+        part = self.part(step)
         module_id = self.filled(step.id)
-        version = await self.filled_version(step)
+        version = await self.filled_version(part, step)
         refs = None if step.refs is None else self.filled(cast("Json", step.refs))
-        root, scope = _root(step.module), Scope(self.layer, step.module)
+        root, scope = _root(step.module), Scope(part.layer, step.module)
         found = [
             *_unsent(step.data, root, scope, self.secrets),
             *(_unsent(refs) if refs is not None else []),
@@ -434,20 +574,24 @@ class _Sender:
             else filled(step.data, masked(root, step.data, scope), self.secrets)
         )
         if step.insert:
-            row = await self.insert(step, data, cast("dict[str, Any] | None", refs))
+            row = await self.insert(
+                part, step, data, cast("dict[str, Any] | None", refs)
+            )
         else:
-            row = await self.update(step, data, (module_id, version), refs)
+            row = await self.update(part, step, data, (module_id, version), refs)
         sent_version = version
         version = row.get("version") if is_dict(row) else None
-        if self.read is not None and changes(step.module) == frozenset({step.module}):
-            self.read = {**self.read, step.module: version}
+        held = self.read.get(part.configuration_id)
+        if held is not None and changes(step.module) == frozenset({step.module}):
+            self.read[part.configuration_id] = {**held, step.module: version}
         else:
-            self.read = None
+            _ = self.read.pop(part.configuration_id, None)
         stored = row.get("data") if is_dict(row) else None
         if is_dict(row) and "data" in row:
             stored = restored(root, stored, step.data, scope)
             row = {**row, "data": stored}
-        before = self.data.get(step.module, self.planned.units[step.module].raw)
+        key = (part.configuration_id, step.module)
+        before = self.data.get(key, part.units[step.module].raw)
         edits = diff(root, before, step.data, scope)
         checked = check(root, edits, step.data, stored, scope)
         if not self.was_read and checked.lost and not checked.held:
@@ -456,7 +600,7 @@ class _Sender:
                 sent_version if isinstance(sent_version, str) else "",
                 "the VCO answered with the module unchanged",
             )
-        self.data[step.module] = stored
+        self.data[key] = stored
         self.versions[number] = version
         return Sent(step, row, checked)
 
@@ -471,16 +615,21 @@ class _Sender:
             "Callable[[VcoModel], Awaitable[object]]", getattr(self.client, name)
         )
         answer = await send(request)
-        self.read = None
+        self.read.clear()
         return Sent(step, _dumped(answer), None)
 
     async def update(
-        self, step: ModuleStep, data: Json, held: tuple[Json, Json], refs: Json
+        self,
+        part: _Part,
+        step: ModuleStep,
+        data: Json,
+        held: tuple[Json, Json],
+        refs: Json,
     ) -> Json:
         module_id, version = held
         request = UpdateConfigurationModule(
             configuration_module_id=cast("int", module_id),
-            enterprise_id=self.enterprise_id,
+            enterprise_id=part.enterprise_id,
             version=cast("str", version),
             update=ConfigurationModuleUpdate(
                 data=cast("dict[str, Any]", data),
@@ -490,7 +639,7 @@ class _Sender:
         )
         try:
             answer = await self.client.update_configuration_module(
-                request, level=self.level
+                request, level=part.level
             )
         except httpx.TimeoutException:
             answer = None
@@ -501,19 +650,19 @@ class _Sender:
             or not isinstance(row.get("version"), str)
             or row.get("version") == version
         ):
-            return await self.read_back(step.module, module_id)
+            return await self.read_back(part, step.module, module_id)
         return row
 
     async def insert(
-        self, step: ModuleStep, sent: Json, refs: dict[str, Any] | None
+        self, part: _Part, step: ModuleStep, sent: Json, refs: dict[str, Any] | None
     ) -> Json:
-        configuration_id = self.planned.configuration_id
+        configuration_id = part.configuration_id
         data = cast("dict[str, Any]", sent)
         if step.module == "firewall":
             request: VcoModel = InsertFirewallConfigurationModule(
                 configuration_id=configuration_id,
                 data=data,
-                enterprise_id=self.enterprise_id,
+                enterprise_id=part.enterprise_id,
                 return_data=True,
             )
         elif step.module == "QOS":
@@ -521,26 +670,301 @@ class _Sender:
                 configuration_id=configuration_id,
                 data=data,
                 refs=MISSING if refs is None else refs,
-                enterprise_id=self.enterprise_id,
+                enterprise_id=part.enterprise_id,
                 return_data=True,
             )
         else:
             raise TypeError(f"no insert request for module {step.module!r}")
         answer = await self.client.insert_configuration_module(
-            cast("Any", request), level=self.level
+            cast("Any", request), level=part.level
         )
-        return await self.read_back(step.module, answer.id_)
+        return await self.read_back(part, step.module, answer.id_)
 
-    async def read_back(self, module: str, module_id: Json) -> Json:
+    async def read_back(self, part: _Part, module: str, module_id: Json) -> Json:
         self.was_read = True
         rows = await self.client.get_configuration_modules(
-            _module_request(self.target, self.planned.configuration_id),
-            layer=Edge if self.layer == "edge" else Profile,
+            part.modules(), layer=Edge if part.layer == "edge" else Profile
         )
         for row in rows:
             if row.id_ == module_id and row.name == module:
                 return _row(row)
         raise LookupError(f"the {module} module {module_id} was not read back")
+
+    async def write_object(self, step: ObjectStep) -> Sent:
+        row = self.filled(step.row)
+        found = [*_unsent(row), *_unsent(step.id)]
+        if found:
+            raise UnsentValues(found)
+        if step.op == "delete":
+            answer = await self.delete_object(step.kind, cast("int", step.id))
+            _ = self.rows.pop(cast("int", step.id), None)
+            return Sent(step, answer, None)
+        fields = cast("dict[str, Json]", row)
+        if step.op == "insert":
+            stored = await self.insert_object(step.kind, fields)
+        else:
+            stored = await self.update_object(step.kind, cast("int", step.id), fields)
+        return Sent(step, stored, self.check_object(step, fields, stored))
+
+    async def inserted_id(self, kind: str, row: dict[str, Json]) -> int:
+        held = OBJECT_KINDS[kind]
+        name, data = cast("str", row.get("name")), row.get("data")
+        if held.family == "service":
+            service = InsertEnterpriseService(
+                type_=cast("str", held.type_text),
+                name=name,
+                data=cast("dict[str, Any]", data),
+                description=_description(row),
+                enterprise_id=self.enterprise_id,
+            )
+            return (await self.client.insert_enterprise_service(service)).id_
+        if held.family == "object_group":
+            group = InsertObjectGroup(
+                name=name,
+                type_=ObjectGroupType(cast("str", held.type_text)),
+                data=cast("list[dict[str, Any]]", data),
+                description=_text(row),
+                enterprise_id=self.enterprise_id,
+            )
+            return (await self.client.insert_object_group(group)).id_
+        segment = InsertEnterpriseNetworkSegment(
+            name=name,
+            type_=NetworkSegmentType(cast("str", row.get("type"))),
+            data=cast("dict[str, Any]", data),
+            description=_description(row),
+            enterprise_id=self.enterprise_id,
+        )
+        return (await self.client.insert_enterprise_network_segment(segment)).id_
+
+    async def insert_object(self, kind: str, row: dict[str, Json]) -> Json:
+        try:
+            object_id = await self.inserted_id(kind, row)
+        except httpx.TimeoutException:
+            found = await self.listed(kind, "name", row.get("name"))
+            if found is None:
+                raise
+            return found
+        found = await self.object_row(kind, object_id)
+        if found is None:
+            raise LookupError(f"the {kind} object {object_id} was not read back")
+        return found
+
+    async def update_object(
+        self, kind: str, object_id: int, row: dict[str, Json]
+    ) -> Json:
+        held = OBJECT_KINDS[kind]
+        name, data = cast("str", row.get("name")), row.get("data")
+        try:
+            if held.family == "service":
+                _ = await self.client.update_enterprise_service(
+                    UpdateEnterpriseService(
+                        id_=object_id,
+                        update=EnterpriseServiceFields(
+                            name=name,
+                            description=_description(row),
+                            data=cast("dict[str, Any]", data),
+                        ),
+                        enterprise_id=self.enterprise_id,
+                    )
+                )
+            elif held.family == "object_group":
+                _ = await self.client.update_object_group(
+                    UpdateObjectGroup(
+                        id_=object_id,
+                        name=name,
+                        description=_text(row),
+                        data=cast("list[dict[str, Any]]", data),
+                        enterprise_id=self.enterprise_id,
+                    )
+                )
+            else:
+                _ = await self.client.update_enterprise_network_segment(
+                    UpdateEnterpriseNetworkSegment(
+                        id_=object_id,
+                        update=NetworkSegmentFields(
+                            name=name,
+                            description=_description(row),
+                            type_=NetworkSegmentType(cast("str", row.get("type"))),
+                            data=cast("dict[str, Any]", data),
+                        ),
+                        enterprise_id=self.enterprise_id,
+                    )
+                )
+        except httpx.TimeoutException:
+            pass
+        found = await self.object_row(kind, object_id)
+        if found is None:
+            raise LookupError(f"the {kind} object {object_id} was not read back")
+        return found
+
+    async def delete_object(self, kind: str, object_id: int) -> Json:
+        family = OBJECT_KINDS[kind].family
+        answer: object
+        try:
+            if family == "service":
+                answer = await self.client.delete_enterprise_service(
+                    DeleteEnterpriseService(
+                        id_=object_id, enterprise_id=self.enterprise_id
+                    )
+                )
+            elif family == "object_group":
+                answer = await self.client.delete_object_group(
+                    DeleteObjectGroup(id_=object_id, enterprise_id=self.enterprise_id)
+                )
+            else:
+                answer = await self.client.delete_enterprise_network_segment(
+                    DeleteEnterpriseNetworkSegment(
+                        id_=object_id, enterprise_id=self.enterprise_id
+                    )
+                )
+        except httpx.TimeoutException:
+            if await self.listed(kind, "id", object_id) is not None:
+                raise
+            return None
+        return _dumped(answer)
+
+    async def object_row(self, kind: str, object_id: int) -> Json:
+        if OBJECT_KINDS[kind].family == "service":
+            return cast(
+                "Json",
+                await self.client.get_enterprise_service(
+                    GetEnterpriseService(
+                        id_=object_id, enterprise_id=self.enterprise_id
+                    )
+                ),
+            )
+        return await self.listed(kind, "id", object_id)
+
+    async def listed(self, kind: str, key: str, value: Json) -> Json:
+        rows = await read_objects(self.client, self.enterprise, (kind,))
+        return next(
+            (row for row in rows[kind] if is_dict(row) and row.get(key) == value),
+            None,
+        )
+
+    def check_object(
+        self, step: ObjectStep, row: dict[str, Json], stored: Json
+    ) -> Checked | None:
+        unit = self.objects.get(step.unit)
+        if unit is None or not is_dict(stored):
+            return None
+        object_id = stored.get("id")
+        if not isinstance(object_id, int):
+            return None
+        prior = self.rows.get(object_id)
+        listing = Path(tuple(FieldStep(s) for s in step.kind.split(".")))
+        edits = tuple(_on_one_row(e, len(listing.steps)) for e in unit.edits)
+        if is_dict(prior):
+            made: dict[str, Json] = {**prior, **row}
+        else:
+            made = {**stored, **row}
+            edits = tuple(
+                Add(e.path, {**stored, **e.item}, e.after)
+                if isinstance(e, Add) and e.path == listing and is_dict(e.item)
+                else e
+                for e in edits
+            )
+        self.rows[object_id] = stored
+        sent = stored_objects({step.kind: [made]})
+        now = stored_objects({step.kind: [stored]})
+        return check(OBJECTS, edits, sent, now, Scope())
+
+    async def create(self, step: CreateStep) -> Sent:
+        params = self.filled(step.params)
+        found = _unsent(params)
+        if found:
+            raise UnsentValues(found)
+        held = cast("dict[str, Json]", params)
+        if step.op == "delete":
+            if step.kind == "profile":
+                answer: Json = _dumped(
+                    await self.client.delete_enterprise_profile(
+                        DeleteConfiguration.model_validate(self.with_enterprise(held))
+                    )
+                )
+            else:
+                await self.client.delete_edge(
+                    DeleteEdge.model_validate(self.with_enterprise(held))
+                )
+                answer = None
+            return Sent(step, answer, None)
+        if step.kind == "profile":
+            profile = CreateProfile.model_validate(self.with_enterprise(held))
+            made = await self.client.create_enterprise_profile(profile)
+            read = await self.client.get_configuration(
+                GetConfiguration(id_=made.id_, enterprise_id=self.enterprise_id)
+            )
+            return Sent(step, _dumped(read), None)
+        edge = CreateEdge.model_validate(held)
+        edge.enterprise_id = self.enterprise_id
+        provisioned = await self.client.create_edge(edge)
+        read_edge = await self.client.get_edge(
+            GetEdge(id_=provisioned.id_, enterprise_id=self.enterprise_id)
+        )
+        answer = _dumped(read_edge)
+        if is_dict(answer):
+            answer = {**answer, "activationKey": provisioned.activation_key}
+        return Sent(step, answer, None)
+
+
+async def _send_rounds(
+    sender: _Sender, rounds: Sequence[Sequence[SaveStep]]
+) -> tuple[
+    tuple[Sent, ...],
+    tuple[SaveStep, BaseException] | None,
+    tuple[SaveStep, ...],
+    tuple[str, ...],
+]:
+    steps = [step for each in rounds for step in each]
+    round_of = [n for n, each in enumerate(rounds) for _ in each]
+    failed: tuple[SaveStep, BaseException] | None = None
+    not_sent: list[SaveStep] = []
+    stale: list[str] = []
+    held_back: set[str] = set()
+    waiting: set[str] = set()
+    unsent_rounds: set[int] = set()
+    for number, step in enumerate(steps):
+        unit = sender.unit_of(step)
+        if unit is not None and unit in held_back and unit not in stale:
+            stale.append(unit)
+        if (
+            failed is not None
+            or unit in held_back
+            or unit in waiting
+            or (
+                not isinstance(step, ModuleStep)
+                and any(r < round_of[number] for r in unsent_rounds)
+            )
+        ):
+            not_sent.append(step)
+            unsent_rounds.add(round_of[number])
+            continue
+        try:
+            done = await sender.send(number, step)
+        except _NotSendable:
+            not_sent.append(step)
+            unsent_rounds.add(round_of[number])
+            if unit is not None:
+                waiting.add(unit)
+            continue
+        except Exception as error:  # noqa: BLE001 (any failure stops the save, and is reported)
+            failed = (step, error)
+            continue
+        sender.sent[number] = done
+        checked = done.checked
+        if (
+            unit is not None
+            and checked is not None
+            and (checked.lost or checked.server)
+        ):
+            held_back.add(unit)
+            unsent_rounds.add(round_of[number])
+    return (
+        tuple(sender.sent[n] for n in sorted(sender.sent)),
+        failed,
+        tuple(not_sent),
+        tuple(stale),
+    )
 
 
 def _summary(
@@ -624,53 +1048,263 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
     )
     if refusals(chosen.plan.findings):
         return SaveResult((), None, (), (), chosen.plan.findings, layer)
-    steps = _steps(chosen)
-    rounds = [n for n, each in enumerate(chosen.plan.rounds) for _ in each]
-    sender = _Sender(client, target, chosen, steps, secrets=secrets)
-    failed: tuple[Step, BaseException] | None = None
-    not_sent: list[Step] = []
-    stale: list[str] = []
-    held_back: set[str] = set()
-    waiting: set[str] = set()
-    unsent_rounds: set[int] = set()
-    for number, step in enumerate(steps):
-        module = step.module if isinstance(step, ModuleStep) else None
-        if module in held_back and module not in stale:
-            stale.append(module)
-        if (
-            failed is not None
-            or module in held_back
-            or module in waiting
-            or (module is None and any(r < rounds[number] for r in unsent_rounds))
-        ):
-            not_sent.append(step)
-            unsent_rounds.add(rounds[number])
-            continue
-        try:
-            done = await sender.send(number, step)
-        except _NotSendable:
-            not_sent.append(step)
-            unsent_rounds.add(rounds[number])
-            if module is not None:
-                waiting.add(module)
-            continue
-        except Exception as error:  # noqa: BLE001 (any failure stops the save, and is reported)
-            failed = (step, error)
-            continue
-        sender.sent[number] = done
-        checked = done.checked
-        if (
-            module is not None
-            and checked is not None
-            and (checked.lost or checked.server)
-        ):
-            held_back.add(module)
-            unsent_rounds.add(rounds[number])
-    return SaveResult(
-        tuple(sender.sent[n] for n in sorted(sender.sent)),
-        failed,
-        tuple(not_sent),
-        tuple(stale),
-        chosen.plan.findings,
-        layer,
+    part = _Part(target, chosen.configuration_id, chosen.units)
+    sender = _Sender(
+        client, {part.configuration_id: part}, part.configuration_id, secrets=secrets
     )
+    sent, failed, not_sent, stale = await _send_rounds(sender, chosen.plan.rounds)
+    return SaveResult(sent, failed, not_sent, stale, chosen.plan.findings, layer)
+
+
+def _save_parts(planned: SavePlan) -> dict[int, _Part]:
+    found: dict[int, _Part] = {}
+    for target, part in zip(planned.targets, planned.parts, strict=True):
+        found[part.configuration_id] = _Part(target, part.configuration_id, part.units)
+    return found
+
+
+def _save_steps(planned: SavePlan) -> tuple[SaveStep, ...]:
+    return tuple(step for each in planned.plan.rounds for step in each)
+
+
+def _configuration_of(step: ModuleStep, first: int) -> int:
+    held = step.configuration_id
+    return held if isinstance(held, int) else first
+
+
+def _unit_name(step: ModuleStep) -> str:
+    held = step.configuration_id
+    return step.module if held is None else f"configurations[{held}].{step.module}"
+
+
+def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
+    parts = _save_parts(planned)
+    first = next(iter(parts), 0)
+    data = {
+        (config, name): unit.raw
+        for config, part in parts.items()
+        for name, unit in part.units.items()
+    }
+    found: list[tuple[str, object]] = []
+    for step in _save_steps(planned):
+        match step:
+            case CallStep():
+                about = (step.method, step.params, step.key, step.enable)
+                found.append((ROLE_UNIT, about))
+            case ObjectStep():
+                found.append((step.unit, (step.op, step.id, step.row)))
+            case CreateStep():
+                found.append((step.unit, (step.op, step.params)))
+            case ModuleStep():
+                config = _configuration_of(step, first)
+                part = parts.get(config)
+                layer = "profile" if part is None else part.layer
+                scope = Scope(layer, step.module)
+                key = (config, step.module)
+                edits = diff(_root(step.module), data.get(key, {}), step.data, scope)
+                data[key] = step.data
+                found.append((_unit_name(step), (step.insert, edits, step.refs)))
+    return found
+
+
+def _save_differences(fresh: SavePlan, held: SavePlan) -> tuple[Finding, ...]:
+    now, then = _save_summary(fresh), _save_summary(held)
+    units = dict.fromkeys(unit for unit, _ in (*then, *now))
+    return tuple(
+        _changed(unit)
+        for unit in units
+        if [s for u, s in now if u == unit] != [s for u, s in then if u == unit]
+    )
+
+
+def _object_steps(planned: SavePlan) -> list[ObjectStep]:
+    return [s for s in _save_steps(planned) if isinstance(s, ObjectStep)]
+
+
+async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list[str]:
+    steps = _object_steps(planned)
+    if not steps:
+        return []
+    kinds = {step.kind for step in steps}
+    now = await read_objects(client, planned.enterprise_id, kinds)
+    then = stored_rows(planned.objects) or {}
+    changed: list[str] = []
+    for step in steps:
+        rows_now = [r for r in now.get(step.kind, ()) if is_dict(r)]
+        rows_then = [r for r in then.get(step.kind, []) if is_dict(r)]
+        if isinstance(step.id, int):
+            held = next((r for r in rows_then if r.get("id") == step.id), None)
+            found = next((r for r in rows_now if r.get("id") == step.id), None)
+            if (
+                held is None
+                or found is None
+                or found.get("version") != held.get("version")
+                or not same_json(found.get("data"), held.get("data"))
+            ):
+                changed.append(step.unit)
+        elif step.op == "insert" and is_dict(step.row):
+            known = [r.get("id") for r in rows_then]
+            name = step.row.get("name")
+            if any(
+                r.get("name") == name and r.get("id") not in known for r in rows_now
+            ):
+                changed.append(step.unit)
+    return changed
+
+
+async def _save_guarded(
+    client: VcoClientProtocol,
+    planned: SavePlan,
+    *,
+    expect: SavePlan | None,
+    changed_since: ChangedSince,
+    replan: Callable[[], Awaitable[SavePlan]] | None,
+) -> SavePlan:
+    parts = _save_parts(planned)
+    first = next(iter(parts), 0)
+    steps = _save_steps(planned)
+    changed: list[str] = []
+    for config, part in parts.items():
+        mine = tuple(
+            s
+            for s in steps
+            if isinstance(s, ModuleStep) and _configuration_of(s, first) == config
+        )
+        plan = ConfigurationPlan(Plan((mine,), ()), part.units, config)
+        found = await changed_since(client, part.target, plan)
+        written = _written(plan) if found is None else found
+        changed.extend(
+            _unit_name(next(s for s in mine if s.module == module))
+            for module in sorted(written)
+        )
+    changed.extend(await _objects_changed(client, planned))
+    chosen = planned
+    if changed:
+        if replan is None:
+            raise PlanChanged(tuple(_changed(unit) for unit in changed), None)
+        chosen = await replan()
+    if chosen is not planned or expect is not None:
+        found_differences = _save_differences(chosen, expect or planned)
+        if found_differences:
+            raise PlanChanged(found_differences, chosen)
+    return chosen
+
+
+def _released(planned: SavePlan) -> tuple[frozenset[int], frozenset[int]]:
+    first = next(iter(_save_parts(planned)), 0)
+    configurations = {
+        _configuration_of(s, first)
+        for s in _save_steps(planned)
+        if isinstance(s, ModuleStep)
+    }
+    edges: set[int] = set()
+    for step in _save_steps(planned):
+        if (
+            isinstance(step, CreateStep)
+            and step.op == "delete"
+            and is_dict(step.params)
+        ):
+            held = step.params.get("id")
+            if isinstance(held, int):
+                (configurations if step.kind == "profile" else edges).add(held)
+    return frozenset(configurations), frozenset(edges)
+
+
+def _holds_segment(part: _Part, number: Json) -> bool:
+    for unit in part.units.values():
+        entries = unit.raw.get("segments") if is_dict(unit.raw) else None
+        for entry in entries if is_list(entries) else []:
+            held = entry.get("segment") if is_dict(entry) else None
+            if is_dict(held) and held.get("segmentId") == number:
+                return True
+    return False
+
+
+async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding, ...]:
+    configurations, edges = _released(planned)
+    parts = _save_parts(planned)
+    stored = stored_rows(planned.objects) or {}
+    found: list[Finding] = []
+    for step in _object_steps(planned):
+        if step.op != "delete" or not isinstance(step.id, int):
+            continue
+        if not OBJECT_KINDS[step.kind].usage:
+            continue
+        users = await object_usage(client, planned.enterprise_id, step.kind, step.id)
+        if OBJECT_KINDS[step.kind].family == "segment":
+            row = next(
+                (
+                    r
+                    for r in stored.get(step.kind, [])
+                    if is_dict(r) and r.get("id") == step.id
+                ),
+                None,
+            )
+            data = row.get("data") if is_dict(row) else None
+            number = data.get("segmentId") if is_dict(data) else None
+            freed = sum(
+                1
+                for config, part in parts.items()
+                if config in configurations and _holds_segment(part, number)
+            )
+            left = [
+                u
+                for u in users
+                if is_dict(u)
+                and isinstance(count := u.get("profileCount"), int)
+                and count > freed
+            ]
+        else:
+            left = [
+                u
+                for u in users
+                if not (
+                    is_dict(u)
+                    and (
+                        u.get("configurationId", u.get("id")) in configurations
+                        or u.get("edgeId") in edges
+                    )
+                )
+            ]
+        if left:
+            about: dict[str, Json] = {"users": list(left)}
+            unit = Path((FieldStep(step.unit),))
+            found.append(Finding(unit, Path(()), "object_in_use", "refusal", about))
+    return tuple(found)
+
+
+async def send_save(
+    client: VcoClientProtocol,
+    planned: SavePlan,
+    *,
+    expect: SavePlan | None = None,
+    changed_since: ChangedSince = versions_changed,
+    replan: Callable[[], Awaitable[SavePlan]] | None = None,
+) -> SaveResult:
+    """Send a save's rounds in order, check each write, stop at a failed step."""
+    layer = planned.parts[0].kind if planned.parts else "profile"
+    if refusals(planned.plan.findings):
+        return SaveResult((), None, (), (), planned.plan.findings, layer)
+    chosen = await _save_guarded(
+        client, planned, expect=expect, changed_since=changed_since, replan=replan
+    )
+    findings = (*chosen.plan.findings, *await _in_use(client, chosen))
+    if refusals(findings):
+        return SaveResult((), None, (), (), findings, layer)
+    parts = _save_parts(chosen)
+    sender = _Sender(
+        client,
+        parts,
+        next(iter(parts), 0),
+        qualified=True,
+        enterprise=chosen.enterprise_id,
+        objects=break_name_cycles(chosen.objects).units,
+        rows={
+            cast("int", row.get("id")): row
+            for held in (stored_rows(chosen.objects) or {}).values()
+            for row in held
+            if is_dict(row) and isinstance(row.get("id"), int)
+        },
+    )
+    sent, failed, not_sent, stale = await _send_rounds(sender, chosen.plan.rounds)
+    return SaveResult(sent, failed, not_sent, stale, findings, layer)

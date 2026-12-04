@@ -1,8 +1,8 @@
 """An enterprise's objects, records and configurations read, and their save planned."""
 
 import uuid
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, fields, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import fields, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
@@ -10,13 +10,8 @@ from pydantic import MISSING
 
 from pyvelo.client.engine_save import ConfigurationRead, read_configuration
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
-from pyvelo.client.enums.enterprise import (
-    EnterpriseNetworkSegmentsParamsWith,
-    EnterpriseServicesParamsWith,
-    EnterpriseServiceType,
-    ObjectGroupType,
-)
-from pyvelo.client.plan_send import ModuleTarget
+from pyvelo.client.object_reads import read_objects
+from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     Configuration,
@@ -27,9 +22,6 @@ from pyvelo.client.schemas.edge import Site
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdgeListItem,
-    GetEnterpriseNetworkSegments,
-    GetEnterpriseServices,
-    GetObjectGroups,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
@@ -42,17 +34,15 @@ from pyvelo.core.identity import (
     NetworkServiceIdentity,
     SegmentIdentity,
 )
-from pyvelo.engine.creates import CreatePlan, plan_creates
-from pyvelo.engine.emit import SaveStep
+from pyvelo.engine.creates import plan_creates
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json, is_dict
-from pyvelo.engine.minted import Minted, mint
+from pyvelo.engine.minted import mint
 from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan, plan_objects, stored_objects
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
-from pyvelo.engine.schedule import Plan
 
 _PRELOADED: Final = (SegmentIdentity, NetworkServiceIdentity)
 _NO_CONFIGURATIONS: Final[Mapping[ModuleTarget, Mapping[str, Json]]] = MappingProxyType(
@@ -62,85 +52,6 @@ _NO_CONFIGURATIONS: Final[Mapping[ModuleTarget, Mapping[str, Json]]] = MappingPr
 
 def _enterprise(enterprise_id: int | None) -> int | MISSING:
     return MISSING if enterprise_id is None else enterprise_id
-
-
-async def _rows_of(
-    client: VcoClientProtocol, enterprise_id: int | None, kind: str
-) -> list[Json]:
-    held = OBJECT_KINDS[kind]
-    if held.family == "service":
-        services = GetEnterpriseServices(
-            type_=EnterpriseServiceType(held.type_text),
-            enterprise_id=_enterprise(enterprise_id),
-        )
-        return cast("list[Json]", await client.get_enterprise_service_rows(services))
-    if held.family == "object_group":
-        groups = GetObjectGroups(
-            type_=ObjectGroupType(held.type_text),
-            enterprise_id=_enterprise(enterprise_id),
-        )
-        return cast("list[Json]", await client.get_object_group_rows(groups))
-    segments = GetEnterpriseNetworkSegments(enterprise_id=_enterprise(enterprise_id))
-    return cast(
-        "list[Json]", await client.get_enterprise_network_segment_rows(segments)
-    )
-
-
-async def read_objects(
-    client: VcoClientProtocol, enterprise_id: int | None, kinds: Collection[str]
-) -> Mapping[str, tuple[Json, ...]]:
-    """One listing per kind of *kinds*, each row as the VCO answered it."""
-    return {
-        kind: tuple(await _rows_of(client, enterprise_id, kind))
-        for kind in OBJECT_KINDS
-        if kind in kinds
-    }
-
-
-async def object_usage(
-    client: VcoClientProtocol, enterprise_id: int | None, kind: str, object_id: int
-) -> tuple[Json, ...]:
-    """The users the VCO reports of one object; ``()`` for a kind it reports none of."""
-    held = OBJECT_KINDS[kind]
-    if held.family == "service":
-        request = GetEnterpriseServices(
-            type_=EnterpriseServiceType(held.type_text),
-            with_=[
-                EnterpriseServicesParamsWith.CONFIGURATION,
-                EnterpriseServicesParamsWith.EDGE_USAGE,
-            ],
-            enterprise_id=_enterprise(enterprise_id),
-        )
-        for row in await client.get_enterprise_service_rows(request):
-            if row.get("id") == object_id:
-                users = [
-                    *(row.get("configuration") or []),
-                    *(row.get("edgeUsage") or []),
-                ]
-                return tuple(cast("list[Json]", users))
-        return ()
-    if held.family == "segment":
-        segments = GetEnterpriseNetworkSegments(
-            with_=[EnterpriseNetworkSegmentsParamsWith.PROFILE_COUNT],
-            enterprise_id=_enterprise(enterprise_id),
-        )
-        for row in await client.get_enterprise_network_segment_rows(segments):
-            count = row.get("profileCount")
-            if row.get("id") == object_id and isinstance(count, int) and count:
-                return ({"id": object_id, "profileCount": count},)
-    return ()
-
-
-@dataclass(frozen=True)
-class SavePlan:
-    """A planned enterprise save: its rounds and everything they were planned from."""
-
-    plan: Plan[SaveStep]
-    parts: tuple[ConfigurationPart, ...]
-    objects: ObjectPlan
-    creates: CreatePlan | None
-    minted: Minted
-    enterprise_id: int | None
 
 
 def _joined(facts: Sequence[Facts]) -> Facts:
@@ -326,4 +237,5 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         create_plan,
         mint(object_plan, create_plan),
         enterprise_id,
+        tuple(configurations),
     )

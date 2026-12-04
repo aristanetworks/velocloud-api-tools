@@ -1,0 +1,370 @@
+from typing import Any, Final
+
+import pytest
+from enterprise_helpers import (
+    P1,
+    P2,
+    PRIMARY,
+    SERVERS,
+    enterprise_client,
+    insert_dns,
+    provider_document,
+)
+from hub_helpers import HUB_A, HUB_B, Hub
+from pyvelo.client.enterprise_reads import plan_enterprise_save
+from pyvelo.client.plan_send import ModuleTarget, PlanChanged, SavePlan, send_save
+from pyvelo.client.schemas.enterprise import (
+    EnterpriseServiceFields,
+    UpdateEnterpriseService,
+)
+from pyvelo.engine.findings import refusals
+from pyvelo.engine.json import Json
+from pyvelo.testing import MockVcoClient
+from segment_helpers import GUEST
+
+WRITES: Final = frozenset(
+    {
+        "enterprise/insertEnterpriseService",
+        "enterprise/updateEnterpriseService",
+        "enterprise/deleteEnterpriseService",
+        "enterprise/insertObjectGroup",
+        "enterprise/updateObjectGroup",
+        "enterprise/deleteObjectGroup",
+        "enterprise/insertEnterpriseNetworkSegment",
+        "enterprise/updateEnterpriseNetworkSegment",
+        "enterprise/deleteEnterpriseNetworkSegment",
+        "configuration/cloneEnterpriseTemplate",
+        "configuration/deleteConfiguration",
+        "configuration/updateConfigurationModule",
+        "configuration/insertConfigurationModule",
+        "edge/edgeProvision",
+        "edge/deleteEdge",
+    }
+)
+
+
+def _writes(client: MockVcoClient) -> list[tuple[str, dict[str, Any]]]:
+    return [
+        (method, params)
+        for method, params in client.store.requests
+        if method in WRITES or "EdgeFor" in method or "ClusterFor" in method
+    ]
+
+
+def _dns_rows(client: MockVcoClient) -> dict[str, dict[str, Any]]:
+    return {
+        o["name"]: o
+        for o in client.store.objects.values()
+        if o["object"] == "NETWORK_SERVICE" and o["type"] == "dns"
+    }
+
+
+async def _plan(
+    client: MockVcoClient,
+    *,
+    objects: Json | None = None,
+    creates: Json | None = None,
+    configurations: dict[ModuleTarget, dict[str, Json]] | None = None,
+) -> SavePlan:
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        objects=objects,
+        creates=creates,
+        configurations=configurations or {},
+    )
+    assert refusals(planned.plan.findings) == ()
+    return planned
+
+
+async def _use(client: MockVcoClient, config: int, name: str) -> None:
+    planned = await _plan(
+        client,
+        configurations={ModuleTarget(profile_id=config): provider_document(name)},
+    )
+    assert (await send_save(client, planned)).ok
+
+
+async def test_a_dns_service_created_and_used_by_a_profile_saves_in_order_and_then_plans_nothing() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    objects: Json = {"services": {"dns": {"Branch DNS": dict(SERVERS)}}}
+    configurations = {ModuleTarget(profile_id=P1): provider_document("Branch DNS")}
+    planned = await _plan(client, objects=objects, configurations=configurations)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    (insert, write) = _writes(client)
+    assert insert[0] == "enterprise/insertEnterpriseService"
+    assert (insert[1]["name"], insert[1]["data"]) == ("Branch DNS", SERVERS)
+    assert write[0] == "configuration/updateConfigurationModule"
+    made = _dns_rows(client)["Branch DNS"]
+    (row,) = write[1]["_update"]["refs"][PRIMARY]
+    assert row["enterpriseObjectId"] == made["id"]
+    segment = write[1]["_update"]["data"]["segments"][0]
+    assert segment["dns"]["primaryProvider"] == {"ref": PRIMARY}
+    stored = client.store.rows[P1 + 10]["refs"][PRIMARY]
+    assert stored["logicalId"] == made["logicalId"]
+    again = await _plan(client, objects=objects, configurations=configurations)
+    assert again.plan.rounds == ()
+
+
+def _guest_with_hub(hub: Hub) -> dict[str, Json]:
+    hubs: Json = {hub.logical_id: {"_op": "add", "name": hub.name, "type": "edgeHub"}}
+    vpn: Json = {"enabled": True, "hub_edges": {"enabled": True, "vpn_hubs": hubs}}
+    return {"deviceSettings": {"segments": {GUEST[1]: {"_op": "add", "vpn": vpn}}}}
+
+
+def _guest_holds(hub: Hub) -> dict[str, Json]:
+    hubs: Json = {hub.logical_id: {"name": hub.name, "type": "edgeHub"}}
+    vpn: Json = {"enabled": True, "hub_edges": {"enabled": True, "vpn_hubs": hubs}}
+    return {"deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}}
+
+
+async def test_two_profiles_each_using_the_others_edge_as_hub_save_in_one_run_and_then_plan_nothing() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    for hub, profile, edge_config in ((HUB_A, P1, 70), (HUB_B, P2, 80)):
+        client.store.add_edge(hub.id, logical_id=hub.logical_id, name=hub.name)
+        client.store.add_configuration(
+            {"id": edge_config, "name": "Edge Specific Profile", "modules": []}
+        )
+        client.store.add_stack(edge_config, profile, edge_id=hub.id)
+    planned = await _plan(
+        client,
+        configurations={
+            ModuleTarget(profile_id=P1): _guest_with_hub(HUB_B),
+            ModuleTarget(profile_id=P2): _guest_with_hub(HUB_A),
+        },
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    methods = [m for m, _ in _writes(client)]
+    assert methods.count("edge/enableEdgeForEdgeHub") == 2
+    assert methods[-2:] == ["configuration/updateConfigurationModule"] * 2
+    for config, hub in ((P1, HUB_B), (P2, HUB_A)):
+        data = client.store.rows[config + 10]["data"]
+        (guest,) = [
+            s for s in data["segments"] if s["segment"]["segmentId"] == GUEST[0]
+        ]
+        assert [h["logicalId"] for h in guest["vpn"]["edgeToEdgeHub"]["vpnHubs"]] == [
+            hub.logical_id
+        ]
+    again = await _plan(
+        client,
+        configurations={
+            ModuleTarget(profile_id=P1): _guest_holds(HUB_B),
+            ModuleTarget(profile_id=P2): _guest_holds(HUB_A),
+        },
+    )
+    assert again.plan.rounds == ()
+
+
+async def test_two_dns_services_swap_names_through_a_temporary_name() -> None:
+    client = enterprise_client()
+    a = await insert_dns(client, "A")
+    b = await insert_dns(client, "B")
+    logical = {o["id"]: o["logicalId"] for o in client.store.objects.values()}
+    objects: Json = {
+        "services": {
+            "dns": {"A": {"logicalId": logical[b]}, "B": {"logicalId": logical[a]}}
+        }
+    }
+    planned = await _plan(client, objects=objects)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    sent = [(p["id"], p["_update"]["name"]) for _, p in _writes(client)]
+    assert sent == [(a, f"A ~{logical[a][:8]}"), (b, "A"), (a, "B")]
+    rows = _dns_rows(client)
+    assert (rows["A"]["id"], rows["B"]["id"]) == (b, a)
+    assert all(s.checked is not None and not s.checked.lost for s in result.sent)
+    again = await _plan(client, objects=objects)
+    assert again.plan.rounds == ()
+
+
+async def test_a_renamed_service_in_use_sends_one_update_and_then_plans_nothing() -> (
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    await _use(client, P1, "Corp")
+    renamed: Json = {"services": {"dns": {"Corp 2": {"_was": ["Corp"]}}}}
+    planned = await _plan(client, objects=renamed)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    ((method, params),) = _writes(client)
+    assert (method, params["_update"]["name"]) == (
+        "enterprise/updateEnterpriseService",
+        "Corp 2",
+    )
+    again = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp 2": dict(SERVERS)}}},
+        configurations={ModuleTarget(profile_id=P1): provider_document("Corp 2")},
+    )
+    assert again.plan.rounds == ()
+
+
+async def test_a_delete_of_a_service_a_profile_not_in_the_save_uses_is_refused_before_anything_is_sent() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    object_id = await insert_dns(client, "Corp")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client, objects={"services": {"dns": {"Corp": {"_op": "delete"}}}}
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
+    (refused,) = refusals(result.findings)
+    assert refused.rule == "object_in_use"
+    users: Any = refused.data["users"]
+    assert [(u["id"], u["moduleId"]) for u in users] == [(P1, P1 + 10)]
+    assert object_id in {o["id"] for o in client.store.objects.values()}
+
+
+async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() -> None:
+    client = enterprise_client((P1, "P1"))
+    corp = await insert_dns(client, "Corp")
+    branch = await insert_dns(client, "Branch")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp": {"_op": "delete"}}}},
+        configurations={ModuleTarget(profile_id=P1): provider_document("Branch")},
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    (write, delete) = _writes(client)
+    assert write[0] == "configuration/updateConfigurationModule"
+    (row,) = write[1]["_update"]["refs"][PRIMARY]
+    assert row["enterpriseObjectId"] == branch
+    assert delete == ("enterprise/deleteEnterpriseService", {"id": corp})
+    assert "Corp" not in _dns_rows(client)
+
+
+async def test_a_dns_update_of_its_servers_reads_back_with_derived_keys_and_plans_nothing() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    _ = await insert_dns(client, "Corp")
+    assert _dns_rows(client)["Corp"]["data"]["primary"] == "10.0.0.1"
+    servers: Json = {"isPrivate": False, "ipv4Servers": ["10.0.0.9", "10.0.0.8"]}
+    objects: Json = {"services": {"dns": {"Corp": servers}}}
+    planned = await _plan(client, objects=objects)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    ((_, params),) = _writes(client)
+    sent = params["_update"]["data"]
+    assert "primary" not in sent
+    assert "secondary" not in sent
+    data = _dns_rows(client)["Corp"]["data"]
+    assert (data["primary"], data["secondary"]) == ("10.0.0.9", "10.0.0.8")
+    (done,) = result.sent
+    assert done.checked is not None
+    assert (done.checked.lost, done.checked.server) == ((), ())
+    again = await _plan(client, objects=objects)
+    assert again.plan.rounds == ()
+
+
+async def test_an_insert_whose_answer_was_lost_is_found_by_name_and_not_inserted_again() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    objects: Json = {"services": {"dns": {"Corp": dict(SERVERS)}}}
+    planned = await _plan(client, objects=objects)
+    client.store.lose_answers = {1}
+    _ = await send_save(client, planned)
+    again = await _plan(client, objects=objects)
+    _ = await send_save(client, again)
+    inserts = [
+        m for m, _ in client.store.requests if m == "enterprise/insertEnterpriseService"
+    ]
+    assert inserts == ["enterprise/insertEnterpriseService"]
+    assert again.plan.rounds == ()
+    assert list(_dns_rows(client)) == ["Corp"]
+
+
+async def test_an_object_changed_by_another_writer_after_the_plan_refuses_the_save_with_the_fresh_plan() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    object_id = await insert_dns(client, "Corp")
+    objects: Json = {"services": {"dns": {"Corp": {"ipv4Servers": ["10.0.0.9"]}}}}
+    planned = await _plan(client, objects=objects)
+    _ = await client.update_enterprise_service(
+        UpdateEnterpriseService(
+            id_=object_id,
+            update=EnterpriseServiceFields(
+                data={"isPrivate": True, "ipv4Servers": ["10.0.0.1"]}
+            ),
+        )
+    )
+    client.store.requests.clear()
+
+    async def replan() -> SavePlan:
+        return await _plan(client, objects=objects)
+
+    with pytest.raises(PlanChanged) as raised:
+        _ = await send_save(client, planned, replan=replan)
+    assert _writes(client) == []
+    assert isinstance(raised.value.fresh, SavePlan)
+    assert [f.rule for f in raised.value.findings] == ["plan_changed"]
+    with pytest.raises(PlanChanged) as unplanned:
+        _ = await send_save(client, planned)
+    assert unplanned.value.fresh is None
+    assert _writes(client) == []
+
+
+async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
+    client = enterprise_client((P1, "P1"))
+    client.store.object_store.template = P1
+    client.store.object_store.licenses = [
+        {"id": 9, "licenseId": 90, "sku": "SKU-1", "name": "Standard"}
+    ]
+    creates: Json = {
+        "profiles": {"Branch": {"description": "new branch"}},
+        "edges": {
+            "Store-9": {"profile": "Branch", "model": "edge6X0", "license": "Standard"}
+        },
+    }
+    planned = await _plan(client, creates=creates)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    (clone, provision) = _writes(client)
+    assert clone == (
+        "configuration/cloneEnterpriseTemplate",
+        {"name": "Branch", "description": "new branch"},
+    )
+    (profile,) = [
+        c for c in client.store.configurations.values() if c["name"] == "Branch"
+    ]
+    assert provision[0] == "edge/edgeProvision"
+    assert provision[1]["configurationId"] == profile["id"]
+    assert (provision[1]["name"], provision[1]["edgeLicenseId"]) == ("Store-9", 9)
+    (edge,) = [e for e in client.store.edges.values() if e["name"] == "Store-9"]
+    again = await _plan(client, creates=creates)
+    assert again.plan.rounds == ()
+    gone: Json = {
+        "profiles": {"Branch": {"_op": "delete"}},
+        "edges": {"Store-9": {"_op": "delete"}},
+    }
+    deleting = await _plan(client, creates=gone)
+    client.store.requests.clear()
+    assert (await send_save(client, deleting)).ok
+    assert _writes(client) == [
+        ("edge/deleteEdge", {"id": edge["id"]}),
+        ("configuration/deleteConfiguration", {"id": profile["id"]}),
+    ]
+    assert edge["id"] not in client.store.edges
+    assert profile["id"] not in client.store.configurations

@@ -177,6 +177,7 @@ class InsertEnterpriseService(VcoModel):
     type_: Annotated[str, Alias("type")]
     name: str
     data: dict[str, Any]
+    description: str | None | MISSING = MISSING
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING

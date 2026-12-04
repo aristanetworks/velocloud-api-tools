@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigZscalerIpsec,
 )
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Edit, EditError, Set, apply, diff, diff_at
+from pyvelo.engine.diff import Edit, EditError, Locator, Set, apply, diff, diff_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -38,6 +38,7 @@ from pyvelo.engine.normalize import (
     is_readded,
     new_item_id_field,
 )
+from pyvelo.engine.objects import stored_objects
 from pyvelo.engine.pairing import (
     index_of,
     item_step,
@@ -63,6 +64,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
+    OBJECTS_ROOT,
     ByValue,
     Field,
     Keyed,
@@ -112,7 +114,9 @@ from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
 __all__ = [
     "LAW_MODULES",
     "MUTATIONS",
+    "OBJECT_LAW_KINDS",
     "PROPERTY_SETTINGS",
+    "ObjectCase",
     "cases_of_two",
     "choice_cases",
     "choice_documents",
@@ -125,6 +129,7 @@ __all__ = [
     "edited",
     "generate",
     "key_scalars",
+    "object_cases",
     "opaque_json",
     "patches",
     "paths",
@@ -1577,3 +1582,101 @@ def three_way_cases(
             after, now = edited
     event("drift" if now is not None else "no drift")
     return root, ctx, before, after, applied if now is None else now, now is not None
+
+
+OBJECT_LAW_KINDS: Final = (
+    "services.dns",
+    "services.prefixTag",
+    "object_groups.address",
+)
+_OBJECT_NAMES: Final = ("Corp", "Branch", "Lab", "Guest DNS", "corp")
+_ADDRESSES: Final = ("10.0.0.1", "10.0.0.2", "192.168.1.1", "172.16.0.9")
+
+
+@dataclasses.dataclass(frozen=True)
+class ObjectCase:
+    stored: Mapping[str, tuple[dict[str, Json], ...]]
+    document: Json
+    provider: str | None
+
+
+def _object_data(kind: str) -> st.SearchStrategy[Json]:
+    if kind == "services.dns":
+        dns: st.SearchStrategy[Any] = st.fixed_dictionaries(
+            {
+                "isPrivate": st.booleans(),
+                "ipv4Servers": st.lists(
+                    st.sampled_from(_ADDRESSES), min_size=1, max_size=2, unique=True
+                ),
+            }
+        )
+        return dns
+    if kind == "services.prefixTag":
+        return st.just({})
+    entry = st.fixed_dictionaries(
+        {
+            "ip": st.sampled_from(_ADDRESSES),
+            "mask": st.sampled_from(["255.255.255.0", "255.0.0.0"]),
+            "rule_type": st.just("netmask"),
+        }
+    )
+    groups: st.SearchStrategy[Any] = st.lists(
+        entry, min_size=1, max_size=3, unique_by=lambda e: e["ip"]
+    )
+    return groups
+
+
+def _selectors(kind: str, rows: list[dict[str, Json]]) -> list[str]:
+    root = schema_of(OBJECTS_ROOT)
+    steps = Path(tuple(FieldStep(s) for s in kind.split(".")))
+    items = cast("list[Json]", rows)
+    value = stored_objects({kind: items})
+    place = Locator(root, value, Scope()).place_at(steps)
+    assert place is not None
+    return [selector_of(place, items, at, Scope()) for at in range(len(rows))]
+
+
+@st.composite
+def object_cases(draw: st.DrawFn) -> ObjectCase:
+    stored: dict[str, tuple[dict[str, Json], ...]] = {}
+    document: dict[str, dict[str, dict[str, Json]]] = {}
+    ends: list[str] = []
+    for kind in OBJECT_LAW_KINDS:
+        names = draw(st.lists(st.sampled_from(_OBJECT_NAMES), max_size=3, unique=True))
+        rows = [{"name": name, "data": draw(_object_data(kind))} for name in names]
+        stored[kind] = tuple(rows)
+        stated: list[dict[str, Json]] = []
+        deleted: list[dict[str, Json]] = []
+        omitted: list[str] = []
+        for row in rows:
+            match draw(st.sampled_from(["keep", "change", "delete", "omit"])):
+                case "keep":
+                    stated.append(row)
+                case "change":
+                    stated.append({**row, "data": draw(_object_data(kind))})
+                case "delete":
+                    deleted.append(row)
+                case _:
+                    omitted.append(cast("str", row["name"]))
+        free = [n for n in _OBJECT_NAMES if n not in names]
+        added = (
+            draw(st.lists(st.sampled_from(free), max_size=2, unique=True))
+            if free
+            else []
+        )
+        stated.extend(
+            {"name": name, "data": draw(_object_data(kind))} for name in added
+        )
+        entries: dict[str, Json] = {}
+        for selector, row in zip(_selectors(kind, stated), stated, strict=True):
+            entries[selector] = {"data": row["data"]}
+        for selector in _selectors(kind, deleted):
+            entries[selector] = {"_op": "delete"}
+        if entries:
+            head, tail = kind.split(".", 1)
+            document.setdefault(head, {})[tail] = entries
+        if kind == "services.dns":
+            ends = [*(cast("str", row["name"]) for row in stated), *omitted]
+    provider = draw(st.none() | st.sampled_from(ends)) if ends else None
+    event(f"provider: {'named' if provider else 'none'}")
+    return ObjectCase(stored, cast("Json", document), provider)
