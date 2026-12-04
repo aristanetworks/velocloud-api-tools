@@ -45,6 +45,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.pairing import (
     ListKeys,
+    held_key,
     item_step,
     key_fields,
     key_of,
@@ -407,7 +408,8 @@ class _Writer:
                 here = field_place(here, named)
             if is_owned(here, self.scope):
                 return None
-        text = key_text(key)
+        held = held_key(place, b[j])
+        text = key_text(key if held is None else held)
         if (
             not writable_selector(place, text)
             or keys_b().selection(b, text).positions != (j,)

@@ -5,12 +5,20 @@ from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pydantic import MISSING
 from pydantic import Field as ModelField
+from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceSfpDsl,
 )
 from pyvelo.core import VcoModel
 from pyvelo.engine.diff import diff
-from pyvelo.engine.document import Context, DocumentError, document, nest, target
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    compose,
+    document,
+    nest,
+    target,
+)
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
@@ -20,6 +28,7 @@ from pyvelo.engine.schema import (
     Object,
     schema_of,
 )
+from pyvelo.engine.text import key_text
 
 from .document_support import PROFILE_QOS, QOS, RULES, built_rule, qos
 from .laws import judged
@@ -32,6 +41,7 @@ from .strategies import (
     reachable_edits,
     strip_secrets,
 )
+from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import rule
 
 UNSCOPED = Scope()
@@ -416,3 +426,52 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     doc = document(root, diff(root, s, t, scope), s, scope)
     judged()
     assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+
+
+_V6_ROUTE: Json = {
+    "destination": "2001:db8:1::",
+    "netmask": "",
+    "cidrPrefix": "64",
+    "gateway": "",
+    "wanInterface": "",
+}
+
+
+@pytest.mark.parametrize(
+    ("changed", "destination"),
+    [
+        ({"wanInterface": "GE3"}, "2001:db8:1::"),
+        ({"gateway": "2001:db8::fe"}, "2001:db8:1::"),
+        ({"wanInterface": "GE3"}, "2001:DB8:1:0::"),
+        ({"wanInterface": "GE3"}, "2001:db8:1::/64"),
+    ],
+    ids=["interface", "gateway", "uncompressed", "with a prefix"],
+)
+def test_a_v6_static_route_given_another_key_part_reads_back(
+    changed: dict[str, Json], destination: str
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    route = {**cast("dict[str, Json]", _V6_ROUTE), "destination": destination}
+    s = _ds(_seg(0, routes={"staticV6": [route]}))
+    t = _ds(_seg(0, routes={"staticV6": [{**route, **changed}]}))
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    ctx = Context(scope)
+    assert diff(root, t, target(root, doc, s, ctx=ctx), scope) == ()
+    assert diff(root, t, target(root, compose(root, doc, {}), s, ctx=ctx), scope) == ()
+    routes = _ds_at(doc, "segments", "S0", "routes", "staticV6")
+    new = {**route, **changed}
+    parts = tuple(
+        new[k] for k in ("destination", "cidrPrefix", "gateway", "wanInterface")
+    )
+    assert routes[key_text(cast("tuple[str, ...]", parts))] == {
+        **new,
+        "_position": "first",
+    }
+
+
+def _ds_at(value: Json, *keys: str) -> dict[str, Json]:
+    for key in keys:
+        assert isinstance(value, dict)
+        value = value[key]
+    assert isinstance(value, dict)
+    return value
