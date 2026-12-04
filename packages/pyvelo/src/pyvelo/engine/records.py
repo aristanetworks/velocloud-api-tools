@@ -62,6 +62,11 @@ MARKER_STATED = (
     "the VCO never reads this key and decides by presence; the engine sets it as "
     "the UI does when this object changes, so leave it out"
 )
+FLAG_CONTRADICTS = (
+    "the change would never reach the Edge while this object inherits from its "
+    "profile; state override: true or leave the flag out to make the object the "
+    "edge's own, or drop the change to keep it inherited"
+)
 
 
 type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]

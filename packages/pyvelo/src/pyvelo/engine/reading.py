@@ -126,6 +126,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    FLAG_CONTRADICTS,
     MARKER_STATED,
     Context,
     DocumentError,
@@ -829,7 +830,9 @@ class Reader:
             for flag in flags:
                 at = place.path.child(FieldStep(flag.wire))
                 if flag.wire in stated and result.get(flag.wire) is not True:
-                    raise DocumentError(at, "flag_contradicts")
+                    raise DocumentError(
+                        at, "flag_contradicts", {"why": FLAG_CONTRADICTS}
+                    )
         return turned
 
     def stubbed(
@@ -1146,7 +1149,9 @@ class Reader:
             return _KEEP
         if key is not None and states_false:
             raise DocumentError(
-                slot.here.path.child(FieldStep(key)), "flag_contradicts"
+                slot.here.path.child(FieldStep(key)),
+                "flag_contradicts",
+                {"why": FLAG_CONTRADICTS},
             )
         return layers.make_local(slot.named, new)
 

@@ -24,6 +24,7 @@ from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.layers import flag_fields
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.records import FLAG_CONTRADICTS
 from pyvelo.engine.schema import Field, Object, schema_of
 from pyvelo.engine.stated import stated
 
@@ -339,6 +340,7 @@ def test_a_selector_stated_false_beside_a_change_is_refused(selector: str) -> No
         read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
     assert raised.value.rule == "flag_contradicts"
     assert raised.value.path.steps[-1] == FieldStep("override")
+    assert raised.value.data == {"why": FLAG_CONTRADICTS}
 
 
 def test_a_subinterface_added_to_an_inherited_parent_leaves_the_parent_flag() -> None:
@@ -571,6 +573,7 @@ def test_a_stated_false_flag_an_edge_value_turns_on_is_refused() -> None:
         read_document(root, document, stored, ctx=Context(EDGE_QOS))
     at = COS_AT.child(FieldStep("override"))
     assert (raised.value.rule, raised.value.path) == ("flag_contradicts", at)
+    assert raised.value.data == {"why": FLAG_CONTRADICTS}
 
 
 def test_a_stated_false_flag_the_reading_leaves_false_is_no_change() -> None:
