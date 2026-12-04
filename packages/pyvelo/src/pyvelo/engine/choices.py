@@ -41,8 +41,8 @@ from pyvelo.engine.templates import (
     declaration,
     family_change_of,
     family_changed,
-    held_family,
     held_at,
+    held_family,
 )
 
 TABLE: Final[tuple[Declared, ...]] = (
@@ -1285,8 +1285,13 @@ def reach(place: Place, scope: Scope | None, fields: Fields, held: Value) -> Rea
     )
     if moved is None or not is_dict(held):
         return found
+    scope = scope or Scope()
     _, changed = family_changed(
-        place, scope or Scope(), held, moved, functools.partial(states, fields), held
+        place,
+        scope,
+        held,
+        (held_family(place, scope, held), moved),
+        functools.partial(states, fields),
     )
     return replace(found, places=found.places | {_path(place, s) for s in changed})
 

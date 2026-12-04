@@ -286,9 +286,8 @@ def family_changed(
     place: Place,
     scope: Scope,
     value: dict[str, Json],
-    family: str,
+    moved: tuple[str | None, str],
     stated: Callable[[Steps], bool],
-    stored: Value,
 ) -> tuple[dict[str, Json], tuple[Steps, ...]]:
     """The item with the keys another family holds dropped or reset, unless stated."""
     row = _declared(place, scope)
@@ -296,8 +295,9 @@ def family_changed(
     change = None if template is None else template.family_change
     if template is None or change is None:
         return value, ()
+    family = moved[1]
     puts = [
-        *_variant_values(template, held_family(place, scope, stored), family),
+        *_variant_values(template, *moved),
         *((steps, ABSENT) for steps in change.drop.get(family, ())),
         *change.reset.get(family, ()),
     ]

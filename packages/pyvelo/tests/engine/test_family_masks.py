@@ -103,4 +103,5 @@ def test_a_stored_rule_without_a_family_moves_from_ipv4(
     del _match(root, first)["ipVersion"]
     changed = nest(where, {"r": {"match": {"ipVersion": "IPv6"}}})
     match = _match(root, read_document(root, changed, first, ctx=ctx).value)
-    assert (match["ipVersion"], match["ssm"], match["dsm"]) == ("IPv6", V6_MASK, V6_MASK)
+    found = (match["ipVersion"], match["ssm"], match["dsm"])
+    assert found == ("IPv6", V6_MASK, V6_MASK)

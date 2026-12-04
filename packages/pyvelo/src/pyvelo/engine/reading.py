@@ -155,7 +155,7 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import MASK, is_mask, is_secret, unreferenced
 from pyvelo.engine.stated import places_at
-from pyvelo.engine.templates import family_changed, held_at, templated
+from pyvelo.engine.templates import family_changed, held_at, held_family, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 from pyvelo.engine.validate import RULE_REPAIRS, missing_required, too_many
 
@@ -825,9 +825,8 @@ class Reader:
             place,
             self.scope,
             result,
-            family,
+            (held_family(place, self.scope, stored), family),
             functools.partial(choices.states, fields),
-            stored,
         )
         return result
 
