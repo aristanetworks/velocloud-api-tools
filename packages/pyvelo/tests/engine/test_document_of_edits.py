@@ -11,8 +11,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.core import VcoModel
 from pyvelo.engine import layers
-from pyvelo.engine.annotations import LayerFlag
-from pyvelo.engine.diff import Remove, Set, diff, place_at
+from pyvelo.engine.diff import Edit, Remove, Set, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -25,12 +24,12 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import default_of
+from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.reading import read_added
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
-    Field,
     Object,
     schema_of,
 )
@@ -473,39 +472,38 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
         event("only hidden markers differ (a document cannot state them)")
         return
-    if changes and all(_only_false_flags(root, scope, t, read, e) for e in changes):
-        event("an inherited object read back as its false flags (inherit again)")
+    if changes and all(
+        _under_a_selector_neither_side_runs_local(root, scope, t, read, e)
+        for e in changes
+    ):
+        event("under an inheriting selector neither side runs local (dead copy)")
         return
     assert changes == ()
 
 
-def _only_false_flags(
-    root: Object, scope: Scope, t: Json, read: Json, edit: object
+def _under_a_selector_neither_side_runs_local(
+    root: Object, scope: Scope, t: Json, read: Json, edit: Edit
 ) -> bool:
-    if scope.layer != "edge" or not isinstance(edit, Set):
+    if scope.layer != "edge":
         return False
-    if edit.after is ABSENT and edit.before is False:
-        place = place_at(root, t, edit.path, scope)
-        return (
-            place is not None and place.field is not None and _shown_flag(place.field)
+    steps = edit.path.steps
+    for count in range(1, len(steps) + 1):
+        above = Path(steps[:count])
+        place = place_at(root, t, above, scope) or place_at(root, read, above, scope)
+        field = None if place is None else place.field
+        if (
+            field is None
+            or not layers.inherits_here(field, scope)
+            or layers.flag_key(field) is None
+        ):
+            continue
+        sides = (
+            value_at(root, t, above, scope=scope),
+            value_at(root, read, above, scope=scope),
         )
-    if edit.before is not ABSENT:
-        return False
-    place = place_at(root, read, edit.path, scope)
-    if place is None or not isinstance(place.node, Object):
-        return False
-    shown = {f.wire for f in layers.flag_fields(place.node) if not layers.is_marker(f)}
-    after = edit.after
-    return (
-        is_dict(after)
-        and bool(after)
-        and set(after) <= shown
-        and not any(after.values())
-    )
-
-
-def _shown_flag(field: Field) -> bool:
-    return field.annotation(LayerFlag) is not None and not layers.is_marker(field)
+        if not any(layers.runs_local(field, side) for side in sides):
+            return True
+    return False
 
 
 def _only_hidden_markers(
