@@ -1,7 +1,7 @@
 import uuid
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
-from typing import cast
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Final, cast
 
 from pyvelo.engine import layers, legacy
 from pyvelo.engine.annotations import (
@@ -20,12 +20,13 @@ from pyvelo.engine.json import (
     Absent,
     Json,
     Value,
+    copy_json,
     is_dict,
     is_list,
     same_json,
 )
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -39,6 +40,8 @@ from pyvelo.engine.schema import (
     Union,
     fields_reaching,
 )
+from pyvelo.engine.segments import segment_id
+from pyvelo.engine.validate import Member, Sets, judged
 
 from .chooser import Chooser, chance
 from .conform import (
@@ -79,6 +82,10 @@ _WORDS = (
 _NAMED = tuple(word for word in _WORDS if word)
 _PREFIXES = ("WLAN", "LAG", "SFP", "CELL", "USB", "")
 RULE_ID = "ruleLogicalId"
+SELECTOR_SETS: Final = frozenset(
+    {"interface", "vlan", "icmp_probe", "loopback", "source_interface"}
+)
+VLAN_IDS: Final = range(1, 4095)
 BUILT: tuple[type, ...] = (
     RefersTo,
     Provides,
@@ -454,3 +461,133 @@ def generate(
     node: Node, rng: Chooser, *, max_depth: int = 6, extras: bool = False
 ) -> Json:
     return Gen(rng, max_depth, extras).value(node, 0)
+
+
+def spelling(*values: Json) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for value in values:
+        if isinstance(value, str):
+            found.setdefault(value.lower(), value)
+        elif is_dict(value):
+            found |= spelling(*value.keys(), *value.values())
+        elif is_list(value):
+            found |= spelling(*value)
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Members:
+    sets: Sets
+    layer: Layer
+    share: float
+    spelled: Mapping[str, str] = field(default_factory=dict[str, str])
+    named: frozenset[str] = SELECTOR_SETS
+    stand_in: Mapping[str, Json] = field(default_factory=dict[str, Json])
+
+
+def _variant_of(node: Union, value: Json) -> Node | None:
+    if node.tag is not None:
+        index = node.tag.read(value)
+        return None if index is None else node.variants[index]
+    return next(
+        (v for v in node.variants if isinstance(v, Object) == is_dict(value)), None
+    )
+
+
+def _fits(member: Member, node: Scalar, refers: RefersTo) -> bool:
+    if isinstance(member, int):
+        return int in node.types and (refers.set != "vlan" or member in VLAN_IDS)
+    if ":" in member and refers.beside is None:
+        return False
+    return str in node.types or uuid.UUID in node.types
+
+
+@dataclass(slots=True)
+class _Naming:
+    members: Members
+    rng: Chooser
+    count: int = 0
+
+    def walk(self, node: Node, value: Json, segment: int | None) -> None:
+        match node:
+            case Union():
+                chosen = _variant_of(node, value)
+                if chosen is not None:
+                    self.walk(chosen, value, segment)
+            case Object() if is_dict(value):
+                self.record(node, value, segment)
+            case List() if is_list(value):
+                for item in value:
+                    self.walk(node.item, item, segment)
+            case Map() if is_dict(value):
+                for item in value.values():
+                    self.walk(node.value, item, segment)
+            case _:
+                pass
+
+    def record(self, node: Object, value: dict[str, Json], segment: int | None) -> None:
+        found = segment_id(value)
+        if isinstance(found, int) and not isinstance(found, bool):
+            segment = found
+        for f in node.fields:
+            refers = f.annotation(RefersTo)
+            if refers is not None:
+                self.name(f, refers, value, segment)
+            elif f.annotation(FixedList) is None:
+                held = f.held_value(value)
+                if not isinstance(held, Absent):
+                    self.walk(f.node, held, segment)
+
+    def name(
+        self,
+        f: Field,
+        refers: RefersTo,
+        holder: dict[str, Json],
+        segment: int | None,
+    ) -> None:
+        m = self.members
+        if (
+            f.required
+            or refers.set not in m.named
+            or refers.segment_at is not None
+            or f.annotation(UsedOnlyWhen) is not None
+            or not isinstance(f.node, Scalar)
+            or not chance(self.rng, m.share)
+        ):
+            return
+        key = f.held_key(holder) or f.wire
+        if not judged(refers.set, m.layer, m.sets):
+            if refers.set in m.stand_in:
+                holder[key] = m.stand_in[refers.set]
+                self.count += 1
+            return
+        if refers.scope == "segment" and segment is None:
+            return
+        at = segment if refers.scope == "segment" else None
+        node = f.node
+        pool = sorted(
+            (x for x in m.sets.get((refers.set, at), ()) if _fits(x, node, refers)),
+            key=repr,
+        )
+        if not pool:
+            return
+        chosen = self.rng.choice(pool)
+        sibling = -1
+        if isinstance(chosen, str) and refers.beside is not None and ":" in chosen:
+            chosen, number = chosen.rsplit(":", 1)
+            sibling = int(number)
+        holder[key] = (
+            m.spelled.get(chosen, chosen) if isinstance(chosen, str) else chosen
+        )
+        if refers.beside is not None:
+            holder[refers.beside] = sibling
+        self.count += 1
+
+
+def with_members(
+    root: Object, value: Json, members: Members, rng: Chooser
+) -> tuple[Json, int]:
+    named = copy_json(value)
+    naming = _Naming(members, rng)
+    naming.walk(root, named, None)
+    return named, naming.count

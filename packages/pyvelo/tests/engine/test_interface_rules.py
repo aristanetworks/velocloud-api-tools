@@ -106,8 +106,14 @@ def _edge(
         "LO2": {"cidrIp": "10.255.2.1", "segmentId": OTHER_SEGMENT},
     }
     ge3 = _row(raw, "GE3", "routedInterfaces")
+    ge3["vlanId"] = 88
     ge3["subinterfaces"] = [
-        {"subinterfaceId": 10, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
+        {
+            "subinterfaceId": 10,
+            "segmentId": -1,
+            "subinterfaceType": "SECONDARY_IP",
+            "vlanId": 57,
+        }
     ]
     for lag, names in (slaves or {}).items():
         _row(raw, lag, "routedInterfaces")["slaveInterfaces"] = [
@@ -238,7 +244,8 @@ def _probe(logical_id: str, name: str) -> Raw:
 def _probed() -> Raw:
     raw = _edge()
     for segment, probe in ((0, _probe(PROBE, "p0")), (1, _probe(OTHER_PROBE, "p1"))):
-        raw["segments"][segment].setdefault("routes", {})["icmpProbes"] = [probe]
+        routes = raw["segments"][segment].setdefault("routes", {})
+        routes["icmpProbes"] = [*routes.get("icmpProbes", []), probe]
     return raw
 
 

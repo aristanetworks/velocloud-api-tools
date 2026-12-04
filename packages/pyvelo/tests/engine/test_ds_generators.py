@@ -4,6 +4,7 @@ from typing import Final, override
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list
@@ -12,11 +13,14 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import Sets, violations
 
 from .ds_typical import (
+    SelectorCase,
     device_settings_cases,
     ds_typical,
     inactive_places,
     nsd_edited,
     nsd_lists,
+    selector_case,
+    selector_cases,
     with_inactive,
 )
 from .laws import judged
@@ -46,6 +50,19 @@ def test_v1_every_drawn_device_settings_value_is_valid(
     layer, value, sets = case
     judged()
     assert violations(DS, value, _scope(layer), sets, stored=ABSENT) == ()
+
+
+@given(selector_cases())
+@PROPERTY_SETTINGS
+def test_v1_holds_for_drawn_selectors(case: SelectorCase) -> None:
+    event("names a member" if case.named else "sentinels only")
+    judged()
+    assert judge_save(case.kind, case.modules, case.modules, case.inherited) == ()
+
+
+def test_a_quarter_of_drawn_configurations_name_a_member() -> None:
+    drawn = [selector_case(random.Random(seed)) for seed in range(200)]
+    assert sum(1 for case in drawn if case.named) >= len(drawn) / 4
 
 
 def _key(route: Json) -> tuple[Json, ...]:

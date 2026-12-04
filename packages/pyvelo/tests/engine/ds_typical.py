@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
@@ -10,8 +10,11 @@ from pyvelo.client.models.configuration.device_settings.families import (
     block_key,
     ports,
 )
+from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine import layers, legacy
 from pyvelo.engine.annotations import UsedOnlyWhen
+from pyvelo.engine.configuration import profile_sets
+from pyvelo.engine.inventory import port_members
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Layer, Scope
@@ -27,9 +30,10 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Sets, provided
+from segment_helpers import firewall_entry, qos_entry
 
 from .chooser import Chooser, chance
-from .generate import Gen, generate
+from .generate import Gen, Members, generate, spelling, with_members
 
 MODULE: Final = "deviceSettings"
 DS: Final = schema_of(MODULE_ROOTS[MODULE])
@@ -39,6 +43,9 @@ EDITABLE: Final = ("cost", "preferred", "advertise")
 _GE: Final = ("routedInterfaces", "[]", "|RoutedInterfaceGe")
 EDGE_DIRECT: Final = "deviceSettings:edgeDirectNvs:provider"
 ZERO: Final = ("0.0.0.0", "32")
+_LAG: Final = ("routedInterfaces", "[]", "|RoutedInterfaceLag", "slaveInterfaces", "[]")
+SOURCES: Final = frozenset({"interface", "loopback", "source_interface"})
+STAND_IN: Final[Mapping[str, Json]] = {"loopback": "LO1", "source_interface": "LO1"}
 
 type Raw = dict[str, Any]
 type Steps = tuple[str | int, ...]
@@ -172,10 +179,28 @@ class _Build:
         if self.layer == "profile":
             doc["models"] = {block_key(self.family): self.block()}
             return doc
-        doc["routedInterfaces"] = [self.routed(p) for p in self.routed_ports()]
+        doc["routedInterfaces"] = self.lag_members(
+            [self.routed(p) for p in self.routed_ports()]
+        )
         if chance(self.rng, 0.5):
             doc["loopbackInterfaces"] = self.loopbacks()
+        if chance(self.rng, 0.3):
+            doc["ha"] = self.fill("ha")
+        if chance(self.rng, 0.2):
+            doc["ntp"] = self.fill("ntp")
+        if chance(self.rng, 0.2):
+            doc["lan"]["managementTraffic"] = self.fill("lan", "managementTraffic")
         return doc
+
+    def lag_members(self, rows: list[Raw]) -> list[Raw]:
+        free = [r["name"] for r in rows if not str(r["name"]).startswith("LAG")]
+        for row in rows:
+            if not str(row["name"]).startswith("LAG") or not chance(self.rng, 0.3):
+                continue
+            taken = _some(self.rng, free, 2)
+            free = [name for name in free if name not in taken]
+            row["slaveInterfaces"] = [{**self.fill(*_LAG), "name": n} for n in taken]
+        return rows
 
     def numbers(self) -> list[int]:
         return [cast("int", d["segmentId"]) for d in self.plan.segments]
@@ -278,9 +303,10 @@ class _Build:
 
     def loopbacks(self) -> Raw:
         found: Raw = {}
-        for n in range(1, self.rng.randrange(1, 3) + 1):
+        two = _some(self.rng, self.numbers(), 2) or [0]
+        for n in range(1, self.rng.randrange(1, 4) + 1):
             held = self.fill("loopbackInterfaces", "[]")
-            number = self.rng.choice(self.numbers())
+            number = self.rng.choice(two)
             held.update({"cidrIp": f"10.255.{n}.1", "segmentId": number})
             if chance(self.rng, 0.5):
                 ospf = self.fill("loopbackInterfaces", "[]", "ospf")
@@ -304,6 +330,8 @@ class _Build:
         else:
             entry.pop("ospf", None)
             entry["routes"] = self.routes()
+            if chance(self.rng, 0.3):
+                entry["syslog"] = self.syslog(number)
         if chance(self.rng, 0.6):
             entry["bgp"] = self.bgp(number)
         if chance(self.rng, 0.3):
@@ -315,6 +343,15 @@ class _Build:
         if number == 0:
             self.global_sections(entry)
         return entry
+
+    def syslog(self, number: int) -> Raw:
+        held = cast("Raw", segment_template(MODULE)["syslog"])
+        collector = self.fill("segments", "[]", "syslog", "collectors", "[]")
+        collector.update(
+            {"host": f"192.0.2.{100 + number}", "protocol": "UDP", "port": 514}
+        )
+        held["collectors"] = [collector]
+        return held
 
     def global_sections(self, entry: Raw) -> None:
         for name in ("dns", "authentication", "multicast"):
@@ -523,6 +560,25 @@ def _typical_parts(value: Json) -> Json:
     return found
 
 
+def _joined(*found: Sets) -> Sets:
+    joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
+    for sets in found:
+        for key, members in sets.items():
+            joined[key] = joined.get(key, frozenset()) | members
+    return joined
+
+
+def edge_sets(edge: Json, profile: Json, family: str) -> tuple[Sets, Sets]:
+    inherited = _joined(profile_sets({MODULE: profile}, family), port_members(family))
+    return inherited, _joined(inherited, provided(DS, edge, Scope("edge", MODULE)))
+
+
+def _sourced(rng: Chooser, value: Json, members: Members, share: float) -> Json:
+    if not chance(rng, share):
+        return value
+    return with_members(DS, value, members, rng)[0]
+
+
 def ds_typical(
     rng: Chooser,
     layer: Layer,
@@ -532,13 +588,18 @@ def ds_typical(
     profile: Json = None,
 ) -> Json:
     if layer == "profile":
-        return _typical_parts(
+        built = _typical_parts(
             _Build(rng, layer, family, _new_plan(rng, segments)).document()
         )
+        members = Members({}, layer, 0.3, named=SOURCES, stand_in=STAND_IN)
+        return _sourced(rng, built, members, 0.3)
     if not is_dict(profile):
         profile = ds_typical(rng, "profile", family, segments)
     assert is_dict(profile)
-    return _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
+    built = _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
+    _, sets = edge_sets(built, profile, family)
+    members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
+    return _sourced(rng, built, members, 0.5)
 
 
 def _case(
@@ -764,3 +825,81 @@ def with_inactive(root: Object, value: Json, place: Inactive, rng: Chooser) -> J
             holder[named.wire] = drawn
             break
     return changed
+
+
+NAMING: Final = 0.5
+SELECTOR_SHARE: Final = 0.15
+SELECTED: Final = ("QOS", "firewall")
+
+
+@dataclass(frozen=True, slots=True)
+class SelectorCase:
+    kind: Layer
+    modules: Mapping[str, Json]
+    inherited: Sets | None
+    named: int
+
+
+def _segment(descriptor: Json) -> tuple[int, str, str, int]:
+    assert is_dict(descriptor)
+    number = cast("int", descriptor["segmentId"])
+    logical = str(uuid.uuid5(uuid.NAMESPACE_URL, f"segment-{number}"))
+    return number, cast("str", descriptor["name"]), logical, 500 + number
+
+
+def _descriptors_of(value: Json) -> list[Json]:
+    held = value.get("segments") if is_dict(value) else None
+    return [e["segment"] for e in held if is_dict(e)] if is_list(held) else []
+
+
+def qos_rules(rng: Chooser) -> list[Raw]:
+    templates = cast("list[Raw]", segment_template("QOS")["rules"])
+    return [
+        {**rule, "ruleLogicalId": str(uuid.UUID(int=rng.randrange(2**128)))}
+        for rule in _some(rng, templates, 3)
+    ]
+
+
+def selected_modules(rng: Chooser, settings: Json) -> dict[str, Json]:
+    segments = [_segment(d) for d in _descriptors_of(settings)]
+    qos: list[Json] = [qos_entry(s, rules=qos_rules(rng)) for s in segments]
+    firewall: list[Json] = [
+        firewall_entry(s, rule_logical_id=str(uuid.UUID(int=rng.randrange(2**128))))
+        for s in segments
+    ]
+    return {"QOS": {"segments": qos}, "firewall": {"segments": firewall}}
+
+
+def with_selectors(
+    rng: Chooser, modules: Mapping[str, Json], members: Members
+) -> tuple[dict[str, Json], int]:
+    found = dict(modules)
+    named = 0
+    for module in SELECTED:
+        if module in found:
+            root = schema_of(MODULE_ROOTS[module])
+            found[module], count = with_members(root, found[module], members, rng)
+            named += count
+    return found, named
+
+
+def selector_case(rng: Chooser) -> SelectorCase:
+    kind = rng.choice(LAYERS)
+    family = rng.choice(sorted(FAMILIES))
+    count = rng.randrange(0, 3)
+    profile = ds_typical(rng, "profile", family, count)
+    settings, inherited = profile, None
+    sets = provided(DS, profile, Scope("profile", MODULE))
+    if kind == "edge":
+        settings = ds_typical(rng, "edge", family, count, profile=profile)
+        inherited, sets = edge_sets(settings, profile, family)
+    modules = {MODULE: settings, **selected_modules(rng, settings)}
+    named = 0
+    if chance(rng, NAMING):
+        members = Members(sets, kind, SELECTOR_SHARE, spelling(settings, profile))
+        modules, named = with_selectors(rng, modules, members)
+    return SelectorCase(kind, modules, inherited, named)
+
+
+def selector_cases() -> st.SearchStrategy[SelectorCase]:
+    return st.randoms(use_true_random=False).map(selector_case)
