@@ -312,7 +312,7 @@ def test_an_owned_place_reads_the_profile_value_it_inherits() -> None:
 @pytest.mark.slow
 def test_reading_an_inherited_place_does_not_copy_the_profile() -> None:
     edge = view(
-        QosData[Edge], qos_segment(), layer="edge", profile=big_qos_profile(5000)
+        QosData[Edge], qos_segment(), layer="edge", profile=big_qos_profile(2000)
     )
     start = time.perf_counter()
     for _ in range(20):

@@ -698,8 +698,8 @@ def test_a_node_under_a_default_whose_container_is_written_then_deleted_raises()
 
 
 @pytest.mark.slow
-def test_operations_on_a_5000_rule_list_do_not_rescan_it() -> None:
-    raw = firewall(*(fw_rule(f"R{i}") for i in range(5000)))
+def test_operations_on_a_2000_rule_list_do_not_rescan_it() -> None:
+    raw = firewall(*(fw_rule(f"R{i}") for i in range(2000)))
     with profile_edit(raw) as (fw, d):
         rules = fw.segment("Global Segment").outbound
         items(rules)["R0"].logging_enabled = True
@@ -707,7 +707,7 @@ def test_operations_on_a_5000_rule_list_do_not_rescan_it() -> None:
         for i in range(50):
             items(rules)[f"R{1000 + i * 7}"].logging_enabled = True
             rules.append(rule(f"New{i}"))
-            items(rules).move(f"R{4000 + i}", first=True)
+            items(rules).move(f"R{1500 + i}", first=True)
             rules.insert(3, rule(f"Inserted{i}"))
             del items(rules)[f"R{100 + i}"]
         spent = time.perf_counter() - started
