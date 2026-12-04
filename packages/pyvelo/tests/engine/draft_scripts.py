@@ -49,6 +49,8 @@ _VALUED: frozenset[OpKind] = frozenset(
 
 _GONE: frozenset[OpKind] = frozenset({"delete", "remove"})
 
+_REPLACED: frozenset[OpKind] = frozenset({"set", "set_local", "inherit"})
+
 _FAMILY_AT = ("match", "ipVersion")
 _FAMILIES = ("IPv4", "IPv6", "IPv4v6")
 
@@ -71,6 +73,7 @@ class _Site:
     listed: Place | None = None
     rests: tuple[tuple[Field, ...], ...] = ()
     family: tuple[tuple[str, ...], Value] | None = None
+    covers: tuple[Path, ...] = ()
 
 
 def _object_sites(
@@ -110,7 +113,13 @@ def _list_sites(place: Place, items_held: list[Json], scope: Scope) -> list[_Sit
         new_at = item_place(place, AtStep(index))
         found += [
             _Site("insert", at, new_at, listed=place),
-            _Site("replace_at", at, new_at, listed=place),
+            _Site(
+                "replace_at",
+                at,
+                new_at,
+                listed=place,
+                covers=(named, item_place(place, step).path),
+            ),
             _Site("remove", named, new_at),
             _Site("move_first", named, new_at),
             _Site("add_before", named, new_at, listed=place),
@@ -272,10 +281,13 @@ def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]
     count = draw(st.integers(min_value=1, max_value=5))
     ops: list[Op] = []
     gone: list[Path] = []
+    replaced: list[Path] = []
     for _ in range(count):
         by_kind: dict[OpKind, list[_Site]] = {}
         for site in found:
-            if not any(_under(site.path, path) for path in gone):
+            if not any(_under(site.path, path) for path in gone) and not any(
+                site.path != path and _under(site.path, path) for path in replaced
+            ):
                 by_kind.setdefault(site.kind, []).append(site)
         if not by_kind:
             break
@@ -284,6 +296,9 @@ def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]
         ops.append(draw(_op(site, scope)))
         if kind in _GONE:
             gone.append(site.path)
+        if kind in _REPLACED:
+            replaced.append(site.path)
+        gone.extend(site.covers)
     return ops
 
 
@@ -389,8 +404,8 @@ def _outcome(top: object, op: Op, layer: Layer | None) -> str:
         _apply(top, op, layer)
     except DocumentError as error:
         return error.rule
-    except (AttributeError, TypeError, IndexError, KeyError, ValidationError) as error:
-        return type(error).__name__
+    except ValidationError:
+        return "ValidationError"
     return "applied"
 
 
