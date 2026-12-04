@@ -781,21 +781,27 @@ class VersionRequiredError(VcoError):
 
     module_name: str
 
-    def __init__(self, module_name: str) -> None:
+    def __init__(self, module_name: str, *, unconditional: bool = True) -> None:
         """The error for *module_name*.
 
         *module_name* is the module's name, the VCO's or the python one. The
-        message says how to read the module with a version, and how to ask
-        for the unchecked write.
+        message says how to read the module with a version, and, when the
+        caller can send *unconditional*, how to ask for the unchecked write.
         """
         self.module_name = python_module_name(module_name)
-        super().__init__(
+        redo = (
             f"{self.module_name}: this module has no version, so the VCO cannot "
             "check "
             "that it still holds what was read: an update would overwrite whatever "
             "another writer stored since, and that change would be lost without a "
             "word. Nothing was sent. Every module the VCO stores has a version, so "
-            "read the module again (load the state again) and redo the edit. To "
+            "read the module again (load the state again) and redo the edit."
+        )
+        if not unconditional:
+            super().__init__(redo)
+            return
+        super().__init__(
+            f"{redo} To "
             "send the update with no check, pass unconditional=True to the save (a "
             'JSON caller sends "unconditional": true with it); with write_module, '
             "send dataclasses.replace(plan, unconditional=True). update_module has "

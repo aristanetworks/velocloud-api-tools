@@ -506,6 +506,8 @@ async def test_an_update_of_a_module_with_no_version_fails_with_nothing_sent(
     assert result.failed is not None
     assert result.failed[0] is unversioned
     assert isinstance(result.failed[1], VersionRequiredError)
+    assert "unconditional" not in str(result.failed[1])
+    assert "write_module" not in str(result.failed[1])
     assert result.sent == ()
     assert [m for m, _ in sends(client) if m == UPDATE] == []
     assert not result.ok

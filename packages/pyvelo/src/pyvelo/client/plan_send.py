@@ -400,7 +400,7 @@ class _Sender:
         if found:
             raise UnsentValues(found)
         if not step.insert and (not isinstance(version, str) or not version):
-            raise VersionRequiredError(step.module)
+            raise VersionRequiredError(step.module, unconditional=False)
         self.was_read = False
         if step.insert:
             row = await self.insert(step, cast("dict[str, Any] | None", refs))

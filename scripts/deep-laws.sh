@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the engine's law tests at a high example count; report only, always exits 0 (EXAMPLES=500 to lower it).
+# Run the engine's and the save's law tests at a high example count; report only, always exits 0 (EXAMPLES=500 to lower it).
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 0
