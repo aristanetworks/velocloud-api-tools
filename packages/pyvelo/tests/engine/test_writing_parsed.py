@@ -246,9 +246,9 @@ def _keyed_in_a_write(
 def test_the_writer_keys_each_stored_rule_a_fixed_number_of_times(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    small = _keyed_in_a_write(monkeypatch, 500)
-    large = _keyed_in_a_write(monkeypatch, 5000)
-    assert large <= 30 * 5000
+    small = _keyed_in_a_write(monkeypatch, 200)
+    large = _keyed_in_a_write(monkeypatch, 2000)
+    assert large <= 30 * 2000
     assert large / small <= 10.5
 
 

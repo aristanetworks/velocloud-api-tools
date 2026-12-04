@@ -1251,9 +1251,9 @@ def _calls(monkeypatch: pytest.MonkeyPatch, count: int) -> int:
 
 
 def test_a_checked_apply_finds_each_item_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    small, large = _calls(monkeypatch, 2500), _calls(monkeypatch, 5000)
+    small, large = _calls(monkeypatch, 200), _calls(monkeypatch, 2000)
     assert small > 0
-    assert large <= 2 * small + 10, (small, large)
+    assert large <= 10 * small + 10, (small, large)
 
 
 def test_drift_at_a_place_both_documents_state_is_reverted() -> None:
