@@ -8,11 +8,9 @@ from collections.abc import Generator, Iterator
 from pathlib import Path as FilePath
 from typing import Final, cast
 
-import engine_save_parity
 import hypothesis.internal.conjecture.engine as hypothesis_engine
 import pytest
 from _pytest.mark.expression import Expression
-from engine_replay_support import Capture
 from hypothesis import is_hypothesis_test
 from pyvelo.core import VcoModel
 from pyvelo.testing import (
@@ -48,9 +46,6 @@ __all__ = [
 ]
 
 _CALL_PASSED = pytest.StashKey[bool]()
-
-_PARITY_TESTS = "test_engine_save_parity"
-_SLICE_TESTS = "test_engine_save"
 
 # The marks of a live test that only reads, and of one that writes.
 _LIVE_MARKS = ({"integration"}, {"integration", "live_write"})
@@ -95,10 +90,6 @@ async def mock_vco_client() -> MockVcoClientFactory:
     return cast("MockVcoClientFactory", mock_vco_client_factory())
 
 
-def _stem(request: pytest.FixtureRequest) -> str:
-    return cast("str", request.node.path.stem)
-
-
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
@@ -113,10 +104,7 @@ def pytest_runtest_makereport(
 def _target_parity(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[None]:
-    if (
-        request.node.get_closest_marker("integration")
-        or _stem(request) == _PARITY_TESTS
-    ):
+    if request.node.get_closest_marker("integration"):
         yield
         return
     outcomes: list[tuple[str, target_parity.Outcome]] = []
@@ -127,25 +115,6 @@ def _target_parity(
         return
     nodeid: str = request.node.nodeid
     target_parity.record(nodeid, outcomes)
-
-
-@pytest.fixture(autouse=True)
-def _engine_save_parity(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[None]:
-    if request.node.get_closest_marker("integration") or _stem(request).startswith(
-        _SLICE_TESTS
-    ):
-        yield
-        return
-    capture = Capture(request.node.nodeid)
-    engine_save_parity.watch(capture, monkeypatch)
-    yield
-    if request.node.stash.get(_CALL_PASSED, False):
-        engine_save_parity.finish(capture)
-        unlisted = engine_save_parity.unlisted_of(capture.nodeid)
-        if unlisted and not engine_save_parity.updating():
-            pytest.fail("engine save parity: unlisted " + "; ".join(unlisted))
 
 
 @pytest.fixture(autouse=True)
@@ -162,7 +131,6 @@ def _law_count(request: pytest.FixtureRequest) -> Iterator[None]:
 
 def pytest_collection_finish(session: pytest.Session) -> None:
     target_parity.COLLECTED.update(item.nodeid for item in session.items)
-    engine_save_parity.COLLECTED.update(item.nodeid for item in session.items)
 
 
 def pytest_testnodedown(node: object, error: object) -> None:
@@ -174,11 +142,6 @@ def pytest_testnodedown(node: object, error: object) -> None:
         target_parity.SEEN.extend(seen)
         target_parity.RAN.update(ran)
         target_parity.COLLECTED.update(collected)
-    text = output.get("engine_save_parity")
-    if text is not None:
-        saves, collected = engine_save_parity.loads(text)
-        engine_save_parity.SEEN.update(saves)
-        engine_save_parity.COLLECTED.update(collected)
     text = output.get("sequence_agreement")
     if text is not None:
         sequence_agreement.SEEN.update(sequence_agreement.loads(text))
@@ -224,9 +187,6 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         output["target_parity"] = target_parity.dumps(
             target_parity.SEEN, target_parity.RAN, target_parity.COLLECTED
         )
-        output["engine_save_parity"] = engine_save_parity.dumps(
-            engine_save_parity.SEEN, engine_save_parity.COLLECTED
-        )
         output["sequence_agreement"] = sequence_agreement.dumps(sequence_agreement.SEEN)
         output["law_counts"] = laws.dumps(laws.COUNTS)
         return
@@ -247,25 +207,6 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
             "target parity",
             cast("dict[str, object]", report["counts"]),
             "parity-report.json",
-        )
-        if line is not None:
-            _SUMMARY.append(line)
-    if engine_save_parity.SEEN:
-        if engine_save_parity.updating():
-            collected = engine_save_parity.COLLECTED if unfiltered else None
-            engine_save_parity.write_golden(engine_save_parity.SEEN, collected)
-        stale_lines = (
-            engine_save_parity.stale(engine_save_parity.COLLECTED) if unfiltered else []
-        )
-        saves = {} if engine_save_parity.updating() else engine_save_parity.SEEN
-        report = engine_save_parity.report_of(saves, stale_lines, unfiltered=unfiltered)
-        engine_save_parity.write_report(
-            cache / "engine-save-parity-report.json", report
-        )
-        line = target_parity.summary_line(
-            "engine save parity",
-            cast("dict[str, object]", report["counts"]),
-            "engine-save-parity-report.json",
         )
         if line is not None:
             _SUMMARY.append(line)

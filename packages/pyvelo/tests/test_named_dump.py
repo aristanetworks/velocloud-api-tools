@@ -8,7 +8,6 @@ row built from a named document keeps a snapshot (``raw_data``, ``raw_refs``)
 in the VCO's keys with the real secrets, which is what a save sends.
 
 Here: the pair on a model, and on a device settings row that holds secrets.
-``config/test_named_rows.py`` takes the rows of whole states both ways.
 """
 
 import copy
@@ -16,16 +15,88 @@ import json
 import traceback
 import types
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
-from pydantic import MISSING
+from pydantic import MISSING, Field
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.core import NamedDocumentError, VcoModel
+from pyvelo.core import KeyField, NamedDocumentError, Positional, Secret, VcoModel
 from pyvelo.core.base import is_dict, is_list
+from pyvelo.testing import make_module_json
 
 from .test_named_keys import model_classes
-from .test_secrets import OLD, STORED, Login, Vault, ds, login, neighbor, settings
+
+OLD = "OLD-md5-made-up"
+
+
+def desc(sid: int, name: str) -> dict[str, object]:
+    return {
+        "segmentId": sid,
+        "name": name,
+        "type": "REGULAR",
+        "segmentLogicalId": f"00000000-0000-0000-0000-{sid:012d}",
+    }
+
+
+def neighbor(password: object = OLD) -> dict[str, Any]:
+    return {
+        "neighborIp": "192.0.2.1",
+        "neighborAS": "65001",
+        "enableMd5": True,
+        "id": "00000000-0000-0000-0000-0000000000aa",
+        "md5Password": password,
+    }
+
+
+def settings(*neighbors: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "lan": {"networks": [], "interfaces": []},
+        "segments": [
+            {
+                "segment": desc(0, "Global Segment"),
+                "bgp": {
+                    "enabled": True,
+                    "override": True,
+                    "ASN": "65000",
+                    "neighbors": list(neighbors),
+                },
+            }
+        ],
+    }
+
+
+def ds(raw: dict[str, Any]) -> DeviceSettingsConfigurationModule:
+    return DeviceSettingsConfigurationModule.model_validate(
+        make_module_json("deviceSettings", copy.deepcopy(raw), configuration_id=10)
+    )
+
+
+class Login(VcoModel):
+    user_name: str = ""
+    pass_word: Annotated[str | int | None, Secret()] = None
+
+
+class Vault(VcoModel):
+    login: Login | MISSING = MISSING
+    logins: Annotated[list[Login], KeyField("user_name")] = Field(default_factory=list)
+    spare_logins: list[Login] = Field(default_factory=list)
+    by_site: dict[str, Login] = Field(default_factory=dict)
+    words: Annotated[list[str], Positional(), Secret()] = Field(default_factory=list)
+    free_form: dict[str, Any] = Field(default_factory=dict)
+
+
+def login(name: str, secret: object) -> dict[str, object]:
+    return {"userName": name, "passWord": secret}
+
+
+STORED: dict[str, Any] = {
+    "login": login("a", "s-a"),
+    "logins": [login("b", "s-b"), login("c", "s-c")],
+    "spareLogins": [login("d", "s-d"), login("e", "s-e")],
+    "bySite": {"x": login("f", "s-f")},
+    "words": ["w1", "w2"],
+    "freeForm": {"passWord": "s-free"},
+}
 
 
 def wire_of(model: VcoModel) -> dict[str, Any]:

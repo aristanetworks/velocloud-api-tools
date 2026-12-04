@@ -1,5 +1,4 @@
 import copy
-import re
 import uuid
 from types import SimpleNamespace
 from typing import Any, Final, NamedTuple, cast
@@ -48,7 +47,6 @@ from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
-from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
@@ -71,9 +69,15 @@ from segment_helpers import (
     descriptor,
     ds_entry,
 )
-from write_methods import is_write
 
 type Document = dict[str, Any]
+
+WRITE_VERBS: Final = ("update", "insert", "delete", "enable", "disable")
+
+
+def is_write(method: str) -> bool:
+    return method.rpartition("/")[2].startswith(WRITE_VERBS)
+
 
 EDGE_DS_ID: Final = 77
 
@@ -686,102 +690,6 @@ async def test_a_new_web_security_rule_sends_no_row_and_the_second_plan_is_uncha
     assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
-
-
-async def _through_the_old_pipeline(
-    layer: str, module: str, patch: Document
-) -> list[dict[str, Any]]:
-    client = world()
-    pipeline = ConfigPipeline(client)
-    state = await (
-        pipeline.load(EDGE_ID) if layer == "edge" else pipeline.load_profile(CONFIG)
-    )
-    _ = await pipeline.apply(state, module=module, patch=patch)  # pyright: ignore[reportCallIssue] (the old pipeline's call, ported in the switch)
-    _ = await pipeline.save(state)
-    return updates(client)
-
-
-async def _through_the_slice(
-    layer: str, module: str, document: Document
-) -> list[dict[str, Any]]:
-    client = world()
-    _ = await save_module_document(client, TARGETS[layer], module, document)
-    return updates(client)
-
-
-EQUIVALENT = [
-    ("firewall", "edge", "changed"),
-    ("firewall", "profile", "deleted"),
-    ("firewall", "edge", "renamed"),
-    ("QOS", "edge", "changed"),
-    ("QOS", "profile", "deleted"),
-    ("QOS", "profile", "renamed"),
-]
-
-
-def _cases(module: str) -> dict[str, Case]:
-    return FIREWALL_CASES if module == "firewall" else QOS_CASES
-
-
-@pytest.mark.skip(reason="ported in the switch")
-@pytest.mark.parametrize(("module", "layer", "case"), EQUIVALENT)
-async def test_the_slice_sends_the_request_the_old_pipeline_sends(
-    module: str, layer: str, case: str
-) -> None:
-    document = _cases(module)[case][0]
-    assert await _through_the_slice(layer, module, document) == (
-        await _through_the_old_pipeline(layer, module, document)
-    )
-
-
-UI_NEVER_WRITES = re.compile(
-    r"\.rules\[\d+\]\.("
-    r"match\.vlanType"
-    r"|action\.natV?6?\.enabled"
-    r"|action\.edge2\w+RouteAction\.routeCfg\.(name|logicalId|bypassGateway"
-    r"|backhaulEdgesAutoSelection)"
-    r")$"
-)
-
-
-TEMPLATE_VALUES = re.compile(r"\.outbound\[\d+\]\.match\.(ssm|dsm)$")
-
-
-def _has_keys(whole: Any, part: Any, path: str = "") -> bool:
-    if isinstance(part, dict) and isinstance(whole, dict):
-        return all(
-            (k in whole and _has_keys(whole[k], v, f"{path}.{k}"))
-            or UI_NEVER_WRITES.search(f"{path}.{k}")
-            for k, v in part.items()
-        )
-    if isinstance(part, list) and isinstance(whole, list):
-        return len(part) == len(whole) and all(
-            _has_keys(w, p, f"{path}[{i}]")
-            for i, (w, p) in enumerate(zip(whole, part, strict=True))
-        )
-    if isinstance(part, dict | list) or isinstance(whole, dict | list):
-        return False
-    return whole == part or bool(TEMPLATE_VALUES.search(path))
-
-
-@pytest.mark.parametrize("layer", LAYERS)
-@pytest.mark.skip(reason="ported in the switch")
-@pytest.mark.parametrize(
-    ("module", "case"),
-    [("firewall", "added"), ("QOS", "added_after_voice_and_changed")],
-)
-async def test_an_added_item_is_sent_with_every_key_the_old_pipeline_sends(
-    module: str, layer: str, case: str
-) -> None:
-    document = _cases(module)[case][0]
-    patch = copy.deepcopy(document)
-    for items in patch["segments"][GLOBAL_NAME].values():
-        for name in ("c", "video"):
-            if name in items:
-                items[name]["_op"] = "add"
-    sent = await _through_the_slice(layer, module, document)
-    old = await _through_the_old_pipeline(layer, module, patch)
-    assert _has_keys(sent, old)
 
 
 FRESH = "fresh"
