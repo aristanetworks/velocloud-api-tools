@@ -486,6 +486,7 @@ def plan_objects(
     for kind in OBJECT_KINDS:
         planned, found = _kind_units(kind, stored, end, owned.get(kind, {}), derived)
         findings.extend(found)
+        findings.extend(_case_clashes(kind, end, planned))
         for unit in planned:
             address = unit.address
             if address in units:
@@ -496,6 +497,25 @@ def plan_objects(
     return ObjectPlan(MappingProxyType(units), tuple(findings), stored)
 
 
+def _case_clashes(kind: str, end: Json, units: Sequence[ObjectUnit]) -> list[Finding]:
+    """A written row whose name another row shares without regard to case."""
+    by_folded: dict[str, list[str]] = {}
+    for row in _rows(end, _steps(kind)):
+        by_folded.setdefault(_name(row).casefold(), []).append(_name(row))
+    found: list[Finding] = []
+    for unit in units:
+        if not is_dict(unit.end):
+            continue
+        names = by_folded.get(_name(unit.end).casefold(), [])
+        if len(names) > 1:
+            at = _item_path(kind, _name(unit.end))
+            data: dict[str, Json] = {"names": list[Json](sorted(names))}
+            found.append(
+                Finding(Path(()), at, "names_differ_only_in_case", "refusal", data)
+            )
+    return found
+
+
 def _renamed(unit: ObjectUnit) -> tuple[str, str] | None:
     held, end = unit.stored, unit.end
     if not is_dict(held) or not is_dict(end) or _name(held) == _name(end):
@@ -503,10 +523,17 @@ def _renamed(unit: ObjectUnit) -> tuple[str, str] | None:
     return _name(held), _name(end)
 
 
+def _folded_rename(unit: ObjectUnit) -> tuple[str, str] | None:
+    names = _renamed(unit)
+    if names is None or names[0].casefold() == names[1].casefold():
+        return None
+    return names[0].casefold(), names[1].casefold()
+
+
 def _cycle_heads(units: Sequence[ObjectUnit]) -> set[int]:
     by_old: dict[str, int] = {}
     for index, unit in enumerate(units):
-        names = _renamed(unit)
+        names = _folded_rename(unit)
         if names is not None:
             by_old[names[0]] = index
     heads: set[int] = set()
@@ -517,7 +544,7 @@ def _cycle_heads(units: Sequence[ObjectUnit]) -> set[int]:
         while at is not None and at not in seen:
             seen.add(at)
             walk.append(at)
-            names = _renamed(units[at])
+            names = _folded_rename(units[at])
             at = by_old.get(names[1]) if names is not None else None
         if at is not None and at in walk:
             heads.add(min(walk[walk.index(at) :]))
@@ -626,7 +653,7 @@ def _object_job(
     kind, held, end = unit.kind, unit.stored, unit.end
 
     def taken(name: str) -> tuple[Fact, ...]:
-        return (NameFree(kind, name),) if name in names else ()
+        return (NameFree(kind, name),) if name.casefold() in names else ()
 
     if held is None:
         free = taken(_name(end))
@@ -639,6 +666,8 @@ def _object_job(
         return Job(unit.address, creates=freed, deletes=_known(kind, held))
     old, new = _name(held), _name(end)
     if old == new:
+        return Job(unit.address)
+    if old.casefold() == new.casefold():
         return Job(unit.address)
     free = taken(new)
     freed = frozenset({NameFree(kind, old)})

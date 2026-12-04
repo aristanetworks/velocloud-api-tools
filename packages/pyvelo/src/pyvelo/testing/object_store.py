@@ -157,8 +157,14 @@ class ObjectStore:
         return found if found is not None and found["object"] == kind else None
 
     def _named(self, kind: str, type_: str, name: str) -> bool:
+        """Whether *name* is taken; service names are compared ignoring case."""
+        folded = kind == _SERVICE
         return any(
-            o["object"] == kind and o["type"] == type_ and o["name"] == name
+            o["object"] == kind
+            and o["type"] == type_
+            and (
+                o["name"].casefold() == name.casefold() if folded else o["name"] == name
+            )
             for o in self.store.objects.values()
         )
 

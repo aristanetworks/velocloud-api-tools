@@ -236,8 +236,13 @@ class ObjectKnown:
 
 @dataclass(frozen=True, slots=True)
 class NameFree:
+    """No stored object of *kind* holds *name*, compared without regard to case."""
+
     kind: str
     name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", self.name.casefold())
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,7 +469,7 @@ class Exists:
             names = (_row_text(row, "name") for row in rows)
             self.held[kind] = (
                 frozenset(i.lower() for i in ids if i),
-                frozenset(n for n in names if n is not None),
+                frozenset(n.casefold() for n in names if n is not None),
             )
         return self.held[kind]
 

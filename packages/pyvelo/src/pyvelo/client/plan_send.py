@@ -416,6 +416,13 @@ def _dumped(answer: object) -> Json:
     return cast("Json", answer)
 
 
+def _same_key(key: str, held: Json, value: Json) -> bool:
+    """Whether *held* is *value*; object names are compared without regard to case."""
+    if key == "name" and isinstance(held, str) and isinstance(value, str):
+        return held.casefold() == value.casefold()
+    return held == value
+
+
 def _row(module: AnyStoredModule) -> Json:
     row: dict[str, Json] = {"id": module.id_, "name": module.name}
     version = module.version
@@ -770,6 +777,11 @@ class _Sender:
             found = await self.listed(kind, "name", row.get("name"))
             if found is None:
                 raise
+            if is_dict(found) and found.get("name") != row.get("name"):
+                raise LookupError(
+                    f"the {kind} insert's answer was lost and another row holds "
+                    "its name in other case"
+                ) from None
             return found
         found = await self.object_row(kind, object_id)
         if found is None:
@@ -865,7 +877,11 @@ class _Sender:
     async def listed(self, kind: str, key: str, value: Json) -> Json:
         rows = await read_objects(self.client, self.enterprise, (kind,))
         return next(
-            (row for row in rows[kind] if is_dict(row) and row.get(key) == value),
+            (
+                row
+                for row in rows[kind]
+                if is_dict(row) and _same_key(key, row.get(key), value)
+            ),
             None,
         )
 
@@ -1173,7 +1189,8 @@ async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list
             known = [r.get("id") for r in rows_then]
             name = step.row.get("name")
             if any(
-                r.get("name") == name and r.get("id") not in known for r in rows_now
+                _same_key("name", r.get("name"), name) and r.get("id") not in known
+                for r in rows_now
             ):
                 changed.append(step.unit)
     return changed

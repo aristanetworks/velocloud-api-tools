@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Final
 
+import httpx
 import pytest
 from enterprise_helpers import (
     EDGE,
@@ -311,6 +312,39 @@ async def test_an_insert_whose_answer_was_lost_is_found_by_name_and_not_inserted
     assert inserts == ["enterprise/insertEnterpriseService"]
     assert again.plan.rounds == ()
     assert list(_dns_rows(client)) == ["Corp"]
+
+
+async def test_a_name_taken_in_other_case_after_the_plan_refuses_the_save() -> None:
+    client = enterprise_client()
+    objects: Json = {"services": {"dns": {"Corp": dict(SERVERS)}}}
+    planned = await _plan(client, objects=objects)
+    _ = await insert_dns(client, "CORP")
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged):
+        _ = await send_save(client, planned)
+    assert _writes(client) == []
+
+
+async def test_a_lost_insert_answer_is_not_taken_from_a_row_named_in_other_case() -> (
+    None
+):
+    client = enterprise_client()
+    objects: Json = {"services": {"dns": {"Corp": dict(SERVERS)}}}
+    planned = await _plan(client, objects=objects)
+
+    async def lost(_: object) -> object:
+        _ = client.store.handle(
+            "enterprise/insertEnterpriseService",
+            {"type": "dns", "name": "CORP", "data": dict(SERVERS)},
+        )
+        raise httpx.ReadTimeout("the answer was lost")
+
+    client.insert_enterprise_service = lost  # pyright: ignore[reportAttributeAccessIssue] (an insert whose answer is lost)
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert result.failed is not None
+    assert "other case" in str(result.failed[1])
+    assert list(_dns_rows(client)) == ["CORP"]
 
 
 async def test_an_object_changed_by_another_writer_after_the_plan_refuses_the_save_with_the_fresh_plan() -> (  # noqa: E501 (a test's name)

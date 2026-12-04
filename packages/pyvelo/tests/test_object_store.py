@@ -103,6 +103,18 @@ async def test_a_service_insert_answers_its_id_and_rows_and_reads_back_with_its_
     assert raw == {"id": answer.id_ + 1, "rows": 1}
 
 
+async def test_a_service_name_differing_only_in_case_is_refused() -> None:
+    client = MockVcoClient()
+    _ = await dns(client)
+    with pytest.raises(VcoError) as caught:
+        _ = await dns(client, "CORP")
+    code, data = error_of(caught)
+    assert (code, data["error"][0]["code"]) == (
+        -32003,
+        "INSERT_ENTERPRISE_SERVICE_0005",
+    )
+
+
 async def test_an_insert_keeps_the_stores_own_logical_id_over_one_sent() -> None:
     client = MockVcoClient()
     object_id = await dns(client)

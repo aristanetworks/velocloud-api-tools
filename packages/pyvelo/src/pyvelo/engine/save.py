@@ -118,7 +118,7 @@ def _router(
 def _names(rows: StoredRows | None) -> dict[str, frozenset[str]]:
     return {
         kind: frozenset(
-            name
+            name.casefold()
             for row in held
             if is_dict(row) and isinstance(name := row.get("name"), str)
         )

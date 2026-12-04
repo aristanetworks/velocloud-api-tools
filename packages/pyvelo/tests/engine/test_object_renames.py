@@ -196,6 +196,84 @@ def test_a_rename_into_a_name_another_row_keeps_is_refused() -> None:
     assert objects.findings == (refused,)
 
 
+def test_a_rename_into_a_name_another_row_keeps_in_other_case_is_refused() -> None:
+    objects = _objects({"A": CORP, "B": BRANCH}, _named(b=CORP))
+    (found,) = refusals(objects.findings)
+    assert (found.rule, found.data) == (
+        "names_differ_only_in_case",
+        {"names": ["B", "b"]},
+    )
+
+
+def test_a_chain_of_renames_differing_in_case_is_ordered() -> None:
+    found = _save({"A": CORP, "B": BRANCH}, _named(b=CORP, C=BRANCH))
+    assert _writes(found) == [[(6, "C")], [(5, "b")]]
+
+
+def test_a_swap_of_names_differing_in_case_takes_a_temporary_name() -> None:
+    found = _save({"A": CORP, "B": BRANCH}, _named(b=CORP, a=BRANCH))
+    assert _writes(found) == [[(5, "A ~11111111")], [(6, "a")], [(5, "b")]]
+
+
+def test_a_rename_in_case_only_is_one_write() -> None:
+    found = _save({"Corp": CORP}, _named(CORP=CORP))
+    assert _writes(found) == [[(5, "CORP")]]
+
+
+@pytest.mark.parametrize(
+    ("names", "stated", "rule"),
+    [
+        (("Lab", "lab"), "Lab", "names_differ_only_in_case"),
+        (("Lab", "lab"), "lab", "names_differ_only_in_case"),
+        (("Lab", "lab"), "LAB", "names_differ_only_in_case"),
+        (("Lab", "Lab"), "Lab", "several_items"),
+        (("Lab", "Lab"), "lab", "names_differ_only_in_case"),
+    ],
+)
+def test_a_name_two_stored_rows_share_without_regard_to_case_is_refused(
+    names: tuple[str, str], stated: str, rule: str
+) -> None:
+    rows = [_dns(CORP, names[0]), _dns(BRANCH, names[1])]
+    document: Json = {"services": {"dns": {stated: {"isPrivate": True}}}}
+    objects = plan_objects(stored_objects({"services.dns": rows}), document, CTX)
+    assert [f.rule for f in refusals(objects.findings)] == [rule]
+
+
+def test_a_stored_pair_sharing_a_name_without_regard_to_case_is_left_alone() -> None:
+    rows = [_dns(CORP, "Lab"), _dns(BRANCH, "lab"), _dns(GUEST, "Other")]
+    document: Json = {"services": {"dns": {"Other": {"isPrivate": True}}}}
+    objects = plan_objects(stored_objects({"services.dns": rows}), document, CTX)
+    assert refusals(objects.findings) == ()
+    assert list(objects.units) == ["services.dns[Other]"]
+
+
+def test_a_new_name_differing_only_in_case_from_a_stored_one_is_refused() -> None:
+    document: Json = {"services": {"dns": {"CORP": dict(DATA)}}}
+    objects = _objects({"Corp": CORP}, document)
+    (found,) = refusals(objects.findings)
+    assert (found.rule, found.data) == (
+        "names_differ_only_in_case",
+        {"names": ["CORP", "Corp"]},
+    )
+
+
+def test_a_new_name_freed_in_other_case_by_a_rename_waits_for_it() -> None:
+    document: Json = {
+        "services": {"dns": {"Other": {"logicalId": CORP}, "corp": dict(DATA)}}
+    }
+    found = _save({"Corp": CORP}, document)
+    assert refusals(found.findings) == ()
+    rounds = [
+        [
+            (s.op, s.row.get("name"))
+            for s in each
+            if isinstance(s, ObjectStep) and is_dict(s.row)
+        ]
+        for each in found.rounds
+    ]
+    assert rounds == [[("update", "Other")], [("insert", "corp")]]
+
+
 def _provider(name: str) -> dict[str, Json]:
     provider: Json = {"dns": {"primary_provider": {"service": name}}}
     return {"deviceSettings": {"segments": {GLOBAL[1]: provider}}}
