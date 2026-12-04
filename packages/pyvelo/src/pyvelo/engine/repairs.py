@@ -29,6 +29,7 @@ from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import PACKAGE, Declared, declaration, held_at, pattern
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
+    Sets,
     fixed_repeats,
     violations,
 )
@@ -396,11 +397,17 @@ def _missing_items(
     return found
 
 
-def _broken_rules(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+def _broken_rules(
+    root: Object, stored: Json, scope: Scope, inherited: Sets | None
+) -> list[Repair]:
     held = stored if is_dict(stored) else ABSENT
     found: list[Repair] = []
-    held_now = violations(root, stored, scope, stored=held, whole=False)
+    sets = inherited or {}
+    held_now = violations(root, stored, scope, sets, stored=held, whole=False)
+    unread = scope.layer == "edge" and inherited is None
     for broken in (*held_now, *fixed_repeats(root, stored, scope)):
+        if unread and broken.rule == "reference_unknown":
+            continue
         last = broken.path.steps[-1] if broken.path.steps else None
         if broken.rule == "wrong_layer" and isinstance(last, FieldStep):
             reason: Json = {"field": last.wire}
@@ -417,15 +424,16 @@ def _broken_rules(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     return found
 
 
-def stored_repairs(
+def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul and sets are read)
     root: Object,
     stored: Json,
     scope: Scope,
     names: NameLookup | None = None,
     *,
     conditional_backhaul: Mapping[int, bool] | None = None,
+    inherited: Sets | None = None,
 ) -> tuple[Repair, ...]:
-    """The repairs a stored module needs, each with the document that fixes it."""
+    """The repairs a stored module needs; an edge's references need its *inherited*."""
     walk = _Walk(scope, names)
     for row in TABLE:
         if row.module == scope.module and row.layer in {"both", scope.layer}:
@@ -434,7 +442,11 @@ def stored_repairs(
     return (
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
-        *(_broken_rules(root, stored, scope) if scope.module in RULE_REPAIRS else ()),
+        *(
+            _broken_rules(root, stored, scope, inherited)
+            if scope.module in RULE_REPAIRS
+            else ()
+        ),
     )
 
 

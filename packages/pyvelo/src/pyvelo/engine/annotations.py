@@ -104,13 +104,17 @@ class RefersTo:
     none: tuple[Json, ...] = ()
     scope: str | None = None
     segment_at: str | None = None
+    beside: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Provides:
     set: str
-    key: str
+    key: str | None
     scope: str | None = None
+    segment_at: str | None = None
+    under: str | None = None
+    none: tuple[Json, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

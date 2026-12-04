@@ -33,6 +33,7 @@ from pyvelo.engine.normalize import default_of, holds_default
 from pyvelo.engine.pairing import ListKeys, key_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
+    Layer,
     Place,
     Scope,
     entry_place,
@@ -44,6 +45,7 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.schema import (
+    MODULE_ROOTS,
     Field,
     List,
     Map,
@@ -52,9 +54,11 @@ from pyvelo.engine.schema import (
     Positional,
     Scalar,
     Tuple,
+    Union,
     fields_reaching,
     reaches,
     required_items_below,
+    schema_of,
 )
 from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
 from pyvelo.engine.text import KeyValue, key_text
@@ -65,6 +69,7 @@ type Sets = Mapping[SetKey, frozenset[Member]]
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
+PORT: Final = "port"
 RULE_REPAIRS: Final = ("deviceSettings",)
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
 _MARKS: Final = (
@@ -277,6 +282,84 @@ def _reaches(node: Node) -> bool:
     )
 
 
+def _beside(refers: RefersTo, within: _Within) -> int | None:
+    if refers.beside is None or not within.holders:
+        return None
+    held = within.holders[-1].get(refers.beside)
+    if isinstance(held, bool) or not isinstance(held, int) or held == -1:
+        return None
+    return held
+
+
+def _paired(value: Json, beside: int | None) -> Json:
+    return value if beside is None else f"{value}:{beside}"
+
+
+def _under(provides: Provides, within: _Within) -> str | int | None:
+    if provides.under is None or not within.holders:
+        return None
+    held = within.holders[-1].get(provides.under)
+    if isinstance(held, bool) or not isinstance(held, str | int):
+        return None
+    return held
+
+
+def _provided_value(
+    provides: Provides, place: Place, item: Json, step: Step | Callable[[], Step]
+) -> Json:
+    if provides.key is None:
+        return step.key if isinstance(step, EntryStep) else item
+    found = read_attr(place, item, provides.key)
+    return None if found is None else found[1]
+
+
+def _objects_below(node: Node, seen: set[type]) -> list[Object]:
+    match node:
+        case Object() if node.cls not in seen:
+            seen.add(node.cls)
+            return [
+                node,
+                *(o for f in node.fields for o in _objects_below(f.node, seen)),
+            ]
+        case List(item) | Map(_, item):
+            return _objects_below(item, seen)
+        case Tuple(items) | Union(items):
+            return [o for n in items for o in _objects_below(n, seen)]
+        case _:
+            return []
+
+
+@functools.cache
+def edge_held_sets() -> frozenset[str]:
+    """The sets a profile cannot know the members of: edge-only fields' and ports."""
+    seen: set[type] = set()
+    objects = [
+        o for cls in MODULE_ROOTS.values() for o in _objects_below(schema_of(cls), seen)
+    ]
+    return frozenset(
+        {
+            PORT,
+            *(
+                a.set
+                for o in objects
+                for f in o.fields
+                if layers.kind(f) == "edge_only"
+                for a in f.annotations
+                if isinstance(a, Provides)
+            ),
+        }
+    )
+
+
+def judged(name: str, layer: Layer | None, given: Sets) -> bool:
+    """Whether a reference to the set *name* is judged on *layer* with *given* sets."""
+    if layer == "profile":
+        return name not in edge_held_sets()
+    if name == PORT:
+        return (PORT, None) in given
+    return True
+
+
 @final
 class _Walk:
     def __init__(
@@ -479,7 +562,7 @@ class _Walk:
             case RefersTo() if not isinstance(held, Absent) and held is not None:
                 self.refers(annotation, place, held, trail, within)
             case Provides() if not isinstance(held, Absent):
-                self.provides(annotation, place, held, (trail, within.segment))
+                self.provides(annotation, place, held, (trail, within))
             case FixedList():
                 self.fixed(annotation, place, held, trail)
             case Check() if not isinstance(held, Absent):
@@ -521,8 +604,10 @@ class _Walk:
             ]
         else:
             values = [(trail, held)]
+        beside = _beside(refers, within)
+        in_use = not self.unused
         self.pending.extend(
-            _Pending(at, refers, value, segment, in_use=not self.unused)
+            _Pending(at, refers, _paired(value, beside), segment, in_use=in_use)
             for at, value in values
             if value is not None and value not in refers.none
         )
@@ -604,12 +689,9 @@ class _Walk:
         provides: Provides,
         place: Place,
         held: Json,
-        at: tuple[_Trail, int | None],
+        at: tuple[_Trail, _Within],
     ) -> None:
-        trail, segment = at
-        if provides.scope == "segment" and segment is None:
-            return
-        key = (provides.set, segment if provides.scope == "segment" else None)
+        trail, within = at
         if is_list(held):
             keyed = _Keyed(place, held, self.scope)
             items = [
@@ -622,13 +704,28 @@ class _Walk:
             ]
         else:
             return
-        members = self.sets.setdefault(key, set())
+        parent = _under(provides, within)
+        if provides.under is not None and parent is None:
+            return
         for here, item, step in items:
-            found = read_attr(here, item, provides.key)
-            member = None if found is None else _member(found[1])
+            segment = self.provided_segment(provides, item, within)
+            if provides.scope == "segment" and segment is None:
+                continue
+            value = _provided_value(provides, here, item, step)
+            if value is None or value in provides.none:
+                continue
+            member = _member(value if parent is None else f"{parent}:{value}")
             if member is not None:
-                members.add(member)
+                key = (provides.set, segment if provides.scope == "segment" else None)
+                self.sets.setdefault(key, set()).add(member)
                 self.provided.append(Located(_path((*trail, step)), key, member))
+
+    @staticmethod
+    def provided_segment(provides: Provides, item: Json, within: _Within) -> int | None:
+        if provides.segment_at is None:
+            return within.segment
+        holders = (*within.holders, item) if is_dict(item) else within.holders
+        return _segment_at(provides.segment_at, _Within(within.segment, holders))
 
     def fixed(
         self, fixed: FixedList, place: Place, held: Json | Absent, trail: _Trail
@@ -670,10 +767,12 @@ class _Walk:
                     data: dict[str, Json] = {"key": _key_json(key), "field": changed}
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
 
-    def references(self, sets: Sets, *, whole: bool) -> None:
+    def references(self, sets: Sets, given: Sets, *, whole: bool) -> None:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
+            if not judged(refers.set, self.scope.layer, given):
+                continue
             if not whole and refers.set not in named:
                 continue
             segment = pending.segment if refers.scope == "segment" else None
@@ -730,13 +829,15 @@ def fixed_repeats(root: Object, data: Json, scope: Scope) -> tuple[Violation, ..
 
 
 def located(
-    root: Object, data: Json, scope: Scope
+    root: Object, data: Json, scope: Scope, given: Sets | None = None
 ) -> tuple[tuple[Located, ...], tuple[Located, ...]]:
     """What the data provides, and what it refers to, each where it is, used or not."""
     walk = _walked(root, data, scope, inactive=True)
     referred: list[Located] = []
     for pending in walk.pending:
         refers = pending.refers
+        if given is not None and not judged(refers.set, scope.layer, given):
+            continue
         member = _member(pending.value)
         if member is not None:
             segment = pending.segment if refers.scope == "segment" else None
@@ -798,7 +899,7 @@ def violations(  # noqa: PLR0913 (whether every provider is loaded decides refer
     lists = None if isinstance(stored, Absent) else _walked(root, stored, scope).lists
     walk = _walked(root, data, scope, lists)
     every = scope.layer == "profile" if whole is None else whole
-    walk.references(_joined(walk.sets, sets), whole=every)
+    walk.references(_joined(walk.sets, sets), sets, whole=every)
     unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
     return tuple(sorted(unique.values(), key=_order))
 

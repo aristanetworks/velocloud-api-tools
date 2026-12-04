@@ -13,6 +13,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
 from pyvelo.engine.order import order
+from pyvelo.engine.places import Layer
 from pyvelo.engine.requires import jobs_of
 from pyvelo.engine.requires import requirements as requirements  # noqa: PLC0414 (its public home)
 from pyvelo.engine.roles import RoleEdit, RoleKey
@@ -25,6 +26,7 @@ class SimState:
     units: Mapping[str, Json]
     roles: Mapping[RoleKey, Json]
     facts: Facts
+    layer: Layer
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +60,7 @@ def schedule(
         enterprise_id=enterprise_id,
         touched=touched,
         reread=made.pointers,
+        layer=state.layer,
     )
     return Plan(
         emitted.rounds, emitted.findings, emitted.must_precede, emitted.exclusive

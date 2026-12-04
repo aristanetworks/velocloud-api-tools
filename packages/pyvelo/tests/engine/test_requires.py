@@ -62,7 +62,9 @@ def state(*segments: Json, roles: tuple[RoleKey, ...] = ()) -> SimState:
         "configurationId": CONFIG,
         "data": {"segments": list(segments)},
     }
-    return SimState({"deviceSettings": unit}, dict.fromkeys(roles, None), FACTS)
+    return SimState(
+        {"deviceSettings": unit}, dict.fromkeys(roles, None), FACTS, "profile"
+    )
 
 
 def edge_hub(item: str, segment: int) -> Bindings:
@@ -171,7 +173,7 @@ def qos_data() -> dict[str, Any]:
 
 
 def test_a_rule_through_a_hub_points_at_its_hub_and_backhaul_roles() -> None:
-    found = marks("QOS", qos_data(), CONFIG, FACTS)
+    found = marks("QOS", qos_data(), CONFIG, FACTS, "profile")
     hub = RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "hub")
     backhaul = RoleKey(HUB_A.logical_id, CONFIG, GLOBAL[0], "backhaul")
     assert [fact for fact, _ in found.needs_before] == [RoleEnabled(hub)]
@@ -181,7 +183,7 @@ def test_a_rule_through_a_hub_points_at_its_hub_and_backhaul_roles() -> None:
 
 
 def test_a_segment_binds_only_inside_a_list_that_enters_one() -> None:
-    (entered,) = requirements("QOS", qos_data(), CONFIG)
+    (entered,) = requirements("QOS", qos_data(), CONFIG, "profile")
     assert entered.bindings.segment == GLOBAL[0]
     segments = schema_of(MODULE_ROOTS["QOS"]).field("segments").node
     assert isinstance(segments, List)
@@ -197,7 +199,7 @@ def test_a_segment_binds_only_inside_a_list_that_enters_one() -> None:
 
 
 def test_a_reference_points_at_its_member_and_needs_it_at_write() -> None:
-    found = marks("QOS", qos_data(), CONFIG, FACTS)
+    found = marks("QOS", qos_data(), CONFIG, FACTS, "profile")
     member = SetMember("backhaul_hub", GLOBAL[0], HUB_A.logical_id)
     ((fact, path),) = found.needs_at_write
     assert fact == member

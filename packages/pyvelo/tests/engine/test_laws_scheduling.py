@@ -1,4 +1,6 @@
-from collections.abc import Iterator, Mapping, Sequence
+import copy
+import random
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, cast
 
@@ -28,6 +30,7 @@ from pyvelo.engine.roles import (
     removed_with,
 )
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
+from pyvelo.engine.validate import Member, SetKey, located, provided
 from segment_helpers import (
     GLOBAL,
     GUEST,
@@ -38,7 +41,15 @@ from segment_helpers import (
 )
 from tracked_pointers import tracked_and_read
 
-from .ds_typical import ds_typical
+from .chooser import chance
+from .ds_typical import (
+    SELECTED,
+    SELECTOR_SHARE,
+    ds_typical,
+    qos_rules,
+    with_selectors,
+)
+from .generate import Members, spelling
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
 
 CONFIG: Final = 100
@@ -183,29 +194,267 @@ def _typical(draw: st.DrawFn, module: str) -> tuple[Json, Json]:
     return _firewall(draw(pick)), _firewall(draw(pick))
 
 
+NAMING: Final = 0.5
+REMOVING: Final = 0.6
+REFERENCED: Final = 0.8
+KEPT: Final = 0.25
+MATCH: Final[Mapping[str, Json]] = {
+    "sInterface": "",
+    "dInterface": "",
+    "svlan": -1,
+    "dvlan": -1,
+}
+ROUTE: Final[Mapping[str, Json]] = {
+    "interface": "auto",
+    "subinterfaceId": -1,
+    "vlanId": -1,
+}
+ROUTE_ACTIONS: Final = (
+    "edge2CloudRouteAction",
+    "edge2EdgeRouteAction",
+    "edge2DataCenterRouteAction",
+)
+VLAN: Final = ("vlan", None)
+INTERFACE: Final = ("interface", None)
+
+HOLDERS: Final[tuple[tuple[tuple[str, ...], Mapping[str, Json]], ...]] = (
+    (("match",), MATCH),
+    *((("action", name), ROUTE) for name in ROUTE_ACTIONS),
+)
+
+type Removal = tuple[SetKey, Member, Callable[[Json], None]]
+
+
+def _blocks(value: Json) -> list[dict[str, Json]]:
+    held = value.get("models") if is_dict(value) else None
+    found = [value] if is_dict(value) else []
+    return found + ([b for b in held.values() if is_dict(b)] if is_dict(held) else [])
+
+
+def _without_network(vlan: int) -> Callable[[Json], None]:
+    def removed(value: Json) -> None:
+        for holder in _blocks(value):
+            lan = holder.get("lan")
+            if not is_dict(lan):
+                continue
+            networks = lan.get("networks")
+            if is_list(networks):
+                lan["networks"] = [
+                    n for n in networks if not (is_dict(n) and n.get("vlanId") == vlan)
+                ]
+            ports = lan.get("interfaces")
+            for port in ports if is_list(ports) else []:
+                if not is_dict(port) or not is_list(ids := port.get("vlanIds")):
+                    continue
+                port["vlanIds"] = [v for v in ids if v != vlan]
+                if port.get("untaggedVlan") == vlan:
+                    port["untaggedVlan"] = "drop"
+                if not port["vlanIds"]:
+                    port["portMode"] = "trunk"
+
+    return removed
+
+
+def _without_subinterface(name: Json, number: Json) -> Callable[[Json], None]:
+    def removed(value: Json) -> None:
+        for holder in _blocks(value):
+            rows = holder.get("routedInterfaces")
+            for row in rows if is_list(rows) else []:
+                subs = row.get("subinterfaces") if is_dict(row) else None
+                if is_dict(row) and row.get("name") == name and is_list(subs):
+                    row["subinterfaces"] = [
+                        s
+                        for s in subs
+                        if not (is_dict(s) and s.get("subinterfaceId") == number)
+                    ]
+
+    return removed
+
+
+def _removals(value: Json) -> list[Removal]:
+    found: list[Removal] = []
+    for holder in _blocks(value):
+        lan = holder.get("lan")
+        networks = lan.get("networks") if is_dict(lan) else None
+        for network in networks if is_list(networks) else []:
+            vlan = network.get("vlanId") if is_dict(network) else None
+            if isinstance(vlan, int):
+                found.append((VLAN, vlan, _without_network(vlan)))
+        rows = holder.get("routedInterfaces")
+        for row in rows if is_list(rows) else []:
+            subs = row.get("subinterfaces") if is_dict(row) else None
+            name = row.get("name") if is_dict(row) else None
+            for sub in subs if is_list(subs) and isinstance(name, str) else []:
+                number = sub.get("subinterfaceId") if is_dict(sub) else None
+                member = f"{cast('str', name).lower()}:{number}"
+                found.append((INTERFACE, member, _without_subinterface(name, number)))
+    return found
+
+
+def _member_removed(
+    value: Json, rng: random.Random, referenced: set[tuple[SetKey, Member]]
+) -> tuple[Json, tuple[SetKey, Member]] | None:
+    found = _removals(value)
+    named = [r for r in found if (r[0], r[1]) in referenced]
+    pool = named if named and chance(rng, REFERENCED) else found
+    if not pool:
+        return None
+    key, member, remove = rng.choice(pool)
+    edited = copy_json(value)
+    remove(edited)
+    return edited, (key, member)
+
+
+def _rules(value: Json) -> dict[str, dict[str, Json]]:
+    held = value.get("segments") if is_dict(value) else None
+    found: dict[str, dict[str, Json]] = {}
+    for entry in held if is_list(held) else []:
+        for name in ("rules", "outbound"):
+            rules = entry.get(name) if is_dict(entry) else None
+            for rule in rules if is_list(rules) else []:
+                if is_dict(rule) and isinstance(
+                    rule_id := rule.get("ruleLogicalId"), str
+                ):
+                    found[rule_id] = rule
+    return found
+
+
+def _at(rule: Json, steps: tuple[str, ...]) -> dict[str, Json] | None:
+    for step in steps:
+        rule = rule.get(step) if is_dict(rule) else None
+    return rule if is_dict(rule) else None
+
+
+def _names(held: Mapping[str, Json], key: str) -> tuple[SetKey, Member] | None:
+    value = held.get(key)
+    if key in ("svlan", "dvlan", "vlanId"):
+        return (VLAN, value) if isinstance(value, int) else None
+    if not isinstance(value, str):
+        return None
+    number = held.get("subinterfaceId") if key == "interface" else -1
+    paired = value.lower() if number in (-1, None) else f"{value.lower()}:{number}"
+    return INTERFACE, paired
+
+
+def _carried(
+    stored: Json, target: Json, gone: tuple[SetKey, Member] | None, *, drop: bool
+) -> Json:
+    carried = copy_json(target)
+    held = _rules(stored)
+    for rule_id, rule in _rules(carried).items():
+        source = held.get(rule_id)
+        for steps, sentinels in HOLDERS:
+            into, out = _at(rule, steps), _at(source, steps)
+            if into is None or out is None:
+                continue
+            into.update({key: out[key] for key in sentinels if key in out})
+            for key, sentinel in sentinels.items():
+                if drop and gone is not None and _names(into, key) == gone:
+                    into[key] = sentinel
+                    if key == "interface":
+                        into["subinterfaceId"] = -1
+    return carried
+
+
+def _named(
+    rng: random.Random,
+    raws: dict[str, Json],
+    ends: dict[str, Json],
+    typical: set[str],
+) -> None:
+    settings = raws[DS]
+    sets = provided(root_of(DS), settings, Scope("profile", DS))
+    members = Members(sets, "profile", SELECTOR_SHARE, spelling(settings))
+    shown = {m: raws[m] for m in SELECTED if m in typical}
+    named, count = with_selectors(rng, shown, members)
+    if shown:
+        event("selectors name members" if count else "selectors are sentinels")
+    raws.update(named)
+    referenced = {
+        (found.set, found.member)
+        for module, value in named.items()
+        for found in located(root_of(module), value, Scope("profile", module))[1]
+    }
+    gone = None
+    if chance(rng, REMOVING):
+        removal = _member_removed(settings, rng, referenced)
+        if removal is not None:
+            ends[DS], gone = removal
+    drop = not chance(rng, KEPT)
+    if gone is not None:
+        kept = "dropped" if drop else "kept"
+        named_member = gone in referenced
+        event(
+            f"removed a named member, selectors {kept}"
+            if named_member
+            else "removed a member"
+        )
+    for module in named:
+        ends[module] = _carried(raws[module], ends[module], gone, drop=drop)
+
+
+@st.composite
+def _template_qos(draw: st.DrawFn) -> tuple[Json, Json]:
+    rng = draw(st.randoms(use_true_random=False))
+    pools = {segment: qos_rules(rng) for segment in TYPED}
+
+    def picked() -> Json:
+        return {
+            "segments": [
+                qos_entry(
+                    segment,
+                    rules=[copy.deepcopy(r) for r in pool if draw(st.booleans())],
+                )
+                for segment, pool in pools.items()
+            ]
+        }
+
+    return picked(), picked()
+
+
 @st.composite
 def cases(draw: st.DrawFn) -> Case:
-    modules = draw(st.lists(st.sampled_from(SCHEDULED), min_size=1, unique=True))
+    selected = draw(st.integers(0, 3)) == 0
+    if selected:
+        more = draw(st.lists(st.sampled_from(SCHEDULED), unique=True))
+        modules = list(dict.fromkeys([DS, draw(st.sampled_from(SELECTED)), *more]))
+    else:
+        modules = draw(st.lists(st.sampled_from(SCHEDULED), min_size=1, unique=True))
     hubs: list[str] = draw(st.lists(st.sampled_from(HUBS), min_size=1, max_size=3))
     units: dict[str, Json] = {}
     pending: dict[str, tuple[Edit, ...]] = {}
+    raws: dict[str, Json] = {}
+    ends: dict[str, Json] = {}
+    typical: set[str] = set()
+    for module in modules:
+        if selected and module == "QOS":
+            raws[module], ends[module] = draw(_template_qos())
+            typical.add(module)
+        elif (
+            module in {DS, SHIFTED}
+            or (selected and module in SELECTED)
+            or draw(st.booleans())
+        ):
+            raws[module], ends[module] = draw(_typical(module))
+            typical.add(module)
+        else:
+            raw, edited = draw(raw_and_edits(root_of(module), max_depth=5))
+            raws[module] = _with_hubs(raw, hubs)
+            ends[module] = _with_hubs(edited, list(reversed(hubs)))
+    rng = draw(st.randoms(use_true_random=False))
+    if DS in raws and (selected or chance(rng, NAMING)):
+        _named(rng, raws, ends, typical)
     for index, module in enumerate(modules):
         root = root_of(module)
-        if module in {DS, SHIFTED} or draw(st.booleans()):
-            raw, edited = draw(_typical(module))
-        else:
-            raw, edited = draw(raw_and_edits(root, max_depth=5))
-            raw = _with_hubs(raw, hubs)
-            edited = _with_hubs(edited, list(reversed(hubs)))
         try:
-            found = diff(root, raw, edited, Scope("profile", module))
+            found = diff(root, raws[module], ends[module], Scope("profile", module))
         except EditError:
             found = ()
         units[module] = {
             "id": 11 + index,
             "version": 1,
             "configurationId": CONFIG,
-            "data": raw,
+            "data": raws[module],
         }
         if found:
             pending[module] = found
@@ -217,7 +466,7 @@ def cases(draw: st.DrawFn) -> Case:
         *(RoleEdit(k, None, _entry(k)) for k in added),
     )
     held = {k: _entry(k) for k in stored}
-    return Case(pending, roles, SimState(units, held, FACTS))
+    return Case(pending, roles, SimState(units, held, FACTS, "profile"))
 
 
 def _after(state: SimState, step_round: tuple[ModuleStep | CallStep, ...]) -> SimState:
@@ -234,7 +483,7 @@ def _after(state: SimState, step_round: tuple[ModuleStep | CallStep, ...]) -> Si
         else:
             for gone in (step.key, *removed_with(step.key)):
                 _ = roles.pop(gone, None)
-    return SimState(units, roles, state.facts)
+    return SimState(units, roles, state.facts, state.layer)
 
 
 def _states(case: Case, plan: Plan) -> list[SimState]:
@@ -248,7 +497,7 @@ def _unmet(state: SimState) -> set[tuple[str, str, Json]]:
     unmet: set[tuple[str, str, Json]] = set()
     for module, held in state.units.items():
         data = held.get("data") if is_dict(held) else None
-        for found in requirements(module, data, CONFIG):
+        for found in requirements(module, data, CONFIG, state.layer):
             if not holds(state, found.template, found.bindings):
                 unmet.add((module, found.template.text, repr(found.bindings)))
     return unmet
@@ -260,7 +509,7 @@ def _shuffled(case: Case) -> Case:
     return Case(
         pending,
         tuple(reversed(case.roles)),
-        SimState(case.state.units, roles, case.state.facts),
+        SimState(case.state.units, roles, case.state.facts, case.state.layer),
     )
 
 
@@ -468,6 +717,7 @@ def test_every_order_of_a_round_that_keeps_its_must_precede_sends_the_same_reque
             touched=(),
             reread=made.pointers,
             orders=orders,
+            layer=case.state.layer,
         )
         return _requests(found.rounds)
 
@@ -480,6 +730,7 @@ def test_every_order_of_a_round_that_keeps_its_must_precede_sends_the_same_reque
         enterprise_id=None,
         touched=(),
         reread=made.pointers,
+        layer=case.state.layer,
     )
     every = [
         _extensions(len(sent), pairs)

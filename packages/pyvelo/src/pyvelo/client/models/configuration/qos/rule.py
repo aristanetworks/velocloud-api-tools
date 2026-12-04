@@ -19,6 +19,7 @@ from pyvelo.client.models.configuration.common import (
 from pyvelo.core import Alias, NameOf, Normalizer, ServerOwned, VcoModel
 from pyvelo.core.fields import KeyField, OwnsRef, RefersTo, Resolvable
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, HubService
+from pyvelo.engine import annotations as rules
 
 from .common import (
     BackhaulEdgeType,
@@ -29,6 +30,9 @@ from .common import (
     WANLinkServiceGroup,
 )
 from .scheduler import QosSettings
+
+_VLAN = rules.RefersTo("vlan", none=(-1,))
+_INTERFACE = rules.RefersTo("interface", none=("",))
 
 
 def _subnet_mask_normalizer(v: Any) -> Any:
@@ -102,12 +106,12 @@ class QosRuleMatch(VcoModel):
     # Network attributes
     hostname: str = ""
     proto: int = -1
-    source_vlan: Annotated[int, Alias("svlan")] = -1
-    destination_vlan: Annotated[int, Alias("dvlan")] = -1
+    source_vlan: Annotated[int, Alias("svlan"), _VLAN] = -1
+    destination_vlan: Annotated[int, Alias("dvlan"), _VLAN] = -1
 
     # Interface matching
-    source_interface: Annotated[str, Alias("sInterface")] = ""
-    destination_interface: Annotated[str, Alias("dInterface")] = ""
+    source_interface: Annotated[str, Alias("sInterface"), _INTERFACE] = ""
+    destination_interface: Annotated[str, Alias("dInterface"), _INTERFACE] = ""
 
     # Rule types for source/destination
     source_rule_type: Annotated[RuleMatchType, Alias("s_rule_type")] = "prefix"
@@ -164,20 +168,26 @@ class RouteConfig(VcoModel):
 
 
 class RouteAction(VcoModel):
-    interface: str = "auto"
+    interface: Annotated[
+        str,
+        rules.RefersTo("interface", none=("auto", ""), beside="subinterfaceId"),
+    ] = "auto"
     subinterface_id: int = -1
     link_internal_logical_id: uuid.UUID | Literal["auto"] = "auto"
     link_policy: QosLinkPolicy = "auto"
     route_cfg: RouteConfig = Field(default_factory=RouteConfig)
     route_policy: RoutePolicy = "auto"
     service_group: WANLinkServiceGroup = "ALL"
-    vlan_id: int = -1
+    vlan_id: Annotated[int, _VLAN] = -1
     wan_link: Annotated[str, Alias("wanlink")] = "auto"
     wan_link_name: str = ""
     link_cos_logical_id: uuid.UUID | None = None
     link_outer_dscp_tag: str | None = None
     link_inner_dscp_tag: str | None = None
-    icmp_logical_id: uuid.UUID | None = None
+    icmp_logical_id: Annotated[
+        uuid.UUID | None,
+        rules.RefersTo("icmp_probe", none=(None,), scope="segment"),
+    ] = None
 
 
 class SlaSettings(VcoModel):

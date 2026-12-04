@@ -11,6 +11,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.jobs import (
     EditJob,
     Ends,
+    Folded,
     Footprint,
     Pointer,
     Unplaced,
@@ -29,6 +30,7 @@ from pyvelo.engine.order import Job, Start
 from pyvelo.engine.pairing import ListKeys, key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
+    Layer,
     Place,
     Scope,
     entry_place,
@@ -79,6 +81,8 @@ class Simulated(Protocol):
     def roles(self) -> Mapping[RoleKey, Json]: ...
     @property
     def facts(self) -> Facts: ...
+    @property
+    def layer(self) -> Layer: ...
 
 
 class TemplateError(ValueError):
@@ -374,7 +378,9 @@ class Exists:
                 SetMember(*at.set, at.member)
                 for module, unit in self.state.units.items()
                 if module in MODULE_ROOTS
-                for at in located(root_of(module), data_of(unit), scope_of(module))[0]
+                for at in located(
+                    root_of(module), data_of(unit), scope_of(module, self.state.layer)
+                )[0]
             )
         return self.members
 
@@ -511,12 +517,15 @@ class _Walk:
 
 
 def requirements(
-    module: str, data: Json, configuration_id: int | None
+    module: str,
+    data: Json,
+    configuration_id: int | None,
+    layer: Layer,
 ) -> tuple[Requirement, ...]:
     if module not in MODULE_ROOTS:
         return ()
     root = root_of(module)
-    walk = _Walk(scope_of(module), configuration_id)
+    walk = _Walk(scope_of(module, layer), configuration_id)
     walk.value(root_place(root), data, Path(()), None)
     return tuple(walk.found)
 
@@ -544,20 +553,28 @@ def _pointed(target: Fact) -> tuple[Fact, ...]:
 
 
 def read_marks(
-    module: str, data: Json, config: int | None, facts: Facts
+    module: str,
+    data: Json,
+    config: int | None,
+    facts: Facts,
+    layer: Layer,
 ) -> tuple[Footprint[Fact], tuple[Unbound, ...]]:
     """The module data's footprint, and the requirements it cannot bind."""
-    root, scope = root_of(module), scope_of(module)
+    root, scope = root_of(module), scope_of(module, layer)
     creates: list[tuple[Fact, Path]] = []
     points_at: list[tuple[Fact, Path]] = []
     needs: list[tuple[Fact, Path]] = []
     at_write: list[tuple[Fact, Path]] = []
     unbound: list[Unbound] = []
-    sets, refers = located(root, data, scope)
-    creates.extend((SetMember(*at.set, at.member), at.path) for at in sets)
-    referred = [(SetMember(*at.set, at.member), at.path) for at in refers]
+    sets, refers = located(root, data, scope, given=facts.inherited)
+    creates.extend(
+        (SetMember(*at.set, at.member), at.path)
+        for at in sets
+        if at.member not in facts.inherited.get(at.set, ())
+    )
+    referred = [(SetMember(*at.set, at.member), at.path) for at in refers if at.in_use]
     points_at.extend(referred)
-    for found in requirements(module, data, config):
+    for found in requirements(module, data, config, layer):
         target = named(found.template, found.bindings, facts)
         if isinstance(target, str):
             unbound.append(Unbound(found.template.text, target, found.path))
@@ -580,8 +597,14 @@ def read_marks(
     return footprint, tuple(unbound)
 
 
-def marks(module: str, data: Json, config: int | None, facts: Facts) -> Footprint[Fact]:
-    return read_marks(module, data, config, facts)[0]
+def marks(
+    module: str,
+    data: Json,
+    config: int | None,
+    facts: Facts,
+    layer: Layer,
+) -> Footprint[Fact]:
+    return read_marks(module, data, config, facts, layer)[0]
 
 
 @functools.cache
@@ -619,14 +642,16 @@ def configuration_of(state: Simulated, roles: Sequence[RoleEdit]) -> int | None:
 type _Read = tuple[Footprint[Fact], tuple[Unbound, ...]]
 
 
-def _reader(config: int | None, facts: Facts) -> Callable[[str, Json], _Read]:
+def _reader(
+    config: int | None, facts: Facts, layer: Layer
+) -> Callable[[str, Json], _Read]:
     held: dict[tuple[str, int], tuple[Json, _Read]] = {}
 
     def read(module: str, data: Json) -> _Read:
         found = held.get((module, id(data)))
         if found is not None and found[0] is data:
             return found[1]
-        result = read_marks(module, data, config, facts)
+        result = read_marks(module, data, config, facts, layer)
         held[module, id(data)] = (data, result)
         return result
 
@@ -688,28 +713,78 @@ def _start(
     state: Simulated,
     config: int | None,
     marks: Callable[[str, Json], Footprint[Fact]],
-    unused: frozenset[Pointer] | None = None,
 ) -> Start[Fact, Pointer]:
     pointers = dict(pointers_of(state.units, marks))
     for key in sorted(state.roles):
         fact, pointer = _role_pointer(key)
         pointers[fact] = (*pointers.get(fact, ()), pointer)
     exists = _cached(Exists(state, config))
-    return Start(exists, pointers, frozenset({ROLE_UNIT}), unused or frozenset())
+    return Start(exists, pointers, frozenset({ROLE_UNIT}))
 
 
-def _unused_at_end(ends: Mapping[str, Ends]) -> frozenset[Pointer]:
-    """The pointers each module's end state holds in fields it leaves unused."""
-    return frozenset(
-        Pointer(module, fold(at.path), at.path)
-        for module, at_end in ends.items()
-        for at in located(root_of(module), at_end.end, scope_of(module))[1]
-        if not at.in_use
-    )
+def _holders(path: Path) -> list[Folded]:
+    """The items holding *path*, innermost first, out to the first holding fields."""
+    steps = path.steps
+    found: list[Folded] = []
+    for at in reversed(range(len(steps))):
+        if isinstance(steps[at], ItemStep | EntryStep | AtStep):
+            found.append(fold(Path(steps[: at + 1])))
+            if at + 1 < len(steps):
+                break
+    return found
+
+
+def _given_to(job: Job[Fact, Pointer], found: Unplaced[Fact]) -> Job[Fact, Pointer]:
+    pointer = (found.fact, Pointer(found.module, fold(found.path), found.path))
+    match found.change:
+        case "creates":
+            return replace(job, creates=job.creates | {found.fact})
+        case "deletes":
+            return replace(
+                job, deletes=tuple(dict.fromkeys((*job.deletes, found.fact)))
+            )
+        case "stops_pointing":
+            return replace(job, stops_pointing=job.stops_pointing | {pointer})
+        case "starts_pointing":
+            starts = (*job.starts_pointing, pointer)
+            return replace(job, starts_pointing=tuple(dict.fromkeys(starts)))
+        case "needs_before":
+            needs = (*job.needs_before, found.fact)
+            return replace(job, needs_before=tuple(dict.fromkeys(needs)))
+        case _:
+            needs = (*job.needs_at_write, found.fact)
+            return replace(job, needs_at_write=tuple(dict.fromkeys(needs)))
+
+
+def _placed_in_items(
+    jobs: tuple[EditJob[Edit, Fact], ...], unplaced: tuple[Unplaced[Fact], ...]
+) -> tuple[tuple[EditJob[Edit, Fact], ...], tuple[Unplaced[Fact], ...]]:
+    """Each change no edit covers, given to the edits in the nearest item holding it."""
+    given = list(jobs)
+    left: list[Unplaced[Fact]] = []
+    for found in unplaced:
+        inside: list[int] = []
+        for holder in _holders(found.path):
+            inside = [
+                at
+                for at, each in enumerate(given)
+                if each.job.target == found.module
+                and fold(each.path)[: len(holder)] == holder
+            ]
+            if inside:
+                break
+        if not inside:
+            left.append(found)
+        for at in inside:
+            each = given[at]
+            given[at] = EditJob(each.edit, each.path, _given_to(each.job, found))
+    return tuple(given), tuple(left)
 
 
 def start_of(state: Simulated, config: int | None) -> Start[Fact, Pointer]:
-    return _start(state, config, lambda m, d: marks(m, d, config, state.facts))
+    return _start(
+        state, config, lambda m, d: marks(m, d, config, state.facts, state.layer)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +796,7 @@ class Jobs:
     unbound: tuple[tuple[str, Unbound], ...]
     unplaced: tuple[Unplaced[Fact], ...]
     pointers: Callable[[Mapping[str, Json]], Mapping[Fact, tuple[Pointer, ...]]]
+    layer: Layer
 
 
 def _unbound(
@@ -746,15 +822,15 @@ def jobs_of(
 ) -> Jobs:
     """The jobs of *pending* and *roles*, where they start, and what cannot be bound."""
     config = configuration_of(state, roles)
-    read = _reader(config, state.facts)
+    read = _reader(config, state.facts, state.layer)
 
     def footprint(module: str, data: Json) -> Footprint[Fact]:
         return read(module, data)[0]
 
     order = read_order(state.units)
     modules = sorted((m for m in pending if m in MODULE_ROOTS), key=order.__getitem__)
-    ends = ends_of(pending, state.units, modules)
-    start = _start(state, config, footprint, _unused_at_end(ends))
+    ends = ends_of(pending, state.units, modules, state.layer)
+    start = _start(state, config, footprint)
     calls = role_jobs(roles)
     edited = module_jobs(
         pending,
@@ -763,17 +839,20 @@ def jobs_of(
         exists=start.exists,
         ordered=fact_order,
         others=[_role_job(call.edit, sent=True) for call in calls],
+        layer=state.layer,
     )
     every: list[EditJob[Edit | RoleEdit, Fact]] = [
         EditJob(call.edit, call.path, call.job) for call in calls
     ]
-    every.extend(EditJob(job.edit, job.path, job.job) for job in edited.jobs)
+    placed, unplaced = _placed_in_items(edited.jobs, edited.unplaced)
+    every.extend(EditJob(job.edit, job.path, job.job) for job in placed)
     return Jobs(
         tuple(every),
         start,
         ends,
         config,
         _unbound(ends, read),
-        edited.unplaced,
+        unplaced,
         lambda units: pointers_of(units, footprint),
+        state.layer,
     )

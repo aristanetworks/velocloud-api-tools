@@ -359,6 +359,7 @@ type DefaultRouteFilterIds = list[str] | Literal[""]
 _SAME_AS_OUTBOUND_OR_FILTER = rules.RefersTo(
     "bgp_filter", none=("sameAsOutbound",), scope="segment"
 )
+_SOURCE_INTERFACE = rules.RefersTo("source_interface", none=("",))
 
 
 class BgpNeighbor(VcoModel):
@@ -372,7 +373,9 @@ class BgpNeighbor(VcoModel):
         Alias("localIP"),
         rules.UsedOnlyWhen("sourceInterface", ("",)),
     ] = MISSING
-    source_interface: str = ""
+    source_interface: Annotated[
+        str, rules.RefersTo("loopback", none=("",), scope="segment")
+    ] = ""
     uplink: bool = False
     allow_as: Annotated[bool, Alias("allowAS")] = False
     default_route: bool = False
@@ -506,7 +509,9 @@ class StaticRoute(VcoModel):
     preferred: bool = True
     description: str | None = None
     cidr_prefix: Annotated[str, BeforeValidator(_whole_number_to_text)]
-    wan_interface: str = ""
+    wan_interface: Annotated[
+        str, rules.RefersTo("interface", none=("",), beside="subinterfaceId")
+    ] = ""
     icmp_probe_logical_id: Annotated[
         uuid.UUID | None,
         rules.RefersTo("icmp_probe", none=(None,), scope="segment"),
@@ -674,7 +679,7 @@ class SegmentAuthentication(VcoModel):
     # service is resolved. Keep that object round-trippable instead of
     # converting it to MISSING, because this model is also used for updates.
     ref: DeviceSettingsRef | MISSING = MISSING
-    source_interface: str = ""
+    source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:authentication"),
@@ -741,7 +746,7 @@ class NetflowCollector(VcoModel):
     ] = Field(default_factory=list)
     logical_id: uuid.UUID
     name: str
-    source_interface: str = ""
+    source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     type_: Annotated[str, Alias("type")]
 
 
@@ -797,7 +802,7 @@ class SyslogCollector(VcoModel):
         Field(default_factory=lambda: ["EDGE AND FIREWALL EVENT"])
     )
     all_segments: bool = True
-    source_interface: str = ""
+    source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     protocol: Literal["UDP", "TCP"] = "UDP"
     severity: SyslogSeverity = "INFO"
     tag: str = ""
@@ -866,7 +871,7 @@ class SegmentDns(VcoModel):
     primary_provider: DnsPrimaryProvider | list[DnsProvider]
     backup_provider: DnsBackupProvider | list[DnsProvider]
     private_providers: DnsProvider | list[DnsProvider]
-    source_interface: str = ""
+    source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     override: Annotated[bool, OverrideFlag] = True
     local_dns: Annotated[list[LocalDomainItem], Alias("localDNS"), KeyField("fqdn")] = (
         Field(default_factory=list)

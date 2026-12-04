@@ -8,7 +8,7 @@ from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job, components
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.places import Place, Scope, variant
+from pyvelo.engine.places import Layer, Place, Scope, variant
 from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 from pyvelo.engine.text import KeyValue
 
@@ -94,8 +94,8 @@ def root_of(module: str) -> Object:
     return schema_of(MODULE_ROOTS[module])
 
 
-def scope_of(module: str) -> Scope:
-    return Scope("profile", module)
+def scope_of(module: str, layer: Layer) -> Scope:
+    return Scope(layer, module)
 
 
 def added[U: Hashable](
@@ -117,11 +117,12 @@ def ends_of(
     pending: Mapping[str, tuple[Edit, ...]],
     units: Mapping[str, Json],
     modules: Sequence[str],
+    layer: Layer,
 ) -> dict[str, Ends]:
     found: dict[str, Ends] = {}
     for module in modules:
         start = data_of(units.get(module))
-        end = apply(root_of(module), pending[module], start, scope_of(module))
+        end = apply(root_of(module), pending[module], start, scope_of(module, layer))
         found[module] = Ends(start, end)
     return found
 
@@ -205,6 +206,7 @@ class _Module:
     name: str
     start: Json
     end: Json
+    layer: Layer
     lists: dict[Path, Place | None] = field(default_factory=dict)
     indexes: dict[tuple[bool, Path], dict[object, int]] = field(default_factory=dict)
     locator: Locator | None = None
@@ -214,7 +216,7 @@ class _Module:
     def start_place(self, path: Path) -> Place | None:
         if path not in self.start_lists:
             if self.start_locator is None:
-                root, scope = root_of(self.name), scope_of(self.name)
+                root, scope = root_of(self.name), self.scope
                 self.start_locator = Locator(root, self.start, scope)
             self.start_lists[path] = self.start_locator.place_at(path)
         return self.start_lists[path]
@@ -253,7 +255,7 @@ class _Module:
 
     @property
     def scope(self) -> Scope:
-        return scope_of(self.name)
+        return scope_of(self.name, self.layer)
 
     def effective(self, edit: Edit) -> Path:
         if not isinstance(edit, Add):
@@ -264,13 +266,13 @@ class _Module:
         chosen = variant(place, [edit.item])
         if chosen is None or not isinstance(chosen.node, List):
             return edit.path
-        key = key_of(chosen, edit.item, scope_of(self.name))
+        key = key_of(chosen, edit.item, self.scope)
         return edit.path if key is None else edit.path.child(ItemStep(key))
 
     def place(self, list_path: Path) -> Place | None:
         if list_path not in self.lists:
             if self.locator is None:
-                root, scope = root_of(self.name), scope_of(self.name)
+                root, scope = root_of(self.name), self.scope
                 self.locator = Locator(root, self.end, scope)
             self.lists[list_path] = self.locator.place_at(list_path)
         return self.lists[list_path]
@@ -282,7 +284,7 @@ class _Module:
         chosen = None if place is None else variant(place, items)
         if chosen is None:
             return []
-        scope = scope_of(self.name)
+        scope = self.scope
         return [
             (index, found)
             for index, item in enumerate(items)
@@ -350,7 +352,7 @@ class _Module:
         place = self.place(list_path)
         chosen = None if place is None else variant(place, inside)
         if where > 0 and chosen is not None:
-            before = key_of(chosen, inside[where - 1], scope_of(self.name))
+            before = key_of(chosen, inside[where - 1], self.scope)
             anchor = None if before is None else ItemStep(before)
         work.edit = Add(edit.path, item, edit.after)
         added_item = Add(list_path, carved, anchor)
@@ -518,9 +520,12 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
     exists: Callable[[F], bool],
     ordered: Callable[[F], tuple[object, ...]],
     others: Sequence[Job[F, Pointer]],
+    layer: Layer,
 ) -> ModuleJobs[Edit, F]:
     """A job per edit in *ends*, numbered after *others*; changes no edit covers."""
-    modules = {name: _Module(name, at.start, at.end) for name, at in ends.items()}
+    modules = {
+        name: _Module(name, at.start, at.end, layer) for name, at in ends.items()
+    }
     footprints = {
         name: (marks(name, at.start), marks(name, at.end)) for name, at in ends.items()
     }

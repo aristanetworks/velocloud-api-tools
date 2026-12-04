@@ -75,11 +75,12 @@ def jobs_of(
     units: dict[str, Json] = {QOS: {"id": 11, "version": 1, "data": stored}}
     made = module_jobs(
         {QOS: pending},
-        ends_of({QOS: pending}, units, [QOS]),
+        ends_of({QOS: pending}, units, [QOS], "profile"),
         marks=marks,
         exists=lambda _: False,
         ordered=lambda fact: (fact,),
         others=others,
+        layer="profile",
     )
     assert made.unplaced == ()
     return made.jobs
@@ -192,11 +193,12 @@ def shifted_jobs(stored: Json, wanted: Json) -> tuple[EditJob[Edit, str], ...]:
         units: dict[str, Json] = {SHIFTED: {"id": 11, "version": 1, "data": stored}}
         made = module_jobs(
             {SHIFTED: pending},
-            ends_of({SHIFTED: pending}, units, [SHIFTED]),
+            ends_of({SHIFTED: pending}, units, [SHIFTED], "profile"),
             marks=shifted_marks,
             exists=lambda _: False,
             ordered=lambda fact: (fact,),
             others=(),
+            layer="profile",
         )
     assert made.unplaced == ()
     return made.jobs

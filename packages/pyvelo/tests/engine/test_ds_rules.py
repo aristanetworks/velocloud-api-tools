@@ -798,7 +798,7 @@ def _judged(stored: Raw, ends: Raw, layer: Layer) -> set[tuple[str, str, str]]:
 def _repair_rules(stored: Raw, layer: Layer) -> set[str]:
     return {
         str(r.reason["rule"]) if r.kind == "rule_broken" else r.kind
-        for r in stored_repairs(DS, stored, _scope(layer))
+        for r in stored_repairs(DS, stored, _scope(layer), inherited={})
         if isinstance(r.reason, dict)
     }
 

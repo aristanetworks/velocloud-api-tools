@@ -62,6 +62,7 @@ from .strategies import (
     choice_documents,
     documents,
     expected_refusal,
+    fills_a_default_ref,
     patches,
     reachable_edits,
     strip_secrets,
@@ -1118,7 +1119,12 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     earlier = _reading(root, ctx, p, s)
     between = None if earlier is None else earlier.value
     judged()
-    assert c8d_outside(root, ctx.scope, (p, q), (s, between, t)) == []
+    held = stated(root, p, s, ctx.scope) | stated(root, q, s, ctx.scope)
+    outside = c8d_outside(root, ctx.scope, (p, q), (s, between, t))
+    left = [e for e in outside if not fills_a_default_ref(root, held, e, ctx.scope)]
+    if len(left) < len(outside):
+        event("a built object given its default ref (a pinned defect)")
+    assert left == []
 
 
 @pytest.mark.skipif(

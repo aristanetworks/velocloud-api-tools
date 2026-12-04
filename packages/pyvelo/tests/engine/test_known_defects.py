@@ -9,7 +9,7 @@ from pyvelo.client.models.configuration import (
 from pyvelo.engine.change import three_way
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.derive import client_refs, plan_rows
-from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff
+from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -23,10 +23,12 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.pairing import key_of, selector_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
+from pyvelo.engine.text import key_text
 
 from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -34,7 +36,7 @@ from tests.target_parity import (  # pyright: ignore[reportImplicitRelativeImpor
 )
 
 from .document_support import EDGE_QOS, QOS, css_config, qos
-from .test_compose import c8c_outside
+from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
@@ -360,6 +362,24 @@ def test_a_generic_ike_key_added_to_an_ipsec_config_reads_back() -> None:
     scope = Scope("edge", "deviceSettings")
     s = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
     t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DocumentError,
+    reason=(
+        "a variant fault, atypical: a cloud security config an edit builds with a "
+        "generic-only IKE key and no tunneling protocol is read as the Zscaler kind, "
+        "so its document is refused as unknown; the laws excuse this refusal"
+    ),
+)
+def test_a_built_css_config_with_a_generic_ike_key_reads_back() -> None:
+    scope = Scope("profile", "deviceSettings")
+    s = _ds(_seg(0, css={"override": False}))
+    config = {"encryptionAlgorithm": "none", "IKEPROP": {"DHGroup": 2}}
+    t = _ds(_seg(0, css={"override": False, "config": config}))
     doc = document(DS, diff(DS, s, t, scope), s, scope)
     assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
 
@@ -816,3 +836,132 @@ def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
     reading = read_document(DS, doc, stored, ctx=Context(scope))
     edits = plan_edits(DS, stored, reading, scope)
     assert stated(DS, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a selector fault, atypical: a Zscaler sub-location whose name another "
+        "sub-location's internal ID spells is selected by its own internal ID, not "
+        "by its name; the law leaves this shape out"
+    ),
+)
+def test_a_name_another_items_id_spells_still_selects_its_item() -> None:
+    scope = Scope("edge", "deviceSettings")
+    items: list[Json] = [
+        {"internalId": "", "name": "a"},
+        {"internalId": "a", "name": "b"},
+    ]
+    value: Json = {"zscaler": {"config": {"subLocations": items}}}
+    at = Path((FieldStep("zscaler"), FieldStep("config"), FieldStep("subLocations")))
+    place = place_at(DS, value, at, scope)
+    assert place is not None
+    key = key_of(place, items[0], scope)
+    assert key is not None
+    assert selector_of(place, items, 0, scope) == key_text(key)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a document giving a stored CSS section with no "
+        "provider its provider builds that object with its default ref, which the "
+        "document never stated; the document laws leave this shape out"
+    ),
+)
+def test_a_css_provider_built_by_a_document_sends_only_what_is_stated() -> None:
+    scope = Scope("profile", "deviceSettings")
+    stored = _ds(_seg(0), _seg(1, css={"enabled": False}))
+    provider: Json = {"logicalId": "00000000-0000-0000-0000-000000003707"}
+    doc: Json = {"segments": {"S1": {"css": {"provider": provider}}}}
+    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a document giving a profile segment that holds "
+        "no VPN section its VPN settings and edge hubs builds that section and its "
+        "edge hub object each with its default ref, which the document never "
+        "states; a profile always holds its VPN section; the document laws leave "
+        "this shape out"
+    ),
+)
+def test_a_vpn_section_with_hubs_built_by_a_document_sends_only_what_is_stated() -> (
+    None
+):
+    scope = Scope("profile", "deviceSettings")
+    stored = _ds(_seg(0))
+    vpn: Json = {"enabled": True, "edgeToEdgeHub": {"vpnHubs": []}}
+    doc: Json = {"segments": {"S0": {"vpn": vpn}}}
+    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert stated(DS, doc, stored, scope).unheld(edits) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a later document giving a profile segment that "
+        "holds no VPN section its VPN settings builds that section with its default "
+        "ref, which neither document states; a profile always holds its VPN "
+        "section; the composition laws leave this shape out"
+    ),
+)
+def test_a_vpn_section_built_by_a_later_document_changes_only_what_is_stated() -> None:
+    scope = Scope("profile", "deviceSettings")
+    ctx = Context(scope)
+    stored = _ds(_seg(0), _seg(1))
+    p: Json = {"segments": {"S1": {"ospf": {"defaultPrefixes": False}}}}
+    detail: Json = {"edgeToEdgeDetail": {"encryptionProtocol": "AES_128_GCM"}}
+    q: Json = {"segments": {"S1": {"vpn": detail}}}
+    t = target(DS, compose(DS, p, q), stored, ctx=ctx)
+    between = target(DS, p, stored, ctx=ctx)
+    assert c8d_outside(DS, scope, (p, q), (stored, between, t)) == []
+
+
+def _dual_rule(inside: str) -> dict[str, Json]:
+    return {
+        "srcInsideCidrIp": inside,
+        "srcInsideCidrPrefix": 24,
+        "srcOutsideCidrIp": "10.9.0.0",
+        "srcOutsideCidrPrefix": 24,
+        "destInsideCidrIp": "",
+        "destInsideCidrPrefix": -1,
+        "destOutsideCidrIp": "",
+        "destOutsideCidrPrefix": -1,
+    }
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a positional diff fault, atypical: after a document that stated the NAT "
+        "dual rules (an ordered positional list) and the VCO appended one, a "
+        "document leaving them out sends the VCO's rule alone, which is right, but "
+        "the edits it sends write that rule over the first, remove the second and "
+        "move one, and nothing stated holds the move; the law leaves this shape out"
+    ),
+)
+def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> None:
+    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+    def settings(*inside: str) -> Json:
+        rules = cast("Json", [_dual_rule(ip) for ip in inside])
+        return {"segments": [{"segment": descriptor, "nat": {"dualRules": rules}}]}
+
+    before = settings("10.0.0.0", "10.1.0.0")
+    stored = settings("10.0.0.0", "10.1.0.0", "10.2.0.0")
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    case: ThreeWayCase = (DS, ctx, before, {}, stored, True)
+    change = _three_way(case)
+    assert change.clashes == ()
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    assert left == []

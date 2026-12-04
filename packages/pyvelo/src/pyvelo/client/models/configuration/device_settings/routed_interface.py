@@ -297,7 +297,7 @@ class Lacp(VcoModel):
 
 
 class SlaveInterface(VcoModel):
-    name: str
+    name: Annotated[str, rules.RefersTo("interface")]
     port_priority: int | MISSING = MISSING
 
 
@@ -348,7 +348,7 @@ class RoutedSubInterface(RoutedInterfaceBase):
 
 
 class RoutedInterfaceCommon(RoutedInterfaceBase):
-    name: str
+    name: Annotated[str, rules.RefersTo("port")]
     overlay_preference: OverlayAddressPreferenceType = "IPv4"
     wan_overlay: WanOverlay = "AUTO_DISCOVERED"
     encrypt_overlay: bool = True
@@ -358,7 +358,10 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
     )
     underlay_accounting: bool = True
     subinterfaces: Annotated[
-        list[RoutedSubInterface] | MISSING, KeyField("subinterface_id")
+        list[RoutedSubInterface] | MISSING,
+        KeyField("subinterface_id"),
+        rules.Provides("interface", key="subinterface_id", under="name"),
+        rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = MISSING
 
 
@@ -416,9 +419,9 @@ class RoutedInterfaceCell(RoutedInterfaceCommon):
 
 class RoutedInterfaceLag(RoutedInterfaceCommon):
     lacp: Lacp = Field(default_factory=Lacp)
-    slave_interfaces: Annotated[list[SlaveInterface], KeyField("name")] = Field(
-        default_factory=list
-    )
+    slave_interfaces: Annotated[
+        list[SlaveInterface], KeyField("name"), rules.Layering("edge_only")
+    ] = Field(default_factory=list)
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 

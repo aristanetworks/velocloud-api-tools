@@ -61,7 +61,7 @@ class EdgeHaNode(VcoModel):
 # for profile, this is just an empty object - all fields missing
 class EdgeHaSettings(VcoModel):
     enabled: Annotated[bool, EdgeOnly] = False
-    interface: Annotated[str, EdgeOnly] = "GE1"
+    interface: Annotated[str, EdgeOnly, rules.RefersTo("interface", none=("",))] = "GE1"
     unique_lan_macs: Annotated[bool, Alias("vmacoverride"), EdgeOnly] = False
     unique_wan_macs: Annotated[bool, Alias("wanmacoverride"), EdgeOnly] = False
     nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, KeyField("instance_id")] = (
@@ -139,7 +139,11 @@ class Ntp(VcoModel):
     servers: Annotated[list[NtpServerEntry], KeyField("server")] = Field(
         default_factory=list
     )
-    source_interface: Annotated[str | MISSING, NoneIsMissing] = MISSING
+    source_interface: Annotated[
+        str | MISSING,
+        NoneIsMissing,
+        rules.RefersTo("source_interface", none=("",)),
+    ] = MISSING
 
 
 class Md5AuthKey(VcoModel):
@@ -300,12 +304,20 @@ class EdgeWirelessLinkManagement(VcoModel):
 
 
 class ModelLanInterfaces(VcoModel):
-    interfaces: Annotated[list[SerializeAsAny[LanInterface]], KeyField("name")]
+    interfaces: Annotated[
+        list[SerializeAsAny[LanInterface]],
+        KeyField("name"),
+        rules.Provides("interface", key="name"),
+    ]
 
 
 class ModelInterfaces(VcoModel):
     routed_interfaces: Annotated[
-        list[SerializeAsAny[RoutedInterface]], KeyField("name")
+        list[SerializeAsAny[RoutedInterface]],
+        KeyField("name"),
+        rules.Provides("interface", key="name"),
+        rules.Provides("source_interface", key="name"),
+        rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ]
     lan: ModelLanInterfaces
 
@@ -333,6 +345,8 @@ class DeviceSettingsData(VcoModel):
         dict[str, LoopbackInterface],
         EdgeOnly,
         rules.Layering("edge_only"),
+        rules.Provides("loopback", key=None, scope="segment", segment_at="segmentId"),
+        rules.Provides("source_interface", key=None),
         rules.Unique(("cidrIp",), scope="segment", segment_at="segmentId"),
         rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=dict)
@@ -352,7 +366,12 @@ class DeviceSettingsData(VcoModel):
         ContextDefault(edge=MISSING, profile=GlobalIpv6Settings),
     ] = MISSING
     routed_interfaces: Annotated[
-        list[SerializeAsAny[RoutedInterface]] | None, EdgeOnly, KeyField("name")
+        list[SerializeAsAny[RoutedInterface]] | None,
+        EdgeOnly,
+        KeyField("name"),
+        rules.Provides("interface", key="name"),
+        rules.Provides("source_interface", key="name"),
+        rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = Field(default_factory=list)
     models: Annotated[
         dict[str, ModelInterfaces],

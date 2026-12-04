@@ -5,6 +5,7 @@ from typing import Annotated
 from pydantic import MISSING
 
 from pyvelo.core import Alias, VcoModel
+from pyvelo.engine import annotations as rules
 
 from .common import FirewallInboundRuleActionType, FirewallRuleAction
 
@@ -22,6 +23,8 @@ class InboundNatSettings(VcoModel):
 class InboundRuleAction(VcoModel):
     type_: Annotated[FirewallInboundRuleActionType, Alias("type")]
     nat: InboundNatSettings | MISSING = MISSING
-    interface: str | MISSING = MISSING
-    segment_id: int | MISSING = MISSING
+    interface: Annotated[
+        str | MISSING, rules.RefersTo("interface", beside="subinterfaceId")
+    ] = MISSING
+    segment_id: Annotated[int | MISSING, rules.RefersTo("segment")] = MISSING
     subinterface_id: int | MISSING = MISSING
