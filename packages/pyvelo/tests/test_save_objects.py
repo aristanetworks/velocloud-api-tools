@@ -576,3 +576,25 @@ async def test_an_empty_stack_answer_for_a_deleted_edge_leaves_its_service_use_a
     assert _writes(client) == []
     (refused,) = refusals(result.findings)
     assert refused.rule == "object_in_use"
+
+
+async def test_a_new_segment_stating_delegation_off_is_reported_lost_as_the_vco_keeps_it_on() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    off: Json = {
+        "type": "REGULAR",
+        "delegateToEnterprise": False,
+        "delegateToEnterpriseProxy": False,
+    }
+    result = await send_save(
+        client, await _plan(client, objects={"segments": {"New": off}})
+    )
+    assert list(result.lost) == ["segments[New]"]
+    on: Json = {**off, "delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
+    result = await send_save(
+        client, await _plan(client, objects={"segments": {"Next": on}})
+    )
+    assert result.ok
+    again = await _plan(client, objects={"segments": {"Next": on}})
+    assert again.plan.rounds == ()

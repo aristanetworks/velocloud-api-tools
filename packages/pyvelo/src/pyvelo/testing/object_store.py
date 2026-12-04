@@ -31,6 +31,7 @@ _NAME_IN_DATA: Final = frozenset({"netflowCollector", "netflowFilter"})
 _FIRST_ID: Final = 90_000
 _TIME: Final = "2024-01-01T00:00:00.000Z"
 _EDGE_CONFIGURATION: Final = "Edge Specific Profile"
+_DELEGATED: Final = {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
 
 
 def _logical_id(number: int) -> str:
@@ -455,7 +456,7 @@ class ObjectStore:
             if o["object"] == _SEGMENT
         }
         number = next(n for n in range(len(used) + 1) if n not in used)
-        held = {**copy.deepcopy(data), "segmentId": number}
+        held = {**copy.deepcopy(data), **_DELEGATED, "segmentId": number}
         row = self._new_object(_SEGMENT, type_, name, held, params.get("description"))
         return self._segment_row(row, [])
 
@@ -476,7 +477,7 @@ class ObjectStore:
         if isinstance(update.get("type"), str):
             row["type"] = update["type"]
         if data is not None:
-            self._set_data(row, data)
+            self._set_data(row, {**data, **_DELEGATED})
         return {"rows": 1}
 
     def _delete_segment(self, params: dict[str, Any]) -> object:

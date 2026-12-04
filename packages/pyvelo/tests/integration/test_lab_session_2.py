@@ -241,8 +241,8 @@ ADDRESSES: list[Json] = [
 ]
 NEW_SEGMENT: dict[str, Json] = {
     "type": "REGULAR",
-    "delegateToEnterprise": False,
-    "delegateToEnterpriseProxy": False,
+    "delegateToEnterprise": True,
+    "delegateToEnterpriseProxy": True,
 }
 RULE_PORT = 65013
 PRIMARY_PROVIDER = "deviceSettings:dns:primaryProvider"
