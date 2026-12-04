@@ -12,6 +12,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.pairing import (
     key_fields,
+    read_attr,
 )
 from pyvelo.engine.paths import (
     AtStep,
@@ -30,6 +31,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.schema import (
     Field,
+    Keyed,
     List,
     Map,
     Object,
@@ -48,6 +50,33 @@ def _key_paths(place: Place, item: Path) -> frozenset[Path]:
     )
 
 
+def _identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
+    identity = cast("List", place.node).identity
+    if not isinstance(identity, Keyed):
+        return frozenset()
+    dotted = (*identity.key, *(() if identity.alt is None else (identity.alt,)))
+    found = (read_attr(at, item, d) for d in dotted)
+    return frozenset(hit[0].path for hit in found if hit is not None)
+
+
+def _taken(place: Place, at: Place, item: Json, scope: Scope) -> frozenset[Path]:
+    """What an inheriting edge item takes from its profile copy, left out of export."""
+    chosen = place_variant(at, item)
+    node = None if chosen is None else chosen.node
+    if (
+        scope.layer != "edge"
+        or not isinstance(node, Object)
+        or not is_dict(item)
+        or not layers.inherits_item(node, item)
+    ):
+        return frozenset()
+    found = {
+        Path((*at.path.steps, *(FieldStep(wire) for wire in steps)))
+        for steps in layers.taken_from_profile(node, item)
+    }
+    return frozenset(found) - _identity_paths(place, at, item)
+
+
 def _named_item(
     place: Place,
     index: int,
@@ -57,7 +86,12 @@ def _named_item(
 ) -> Json:
     kept, left = held
     at = item_place(place, AtStep(index))
-    return _named(at, item, scope, (kept | _key_paths(place, at.path), left))
+    return _named(
+        at,
+        item,
+        scope,
+        (kept | _key_paths(place, at.path), left | _taken(place, at, item, scope)),
+    )
 
 
 def derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:

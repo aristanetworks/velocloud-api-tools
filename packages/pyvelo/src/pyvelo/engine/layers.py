@@ -1,4 +1,5 @@
 import functools
+from collections.abc import Iterator
 from typing import Literal, cast
 
 from pyvelo.engine.annotations import (
@@ -337,6 +338,29 @@ def _laid(
         if not isinstance(theirs, Absent):
             out[field.wire] = copy_json(theirs)
     return out
+
+
+def _taken(
+    value: dict[str, Json], judged: tuple[Judged, ...], at: tuple[str, ...]
+) -> Iterator[tuple[str, ...]]:
+    for field, kept, only in judged:
+        mine = field.held_value(value)
+        if isinstance(mine, Absent):
+            continue
+        if (kept or only is not None) and is_dict(mine):
+            inner = _object_at(field, mine)
+            if inner is not None:
+                below = judged_below(inner, kept, only)
+                yield from _taken(mine, below, (*at, field.wire))
+                continue
+        yield (*at, field.wire)
+
+
+def taken_from_profile(
+    obj: Object, item: dict[str, Json]
+) -> tuple[tuple[str, ...], ...]:
+    """The wire paths of *item* an inheriting edge item takes from its profile copy."""
+    return tuple(_taken(item, judged_fields(obj), ()))
 
 
 def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:

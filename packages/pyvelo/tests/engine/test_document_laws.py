@@ -427,8 +427,31 @@ def _derived_flags(place: Place, value: Json, scope: Scope) -> frozenset[str]:
     return export.derived_flags(chosen, chosen.node, scope)
 
 
-def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
+def _taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
+    chosen = variant(place, value)
+    if (
+        scope.layer != "edge"
+        or place.field is not None
+        or chosen is None
+        or not isinstance(chosen.node, Object)
+        or not is_dict(value)
+        or not layers.inherits_item(chosen.node, value)
+    ):
+        return frozenset()
+    return frozenset(
+        Path((*place.path.steps, *(FieldStep(wire) for wire in steps)))
+        for steps in layers.taken_from_profile(chosen.node, value)
+    )
+
+
+_NONE_TAKEN: frozenset[Path] = frozenset()
+
+
+def _stateable(
+    place: Place, value: Json, scope: Scope, taken: frozenset[Path] = _NONE_TAKEN
+) -> Iterator[tuple[Place, Json]]:
     flags = _derived_flags(place, value, scope)
+    taken = taken | _taken(place, value, scope)
     for child, item in _below(place, value, scope):
         field = child.field
         if (
@@ -436,10 +459,11 @@ def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place,
             or is_owned(child, scope)
             or (field is not None and not layers.writable(field, scope.layer))
             or (field is not None and field.wire in flags)
+            or child.path in taken
         ):
             continue
         yield child, item
-        yield from _stateable(child, item, scope)
+        yield from _stateable(child, item, scope, taken)
 
 
 def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:

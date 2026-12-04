@@ -544,3 +544,67 @@ def test_a_built_object_given_its_layer_defaults_is_held_by_its_fragment() -> No
     assert fills_its_layer_defaults(DS, held, built, EDGE)
     other = Set(_at("ha"), ABSENT, {**HA_BUILT, "haFailoverCount": 9.0})
     assert not fills_its_layer_defaults(DS, held, other, EDGE)
+
+
+CELL_STORED: Final = _ds(
+    routedInterfaces=[
+        {
+            "name": "CELL1",
+            "segmentId": -1,
+            "disabled": True,
+            "description": "edge copy",
+            "cellular": {"simPin": "1234", "apn": "a", "password": "secret"},
+            "addressing": {"type": "PPPOE", "username": "u", "password": "pw"},
+        }
+    ]
+)
+CELL_PROFILE: Final = _ds(
+    routedInterfaces=[{"name": "CELL1", "segmentId": -1, "override": False}]
+)
+
+
+def test_an_inheriting_routed_parent_exports_only_what_the_edge_keeps() -> None:
+    exported = named(DS, CELL_STORED, EDGE)
+    assert is_dict(exported)
+    assert exported["routed_interfaces"] == [
+        {
+            "name": "CELL1",
+            "override": False,
+            "addressing": {"username": "u", "password": "***"},
+        }
+    ]
+    assert _read_back(CELL_STORED, CELL_PROFILE) == ()
+
+
+SUB_STORED: Final = _ds(
+    routedInterfaces=[
+        _ge(
+            override=True,
+            subinterfaces=[
+                _sub(
+                    trusted=False,
+                    advertise=True,
+                    disabled=False,
+                    v6Detail={"trusted": True, "rpf": "SPECIFIC"},
+                )
+            ],
+        )
+    ]
+)
+
+
+def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
+    exported = named(DS, SUB_STORED, EDGE)
+    assert is_dict(exported)
+    (parent,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
+    (sub,) = cast("list[dict[str, Json]]", parent["subinterfaces"])
+    assert set(sub) == {
+        "subinterface_id",
+        "subinterface_type",
+        "segment_id",
+        "disabled",
+        "override",
+    }
+    assert sub["override"] is False
+    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
+    assert _read_back(SUB_STORED, profile) == ()
