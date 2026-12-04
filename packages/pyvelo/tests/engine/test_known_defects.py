@@ -1106,3 +1106,61 @@ def test_a_profile_network_replaced_by_a_list_value_reads_twice_alike() -> None:
 def test_a_profile_network_replaced_with_its_flag_off_reads_twice_alike() -> None:
     network: Json = {"name": "", "vlanId": 97, "segmentId": 0, "override": False}
     _replaced_network_read_again(network)
+
+
+_EDGE_NETWORK_FLAG_REASON = (
+    "a flag fault: the legacy flag rule turns a flag on when the same item is "
+    "read again, so an edge document that replaces the LAN networks by a list "
+    "value turns the new network's override flag on when read again, or refuses "
+    "a stated DHCP override that is off; flags set by a declared layer encoding "
+    "replace the rule; the law that a document read twice plans nothing leaves "
+    "this shape out"
+)
+
+
+def _edge_network_read_again(network: Json, profile: Json | None = None) -> None:
+    scope = Scope("edge", "deviceSettings")
+    ctx = Context(scope) if profile is None else Context(scope, profile=profile)
+    stored: Json = {"lan": {"networks": []}, "segments": []}
+    doc: Json = {"lan": {"_exact": {"networks": [network]}}}
+    first = read_document(DS, doc, stored, ctx=ctx)
+    t = apply(DS, plan_edits(DS, stored, first, scope), stored, scope)
+    again = read_document(DS, doc, t, ctx=ctx)
+    assert plan_edits(DS, t, again, scope) == ()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_EDGE_NETWORK_FLAG_REASON)
+def test_an_edge_network_added_by_a_list_value_reads_twice_alike() -> None:
+    _edge_network_read_again({"name": "", "vlanId": 0})
+
+
+@pytest.mark.xfail(strict=True, raises=DocumentError, reason=_EDGE_NETWORK_FLAG_REASON)
+def test_an_edge_network_with_its_dhcp_override_off_reads_twice_alike() -> None:
+    dhcp: Json = {"leaseTimeSeconds": 22, "override": False}
+    network: Json = {"name": "", "vlanId": 0, "dhcp": dhcp}
+    _edge_network_read_again(network, {"lan": {"networks": []}})
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a three-way fault, atypical: an ICMP responder the before renames by its "
+        "ID, and the VCO has renamed since, is kept when the after leaves out the "
+        "list the before stated; the three-way law leaves this shape out"
+    ),
+)
+def test_a_responder_renamed_since_the_before_is_removed_when_left_out() -> None:
+    logical_id = "00000000-0000-0000-0000-0000000001d9"
+    responders: Json = [{"name": "0", "logicalId": logical_id}]
+    before: Json = {"segments": {"a": {"routes": {"icmpResponders": responders}}}}
+    held: Json = [{"name": "a", "logicalId": logical_id}]
+    now: Json = {
+        "segments": [{"segment": {"name": "a"}, "routes": {"icmpResponders": held}}]
+    }
+    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+    change = _three_way((DS, ctx, before, {}, now, True))
+    assert change.clashes == ()
+    segment = cast("Any", change.payload)["segments"][0]
+    kept = segment.get("routes", {}).get("icmpResponders", [])
+    assert [r for r in kept if r.get("logicalId") == logical_id] == []

@@ -308,7 +308,7 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
         again = read_document(root, d, t, ctx=ctx)
     except DocumentError as error:
         if error.rule == "flag_contradicts" and _network_flag(scope, error.path):
-            event("a profile network's flag turned on when read again (pinned)")
+            event("a network's flag turned on when read again (pinned)")
             return
         raise
     edits = plan_edits(root, t, again, scope)
@@ -316,19 +316,26 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
         isinstance(e, Set) and e.after is True and _network_flag(scope, e.path)
         for e in edits
     ):
-        event("a profile network's flag turned on when read again (pinned)")
+        event("a network's flag turned on when read again (pinned)")
         return
     assert edits == ()
 
 
 def _network_flag(scope: Scope, path: Path) -> bool:
     steps = path.steps
+    if scope.module != "deviceSettings" or len(steps) < 4:
+        return False
+    flags = {
+        "profile": ((FieldStep("override"),),),
+        "edge": (
+            (FieldStep("override"),),
+            (FieldStep("dhcp"), FieldStep("override")),
+        ),
+    }
     return (
-        (scope.layer, scope.module) == ("profile", "deviceSettings")
-        and len(steps) == 4
-        and steps[:2] == (FieldStep("lan"), FieldStep("networks"))
+        steps[:2] == (FieldStep("lan"), FieldStep("networks"))
         and isinstance(steps[2], ItemStep | AtStep)
-        and steps[3] == FieldStep("override")
+        and steps[3:] in flags.get(str(scope.layer), ())
     )
 
 
