@@ -1611,13 +1611,6 @@ def varying(module: str, rule: dict[str, Any] | None) -> object:
     return action["QoS"]["txScheduler"]["priority"]
 
 
-def vary(module: str, rule: Any, value: str) -> None:
-    if module == "firewall":
-        rule.action.allow_or_deny = value
-    else:
-        rule.action.qos.tx_scheduler.priority = value
-
-
 def spec(module: str, port: int, after: str | None, value: str) -> Document:
     body = add_body(module, port, after)
     if module == "firewall":
@@ -1685,7 +1678,11 @@ class Scenario:
             rules = getattr(module.segment(self.segment), ATTR[self.module])
             listed = keyed(rules)
             if change_b is not None:
-                vary(self.module, listed[tag("b")], change_b)
+                b_rule = listed[tag("b")]
+                if self.module == "firewall":
+                    b_rule.action.allow_or_deny = change_b
+                else:
+                    b_rule.action.qos.tx_scheduler.priority = change_b
             if add_ui:
                 made = value_of(listed[tag("a")])
                 made.name = tag("ui")

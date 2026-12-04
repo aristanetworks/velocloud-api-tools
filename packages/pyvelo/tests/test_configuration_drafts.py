@@ -133,7 +133,7 @@ async def test_a_qos_rule_set_local_on_an_edge_plans_the_pinned_write() -> None:
     assert data["serviceRateLimit"] == pinned["serviceRateLimit"]["_pin"]
 
 
-async def test_a_hub_added_to_a_profile_segment_plans_the_role_call_before_the_write() -> (  # noqa: E501
+async def test_a_hub_added_to_a_profile_segment_plans_the_role_call_before_the_write() -> (  # noqa: E501 (a test's name)
     None
 ):
     client = await profile_with_a_used_hub()

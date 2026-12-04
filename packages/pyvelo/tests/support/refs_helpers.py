@@ -188,7 +188,6 @@ def copy_of_data(module: DeviceSettingsConfigurationModule) -> DeviceSettingsDat
 def with_primary_provider(
     data: DeviceSettingsData, value: uuid.UUID | None
 ) -> DeviceSettingsData:
-    """*data* with the service *value* as primary provider of its first segment."""
     first, *others = data.segments
     held = first.dns
     assert isinstance(held, SegmentDns)
