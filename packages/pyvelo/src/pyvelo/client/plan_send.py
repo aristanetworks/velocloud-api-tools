@@ -445,7 +445,7 @@ class _Sender:
             self.read = None
         stored = row.get("data") if is_dict(row) else None
         if is_dict(row) and "data" in row:
-            stored = restored(stored, step.data)
+            stored = restored(root, stored, step.data, scope)
             row = {**row, "data": stored}
         before = self.data.get(step.module, self.planned.units[step.module].raw)
         edits = diff(root, before, step.data, scope)

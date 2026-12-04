@@ -3,11 +3,18 @@ from typing import Annotated
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import WanData
 from pyvelo.core import VcoModel
-from pyvelo.core.fields import Secret
+from pyvelo.core.fields import KeyField, Secret
 from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
-from pyvelo.engine.secrets import MASK, is_mask, is_secret, masked
+from pyvelo.engine.secrets import (
+    MASK,
+    is_mask,
+    is_secret,
+    masked,
+    reference,
+    restored,
+)
 
 from .schema_support import reachable_classes
 
@@ -104,3 +111,39 @@ def test_an_entry_that_is_no_object_is_read_as_a_field() -> None:
     assert masked(OUTER, value, UNSCOPED) == {
         "byName": {"password": MASK, "note": "n", "k": {"password": MASK}}
     }
+
+
+class Named(VcoModel):
+    name: str
+    password: Annotated[str, Secret()] = ""
+
+
+class Roster(VcoModel):
+    users: Annotated[list[Named], KeyField("name")] = ModelField(default_factory=list)
+
+
+ROSTER = schema_of(Roster)
+
+
+def test_a_reordered_answer_holds_each_reference_at_its_own_item() -> None:
+    sent: Json = {
+        "users": [
+            {"name": "a", "password": reference("ka")},
+            {"name": "b", "password": reference("kb")},
+        ]
+    }
+    stored: Json = {
+        "users": [{"name": "b", "password": "pb"}, {"name": "a", "password": "pa"}]
+    }
+    assert restored(ROSTER, stored, sent, UNSCOPED) == {
+        "users": [
+            {"name": "b", "password": reference("kb")},
+            {"name": "a", "password": reference("ka")},
+        ]
+    }
+
+
+def test_a_reference_is_not_held_where_the_vco_stored_nothing() -> None:
+    sent: Json = {"users": [{"name": "a", "password": reference("ka")}]}
+    stored: Json = {"users": [{"name": "a", "password": None}, {"name": "c"}]}
+    assert restored(ROSTER, stored, sent, UNSCOPED) == stored
