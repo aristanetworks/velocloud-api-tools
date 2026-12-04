@@ -1,9 +1,10 @@
 """Save one module of an edge or profile from a document, through the new engine."""
 
+import contextlib
 import copy
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal, cast, final
 
 from pydantic import MISSING
 
@@ -11,6 +12,13 @@ from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, RefChange
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
+from pyvelo.client.models.configuration import (
+    ControlPlaneData,
+    DeviceSettingsData,
+    FirewallData,
+    QosData,
+    WanData,
+)
 from pyvelo.client.models.enterprise.service_data import EdgeRoles
 from pyvelo.client.module_check import ModuleWrite
 from pyvelo.client.module_write import ModulePlan, plan_module
@@ -43,11 +51,13 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     ServiceGroupIdentity,
 )
+from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.rebase import Path as PlanPath
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Edit
+from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit
 from pyvelo.engine.facts import (
     ClusterFact,
     EdgeFact,
@@ -59,13 +69,14 @@ from pyvelo.engine.facts import (
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list, whole
 from pyvelo.engine.owned import Owns
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schedule import Plan
-from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
 from pyvelo.engine.segments import segment_id
+from pyvelo.engine.views import profile_view
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
 
@@ -698,6 +709,27 @@ async def _loaded(registry: ResolverRegistry, identity: type) -> None:
         return
 
 
+_PRELOADED: Final[tuple[type, ...]] = (
+    SegmentIdentity,
+    HubIdentity,
+    NetworkServiceIdentity,
+)
+
+
+async def _planning_names(
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    own: _Configuration,
+    profile: _Configuration,
+) -> tuple[ResolverRegistry, Facts]:
+    registry = _registry(client, target, own)
+    for identity in _PRELOADED:
+        await _loaded(registry, identity)
+    settings = _module(profile, "deviceSettings")
+    hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
+    return registry, facts_of(registry, hubs)
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigurationPlan:
     """A planned save of one configuration's documents."""
@@ -718,14 +750,8 @@ async def plan_configuration_document(
     """Read the configuration, then plan every module's document in rounds."""
     own, profile = await _read(client, target)
     edge = target.edge_id is not None
-    registry = _registry(client, target, own)
-    preloaded = (SegmentIdentity, HubIdentity, NetworkServiceIdentity)
-    for identity in preloaded:
-        await _loaded(registry, identity)
-    loaded: set[type] = set(preloaded)
-    settings = _module(profile, "deviceSettings")
-    hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
-    facts = facts_of(registry, hubs)
+    registry, facts = await _planning_names(client, target, own, profile)
+    loaded: set[type] = set(_PRELOADED)
     units = _units(own)
     for name in documents:
         if name not in units and name in MODULE_ROOTS:
@@ -793,3 +819,176 @@ async def plan_configuration_document(
         ]
         if not any(lacking):
             return ConfigurationPlan(plan, units, configuration_id)
+
+
+def _raw_of(config: _Configuration, module: str) -> Json | None:
+    stored = _module(config, module)
+    if stored is None or stored.raw_data is MISSING:
+        return None
+    return cast("Json", stored.raw_data)
+
+
+@final
+class ProfileModules:
+    """The modules of an edge's profile in its draft: read-only."""
+
+    __slots__ = ("_config", "_draft")
+
+    def __init__(self, config: _Configuration, draft: Draft) -> None:
+        """Hold the profile read for the draft."""
+        self._config: _Configuration = config
+        self._draft: Draft = draft
+
+    def _open(self) -> None:
+        if self._draft.closed:
+            raise DraftClosed
+
+    def _view[M: BaseModel](self, module: str, cls: type[M]) -> M:
+        self._open()
+        raw = _raw_of(self._config, module)
+        if raw is None:
+            raise LookupError(f"the profile has no {module} module")
+        return profile_view(cls, raw, self._open)
+
+    @property
+    def qos(self) -> QosData[Profile]:
+        """The profile's QoS module."""
+        return self._view("QOS", QosData[Profile])
+
+    @property
+    def firewall(self) -> FirewallData[Profile]:
+        """The profile's firewall module."""
+        return self._view("firewall", FirewallData[Profile])
+
+    @property
+    def device_settings(self) -> DeviceSettingsData:
+        """The profile's device settings module."""
+        return self._view("deviceSettings", DeviceSettingsData)
+
+    @property
+    def wan(self) -> WanData:
+        """The profile's WAN module."""
+        return self._view("WAN", WanData)
+
+    @property
+    def control_plane(self) -> ControlPlaneData:
+        """The profile's control plane module."""
+        return self._view("controlPlane", ControlPlaneData)
+
+
+@final
+class ConfigurationDraft:
+    """A draft over one configuration's modules, each registered when first used."""
+
+    __slots__ = ("_ctx", "_held", "_nodes", "_own", "draft", "profile")
+
+    def __init__(
+        self,
+        draft: Draft,
+        own: _Configuration,
+        profile: _Configuration | None,
+        ctx: Context,
+    ) -> None:
+        """Hold the configuration read; *profile* is given on an edge."""
+        self.draft: Draft = draft
+        self._own: _Configuration = own
+        self._held: _Configuration | None = profile
+        self._ctx: Context = ctx
+        self._nodes: dict[str, object] = {}
+        self.profile: ProfileModules | None = (
+            None if profile is None else ProfileModules(profile, draft)
+        )
+
+    def _unit[E: BaseModel, P: BaseModel](
+        self, module: str, edge: type[E], profile: type[P]
+    ) -> E | P:
+        if self.draft.closed:
+            raise DraftClosed
+        found = self._nodes.get(module)
+        if found is not None:
+            return cast("E | P", found)
+        raw = _raw_of(self._own, module)
+        if raw is None:
+            raise LookupError(f"the configuration has no {module} module")
+        layer: Layer = "profile" if self._held is None else "edge"
+        held = None if self._held is None else _raw_of(self._held, module)
+        ctx = replace(
+            self._ctx,
+            scope=Scope(layer, module),
+            profile=ABSENT if held is None else held,
+        )
+        cls = profile if self._held is None else edge
+        made = self.draft.unit(UnitKey(module, layer), cls, raw, profile=held, ctx=ctx)
+        self._nodes[module] = made
+        return made
+
+    @property
+    def qos(self) -> QosData[Edge] | QosData[Profile]:
+        """The QoS module of the target's layer."""
+        return self._unit("QOS", QosData[Edge], QosData[Profile])
+
+    @property
+    def firewall(self) -> FirewallData[Edge] | FirewallData[Profile]:
+        """The firewall module of the target's layer."""
+        return self._unit("firewall", FirewallData[Edge], FirewallData[Profile])
+
+    @property
+    def device_settings(self) -> DeviceSettingsData:
+        """The target's device settings module."""
+        return self._unit("deviceSettings", DeviceSettingsData, DeviceSettingsData)
+
+    @property
+    def wan(self) -> WanData:
+        """The target's WAN module."""
+        return self._unit("WAN", WanData, WanData)
+
+    @property
+    def control_plane(self) -> ControlPlaneData:
+        """The target's control plane module."""
+        return self._unit("controlPlane", ControlPlaneData, ControlPlaneData)
+
+    def documents(self) -> dict[str, Json]:
+        """The document of each changed module, by its VCO name."""
+        return {key.module: found for key, found in self.draft.documents().items()}
+
+
+@contextlib.asynccontextmanager
+async def edit_configuration(
+    client: VcoClientProtocol, target: ModuleTarget
+) -> AsyncGenerator[ConfigurationDraft]:
+    """Read the configuration once and give a draft over its modules; sends nothing."""
+    own, profile = await _read(client, target)
+    registry, facts = await _planning_names(client, target, own, profile)
+    ctx = Context(names=registry, route_services=facts)
+    with edit(ctx) as draft:
+        held = profile if target.edge_id is not None else None
+        yield ConfigurationDraft(draft, own, held, ctx)
+
+
+async def plan_draft(
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    draft: ConfigurationDraft,
+    *,
+    in_use: Literal["refuse", "warn"] = "refuse",
+) -> ConfigurationPlan:
+    """Plan the draft's documents as one save of the configuration."""
+    return await plan_configuration_document(
+        client, target, draft.documents(), in_use=in_use
+    )
+
+
+async def save_draft(
+    client: VcoClientProtocol, target: ModuleTarget, draft: ConfigurationDraft
+) -> ModuleWrite[AnyStoredModule] | None:
+    """Write the one module a draft changed; ``None`` when it changed nothing."""
+    documents = draft.documents()
+    if len(documents) > 1:
+        raise ValueError(
+            f"the draft changes {sorted(documents)}: plan_draft plans a change of"
+            " several modules, and only a change of one module is sent"
+        )
+    if not documents:
+        return None
+    ((module, document),) = documents.items()
+    return await save_module_document(client, target, module, document)

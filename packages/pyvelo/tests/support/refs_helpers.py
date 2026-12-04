@@ -185,16 +185,21 @@ def copy_of_data(module: DeviceSettingsConfigurationModule) -> DeviceSettingsDat
     return module.data.model_copy(deep=True)
 
 
-def set_primary_provider(data: DeviceSettingsData, value: uuid.UUID | None) -> None:
-    """Set the primary provider of the first segment of *data*.
-
-    Set it to the service *value*.
-    """
-    dns_section = data.segments[0].dns
-    assert isinstance(dns_section, SegmentDns)
-    provider = dns_section.primary_provider
+def with_primary_provider(
+    data: DeviceSettingsData, value: uuid.UUID | None
+) -> DeviceSettingsData:
+    """*data* with the service *value* as primary provider of its first segment."""
+    first, *others = data.segments
+    held = first.dns
+    assert isinstance(held, SegmentDns)
+    provider = held.primary_provider
     assert isinstance(provider, DnsPrimaryProvider)
-    provider.service = value
+    dns = held.model_copy(
+        update={"primary_provider": provider.model_copy(update={"service": value})}
+    )
+    return data.model_copy(
+        update={"segments": [first.model_copy(update={"dns": dns}), *others]}
+    )
 
 
 def store_with_services() -> ModuleStore:

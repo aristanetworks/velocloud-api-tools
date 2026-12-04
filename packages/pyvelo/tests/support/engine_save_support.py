@@ -1,12 +1,14 @@
 import copy
 import uuid
 from collections.abc import Sequence
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, cast
 
 import hub_helpers
-from hub_helpers import HUB_A
+from hub_helpers import HUB_A, HUB_B
+from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
 from pyvelo.client.engine_save import ModuleTarget
+from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
@@ -246,3 +248,103 @@ def service_world(
             type_=service.type_,
         )
     return client
+
+
+BRANCH_EDGE: Final = 34
+BRANCH_CONFIG: Final = 50
+BRANCH_QOS: Final = 52
+
+
+async def profile_with_a_used_hub(*, backhaul: bool = False) -> MockVcoClient:
+    service = 600 + HUB_A.id
+    refs = profile_hub_rows(
+        segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
+        segment_row(GUEST[0], GUEST[3], GUEST[2]),
+        hub_helpers.hub_row(
+            HUB_A,
+            service_id=service,
+            service_logical_id=str(uuid.UUID(int=service)),
+            segment=GLOBAL,
+            roles=("hub", "backhaul") if backhaul else ("hub",),
+        ),
+    )
+    listed = hub_helpers.ds_with_vpn(
+        GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,) if backhaul else ()
+    )
+    state = await hub_profile_state(
+        [listed, ds_entry(GUEST)],
+        [qos_entry(GLOBAL), qos_entry(GUEST)],
+        [firewall_entry(GLOBAL), firewall_entry(GUEST)],
+        ds_refs=refs,
+    )
+    pipeline, store = hub_pipeline(state)
+    store.add_edge(BRANCH_EDGE, logical_id=str(uuid.UUID(int=BRANCH_EDGE)), name="B")
+    row = {
+        "id": 9900,
+        "enterpriseObjectId": service,
+        "configurationId": BRANCH_CONFIG,
+        "moduleId": BRANCH_QOS,
+        "segmentObjectId": GLOBAL[3],
+        "ref": BACKHAUL_REF,
+    }
+    store.add_configuration(
+        {
+            "id": BRANCH_CONFIG,
+            "name": "Edge Specific Profile of B",
+            "modules": [
+                make_module_json(
+                    "QOS",
+                    {"segments": []},
+                    module_id=BRANCH_QOS,
+                    configuration_id=BRANCH_CONFIG,
+                    refs={BACKHAUL_REF: [row]},
+                )
+            ],
+        }
+    )
+    store.add_stack(BRANCH_CONFIG, CONFIG, edge_id=BRANCH_EDGE)
+    client = cast("MockVcoClient", pipeline.client)
+    served = [
+        NetworkSegment.model_validate(
+            network_segment_wire(
+                name, number, object_id=object_id, logical_id=uuid.UUID(logical)
+            )
+        )
+        for number, name, logical, object_id in (GLOBAL, GUEST)
+    ]
+
+    async def segments(_: object) -> list[NetworkSegment]:
+        return served
+
+    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (the store serves one segment of its own)
+    return client
+
+
+HUB_PROFILE: Final = 70
+HUB_CONFIG: Final = 71
+
+
+def hub_b_on_a_profile_without_global(client: MockVcoClient) -> None:
+    (settings,) = [
+        row["data"]
+        for row in client.store.rows.values()
+        if row["name"] == "deviceSettings"
+    ]
+    client.store.add_configuration(
+        {
+            "id": HUB_PROFILE,
+            "name": "Hub profile",
+            "modules": [
+                make_module_json(
+                    "deviceSettings",
+                    {**settings, "segments": [ds_entry(GUEST)]},
+                    module_id=HUB_PROFILE + 100,
+                    configuration_id=HUB_PROFILE,
+                )
+            ],
+        }
+    )
+    client.store.add_configuration(
+        {"id": HUB_CONFIG, "name": "Edge Specific Profile of Hub-B", "modules": []}
+    )
+    client.store.add_stack(HUB_CONFIG, HUB_PROFILE, edge_id=HUB_B.id)

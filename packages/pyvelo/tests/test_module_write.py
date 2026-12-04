@@ -65,9 +65,9 @@ from refs_helpers import (
     segment_entry,
     segment_row,
     service_row,
-    set_primary_provider,
     table_registry,
     unset_provider_module,
+    with_primary_provider,
 )
 from shown_paths import reached
 
@@ -610,7 +610,7 @@ def test_lossy_error_carries_structured_paths() -> None:
 async def test_unknown_ref_names_are_kept_in_the_refs_sent() -> None:
     module = primary_provider_module({"unknownRef": {"k": 1}})
     current = module.data.model_copy(deep=True)
-    set_primary_provider(current, uuid.UUID(DNS_B))
+    current = with_primary_provider(current, uuid.UUID(DNS_B))
     plan = plan_module(
         module, current, resolvers=await table_registry(DNS_B_IDENTITY, SEG0_IDENTITY)
     )
@@ -624,7 +624,7 @@ async def test_a_module_that_had_no_refs_gets_only_the_new_row() -> None:
     )
     assert module.raw_refs is MISSING
     current = module.data.model_copy(deep=True)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     plan = plan_module(
         module, current, resolvers=await table_registry(DNS_A_IDENTITY, SEG0_IDENTITY)
     )
@@ -1681,7 +1681,7 @@ async def test_a_provider_set_plans_an_update_of_the_data_as_read_with_its_row()
 ):
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     plan = plan_module(module, current, resolvers=await table_registry(DNS_A_IDENTITY))
     assert plan.operation == "update"
     assert plan.data == module.raw_data
@@ -1702,7 +1702,7 @@ async def test_a_provider_set_plans_an_update_of_the_data_as_read_with_its_row()
 def test_a_provider_cleared_plans_an_update_that_removes_its_row() -> None:
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     plan = plan_module(module, current)
     assert (plan.operation, plan.data) == ("update", module.raw_data)
     (change,) = plan.ref_changes
@@ -1794,7 +1794,7 @@ def test_a_module_that_never_carried_data_sends_no_refs() -> None:
 async def test_a_module_whose_refs_were_not_read_refuses_an_owner_edit() -> None:
     module = unset_provider_module(refs_loaded=False)
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     with pytest.raises(RefsNotLoadedError) as caught:
         plan_module(module, current, resolvers=await table_registry(DNS_A_IDENTITY))
     assert caught.value.module_name == "device_settings"
@@ -1846,7 +1846,7 @@ def test_render_lists_ref_rows_and_warnings() -> None:
         },
     )
     current = copy_of_data(module)
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     plan = plan_module(module, current)
     lines = plan.render().splitlines()
     assert lines[:2] == [
@@ -1864,7 +1864,7 @@ def test_render_lists_ref_rows_and_warnings() -> None:
 async def test_render_lists_an_added_row_with_its_value() -> None:
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     plan = plan_module(module, current, resolvers=await table_registry(DNS_A_IDENTITY))
     assert plan.render().splitlines() == [
         "device_settings: update",
@@ -1875,7 +1875,7 @@ async def test_render_lists_an_added_row_with_its_value() -> None:
 async def test_a_providers_ref_line_names_its_field() -> None:
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     plan = plan_module(module, current, resolvers=await table_registry(DNS_A_IDENTITY))
     (change,) = plan.ref_changes
     assert change.owner is not None
@@ -1890,7 +1890,7 @@ async def test_a_providers_ref_line_names_its_field() -> None:
 async def test_a_changed_provider_has_both_its_ref_lines_at_its_field() -> None:
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_B))
+    current = with_primary_provider(current, uuid.UUID(DNS_B))
     plan = plan_module(module, current, resolvers=await table_registry(DNS_B_IDENTITY))
     assert plan.ref_lines() == [
         f"  - refs {PRIMARY_PATH}: {DNS_A}",
@@ -1901,7 +1901,7 @@ async def test_a_changed_provider_has_both_its_ref_lines_at_its_field() -> None:
 def test_an_owner_edit_without_resolvers_is_not_loaded() -> None:
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     with pytest.raises(ResolverNotLoadedError):
         plan_module(module, current)
 

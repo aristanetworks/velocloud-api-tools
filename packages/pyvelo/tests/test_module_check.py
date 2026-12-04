@@ -75,10 +75,10 @@ from refs_helpers import (
     segment_entry,
     segment_row,
     service_row,
-    set_primary_provider,
     store_with_services,
     table_registry,
     unset_provider_module,
+    with_primary_provider,
 )
 
 from ._type_support import MockVcoClientFactory
@@ -390,7 +390,7 @@ def test_redo_patch_leaves_out_a_clash_and_redoes_a_provider_row() -> None:
     module = primary_provider_module()
     current = copy_of_data(module)
     _ = current.merge_patch({"ntp": {"enabled": True}})
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     plan = plan_module(module, current)
     theirs = {"enabled": False, "servers": []}
     stored = as_stored(module, {**DS_ROW_RAW, "ntp": theirs})
@@ -724,7 +724,7 @@ def provider_cleared() -> tuple[DeviceSettingsConfigurationModule, ModulePlan]:
     """
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     return module, plan_module(module, current)
 
 
@@ -737,7 +737,7 @@ async def provider_set(
     """
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     if with_data_change:
         _ = current.merge_patch({"ntp": {"enabled": True}})
     resolvers = await table_registry(
@@ -1213,7 +1213,7 @@ async def test_refs_as_read_leaves_out_an_append_only_row_present_as_read(
         {SEGMENT: segment_row(0, SEG0_OBJECT, SEG0), vnf: appended},
     )
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     _ = current.merge_patch({"ntp": {"enabled": True}})
     resolvers = await table_registry(DNS_A_IDENTITY, SEG0_IDENTITY)
     plan = plan_module(module, current, resolvers=resolvers)
@@ -1269,7 +1269,7 @@ async def edit_of_a_module_with_a_processor_row(
 ) -> tuple[DeviceSettingsConfigurationModule, ModulePlan, ModuleStore, VcoClient]:
     module = module_with_a_processor_row()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     _ = current.merge_patch({"ntp": {"enabled": True}})
     plan = plan_module(
         module, current, resolvers=await table_registry(DNS_A_IDENTITY, SEG0_IDENTITY)
@@ -1319,7 +1319,7 @@ async def test_a_data_and_a_ref_failure_is_write_not_applied_listing_both(
 ) -> None:
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     _ = current.merge_patch({"ntp": {"enabled": True, "source_interface": "GE1"}})
     plan = plan_module(module, current, resolvers=await table_registry(DNS_A_IDENTITY))
     store = store_of(module)
@@ -1346,7 +1346,7 @@ def provider_cleared_with_a_data_edit() -> tuple[
 ]:
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, None)
+    current = with_primary_provider(current, None)
     _ = current.merge_patch({"ntp": {"enabled": True}})
     return module, plan_module(module, current)
 
@@ -1519,7 +1519,7 @@ async def provider_swapped_over_a_store(
     """
     module = primary_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_B))
+    current = with_primary_provider(current, uuid.UUID(DNS_B))
     _ = current.merge_patch({"ntp": {"enabled": True}})
     plan = plan_module(
         module,
@@ -1644,7 +1644,7 @@ async def lost_provider_and_dns_edit(
     """
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     _ = current.merge_patch(
         {
             "ntp": {"enabled": True},
@@ -1751,7 +1751,7 @@ async def lost_provider_beside_ntp(
     """
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     _ = current.merge_patch({"ntp": {"enabled": True}})
     plan = plan_module(module, current, resolvers=await table_registry(DNS_A_IDENTITY))
     raw = {**cast("dict[str, Any]", module.raw_data), "ntp": plan.data["ntp"]}

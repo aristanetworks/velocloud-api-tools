@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import re
 import uuid
@@ -30,14 +31,16 @@ from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAME
 from pyvelo.client.engine_save import (
     ModuleTarget,
     SlicePlan,
+    edit_configuration,
     plan_module_document,
+    save_draft,
     save_module_document,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.hub_services import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
-from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.schemas.configuration import (
+    AnyStoredModule,
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
@@ -55,6 +58,8 @@ from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.templates import TABLE, loaded
 from pyvelo.engine.text import key_text
+from pyvelo.engine.views import items as keyed
+from pyvelo.engine.views import value_of
 
 if TYPE_CHECKING:
     from pyvelo.engine.change import Change
@@ -146,6 +151,10 @@ def check_stated(label: str, rule: dict[str, Any], body: Document) -> None:
         if held(rule, steps) != (True, value)
     ]
     check(not wrong, f"{label}: stored other than stated at {', '.join(wrong)}")
+
+
+def parsed_from(stored: AnyStoredModule, raw: dict[str, Any]) -> Any:
+    return getattr(stored.with_data_parsed_from(raw), "data")  # noqa: B009
 
 
 def rule_id(rule: dict[str, Any] | None) -> object:
@@ -396,14 +405,12 @@ class Ops:
         self, segment: str, source: str, name: str, new_id: str
     ) -> str | None:
         stored = await self.site.read_present()
-        data = getattr(stored, "data")  # noqa: B009
-        entry = next(s for s in data.segments if s.segment.name == segment)
-        added = next(r for r in entry.outbound if r.name == source).model_copy(
-            deep=True
-        )
-        added.name = name
-        added.rule_logical_id = new_id
-        entry.outbound.append(added)
+        raw = copy.deepcopy(cast("dict[str, Any]", stored.raw_data))
+        source_rule = rule_named(raw, segment, "outbound", source)
+        assert source_rule is not None
+        added = {**copy.deepcopy(source_rule), "name": name, "ruleLogicalId": new_id}
+        rules_of(raw, segment, "outbound").append(added)
+        data = parsed_from(stored, raw)
         refused: str
         try:
             _ = await self.lab.client.update_module(
@@ -1327,11 +1334,10 @@ async def probe_exercise(ops: Ops, label: str, world: World, pick: Pick) -> list
     sent = rule_named(planned.plan.data, segment, "rules", name)
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
-    data = module.data
+    raw = copy.deepcopy(cast("dict[str, Any]", module.raw_data))
+    rules_of(raw, segment, "rules").append(copy.deepcopy(sent))
+    data = parsed_from(module, raw)
     check(isinstance(data, QosData), f"{label}: the module data is not QoS data")
-    assert isinstance(data, QosData)
-    entry = next(s for s in data.segments if s.segment.name == segment)
-    entry.rules.append(QosRule.model_validate(sent))
     answers: list[str] = []
     refused: str | None = None
     try:
@@ -1673,34 +1679,31 @@ class Scenario:
     async def vco_edit(
         self, *, change_b: str | None, add_ui: bool, move_c: bool
     ) -> None:
-        stored = await self.ops.site.read_present()
-        data = getattr(stored, "data")  # noqa: B009
-        entry = next(s for s in data.segments if s.segment.name == self.segment)
-        rules = getattr(entry, ATTR[self.module])
-        if change_b is not None:
-            vary(self.module, next(r for r in rules if r.name == tag("b")), change_b)
-        if add_ui:
-            made = next(r for r in rules if r.name == tag("a")).model_copy(deep=True)
-            made.name = tag("ui")
-            made.rule_logical_id = MISSING
-            at = next(i for i, r in enumerate(rules) if r.name == tag("a"))
-            rules.insert(at + 1, made)
-        if move_c:
-            at = next(i for i, r in enumerate(rules) if r.name == tag("c"))
-            moved = rules.pop(at)
-            rules.insert(
-                0
-                if at
-                else next(i for i, r in enumerate(rules) if r.name == tag("b")) + 1,
-                moved,
-            )
+        client, target = self.ops.lab.client, self.ops.target
+        async with edit_configuration(client, target) as draft:
+            module = draft.firewall if self.module == "firewall" else draft.qos
+            rules = getattr(module.segment(self.segment), ATTR[self.module])
+            listed = keyed(rules)
+            if change_b is not None:
+                vary(self.module, listed[tag("b")], change_b)
+            if add_ui:
+                made = value_of(listed[tag("a")])
+                made.name = tag("ui")
+                made.rule_logical_id = MISSING
+                listed.add(made, after=tag("a"))
+            if move_c:
+                at = [r.name for r in rules].index(tag("c"))
+                if at:
+                    listed.move(tag("c"), first=True)
+                else:
+                    listed.move(tag("c"), after=tag("b"))
         message: str
         try:
-            _ = await self.ops.lab.client.update_module(
-                stored, data, enterprise_id=self.ops.lab.enterprise_id
-            )
+            _ = await save_draft(client, target, draft)
         except (ModuleWriteError, VcoError) as error:
             message = failure_text(error) or type(error).__name__
+        except DocumentError as error:
+            message = f"DocumentError {error.rule}"
         else:
             return
         pytest.fail(
@@ -1976,20 +1979,20 @@ async def test_a_list_value_the_change_edits_reverts_drift_on_a_profile(
 
 
 async def swap_in_one_update(
-    lab: Lab, site: Site, segment: str, first: str, second: str
+    ops: Ops, segment: str, first: str, second: str
 ) -> str | None:
-    stored = await site.read_present()
-    data = getattr(stored, "data")  # noqa: B009
-    entry = next(s for s in data.segments if s.segment.name == segment)
-    by_name = {r.name: r for r in entry.rules}
-    by_name[first].name, by_name[second].name = second, first
+    async with edit_configuration(ops.lab.client, ops.target) as draft:
+        listed = keyed(draft.qos.segment(segment).rules)
+        listed[first].name = tag("swap")
+        listed[second].name = first
+        listed[tag("swap")].name = second
     refused: str
     try:
-        _ = await lab.client.update_module(
-            stored, data, enterprise_id=lab.enterprise_id
-        )
+        _ = await save_draft(ops.lab.client, ops.target, draft)
     except (ModuleWriteError, VcoError) as error:
         refused = failure_text(error) or type(error).__name__
+    except DocumentError as error:
+        refused = f"DocumentError {error.rule}"
     else:
         return None
     return refused
@@ -2038,7 +2041,7 @@ async def test_policy_rule_ids_and_a_swap_of_names_are_recorded_on_a_profile(
         kept_on_rename = rule_id(await scene.stored(renamed)) == id_one
         record(capsys, f"probe, {label}: id kept on rename: {yes(kept_on_rename)}")
 
-        refusal = await swap_in_one_update(lab, site, scene.segment, renamed, two)
+        refusal = await swap_in_one_update(ops, scene.segment, renamed, two)
         if refusal is not None:
             record(
                 capsys, f"probe, {label}: swap of two names in one update accepted: no"

@@ -47,10 +47,10 @@ from refs_helpers import (
     DS_ID,
     PRIMARY,
     copy_of_data,
-    set_primary_provider,
     store_with_services,
     table_registry,
     unset_provider_module,
+    with_primary_provider,
 )
 
 from ._type_support import MockVcoClientFactory, parse_json_object
@@ -70,7 +70,7 @@ async def provider_set(
     """
     module = unset_provider_module()
     current = copy_of_data(module)
-    set_primary_provider(current, uuid.UUID(DNS_A))
+    current = with_primary_provider(current, uuid.UUID(DNS_A))
     if with_data_change:
         _ = current.merge_patch({"ntp": {"enabled": True}})
     resolvers = await table_registry(
