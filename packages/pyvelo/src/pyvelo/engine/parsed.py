@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, Literal
 
 from pyvelo.engine.json import Json
@@ -44,7 +44,7 @@ class Selector:
 @dataclass(frozen=True, slots=True)
 class Refused:
     rule: DocumentRule
-    source: Json
+    source: Json = field(repr=False)
     key: str | None = None
     data: tuple[tuple[str, Json], ...] = ()
 

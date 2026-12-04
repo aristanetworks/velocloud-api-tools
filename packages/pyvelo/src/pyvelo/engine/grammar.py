@@ -487,7 +487,7 @@ def _secret(place: Place, value: Json) -> Statement | None:
         return Mask(place.path)
     if is_reference(value):
         return Given(place.path, value)
-    return None if is_held(value) else Refused("literal_secret", MASK)
+    return None if is_held(value) else Refused("literal_secret", value)
 
 
 def _field(
