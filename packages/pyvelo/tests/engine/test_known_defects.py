@@ -25,8 +25,8 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.draft import UnitKey, edit_one
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json
-from pyvelo.engine.pairing import key_of, selector_of
+from pyvelo.engine.json import Absent, Json, copy_json
+from pyvelo.engine.pairing import key_of, selector_of, value_at
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
@@ -1182,3 +1182,60 @@ def test_an_empty_lan_visibility_removed_reads_back_absent() -> None:
     t = cast("Json", {"lan": {}})
     doc = document(DS, diff(DS, s, t, scope), s, scope)
     assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a three-way fault, atypical: on an edge with no profile, a stored "
+        "segments edgeDirect without an override key is read as inheriting, so a "
+        "three-way that leaves it out sends no removals of its providers; the "
+        "three-way law leaves this shape out"
+    ),
+)
+def test_a_three_way_leaving_out_an_inheriting_edge_direct_removes_its_providers() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+    provider = "00000000-0000-0000-0000-0000000013a5"
+    segment = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    now = cast(
+        "Json",
+        {
+            "segments": [
+                {
+                    "segment": segment,
+                    "edgeDirect": {
+                        "providers": [{"config": {}, "logicalId": provider}]
+                    },
+                }
+            ]
+        },
+    )
+    named = {"name": "Global Segment", "type_": "REGULAR", "segment_id": 0}
+    stated_provider = {"config": {}, "logical_id": provider}
+    before = cast(
+        "Json",
+        {
+            "segments": [
+                {
+                    "segment": named,
+                    "edge_direct": {"providers": [stated_provider], "override": False},
+                }
+            ]
+        },
+    )
+    after = cast("Json", {"lan": {"networks": []}})
+    case: ThreeWayCase = (DS, Context(scope, names=LOOKUP), before, after, now, False)
+    gone = Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Global Segment"),
+            FieldStep("edgeDirect"),
+            FieldStep("providers"),
+            ItemStep(provider),
+        )
+    )
+    payload = _three_way(case).payload
+    assert isinstance(value_at(DS, payload, gone, scope=scope), Absent)

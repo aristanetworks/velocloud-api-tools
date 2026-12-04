@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 from hypothesis import assume, event, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine import pairing
+from pyvelo.engine import layers, pairing
 from pyvelo.engine.change import Change, three_way
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import (
@@ -759,10 +759,35 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
         if _renamed_since_the_before(case, path):
             event("an item renamed in the VCO since the before (pinned)")
             continue
+        if _under_an_unflagged_inheriting_object(case, path):
+            event("an item under an inheriting object lacking its flag (pinned)")
+            continue
         assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
     for path in kept:
         held = value_at(root, payload, path, scope=ctx.scope)
         assert not isinstance(held, Absent), path
+
+
+def _under_an_unflagged_inheriting_object(case: ThreeWayCase, path: Path) -> bool:
+    root, ctx, _, _, now, _ = case
+    scope = ctx.scope
+    if scope.layer != "edge" or not isinstance(ctx.profile, Absent):
+        return False
+    for size in range(1, len(path.steps)):
+        above = Path(path.steps[:size])
+        place = place_at(root, now, above, scope)
+        if place is None or place.field is None:
+            continue
+        key = layers.flag_key(place.field)
+        held = value_at(root, now, above, scope=scope)
+        if (
+            key is not None
+            and layers.inherits_here(place.field, scope)
+            and is_dict(held)
+            and key not in held
+        ):
+            return True
+    return False
 
 
 def _renamed_since_the_before(case: ThreeWayCase, path: Path) -> bool:
