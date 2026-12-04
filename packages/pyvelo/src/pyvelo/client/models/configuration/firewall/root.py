@@ -1,4 +1,4 @@
-"""The ``firewall`` module's data, and the local form of its inheritable groups.
+"""The ``firewall`` module's data.
 
 ``profile_false_wins`` is how the VCO combines ``firewall_enabled`` across layers.
 """
@@ -22,7 +22,6 @@ from pyvelo.core import (
     Inheritable,
     Layered,
     Unconverted,
-    VcoModel,
     kind_default,
 )
 from pyvelo.core.fields import DefaultingScalar, KeyField
@@ -42,34 +41,6 @@ def profile_false_wins(profile_value: object) -> bool:
     A profile that has it off turns it off for every edge.
     """
     return profile_value is False
-
-
-class StatefulLocal(VcoModel):
-    """What the group ``stateful`` stores when it is local.
-
-    Every member, all required.
-    """
-
-    stateful_firewall_settings: StatefulFirewallSettings
-    stateful_firewall_settings_v6: StatefulFirewallSettings
-    stateful_firewall_enabled: bool
-
-
-class NetworkProtectionLocal(VcoModel):
-    """What the group ``network_protection`` stores when it is local.
-
-    Every member, all required.
-    """
-
-    network_protection_settings: NetworkProtectionSettings
-    network_protection_settings_v6: NetworkProtectionSettings
-
-
-class AtpLocal(VcoModel):
-    """What the group ``atp`` stores when it is local: every member, all required."""
-
-    atp_enabled: bool
-    security_features: SecurityFeatureSettings
 
 
 class FirewallData(Layered[L]):

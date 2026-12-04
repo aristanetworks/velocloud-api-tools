@@ -162,12 +162,7 @@ from .layers import (
     unwrap,
 )
 from .owned import (
-    ByFlag,
-    ByPresence,
-    Encoding,
-    MemberOf,
     Owned,
-    OwnedGroup,
 )
 
 __all__ = [
@@ -188,8 +183,6 @@ __all__ = [
     "ApplicationIdentity",
     "ApplicationName",
     "Authority",
-    "ByFlag",
-    "ByPresence",
     "CoerceInt",
     "Composed",
     "ConfigContext",
@@ -206,7 +199,6 @@ __all__ = [
     "EdgeName",
     "EdgeOnly",
     "Effective",
-    "Encoding",
     "FieldKind",
     "FixedList",
     "GatewayId",
@@ -242,7 +234,6 @@ __all__ = [
     "LinkLogicalId",
     "LinkName",
     "ListKind",
-    "MemberOf",
     "NameOf",
     "NetworkServiceIdentity",
     "NetworkServiceLogicalId",
@@ -256,7 +247,6 @@ __all__ = [
     "Normalizer",
     "OverrideFlag",
     "Owned",
-    "OwnedGroup",
     "OwnsRef",
     "PaginatedResult",
     "PaginatedVcoModel",

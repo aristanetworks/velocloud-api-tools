@@ -8,7 +8,7 @@ from .common import (
     SecurityFeatureAction,
 )
 from .refs import FirewallRefs
-from .root import AtpLocal, FirewallData, NetworkProtectionLocal, StatefulLocal
+from .root import FirewallData
 from .rule_action import InboundNatSettings, InboundRuleAction, OutboundRuleAction
 from .rule_match import InboundRuleMatch, InboundRuleMatchV6, OutboundRuleMatch
 from .rules import FirewallInboundRule, FirewallInboundRuleV6, FirewallOutboundRule
@@ -30,7 +30,6 @@ from .services import (
 from .stateful import StatefulFirewallSettings
 
 __all__ = [
-    "AtpLocal",
     "ConsoleService",
     "FirewallData",
     "FirewallInboundRule",
@@ -49,7 +48,6 @@ __all__ = [
     "InboundRuleMatchV6",
     "IpBasedAttacks",
     "LocalUiService",
-    "NetworkProtectionLocal",
     "NetworkProtectionSettings",
     "OutboundRuleAction",
     "OutboundRuleMatch",
@@ -58,6 +56,5 @@ __all__ = [
     "SegmentMetadata",
     "SshService",
     "StatefulFirewallSettings",
-    "StatefulLocal",
     "TcpBasedAttacks",
 ]
