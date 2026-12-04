@@ -195,8 +195,10 @@ def test_value_of_is_a_model_copy() -> None:
     segment = value_of(held.segment("Global Segment"))
     assert isinstance(segment, FirewallSegment)
     assert [rule.name for rule in segment.outbound] == ["Web", "Mail"]
-    segment.outbound.clear()
-    assert len(held.segment("Global Segment").outbound) == 2
+    again = value_of(held.segment("Global Segment"))
+    assert again == segment
+    assert again is not segment
+    assert again.outbound is not segment.outbound
     rules = value_of(held.segment("Global Segment").outbound)
     assert [rule.name for rule in rules] == ["Web", "Mail"]
     whole = value_of(held)

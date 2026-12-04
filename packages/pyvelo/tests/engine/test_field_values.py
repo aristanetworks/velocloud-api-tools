@@ -67,5 +67,8 @@ def test_model_of_is_a_copy() -> None:
     value: Json = {"segments": [{"segment": SEGMENT}]}
     kept = copy_json(value)
     found = model_of(root, value, "profile")
-    found.segments.clear()  # pyright: ignore[reportAttributeAccessIssue]
-    assert value == kept
+    assert isinstance(value, dict)
+    segments = value["segments"]
+    assert isinstance(segments, list)
+    segments.clear()
+    assert model_of(root, kept, "profile") == found
