@@ -129,18 +129,19 @@ class _Reading:
             return answer_of(Answer(address_of("profile", profile), "id"))
         return refused
 
-    def license_id(self, edge: str, license_name: Json) -> Json | Finding:
+    def license_id(self, edge: str, license_sku: Json) -> Json | Finding:
         names = self.ctx.names
-        data: dict[str, Json] = {"kind": "license", "name": license_name}
+        data: dict[str, Json] = {"kind": "license", "sku": license_sku}
         path = Path((FieldStep("license"),))
         refused = _refused(address_of("edge", edge), path, "names", data)
-        if names is None or not isinstance(license_name, str):
+        if names is None or not isinstance(license_sku, str):
             return refused
         try:
-            found = names.lookup(LicenseIdentity, license_name)
+            held = names.identities(LicenseIdentity)
         except LookupError:
             return refused
-        return found.id
+        found = [lic.id for lic in held if lic.sku == license_sku]
+        return found[0] if len(found) == 1 else refused
 
     def created_end(self, kind: CreateKind, row: dict[str, Json]) -> Json | None:
         name = row.get("name")

@@ -64,7 +64,7 @@ STORED: Final[Json] = {
             "name": "Gone",
             "profile": "Old",
             "model": "edge6X0",
-            "license": "Standard",
+            "license": "SKU-1",
         },
         {
             "id": HUB_B.id,
@@ -72,7 +72,7 @@ STORED: Final[Json] = {
             "name": HUB_B.name,
             "profile": "P2",
             "model": "edge6X0",
-            "license": "Standard",
+            "license": "SKU-1",
         },
     ],
 }
@@ -83,7 +83,7 @@ def _creates(document: Json) -> CreatePlan:
 
 
 def _edge(profile: str) -> Json:
-    return {"profile": profile, "model": "edge6X0", "license": "Standard"}
+    return {"profile": profile, "model": "edge6X0", "license": "SKU-1"}
 
 
 def _flat(found: Plan[SaveStep]) -> list[SaveStep]:
@@ -346,6 +346,34 @@ def test_a_change_of_an_existing_edges_profile_is_refused() -> None:
     saved = plan_save([], NO_OBJECTS, FACTS, CTX, creates=creates)
     assert saved.rounds == ()
     assert found in saved.findings
+
+
+def _licensed(*held: LicenseIdentity) -> Context:
+    names = StubLookup(*SEGMENTS, *held, tables=NAMES.tables)
+    return Context(names=names, route_services=FACTS)
+
+
+def _refused_license(ctx: Context, sku: str) -> None:
+    edge: Json = {"profile": "P1", "model": "edge6X0", "license": sku}
+    creates = plan_creates(STORED, {"edges": {"S": edge}}, ctx)
+    found = plan_save([], NO_OBJECTS, FACTS, ctx, creates=creates)
+    assert found.rounds == ()
+    (refused,) = refusals(found.findings)
+    assert (refused.rule, refused.unit, refused.path, refused.data) == (
+        "names",
+        Path((FieldStep("edges[S]"),)),
+        Path((FieldStep("license"),)),
+        {"kind": "license", "sku": sku},
+    )
+
+
+def test_an_edge_with_an_unknown_license_sku_is_refused() -> None:
+    _refused_license(_licensed(LICENSE), "SKU-2")
+
+
+def test_an_edge_whose_license_sku_two_licenses_share_is_refused() -> None:
+    twin = LicenseIdentity("Standard Plus", 10, 100, "SKU-1")
+    _refused_license(_licensed(LICENSE, twin), "SKU-1")
 
 
 def test_an_existing_edge_stated_as_stored_is_no_change() -> None:

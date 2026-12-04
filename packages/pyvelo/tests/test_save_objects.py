@@ -350,7 +350,7 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     creates: Json = {
         "profiles": {"Branch": {"description": "new branch"}},
         "edges": {
-            "Store-9": {"profile": "Branch", "model": "edge6X0", "license": "Standard"}
+            "Store-9": {"profile": "Branch", "model": "edge6X0", "license": "SKU-1"}
         },
     }
     planned = await _plan(client, creates=creates)

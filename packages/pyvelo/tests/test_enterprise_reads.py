@@ -217,7 +217,7 @@ async def test_creates_stated_as_the_vco_made_them_plan_nothing() -> None:
             "Store-9": {
                 "profile": "Branch",
                 "model": "edge6X0",
-                "license": "Standard",
+                "license": "SKU-1",
                 "description": "till",
                 "site": {"name": "Store 9", "city": "Leeds"},
             }

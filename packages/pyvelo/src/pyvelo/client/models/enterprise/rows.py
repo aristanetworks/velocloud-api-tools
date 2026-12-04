@@ -7,7 +7,7 @@ from pydantic import MISSING, Field
 from pyvelo.client.schemas.edge import Site
 from pyvelo.core import Alias, KeyField, NameOf, ServerOwned, VcoModel
 from pyvelo.core.enums import ModelNumber, NetworkSegmentType
-from pyvelo.core.identity import LicenseIdentity, ProfileIdentity
+from pyvelo.core.identity import ProfileIdentity
 from pyvelo.engine import annotations as rules
 
 from .network_segment import NetworkSegmentData
@@ -118,7 +118,7 @@ class ProfileRecord(_Record):
 class EdgeRecord(_Record):
     profile: Annotated[str, NameOf(ProfileIdentity)]
     model: ModelNumber
-    license: Annotated[str, NameOf(LicenseIdentity)]
+    license: str
     site: Site | MISSING = MISSING
 
 

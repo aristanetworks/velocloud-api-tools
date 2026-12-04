@@ -44,7 +44,7 @@ from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.resolvers.license import LicenseResolver
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.enums import ModelNumber
-from pyvelo.core.identity import LicenseName
+from pyvelo.core.identity import LicenseSku
 from pyvelo.engine.contracts import CallStep, CreateStep, ObjectStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import is_dict
@@ -118,9 +118,9 @@ async def _named_here(lab: Lab) -> list[str]:
 
 async def _setup(lab: Lab) -> Setup:
     require_writes(run_of(lab.client))
-    license_name = os.environ.get(LICENSE_ENV, "").strip()
-    if not license_name:
-        pytest.skip(f"{LICENSE_ENV} not set: the name of the Edge license to use")
+    license_sku = os.environ.get(LICENSE_ENV, "").strip()
+    if not license_sku:
+        pytest.skip(f"{LICENSE_ENV} not set: the SKU of the Edge license to use")
     targets = [entry.profile_id for entry in lab.profiles if entry.target]
     if len(targets) < 2:
         pytest.skip(NOT_TWO_PROFILES)
@@ -128,7 +128,7 @@ async def _setup(lab: Lab) -> Setup:
     context = ResolverContext(enterprise_id=lab.enterprise_id)
     licenses = LicenseResolver(lab.client)
     await licenses.load(context)
-    license_id = (await licenses.resolve_key(LicenseName(license_name))).id
+    license_id = (await licenses.resolve_key(LicenseSku(license_sku))).id
     segments = SegmentResolver(lab.client)
     await segments.load(context)
     segment = _global_segment(list(segments.identities()))
@@ -588,17 +588,17 @@ async def test_a_segment_is_created_renamed_and_deleted_each_on_its_own(
 
 
 def _license() -> str:
-    name = os.environ.get(LICENSE_ENV, "").strip()
-    if not name:
-        pytest.skip(f"{LICENSE_ENV} not set: the name of the Edge license to use")
-    return name
+    sku = os.environ.get(LICENSE_ENV, "").strip()
+    if not sku:
+        pytest.skip(f"{LICENSE_ENV} not set: the SKU of the Edge license to use")
+    return sku
 
 
-def _new_edge(profile: str, license_name: str) -> dict[str, Json]:
+def _new_edge(profile: str, license_sku: str) -> dict[str, Json]:
     return {
         "profile": profile,
         "model": ModelNumber.VIRTUAL.value,
-        "license": license_name,
+        "license": license_sku,
     }
 
 
@@ -607,11 +607,11 @@ async def test_a_profile_and_an_edge_on_it_are_created_then_deleted_in_one_docum
     lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _ = await _targets(lab)
-    license_name = _license()
+    license_sku = _license()
     profile, edge = synthetic_name(), synthetic_name()
     creates: Json = {
         "profiles": {profile: {}},
-        "edges": {edge: _new_edge(profile, license_name)},
+        "edges": {edge: _new_edge(profile, license_sku)},
     }
     gone: Json = {
         "profiles": {profile: {"_op": "delete"}},
@@ -799,7 +799,7 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
         )
     targets = await _targets(lab)
     guest = await _guest(lab)
-    license_name = _license()
+    license_sku = _license()
     request = GetEnterpriseConfigurations()
     if lab.enterprise_id is not None:
         request.enterprise_id = lab.enterprise_id
@@ -810,8 +810,8 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
     first_edge, second_edge = synthetic_name(), synthetic_name()
     creates: Json = {
         "edges": {
-            first_edge: _new_edge(names[targets.first], license_name),
-            second_edge: _new_edge(names[targets.second], license_name),
+            first_edge: _new_edge(names[targets.first], license_sku),
+            second_edge: _new_edge(names[targets.second], license_sku),
         }
     }
     first, second = targets.target(targets.first), targets.target(targets.second)

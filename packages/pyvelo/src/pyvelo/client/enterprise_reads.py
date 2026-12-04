@@ -123,7 +123,7 @@ def _edge_record(edge: GetEnterpriseEdgeListItem) -> Json:
         _text(profile.name) if isinstance(profile, EnterpriseConfiguration) else None
     )
     record["model"] = _text(edge.model_number)
-    record["license"] = _text(licenses[0].name) if licenses else None
+    record["license"] = _text(licenses[0].sku) if licenses else None
     if isinstance(edge.site, Site):
         record["site"] = cast("Json", edge.site.model_dump(mode="json", by_alias=True))
     return record
