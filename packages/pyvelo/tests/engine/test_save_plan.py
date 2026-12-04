@@ -1,3 +1,4 @@
+import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -16,6 +17,7 @@ from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import EditJob
 from pyvelo.engine.json import Json
+from pyvelo.engine.objects import ROOT as OBJECTS
 from pyvelo.engine.objects import ObjectPlan, plan_objects, stored_objects
 from pyvelo.engine.order import Job, StillNeeded, Stuck
 from pyvelo.engine.paths import FieldStep, Path
@@ -509,3 +511,24 @@ def test_a_write_that_would_follow_a_segment_rename_is_refused_at_its_unit() -> 
     assert [(f.unit, f.rule) for f in later] == [
         (Path((FieldStep(target),)), "write_after_segment_rename")
     ]
+
+
+def test_an_exported_segment_offers_no_delegation_flags() -> None:
+    stored: Json = {
+        "segments": [
+            {
+                "id": 9,
+                "logicalId": GUEST[2],
+                "name": GUEST[1],
+                "type": "REGULAR",
+                "data": {
+                    "segmentId": GUEST[0],
+                    "delegateToEnterprise": True,
+                    "delegateToEnterpriseProxy": True,
+                },
+            }
+        ]
+    }
+    shown = json.dumps(named(OBJECTS, stored, Scope()))
+    assert GUEST[1] in shown
+    assert "delegate" not in shown.lower()

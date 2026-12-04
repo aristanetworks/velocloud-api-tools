@@ -582,25 +582,26 @@ async def test_an_empty_stack_answer_for_a_deleted_edge_leaves_its_service_use_a
     assert refused.rule == "object_in_use"
 
 
-async def test_a_new_segment_stating_delegation_off_is_reported_lost_as_the_vco_keeps_it_on() -> (  # noqa: E501 (a test's name)
+async def test_segment_delegation_is_the_vcos_to_set_so_a_document_stating_it_is_refused() -> (  # noqa: E501 (a test's name)
     None
 ):
     client = enterprise_client((P1, "P1"))
-    off: Json = {
-        "type": "REGULAR",
-        "delegateToEnterprise": False,
-        "delegateToEnterpriseProxy": False,
+    for flag in ("delegateToEnterprise", "delegateToEnterpriseProxy"):
+        stated: Json = {"segments": {"New": {"type": "REGULAR", flag: False}}}
+        planned = await plan_enterprise_save(client, None, objects=stated)
+        (found,) = refusals(planned.plan.findings)
+        assert found.rule == "server_owned"
+    client.store.requests.clear()
+    result = await send_save(
+        client, await _plan(client, objects={"segments": {"New": {"type": "REGULAR"}}})
+    )
+    assert result.ok, (result.failed, result.lost)
+    ((_, sent),) = _writes(client)
+    assert sent["data"] == {
+        "delegateToEnterprise": True,
+        "delegateToEnterpriseProxy": True,
     }
-    result = await send_save(
-        client, await _plan(client, objects={"segments": {"New": off}})
-    )
-    assert list(result.lost) == ["segments[New]"]
-    on: Json = {**off, "delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
-    result = await send_save(
-        client, await _plan(client, objects={"segments": {"Next": on}})
-    )
-    assert result.ok
-    again = await _plan(client, objects={"segments": {"Next": on}})
+    again = await _plan(client, objects={"segments": {"New": {"type": "REGULAR"}}})
     assert again.plan.rounds == ()
 
 

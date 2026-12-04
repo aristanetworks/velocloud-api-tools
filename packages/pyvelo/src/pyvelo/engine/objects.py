@@ -69,6 +69,9 @@ _NAME_IN_DATA: Final = frozenset(
 )
 ROOT: Final = schema_of(OBJECTS_ROOT)
 _SCOPE: Final = Scope()
+_SEGMENT_INSERTED: Final[Mapping[str, Json]] = MappingProxyType(
+    {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
+)
 
 type _Derived = dict[tuple[str, str], dict[str, Json]]
 
@@ -593,6 +596,8 @@ def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
         if is_dict(sent) and is_dict(data):
             wires = _derived_wires(unit.kind)
             sent = {**sent, **{k: v for k, v in data.items() if k in wires}}
+        if unit.kind == "segments":
+            sent = {**_SEGMENT_INSERTED, **(sent if is_dict(sent) else {})}
         op: Literal["insert", "update"] = "insert"
     else:
         stored_data = held.get("data") if is_dict(held) else None

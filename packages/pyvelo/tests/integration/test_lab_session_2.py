@@ -239,11 +239,7 @@ SERVERS: dict[str, Json] = {"isPrivate": False, "ipv4Servers": ["192.0.2.53"]}
 ADDRESSES: list[Json] = [
     {"ip": "192.0.2.0", "mask": "255.255.255.0", "rule_type": "netmask"}
 ]
-NEW_SEGMENT: dict[str, Json] = {
-    "type": "REGULAR",
-    "delegateToEnterprise": True,
-    "delegateToEnterpriseProxy": True,
-}
+NEW_SEGMENT: dict[str, Json] = {"type": "REGULAR"}
 RULE_PORT = 65013
 
 type Documents = dict[ModuleTarget, dict[str, Json]]

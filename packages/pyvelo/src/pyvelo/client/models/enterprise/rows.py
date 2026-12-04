@@ -57,11 +57,13 @@ class PortGroupRow(_Row):
 
 class SegmentRowData(NetworkSegmentData):
     segment_id: Annotated[int | MISSING, ServerOwned()] = MISSING  # pyright: ignore[reportIncompatibleVariableOverride] (the VCO picks it on insert)
+    delegate_to_enterprise: Annotated[bool | MISSING, ServerOwned()] = MISSING  # pyright: ignore[reportIncompatibleVariableOverride] (only a higher-privilege user sets it)
+    delegate_to_enterprise_proxy: Annotated[bool | MISSING, ServerOwned()] = MISSING  # pyright: ignore[reportIncompatibleVariableOverride] (only a higher-privilege user sets it)
 
 
 class SegmentRow(_Row):
     type_: Annotated[NetworkSegmentType, Alias("type")]
-    data: SegmentRowData
+    data: SegmentRowData = Field(default_factory=SegmentRowData)
 
 
 def _by_name() -> KeyField:
