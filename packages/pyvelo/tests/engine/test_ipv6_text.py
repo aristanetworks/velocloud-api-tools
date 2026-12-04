@@ -3,7 +3,8 @@ from pyvelo.client.models.configuration.firewall import (
     InboundRuleMatchV6,
     OutboundRuleMatch,
 )
-from pyvelo.client.models.configuration.qos.rule import QosRuleMatch
+from pyvelo.client.models.configuration.firewall.rule_action import InboundNatSettings
+from pyvelo.client.models.configuration.qos.rule import QosNatSettings, QosRuleMatch
 from pyvelo.core import VcoModel
 from pyvelo.engine.annotations import IPV6_TEXT, Equivalent, ipv6_text
 from pyvelo.engine.diff import diff
@@ -45,6 +46,22 @@ def test_every_ipv6_match_address_declares_the_ipv6_form(match: type[VcoModel]) 
         found = node.by_key(wire)
         assert found is not None
         assert found.annotation(Equivalent) is IPV6_TEXT
+
+
+@pytest.mark.parametrize(
+    ("model", "wire"),
+    [
+        (InboundNatSettings, "lan_ip"),
+        (QosNatSettings, "sourceIp"),
+        (QosNatSettings, "destIp"),
+    ],
+)
+def test_every_ipv6_action_address_declares_the_ipv6_form(
+    model: type[VcoModel], wire: str
+) -> None:
+    found = schema_of(model).by_key(wire)
+    assert found is not None
+    assert found.annotation(Equivalent) is IPV6_TEXT
 
 
 def _stored(root: Object) -> Json:

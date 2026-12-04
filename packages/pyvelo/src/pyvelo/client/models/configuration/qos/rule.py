@@ -198,8 +198,8 @@ class SlaSettings(VcoModel):
 
 class QosNatSettings(VcoModel):
     enabled: bool = False
-    source_ip: str = "no"
-    destination_ip: Annotated[str, Alias("destIp")] = "no"
+    source_ip: Annotated[str, rules.IPV6_TEXT] = "no"
+    destination_ip: Annotated[str, Alias("destIp"), rules.IPV6_TEXT] = "no"
 
 
 class QosRuleAction(VcoModel):
