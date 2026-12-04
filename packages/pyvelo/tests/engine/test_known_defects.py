@@ -830,15 +830,6 @@ def test_a_css_provider_built_by_a_document_sends_only_what_is_stated() -> None:
     assert stated(DS, doc, stored, scope).unheld(edits) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault: a document adding an edge's IPv6 static route that states "
-        "its netmask plans an add that what the document states does not hold; the "
-        "same route added as IPv4 holds"
-    ),
-)
 def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated() -> (
     None
 ):
