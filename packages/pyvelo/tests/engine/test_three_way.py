@@ -759,8 +759,8 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
         if _renamed_since_the_before(case, path):
             event("an item renamed in the VCO since the before (pinned)")
             continue
-        if _under_an_unflagged_inheriting_object(case, path):
-            event("an item under an inheriting object lacking its flag (pinned)")
+        if _under_an_inheriting_object(case, path):
+            event("an item under an inheriting object on an edge without a profile")
             continue
         assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
     for path in kept:
@@ -768,7 +768,7 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
         assert not isinstance(held, Absent), path
 
 
-def _under_an_unflagged_inheriting_object(case: ThreeWayCase, path: Path) -> bool:
+def _under_an_inheriting_object(case: ThreeWayCase, path: Path) -> bool:
     root, ctx, _, _, now, _ = case
     scope = ctx.scope
     if scope.layer != "edge" or not isinstance(ctx.profile, Absent):
@@ -778,13 +778,12 @@ def _under_an_unflagged_inheriting_object(case: ThreeWayCase, path: Path) -> boo
         place = place_at(root, now, above, scope)
         if place is None or place.field is None:
             continue
-        key = layers.flag_key(place.field)
         held = value_at(root, now, above, scope=scope)
         if (
-            key is not None
+            layers.flag_key(place.field) is not None
             and layers.inherits_here(place.field, scope)
             and is_dict(held)
-            and key not in held
+            and not layers.runs_local(place.field, held)
         ):
             return True
     return False
