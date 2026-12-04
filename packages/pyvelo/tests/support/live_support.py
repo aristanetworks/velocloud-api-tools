@@ -1184,7 +1184,6 @@ class LiveRun:
     or ``_UNKNOWN``.
     """
     noted: list[str] = field(default_factory=list[str])
-    """What each restore accepted as the Orchestrator's own on an insert."""
 
     def _check_may_write(self) -> None:
         if not _writer.marked:
