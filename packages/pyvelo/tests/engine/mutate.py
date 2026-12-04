@@ -502,11 +502,8 @@ MUTATIONS: tuple[Mutation, ...] = (
 
 
 def _apply(root: Object, doc: Json, rng: Chooser) -> Json:
-    for _ in range(ATTEMPTS):
-        changed = rng.choice(MUTATIONS)(root, doc, rng)
-        if not isinstance(changed, Absent):
-            return changed
-    return doc
+    changed = _first(rng, MUTATIONS, lambda mutation: mutation(root, doc, rng))
+    return doc if isinstance(changed, Absent) else changed
 
 
 def edit(root: Object, doc: Json, rng: Chooser) -> Json:

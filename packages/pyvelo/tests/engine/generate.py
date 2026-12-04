@@ -43,7 +43,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.segments import segment_id
 from pyvelo.engine.validate import Member, Sets, judged
 
-from .chooser import Chooser, chance
+from .chooser import Chooser, chance, pick
 from .conform import (
     Where,
     admits,
@@ -102,14 +102,17 @@ class NoVariantError(LookupError):
 
 
 def text(rng: Chooser, *, named: bool = False) -> str:
-    number = rng.randrange(0, 100)
-    return rng.choice(_NAMED if named else _WORDS) + (str(number) if number else "")
+    words = _NAMED if named else _WORDS
+    word, number = divmod(rng.randrange(0, len(words) * 100), 100)
+    return words[word] + (str(number) if number else "")
 
 
 def integer(rng: Chooser) -> int:
-    if chance(rng, 0.2):
+    drawn = rng.randrange(0, 525)
+    if drawn >= 420:
         return rng.randrange(-(2**31), 2**31)
-    return rng.randrange(-5, 100)
+    small = drawn % 105
+    return small if small < 100 else small - 105
 
 
 def most_items(f: Field) -> int | None:
@@ -138,10 +141,10 @@ def holds(items: Sequence[Json], value: Json) -> bool:
 def scalar(node: Scalar, rng: Chooser, *, named: bool = False) -> Json:
     if not node.types:
         return None
-    tp = rng.choice(node.types)
+    tp = pick(rng, node.types)
     fixed = fixed_values(tp)
     if fixed is not None:
-        return rng.choice(fixed)
+        return pick(rng, fixed)
     if tp is int:
         return integer(rng)
     if tp is float:
@@ -160,10 +163,23 @@ def other_scalar(
     if pool is not None:
         options = [v for v in pool if not same_json(v, current)]
         return rng.choice(options) if options else ABSENT
-    for _ in range(ATTEMPTS):
-        found = scalar(node, rng, named=named)
-        if not same_json(found, current):
-            return found
+    found = scalar(node, rng, named=named)
+    return found if not same_json(found, current) else beside(found)
+
+
+def beside(value: Json) -> Value:
+    if isinstance(value, bool):
+        return ABSENT
+    if isinstance(value, int):
+        return value + 1 if value < 2**31 - 1 else value - 1
+    if isinstance(value, float):
+        return value + 1
+    if isinstance(value, str):
+        try:
+            number = uuid.UUID(value).int
+        except ValueError:
+            return value + "1"
+        return str(uuid.UUID(int=(number + 1) % 2**128))
     return ABSENT
 
 

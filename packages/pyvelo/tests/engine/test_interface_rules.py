@@ -1,7 +1,8 @@
 import copy
-import random
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 import pytest
@@ -15,7 +16,6 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import Sets, provided, violations
 
 from .document_support import EDGE_QOS, PROFILE_QOS, built_rule, qos
-from .ds_typical import ds_typical
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 EDGE: Final = Scope("edge", "deviceSettings")
@@ -28,10 +28,10 @@ type Raw = dict[str, Any]
 
 
 def _typical() -> tuple[Raw, Raw]:
-    rng = random.Random(11)
-    profile = ds_typical(rng, "profile", MODEL, 1)
-    edge = ds_typical(rng, "edge", MODEL, 1, profile=profile)
-    return cast("Raw", profile), cast("Raw", edge)
+    fixture = f"interface_rules_{MODEL}.json"
+    text = (Path(__file__).parent.parent / "fixtures" / fixture).read_text()
+    held = cast("dict[str, Raw]", json.loads(text))
+    return held["profile"], held["edge"]
 
 
 PROFILE_DS, EDGE_DS = _typical()

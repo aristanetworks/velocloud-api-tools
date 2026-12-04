@@ -58,6 +58,7 @@ from pyvelo.engine.stated import stated
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
 from .laws import judged
+from .schema_support import WRITTEN_ROOTS
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
@@ -230,8 +231,8 @@ def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
 
 
 def _first_secret_value() -> tuple[Object, Scope, Json, Path]:
-    for module in sorted(MODULE_ROOTS):
-        root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
+    for module in sorted(WRITTEN_ROOTS):
+        root, scope = schema_of(WRITTEN_ROOTS[module]), Scope("profile", module)
         for seed in range(200):
             rng = random.Random(seed)
             value = Gen(rng, 6, extras=False).value(root, 0)

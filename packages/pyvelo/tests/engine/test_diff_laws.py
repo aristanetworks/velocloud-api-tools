@@ -33,7 +33,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.schema import MODULE_ROOTS, List, Map, Object, schema_of
 
 from .laws import judged
-from .schema_support import stated_defaults
+from .schema_support import WRITTEN_ROOTS, stated_defaults
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
@@ -184,7 +184,7 @@ def test_stating_a_default_is_no_difference(layer: Layer) -> None:
 
 ALL_SCOPES = [
     pytest.param(module, layer, id=f"{module}-{layer}")
-    for module in MODULE_ROOTS
+    for module in WRITTEN_ROOTS
     for layer in get_args(Layer.__value__)
 ]
 
