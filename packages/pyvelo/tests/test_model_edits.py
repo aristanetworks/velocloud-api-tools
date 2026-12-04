@@ -5,15 +5,15 @@ from model_edits import EditSite, draft_openers, field_names, static_edits
 
 ROOT = Path(__file__).resolve().parents[3]
 SCANNED = (ROOT / "packages/pyvelo/tests", ROOT / "packages/pyvelo-examples/src")
-RETIRED = ROOT / "packages/pyvelo/tests/golden/model_edits_retired.txt"
+VERDICTS = ROOT / "packages/pyvelo/tests/golden/switch_test_verdicts.txt"
 
 
 def scan(source: str) -> list[tuple[int, str]]:
     return [(s.line, s.kind) for s in static_edits(textwrap.dedent(source), "t.py")]
 
 
-def retired() -> dict[str, str]:
-    lines = RETIRED.read_text().splitlines()
+def verdicts() -> dict[str, str]:
+    lines = VERDICTS.read_text().splitlines()
     rows = [line.partition(" ") for line in lines if line and not line.startswith("#")]
     return {path: verdict for path, _, verdict in rows}
 
@@ -190,7 +190,7 @@ def test_an_item_of_an_item_of_a_list_field_is_not_found() -> None:
     assert scan(source) == [(4, "item")]
 
 
-def test_no_attribute_edit_outside_the_retired_files() -> None:
+def test_no_attribute_edit_outside_the_files_with_a_verdict() -> None:
     sources = {
         path.relative_to(ROOT).as_posix(): path.read_text()
         for top in SCANNED
@@ -202,9 +202,11 @@ def test_no_attribute_edit_outside_the_retired_files() -> None:
         sites = static_edits(source, name, openers)
         if sites:
             found[name] = len(sites)
-    listed = retired()
+    listed = verdicts()
     assert {f: n for f, n in found.items() if f not in listed} == {}
     assert [f for f in listed if not (ROOT / f).is_file()] == []
     assert [
-        f for f, v in listed.items() if not v.startswith(("retire: ", "port: "))
+        f
+        for f, v in listed.items()
+        if not v.startswith(("retire: ", "port: ", "trim: "))
     ] == []

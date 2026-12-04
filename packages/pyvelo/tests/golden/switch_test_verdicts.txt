@@ -1,0 +1,156 @@
+# Each test file of the old save and its verdict: retired (with the engine test that covers it),
+# ported (the behaviour and its new tests), or trimmed (what goes when the old engine goes).
+packages/pyvelo/tests/config/test_apply_detached.py retire: packages/pyvelo/tests/engine/test_target_objects.py::test_an_unknown_key_is_refused
+packages/pyvelo/tests/config/test_apply_paths.py retire: packages/pyvelo/tests/config/test_pipeline.py::test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_apply
+packages/pyvelo/tests/config/test_assign_segment.py port: a segment assigned to a profile through device settings -> packages/pyvelo/tests/config/test_pipeline_segments.py::test_a_segment_stated_in_device_settings_is_added_to_the_profiles_three_modules
+packages/pyvelo/tests/config/test_backhaul_apply.py port: backhaul needs its hub -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_qos_rule_that_backhauls_needs_a_hub_with_a_service, packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_qos_rule_backhauling_to_a_hub_writes_the_hubs_row_with_the_rule
+packages/pyvelo/tests/config/test_backhaul_refs_state.py port: backhaul needs its hub -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_qos_rule_backhauling_to_a_hub_writes_the_hubs_row_with_the_rule, packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_qos_rule_that_backhauls_needs_a_hub_with_a_service
+packages/pyvelo/tests/config/test_backhaul_without_hub.py port: backhaul needs its hub -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_qos_rule_that_backhauls_needs_a_hub_with_a_service
+packages/pyvelo/tests/config/test_builtin_validators.py retire: packages/pyvelo/tests/engine/test_validate.py::test_a_violation_as_read_is_a_warning_and_a_new_one_a_refusal
+packages/pyvelo/tests/config/test_compare_effective.py retire: packages/pyvelo/tests/engine/test_layers.py::test_runs_with_the_profile_when_inherited_and_the_edge_when_local
+packages/pyvelo/tests/config/test_concurrent_use.py port: version conflict before and during a save -> packages/pyvelo/tests/config/test_pipeline_save.py::test_two_saves_of_one_state_at_once_write_the_module_once, packages/pyvelo/tests/config/test_pipeline_save.py::test_a_state_saved_twice_writes_once
+packages/pyvelo/tests/config/test_config_state.py retire: packages/pyvelo/tests/config/test_pipeline.py::test_load_reads_each_unit_once_and_an_edge_reads_its_profile, packages/pyvelo/tests/engine/test_validate.py::test_stored_data_that_breaks_a_rule_is_only_warned
+packages/pyvelo/tests/config/test_domain_validators.py retire: packages/pyvelo/tests/engine/test_interface_rules.py::test_a_document_breaking_the_rule_is_refused
+packages/pyvelo/tests/config/test_error_copies.py trim: the copies of the old write and validation errors go; transport errors stay
+packages/pyvelo/tests/config/test_firewall_no_override_flag.py retire: packages/pyvelo/tests/engine/test_legacy_flags.py::test_a_changed_sibling_turns_the_flag_on
+packages/pyvelo/tests/config/test_firewall_ownership.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_inheritable_unstated_inherits
+packages/pyvelo/tests/config/test_helpers.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_a_document_the_module_already_holds_changes_nothing
+packages/pyvelo/tests/config/test_hub_checks.py port: hub added, removed, in use; backhaul needs its hub -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_backhaul_hub_not_on_the_hub_list_is_refused_at_apply
+packages/pyvelo/tests/config/test_hub_in_use.py port: hub in use -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_hub_in_use_removed_is_refused_naming_its_edges_and_nothing_is_sent, packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_hub_in_use_removed_with_a_warning_is_disabled_then_written
+packages/pyvelo/tests/config/test_hub_names.py retire: packages/pyvelo/tests/engine/test_backhaul.py::test_an_unknown_hub_is_refused_naming_the_identity
+packages/pyvelo/tests/config/test_hub_removal_flow.py port: hub removed -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_hub_in_use_removed_with_a_warning_is_disabled_then_written
+packages/pyvelo/tests/config/test_hub_save.py port: hub added -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_hub_added_to_a_new_segment_is_written_enabled_and_its_row_written
+packages/pyvelo/tests/config/test_hub_steps.py retire: packages/pyvelo/tests/engine/test_derive_roles.py::test_an_added_hub_gives_an_entry, packages/pyvelo/tests/engine/test_derive_roles.py::test_a_removed_hub_removes_its_entry
+packages/pyvelo/tests/config/test_intent_diff.py retire: packages/pyvelo/tests/engine/test_diff_laws.py::test_d2_exact_applying_the_difference_gives_the_other_value
+packages/pyvelo/tests/config/test_layer_typing.py retire: packages/pyvelo/tests/engine/test_layers.py::test_writable_refuses_a_field_on_the_wrong_layer
+packages/pyvelo/tests/config/test_layered_save_scenarios.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_inheritable_unstated_inherits, packages/pyvelo/tests/test_engine_save.py::test_an_edge_module_that_lacks_a_profile_segment_gets_the_empty_entry
+packages/pyvelo/tests/config/test_mask_in_a_patch.py port: a mask in a document is no edit -> packages/pyvelo/tests/config/test_pipeline_secrets.py::test_a_mask_in_a_document_is_no_edit
+packages/pyvelo/tests/config/test_message_literals.py retire: packages/pyvelo/tests/engine/test_findings.py::test_refusals_are_the_findings_that_refuse_in_order
+packages/pyvelo/tests/config/test_module_names.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_a_module_with_no_contract_is_refused
+packages/pyvelo/tests/config/test_named_rows.py retire: packages/pyvelo/tests/engine/test_derive.py::test_e2_rows_sent_are_the_rows_read_with_the_derived_difference_applied
+packages/pyvelo/tests/config/test_named_state.py port: no secret in any output -> packages/pyvelo/tests/config/test_pipeline_secrets.py::test_no_secret_read_or_set_is_in_the_state_the_plan_or_the_result
+packages/pyvelo/tests/config/test_no_secret_shown.py port: no secret in any output -> packages/pyvelo/tests/config/test_pipeline_secrets.py::test_no_secret_read_or_set_is_in_the_state_the_plan_or_the_result
+packages/pyvelo/tests/config/test_patch_real_models.py port: apply composes; a refused document raises at apply with its rule and path -> packages/pyvelo/tests/config/test_pipeline.py::test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_apply
+packages/pyvelo/tests/config/test_pipeline_apply.py port: apply composes; a refused document raises at apply with its rule and path -> packages/pyvelo/tests/config/test_pipeline.py::test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_apply
+packages/pyvelo/tests/config/test_pipeline_e2e.py port: save writes back -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing
+packages/pyvelo/tests/config/test_pipeline_load.py port: load reads each unit once; an edge reads its profile -> packages/pyvelo/tests/config/test_pipeline.py::test_load_reads_each_unit_once_and_an_edge_reads_its_profile
+packages/pyvelo/tests/config/test_profile_segment_patches.py port: a segment assigned to a profile through device settings -> packages/pyvelo/tests/config/test_pipeline_segments.py::test_a_segment_stated_in_device_settings_is_added_to_the_profiles_three_modules
+packages/pyvelo/tests/config/test_profile_segment_save.py port: a segment assigned to a profile through device settings -> packages/pyvelo/tests/config/test_pipeline_segments.py::test_a_segment_stated_in_device_settings_is_added_to_the_profiles_three_modules
+packages/pyvelo/tests/config/test_profile_segment_set.py port: a segment assigned to a profile through device settings -> packages/pyvelo/tests/config/test_pipeline_segments.py::test_a_segment_stated_in_device_settings_is_added_to_the_profiles_three_modules
+packages/pyvelo/tests/config/test_qos_ownership.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_inheritable_stated_with_the_profile_values_stays_inherited
+packages/pyvelo/tests/config/test_revert.py port: revert drops the document -> packages/pyvelo/tests/config/test_pipeline.py::test_revert_drops_the_modules_document
+packages/pyvelo/tests/config/test_save_outcome.py port: save outcome: sent, failed, not sent, lost with redo, server changes -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_failed_write_is_the_failed_step_and_the_later_modules_are_not_sent, packages/pyvelo/tests/config/test_pipeline_save.py::test_an_edit_the_vco_did_not_store_is_lost_and_its_redo_saves_it, packages/pyvelo/tests/config/test_pipeline_save.py::test_a_change_the_vco_stored_beside_the_edit_is_a_server_change
+packages/pyvelo/tests/config/test_save_refs.py retire: packages/pyvelo/tests/engine/test_backhaul.py::test_a_cloud_security_service_target_writes_its_id_and_name
+packages/pyvelo/tests/config/test_shown_changes_random.py retire: packages/pyvelo/tests/engine/test_diff_laws.py::test_d1_a_value_has_no_difference_with_itself
+packages/pyvelo/tests/config/test_shown_paths_round_trip.py retire: packages/pyvelo/tests/engine/test_paths.py::test_keys_that_need_quoting_round_trip
+packages/pyvelo/tests/config/test_shown_plan.py port: save outcome: sent, failed, not sent, lost with redo, server changes -> packages/pyvelo/tests/config/test_pipeline_save.py::test_an_edit_the_vco_did_not_store_is_lost_and_its_redo_saves_it, packages/pyvelo/tests/config/test_pipeline_save.py::test_a_change_the_vco_stored_beside_the_edit_is_a_server_change
+packages/pyvelo/tests/config/test_state_plan.py retire: packages/pyvelo/tests/config/test_pipeline.py::test_plan_reads_nothing
+packages/pyvelo/tests/config/test_state_references.py port: apply composes; a refused document raises at apply with its rule and path -> packages/pyvelo/tests/config/test_pipeline.py::test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_apply, packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_qos_rule_that_backhauls_needs_a_hub_with_a_service
+packages/pyvelo/tests/config/test_state_replace.py retire: packages/pyvelo/tests/config/test_pipeline.py::test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_apply
+packages/pyvelo/tests/config/test_state_resolvers.py retire: packages/pyvelo/tests/engine/test_names.py::test_a_name_resolves_to_its_id
+packages/pyvelo/tests/config/test_unconfirmed_insert.py port: an insert whose answer was lost is found, not inserted twice -> packages/pyvelo/tests/config/test_pipeline_save.py::test_an_insert_whose_answer_was_lost_is_found_by_the_next_save, packages/pyvelo/tests/config/test_pipeline_save.py::test_a_module_the_edge_lacks_is_inserted_and_then_updated
+packages/pyvelo/tests/config/test_unsaved_layer.py retire: packages/pyvelo/tests/engine/test_draft_layers.py::test_a_field_of_the_other_layer_is_refused_at_the_line
+packages/pyvelo/tests/config/test_validation_framework.py retire: packages/pyvelo/tests/engine/test_validate.py::test_a_violation_as_read_is_a_warning_and_a_new_one_a_refusal
+packages/pyvelo/tests/config/test_wire_unchanged.py retire: packages/pyvelo/tests/engine/test_diff_laws.py::test_d3_applying_to_the_raw_value_touches_only_the_edits
+packages/pyvelo/tests/config/test_write_back.py port: save writes back -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing, packages/pyvelo/tests/config/test_pipeline_save.py::test_an_edit_the_vco_did_not_store_is_lost_and_its_redo_saves_it
+packages/pyvelo/tests/config/test_write_back_real_models.py port: save writes back -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing
+packages/pyvelo/tests/config/test_write_error_name_clashes.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it
+packages/pyvelo/tests/config/test_write_error_names.py port: save outcome: lost as rule and path -> packages/pyvelo/tests/config/test_pipeline_save.py::test_an_edit_the_vco_did_not_store_is_lost_and_its_redo_saves_it
+packages/pyvelo/tests/engine/test_derive_segments.py trim: the comparisons with the old module write go
+packages/pyvelo/tests/engine/test_schedule.py trim: the comparisons with the old hub steps go
+packages/pyvelo/tests/engine/test_secrets.py trim: the comparisons with the old secrets and rebase paths go
+packages/pyvelo/tests/engine/test_target_parity.py trim: the parity with the old merge goes with its golden
+packages/pyvelo/tests/engine/test_validate.py trim: the comparisons with the old hub steps go
+packages/pyvelo/tests/integration/test_config_save_live.py retire: packages/pyvelo/tests/integration/test_engine_save_live.py::test_a_firewall_rule_is_added_changed_renamed_and_deleted_on_a_profile
+packages/pyvelo/tests/integration/test_effective_live.py retire: packages/pyvelo/tests/engine/test_layers.py::test_runs_with_the_profile_when_inherited_and_the_edge_when_local
+packages/pyvelo/tests/integration/test_engine_save_live.py trim: the derived refs import goes; the live checks stay
+packages/pyvelo/tests/integration/test_intent_save_live.py retire: packages/pyvelo/tests/integration/test_engine_save_live.py::test_a_firewall_rule_is_added_changed_renamed_and_deleted_on_a_profile
+packages/pyvelo/tests/integration/test_revert_live.py retire: packages/pyvelo/tests/integration/test_engine_save_live.py::test_a_firewall_rule_is_added_changed_renamed_and_deleted_on_a_profile
+packages/pyvelo/tests/test_backhaul_refs.py retire: packages/pyvelo/tests/engine/test_backhaul.py::test_k4_a_new_hub_backhaul_rule_holds_the_template_and_its_row
+packages/pyvelo/tests/test_change_of_kind.py retire: packages/pyvelo/tests/engine/test_document_of_edits.py::test_a_change_of_kind_writes_the_new_object_whole
+packages/pyvelo/tests/test_changes_patch.py retire: packages/pyvelo/tests/engine/test_compose.py::test_c8b_the_later_level_holds
+packages/pyvelo/tests/test_configuration_accessors.py retire: packages/pyvelo/tests/engine/test_views.py::test_a_scalar_reads_as_its_type
+packages/pyvelo/tests/test_configuration_rows.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_a_plan_with_no_rows_read_plans_the_rows_against_an_empty_set
+packages/pyvelo/tests/test_convenience_reexports.py trim: the re-exports of merge, patch, rebase and mending go
+packages/pyvelo/tests/test_css_sites.py retire: packages/pyvelo/tests/engine/test_configuration.py::test_clearing_a_css_provider_clears_its_row_and_keeps_its_stub
+packages/pyvelo/tests/test_defaults_repair.py retire: packages/pyvelo/tests/engine/test_configuration.py::test_a_profile_qos_segment_with_no_defaults_gets_all_four
+packages/pyvelo/tests/test_derive_refs.py retire: packages/pyvelo/tests/engine/test_derive.py::test_e2_rows_sent_are_the_rows_read_with_the_derived_difference_applied
+packages/pyvelo/tests/test_detached.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_the_stored_data_is_not_changed
+packages/pyvelo/tests/test_device_settings_refs.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_an_edit_plans_the_rows_the_data_difference_gives
+packages/pyvelo/tests/test_ds_model_wire.py retire: packages/pyvelo/tests/engine/test_diff_laws.py::test_d3_applying_to_the_raw_value_touches_only_the_edits
+packages/pyvelo/tests/test_effective.py retire: packages/pyvelo/tests/engine/test_layers.py::test_local_and_inherited_values_read_by_the_encoding
+packages/pyvelo/tests/test_engine_constants.py trim: the comparisons with the old derived refs, ref owners, hub calls and profile segments go
+packages/pyvelo/tests/test_engine_save.py trim: the two tests that compare with the old pipeline go with the write-method recorder
+packages/pyvelo/tests/test_engine_save_parity.py retire: packages/pyvelo/tests/engine/test_document_laws.py::test_c2_every_edit_is_held_by_what_the_document_states
+packages/pyvelo/tests/test_equal_values.py port: equal values plan nothing -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_value_given_back_equal_to_what_is_stored_plans_nothing
+packages/pyvelo/tests/test_error_copies.py trim: the copies of the old write errors go; transport errors stay
+packages/pyvelo/tests/test_field_facts.py trim: the patch models import goes; the field facts stay until the old markers go
+packages/pyvelo/tests/test_firewall_layers.py trim: the old effective reading goes; the layer declarations stay
+packages/pyvelo/tests/test_firewall_markers.py trim: the keyed merge goes; the markers stay until the old markers go
+packages/pyvelo/tests/test_firewall_scenarios.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_inheritable_unstated_inherits, packages/pyvelo/tests/engine/test_schema_annotations.py::test_the_stateful_group_and_its_members
+packages/pyvelo/tests/test_fixed_list_check.py retire: packages/pyvelo/tests/engine/test_configuration.py::test_a_document_removing_a_default_is_refused
+packages/pyvelo/tests/test_hub_list_one_module.py port: hub added, removed -> packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_hub_added_to_a_new_segment_is_written_enabled_and_its_row_written, packages/pyvelo/tests/config/test_pipeline_hubs.py::test_a_hub_in_use_removed_with_a_warning_is_disabled_then_written
+packages/pyvelo/tests/test_ids_as_read.py port: rule IDs as the VCO issues them -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_rule_added_gets_the_vcos_id_and_is_sent_without_one
+packages/pyvelo/tests/test_insert_refs.py port: a module the edge lacks is inserted -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_module_the_edge_lacks_is_inserted_and_then_updated
+packages/pyvelo/tests/test_keyfield_marker.py trim: the rebase path import goes; the marker stays until the old markers go
+packages/pyvelo/tests/test_lan_annotations.py trim: the change and rebase checks go; the annotation declarations stay
+packages/pyvelo/tests/test_layer_readers.py trim: the readers of deleted machinery go; field_kind stays until the old markers go
+packages/pyvelo/tests/test_layer_typing.py retire: packages/pyvelo/tests/engine/test_view_typing.py::test_a_typed_chain_reads_the_rule_name
+packages/pyvelo/tests/test_layered_containers.py retire: packages/pyvelo/tests/config/test_pipeline_save.py::test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing
+packages/pyvelo/tests/test_layers.py trim: the merge-time encodings go; the layer declarations stay
+packages/pyvelo/tests/test_list_kinds.py trim: the patch models import goes; the list kinds stay until the old markers go
+packages/pyvelo/tests/test_list_value_reconcile.py retire: packages/pyvelo/tests/engine/test_alt_key_workflows.py::test_a_list_value_of_neighbors_without_ids_keeps_the_stored_ids
+packages/pyvelo/tests/test_live_support.py trim: the offline checks of the old write and response check go
+packages/pyvelo/tests/test_mending.py retire: packages/pyvelo/tests/engine/test_repairs.py::test_a_repair_is_found_and_its_fix_settles_it
+packages/pyvelo/tests/test_merge_owned.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_list_keeps_only_what_is_named
+packages/pyvelo/tests/test_merge_thorough.py retire: packages/pyvelo/tests/engine/test_compose.py::test_c8d_nothing_else_changes
+packages/pyvelo/tests/test_module_check.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_edit_the_vco_stored_is_held, packages/pyvelo/tests/engine/test_check.py::test_another_writers_change_is_a_server_change
+packages/pyvelo/tests/test_module_raw_capture.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_the_stored_data_is_not_changed
+packages/pyvelo/tests/test_module_rewrites_view.py retire: packages/pyvelo/tests/engine/test_check.py::test_a_field_the_vco_readds_is_left_out
+packages/pyvelo/tests/test_module_write.py retire: packages/pyvelo/tests/config/test_pipeline_save.py::test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing, packages/pyvelo/tests/engine/test_diff_laws.py::test_d3_applying_to_the_raw_value_touches_only_the_edits
+packages/pyvelo/tests/test_named_keys.py trim: the old secrets import goes; the key naming stays
+packages/pyvelo/tests/test_names.py retire: packages/pyvelo/tests/engine/test_paths.py::test_keys_that_need_quoting_round_trip
+packages/pyvelo/tests/test_new_item_ids.py retire: packages/pyvelo/tests/config/test_pipeline_save.py::test_a_rule_added_gets_the_vcos_id_and_is_sent_without_one
+packages/pyvelo/tests/test_operations.py trim: the tests of write_module and the module check go; the transport tests stay
+packages/pyvelo/tests/test_owned.py trim: Owned's assignment, patch and merge paths go; the declarations stay
+packages/pyvelo/tests/test_patch_address.py retire: packages/pyvelo/tests/engine/test_document_types.py::test_an_address_parses_in_either_form
+packages/pyvelo/tests/test_patch_fixed_list.py retire: packages/pyvelo/tests/engine/test_configuration.py::test_a_document_removing_a_default_is_refused
+packages/pyvelo/tests/test_patch_helpers.py retire: packages/pyvelo/tests/engine/test_target_lists.py::test_a_plain_object_under_a_new_name_creates_it
+packages/pyvelo/tests/test_patch_keys.py retire: packages/pyvelo/tests/engine/test_pairing_documents.py::test_an_alt_key_pairs_first
+packages/pyvelo/tests/test_patch_lists.py retire: packages/pyvelo/tests/engine/test_target_lists.py::test_add_of_an_existing_name_is_refused
+packages/pyvelo/tests/test_patch_messages.py retire: packages/pyvelo/tests/engine/test_findings.py::test_a_refused_plan_carries_its_findings
+packages/pyvelo/tests/test_patch_places.py retire: packages/pyvelo/tests/engine/test_places.py::test_a_declared_key_and_an_unknown_key
+packages/pyvelo/tests/test_patch_strict.py retire: packages/pyvelo/tests/engine/test_target_lists.py::test_strict_names_raise_on_a_delete_of_nothing
+packages/pyvelo/tests/test_patch_validators.py retire: packages/pyvelo/tests/engine/test_target_objects.py::test_an_unknown_key_is_refused
+packages/pyvelo/tests/test_qos_layers.py retire: packages/pyvelo/tests/engine/test_layers.py::test_runs_with_the_display_default_when_the_profile_stores_nothing
+packages/pyvelo/tests/test_qos_rule_ids.py port: rule IDs as the VCO issues them -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_rule_added_gets_the_vcos_id_and_is_sent_without_one
+packages/pyvelo/tests/test_qos_rule_match.py retire: packages/pyvelo/tests/engine/test_address_family.py::test_a_family_change_on_an_nsd_rule_keeps_its_destination
+packages/pyvelo/tests/test_qos_scenarios.py retire: packages/pyvelo/tests/engine/test_target_owns.py::test_an_owned_inheritable_stated_with_the_profile_values_stays_inherited
+packages/pyvelo/tests/test_rebase.py retire: packages/pyvelo/tests/engine/test_three_way.py::test_c2_every_edit_the_three_way_reading_sends_is_held
+packages/pyvelo/tests/test_rebase_additions.py retire: packages/pyvelo/tests/test_plan_send.py::test_a_lost_answer_reads_back_and_a_clean_read_lets_the_next_write_go
+packages/pyvelo/tests/test_rebase_lossy.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it
+packages/pyvelo/tests/test_rebase_maps.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it
+packages/pyvelo/tests/test_rebase_paired_lists.py retire: packages/pyvelo/tests/engine/test_pairing.py::test_repeated_keys_never_pair_the_wrong_items
+packages/pyvelo/tests/test_rebase_paths.py retire: packages/pyvelo/tests/engine/test_paths.py::test_keys_that_need_quoting_round_trip
+packages/pyvelo/tests/test_rebase_refs.py retire: packages/pyvelo/tests/engine/test_derive.py::test_e2_rows_sent_are_the_rows_read_with_the_derived_difference_applied
+packages/pyvelo/tests/test_rebase_write.py retire: packages/pyvelo/tests/test_plan_send.py::test_a_new_segment_with_a_hub_is_sent_in_three_rounds_with_the_versions_answered
+packages/pyvelo/tests/test_redo_additions.py retire: packages/pyvelo/tests/test_plan_send.py::test_a_lost_segment_add_holds_back_the_enable_of_the_next_round
+packages/pyvelo/tests/test_ref_markers.py trim: the ref-filling checks go; the markers stay until the old markers go
+packages/pyvelo/tests/test_ref_owners.py retire: packages/pyvelo/tests/engine/test_contracts.py::test_an_edit_plans_the_rows_the_data_difference_gives
+packages/pyvelo/tests/test_reference_markers.py trim: the hub services import moves to the hub reads; the markers stay until the old markers go
+packages/pyvelo/tests/test_references.py retire: packages/pyvelo/tests/engine/test_validate.py::test_a_reference_to_nothing_is_found
+packages/pyvelo/tests/test_resolver_error.py trim: rebase.Path swaps for the engine's Path
+packages/pyvelo/tests/test_response_check.py retire: packages/pyvelo/tests/engine/test_check.py::test_another_writers_change_is_a_server_change
+packages/pyvelo/tests/test_response_rewrites.py retire: packages/pyvelo/tests/engine/test_check.py::test_an_ipv6_address_stored_in_another_form_is_held
+packages/pyvelo/tests/test_round_trip_property.py retire: packages/pyvelo/tests/engine/test_document_laws.py::test_c1_a_document_read_twice_plans_nothing
+packages/pyvelo/tests/test_same_json.py retire: packages/pyvelo/tests/engine/test_diff.py::test_null_and_absent
+packages/pyvelo/tests/test_secrets.py port: no secret in any output -> packages/pyvelo/tests/config/test_pipeline_secrets.py::test_no_secret_read_or_set_is_in_the_state_the_plan_or_the_result, packages/pyvelo/tests/config/test_pipeline_secrets.py::test_a_mask_in_a_document_is_no_edit
+packages/pyvelo/tests/test_segment_additions.py port: a segment assigned to a profile is written as the template -> packages/pyvelo/tests/config/test_pipeline_segments.py::test_a_segment_stated_in_device_settings_is_added_to_the_profiles_three_modules
+packages/pyvelo/tests/test_segment_get_or_create.py retire: packages/pyvelo/tests/engine/test_derive_segments.py::test_a_segment_added_to_device_settings_is_added_to_qos_and_firewall
+packages/pyvelo/tests/test_show.py retire: packages/pyvelo/tests/engine/test_text.py::test_a_composite_key_and_a_position
+packages/pyvelo/tests/test_stored_keys.py retire: packages/pyvelo/tests/engine/test_schema_shape.py::test_a_field_is_read_under_every_key
+packages/pyvelo/tests/test_union_hierarchy.py trim: core.kinds swaps for engine.schema
+packages/pyvelo/tests/test_version_check.py port: version conflict before and during a save -> packages/pyvelo/tests/config/test_pipeline_save.py::test_another_writer_between_the_guard_and_the_write_is_a_conflict, packages/pyvelo/tests/config/test_pipeline_save.py::test_an_unrelated_change_by_another_writer_is_kept_and_the_edit_sent
+packages/pyvelo/tests/test_version_read.py port: version conflict before and during a save -> packages/pyvelo/tests/config/test_pipeline_save.py::test_another_writer_between_the_guard_and_the_write_is_a_conflict
+packages/pyvelo/tests/test_walk.py retire: packages/pyvelo/tests/engine/test_secrets.py::test_masked_walks_into_list_items
+packages/pyvelo/tests/test_write_module.py port: save writes back -> packages/pyvelo/tests/config/test_pipeline_save.py::test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_nothing, packages/pyvelo/tests/config/test_pipeline_save.py::test_another_writer_between_the_guard_and_the_write_is_a_conflict

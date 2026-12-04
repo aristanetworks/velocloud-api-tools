@@ -173,7 +173,6 @@ exclude = [
     "packages/pyvelo/tests/config/test_pipeline_apply.py",
     "packages/pyvelo/tests/config/test_pipeline_e2e.py",
     "packages/pyvelo/tests/config/test_pipeline_load.py",
-    "packages/pyvelo/tests/config/test_pipeline_save.py",
     "packages/pyvelo/tests/config/test_profile_segment_patches.py",
     "packages/pyvelo/tests/config/test_profile_segment_save.py",
     "packages/pyvelo/tests/config/test_profile_segment_set.py",

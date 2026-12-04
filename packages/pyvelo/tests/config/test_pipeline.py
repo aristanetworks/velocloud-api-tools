@@ -1,5 +1,4 @@
 import copy
-import uuid
 from collections.abc import Sequence
 from typing import Any, Final, cast
 
@@ -10,15 +9,14 @@ from engine_save_support import (
     GLOBAL_NAME,
     MODULE_IDS,
     global_rules,
+    hub_world,
     in_global,
     qos_rule,
     stored_data,
     world,
 )
-from hub_helpers import HUB_A, ds_with_vpn
-from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
+from hub_helpers import HUB_A
 from pyvelo.client.plan_send import PlanChanged, Sent
-from pyvelo.client.schemas import NetworkSegment
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
@@ -29,9 +27,9 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items
 from pyvelo.engine.writing import document
-from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
-from refs_helpers import CONFIG, segment_row
-from segment_helpers import GLOBAL, GUEST, firewall_entry, qos_entry
+from pyvelo.testing import MockVcoClient, make_module_json
+from refs_helpers import CONFIG
+from segment_helpers import GLOBAL, GUEST
 
 STACK: Final = "edge/getEdgeConfigurationStack"
 CONFIGURATION: Final = "configuration/getConfiguration"
@@ -86,33 +84,6 @@ def dscp(state: ConfigState, pipeline: ConfigPipeline, rule: str) -> object:
     data: Any = step.data
     (found,) = [r for r in global_rules(data, "rules") if r["name"] == rule]
     return found["match"]["dscp"]
-
-
-async def hub_world() -> MockVcoClient:
-    state = await hub_profile_state(
-        [ds_with_vpn(GLOBAL)],
-        [qos_entry(GLOBAL)],
-        [firewall_entry(GLOBAL)],
-        ds_refs=profile_hub_rows(segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2])),
-    )
-    pipeline, store = hub_pipeline(state)
-    client = cast("MockVcoClient", pipeline.client)
-    store.add_configuration({"id": 70, "name": "Hub A", "modules": []})
-    store.add_stack(70, CONFIG, edge_id=HUB_A.id)
-    served = [
-        NetworkSegment.model_validate(
-            network_segment_wire(
-                name, number, object_id=object_id, logical_id=uuid.UUID(logical)
-            )
-        )
-        for number, name, logical, object_id in (GLOBAL, GUEST)
-    ]
-
-    async def segments(_: object) -> list[NetworkSegment]:
-        return served
-
-    client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue] (the store serves one segment of its own)
-    return client
 
 
 def with_edge_routes(client: MockVcoClient) -> MockVcoClient:
