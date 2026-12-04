@@ -75,8 +75,10 @@ def test_a_family_change_between_ipv4_mask_families_keeps_a_stored_mask(
 ) -> None:
     ctx = Context(scope)
     rule = _added(root, before)
+    match = rule["match"]
+    assert is_dict(match)
     rule["match"] = {
-        **rule["match"],
+        **match,
         "sip": "10.1.0.0",
         "ssm": "255.255.0.0",
         "dip": "10.2.0.0",

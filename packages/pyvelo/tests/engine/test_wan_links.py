@@ -352,8 +352,8 @@ def test_two_renames_of_one_stored_link_are_refused_in_either_order() -> None:
         {"name": "Fiber", "interfaces": ["GE4"]},
         {"name": "Cable", "interfaces": ["GE4"]},
     ]
-    for document in ({"links": items}, {"links": items[::-1]}):
-        assert refusal(document, stored()).rule == "duplicate"
+    for listed in (items, items[::-1]):
+        assert refusal({"links": listed}, stored()).rule == "duplicate"
 
 
 def test_a_former_name_renames_a_link() -> None:
