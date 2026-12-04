@@ -920,6 +920,8 @@ class _Judge:
         held = value_at(self.root, self.work, edit.path, scope=self.scope)
         if isinstance(held, Absent):
             return False, None
+        if isinstance(edit.path.steps[-1], ItemStep):
+            return False, edit
         return (False, edit) if self.alike(edit.path, edit.item) else (True, None)
 
     def moved(self, edit: Move) -> tuple[bool, Edit | None]:
@@ -1377,3 +1379,26 @@ def test_a_business_policy_rename_into_a_name_the_document_deletes_is_held() -> 
     assert qos_rules(change.payload) == [rule("A", ruleLogicalId="x")]
     left, _ = _unheld_and_unnamed(case, change.payload)
     assert left == []
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+def test_a_rule_the_vco_changed_is_deleted_when_the_change_deletes_it(
+    enforce: bool,  # noqa: FBT001 (a parametrized test's argument)
+) -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    now = _changed(_applied(before, qos(rule("Web"), rule("Mail"))), "Mail", dscp=20)
+    after = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"_op": "delete"}})
+    change = _qos(before, after, now, enforce=enforce)
+    assert change.clashes == ()
+    assert [(type(e), e.path.steps[-1]) for e in change.intent] == [
+        (Remove, ItemStep("Mail"))
+    ]
+    assert _names(change.payload) == ["Web"]
+
+
+def test_a_rule_the_vco_changed_is_deleted_when_the_after_leaves_it_out() -> None:
+    before = _rules({"Web": {"match": {"dscp": 10}}, "Mail": {"match": {"dscp": 10}}})
+    now = _changed(_applied(before, qos(rule("Web"), rule("Mail"))), "Mail", dscp=20)
+    change = _qos(before, _rules({"Web": {"match": {"dscp": 10}}}), now)
+    assert change.clashes == ()
+    assert _names(change.payload) == ["Web"]
