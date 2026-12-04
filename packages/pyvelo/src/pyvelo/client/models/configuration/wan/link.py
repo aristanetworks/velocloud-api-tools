@@ -45,7 +45,7 @@ class WanLink(VcoModel):
     logical_id: str | None = None
     internal_id: Annotated[uuid.UUID | MISSING, ServerOwned()] = MISSING
     addressing_version: AddressType = "IPv4"
-    discovery: Annotated[DiscoveryMode, AddedHolds("USER_DEFINED")] = "AUTO_DISCOVERED"
+    discovery: Annotated[DiscoveryMode, AddedHolds("USER_DEFINED")] = "USER_DEFINED"
     mode: WanMode = "PUBLIC"
     type_: Annotated[LinkType, Alias("type")]
     name: str

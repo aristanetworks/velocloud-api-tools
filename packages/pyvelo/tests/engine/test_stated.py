@@ -337,7 +337,7 @@ def test_an_object_the_document_creates_holds_only_what_it_states() -> None:
 def test_a_keyed_list_value_with_an_item_of_no_key_holds_the_whole_list() -> None:
     root, scope = schema_of(WanData), Scope("edge", "WAN")
     link: dict[str, Json] = {"addressingVersion": "IPv4", "type": "WIRED", "name": ""}
-    stored: Json = {"links": [{**link, "type": "WIRELESS"}]}
+    stored: Json = {"links": [{**link, "type": "WIRELESS", "name": "x"}]}
     doc: Json = {"links": [link, link]}
     reading = read_document(root, doc, stored, ctx=Context(scope))
     edits = plan_edits(root, stored, reading, scope)

@@ -68,7 +68,7 @@ class Generated:
 
 
 @dataclass(frozen=True, slots=True)
-class KeptWith:
+class BelongsTo:
     list: str
     by: str
 
@@ -265,7 +265,7 @@ type Annotation = (
     | Secret
     | PairedBy
     | Generated
-    | KeptWith
+    | BelongsTo
     | AddedHolds
     | Layering
     | Member
@@ -303,7 +303,7 @@ OWNERS: Mapping[type, str] = {
     OwnOrder: "pyvelo.engine.normalize",
     PairedBy: "pyvelo.engine.pairing",
     Generated: "pyvelo.engine.reading",
-    KeptWith: "pyvelo.engine.reading",
+    BelongsTo: "pyvelo.engine.reading",
     AddedHolds: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers, legacy
-from pyvelo.engine.annotations import AddedHolds, Generated, KeptWith
+from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated
 from pyvelo.engine.diff import (
     differs,
 )
@@ -742,7 +742,7 @@ class Reader:
         result = self.chosen(place, fields, stored, result)
         if result is None:
             return stored if is_dict(stored) else {}
-        result = self.kept_with(place, obj, result)
+        result = self.belonging(place, obj, original, result)
         result = self.stubbed(obj, original, result)
         turned = (
             result
@@ -1249,7 +1249,7 @@ class Reader:
                 held = ABSENT if was is None else stored[was]
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
-                self.refuse_named(here, at.path, stored, given[index])
+                self.refuse_named(here, at.path, stored, given[index], paired)
                 result.append(self.built(at, item, prof, step_text(step)))
                 refuse_generated(at, result[-1])
                 self.refuse_unrecorded(here, at.path, result[-1])
@@ -1266,56 +1266,71 @@ class Reader:
         return list_result(old, stored, result)
 
     def refuse_named(
-        self, here: Place, where: Path, stored: list[Json], item: Json
+        self,
+        here: Place,
+        where: Path,
+        stored: list[Json],
+        item: Json,
+        paired: Mapping[int, int],
     ) -> None:
         found = named_by(here, stored, item, self.scope)
         if len(found) > 1:
             raise DocumentError(where, "several_items", {"positions": list(found)})
+        if found and found[0] in paired.values():
+            raise DocumentError(where, "duplicate")
 
     def left_out_items(
         self, here: Place, stored: list[Json], paired: set[int]
     ) -> list[Json]:
-        """The stored items a list value leaves out that stay: the VCO's own."""
+        left = [i for i in range(len(stored)) if i not in paired]
+        return [stored[i] for i in sorted(self.kept_left(here, stored, left))]
+
+    def kept_left(self, here: Place, stored: list[Json], left: list[int]) -> set[int]:
+        """The stored items left out of a whole list that stay: the VCO's own."""
         named = here.field
         if named is None:
-            return []
-        left = [item for i, item in enumerate(stored) if i not in paired]
-        if named.annotation(KeptWith) is not None:
-            self.left[here.path] = left
+            return set()
+        if named.annotation(BelongsTo) is not None:
+            self.left[here.path] = [stored[i] for i in left]
         made = named.annotation(Generated)
         if made is None:
-            return []
+            return set()
         at = item_place(here, AtStep(0))
-        return [
-            item
-            for item in left
-            if (found := read_attr(at, item, made.field)) is not None
+        return {
+            i
+            for i in left
+            if (found := read_attr(at, stored[i], made.field)) is not None
             and found[1] in made.values
-        ]
+        }
 
-    def kept_with(
-        self, place: Place, obj: Object, result: dict[str, Json]
+    def belonging(
+        self, place: Place, obj: Object, stored: Value, result: dict[str, Json]
     ) -> dict[str, Json]:
-        """Add back the left-out items whose ``KeptWith`` sibling item stays."""
-        if not self.left:
-            return result
-        for named in obj.fields:
-            declared = named.annotation(KeptWith)
-            left = self.left.pop(place.path.child(FieldStep(named.wire)), None)
-            if declared is None or not left:
+        """Keep or remove ``BelongsTo`` items with the sibling item they belong to."""
+        for named in _belonging_fields(obj):
+            declared = cast("BelongsTo", named.annotation(BelongsTo))
+            left = self.left.pop(place.path.child(FieldStep(named.wire)), [])
+            own = result.get(named.wire)
+            if not is_list(own):
                 continue
-            here = field_place(place, named)
             sibling = obj.field(declared.list)
-            items = result.get(sibling.wire)
-            held = _values_at(field_place(place, sibling), items, declared.by)
+            at = field_place(place, sibling)
+            before = stored.get(sibling.wire) if is_dict(stored) else None
+            now = _values_at(at, result.get(sibling.wire), declared.by)
+            removed = _values_at(at, before, declared.by) - now
+            here = field_place(place, named)
             kept = [
+                item
+                for item in own
+                if _value_at(here, item, declared.by) not in removed
+            ]
+            kept.extend(
                 copy_json(item)
                 for item in left
-                if _value_at(here, item, declared.by) in held
-            ]
-            if kept:
-                own = result.get(named.wire)
-                result = {**result, named.wire: [*(own if is_list(own) else []), *kept]}
+                if _value_at(here, item, declared.by) in now
+            )
+            if len(kept) != len(own) or left:
+                result = {**result, named.wire: kept}
         return result
 
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
@@ -1617,8 +1632,13 @@ class _Items:
     def deleted(self) -> set[int]:
         deleted = {e.slot for e in self.entries if e.statement.op == "delete"}
         deleted.update(self.left)
-        if self.whole or self.exact:
+        if self.whole:
             deleted.update(i for i in range(len(self.stored)) if i not in self.named)
+        elif self.exact:
+            left = [i for i in range(len(self.stored)) if i not in self.named]
+            deleted.update(
+                set(left) - self.reader.kept_left(self.here, self.stored, left)
+            )
         return deleted
 
     def entry(self, statement: ItemStatement | Refused) -> None:
@@ -2006,6 +2026,17 @@ def refuse_generated(at: Place, value: Json) -> None:
             continue
         where = at.path.child(FieldStep(named.wire))
         raise DocumentError(where, "vco_generated", {"value": held})
+
+
+_BELONGING: dict[int, tuple[Object, tuple[Field, ...]]] = {}
+
+
+def _belonging_fields(obj: Object) -> tuple[Field, ...]:
+    found = _BELONGING.get(id(obj))
+    if found is None or found[0] is not obj:
+        fields = tuple(f for f in obj.fields if f.annotation(BelongsTo) is not None)
+        found = _BELONGING[id(obj)] = (obj, fields)
+    return found[1]
 
 
 def _value_at(here: Place, item: Json, dotted: str) -> str | None:

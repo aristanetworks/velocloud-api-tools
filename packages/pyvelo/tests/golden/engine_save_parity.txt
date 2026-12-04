@@ -104,7 +104,7 @@ packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no
 packages/pyvelo/tests/config/test_write_back.py::test_insert_refreshes_and_is_no_longer_new	QOS	edge	data.segments[Global Segment].rules[voice]	old_accident	39a09ee7
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_firewall_rule_gets_its_id_from_the_vco	firewall	edge	data.segments[Global Segment].outbound[block-ssh]	template	67aea3ae
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	old_accident	948cc10b
-packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	template	95bf14ef
+packages/pyvelo/tests/config/test_write_back_real_models.py::test_added_wan_link_without_an_id_passes	WAN	edge	data.links[Backup]	template	556d6a41
 packages/pyvelo/tests/config/test_write_back_real_models.py::test_an_added_rule_stored_in_another_place_is_redone_as_a_move	firewall	edge	data.segments[Global Segment].outbound[x]	template	63555b9f
 packages/pyvelo/tests/config/test_write_error_name_clashes.py::test_the_rules_of_a_lost_added_segment_are_redone_in_it	deviceSettings	profile	-	slice_defect	refused: exists
 packages/pyvelo/tests/config/test_write_error_names.py::test_the_redo_patch_names_every_field_and_item_as_the_plan_does[an_added_segment]	QOS	profile	data.segments[Guest]	template	710ad759

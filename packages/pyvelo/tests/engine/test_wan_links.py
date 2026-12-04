@@ -1,6 +1,10 @@
 from typing import cast
 
 import pytest
+from pydantic import MISSING
+from pyvelo.client.models.configuration.wan.link import WanLink
+from pyvelo.client.models.configuration.wan.root import WanData
+from pyvelo.core import VcoModel
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, read_document
 from pyvelo.engine.json import Json, is_dict, is_list
@@ -99,13 +103,13 @@ def test_a_list_value_naming_the_auto_discovered_link_adopts_it() -> None:
     links = links_of(value)
     assert links["Comcast"] == {**COMCAST, "description": "cable"}
     assert "MPLS" not in links
-    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+    assert value["networks"] == [COMCAST_NET]
 
 
 def test_an_empty_list_of_links_keeps_the_auto_discovered_link() -> None:
     value = read({"links": []}, stored())
     assert value["links"] == [COMCAST]
-    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+    assert value["networks"] == [COMCAST_NET]
 
 
 def test_a_list_of_networks_keeps_the_entries_of_the_links_that_stay() -> None:
@@ -180,3 +184,73 @@ def test_an_added_link_in_a_map_stating_auto_discovered_is_refused() -> None:
 def test_an_explicit_delete_removes_the_auto_discovered_link() -> None:
     value = read({"links": {"Comcast": {"_op": "delete"}}}, stored())
     assert value["links"] == [MPLS]
+    assert value["networks"] == [MPLS_NET]
+
+
+class WanHolder(VcoModel):
+    wan: WanData | MISSING = MISSING
+
+
+HOLDER = schema_of(WanHolder)
+
+
+def read_exact(wan: dict[str, Json]) -> dict[str, Json]:
+    document: Json = {"wan": {"_exact": wan}}
+    value = read_document(HOLDER, document, {"wan": stored()}, ctx=Context(EDGE_WAN))
+    assert is_dict(value.value)
+    found = value.value["wan"]
+    assert is_dict(found)
+    return found
+
+
+def test_an_exact_map_of_links_keeps_the_auto_discovered_link_and_its_network() -> None:
+    value = read_exact({"links": {}, "networks": {}})
+    assert value["links"] == [COMCAST]
+    assert value["networks"] == [COMCAST_NET]
+
+
+def test_an_exact_map_deletes_the_auto_discovered_link_when_told() -> None:
+    value = read_exact({"links": {"Comcast": {"_op": "delete"}}, "networks": {}})
+    assert value["links"] == []
+    assert value["networks"] == []
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        {"name": "MPLS"},
+        {"interfaces": ["GE3"]},
+        {"name": "MPLS", "interfaces": ["GE3"]},
+    ],
+    ids=["by_name", "by_interface", "by_both"],
+)
+def test_two_items_naming_one_stored_link_are_refused_at_the_second(
+    second: dict[str, Json],
+) -> None:
+    document: Json = {"links": [{"name": "MPLS", "MTU": 1400}, {**second, "MTU": 1300}]}
+    error = refusal(document, stored())
+    assert error.rule == "duplicate"
+    assert error.path == Path((FieldStep("links"), AtStep(1)))
+
+
+def test_a_link_built_in_python_is_user_defined() -> None:
+    assert WanLink.model_validate({"name": "Backup", "type": "WIRED"}).discovery == (
+        "USER_DEFINED"
+    )
+
+
+def test_an_explicit_delete_of_a_link_removes_its_network() -> None:
+    value = read({"links": {"MPLS": {"_op": "delete"}}}, stored())
+    assert value["links"] == [COMCAST]
+    assert value["networks"] == [COMCAST_NET]
+
+
+def test_a_list_value_leaving_out_a_link_removes_its_network() -> None:
+    value = read({"links": [{"name": "Comcast"}]}, stored())
+    assert value["links"] == [COMCAST]
+    assert value["networks"] == [COMCAST_NET]
+
+
+def test_a_changed_link_keeps_its_network() -> None:
+    value = read({"links": {"MPLS": {"MTU": 1400}}}, stored())
+    assert value["networks"] == [MPLS_NET, COMCAST_NET]
