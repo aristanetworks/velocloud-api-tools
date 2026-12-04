@@ -196,7 +196,6 @@ from pyvelo.client import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, sends_refs_always
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import (
     GetConfigurationWith,
@@ -207,7 +206,6 @@ from pyvelo.client.exceptions import (
     ModuleWriteError,
     is_precondition_answer,
 )
-from pyvelo.client.module_check import data_model
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleBase,
@@ -241,6 +239,8 @@ from pyvelo.core import (
 from pyvelo.core.identity import HubLogicalId, ResolutionError
 from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
 from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.engine.configuration import ALWAYS_SEND_REFS
+from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -2265,11 +2265,18 @@ def refs_as_read(
     The module's refs as read, less the append-only names.
 
     Only a deviceSettings or QoS module whose data has segments carries them
-    (``sends_refs_always``), and only where the refs were read; any other write
-    is of data alone. A copy, taken from *module* as it was just read.
+    and is not new, and only where the refs were read; any other write is of
+    data alone. A copy, taken from *module* as it was just read.
     """
     refs = module.raw_refs
-    if not sends_refs_always(module, document) or not isinstance(refs, dict):
+    segments = document.get("segments")
+    sends = (
+        not module.is_new
+        and str(getattr(module, "name", "")) in ALWAYS_SEND_REFS
+        and isinstance(segments, list)
+        and bool(cast("list[object]", segments))
+    )
+    if not sends or not isinstance(refs, dict):
         return MISSING
     return {
         str(name): copy.deepcopy(rows)
@@ -2709,8 +2716,13 @@ def check_as_read(
     check(
         held.raw_data == read.raw_data,
         f"{label}: the module held differs from a read made right after: "
-        + describe(raw_changes(read.raw_data, held.raw_data, data_model(read))),
+        + describe(raw_changes(read.raw_data, held.raw_data, _data_model(read))),
     )
+
+
+def _data_model(module: ConfigurationModuleBase) -> type[VcoModel] | None:
+    data: object = getattr(module, "data", None)
+    return type(data) if isinstance(data, VcoModel) else None
 
 
 def value_at(document: object, path: Path) -> object:

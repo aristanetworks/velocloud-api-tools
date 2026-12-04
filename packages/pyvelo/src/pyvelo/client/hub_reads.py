@@ -12,7 +12,6 @@ from pyvelo.client.enums.enterprise import (
     EnterpriseServiceType,
 )
 from pyvelo.client.exceptions import HubListError
-from pyvelo.client.models.configuration.ref_owners import rows_named
 from pyvelo.client.models.enterprise.service_data import EdgeRoles
 from pyvelo.client.schemas.enterprise import (
     AnyEnterpriseService,
@@ -20,8 +19,18 @@ from pyvelo.client.schemas.enterprise import (
     EdgeHubService,
     GetEnterpriseServices,
 )
-from pyvelo.core.base import is_dict
+from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.identity import HubService
+
+
+def rows_named(raw_refs: object, name: str) -> list[dict[object, object]]:
+    """The rows of ref *name* in *raw_refs*; the ref holds a bare object or a list."""
+    if not is_dict(raw_refs):
+        return []
+    held = raw_refs.get(name)
+    if is_list(held):
+        return [row for row in held if is_dict(row)]
+    return [held] if is_dict(held) else []
 
 
 class _ServiceReader(Protocol):

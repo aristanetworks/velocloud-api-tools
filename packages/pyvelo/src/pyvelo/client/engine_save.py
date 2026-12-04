@@ -4,11 +4,10 @@ import contextlib
 import copy
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Final, Literal, cast, final
+from typing import Final, Literal, cast, final
 
 from pydantic import MISSING
 
-from pyvelo.client.derived_refs import ALWAYS_SEND_REFS, RefChange
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.hub_reads import (
@@ -25,7 +24,6 @@ from pyvelo.client.models.configuration import (
     WanData,
 )
 from pyvelo.client.models.enterprise.service_data import EdgeRoles
-from pyvelo.client.module_write import ModulePlan, plan_module
 from pyvelo.client.operations.edge import stack_with_levels
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
@@ -62,7 +60,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.rebase import Path as PlanPath
-from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.configuration import ALWAYS_SEND_REFS, Unit, plan_configuration
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Edit
@@ -104,14 +102,9 @@ def _identity_named(text: object) -> type | None:
 
 @dataclass(frozen=True, slots=True)
 class SlicePlan:
-    """A planned save of a document.
-
-    What is sent is ``plan.data``, after reconciliation and the legacy-key drop;
-    ``row.payload`` is not.
-    """
+    """A planned save of a document: the row plan and the module it is read against."""
 
     row: RowPlan
-    plan: ModulePlan
     module: AnyStoredModule
 
     @property
@@ -398,41 +391,21 @@ def _wants_services(row: RowPlan) -> bool:
     )
 
 
-def _change(
-    row: Json, key: RowKey, segments: Mapping[int, SegmentFact], *, added: bool
-) -> RefChange:
-    segment = segments.get(key.segment_id)
-    return RefChange(
-        added=added,
-        name=key.ref,
-        segment=None if segment is None else segment.name,
-        row=cast("dict[str, Any]", row),
-        match="logicalId",
-        value=key.logical_id,
-        segment_object_id=None if segment is None else segment.object_id,
-        owner=None,
-    )
-
-
-async def _with_rows(
+async def _checked_rows(
     basis: _Basis,
     row: RowPlan,
-    plan: ModulePlan,
     again: Callable[[], Awaitable[RowPlan]],
-) -> ModulePlan:
+) -> RowPlan:
     planned = row.rows
-    if plan.operation == "none" or not (planned.added or planned.removed):
-        return plan
+    if not (planned.added or planned.removed):
+        return row
     if _wants_services(row) and not basis.registry.identities(NetworkServiceIdentity):
         await _load(basis.registry, NetworkServiceIdentity)
         row = await again()
     refused = refusals(row.findings)
     if refused:
         raise _error_of(refused[0], row.payload)
-    segments = basis.facts().segments
-    built = [_change(new, key, segments, added=True) for key, new in row.built]
-    removed = [_change(old, key, segments, added=False) for key, old in row.dropped]
-    return replace(plan, refs=row.refs, ref_changes=(*removed, *built))
+    return row
 
 
 async def plan_module_document(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
@@ -464,17 +437,10 @@ async def plan_module_document(  # noqa: PLR0913 (a public operation: each argum
     )
     how = (resets, enforce)
     row = await _row(basis, module, document, ctx, before, how=how)
-    plan = plan_module(
-        stored,
-        data=cast("dict[str, Json]", row.payload),
-        level=stored.config_context,
-        profile=inherited,
-        resolvers=registry,
+    row = await _checked_rows(
+        basis, row, lambda: _row(basis, module, document, ctx, before, how=how)
     )
-    plan = await _with_rows(
-        basis, row, plan, lambda: _row(basis, module, document, ctx, before, how=how)
-    )
-    return SlicePlan(row, plan, stored)
+    return SlicePlan(row, stored)
 
 
 async def save_module_document(  # noqa: PLR0913 (a public operation: each argument is an option of the save)

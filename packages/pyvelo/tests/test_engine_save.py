@@ -43,7 +43,6 @@ from pyvelo.client.engine_save import (
     plan_module_document,
     save_module_document,
 )
-from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
@@ -194,8 +193,6 @@ async def test_an_edge_module_that_lacks_a_profile_segment_gets_the_empty_entry(
         client, TARGETS["edge"], module, a_change(module)
     )
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
-    assert not replay.plan.reconciled_segments
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -220,22 +217,6 @@ async def test_a_changed_rule_the_vco_gives_a_new_id_is_held(layer: str) -> None
     assert rules[1]["ruleLogicalId"] != firewall_rule("b", "b")["ruleLogicalId"]
     replay = await plan_module_document(client, TARGETS[layer], "firewall", document)
     assert not replay.row.changed
-
-
-@pytest.mark.parametrize("layer", LAYERS)
-@pytest.mark.parametrize("module", MODULE_NAMES)
-async def test_a_stale_version_is_a_conflict_with_the_stored_module(
-    layer: str, module: str
-) -> None:
-    client = world(conditional_check=True)
-    planned = await plan_module_document(
-        client, TARGETS[layer], module, a_change(module)
-    )
-    client.store.other_writer(MODULE_IDS[layer, module], lambda _row: None)
-    with pytest.raises((ConfigConflictError, WriteNotAppliedError)) as raised:
-        await client.write_module(planned.module, planned.plan)
-    assert raised.value.module is not None
-    assert raised.value.module.raw_data == stored_data(client, layer, module)
 
 
 async def test_a_segment_named_in_a_document_is_found_by_loading_the_names() -> None:
@@ -547,7 +528,8 @@ async def test_a_module_whose_rows_disagree_with_its_data_saves_an_unrelated_edi
         (BACKHAUL_REF, SERVICE),
         (NSD, NSD_GATEWAY.logical_id),
     }
-    assert planned.plan.ref_changes == ()
+    assert not planned.row.rows.added
+    assert not planned.row.rows.removed
     await save_module_document(client, TARGETS[layer], "QOS", document)
     assert stored_keys(client, layer, NSD) == [(NSD_GATEWAY.logical_id, GLOBAL[3])]
     assert stored_keys(client, layer, BACKHAUL_REF) == []
@@ -687,7 +669,6 @@ async def test_a_new_web_security_rule_sends_no_row_and_the_second_plan_is_uncha
     client.store.rows[MODULE_IDS[layer, "QOS"]].setdefault("refs", {})[WSS] = row
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
 
@@ -743,7 +724,6 @@ async def test_the_second_plan_of_a_rule_given_by_its_choices_changes_nothing(
     await save_module_document(client, TARGETS[layer], "QOS", document)
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert len(updates(client)) == 1
 
 
@@ -918,7 +898,6 @@ async def test_the_second_plan_of_a_backhaul_choice_changes_nothing(
         stored.setdefault("refs", {})[name] = _row_of(layer, name, service)
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
 
@@ -1151,7 +1130,6 @@ async def test_the_second_plan_of_an_nsd_rule_changes_nothing(
     await save_module_document(client, TARGETS[layer], "QOS", document)
     replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
-    assert replay.plan.operation == "none"
     assert replay.findings == ()
     assert len(updates(client)) == 1
 

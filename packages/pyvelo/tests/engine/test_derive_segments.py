@@ -3,7 +3,6 @@ from typing import Any, Final
 
 import pytest
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
-from pyvelo.client.module_write import missing_segments
 from pyvelo.engine.diff import Add, Set, apply
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import ABSENT, Json
@@ -220,29 +219,6 @@ def test_a_renamed_segment_entry_is_refused() -> None:
     )
 
 
-def test_an_edge_gets_an_entry_for_each_profile_segment() -> None:
-    edge: Json = {"segments": [qos_entry(GLOBAL, rules=[])]}
-    held = module(QOS, GLOBAL, GUEST, VOICE)
-
-    edits, findings = inherited_segments(QOS, edge, held, edge_scope(QOS))
-
-    assert findings == ()
-    assert [e.item for e in edits] == missing_segments(edge, held, QOS)
-    assert [e.after for e in edits] == [ItemStep(GLOBAL[1]), ItemStep(GUEST[1])]
-    assert all(e.path == SEGMENTS for e in edits)
-
-
-def test_each_module_gets_its_empty_lists() -> None:
-    held = profile(GLOBAL, GUEST)
-    for name in BUILDERS:
-        edge: Json = {"segments": []}
-
-        edits, _ = inherited_segments(name, edge, held[name], edge_scope(name))
-
-        assert [e.item for e in edits] == missing_segments(edge, held[name], name)
-        assert edits[0].after is None
-
-
 def test_a_profile_gets_no_inherited_entries() -> None:
     held = module(QOS, GLOBAL, GUEST)
 
@@ -250,20 +226,6 @@ def test_a_profile_gets_no_inherited_entries() -> None:
         (),
         (),
     )
-
-
-def test_deleting_an_inherited_entry_leaves_an_empty_one() -> None:
-    held = module(QOS, GLOBAL, GUEST)
-    before = module(QOS, GLOBAL, GUEST)
-    edited = module(QOS, GLOBAL)
-
-    edits, findings = inherited_segments(
-        QOS, edited, held, edge_scope(QOS), before=before
-    )
-
-    assert findings == ()
-    assert [e.item for e in edits] == missing_segments(edited, held, QOS)
-    assert [e.after for e in edits] == [ItemStep(GLOBAL[1])]
 
 
 def test_moving_an_inherited_entry_is_refused() -> None:
@@ -359,11 +321,3 @@ def test_a_module_left_out_is_its_stored_data() -> None:
             ),
         ),
     }
-
-
-def test_edge_data_that_is_not_an_object_gets_no_entries() -> None:
-    held = module(QOS, GLOBAL, GUEST)
-
-    assert missing_segments(None, held, QOS) == []
-    assert inherited_segments(QOS, None, held, edge_scope(QOS)) == ((), ())
-    assert inherited_segments(QOS, [], held, edge_scope(QOS)) == ((), ())

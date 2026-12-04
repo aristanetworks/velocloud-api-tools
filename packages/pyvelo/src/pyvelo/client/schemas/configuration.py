@@ -73,7 +73,6 @@ from pyvelo.client.models.configuration.profile_segments import (
     with_additions,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.client.models.configuration.ref_owners import fill_ref_only
 from pyvelo.core import (
     Alias,
     ConfigContext,
@@ -162,9 +161,6 @@ class ConfigurationModuleBase(VcoModel):
         context: object = info.context
         loaded = context.get("refs_loaded", True) if _is_mapping(context) else True
         module._refs_loaded = loaded is not False
-        data: object = getattr(module, "data", None)
-        if module._refs_loaded and isinstance(data, VcoModel):
-            fill_ref_only(data, raw_refs)
         return module
 
     @property
@@ -192,8 +188,8 @@ class ConfigurationModuleBase(VcoModel):
         """Whether the read that produced this module promised its refs.
 
         A module from ``getConfigurationModules`` or an insert's ``returnData``
-        is not loaded, and its ``RefOnly`` fields are ``MISSING``; any other
-        is, and an absent ``refs`` key then means no rows. It is the
+        is not loaded; any other is, and an absent ``refs`` key then means no
+        rows. It is the
         validation context key ``"refs_loaded"``, ``True`` when absent.
         """
         return self._refs_loaded
@@ -340,14 +336,8 @@ class ConfigurationModuleBase(VcoModel):
     ) -> Self:
         """A copy of this module whose ``data`` is *raw_data* parsed.
 
-        Its raw snapshot is this module's.
-
-        The data is parsed at this module's config level, and its ``RefOnly``
-        fields are filled from the refs of the snapshot, as a read does.
-        ``plan_module`` of the copy is then the change from this module's raw
-        data, plus *additions*, to *raw_data*. ``version``, the raw refs and
-        ``refs_loaded`` are this module's. The copy's additions are
-        *additions*, never this module's.
+        The data is parsed at this module's config level; the raw snapshot,
+        ``version`` and ``refs_loaded`` are this module's, the additions *additions*.
         """
         copied = self.model_copy()
         copied._additions = tuple(additions)
@@ -358,8 +348,6 @@ class ConfigurationModuleBase(VcoModel):
                 json.dumps(raw_data),
                 context={"config_level": level} if level is not None else None,
             )
-            if self._refs_loaded:
-                fill_ref_only(parsed, self._raw_refs)
             object.__setattr__(copied, "data", parsed)
         elif data is not MISSING:
             object.__setattr__(copied, "data", copy.deepcopy(raw_data))

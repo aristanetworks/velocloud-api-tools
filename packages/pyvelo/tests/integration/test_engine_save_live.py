@@ -6,7 +6,7 @@ import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from live_support import (
@@ -16,18 +16,16 @@ from live_support import (
     check,
     failure_text,
     find_module,
-    outcome,
     read_profile,
     read_stack,
     record,
-    refusal_form,
     restoring,
     run_of,
     synthetic_name,
+    write_data,
 )
 from pydantic import MISSING
-from pyvelo.client import ModuleWriteError, VcoError
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAMES
+from pyvelo.client import VcoError
 from pyvelo.client.engine_save import (
     SlicePlan,
     edit_configuration,
@@ -50,6 +48,7 @@ from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.resolvers.network_service import NetworkServiceResolver
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.document import named
 from pyvelo.engine.findings import refusals
@@ -347,17 +346,19 @@ class Ops:
                 cast("Json", document),
                 before=cast("Json | None", before),
             )
-            _ = await self.lab.client.write_module(
-                planned.module,
-                planned.plan,
-                enterprise_id=self.target.enterprise_id,
+            saved = await save_module_document(
+                self.lab.client,
+                self.target,
+                self.module,
+                cast("Json", document),
+                before=cast("Json | None", before),
             )
-        except ModuleWriteError as error:
-            message = outcome(error)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
-            return planned
+            if saved.failed is None:
+                return planned
+            message = type(saved.failed[1]).__name__
         pytest.fail(message, pytrace=False)
 
     async def attempt(
@@ -378,7 +379,7 @@ class Ops:
             return f"DocumentError {found[0].rule}"
         if saved.failed is not None:
             error = saved.failed[1]
-            if isinstance(error, ModuleWriteError | VcoError):
+            if isinstance(error, VcoError):
                 return failure_text(error) or type(error).__name__
             return type(error).__name__
         return None
@@ -414,13 +415,10 @@ class Ops:
         assert source_rule is not None
         added = {**copy.deepcopy(source_rule), "name": name, "ruleLogicalId": new_id}
         rules_of(raw, segment, "outbound").append(added)
-        data = parsed_from(stored, raw)
         refused: str
         try:
-            _ = await self.lab.client.update_module(
-                stored, data, enterprise_id=self.lab.enterprise_id
-            )
-        except (ModuleWriteError, VcoError) as error:
+            await write_data(self.site, stored, raw)
+        except VcoError as error:
             refused = failure_text(error) or type(error).__name__
         else:
             return None
@@ -776,6 +774,25 @@ def rows_for(refs: object, pick: Pick, segment: SegmentIdentity) -> int:
     )
 
 
+PROCESSOR_REF_NAMES: Final = frozenset(
+    {
+        "deviceSettings:handOffGateways:gateways",
+        "deviceSettings:handOffControllers:gateways",
+        "deviceSettings:css:site",
+        "deviceSettings:vnfs:edge",
+        "deviceSettings:securityVnf:service",
+        "deviceSettings:securityVnf:license",
+        "deviceSettings:vnfs:vnfImage",
+        "deviceSettings:edgeDirectNvs:site",
+        "deviceSettings:zscaler:iaasSubscription",
+        "deviceSettings:zscaler:mtgreSite",
+        "deviceSettings:zscaler:location",
+        "deviceSettings:zscaler:subLocation",
+        "deviceSettings:wssIntegration",
+    }
+)
+
+
 def identity_rows(refs: object) -> Counter[tuple[str, str, object, object]]:
     found: Counter[tuple[str, str, object, object]] = Counter()
     if isinstance(refs, dict):
@@ -795,12 +812,7 @@ def identity_rows(refs: object) -> Counter[tuple[str, str, object, object]]:
 
 def settled(planned: SlicePlan) -> bool:
     rows = planned.row.rows
-    return (
-        not planned.row.changed
-        and planned.plan.operation == "none"
-        and not rows.added
-        and not rows.removed
-    )
+    return not planned.row.changed and not rows.added and not rows.removed
 
 
 def finding_rules(planned: SlicePlan) -> Counter[str]:
@@ -969,7 +981,7 @@ async def second_plan(ops: Ops, document: Document, label: str, what: str) -> No
     check(
         settled(planned),
         f"{label}: the second plan of {what} is not empty: "
-        f"changed {yes(planned.row.changed)}, operation {planned.plan.operation}, "
+        f"changed {yes(planned.row.changed)}, "
         f"rows added {len(rows.added)}, removed {len(rows.removed)}",
     )
 
@@ -1146,7 +1158,9 @@ async def kind_exercise(  # noqa: PLR0915 (one linear scenario)
     after_add = rows_for(refs, pick, world.segment)
     check(after_add >= 1, f"{label}: the {row_kind(pick)} row is not stored")
     answers.append(f"rows by identity: before {rows_before}, after the add {after_add}")
-    sent = rule_named(planned.plan.data, segment, "rules", name)
+    sent = rule_named(
+        cast("dict[str, Any]", planned.row.payload), segment, "rules", name
+    )
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
     other = differences(sent, rule)
@@ -1335,21 +1349,17 @@ async def probe_exercise(ops: Ops, label: str, world: World, pick: Pick) -> list
         },
     )
     planned = await plan_of(ops, document)
-    sent = rule_named(planned.plan.data, segment, "rules", name)
+    sent = rule_named(
+        cast("dict[str, Any]", planned.row.payload), segment, "rules", name
+    )
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
     raw = copy.deepcopy(cast("dict[str, Any]", module.raw_data))
     rules_of(raw, segment, "rules").append(copy.deepcopy(sent))
-    data = parsed_from(module, raw)
-    check(isinstance(data, QosData), f"{label}: the module data is not QoS data")
     answers: list[str] = []
     refused: str | None = None
     try:
-        _ = await ops.lab.client.update_module(
-            module, data, enterprise_id=ops.lab.enterprise_id
-        )
-    except ModuleWriteError as error:
-        refused = f"{type(error).__name__} {refusal_form(error)}"
+        await write_data(ops.site, module, raw)
     except VcoError as error:
         refused = failure_text(error) or type(error).__name__
     read = await ops.site.read_present()
@@ -1711,7 +1721,7 @@ class Scenario:
                 error = saved.failed[1]
                 message = (
                     failure_text(error) or type(error).__name__
-                    if isinstance(error, ModuleWriteError | VcoError)
+                    if isinstance(error, VcoError)
                     else type(error).__name__
                 )
             else:
@@ -1999,7 +2009,7 @@ async def swap_in_one_update(
     refused: str
     try:
         _ = await save_draft(ops.lab.client, ops.target, draft)
-    except (ModuleWriteError, VcoError) as error:
+    except VcoError as error:
         refused = failure_text(error) or type(error).__name__
     except DocumentError as error:
         refused = f"DocumentError {error.rule}"
