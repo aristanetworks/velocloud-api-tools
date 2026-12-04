@@ -14,6 +14,8 @@ P1: Final = 100
 P2: Final = 200
 PRIMARY: Final = "deviceSettings:dns:primaryProvider"
 SERVERS: Final[dict[str, Json]] = {"isPrivate": False, "ipv4Servers": ["10.0.0.1"]}
+EDGE: Final = 50
+EDGE_CONFIG: Final = 300
 
 
 def _segment_rows(config: int, entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -94,6 +96,18 @@ def enterprise_client(*profiles: tuple[int, str]) -> MockVcoClient:
         entry["dns"] = dns()
         client.store.add_configuration(_profile(config, name, [entry]))
     return client
+
+
+def add_edge_configuration(
+    client: MockVcoClient, edge_id: int, config: int, profile: int
+) -> None:
+    client.store.add_edge(edge_id, logical_id=str(uuid.UUID(int=edge_id)), name="Hub")
+    entry = ds_with_vpn(GLOBAL)
+    entry["dns"] = dns()
+    held = _profile(config, "Edge Specific Profile", [entry])
+    held["modules"] = held["modules"][:1]
+    client.store.add_configuration(held)
+    client.store.add_stack(config, profile, edge_id=edge_id)
 
 
 def flat_steps(planned: SavePlan) -> list[Any]:

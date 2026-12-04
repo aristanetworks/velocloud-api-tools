@@ -218,6 +218,24 @@ class ObjectStore:
             if row.get("enterpriseObjectId") == object_id
         ]
 
+    def _edge_usage(self, object_id: int) -> list[dict[str, Any]]:
+        used = {u.get("configurationId") for u in self._users(object_id)}
+        found: list[dict[str, Any]] = []
+        for edge_id, (own, profile) in self.store.stacks.items():
+            edge = self.store.edges.get(edge_id) if edge_id is not None else None
+            if edge is None or own not in used:
+                continue
+            found.append(
+                {
+                    "configurationId": own,
+                    "edgeSpecificId": own,
+                    "profileId": profile,
+                    "name": edge["name"],
+                    "logicalId": edge["logicalId"],
+                }
+            )
+        return found
+
     def _list_services(self, params: dict[str, Any]) -> object:
         with_ = params.get("with") or ()
         answer = cast("list[dict[str, Any]]", self._services(params))
@@ -227,8 +245,8 @@ class ObjectStore:
                 if key in held:
                     row[key] = held[key]
             if "edgeUsage" in with_:
-                row["edgeUsage"] = []
-                row["edgeCount"] = 0
+                row["edgeUsage"] = self._edge_usage(row["id"])
+                row["edgeCount"] = len(row["edgeUsage"])
             if "profileCount" in with_:
                 users = {u.get("configurationId") for u in self._users(row["id"])}
                 row["profileCount"] = len(users)

@@ -509,7 +509,7 @@ class InsertObjectGroup(VcoModel):
     type_: Annotated[ObjectGroupType | MISSING, Alias("type")] = MISSING
     data: list[dict[str, Any]]
     enterprise_id: int | MISSING = MISSING
-    description: str | MISSING = MISSING
+    description: str | None | MISSING = MISSING
 
 
 class UpdateObjectGroup(VcoModel):
@@ -518,7 +518,7 @@ class UpdateObjectGroup(VcoModel):
     id_: Annotated[int, Alias("id")]
     enterprise_id: int | MISSING = MISSING
     name: str | MISSING = MISSING
-    description: str | MISSING = MISSING
+    description: str | None | MISSING = MISSING
     data: list[dict[str, Any]] | MISSING = MISSING
 
 

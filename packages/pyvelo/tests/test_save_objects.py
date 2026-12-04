@@ -1,26 +1,32 @@
+import copy
 from typing import Any, Final
 
 import pytest
 from enterprise_helpers import (
+    EDGE,
+    EDGE_CONFIG,
     P1,
     P2,
     PRIMARY,
     SERVERS,
+    add_edge_configuration,
     enterprise_client,
     insert_dns,
     provider_document,
 )
 from hub_helpers import HUB_A, HUB_B, Hub
 from pyvelo.client.enterprise_reads import plan_enterprise_save
+from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.plan_send import ModuleTarget, PlanChanged, SavePlan, send_save
 from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceFields,
+    InsertObjectGroup,
     UpdateEnterpriseService,
 )
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, is_dict
 from pyvelo.testing import MockVcoClient
-from segment_helpers import GUEST
+from segment_helpers import GLOBAL, GUEST
 
 WRITES: Final = frozenset(
     {
@@ -368,3 +374,129 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     ]
     assert edge["id"] not in client.store.edges
     assert profile["id"] not in client.store.configurations
+
+
+def _with_syslog(document: dict[str, Json], code: str) -> dict[str, Json]:
+    held: Any = copy.deepcopy(document)
+    held["deviceSettings"]["segments"][GLOBAL[1]]["syslog"] = {"facility_code": code}
+    return held
+
+
+def _backup_document(name: str) -> dict[str, Json]:
+    provider: Json = {"dns": {"backup_provider": {"service": name}}}
+    return {"deviceSettings": {"segments": {GLOBAL[1]: provider}}}
+
+
+async def test_lost_edits_of_two_configurations_are_kept_and_redone_per_configuration() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    _ = await insert_dns(client, "A")
+    _ = await insert_dns(client, "B")
+
+    def keep_stored_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        if old is not None and row.get("name") == "deviceSettings":
+            for segment, before in zip(
+                row["data"]["segments"], old["data"]["segments"], strict=True
+            ):
+                segment["dns"] = copy.deepcopy(before["dns"])
+            row["refs"] = copy.deepcopy(old.get("refs"))
+
+    client.store.on_store.append(keep_stored_dns)
+    planned = await _plan(
+        client,
+        configurations={
+            ModuleTarget(profile_id=P1): _with_syslog(provider_document("A"), "local1"),
+            ModuleTarget(profile_id=P2): _with_syslog(_backup_document("B"), "local2"),
+        },
+    )
+    result = await send_save(client, planned)
+    first, second = (f"configurations[{c}].deviceSettings" for c in (P1, P2))
+    assert set(result.lost) == {first, second}
+    assert result.stale == ()
+    redone = {key: value for key, value in result.redo.items() if is_dict(value)}
+    assert set(redone) == {first, second}
+    for key, provider in ((first, "primaryProvider"), (second, "backupProvider")):
+        held: Any = redone[key]
+        (segment,) = held["segments"].values()
+        assert segment == {"dns": {provider: {"ref": f"deviceSettings:dns:{provider}"}}}
+
+
+def _edge_using(client: MockVcoClient, name: str) -> None:
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    service = next(o for o in client.store.objects.values() if o["name"] == name)
+    module = client.store.rows[EDGE_CONFIG + 10]
+    module["refs"][PRIMARY] = {
+        "id": 9999,
+        "configurationId": EDGE_CONFIG,
+        "moduleId": EDGE_CONFIG + 10,
+        "enterpriseObjectId": service["id"],
+        "logicalId": service["logicalId"],
+        "segmentObjectId": GLOBAL[3],
+        "segmentLogicalId": GLOBAL[2],
+        "ref": PRIMARY,
+    }
+
+
+async def test_a_delete_of_an_edge_and_the_service_only_its_own_configuration_uses_is_not_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    corp = await insert_dns(client, "Corp")
+    _edge_using(client, "Corp")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp": {"_op": "delete"}}}},
+        creates={"edges": {"Hub": {"_op": "delete"}}},
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    assert _writes(client) == [
+        ("edge/deleteEdge", {"id": EDGE}),
+        ("enterprise/deleteEnterpriseService", {"id": corp}),
+    ]
+
+
+async def test_a_delete_of_a_service_an_edge_outside_the_save_uses_is_refused_naming_the_edge() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    _edge_using(client, "Corp")
+    planned = await _plan(
+        client, objects={"services": {"dns": {"Corp": {"_op": "delete"}}}}
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert _writes(client) == []
+    (refused,) = refusals(result.findings)
+    assert refused.rule == "object_in_use"
+    users: Any = refused.data["users"]
+    assert {(u.get("edgeSpecificId"), u.get("name")) for u in users} >= {
+        (EDGE_CONFIG, "Hub")
+    }
+
+
+async def test_a_cleared_group_description_is_sent_as_null() -> None:
+    client = enterprise_client()
+    entries = [{"ip": "10.0.0.0", "mask": "255.0.0.0", "rule_type": "netmask"}]
+    _ = await client.insert_object_group(
+        InsertObjectGroup(
+            name="Servers",
+            type_=ObjectGroupType.ADDRESS_GROUP,
+            data=entries,
+            description="old",
+        )
+    )
+    objects: Json = {"object_groups": {"address": {"Servers": {"description": None}}}}
+    planned = await _plan(client, objects=objects)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok
+    ((method, params),) = _writes(client)
+    assert method == "enterprise/updateObjectGroup"
+    assert "description" in params
+    assert params["description"] is None
+    again = await _plan(client, objects=objects)
+    assert again.plan.rounds == ()

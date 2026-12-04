@@ -31,6 +31,7 @@ from pyvelo.client.schemas.edge import (
     EnableEdgeHub,
     EnableEdgeToEdgeBridge,
     GetEdge,
+    GetEdgeConfigurationStack,
 )
 from pyvelo.client.schemas.enterprise import (
     DeleteEnterpriseNetworkSegment,
@@ -177,6 +178,20 @@ class Sent:
     checked: Checked | None
 
 
+def _unit_key(step: SaveStep, *, qualified: bool) -> str | None:
+    match step:
+        case ModuleStep(configuration_id=int() as config) if qualified:
+            return f"configurations[{config}].{step.module}"
+        case ModuleStep():
+            return step.module
+        case ObjectStep(id=int() as object_id):
+            return f"{step.kind}#{object_id}"
+        case ObjectStep() | CreateStep():
+            return step.unit
+        case CallStep():
+            return None
+
+
 @dataclass(frozen=True)
 class SaveResult:
     """What a save sent, the step that failed, what it did not send and why."""
@@ -187,6 +202,10 @@ class SaveResult:
     stale: tuple[str, ...]
     findings: tuple[Finding, ...]
     layer: Literal["edge", "profile"] = "profile"
+    qualified: bool = False
+    layers: Mapping[int, Literal["edge", "profile"]] = field(
+        default_factory=dict[int, Literal["edge", "profile"]]
+    )
 
     @property
     def ok(self) -> bool:
@@ -200,45 +219,52 @@ class SaveResult:
 
     @property
     def lost(self) -> Mapping[str, tuple[Edit, ...]]:
-        """The edits the VCO did not store, by module or object."""
-        return self._by_module(lambda checked: checked.lost)
+        """The edits the VCO did not store, by unit as ``stale`` names it."""
+        return self._by_unit(lambda checked: checked.lost)
 
     @property
     def server_changes(self) -> Mapping[str, tuple[Edit, ...]]:
-        """What the VCO stored that no edit explains, by module or object."""
-        return self._by_module(lambda checked: checked.server)
+        """What the VCO stored that no edit explains, by unit as ``stale`` names it."""
+        return self._by_unit(lambda checked: checked.server)
 
     @property
     def redo(self) -> Mapping[str, Json]:
-        """For each module with lost edits, the document that makes them again."""
+        """For each module unit with lost edits, the document that makes them again."""
         found: dict[str, Json] = {}
-        for module, lost in self.lost.items():
-            stored = next(
+        for unit, lost in self.lost.items():
+            done = next(
                 (
-                    s.answer
+                    s
                     for s in reversed(self.sent)
-                    if isinstance(s.step, ModuleStep) and s.step.module == module
+                    if isinstance(s.step, ModuleStep)
+                    and _unit_key(s.step, qualified=self.qualified) == unit
                 ),
                 None,
             )
-            if stored is None:
+            if done is None:
                 continue
-            data = stored.get("data") if is_dict(stored) else None
-            scope = Scope(self.layer, module)
-            found[module] = redo(_root(module), lost, data, scope)
+            step = cast("ModuleStep", done.step)
+            held = step.configuration_id
+            layer = (
+                self.layers.get(held, self.layer)
+                if isinstance(held, int)
+                else self.layer
+            )
+            data = done.answer.get("data") if is_dict(done.answer) else None
+            scope = Scope(layer, step.module)
+            found[unit] = redo(_root(step.module), lost, data, scope)
         return found
 
-    def _by_module(
+    def _by_unit(
         self, part: Callable[[Checked], tuple[Edit, ...]]
     ) -> Mapping[str, tuple[Edit, ...]]:
         found: dict[str, tuple[Edit, ...]] = {}
         for sent in self.sent:
-            step = sent.step
-            if isinstance(step, ModuleStep | ObjectStep) and sent.checked is not None:
+            unit = _unit_key(sent.step, qualified=self.qualified)
+            if unit is not None and sent.checked is not None:
                 edits = part(sent.checked)
                 if edits:
-                    module = step.module if isinstance(step, ModuleStep) else step.unit
-                    found[module] = (*found.get(module, ()), *edits)
+                    found[unit] = (*found.get(unit, ()), *edits)
         return found
 
 
@@ -427,11 +453,6 @@ def _description(row: Mapping[str, Json]) -> str | None | MISSING:
     return held if held is MISSING or held is None or isinstance(held, str) else MISSING
 
 
-def _text(row: Mapping[str, Json]) -> str | MISSING:
-    held = row.get("description")
-    return held if isinstance(held, str) else MISSING
-
-
 def _on_one_row(edit: Edit, depth: int) -> Edit:
     steps = edit.path.steps
     if len(steps) <= depth or not isinstance(steps[depth], AtStep):
@@ -470,24 +491,14 @@ class _Sender:
 
     def part(self, step: ModuleStep) -> _Part:
         held = step.configuration_id
-        return (
-            self.parts.get(held, self.parts[self.first])
-            if isinstance(held, int)
-            else self.parts[self.first]
-        )
+        if not isinstance(held, int):
+            return self.parts[self.first]
+        if held not in self.parts:
+            raise LookupError(f"configuration {held} is not a part of this save")
+        return self.parts[held]
 
     def unit_of(self, step: SaveStep) -> str | None:
-        match step:
-            case ModuleStep(configuration_id=int() as config) if self.qualified:
-                return f"configurations[{config}].{step.module}"
-            case ModuleStep():
-                return step.module
-            case ObjectStep(id=int() as object_id):
-                return f"{step.kind}#{object_id}"
-            case ObjectStep() | CreateStep():
-                return step.unit
-            case CallStep():
-                return None
+        return _unit_key(step, qualified=self.qualified)
 
     async def versions_now(self, part: _Part) -> Mapping[str, Json]:
         held = self.read.get(part.configuration_id)
@@ -723,7 +734,7 @@ class _Sender:
                 name=name,
                 type_=ObjectGroupType(cast("str", held.type_text)),
                 data=cast("list[dict[str, Any]]", data),
-                description=_text(row),
+                description=_description(row),
                 enterprise_id=self.enterprise_id,
             )
             return (await self.client.insert_object_group(group)).id_
@@ -772,7 +783,7 @@ class _Sender:
                     UpdateObjectGroup(
                         id_=object_id,
                         name=name,
-                        description=_text(row),
+                        description=_description(row),
                         data=cast("list[dict[str, Any]]", data),
                         enterprise_id=self.enterprise_id,
                     )
@@ -1172,7 +1183,7 @@ async def _save_guarded(
         )
         plan = ConfigurationPlan(Plan((mine,), ()), part.units, config)
         found = await changed_since(client, part.target, plan)
-        written = _written(plan) if found is None else found
+        written = _written(plan) if found is None else found & _written(plan)
         changed.extend(
             _unit_name(next(s for s in mine if s.module == module))
             for module in sorted(written)
@@ -1220,11 +1231,43 @@ def _holds_segment(part: _Part, number: Json) -> bool:
     return False
 
 
+def _released_user(user: Json, configurations: frozenset[int]) -> bool:
+    if not is_dict(user):
+        return False
+    held = user.get("edgeSpecificId") if "edgeSpecificId" in user else user.get("id")
+    return held in configurations
+
+
+async def _edge_configurations(
+    client: VcoClientProtocol, planned: SavePlan, edges: frozenset[int]
+) -> frozenset[int]:
+    known = {
+        target.edge_id: part.configuration_id
+        for target, part in zip(planned.targets, planned.parts, strict=True)
+        if target.edge_id is not None
+    }
+    found: set[int] = set()
+    for edge in sorted(edges):
+        if edge in known:
+            found.add(known[edge])
+            continue
+        held = planned.enterprise_id
+        stack = await client.get_edge_configuration_stack(
+            GetEdgeConfigurationStack(
+                edge_id=edge, enterprise_id=MISSING if held is None else held
+            )
+        )
+        if isinstance(stack[0].id_, int):
+            found.add(stack[0].id_)
+    return frozenset(found)
+
+
 async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding, ...]:
     configurations, edges = _released(planned)
     parts = _save_parts(planned)
     stored = stored_rows(planned.objects) or {}
     found: list[Finding] = []
+    own: frozenset[int] | None = None
     for step in _object_steps(planned):
         if step.op != "delete" or not isinstance(step.id, int):
             continue
@@ -1250,22 +1293,18 @@ async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding
             left = [
                 u
                 for u in users
-                if is_dict(u)
-                and isinstance(count := u.get("profileCount"), int)
-                and count > freed
-            ]
-        else:
-            left = [
-                u
-                for u in users
                 if not (
                     is_dict(u)
-                    and (
-                        u.get("configurationId", u.get("id")) in configurations
-                        or u.get("edgeId") in edges
-                    )
+                    and isinstance(count := u.get("profileCount"), int)
+                    and count <= freed
                 )
             ]
+        else:
+            left = [u for u in users if not _released_user(u, configurations)]
+            if left and edges and own is None:
+                own = await _edge_configurations(client, planned, edges)
+            if left and own:
+                left = [u for u in left if not _released_user(u, own)]
         if left:
             about: dict[str, Json] = {"users": list(left)}
             unit = Path((FieldStep(step.unit),))
@@ -1307,4 +1346,9 @@ async def send_save(
         },
     )
     sent, failed, not_sent, stale = await _send_rounds(sender, chosen.plan.rounds)
-    return SaveResult(sent, failed, not_sent, stale, findings, layer)
+    layers: dict[int, Literal["edge", "profile"]] = {
+        config: part.layer for config, part in parts.items()
+    }
+    return SaveResult(
+        sent, failed, not_sent, stale, findings, layer, qualified=True, layers=layers
+    )
