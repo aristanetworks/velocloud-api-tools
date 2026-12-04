@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final, get_args
 
+from engine_save_support import qos_rule
 from hub_helpers import HUB_A, HUB_B, NOT_A_HUB, Hub, ds_with_vpn
 from hypothesis import event, given
 from hypothesis import strategies as st
@@ -302,6 +303,38 @@ def test_an_object_and_a_configuration_in_one_plan_are_ordered_by_their_facts() 
     data: Any = write.data
     assert data["segments"][0]["dns"] == {"primaryProvider": {"ref": PRIMARY}}
     refs: Any = write.refs
+    (row,) = refs[PRIMARY]
+    assert row["enterpriseObjectId"] == 6
+
+
+def test_a_provider_change_on_a_ref_row_is_written_first_and_the_qos_write_takes_its_version() -> (  # noqa: E501 (a test's name)
+    None
+):
+    units = _using_corp()
+    units["QOS"] = Unit(
+        "QOS",
+        units["QOS"].id,
+        units["QOS"].version,
+        {"segments": [qos_entry(GLOBAL, rules=[qos_rule("voice", "c")])]},
+        {},
+    )
+    provider: Json = {"dns": {"primary_provider": {"service": BRANCH}}}
+    documents: dict[str, Json] = {
+        "deviceSettings": {"segments": {GLOBAL[1]: provider}},
+        "QOS": {
+            "segments": {GLOBAL[1]: {"rules": {"voice": {"match": {"proto": 17}}}}}
+        },
+    }
+    found = plan_configuration("profile", P1, units, documents, FACTS, CTX)
+    assert refusals(found.findings) == ()
+    steps: list[Any] = [s for each in found.rounds for s in each]
+    assert len(found.rounds) == 1
+    assert [s.module for s in steps] == ["deviceSettings", "QOS"]
+    (settings,) = _writes(steps, "deviceSettings")
+    (qos,) = _writes(steps, "QOS")
+    assert settings.version == 5
+    assert qos.version == placeholder("version", 0)
+    refs: Any = settings.refs
     (row,) = refs[PRIMARY]
     assert row["enterpriseObjectId"] == 6
 
