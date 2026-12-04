@@ -15,6 +15,7 @@ from pyvelo.engine.document import (
     nest,
     read_document,
 )
+from pyvelo.engine.grammar import parse
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -174,3 +175,10 @@ def test_a_stored_key_starting_with_an_underscore_is_written_back_as_stored() ->
             "tags": ["y"],
         }
     )
+
+
+@pytest.mark.parametrize(
+    "document", [{"keys": ["***", "hunter2"]}, {"keys": "hunter2"}]
+)
+def test_a_refused_literal_secret_is_not_kept_in_the_parse(document: Json) -> None:
+    assert "hunter2" not in repr(parse(schema_of(_Keys), document, None))
