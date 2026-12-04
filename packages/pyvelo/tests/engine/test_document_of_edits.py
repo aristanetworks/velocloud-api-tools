@@ -11,6 +11,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.core import VcoModel
 from pyvelo.engine import layers
+from pyvelo.engine.annotations import LayerFlag
 from pyvelo.engine.diff import Remove, Set, diff, place_at
 from pyvelo.engine.document import (
     Context,
@@ -29,6 +30,7 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.reading import read_added
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
+    Field,
     Object,
     schema_of,
 )
@@ -471,14 +473,23 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
         event("only hidden markers differ (a document cannot state them)")
         return
-    if changes and all(_only_false_flags(root, scope, read, e) for e in changes):
+    if changes and all(_only_false_flags(root, scope, t, read, e) for e in changes):
         event("an inherited object read back as its false flags (inherit again)")
         return
     assert changes == ()
 
 
-def _only_false_flags(root: Object, scope: Scope, read: Json, edit: object) -> bool:
-    if scope.layer != "edge" or not isinstance(edit, Set) or edit.before is not ABSENT:
+def _only_false_flags(
+    root: Object, scope: Scope, t: Json, read: Json, edit: object
+) -> bool:
+    if scope.layer != "edge" or not isinstance(edit, Set):
+        return False
+    if edit.after is ABSENT and edit.before is False:
+        place = place_at(root, t, edit.path, scope)
+        return (
+            place is not None and place.field is not None and _shown_flag(place.field)
+        )
+    if edit.before is not ABSENT:
         return False
     place = place_at(root, read, edit.path, scope)
     if place is None or not isinstance(place.node, Object):
@@ -491,6 +502,10 @@ def _only_false_flags(root: Object, scope: Scope, read: Json, edit: object) -> b
         and set(after) <= shown
         and not any(after.values())
     )
+
+
+def _shown_flag(field: Field) -> bool:
+    return field.annotation(LayerFlag) is not None and not layers.is_marker(field)
 
 
 def _only_hidden_markers(
