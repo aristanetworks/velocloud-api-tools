@@ -4,8 +4,10 @@ from typing import Annotated
 
 from pydantic import MISSING, Field
 
-from pyvelo.core import Alias, KeyField, ServerOwned, VcoModel
-from pyvelo.core.enums import NetworkSegmentType
+from pyvelo.client.schemas.edge import Site
+from pyvelo.core import Alias, KeyField, NameOf, ServerOwned, VcoModel
+from pyvelo.core.enums import ModelNumber, NetworkSegmentType
+from pyvelo.core.identity import LicenseIdentity, ProfileIdentity
 from pyvelo.engine import annotations as rules
 
 from .network_segment import NetworkSegmentData
@@ -98,5 +100,32 @@ class EnterpriseObjects(VcoModel):
         default_factory=ObjectGroups
     )
     segments: Annotated[list[SegmentRow], _by_name(), rules.OwnOrder()] = Field(
+        default_factory=list
+    )
+
+
+class _Record(VcoModel):
+    id_: Annotated[int | MISSING, Alias("id"), ServerOwned()] = MISSING
+    logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING
+    name: str
+    description: str | None | MISSING = MISSING
+
+
+class ProfileRecord(_Record):
+    pass
+
+
+class EdgeRecord(_Record):
+    profile: Annotated[str, NameOf(ProfileIdentity)]
+    model: ModelNumber
+    license: Annotated[str, NameOf(LicenseIdentity)]
+    site: Site | MISSING = MISSING
+
+
+class Creates(VcoModel):
+    profiles: Annotated[list[ProfileRecord], KeyField("name"), rules.OwnOrder()] = (
+        Field(default_factory=list)
+    )
+    edges: Annotated[list[EdgeRecord], KeyField("name"), rules.OwnOrder()] = Field(
         default_factory=list
     )

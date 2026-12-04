@@ -4,7 +4,13 @@ from typing import Any, Final
 
 import pytest
 from pyvelo.engine.configuration import Unit
-from pyvelo.engine.contracts import CallStep, ModuleStep, ObjectStep, placeholder
+from pyvelo.engine.contracts import (
+    CallStep,
+    CreateStep,
+    ModuleStep,
+    ObjectStep,
+    placeholder,
+)
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
@@ -203,7 +209,7 @@ def _sent(step: SaveStep) -> Json:
             return [step.id, step.version, step.data, step.refs]
         case ObjectStep():
             return [step.id, step.row]
-        case CallStep():
+        case CallStep() | CreateStep():
             return step.params
 
 

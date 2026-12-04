@@ -296,6 +296,14 @@ class ObjectStep:
 
 
 @dataclass(frozen=True, slots=True)
+class CreateStep:
+    kind: Literal["profile", "edge"]
+    unit: str
+    op: Literal["create", "delete"]
+    params: Json
+
+
+@dataclass(frozen=True, slots=True)
 class CallStep:
     method: str
     params: Json

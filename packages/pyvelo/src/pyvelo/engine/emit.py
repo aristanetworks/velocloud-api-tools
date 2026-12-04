@@ -7,6 +7,7 @@ from typing import Final, cast
 
 from pyvelo.engine.contracts import (
     CallStep,
+    CreateStep,
     ModuleStep,
     ObjectStep,
     placeholder,
@@ -53,7 +54,7 @@ from pyvelo.engine.roles import ROLE_UNIT, ROLES, RoleEdit, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS
 
 type Step = ModuleStep | CallStep
-type SaveStep = ModuleStep | CallStep | ObjectStep
+type SaveStep = ModuleStep | CallStep | ObjectStep | CreateStep
 type Reread = Callable[[Mapping[str, Json]], Mapping[Fact, Sequence[Pointer]]]
 
 _ANSWER_PARTS: Final = 6
@@ -228,7 +229,7 @@ class _Item:
     jobs: tuple[int, ...]
     call: CallStep | None = None
     edits: tuple[Edit, ...] = ()
-    object: ObjectStep | None = None
+    object: ObjectStep | CreateStep | None = None
 
 
 def _sequence(ties: Sequence[_Tie], pairs: Collection[tuple[int, int]]) -> list[int]:
@@ -272,7 +273,7 @@ class _Emitter:
     orders: Mapping[int, Sequence[int]]
     layer: Layer
     targets: Mapping[str, Target]
-    objects: Mapping[str, ObjectStep]
+    objects: Mapping[str, ObjectStep | CreateStep]
     starts: Mapping[str, Json]
     minted: Minted = NO_MINTED
     left: set[int] = field(default_factory=set[int])
@@ -438,7 +439,7 @@ class _Emitter:
             return call
         if item.object is not None:
             made = self.bound(item.object)
-            if made.op == "insert":
+            if made.op in {"insert", "create"}:
                 self.made[made.unit] = self.steps
             return made
         return None
@@ -457,8 +458,10 @@ class _Emitter:
                 )
             case ObjectStep():
                 return replaced(step, row=self.minted.bound(step.row, made))
-            case CallStep():
+            case CreateStep():
                 return replaced(step, params=self.minted.bound(step.params, made))
+            case CallStep():
+                return replaced(step, params=self.minted.bound_call(step.params, made))
 
     def write(
         self,
@@ -640,7 +643,7 @@ def emit_save(  # noqa: PLR0913 (what the steps are made from)
     orders: Mapping[int, Sequence[int]] | None = None,
     layer: Layer,
     targets: Mapping[str, Target] | None = None,
-    objects: Mapping[str, ObjectStep] | None = None,
+    objects: Mapping[str, ObjectStep | CreateStep] | None = None,
     minted: Minted = NO_MINTED,
 ) -> Emitted[SaveStep]:
     """As ``emit``, with an ``ObjectStep`` for each object unit's jobs in a round."""

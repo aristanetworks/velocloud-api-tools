@@ -6,6 +6,15 @@ from types import MappingProxyType
 from typing import Literal
 
 from pyvelo.engine.configuration import Prepared, Unit, prepare_configuration
+from pyvelo.engine.creates import (
+    NO_CREATES,
+    CreatePlan,
+    address_of,
+    create_jobs,
+    create_pointers,
+    create_step,
+    created_names,
+)
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.emit import (
     SaveStep,
@@ -30,6 +39,7 @@ from pyvelo.engine.order import Start, order
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.requires import (
+    EdgeKnown,
     Exists,
     Fact,
     HubListed,
@@ -56,6 +66,7 @@ class ConfigurationPart:
     profile: Mapping[str, Json] | None = None
     before: Mapping[str, Json] | None = None
     stored_roles: Mapping[RoleKey, Json] = _NO_ROLES
+    name: str | None = None
 
 
 def _address(configuration_id: int) -> str:
@@ -216,6 +227,34 @@ def _segments_created(
     return found
 
 
+def _written_created(
+    parts: Sequence[ConfigurationPart], creates: CreatePlan
+) -> list[Finding]:
+    made = created_names(creates)
+    found: list[Finding] = []
+    for part in parts:
+        if part.name is None or part.name not in made[part.kind]:
+            continue
+        about: dict[str, Json] = {"kind": part.kind, "name": part.name}
+        unit = Path((FieldStep(address_of(part.kind, part.name)),))
+        found.append(
+            Finding(unit, Path(()), "created_configuration_written", "refusal", about)
+        )
+    return found
+
+
+def _hub_waits_for_edge(
+    job: EditJob[Edit | RoleEdit, Fact], minted: frozenset[str]
+) -> EditJob[Edit | RoleEdit, Fact]:
+    edit = job.edit
+    if not isinstance(edit, RoleEdit) or edit.after is None:
+        return job
+    if edit.key.hub not in minted:
+        return job
+    needs = (*job.job.needs_before, EdgeKnown(edit.key.hub))
+    return EditJob(edit, job.path, replace(job.job, needs_before=needs))
+
+
 def _minted_context(
     minted: Minted, facts: Facts, ctx: Context
 ) -> tuple[Facts, Context]:
@@ -246,20 +285,23 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     *,
     in_use: Literal["refuse", "warn"] = "refuse",
     enterprise_id: int | None = None,
+    creates: CreatePlan | None = None,
 ) -> Plan[SaveStep]:
     """The rounds that take every part and object to its documents, or the refusals."""
-    qualified = len(parts) > 1 or bool(objects.units)
+    records = creates or NO_CREATES
+    qualified = len(parts) > 1 or bool(objects.units) or bool(records.units)
 
     def address(config: int) -> str | None:
         return _address(config) if qualified else None
 
-    created = _segments_created(parts, objects, address)
-    if created:
-        return Plan((), (*objects.findings, *created))
-    minted = mint(objects)
+    early = [*records.findings, *_written_created(parts, records)]
+    early.extend(_segments_created(parts, objects, address))
+    if refusals(early):
+        return Plan((), (*objects.findings, *early))
+    minted = mint(objects, records)
     facts, ctx = _minted_context(minted, facts, ctx)
     prepared, findings = _prepared(parts, facts, ctx, in_use, address)
-    findings = [*objects.findings, *findings]
+    findings = [*objects.findings, *early, *findings]
     if refusals(findings):
         return Plan((), tuple(findings))
     rows = stored_rows(objects)
@@ -285,11 +327,22 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     joined = _Joined([], {}, {}, {}, [])
     for (part, ready), (_, jobs) in zip(prepared, made, strict=True):
         joined.add(address(part.configuration_id), part, ready, jobs)
+    new_edges = frozenset(
+        logical for logical, unit in minted.logical.items() if unit.startswith("edges[")
+    )
+    if new_edges:
+        joined.jobs[:] = [_hub_waits_for_edge(j, new_edges) for j in joined.jobs]
     broken = break_name_cycles(objects)
+    logical_of = minted.logical_of()
     joined.jobs.extend(
         EditJob(j.edit, j.path, j.job)
-        for j in object_jobs(broken, _names(rows), minted.logical_of())
+        for j in object_jobs(broken, _names(rows), logical_of)
     )
+    joined.jobs.extend(
+        EditJob(j.edit, j.path, j.job) for j in create_jobs(records, logical_of)
+    )
+    for fact, held in create_pointers(records).items():
+        joined.pointers[fact] = (*joined.pointers.get(fact, ()), *held)
     roles = {k: v for _, r in prepared for k, v in r.state.roles.items()}
     rest = Exists(SimState({}, roles, facts, "profile"), None, objects=rows)
     start = Start(
@@ -309,7 +362,12 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
         layer=prepared[0][0].kind if prepared else "profile",
         targets=joined.targets,
         objects={
-            name: unit_step(unit) for name, unit in broken.units.items() if unit.edits
+            **{
+                name: unit_step(unit)
+                for name, unit in broken.units.items()
+                if unit.edits
+            },
+            **{name: create_step(unit) for name, unit in records.units.items()},
         },
         minted=minted,
     )

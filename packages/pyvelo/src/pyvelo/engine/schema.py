@@ -64,7 +64,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
-from pyvelo.client.models.enterprise.rows import EnterpriseObjects
+from pyvelo.client.models.enterprise.rows import Creates, EnterpriseObjects
 from pyvelo.core import (
     Layered,
     VcoModel,
@@ -82,7 +82,9 @@ from pyvelo.core import layers as core_layers
 from pyvelo.core.identity import AddressGroupIdentity as AddressGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import LicenseIdentity as LicenseIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import ProfileIdentity as ProfileIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import ServiceGroupIdentity as ServiceGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
@@ -1050,6 +1052,8 @@ ROOTS: tuple[type[BaseModel], ...] = (
 )
 
 OBJECTS_ROOT: type[BaseModel] = EnterpriseObjects
+CREATES_ROOT: type[BaseModel] = Creates
+
 
 MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
     {

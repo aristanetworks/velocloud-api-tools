@@ -503,7 +503,7 @@ class Exists:
                 )
             case EdgeKnown(name=edge):
                 found = self.state.facts.edges.get(edge)
-                return found is not None and found.profile is not None
+                return found is not None and found.profile is not None and found.id >= 0
             case SetMember():
                 return self.member_holds(fact)
             case ObjectKnown() | NameFree():
@@ -742,9 +742,12 @@ def read_marks(  # noqa: PLR0913 (the references a caller already walked are pas
             (SegmentOn(config, number), path)
             for number, path in _segment_items(data, scope, root)
         )
-        creates.extend(
-            (HubListed(key), path)
-            for key, path in role_places(root, data, config).items()
+        listed = role_places(root, data, config)
+        creates.extend((HubListed(key), path) for key, path in listed.items())
+        points_at.extend(
+            (EdgeKnown(key.hub), path)
+            for key, path in listed.items()
+            if key.hub not in facts.clusters
         )
     footprint = Footprint(
         tuple(creates), tuple(points_at), tuple(needs), (*referred, *at_write)
@@ -841,6 +844,11 @@ def _role_pointer(key: RoleKey) -> tuple[Fact, Pointer]:
     return HubListed(key), Pointer(ROLE_UNIT, fold(path), path)
 
 
+def _role_pointers(key: RoleKey) -> tuple[tuple[Fact, Pointer], ...]:
+    fact, pointer = _role_pointer(key)
+    return (fact, pointer), (EdgeKnown(key.hub), pointer)
+
+
 def _role_job(edit: RoleEdit, *, sent: bool) -> Job[Fact, Pointer]:
     """A role call's job; one never *sent* waits as a call would but changes no role."""
     key = edit.key
@@ -851,13 +859,15 @@ def _role_job(edit: RoleEdit, *, sent: bool) -> Job[Fact, Pointer]:
             needs_before=(SegmentOn(key.configuration_id, key.segment_id),),
             needs_at_write=() if needed is None else (RoleEnabled(needed),),
             creates=frozenset({RoleEnabled(key)} if sent else ()),
-            starts_pointing=(_role_pointer(key),) if sent else (),
+            starts_pointing=_role_pointers(key) if sent else (),
         )
     gone = (key, *removed_with(key))
     return Job(
         ROLE_UNIT,
         deletes=tuple(sorted((RoleEnabled(g) for g in gone), key=fact_order)),
-        stops_pointing=frozenset(_role_pointer(g) for g in gone if sent),
+        stops_pointing=frozenset(
+            held for g in gone if sent for held in _role_pointers(g)
+        ),
     )
 
 
@@ -891,8 +901,8 @@ def _start(
 ) -> Start[Fact, Pointer]:
     pointers = dict(pointers_of(state.units, marks))
     for key in sorted(state.roles):
-        fact, pointer = _role_pointer(key)
-        pointers[fact] = (*pointers.get(fact, ()), pointer)
+        for fact, pointer in _role_pointers(key):
+            pointers[fact] = (*pointers.get(fact, ()), pointer)
     exists = _cached(Exists(state, config, objects=objects))
     return Start(exists, pointers, frozenset({ROLE_UNIT}))
 

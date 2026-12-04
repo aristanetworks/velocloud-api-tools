@@ -7,18 +7,21 @@ from types import MappingProxyType
 from typing import ClassVar, Final, cast
 
 from pyvelo.engine.contracts import placeholder
-from pyvelo.engine.facts import Answer, Facts, ServiceFact
+from pyvelo.engine.creates import CreatePlan
+from pyvelo.engine.facts import Answer, EdgeFact, Facts, ServiceFact
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.names import NameLookup, NameNotFound, NameTable
 from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan
 from pyvelo.engine.schema import (
     AddressGroupIdentity,
+    HubIdentity,
     NetworkServiceIdentity,
     ServiceGroupIdentity,
 )
 
 MINTED_PREFIX: Final = "00000000-0000-8000-8000-"
 REFERENT_KEYS: Final = frozenset({"enterpriseObjectId"})
+_EDGES: Final = "edges"
 _ANSWER_PARTS: Final = 3
 
 
@@ -106,8 +109,14 @@ class _Overlay:
 
 
 def _identity(kind: str, name: str, logical: str, object_id: int) -> object | None:
-    found = OBJECT_KINDS[kind]
     logical_id = uuid.UUID(logical)
+    if kind == _EDGES:
+        return HubIdentity(
+            name, "edge", "edgeHub", logical_id, object_id, logical_id, None, None
+        )
+    found = OBJECT_KINDS.get(kind)
+    if found is None:
+        return None
     if found.family == "service" and found.type_text is not None:
         return NetworkServiceIdentity(name, logical_id, object_id, found.type_text)
     if kind == "object_groups.address":
@@ -135,6 +144,8 @@ class Minted:
     """The kind and name of each new unit, by address."""
     renamed: tuple[object, ...] = ()
     """Each stored object the save renames, as its new name will find it."""
+    edge_profiles: Mapping[str, int] = field(default_factory=dict)
+    """The profile ID of each new edge, by address: a new profile's is minted."""
 
     def logical_of(self) -> dict[str, str]:
         return {unit: value for value, unit in self.logical.items()}
@@ -158,15 +169,35 @@ class Minted:
         return _Overlay(base, MappingProxyType(added), moved) if added else base
 
     def facts(self, base: Facts) -> Facts:
-        """``base`` with a service fact for each new service, its ID the answer's."""
+        """``base`` with a fact for each new service and edge, IDs the answers'."""
         services: dict[str, ServiceFact] = {}
+        edges: dict[str, EdgeFact] = {}
+        ids = {unit: value for value, unit in self.object_ids.items()}
         for logical, unit in self.logical.items():
-            kind = OBJECT_KINDS[self.named[unit][0]]
-            if kind.family == "service" and kind.type_text is not None:
+            name, held = self.named[unit][1], self.named[unit][0]
+            if held == _EDGES:
+                profile = self.edge_profiles.get(unit)
+                edges[logical] = EdgeFact(ids[unit], name, profile=profile)
+                continue
+            kind = OBJECT_KINDS.get(held)
+            if kind and kind.family == "service" and kind.type_text is not None:
                 services[logical] = ServiceFact(Answer(unit, "id"), kind.type_text)
-        if not services:
+        if not services and not edges:
             return base
-        return replace(base, services={**base.services, **services})
+        return replace(
+            base,
+            services={**base.services, **services},
+            edges={**base.edges, **edges},
+        )
+
+    def bound_call(self, params: Json, made: Mapping[str, int]) -> Json:
+        """A role call's params bound, its ``id`` too when a new edge is the hub."""
+        sent = self.bound(params, made)
+        held = sent.get("id") if is_dict(sent) else None
+        if not is_dict(sent) or type(held) is not int or held not in self.object_ids:
+            return sent
+        unit = self.object_ids[held]
+        return {**sent, "id": placeholder("answer", self._step(unit, made), "id")}
 
     def bound(
         self, value: Json, made: Mapping[str, int], key: str | None = None
@@ -202,8 +233,19 @@ class Minted:
 NO_MINTED: Final = Minted(MappingProxyType({}), MappingProxyType({}))
 
 
-def mint(plan: ObjectPlan) -> Minted:
-    """A minted logical ID and object ID for each object the plan inserts."""
+def _profile_of(end: Json, object_ids: Mapping[int, str]) -> int | None:
+    held = end.get("configurationId") if is_dict(end) else None
+    if type(held) is int:
+        return held
+    answer = unbound_answer(held)
+    if answer is None:
+        return None
+    ids = {unit: value for value, unit in object_ids.items()}
+    return ids.get(answer.unit)
+
+
+def mint(plan: ObjectPlan, creates: CreatePlan | None = None) -> Minted:
+    """A minted logical ID and object ID for each object or record the save makes."""
     logical: dict[str, str] = {}
     object_ids: dict[int, str] = {}
     named: dict[str, tuple[str, str]] = {}
@@ -221,6 +263,21 @@ def mint(plan: ObjectPlan) -> Minted:
         logical[f"{MINTED_PREFIX}{number:012x}"] = unit.address
         object_ids[-number] = unit.address
         named[unit.address] = (unit.kind, name if isinstance(name, str) else "")
+    edge_profiles: dict[str, int] = {}
+    made = () if creates is None else creates.units.values()
+    for record in sorted(made, key=lambda u: u.kind != "profile"):
+        if record.stored is not None or not is_dict(record.end):
+            continue
+        number += 1
+        name = record.end.get("name")
+        logical[f"{MINTED_PREFIX}{number:012x}"] = record.address
+        object_ids[-number] = record.address
+        kind = record.address.partition("[")[0]
+        named[record.address] = (kind, name if isinstance(name, str) else "")
+        if kind == _EDGES:
+            profile = _profile_of(record.end, object_ids)
+            if profile is not None:
+                edge_profiles[record.address] = profile
     if not logical and not renamed:
         return NO_MINTED
     return Minted(
@@ -228,4 +285,5 @@ def mint(plan: ObjectPlan) -> Minted:
         MappingProxyType(object_ids),
         MappingProxyType(named),
         tuple(renamed),
+        MappingProxyType(edge_profiles),
     )
