@@ -5,7 +5,6 @@
       "layer": "profile",
       "path": "segments[].ecmp",
       "stored": {
-        "override": true,
         "enabledForNSD": false,
         "enabledForInterface": false,
         "maximumPaths": 2,
@@ -20,7 +19,7 @@
         },
         "asPathMultipathRelax": false
       },
-      "source": "stated by Nick, 2026-11-28"
+      "source": "recorded in lab session 1, 2026-12-04"
     },
     {
       "module": "firewall",

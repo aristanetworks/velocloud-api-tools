@@ -8,6 +8,7 @@ from pyvelo.engine.annotations import Default
 from pyvelo.engine.check import check
 from pyvelo.engine.diff import diff
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
+from pyvelo.engine.legacy import context_default
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.testing import ModuleStore, RpcError
@@ -92,7 +93,10 @@ def test_the_answers_stay_small() -> None:
 def _declared(obj: Object) -> dict[str, Json]:
     out: dict[str, Json] = {}
     for field in obj.fields:
+        on_profile = context_default(field, "profile")
         default = field.annotation(Default)
+        if isinstance(on_profile, Absent):
+            continue
         if default is not None:
             out[field.wire] = default.json
         else:
@@ -101,7 +105,7 @@ def _declared(obj: Object) -> dict[str, Json]:
     return out
 
 
-def test_the_stated_ecmp_is_the_declared_default() -> None:
+def test_the_recorded_ecmp_is_the_declared_profile_default() -> None:
     assert (
         Rewrite(
             module="deviceSettings",
@@ -109,7 +113,7 @@ def test_the_stated_ecmp_is_the_declared_default() -> None:
             path="segments[].ecmp",
             sent=ABSENT,
             stored=_declared(schema_of(SegmentEcmp)),
-            source="stated by Nick, 2026-11-28",
+            source="recorded in lab session 1, 2026-12-04",
         )
         == ECMP
     )
