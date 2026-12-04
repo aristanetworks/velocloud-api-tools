@@ -18,6 +18,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
 from pyvelo.engine.inventory import block_view, port_members
 from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list
+from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
@@ -128,6 +129,8 @@ class _Planning:
     findings: list[Finding]
     bases: Mapping[str, Json]
     reads: dict[str, RowRead]
+    resets: Mapping[str, Owns]
+    enforce: bool
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
@@ -150,6 +153,8 @@ class _Planning:
                 extra=extra,
                 read=self.reads.get(module),
                 inherited=self.facts.inherited if self.kind == "edge" else None,
+                resets=self.resets.get(module, ()),
+                enforce=self.enforce,
             )
         except DocumentError as error:
             self.findings.append(of_error(_unit_path(module), error))
@@ -431,6 +436,8 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     in_use: Literal["refuse", "warn"] = "refuse",
     enterprise_id: int | None = None,
     reads: Mapping[str, RowRead] | None = None,
+    resets: Mapping[str, Owns] | None = None,
+    enforce: bool = True,
 ) -> Plan:
     """The rounds that take *units* to their *documents*, or what refuses them."""
     if kind == "edge":
@@ -450,6 +457,8 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
         [],
         _bases(kind, units, profile or {}),
         dict(reads or {}),
+        resets or {},
+        enforce,
     )
     planning.findings.extend(
         Finding(_unit_path(m), Path(()), "unknown_module", "refusal", {"module": m})

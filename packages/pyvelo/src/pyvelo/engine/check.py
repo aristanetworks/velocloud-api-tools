@@ -223,7 +223,11 @@ def check(
         for edit, listing in zip(edits, unkeyed, strict=True)
     ]
     unplaced = frozenset(i for i, listing in enumerate(lists) if listing is not None)
-    changes = _settled(places, diff(root, sent, stored, scope))
+    changes = (
+        []
+        if same_json(sent, stored)
+        else _settled(places, diff(root, sent, stored, scope))
+    )
     held: list[Edit] = []
     left_out: list[Edit] = []
     lost: list[Edit] = []

@@ -37,7 +37,6 @@ from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
     IDENTITIES,
-    ModuleTarget,
     SlicePlan,
     _identity_named,  # pyright: ignore[reportPrivateUsage]
     _unknown_segment,  # pyright: ignore[reportPrivateUsage]
@@ -47,6 +46,8 @@ from pyvelo.client.engine_save import (
 )
 from pyvelo.client.exceptions import ConfigConflictError, WriteNotAppliedError
 from pyvelo.client.hub_services import BACKHAUL_REF
+from pyvelo.client.plan_send import ModuleTarget
+from pyvelo.client.schemas import NetworkSegment
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core.identity import HubServiceNotFoundError
@@ -201,20 +202,17 @@ async def test_a_business_policy_rule_added_after_another_is_saved_once(
     client = world()
     first = await save_module_document(client, TARGETS[layer], "QOS", ADD_DOCUMENT)
     second = await save_module_document(client, TARGETS[layer], "QOS", ADD_DOCUMENT)
-    assert (first.operation, second.operation) == ("update", "none")
+    assert (len(first.sent), second.sent) == (1, ())
     assert len(updates(client)) == 1
 
 
 @pytest.mark.parametrize("layer", LAYERS)
-async def test_a_changed_rule_the_vco_gives_a_new_id_is_a_server_change(
-    layer: str,
-) -> None:
+async def test_a_changed_rule_the_vco_gives_a_new_id_is_held(layer: str) -> None:
     client = world(issue_rule_ids=True)
     document = a_change("firewall")
     write = await save_module_document(client, TARGETS[layer], "firewall", document)
-    assert any(
-        str(change.path).endswith("ruleLogicalId") for change in write.server_changes
-    )
+    assert write.ok
+    assert write.server_changes == {}
     rules = global_rules(stored_data(client, layer, "firewall"), "outbound")
     assert rules[1]["ruleLogicalId"] != firewall_rule("b", "b")["ruleLogicalId"]
     replay = await plan_module_document(client, TARGETS[layer], "firewall", document)
@@ -477,8 +475,7 @@ async def test_the_last_use_of_a_hub_deleted_sends_the_refs_without_its_row(
     )
     assert BACKHAUL_REF not in sent_refs(client)
     assert stored_keys(client, layer, BACKHAUL_REF) == []
-    (gone,) = [c for c in write.applied if c.part == "refs"]
-    assert gone.intended is MISSING
+    assert write.ok
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -502,7 +499,7 @@ async def test_a_hub_entry_added_in_a_rule_sends_the_row_the_data_difference_giv
         }
     ]
     assert stored_keys(client, layer, BACKHAUL_REF) == [(SERVICE, GLOBAL[3])]
-    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+    assert write.ok
 
 
 async def test_a_default_rules_backhaul_entry_sends_its_row() -> None:
@@ -650,7 +647,7 @@ async def test_a_rule_to_a_service_added_and_deleted_sends_the_row_and_drops_it(
         }
     ]
     assert stored_keys(client, layer, name) == [(service.logical_id, GLOBAL[3])]
-    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+    assert write.ok
     replay = await plan_module_document(
         client,
         TARGETS[layer],
@@ -664,7 +661,7 @@ async def test_a_rule_to_a_service_added_and_deleted_sends_the_row_and_drops_it(
     )
     assert name not in sent_refs(client)
     assert stored_keys(client, layer, name) == []
-    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+    assert write.ok
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -926,14 +923,14 @@ async def test_a_conditional_backhaul_without_a_network_service_is_refused(
     layer: str,
 ) -> None:
     client = world()
-    with pytest.raises(DocumentError) as raised:
-        await save_module_document(
-            client,
-            TARGETS[layer],
-            "QOS",
-            _choices_document(conditional_backhaul=True),
-        )
-    assert raised.value.rule == "choice_unsupported"
+    saved = await save_module_document(
+        client,
+        TARGETS[layer],
+        "QOS",
+        _choices_document(conditional_backhaul=True),
+    )
+    (refused,) = refusals(saved.findings)
+    assert refused.rule == "choice_unsupported"
     assert updates(client) == []
 
 
@@ -946,9 +943,9 @@ async def test_a_choice_on_a_rule_to_a_data_center_service_is_refused(
         "rules",
         {FRESH: {"match": {"dip": "dc:service"}, "network_service": "direct"}},
     )
-    with pytest.raises(DocumentError) as raised:
-        await save_module_document(client, TARGETS[layer], "QOS", document)
-    assert raised.value.rule == "choice_unsupported"
+    saved = await save_module_document(client, TARGETS[layer], "QOS", document)
+    (refused,) = refusals(saved.findings)
+    assert refused.rule == "choice_unsupported"
     assert updates(client) == []
 
 
@@ -991,7 +988,7 @@ async def test_a_rule_given_a_backhaul_choice_alone_is_saved_in_one_write_with_i
         return
     assert sent_refs(client)[name] == [_row_of(layer, name, service)]
     assert stored_keys(client, layer, name) == [(service.logical_id, GLOBAL[3])]
-    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+    assert write.ok
     if kind == "hubs":
         (entry,) = rule["action"][CLOUD]["routeCfg"]["backhaulEdges"]
         assert entry["logicalId"] == HUB_SERVICE.logical_id
@@ -1231,7 +1228,7 @@ async def test_a_rule_given_its_nsd_alone_is_saved_in_one_write_with_its_row(
     assert rule["action"]["userDisableConditionalBh"] is True
     assert sent_refs(client)[NSD] == [_row_of(layer, NSD, service)]
     assert stored_keys(client, layer, NSD) == [(service.logical_id, GLOBAL[3])]
-    assert [c.part for c in write.applied if c.part == "refs"] == ["refs"]
+    assert write.ok
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -1285,9 +1282,9 @@ async def test_a_rule_selector_in_id_form_that_names_nothing_writes_nothing() ->
     client = world(issue_rule_ids=True)
     unknown = "99999999-9999-4999-8999-999999999999"
     document = in_global("rules", {unknown: {"priority": "low"}})
-    with pytest.raises(DocumentError) as raised:
-        await save_module_document(client, TARGETS["profile"], "QOS", document)
-    assert raised.value.rule == "no_item"
+    saved = await save_module_document(client, TARGETS["profile"], "QOS", document)
+    (refused,) = refusals(saved.findings)
+    assert refused.rule == "no_item"
     assert updates(client) == []
 
 
@@ -1304,11 +1301,11 @@ async def test_a_module_never_renames_its_segment_entry_away_from_the_record(
     entry: dict[str, Any],
 ) -> None:
     client = world()
-    with pytest.raises(DocumentError) as raised:
-        await save_module_document(
-            client, TARGETS["profile"], "QOS", {"segments": entry}
-        )
-    assert (raised.value.rule, raised.value.data["record"]) == ("record", "segment")
+    saved = await save_module_document(
+        client, TARGETS["profile"], "QOS", {"segments": entry}
+    )
+    (refused,) = refusals(saved.findings)
+    assert (refused.rule, refused.data["record"]) == ("record", "segment")
     assert updates(client) == []
     names = [
         s["segment"]["name"] for s in stored_data(client, "profile", "QOS")["segments"]

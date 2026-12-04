@@ -7,9 +7,9 @@ import hub_helpers
 from hub_helpers import HUB_A, HUB_B
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
-from pyvelo.client.engine_save import ModuleTarget
 from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.client.models.configuration.profile_segments import segment_template
+from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
@@ -240,13 +240,21 @@ def service_world(
 
     client.get_enterprise_network_segments = segments  # pyright: ignore[reportAttributeAccessIssue]
     client.store.add_edge(HUB_A.id, logical_id=HUB_A.logical_id, name=HUB_A.name)
-    for service in (*SERVICES, HUB_SERVICE):
+    for service in SERVICES:
         client.store.add_object(
             service.object_id,
             logical_id=service.logical_id,
             name=service.name,
             type_=service.type_,
         )
+    roles = {"edgeHub": True, "edgeToEdgeBridge": False, "backHaulEdge": True}
+    client.store.add_object(
+        HUB_SERVICE.object_id,
+        logical_id=HUB_SERVICE.logical_id,
+        name=HUB_SERVICE.name,
+        type_=HUB_SERVICE.type_,
+        data={"logicalId": HUB_A.logical_id, "roles": roles},
+    )
     return client
 
 

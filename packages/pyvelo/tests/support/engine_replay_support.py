@@ -10,11 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
 
-from pyvelo.client.engine_save import (
-    ConfigurationPlan,
-    ModuleTarget,
-    plan_configuration_document,
-)
+from pyvelo.client.engine_save import plan_configuration_document
+from pyvelo.client.plan_send import ConfigurationPlan, ModuleTarget
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.core.merge import address_path, nested_under
 from pyvelo.engine.annotations import Json

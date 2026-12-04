@@ -20,9 +20,14 @@ from pyvelo.client.models.configuration import (
     WanData,
 )
 from pyvelo.client.models.enterprise.service_data import EdgeRoles
-from pyvelo.client.module_check import ModuleWrite
 from pyvelo.client.module_write import ModulePlan, plan_module
 from pyvelo.client.operations.edge import stack_with_levels
+from pyvelo.client.plan_send import (
+    ConfigurationPlan,
+    ModuleTarget,
+    SaveResult,
+    send_plan,
+)
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -92,20 +97,6 @@ IDENTITIES: Final[tuple[type, ...]] = (
 
 def _identity_named(text: object) -> type | None:
     return next((cls for cls in IDENTITIES if cls.__name__ == text), None)
-
-
-@dataclass(frozen=True, slots=True)
-class ModuleTarget:
-    """The edge or the profile whose module is saved."""
-
-    edge_id: int | None = None
-    profile_id: int | None = None
-    enterprise_id: int | None = None
-
-    def __post_init__(self) -> None:
-        """Refuse a target that is both an edge and a profile, or neither."""
-        if (self.edge_id is None) == (self.profile_id is None):
-            raise ValueError("a target is an edge_id or a profile_id, one of them")
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,14 +483,20 @@ async def save_module_document(  # noqa: PLR0913 (a public operation: each argum
     before: Json | None = None,
     resets: Owns = (),
     enforce: bool = True,
-) -> ModuleWrite[AnyStoredModule]:
-    """Plan the document and write the module when it changes; return what is stored."""
-    planned = await plan_module_document(
-        client, target, module, document, before=before, resets=resets, enforce=enforce
-    )
-    return await client.write_module(
-        planned.module, planned.plan, enterprise_id=target.enterprise_id
-    )
+) -> SaveResult:
+    """Plan the document as its configuration's save and send it."""
+
+    async def plan() -> ConfigurationPlan:
+        return await plan_configuration_document(
+            client,
+            target,
+            {module: document},
+            before=None if before is None else {module: before},
+            resets={module: resets},
+            enforce=enforce,
+        )
+
+    return await send_plan(client, target, await plan(), replan=plan)
 
 
 def _raw(stored: AnyStoredModule) -> Json | None:
@@ -621,12 +618,14 @@ def _served(
     return found
 
 
-def _settings_row(
+def _settings_row(  # noqa: PLR0913 (the document, what it is read against, how it is read)
     unit: Unit | None,
     document: Json | None,
     ctx: Context,
     before: Json | None,
     facts: Facts,
+    *,
+    how: tuple[Owns, bool] = ((), True),
 ) -> RowPlan | None:
     if unit is None or document is None:
         return None
@@ -639,6 +638,8 @@ def _settings_row(
             refs=dict(unit.refs),
             before=before,
             facts=facts,
+            resets=how[0],
+            enforce=how[1],
         )
     except DocumentError:
         return None
@@ -734,22 +735,15 @@ async def _planning_names(
     return registry, facts_of(registry, hubs)
 
 
-@dataclass(frozen=True, slots=True)
-class ConfigurationPlan:
-    """A planned save of one configuration's documents."""
-
-    plan: Plan
-    units: Mapping[str, Unit]
-    configuration_id: int
-
-
-async def plan_configuration_document(
+async def plan_configuration_document(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
     client: VcoClientProtocol,
     target: ModuleTarget,
     documents: Mapping[str, Json],
     *,
     before: Mapping[str, Json] | None = None,
     in_use: Literal["refuse", "warn"] = "refuse",
+    resets: Mapping[str, Owns] | None = None,
+    enforce: bool = True,
 ) -> ConfigurationPlan:
     """Read the configuration, then plan every module's document in rounds."""
     own, profile = await _read(client, target)
@@ -777,6 +771,7 @@ async def plan_configuration_document(
         scoped,
         (before or {}).get("deviceSettings"),
         facts,
+        how=((resets or {}).get("deviceSettings", ()), enforce),
     )
     added = _hubs_added(units.get("deviceSettings"), settings_row, configuration_id)
     edges, profile_segments = await _profile_segments(client, target, facts, added)
@@ -816,6 +811,8 @@ async def plan_configuration_document(
                 if settings_row is None or settings_row.read is None
                 else {"deviceSettings": settings_row.read}
             ),
+            resets=resets,
+            enforce=enforce,
         )
         lacking = [
             await _loaded_for(registry, loaded, f.rule, f.data)
