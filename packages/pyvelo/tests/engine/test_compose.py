@@ -12,7 +12,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import VcoModel
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Add, Edit, Move, Remove, diff
+from pyvelo.engine.diff import Add, Edit, Move, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -1084,15 +1084,11 @@ def test_c8b_the_later_level_holds(case: Pair) -> None:
         event("the later level is not idempotent")
         return
     judged()
-    changes = c8b_changes(root, ctx, q, t)
-    if changes and all(_route_with_a_text_prefix(e) for e in changes):
-        event("a route whose prefix is not a number, deleted by its key (pinned)")
-        return
-    assert changes == ()
+    assert c8b_changes(root, ctx, q, t) == ()
 
 
 def _route_with_a_text_prefix(edit: Edit) -> bool:
-    item = edit.item if isinstance(edit, Add | Remove) else None
+    item = edit.item if isinstance(edit, Add) else None
     prefix = item.get("cidrPrefix") if is_dict(item) else None
     return isinstance(prefix, str) and not prefix.isdigit()
 
