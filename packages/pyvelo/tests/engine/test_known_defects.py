@@ -975,3 +975,44 @@ def test_a_v6_static_route_given_another_interface_reads_back() -> None:
     t = _ds(_seg(0, routes={"staticV6": [{**route, "wanInterface": "GE3"}]}))
     doc = document(DS, diff(DS, s, t, scope), s, scope)
     assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
+
+
+def _dual_rule(inside: str) -> dict[str, Json]:
+    return {
+        "srcInsideCidrIp": inside,
+        "srcInsideCidrPrefix": 24,
+        "srcOutsideCidrIp": "10.9.0.0",
+        "srcOutsideCidrPrefix": 24,
+        "destInsideCidrIp": "",
+        "destInsideCidrPrefix": -1,
+        "destOutsideCidrIp": "",
+        "destOutsideCidrPrefix": -1,
+    }
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a positional diff fault, atypical: after a document that stated the NAT "
+        "dual rules (an ordered positional list) and the VCO appended one, a "
+        "document leaving them out sends the VCO's rule alone, which is right, but "
+        "the edits it sends write that rule over the first, remove the second and "
+        "move one, and nothing stated holds the move; the law leaves this shape out"
+    ),
+)
+def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> None:
+    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+    def settings(*inside: str) -> Json:
+        rules = cast("Json", [_dual_rule(ip) for ip in inside])
+        return {"segments": [{"segment": descriptor, "nat": {"dualRules": rules}}]}
+
+    before = settings("10.0.0.0", "10.1.0.0")
+    stored = settings("10.0.0.0", "10.1.0.0", "10.2.0.0")
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    case: ThreeWayCase = (DS, ctx, before, {}, stored, True)
+    change = _three_way(case)
+    assert change.clashes == ()
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    assert left == []
