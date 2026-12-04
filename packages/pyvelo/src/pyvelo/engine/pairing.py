@@ -497,17 +497,17 @@ class _NamedBy:
                 found[path] = _json_token(canon(*read, self.scope))
         return found
 
-    def wanted(self, item: Json) -> dict[str, Hashable]:
+    def named(self, item: Json) -> dict[str, Hashable]:
         wanted = self.stated(item, self.paths)
         return wanted | self.stated(item, self.keys) if wanted else {}
 
     def holding(self, item: Json) -> tuple[int, ...]:
-        wanted = self.wanted(item)
+        wanted = self.named(item)
         return self.matching(wanted) if wanted else ()
 
     def renaming(self, item: Json, taken: Container[int]) -> tuple[int, ...]:
         """The untaken stored items an item naming none would rename."""
-        wanted = self.wanted(item)
+        wanted = self.named(item)
         label = self.renamed
         if label is None or label not in wanted or self.matching(wanted):
             return ()
