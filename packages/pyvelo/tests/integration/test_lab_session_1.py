@@ -432,7 +432,14 @@ async def test_l6_l7_a_hub_added_to_a_segment_and_removed_again(
         }
         removed: Document = {
             "segments": {
-                guest: {"vpn": {"hub_edges": {"vpn_hubs": {key: {"_op": "delete"}}}}}
+                guest: {
+                    "vpn": {
+                        "hub_edges": {
+                            "enabled": False,
+                            "vpn_hubs": {key: {"_op": "delete"}},
+                        }
+                    }
+                }
             }
         }
         for label, document, verb in (
