@@ -30,6 +30,7 @@ from .chooser import Chooser, chance
 from .conform import (
     Where,
     admits,
+    conforms,
     find_at,
     item_object,
     key_parts,
@@ -244,7 +245,11 @@ def change_scalar(root: Object, doc: Json, rng: Chooser) -> Value:
 
     def build(site: _ScalarSite) -> Value:
         new = other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
-        if isinstance(new, Absent) or holds(plain.get(site.where[:-1], []), new):
+        if (
+            isinstance(new, Absent)
+            or not conforms(site.node, new)
+            or holds(plain.get(site.where[:-1], []), new)
+        ):
             return ABSENT
         return _checked(doc, put_at(doc, site.where, new), site.tags)
 
