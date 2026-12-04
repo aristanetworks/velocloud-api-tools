@@ -14,14 +14,21 @@ from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.jobs import EditJob
 from pyvelo.engine.json import Json
 from pyvelo.engine.objects import ObjectPlan, plan_objects, stored_objects
+from pyvelo.engine.order import Job, StillNeeded, Stuck
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
-from pyvelo.engine.requires import SetMember, jobs_of
+from pyvelo.engine.requires import SegmentNamed, SetMember, jobs_of
 from pyvelo.engine.roles import RoleKey
-from pyvelo.engine.save import ConfigurationPart, plan_save
+from pyvelo.engine.save import (
+    ConfigurationPart,
+    _stuck_after_renames,  # pyright: ignore[reportPrivateUsage]
+    _touched_after_renames,  # pyright: ignore[reportPrivateUsage]
+    plan_save,
+)
 from pyvelo.engine.schedule import Plan, SimState
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
@@ -415,3 +422,90 @@ def test_two_hundred_objects_and_two_profiles_plan_within_two_seconds() -> None:
     assert refusals(found.findings) == ()
     assert sum(isinstance(s, ObjectStep) for s in _flat(found)) == 200
     assert elapsed < 2.0
+
+
+def _guest_segment() -> ObjectPlan:
+    data: Json = {
+        "segmentId": GUEST[0],
+        "delegateToEnterprise": True,
+        "delegateToEnterpriseProxy": True,
+    }
+    row: Json = {
+        "id": 9,
+        "logicalId": GUEST[2],
+        "name": GUEST[1],
+        "enterpriseId": 7,
+        "type": "REGULAR",
+        "data": data,
+    }
+    document: Json = {"segments": {"Guest Wifi": {"segmentId": GUEST[0]}}}
+    plan = plan_objects(stored_objects({"segments": [row]}), document, CTX)
+    assert plan.findings == ()
+    return plan
+
+
+def _on_guest(config: int) -> dict[str, Unit]:
+    stored: dict[str, Json] = {
+        "deviceSettings": {"segments": [ds_with_vpn(GLOBAL), ds_with_vpn(GUEST)]},
+        "QOS": {"segments": [qos_entry(GLOBAL), qos_entry(GUEST)]},
+        "firewall": {
+            "segments": [
+                firewall_entry(GLOBAL, rule_logical_id=FW_RULE),
+                firewall_entry(GUEST),
+            ]
+        },
+    }
+    ids = _ids(config)
+    return {m: Unit(m, ids[m], 5, data, {}) for m, data in stored.items()}
+
+
+RENAMED: Final = "segments[Guest Wifi]"
+
+
+def test_a_segment_rename_goes_after_a_firewall_write_on_that_segment() -> None:
+    rule: Json = {"_op": "add", "action": {"allow_or_deny": "deny"}, "match": {}}
+    documents: dict[str, Json] = {
+        "firewall": {"segments": {GUEST[1]: {"outbound": {"tmp": rule}}}}
+    }
+    part = ConfigurationPart("profile", P1, _on_guest(P1), documents)
+    found = plan_save([part], _guest_segment(), FACTS, CTX)
+    assert refusals(found.findings) == ()
+    written = _round_of(found, ModuleStep, module="firewall")
+    renamed = _round_of(found, ObjectStep, unit=RENAMED)
+    assert written < renamed == len(found.rounds) - 1
+
+
+def test_a_segment_rename_goes_after_the_hub_cycle_on_that_segment() -> None:
+    parts = [_naming(P1, ON[P2]), _naming(P2, ON[P1])]
+    found = plan_save(parts, _guest_segment(), FACTS, CTX)
+    assert refusals(found.findings) == ()
+    assert len(found.rounds) == 4
+    assert _round_of(found, ObjectStep, unit=RENAMED) == 3
+
+
+def test_a_segment_rename_alone_is_one_round() -> None:
+    part = ConfigurationPart("profile", P1, _on_guest(P1), {})
+    found = plan_save([part], _guest_segment(), FACTS, CTX)
+    assert refusals(found.findings) == ()
+    ((step,),) = found.rounds
+    assert isinstance(step, ObjectStep)
+    assert step.unit == RENAMED
+
+
+def test_a_write_that_would_follow_a_segment_rename_is_refused_at_its_unit() -> None:
+    fact = SegmentNamed(GUEST[0])
+    target = f"configurations[{P1}].firewall"
+    at = Path((FieldStep("segments"),))
+    write = EditJob[Any, Any](None, at, Job(target, needs_before=(fact,)))
+    rename = EditJob[Any, Any](None, Path(()), Job(RENAMED, deletes=(fact,)))
+    stuck = Stuck[Any, Any]((), {1: (StillNeeded(fact, 0),), 0: ()})
+    renamed = {fact: GUEST[1]}
+    found = _stuck_after_renames(stuck, [write, rename], renamed)
+    ((unit, path, rule, data),) = [(f.unit, f.path, f.rule, f.data) for f in found]
+    assert (unit, path) == (Path((FieldStep(target),)), at)
+    assert (rule, data) == ("write_after_segment_rename", {"segment": GUEST[1]})
+    holding = {target: (fact,)}
+    later = _touched_after_renames([rename], (target,), holding, renamed)
+    assert [(f.unit, f.rule) for f in later] == [
+        (Path((FieldStep(target),)), "write_after_segment_rename")
+    ]

@@ -7,13 +7,21 @@ from pyvelo.engine.contracts import ObjectStep, read_edits
 from pyvelo.engine.diff import Add, Edit, Locator, Set
 from pyvelo.engine.findings import Finding, of_error
 from pyvelo.engine.jobs import EditJob, Pointer
-from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    copy_json,
+    is_dict,
+    is_list,
+    whole,
+)
 from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
 from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.records import Context, DocumentError
-from pyvelo.engine.requires import Fact, NameFree, ObjectKnown
+from pyvelo.engine.requires import Fact, NameFree, ObjectKnown, SegmentNamed
 from pyvelo.engine.schema import (
     OBJECTS_ROOT,
     List,
@@ -629,7 +637,21 @@ def _object_job(
         return Job(unit.address)
     free = taken(new)
     freed = frozenset({NameFree(kind, old)})
-    return Job(unit.address, needs_before=free, creates=freed, deletes=free)
+    return Job(
+        unit.address,
+        needs_before=free,
+        creates=freed,
+        deletes=(*free, *segment_named(unit)),
+    )
+
+
+def segment_named(unit: ObjectUnit) -> tuple[SegmentNamed, ...]:
+    """The fact a segment rename ends, as every configuration holding it reads it."""
+    data = unit.stored.get("data") if is_dict(unit.stored) else None
+    number = whole(data.get("segmentId")) if is_dict(data) else None
+    if unit.kind != "segments" or number is None or _renamed(unit) is None:
+        return ()
+    return (SegmentNamed(number),)
 
 
 def object_jobs(

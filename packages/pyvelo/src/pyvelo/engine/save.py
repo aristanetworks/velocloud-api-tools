@@ -26,17 +26,18 @@ from pyvelo.engine.emit import (
 )
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.jobs import EditJob, Pointer
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.jobs import EditJob, Ends, Pointer, data_of
+from pyvelo.engine.json import Json, is_dict, is_list, whole
 from pyvelo.engine.minted import Minted, is_minted, mint
 from pyvelo.engine.objects import (
     ObjectPlan,
     break_name_cycles,
     object_jobs,
+    segment_named,
     stored_rows,
     unit_step,
 )
-from pyvelo.engine.order import Start, order
+from pyvelo.engine.order import Rounds, Start, StillNeeded, Stuck, order
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.requires import (
@@ -46,6 +47,7 @@ from pyvelo.engine.requires import (
     HubListed,
     Jobs,
     RoleEnabled,
+    SegmentNamed,
     SegmentOn,
     SetMember,
     StoredRows,
@@ -54,6 +56,7 @@ from pyvelo.engine.requires import (
 from pyvelo.engine.roles import ROLE_UNIT, RoleEdit, RoleKey
 from pyvelo.engine.schedule import Plan, SimState
 from pyvelo.engine.schema import MODULE_ROOTS, SEGMENT_MODULES
+from pyvelo.engine.segments import segment_id
 
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
 
@@ -291,6 +294,112 @@ def _segments_on_created(
     return found
 
 
+def _renamed_segments(objects: ObjectPlan) -> dict[SegmentNamed, str]:
+    return {
+        fact: str(unit.stored.get("name"))
+        for unit in objects.units.values()
+        if is_dict(unit.stored)
+        for fact in segment_named(unit)
+    }
+
+
+def _numbers(data: Json) -> set[int]:
+    held = data.get("segments") if is_dict(data) else None
+    entries = held if is_list(held) else []
+    return {n for e in entries if (n := whole(segment_id(e))) is not None}
+
+
+def _holding(
+    joined: _Joined, ends: Mapping[str, Ends], renamed: Mapping[SegmentNamed, str]
+) -> dict[str, tuple[SegmentNamed, ...]]:
+    found: dict[str, tuple[SegmentNamed, ...]] = {}
+    for name, target in joined.targets.items():
+        if target.module not in SEGMENT_MODULES:
+            continue
+        numbers = _numbers(data_of(joined.units.get(name)))
+        held = ends.get(name)
+        if held is not None:
+            numbers |= _numbers(held.end)
+        facts = tuple(f for f in renamed if f.segment in numbers)
+        if facts:
+            found[name] = facts
+    return found
+
+
+def _before_renames(
+    job: EditJob[Edit | RoleEdit, Fact],
+    holding: Mapping[str, tuple[SegmentNamed, ...]],
+) -> EditJob[Edit | RoleEdit, Fact]:
+    facts = holding.get(job.job.target)
+    if not facts:
+        return job
+    needs = (*job.job.needs_before, *facts)
+    return EditJob(job.edit, job.path, replace(job.job, needs_before=needs))
+
+
+def _after_rename(
+    unit: str, path: Path, fact: SegmentNamed, renamed: Mapping[SegmentNamed, str]
+) -> Finding:
+    about: dict[str, Json] = {"segment": renamed[fact]}
+    return Finding(
+        Path((FieldStep(unit),)), path, "write_after_segment_rename", "refusal", about
+    )
+
+
+def _stuck_after_renames(
+    result: Rounds | Stuck[Fact, Pointer],
+    jobs: Sequence[EditJob[Edit | RoleEdit, Fact]],
+    renamed: Mapping[SegmentNamed, str],
+) -> list[Finding]:
+    if not isinstance(result, Stuck):
+        return []
+    return [
+        _after_rename(jobs[w.job].job.target, jobs[w.job].path, w.fact, renamed)
+        for waits in result.waits.values()
+        for w in waits
+        if isinstance(w, StillNeeded) and isinstance(w.fact, SegmentNamed)
+    ]
+
+
+def _touched_after_renames(
+    jobs: Sequence[EditJob[Edit | RoleEdit, Fact]],
+    touched: Sequence[str],
+    holding: Mapping[str, tuple[SegmentNamed, ...]],
+    renamed: Mapping[SegmentNamed, str],
+) -> list[Finding]:
+    written = {each.job.target for each in jobs}
+    return [
+        _after_rename(unit, Path(()), fact, renamed)
+        for unit in dict.fromkeys(touched)
+        if unit not in written
+        for fact in holding.get(unit, ())
+    ]
+
+
+def _held_back(
+    joined: _Joined,
+    minted: Minted,
+    facts: Facts,
+    ends: Mapping[str, Ends],
+    renamed: Mapping[SegmentNamed, str],
+) -> list[Finding]:
+    """Each job's waits for new edges and segment renames, or what refuses them."""
+    found: list[Finding] = []
+    new_edges = frozenset(
+        logical for logical, unit in minted.logical.items() if unit.startswith("edges[")
+    )
+    if new_edges:
+        joined.jobs[:] = [_hub_waits_for_edge(j, new_edges) for j in joined.jobs]
+        found.extend(_segments_on_created(joined.jobs, minted, facts))
+    holding = _holding(joined, ends, renamed) if renamed else {}
+    if holding:
+        joined.jobs[:] = [_before_renames(j, holding) for j in joined.jobs]
+        found.extend(
+            _touched_after_renames(joined.jobs, joined.touched, holding, renamed)
+        )
+    return found
+
+
 def _minted_context(
     minted: Minted, facts: Facts, ctx: Context
 ) -> tuple[Facts, Context]:
@@ -363,14 +472,11 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     joined = _Joined([], {}, {}, {}, [])
     for (part, ready), (_, jobs) in zip(prepared, made, strict=True):
         joined.add(address(part.configuration_id), part, ready, jobs)
-    new_edges = frozenset(
-        logical for logical, unit in minted.logical.items() if unit.startswith("edges[")
-    )
-    if new_edges:
-        joined.jobs[:] = [_hub_waits_for_edge(j, new_edges) for j in joined.jobs]
-        held = _segments_on_created(joined.jobs, minted, facts)
-        if held:
-            return Plan((), (*findings, *held))
+    ends = {name: ends for _, jobs in made for name, ends in jobs.ends.items()}
+    renamed = _renamed_segments(objects)
+    held = _held_back(joined, minted, facts, ends, renamed)
+    if held:
+        return Plan((), (*findings, *held))
     broken = break_name_cycles(objects)
     logical_of = minted.logical_of()
     joined.jobs.extend(
@@ -392,11 +498,13 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
         joined.pointers,
         frozenset({ROLE_UNIT}),
     )
+    result = order([each.job for each in joined.jobs], start)
+    after = _stuck_after_renames(result, joined.jobs, renamed)
     emitted = emit_save(
-        order([each.job for each in joined.jobs], start),
+        result,
         joined.jobs,
         joined.units,
-        ends={name: ends for _, jobs in made for name, ends in jobs.ends.items()},
+        ends=ends,
         config=made[0][1].config if len(made) == 1 else None,
         enterprise_id=enterprise_id,
         touched=joined.touched,
@@ -415,7 +523,7 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     )
     return Plan(
         emitted.rounds,
-        (*findings, *emitted.findings),
+        (*findings, *after, *emitted.findings),
         emitted.must_precede,
         emitted.exclusive,
     )

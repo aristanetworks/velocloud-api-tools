@@ -245,6 +245,13 @@ class ProfileKnown:
     handle: str
 
 
+@dataclass(frozen=True, slots=True)
+class SegmentNamed:
+    """Segment *segment* still holds the name its configurations were read with."""
+
+    segment: int
+
+
 type Fact = (
     SetMember
     | SegmentOn
@@ -255,6 +262,7 @@ type Fact = (
     | ObjectKnown
     | NameFree
     | ProfileKnown
+    | SegmentNamed
 )
 
 
@@ -262,7 +270,7 @@ def _role_text(key: RoleKey) -> str:
     return f"{key.hub}, {key.configuration_id}, {key.segment_id}, {key.role}"
 
 
-type _EnterpriseFact = ObjectKnown | NameFree | ProfileKnown
+type _EnterpriseFact = ObjectKnown | NameFree | ProfileKnown | SegmentNamed
 
 
 def _enterprise_shown(fact: _EnterpriseFact) -> str:
@@ -273,6 +281,8 @@ def _enterprise_shown(fact: _EnterpriseFact) -> str:
             return f"{fact.kind}.names[{fact.name}]"
         case ProfileKnown():
             return f"profiles[{fact.handle}]"
+        case SegmentNamed():
+            return f"segments.numbers[{fact.segment}].name"
 
 
 def _enterprise_order(fact: _EnterpriseFact) -> tuple[int, str]:
@@ -283,6 +293,8 @@ def _enterprise_order(fact: _EnterpriseFact) -> tuple[int, str]:
             return (7, repr((fact.kind, fact.logical_id)))
         case NameFree():
             return (8, repr((fact.kind, fact.name)))
+        case SegmentNamed():
+            return (9, repr((fact.segment,)))
 
 
 def shown(fact: Fact) -> str:  # noqa: PLR0911 (one case per fact kind)
@@ -305,7 +317,7 @@ def shown(fact: Fact) -> str:  # noqa: PLR0911 (one case per fact kind)
             return f"edges[{fact.name}]"
         case Unbound():
             return fact.template
-        case ObjectKnown() | NameFree() | ProfileKnown():
+        case ObjectKnown() | NameFree() | ProfileKnown() | SegmentNamed():
             return _enterprise_shown(fact)
 
 
@@ -330,7 +342,7 @@ def fact_order(fact: Fact) -> tuple[int, str]:  # noqa: PLR0911 (one case per fa
             return (4, repr(held))
         case Unbound():
             return (5, repr((fact.template, fact.binding, fact.path)))
-        case ObjectKnown() | NameFree() | ProfileKnown():
+        case ObjectKnown() | NameFree() | ProfileKnown() | SegmentNamed():
             return _enterprise_order(fact)
 
 
@@ -508,6 +520,8 @@ class Exists:
                 return self.member_holds(fact)
             case ObjectKnown() | NameFree():
                 return self.object_holds(fact)
+            case SegmentNamed():
+                return True
             case _:
                 return False
 
