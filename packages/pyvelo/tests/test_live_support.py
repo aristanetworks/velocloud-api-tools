@@ -33,12 +33,14 @@ from pyvelo.client import (
     VcoOperationError,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
+from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.schemas import edge as edge_schemas
 from pyvelo.client.schemas import enterprise as enterprise_schemas
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
+    DeleteConfiguration,
     DeleteConfigurationModule,
     EnterpriseConfigurationProfile,
     InsertConfigurationModuleBase,
@@ -50,14 +52,25 @@ from pyvelo.client.schemas.edge import (
     DeleteEdge,
 )
 from pyvelo.client.schemas.enterprise import (
+    DeleteEnterpriseNetworkSegment,
+    DeleteEnterpriseService,
+    DeleteObjectGroup,
+    EnterpriseServiceFields,
     GetEnterprise,
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
+    InsertEnterpriseNetworkSegment,
+    InsertEnterpriseService,
+    InsertObjectGroup,
+    NetworkSegmentFields,
+    UpdateEnterpriseNetworkSegment,
+    UpdateEnterpriseService,
+    UpdateObjectGroup,
 )
-from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.client.schemas.profiles import CreateProfile, GetEnterpriseConfigurations
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import RowsModifiedConfirmation
-from pyvelo.core.enums import ModelNumber
+from pyvelo.core.enums import ModelNumber, NetworkSegmentType
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.testing import (
     ModuleStore,
@@ -4091,4 +4104,298 @@ async def test_the_other_edge_role_calls_for_a_created_edge_are_refused(
     _ = await lab.client.create_edge(probe_edge())
     with pytest.raises(live.WritesRefusedError):
         _ = await getattr(lab.client, method)(role_request(method, PROBE_EDGE_ID))
+    assert role_requests(fake) == []
+
+
+SERVERS: dict[str, Any] = {"isPrivate": False, "ipv4Servers": ["192.0.2.53"]}
+ADDRESSES: list[dict[str, Any]] = [
+    {"ip": "192.0.2.0", "mask": "255.255.255.0", "rule_type": "netmask"}
+]
+FAMILIES = ["service", "object_group", "segment"]
+OBJECT_WRITE_METHODS = frozenset(
+    f"enterprise/{verb}{noun}"
+    for verb in ("insert", "update", "delete")
+    for noun in ("EnterpriseService", "ObjectGroup", "EnterpriseNetworkSegment")
+)
+
+
+def object_lab() -> FakeLab:
+    fake = hub_lab()
+    fake.store.add_object(
+        650,
+        logical_id=str(uuid.UUID(int=650)),
+        name="Global Segment",
+        type_="REGULAR",
+        object_="NETWORK_SEGMENT",
+        data={"segmentId": 0},
+    )
+    return fake
+
+
+def object_writes(fake: FakeLab) -> list[str]:
+    return [method for method, _ in fake.requests if method in OBJECT_WRITE_METHODS]
+
+
+async def insert_object(client: VcoClient, family: str, name: str) -> int:
+    if family == "service":
+        request = InsertEnterpriseService(type_="dns", name=name, data=dict(SERVERS))
+        return (await client.insert_enterprise_service(request)).id_
+    if family == "object_group":
+        group = InsertObjectGroup(
+            name=name, type_=ObjectGroupType.ADDRESS_GROUP, data=list(ADDRESSES)
+        )
+        return (await client.insert_object_group(group)).id_
+    segment = InsertEnterpriseNetworkSegment(
+        name=name,
+        type_=NetworkSegmentType.REGULAR,
+        data={"delegateToEnterprise": True, "delegateToEnterpriseProxy": False},
+    )
+    return (await client.insert_enterprise_network_segment(segment)).id_
+
+
+async def rename_object(
+    fake: FakeLab, client: VcoClient, family: str, object_id: int, name: str
+) -> None:
+    if family == "service":
+        fields = EnterpriseServiceFields(name=name, data=dict(SERVERS))
+        _ = await client.update_enterprise_service(
+            UpdateEnterpriseService(id_=object_id, update=fields)
+        )
+    elif family == "object_group":
+        _ = await client.update_object_group(
+            UpdateObjectGroup(id_=object_id, name=name, data=list(ADDRESSES))
+        )
+    else:
+        data = dict(fake.store.objects[object_id]["data"])
+        segment = NetworkSegmentFields(
+            name=name, type_=NetworkSegmentType.REGULAR, data=data
+        )
+        _ = await client.update_enterprise_network_segment(
+            UpdateEnterpriseNetworkSegment(id_=object_id, update=segment)
+        )
+
+
+async def delete_object(client: VcoClient, family: str, object_id: int) -> None:
+    if family == "service":
+        _ = await client.delete_enterprise_service(
+            DeleteEnterpriseService(id_=object_id)
+        )
+    elif family == "object_group":
+        _ = await client.delete_object_group(DeleteObjectGroup(id_=object_id))
+    else:
+        _ = await client.delete_enterprise_network_segment(
+            DeleteEnterpriseNetworkSegment(id_=object_id)
+        )
+
+
+def held_object(fake: FakeLab, family: str, name: str) -> int:
+    object_id = 800
+    kinds: dict[str, tuple[str, str]] = {
+        "service": ("dns", "NETWORK_SERVICE"),
+        "object_group": ("address_group", "PROPERTY"),
+        "segment": ("REGULAR", "NETWORK_SEGMENT"),
+    }
+    type_, object_ = kinds[family]
+    fake.store.add_object(
+        object_id,
+        logical_id=str(uuid.UUID(int=object_id)),
+        name=name,
+        type_=type_,
+        object_=object_,
+        data={"segmentId": 5} if family == "segment" else dict(SERVERS),
+    )
+    if family == "object_group":
+        fake.store.objects[object_id]["data"] = list(ADDRESSES)
+    return object_id
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_object_named_for_the_suite_is_inserted_renamed_and_deleted_by_its_id(
+    family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = object_lab()
+    lab = await opened(fake, monkeypatch)
+    run = live.run_of(lab.client)
+    object_id = await insert_object(lab.client, family, "pyvelo-it-made")
+    assert run.objects == {(family, object_id)}
+    await rename_object(fake, lab.client, family, object_id, "pyvelo-it-renamed")
+    await delete_object(lab.client, family, object_id)
+    assert run.objects == set()
+    assert [m.split("/")[1][:6] for m in object_writes(fake)] == [
+        "insert",
+        "update",
+        "delete",
+    ]
+    assert object_id not in fake.store.objects
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_object_not_named_for_the_suite_is_not_inserted(
+    family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = object_lab()
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to enterprise/insert"):
+        _ = await insert_object(lab.client, family, "lab-object")
+    assert object_writes(fake) == []
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_object_this_run_did_not_insert_is_not_renamed_or_deleted(
+    family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = object_lab()
+    object_id = held_object(fake, family, "pyvelo-it-earlier")
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to enterprise/update"):
+        await rename_object(fake, lab.client, family, object_id, "pyvelo-it-other")
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to enterprise/delete"):
+        await delete_object(lab.client, family, object_id)
+    assert object_writes(fake) == []
+    assert object_id in fake.store.objects
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_object_of_this_run_is_not_renamed_out_of_the_suite(
+    family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = object_lab()
+    lab = await opened(fake, monkeypatch)
+    object_id = await insert_object(lab.client, family, "pyvelo-it-made")
+    fake.requests.clear()
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to enterprise/update"):
+        await rename_object(fake, lab.client, family, object_id, "lab-object")
+    assert object_writes(fake) == []
+
+
+async def test_an_object_insert_of_a_test_that_is_not_marked_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = object_lab()
+    lab = await opened(fake, monkeypatch)
+    with (
+        live.writer_test(marked=False),
+        pytest.raises(live.WritesRefusedError, match=r"^a call to enterprise/insert"),
+    ):
+        _ = await insert_object(lab.client, "service", "pyvelo-it-made")
+    assert object_writes(fake) == []
+
+
+async def test_a_profile_named_for_the_suite_is_cloned_and_deleted_by_its_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = object_lab()
+    fake.store.object_store.template = 20
+    lab = await opened(fake, monkeypatch)
+    run = live.run_of(lab.client)
+    made = await lab.client.create_enterprise_profile(
+        CreateProfile(name="pyvelo-it-profile")
+    )
+    assert run.profiles == {made.id_}
+    _ = await lab.client.delete_enterprise_profile(DeleteConfiguration(id_=made.id_))
+    assert run.profiles == set()
+    assert fake.methods()[-2:] == ["cloneEnterpriseTemplate", "deleteConfiguration"]
+
+
+async def test_a_profile_not_named_for_the_suite_is_not_cloned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = object_lab()
+    fake.store.object_store.template = 20
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(
+        live.WritesRefusedError, match=r"^a call to configuration/cloneEnterprise"
+    ):
+        _ = await lab.client.create_enterprise_profile(CreateProfile(name="Branch"))
+    assert "cloneEnterpriseTemplate" not in fake.methods()
+
+
+async def test_a_profile_this_run_did_not_clone_is_not_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = object_lab()
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(
+        live.WritesRefusedError, match=r"^a call to configuration/deleteConfiguration"
+    ):
+        _ = await lab.client.delete_enterprise_profile(DeleteConfiguration(id_=20))
+    assert "deleteConfiguration" not in fake.methods()
+    assert 20 in fake.store.configurations
+
+
+async def test_an_edge_is_created_on_a_profile_this_run_cloned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = object_lab()
+    fake.store.object_store.template = 20
+    lab = await opened(fake, monkeypatch)
+    made = await lab.client.create_enterprise_profile(
+        CreateProfile(name="pyvelo-it-profile")
+    )
+    created = await lab.client.create_edge(probe_edge(profile=made.id_))
+    assert live.run_of(lab.client).edges == {created.id_}
+
+
+MARKED_EDGE = 5
+
+
+def marked_edge_lab() -> FakeLab:
+    fake = object_lab()
+    fake.store.add_edge(
+        MARKED_EDGE, logical_id=str(uuid.UUID(int=MARKED_EDGE)), name="edge-5"
+    )
+    return fake
+
+
+async def test_a_hub_role_call_for_a_marked_edge_is_sent_in_a_block_on_its_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = marked_edge_lab()
+    lab = await opened(fake, monkeypatch)
+    async with live.restoring(lab.profile_site(20, DS)):
+        _ = await lab.client.enable_edge_hub(
+            role_request("enable_edge_hub", MARKED_EDGE)
+        )
+        _ = await lab.client.disable_edge_hub(
+            role_request("disable_edge_hub", MARKED_EDGE)
+        )
+    assert role_requests(fake) == [
+        "edge/enableEdgeForEdgeHub",
+        "edge/disableEdgeForEdgeHub",
+    ]
+
+
+async def test_a_hub_role_call_for_a_marked_edge_outside_a_block_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = marked_edge_lab()
+    lab = await opened(fake, monkeypatch)
+    with pytest.raises(live.WritesRefusedError):
+        _ = await lab.client.enable_edge_hub(
+            role_request("enable_edge_hub", MARKED_EDGE)
+        )
+    assert role_requests(fake) == []
+
+
+@pytest.mark.parametrize(
+    ("edge", "request_kwargs"),
+    [
+        pytest.param(6, {}, id="edge-not-marked"),
+        pytest.param(MARKED_EDGE, {"module_id": 2}, id="another-module"),
+        pytest.param(
+            MARKED_EDGE, {"configuration_id": 21, "module_id": 7}, id="another-profile"
+        ),
+    ],
+)
+async def test_a_hub_role_call_for_an_unmarked_edge_or_another_module_is_refused(
+    edge: int, request_kwargs: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = marked_edge_lab()
+    fake.add_profile(21)
+    lab = await opened(fake, monkeypatch)
+    async with live.restoring(lab.profile_site(20, DS)):
+        with pytest.raises(live.WritesRefusedError):
+            _ = await lab.client.enable_edge_hub(
+                role_request("enable_edge_hub", edge, **request_kwargs)
+            )
     assert role_requests(fake) == []

@@ -72,11 +72,17 @@ A test that writes is marked ``live_write``. The client the suite connects
   ``list`` or ``is``. This covers a raw ``client.portal(...)`` and every other
   write method of the client (``create_edge``, ``delete_edge``, the enterprise,
   object-group and network-segment writes, the diagnostic bundles and the
-  rest). The one exception is a probe's edge: ``create_edge`` of an edge named
-  with ``pyvelo-it-`` on a profile marked as a target, ``delete_edge`` of an
-  edge that call created, and ``enable_edge_hub`` and ``disable_edge_hub`` for
-  it on a marked profile and its device settings module, outside any
-  ``restoring`` block;
+  rest). The exceptions are what this run makes and removes again, each named
+  with ``pyvelo-it-``: ``create_edge`` of an edge on a profile marked as a
+  target or one this run created; ``create_enterprise_profile`` (a clone of
+  the enterprise template); the insert of a network service, an object group
+  or a network segment; an update of one this run inserted, to a name of the
+  suite; and the delete of an edge, a profile or an object only by an ID this
+  run created. ``enable_edge_hub`` and ``disable_edge_hub`` are sent for an
+  edge this run created on a marked profile and its device settings module,
+  outside any ``restoring`` block, and for an edge marked as a target inside
+  a ``restoring`` block on the device settings module of a marked profile
+  that the call names;
 * those three writes from a test that is not marked ``live_write``, outside a
   ``restoring`` block, or to a module no open block found or inserted: the
   suite can only write what it will put back. A delete names its module by ID
@@ -253,13 +259,14 @@ if TYPE_CHECKING:
         Sequence,
     )
 
+    from pyvelo.client.schemas.configuration import DeleteConfiguration
     from pyvelo.client.schemas.edge import (
         CreateEdge,
-        CreateEdgeResult,
         DeleteEdge,
         DisableEdgeHub,
         EnableEdgeHub,
     )
+    from pyvelo.client.schemas.profiles import CreateProfile
     from pyvelo.engine.json import Json
 
 SYNTHETIC_PREFIX = "pyvelo-it-"
@@ -1141,6 +1148,37 @@ type Block = tuple[Site, int | None]
 """An open ``restoring`` block: its site, and the ID of the module it found there."""
 
 
+type ObjectFamily = Literal["service", "object_group", "segment"]
+
+OBJECT_WRITES: dict[ObjectFamily, tuple[str, str, str]] = {
+    "service": (
+        "insert_enterprise_service",
+        "update_enterprise_service",
+        "delete_enterprise_service",
+    ),
+    "object_group": (
+        "insert_object_group",
+        "update_object_group",
+        "delete_object_group",
+    ),
+    "segment": (
+        "insert_enterprise_network_segment",
+        "update_enterprise_network_segment",
+        "delete_enterprise_network_segment",
+    ),
+}
+"""The client's insert, update and delete of each family of enterprise objects."""
+
+
+def _camel(method: str) -> str:
+    first, *rest = method.split("_")
+    return first + "".join(part.capitalize() for part in rest)
+
+
+def _synthetic(name: object) -> bool:
+    return isinstance(name, str) and name.startswith(SYNTHETIC_PREFIX)
+
+
 @dataclass(frozen=True)
 class HubTarget:
     """The hub ``PYVELO_IT_HUB`` names: its kind and the ID a role call takes."""
@@ -1187,7 +1225,12 @@ class LiveRun:
     later block finds there is not known to be this run's.
     """
     target_profiles: dict[int, int] = field(default_factory=dict[int, int])
+    marked_edges: set[int] = field(default_factory=set[int])
     edges: set[int] = field(default_factory=set[int])
+    profiles: set[int] = field(default_factory=set[int])
+    objects: set[tuple[ObjectFamily, int]] = field(
+        default_factory=set[tuple[ObjectFamily, int]]
+    )
     sent: int = 0
     """How many portal calls that are not reads the client has begun: a write that
     raised with this unchanged sent nothing.
@@ -1206,25 +1249,66 @@ class LiveRun:
         if not self.open:
             raise WritesRefusedError(OUTSIDE_RESTORING)
 
-    def _may_write_edges(self) -> bool:
+    def _may_write_own(self) -> bool:
         return _writer.marked and self.access.granted
 
     def may_create_edge(self, request: CreateEdge) -> bool:
         return (
-            self._may_write_edges()
-            and isinstance(request.name, str)
-            and request.name.startswith(SYNTHETIC_PREFIX)
-            and request.configuration_id in self.target_profiles
+            self._may_write_own()
+            and _synthetic(request.name)
+            and (
+                request.configuration_id in self.target_profiles
+                or request.configuration_id in self.profiles
+            )
         )
 
     def may_delete_edge(self, request: DeleteEdge) -> bool:
-        return self._may_write_edges() and request.id_ in self.edges
+        return self._may_write_own() and request.id_ in self.edges
 
     def may_role_call_edge(self, request: EnableEdgeHub | DisableEdgeHub) -> bool:
+        return self._may_write_own() and (
+            (
+                request.id_ in self.edges
+                and self.target_profiles.get(request.configuration_id)
+                == request.module_id
+            )
+            or (
+                request.id_ in self.marked_edges
+                and self._settings_open(request.configuration_id, request.module_id)
+            )
+        )
+
+    def may_create_profile(self, request: CreateProfile) -> bool:
+        return self._may_write_own() and _synthetic(request.name)
+
+    def may_delete_profile(self, request: DeleteConfiguration) -> bool:
+        return self._may_write_own() and request.id_ in self.profiles
+
+    def may_insert_object(self, name: object) -> bool:
+        return self._may_write_own() and _synthetic(name)
+
+    def may_change_object(
+        self, family: ObjectFamily, object_id: object, name: object = MISSING
+    ) -> bool:
         return (
-            self._may_write_edges()
-            and request.id_ in self.edges
-            and self.target_profiles.get(request.configuration_id) == request.module_id
+            self._may_write_own()
+            and isinstance(object_id, int)
+            and (family, object_id) in self.objects
+            and (name is MISSING or _synthetic(name))
+        )
+
+    def _settings_open(self, configuration_id: int, module_id: int) -> bool:
+        """Whether a block is open on that device settings module of a marked profile.
+
+        The profile is found by ID, the module by the ID the block found.
+        """
+        return any(
+            site.profile
+            and site.target
+            and site.name == ConfigurationModuleName.DEVICE_SETTINGS
+            and site.configuration_id == configuration_id
+            and found == module_id
+            for site, found in self.open
         )
 
     def _covers(self, module_id: int) -> bool:
@@ -1374,14 +1458,7 @@ class LiveRun:
         self._check_may_write()
         if self.hub is None:
             raise WritesRefusedError(ROLE_CALL_NOT_ADMITTED)
-        if not any(
-            site.profile
-            and site.target
-            and site.name == ConfigurationModuleName.DEVICE_SETTINGS
-            and site.configuration_id == configuration_id
-            and found == module_id
-            for site, found in self.open
-        ):
+        if not self._settings_open(configuration_id, module_id):
             raise WritesRefusedError(ROLE_CALL_NOT_COVERED)
         if (kind, target_id) != (self.hub.kind, self.hub.id_):
             raise WritesRefusedError(ROLE_CALL_NOT_THE_HUB)
@@ -1505,8 +1582,9 @@ def check_call(method: str) -> None:
         "checks; nothing was sent; the live suite writes only module updates, "
         "inserts and deletes, and the role calls of the hub it admitted, each "
         "through the client's own methods (a delete through delete_module too) "
-        "and inside a restoring block, and the edges it creates for a probe, "
-        "so leave this call out of a live test"
+        "and inside a restoring block, and the edges, profiles and objects named "
+        "for the suite that it makes and removes, so leave this call out of a "
+        "live test"
     )
 
 
@@ -1591,38 +1669,112 @@ EDGE_PROBE_CALLS = frozenset(
 )
 
 
-def _guarded_create_edge(
-    run: LiveRun, create: Callable[..., Awaitable[CreateEdgeResult]]
-) -> Callable[..., Awaitable[CreateEdgeResult]]:
-    async def guarded(request: CreateEdge) -> CreateEdgeResult:
-        if not run.may_create_edge(request):
-            return await create(request)
+def _guarded_own[R, A](
+    original: Callable[[R], Awaitable[A]],
+    method: str,
+    admit: Callable[[R], bool],
+    made: Callable[[R, A], None],
+) -> Callable[[R], Awaitable[A]]:
+    """*original*, a write of what this run makes, sent only where *admit* says so.
+
+    A request *admit* refuses goes to the portal unchecked, which refuses it
+    with nothing sent. *made* records what an answered write made or removed.
+    """
+
+    async def guarded(request: R) -> A:
+        if not admit(request):
+            return await original(request)
         try:
-            with _sends("edge/edgeProvision"):
-                created = await create(request)
+            with _sends(method):
+                answer = await original(request)
         except VcoOperationError as exc:
             raise _redacted(exc) from None
-        run.edges.add(created.id_)
-        return created
+        made(request, answer)
+        return answer
 
     return guarded
 
 
-def _guarded_delete_edge(
-    run: LiveRun, delete: Callable[..., Awaitable[None]]
-) -> Callable[..., Awaitable[None]]:
-    async def guarded(request: DeleteEdge) -> None:
-        if not run.may_delete_edge(request):
-            await delete(request)
-            return
-        try:
-            with _sends("edge/deleteEdge"):
-                await delete(request)
-        except VcoOperationError as exc:
-            raise _redacted(exc) from None
-        run.edges.discard(request.id_)
+def _removed(answer: object) -> bool:
+    return not isinstance(answer, RowsModifiedConfirmation) or answer.rows != 0
 
-    return guarded
+
+def _new_name(request: Any) -> object:
+    fields = getattr(request, "update", request)
+    return getattr(fields, "name", MISSING)
+
+
+def _object_writes(
+    run: LiveRun, family: ObjectFamily
+) -> list[tuple[str, Callable[[Any], bool], Callable[[Any, Any], None]]]:
+    """The insert, update and delete of *family*: each admission and its record."""
+    insert, update, delete = OBJECT_WRITES[family]
+
+    def made(_: Any, answer: Any) -> None:
+        run.objects.add((family, answer.id_))
+
+    def gone(request: Any, answer: object) -> None:
+        if _removed(answer):
+            run.objects.discard((family, request.id_))
+
+    def kept(*_: object) -> None:
+        return None
+
+    return [
+        (insert, lambda request: run.may_insert_object(request.name), made),
+        (
+            update,
+            lambda request: run.may_change_object(
+                family, request.id_, _new_name(request)
+            ),
+            kept,
+        ),
+        (delete, lambda request: run.may_change_object(family, request.id_), gone),
+    ]
+
+
+def _own_writes(run: LiveRun, client: VcoClient) -> dict[str, Callable[..., Any]]:
+    """The client's writes of what this run makes, each checked before it is sent."""
+
+    def profile_gone(request: DeleteConfiguration, answer: object) -> None:
+        if _removed(answer):
+            run.profiles.discard(request.id_)
+
+    writes: list[tuple[str, str, Callable[[Any], bool], Callable[[Any, Any], None]]] = [
+        (
+            "create_edge",
+            "edge/edgeProvision",
+            run.may_create_edge,
+            lambda _, answer: run.edges.add(answer.id_),
+        ),
+        (
+            "delete_edge",
+            "edge/deleteEdge",
+            run.may_delete_edge,
+            lambda request, _: run.edges.discard(request.id_),
+        ),
+        (
+            "create_enterprise_profile",
+            "configuration/cloneEnterpriseTemplate",
+            run.may_create_profile,
+            lambda _, answer: run.profiles.add(answer.id_),
+        ),
+        (
+            "delete_enterprise_profile",
+            "configuration/deleteConfiguration",
+            run.may_delete_profile,
+            profile_gone,
+        ),
+    ]
+    for family in OBJECT_WRITES:
+        writes += [
+            (name, f"enterprise/{_camel(name)}", admit, done)
+            for name, admit, done in _object_writes(run, family)
+        ]
+    return {
+        name: _guarded_own(getattr(client, name), method, admit, done)
+        for name, method, admit, done in writes
+    }
 
 
 async def admit_hub(
@@ -1885,8 +2037,7 @@ def run_of(client: VcoClient) -> LiveRun:
     attributes["delete_configuration_module"] = _guarded_delete(
         run, client.delete_configuration_module
     )
-    attributes["create_edge"] = _guarded_create_edge(run, client.create_edge)
-    attributes["delete_edge"] = _guarded_delete_edge(run, client.delete_edge)
+    attributes.update(_own_writes(run, client))
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
         attributes[name] = _guarded_role_call(run, getattr(client, name), method, kind)
@@ -1925,10 +2076,12 @@ async def discover_lab(client: VcoClient, enterprise_id: int | None) -> Lab:
         )
         if settings is not None:
             run.target_profiles[entry.profile_id] = settings.id_
+    layouts = await discover_layouts(client, enterprise_id)
+    run.marked_edges = {layout.edge_id for layout in layouts if layout.target}
     return Lab(
         client=client,
         enterprise_id=enterprise_id,
-        layouts=await discover_layouts(client, enterprise_id),
+        layouts=layouts,
         profiles=profiles,
     )
 
