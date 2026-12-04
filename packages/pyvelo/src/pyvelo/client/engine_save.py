@@ -3,7 +3,7 @@
 import contextlib
 import copy
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Final, Literal, cast, final
 
 from pydantic import MISSING
@@ -104,7 +104,7 @@ class SlicePlan:
     """A planned save of a document: the row plan and the module it is read against."""
 
     row: RowPlan
-    module: AnyStoredModule
+    module: AnyStoredModule = field(repr=False)
 
     @property
     def findings(self) -> tuple[Finding, ...]:

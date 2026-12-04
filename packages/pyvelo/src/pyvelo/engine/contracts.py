@@ -83,10 +83,10 @@ class RowPlan:
     rows: RowsPlanned
     repairs: tuple[Repair, ...]
     change: Change | None = None
-    refs: dict[str, Json] | None = None
+    refs: dict[str, Json] | None = field(default=None, repr=False)
     findings: tuple[Finding, ...] = ()
-    dropped: tuple[tuple[RowKey, Json], ...] = ()
-    built: tuple[tuple[RowKey, Json], ...] = ()
+    dropped: tuple[tuple[RowKey, Json], ...] = field(default=(), repr=False)
+    built: tuple[tuple[RowKey, Json], ...] = field(default=(), repr=False)
     read: RowRead | None = None
 
 
@@ -113,7 +113,7 @@ def _both_changed(root: Object, clashes: tuple[Clash, ...]) -> DocumentError:
 
 @dataclass(frozen=True, slots=True)
 class _Rows:
-    refs: dict[str, Json] | None
+    refs: dict[str, Json] | None = field(repr=False)
     refused: tuple[Finding, ...]
     dropped: tuple[tuple[RowKey, Json], ...]
     built: tuple[tuple[RowKey, Json], ...]
@@ -271,7 +271,7 @@ class ModuleStep:
     id: Json
     version: Json
     data: Json = field(repr=False)
-    refs: dict[str, Json] | None
+    refs: dict[str, Json] | None = field(repr=False)
     insert: bool
 
 

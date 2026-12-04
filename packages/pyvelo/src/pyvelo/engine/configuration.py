@@ -56,7 +56,7 @@ class Unit:
     id: int | None
     version: Json
     raw: Json = field(repr=False)
-    refs: Mapping[str, Json]
+    refs: Mapping[str, Json] = field(repr=False)
 
 
 def _root(module: str) -> Object:

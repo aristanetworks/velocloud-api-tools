@@ -1,10 +1,13 @@
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from engine_save_support import world
+from pyvelo.client.engine_save import plan_module_document
+from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.config import ConfigPipeline
+from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.secrets import MASK
 from pyvelo.testing import MockVcoClient
-from refs_helpers import CONFIG, DS_ID
+from refs_helpers import AUTH, CONFIG, DS_ID
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.root import EdgeSnmp
@@ -69,3 +72,48 @@ async def test_a_mask_in_a_document_is_no_edit() -> None:
     assert [(s["community"], s["enabled"]) for s in snmp_sent(client)] == [
         (STORED, False)
     ]
+
+
+RADIUS: Final = "r4dius-shared"
+
+
+def with_radius() -> MockVcoClient:
+    row = {
+        "id": 9703,
+        "configurationId": CONFIG,
+        "moduleId": DS_ID,
+        "enterpriseObjectId": 703,
+        "ref": "deviceSettings:authentication",
+        "logicalId": AUTH,
+        "name": "radius-1",
+        "type": "authentication",
+        "object": "NETWORK_SERVICE",
+        "data": {"sharedSecret": RADIUS},
+    }
+    return with_snmp(world(ds_refs={"deviceSettings:authentication": row}))
+
+
+async def test_no_ref_row_secret_is_in_the_state_the_plan_or_the_result() -> None:
+    client = with_radius()
+    pipeline = ConfigPipeline(client)
+    loaded = await pipeline.load_profile(CONFIG)
+    async with pipeline.edit(loaded) as draft:
+        snmp = cast("EdgeSnmp", draft.device_settings.snmp)
+        snmp.v2c.enabled = False
+    state = draft.state
+    assert state is not None
+    planned = pipeline.plan(state)
+    result = await pipeline.save(state)
+    assert result.ok
+    assert [s.step.refs for s in result.sent if isinstance(s.step, ModuleStep)] != []
+    shown = [repr(loaded), repr(state), repr(planned), repr(result)]
+    assert [s for s in shown if RADIUS in s] == []
+
+
+async def test_no_ref_row_secret_is_in_a_module_document_plan() -> None:
+    document: Json = {"snmp": {"snmpv2c": {"enabled": False}}}
+    planned = await plan_module_document(
+        with_radius(), ModuleTarget(profile_id=CONFIG), "deviceSettings", document
+    )
+    assert planned.row.changed
+    assert RADIUS not in repr(planned)

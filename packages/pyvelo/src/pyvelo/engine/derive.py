@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
@@ -59,9 +60,9 @@ class RowsPlanned:
 
 @dataclass(frozen=True, slots=True)
 class RowsSent:
-    rows: dict[str, Json]
-    dropped: tuple[tuple[RowKey, Json], ...]
-    built: tuple[tuple[RowKey, Json], ...] = ()
+    rows: dict[str, Json] = dataclasses.field(repr=False)
+    dropped: tuple[tuple[RowKey, Json], ...] = dataclasses.field(repr=False)
+    built: tuple[tuple[RowKey, Json], ...] = dataclasses.field(default=(), repr=False)
 
 
 def _at_level(row: RefRow, layer: str | None) -> bool:
