@@ -7,7 +7,6 @@ from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import (
     Additive,
-    ByFlag,
     Default,
     Inheritable,
     Layered,
@@ -18,6 +17,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import FixedList, KeyField
 from pyvelo.core.layers import L
+from pyvelo.engine.annotations import Flag, Layering
 
 from .common import CosMappingInputType
 from .rule import QosRule
@@ -93,7 +93,7 @@ class QosSegment(Layered[L]):
     ] = kind_default(MISSING)
     cos_mapping: Annotated[
         Inheritable[CosMapping],
-        ByFlag("override", presence_wins=True),
+        Layering("inheritable", Flag("override", presence_wins=True)),
         Default(factory=CosMapping),
     ] = Field(default=...)
     web_proxy: Unconverted[WebProxy | MISSING] = kind_default(MISSING)

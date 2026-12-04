@@ -3,7 +3,7 @@
 ``profile_false_wins`` is how the VCO combines ``firewall_enabled`` across layers.
 """
 
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any
 
 from pydantic import Field, PrivateAttr
 
@@ -18,18 +18,16 @@ from pyvelo.client.models.configuration.profile_segments import template_default
 from pyvelo.core import (
     Alias,
     Authority,
-    ByPresence,
     Default,
     Inheritable,
     Layered,
-    MemberOf,
     Unconverted,
     VcoModel,
     kind_default,
 )
 from pyvelo.core.fields import DefaultingScalar, KeyField
 from pyvelo.core.layers import L
-from pyvelo.core.owned import OwnedGroup
+from pyvelo.engine.annotations import Layering, Member, Presence
 
 from .rules import FirewallInboundRule, FirewallInboundRuleV6
 from .security_features import NetworkProtectionSettings, SecurityFeatureSettings
@@ -87,7 +85,7 @@ class FirewallData(Layered[L]):
     firewall_enabled: Annotated[
         Inheritable[bool],
         Alias("firewall_enabled"),
-        ByPresence(),
+        Layering("inheritable", Presence(null_inherits=True)),
         Default(True),
         Authority(profile_false_wins),
     ] = Field(default=...)
@@ -107,7 +105,7 @@ class FirewallData(Layered[L]):
     syslog_forwarding: Annotated[
         Inheritable[Annotated[bool, DefaultingScalar(bool, default=False)]],
         Alias("syslog_forwarding"),
-        ByPresence(),
+        Layering("inheritable", Presence(null_inherits=True)),
         Default(False),
     ] = Field(default=...)
 
@@ -116,28 +114,28 @@ class FirewallData(Layered[L]):
             Annotated[bool | None, DefaultingScalar(bool | None, default=None)]
         ],
         Alias("firewall_logging_enabled"),
-        ByPresence(),
+        Layering("inheritable", Presence(null_inherits=True)),
         Default(False),
     ] = Field(default=...)
     atp_enabled: Annotated[
         Inheritable[Annotated[bool, DefaultingScalar(bool, default=False)]],
         Alias("atp_enabled"),
-        ByPresence(),
-        MemberOf("atp"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("atp", anchor=True),
         Default(False),
     ] = Field(default=...)
     stateful_firewall_enabled: Annotated[
         Inheritable[Annotated[bool, DefaultingScalar(bool, default=True)]],
         Alias("stateful_firewall_enabled"),
-        ByPresence(),
-        MemberOf("stateful"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("stateful"),
         Default(False),
     ] = Field(default=...)
 
     security_features: Annotated[
         Inheritable[SecurityFeatureSettings],
-        ByPresence(),
-        MemberOf("atp"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("atp"),
         Default(
             factory=template_default(
                 SecurityFeatureSettings, "firewall", "securityFeatures"
@@ -147,14 +145,14 @@ class FirewallData(Layered[L]):
 
     services: Annotated[
         Inheritable[FirewallServices],
-        ByPresence(),
+        Layering("inheritable", Presence(null_inherits=True)),
         Default(factory=template_default(FirewallServices, "firewall", "services")),
     ] = Field(default=...)
 
     network_protection_settings: Annotated[
         Inheritable[NetworkProtectionSettings],
-        ByPresence(),
-        MemberOf("network_protection"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("network_protection", anchor=True),
         Default(
             factory=template_default(
                 NetworkProtectionSettings, "firewall", "networkProtectionSettings"
@@ -163,8 +161,8 @@ class FirewallData(Layered[L]):
     ] = Field(default=...)
     network_protection_settings_v6: Annotated[
         Inheritable[NetworkProtectionSettings],
-        ByPresence(),
-        MemberOf("network_protection"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("network_protection"),
         Default(
             factory=template_default(
                 NetworkProtectionSettings, "firewall", "networkProtectionSettingsV6"
@@ -174,8 +172,8 @@ class FirewallData(Layered[L]):
 
     stateful_firewall_settings: Annotated[
         Inheritable[StatefulFirewallSettings],
-        ByPresence(),
-        MemberOf("stateful"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("stateful", anchor=True),
         Default(
             factory=template_default(
                 StatefulFirewallSettings, "firewall", "statefulFirewallSettings"
@@ -184,24 +182,14 @@ class FirewallData(Layered[L]):
     ] = Field(default=...)
     stateful_firewall_settings_v6: Annotated[
         Inheritable[StatefulFirewallSettings],
-        ByPresence(),
-        MemberOf("stateful"),
+        Layering("inheritable", Presence(null_inherits=True)),
+        Member("stateful"),
         Default(
             factory=template_default(
                 StatefulFirewallSettings, "firewall", "statefulFirewallSettingsV6"
             )
         ),
     ] = Field(default=...)
-
-    stateful: ClassVar[OwnedGroup] = OwnedGroup(
-        "stateful", anchor="stateful_firewall_settings", bundle=StatefulLocal
-    )
-    network_protection: ClassVar[OwnedGroup] = OwnedGroup(
-        "network_protection",
-        anchor="network_protection_settings",
-        bundle=NetworkProtectionLocal,
-    )
-    atp: ClassVar[OwnedGroup] = OwnedGroup("atp", anchor="atp_enabled", bundle=AtpLocal)
 
     _profile_segments: list[dict[str, Any]] | None = PrivateAttr(default=None)
 

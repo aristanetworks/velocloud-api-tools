@@ -116,7 +116,7 @@ async def test_a_qos_rule_set_local_on_an_edge_plans_the_pinned_write() -> None:
     client, target = world(), TARGETS["edge"]
     async with edit_configuration(client, target) as draft:
         qos = cast("QosData[Edge]", draft.qos)
-        _ = qos.service_rate_limit.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
+        _ = qos.service_rate_limit.localize()
         assert draft.profile is not None
         assert draft.profile.qos.service_rate_limit.value == 1
     pinned: Any = {

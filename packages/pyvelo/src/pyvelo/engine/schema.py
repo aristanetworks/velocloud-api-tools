@@ -75,7 +75,6 @@ from pyvelo.core import (
 )
 from pyvelo.core import fields as markers
 from pyvelo.core import layers as core_layers
-from pyvelo.core import owned as core_owned
 from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
@@ -89,10 +88,8 @@ from pyvelo.engine.annotations import (
     Annotation,
     Check,
     Default,
-    Encoding,
     FixedList,
     FixedOnceStored,
-    Flag,
     HubRole,
     InheritedItems,
     Json,
@@ -105,7 +102,6 @@ from pyvelo.engine.annotations import (
     Names,
     NewItemId,
     OwnOrder,
-    Presence,
     Provides,
     RefersTo,
     RefRow,
@@ -237,12 +233,23 @@ class Object:
 
     @functools.cached_property
     def groups(self) -> tuple[Group, ...]:
-        layered = cast("type[Layered[Any]]", self.cls)
+        members: dict[str, list[str]] = {}
+        anchors: dict[str, list[str]] = {}
+        for field in self.fields:
+            for member in field.annotations:
+                if isinstance(member, Member):
+                    members.setdefault(member.group, []).append(field.attr)
+                    if member.anchor:
+                        anchors.setdefault(member.group, []).append(field.attr)
+        where = f"{self.cls.__module__}.{self.cls.__qualname__}"
+        for name in members:
+            if len(anchors.get(name, ())) != 1:
+                raise SchemaError(
+                    f"{where}: the group {name!r} needs one anchor member"
+                )
         return tuple(
-            Group(group.name, group.anchor, group.members(layered))
-            for group in sorted(
-                core_owned.groups_of(self.cls).values(), key=lambda g: g.name
-            )
+            Group(name, anchors[name][0], tuple(members[name]))
+            for name in sorted(members)
         )
 
     @functools.cached_property
@@ -377,9 +384,6 @@ def _read_field(cls: type[BaseModel], attr: str, fi: FieldInfo) -> Field:
 
 
 _LAYERED_ONLY: tuple[type, ...] = (
-    core_owned.ByPresence,
-    core_owned.ByFlag,
-    core_owned.MemberOf,
     core_layers.Default,
     core_layers.Authority,
 )
@@ -609,30 +613,31 @@ def _own_default(cls: type[VcoModel], attr: str, fi: FieldInfo) -> Default | Non
     )
 
 
-def _encoding(cls: type[VcoModel], attr: str, found: object) -> Encoding | None:
-    match found:
-        case core_owned.ByPresence():
-            return Presence(null_inherits=True)
-        case core_owned.ByFlag(flag=flag, inherit_as=factory, presence_wins=wins):
-            inherit = None if factory is None else _dump(cls, attr, factory())
-            return Flag(flag, wins, inherit_as=inherit)
-        case None:
-            return None
-        case _:
-            where = f"{cls.__module__}.{cls.__qualname__}.{attr}"
-            raise SchemaError(f"{where}: unknown encoding {found!r}")
+def _layering(
+    where: str, kind: core_layers.Kind, found: tuple[object, ...]
+) -> Layering:
+    written = [m for m in found if isinstance(m, Layering)]
+    if len(written) > 1:
+        raise SchemaError(f"{where}: more than one Layering")
+    layering = written[0] if written else Layering(kind.value)
+    if layering.kind != kind.value:
+        raise SchemaError(
+            f"{where}: Layering({layering.kind!r}) on a field of kind {kind.value!r}"
+        )
+    if (layering.encoding is None) == (kind is core_layers.Kind.INHERITABLE):
+        raise SchemaError(
+            f"{where}: an encoding is declared for an inheritable field and only there"
+        )
+    return layering
 
 
-def _layered_annotations(
-    cls: type[VcoModel], attr: str, fi: FieldInfo
-) -> list[Annotation]:
+def _layered_annotations(fi: FieldInfo, where: str) -> list[Annotation]:
     found = field_kind(fi)
-    out: list[Annotation] = [
-        Layering(found.kind.value, _encoding(cls, attr, found.encoding))
-    ]
-    out.extend(
-        Member(m.group) for m in found.metadata if isinstance(m, core_owned.MemberOf)
-    )
+    out: list[Annotation] = [_layering(where, found.kind, found.metadata)]
+    members = [m for m in found.metadata if isinstance(m, Member)]
+    if members and found.kind is not core_layers.Kind.INHERITABLE:
+        raise SchemaError(f"{where}: Member on a field that is not inheritable")
+    out.extend(members)
     out.extend(
         Resolve(m.rule.__qualname__, m.rule)
         for m in found.metadata
@@ -744,11 +749,14 @@ def _level_default(
     return _dump(cls, attr, value), False
 
 
-def _written_annotations(fi: FieldInfo, where: str, node: Node) -> list[Annotation]:
+def _written_annotations(
+    fi: FieldInfo, where: str, node: Node, *, layered: bool
+) -> list[Annotation]:
+    read_by_layering = (Layering, Member) if layered else ()
     out = [
         cast("Annotation", m)
         for m in field_kind(fi).metadata
-        if isinstance(m, tuple(OWNERS))
+        if isinstance(m, tuple(OWNERS)) and not isinstance(m, read_by_layering)
     ]
     if any(isinstance(m, OwnOrder) for m in out) and not isinstance(node, List):
         raise SchemaError(f"{where}: OwnOrder on a field that is not a list")
@@ -765,7 +773,7 @@ def _annotations(
     own = _own_default(cls, attr, fi)
     out: list[Annotation] = []
     if layered:
-        out.extend(_layered_annotations(cls, attr, fi))
+        out.extend(_layered_annotations(fi, where))
     else:
         out.extend(_legacy_annotations(cls, attr, fi, own))
     if own is not None:
@@ -778,7 +786,7 @@ def _annotations(
     out.extend(ENGINE_CHECKS.get((cls, attr), ()))
     out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
     out.extend(_read_markers(_MARKER_READERS, fi))
-    out.extend(_written_annotations(fi, where, node))
+    out.extend(_written_annotations(fi, where, node, layered=layered))
     return tuple(out)
 
 

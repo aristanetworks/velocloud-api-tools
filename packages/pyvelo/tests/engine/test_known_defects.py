@@ -1001,7 +1001,7 @@ def test_a_pinned_qos_object_holding_an_unknown_key_reads_back() -> None:
     }
     profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
     with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
-        _ = qos.qoe.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
+        _ = qos.qoe.localize()
     reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, profile)
 
 
@@ -1015,7 +1015,7 @@ def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
     raw: Json = {"services": {"localUi": {"enabled": False, "__extra_0": None}}}
     profile: Json = {"services": {}}
     with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile) as (fw, d):
-        _ = fw.services.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
+        _ = fw.services.localize()
     reads_back(d, UnitKey("firewall", "edge"), FirewallData[Edge], raw, profile)
 
 
@@ -1100,7 +1100,7 @@ def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin() -> None:
     profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
     with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (q, d):
         segment = items(q.segments)["1"]
-        segment.cos_mapping.localize()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
+        segment.cos_mapping.localize()
         segment.segment.segment_id = 1
     c6_holds(d, UnitKey("QOS", "edge"), schema_of(QosData[Edge]), raw, profile)
 

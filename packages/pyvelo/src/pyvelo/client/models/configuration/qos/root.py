@@ -12,9 +12,10 @@ from pyvelo.client.models.configuration.common import (
     profile_segment_name,
 )
 from pyvelo.client.models.configuration.profile_segments import template_default
-from pyvelo.core import ByPresence, Default, Inheritable, Layered, VcoModel
+from pyvelo.core import Default, Inheritable, Layered, VcoModel
 from pyvelo.core.fields import KeyField
 from pyvelo.core.layers import L
+from pyvelo.engine.annotations import Layering, Presence
 
 from .common import ServiceRateLimitInputType
 from .qoe import QoeSettings
@@ -42,12 +43,12 @@ class QosData(Layered[L]):
     ] = Field(default_factory=list)
     service_rate_limit: Annotated[
         Inheritable[ServiceRateLimit],
-        ByPresence(),
+        Layering("inheritable", Presence(null_inherits=True)),
         Default(factory=template_default(ServiceRateLimit, "QOS", "serviceRateLimit")),
     ] = Field(default=...)
     qoe: Annotated[
         Inheritable[QoeSettings],
-        ByPresence(),
+        Layering("inheritable", Presence(null_inherits=True)),
         Default(factory=template_default(QoeSettings, "QOS", "qoe")),
     ] = Field(default=...)
 

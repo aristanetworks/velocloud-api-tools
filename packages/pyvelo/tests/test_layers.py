@@ -6,10 +6,9 @@ The field kinds and their carriers, display defaults and ``field_kind``.
 from typing import Annotated, Any, get_origin
 
 import pytest
-from layered_models import Mod, Rule, Seg, Settings, mod_json
+from layered_models import PRESENT, Mod, Rule, Seg, Settings, mod_json
 from pydantic import MISSING, Field, TypeAdapter
 from pyvelo.core import (
-    ByPresence,
     Composed,
     ConfigContext,
     Default,
@@ -58,16 +57,11 @@ def test_edge_inheritable_holds_owned() -> None:
     mod = Mod[Edge].model_validate({"segments": [], "enabled": False})
     assert mod.enabled == Owned(False)
     assert mod.level == Owned(MISSING)
-    assert mod.level.is_local is False
-    assert mod.enabled.is_local is True
-    assert mod.enabled.local is False
 
 
 def test_edge_owned_with_a_stored_null_is_not_local() -> None:
     mod = Mod[Edge].model_validate(mod_json(level=None))
     assert mod.level.stored is None
-    assert mod.level.is_local is False
-    assert mod.level.local is MISSING
 
 
 def test_edge_inheritable_validates_its_inner_type() -> None:
@@ -254,9 +248,6 @@ def test_field_kind_unwraps_each_kind() -> None:
         found = field_kind(fields[name])
         assert found.kind is kind, name
         assert found.inner_type == inner, name
-    assert isinstance(field_kind(fields["enabled"]).encoding, ByPresence)
-    assert field_kind(fields["segments"]).encoding is None
-    assert field_kind(fields["edge_note"]).encoding is None
     defaults = [
         m for m in field_kind(fields["enabled"]).metadata if isinstance(m, Default)
     ]
@@ -286,14 +277,14 @@ def test_field_kind_finds_a_marker_inside_the_kind() -> None:
             Inheritable[
                 Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)]
             ],
-            ByPresence(),
+            PRESENT,
             Default(0),
         ] = Field(default=...)
 
     found = field_kind(Holder.model_fields["port"])
     assert found.inner_type is int
     assert any(isinstance(m, Resolvable) for m in found.metadata)
-    assert isinstance(found.metadata[0], ByPresence)  # the outer metadata comes first
+    assert found.metadata[0] is PRESENT
 
 
 def test_a_default_is_fresh_each_time() -> None:
@@ -310,22 +301,17 @@ def test_a_default_is_fresh_each_time() -> None:
         _ = Default(1, factory=int)
 
 
-def test_every_inheritable_needs_one_default_and_one_encoding() -> None:
+def test_every_inheritable_needs_one_default() -> None:
     with pytest.raises(TypeError, match=r"Bad\.flag.*Default"):
 
         class Bad(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            flag: Annotated[Inheritable[bool], ByPresence()] = Field(default=...)
-
-    with pytest.raises(TypeError, match=r"Bad2\.flag.*encoding"):
-
-        class Bad2(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            flag: Annotated[Inheritable[bool], Default(True)] = Field(default=...)
+            flag: Annotated[Inheritable[bool], PRESENT] = Field(default=...)
 
     with pytest.raises(TypeError, match=r"Bad3\.flag.*Default"):
 
         class Bad3(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
             flag: Annotated[
-                Inheritable[bool], ByPresence(), Default(True), Default(False)
+                Inheritable[bool], PRESENT, Default(True), Default(False)
             ] = Field(default=...)
 
 

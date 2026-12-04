@@ -12,17 +12,28 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentOspf,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.core import ByPresence, EdgeLocal, Layered, VcoModel, get_key_spec
+from pyvelo.client.models.configuration.qos.segment import QosSegment
+from pyvelo.core import (
+    Authority,
+    EdgeLocal,
+    Inheritable,
+    Layered,
+    VcoModel,
+    get_key_spec,
+)
+from pyvelo.core import Default as DisplayDefault
 from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
     AlsoChanges,
     Default,
     Equivalent,
+    Flag,
     Layering,
     LegacyContextDefault,
     LegacyEdgeLocal,
     LegacyNormalizer,
     LegacyOverrideFlag,
+    Member,
     OwnOrder,
     Presence,
     Readded,
@@ -56,10 +67,103 @@ def test_an_inheritable_field_has_its_layering_and_display_default() -> None:
     assert field.annotation(Default) is not None
 
 
-def test_the_stateful_group_and_its_members() -> None:
-    groups = {g.name: g for g in schema_of(FirewallData).groups}
-    assert groups["stateful"].anchor == "stateful_firewall_settings"
-    assert "stateful_firewall_enabled" in groups["stateful"].members
+def test_the_firewall_groups_have_their_anchors_and_members() -> None:
+    groups = {g.name: (g.anchor, g.members) for g in schema_of(FirewallData).groups}
+    assert groups == {
+        "atp": ("atp_enabled", ("atp_enabled", "security_features")),
+        "network_protection": (
+            "network_protection_settings",
+            ("network_protection_settings", "network_protection_settings_v6"),
+        ),
+        "stateful": (
+            "stateful_firewall_settings",
+            (
+                "stateful_firewall_enabled",
+                "stateful_firewall_settings",
+                "stateful_firewall_settings_v6",
+            ),
+        ),
+    }
+
+
+def test_the_qos_layering_is_as_declared() -> None:
+    assert schema_of(QosData).field("qoe").annotation(Layering) == _PRESENT
+    cos = schema_of(QosSegment).field("cos_mapping").annotation(Layering)
+    assert cos == Layering("inheritable", Flag("override", presence_wins=True))
+
+
+_PRESENT = Layering("inheritable", Presence(null_inherits=True))
+
+
+def _layered(**fields: object) -> type[Layered[Edge]]:
+    return cast(
+        "type[Layered[Edge]]",
+        type(
+            "_Declared",
+            (Layered[Edge],),
+            {
+                "__annotations__": dict(fields),
+                **{name: Field(default=...) for name in fields},
+            },
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        (
+            {
+                "x": Annotated[
+                    Inheritable[bool], _PRESENT, Member("g"), DisplayDefault(False)
+                ]
+            },
+            r"group 'g' needs one anchor",
+        ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[bool],
+                    _PRESENT,
+                    Member("g", anchor=True),
+                    DisplayDefault(False),
+                ],
+                "y": Annotated[
+                    Inheritable[bool],
+                    _PRESENT,
+                    Member("g", anchor=True),
+                    DisplayDefault(False),
+                ],
+            },
+            r"group 'g' needs one anchor",
+        ),
+        (
+            {"x": Annotated[int, Member("g", anchor=True)]},
+            r"_Declared\.x: Member on a field that is not inheritable",
+        ),
+        (
+            {"x": Annotated[Inheritable[bool], DisplayDefault(False)]},
+            r"_Declared\.x: an encoding is declared for an inheritable field",
+        ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[bool], Layering("edge_only"), DisplayDefault(False)
+                ]
+            },
+            r"_Declared\.x: Layering\('edge_only'\) on a field of kind 'inheritable'",
+        ),
+        (
+            {"x": Annotated[int, Layering("structural", Presence())]},
+            r"_Declared\.x: an encoding is declared for an inheritable field",
+        ),
+    ],
+)
+def test_a_layering_declaration_that_is_wrong_is_refused(
+    fields: dict[str, object], message: str
+) -> None:
+    with pytest.raises(SchemaError, match=message):
+        _ = schema_of(_layered(**fields)).groups
 
 
 def test_authority_becomes_resolve() -> None:
@@ -134,7 +238,7 @@ class _LegacyOnLayered(Layered[Edge]):
 
 
 class _LayeredOnPlain(VcoModel):
-    value: Annotated[bool, ByPresence()] = False
+    value: Annotated[bool, Authority(lambda _: True)] = False
 
 
 class _UnknownCoreMarker(VcoModel):
@@ -151,7 +255,7 @@ def test_a_legacy_marker_on_a_layered_class_is_refused() -> None:
 
 
 def test_a_layered_marker_on_a_plain_class_is_refused() -> None:
-    with pytest.raises(SchemaError, match=r"_LayeredOnPlain\.value: ByPresence"):
+    with pytest.raises(SchemaError, match=r"_LayeredOnPlain\.value: Authority"):
         _ = schema_of(_LayeredOnPlain).fields
 
 

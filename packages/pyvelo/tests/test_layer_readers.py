@@ -33,7 +33,6 @@ from pyvelo.client.operations.edge import (
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import (
     Additive,
-    ByPresence,
     ConfigContext,
     ContextDefault,
     Default,
@@ -83,9 +82,12 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import L, unwrap
+from pyvelo.engine.annotations import Layering, Presence
 from pyvelo.testing import make_module_json
 
 from ._type_support import SegmentResolverFactory
+
+_PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
 PROFILE_LEVEL = ConfigContext.PROFILE
 EDGE_LEVEL = ConfigContext.EDGE
@@ -188,12 +190,12 @@ class _Inside(Layered[L]):
         Inheritable[
             Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)]
         ],
-        ByPresence(),
+        _PRESENT,
         Default(0),
     ] = Field(default=...)
-    address: Annotated[
-        Inheritable[_Address], ByPresence(), Default(factory=_Address)
-    ] = Field(default=...)
+    address: Annotated[Inheritable[_Address], _PRESENT, Default(factory=_Address)] = (
+        Field(default=...)
+    )
     named: Additive[Annotated[list[_Named], KeyField("name")]] = kind_default(
         factory=list
     )
@@ -320,7 +322,7 @@ def _not_negative(value: int) -> int:
 
 
 class _Guarded(Layered[L]):
-    level: Annotated[Inheritable[int], ByPresence(), Default(0)] = Field(default=...)
+    level: Annotated[Inheritable[int], _PRESENT, Default(0)] = Field(default=...)
 
     @field_validator("level", mode="before")
     @classmethod
@@ -345,7 +347,7 @@ def test_a_validator_that_would_see_an_owned_is_refused_at_class_creation(
     with pytest.raises(TypeError, match=rf"Refused\.level.*{mode} field validator"):
 
         class Refused(Layered[L]):  # pyright: ignore[reportUnusedClass]
-            level: Annotated[Inheritable[int], ByPresence(), Default(0)] = Field(
+            level: Annotated[Inheritable[int], _PRESENT, Default(0)] = Field(
                 default=...
             )
             _check = field_validator("level", mode=mode)(function)  # pyright: ignore[reportArgumentType, reportCallIssue, reportUnknownVariableType, reportUnannotatedClassAttribute]
@@ -372,7 +374,7 @@ def test_a_validator_marker_outside_the_kind_is_refused_at_class_creation(
         class Refused(Layered[L]):  # pyright: ignore[reportUnusedClass]
             level: Annotated[
                 Inheritable[int],
-                ByPresence(),
+                _PRESENT,
                 Default(0),
                 marker(function),  # pyright: ignore[reportArgumentType]
             ] = Field(default=...)
@@ -380,7 +382,7 @@ def test_a_validator_marker_outside_the_kind_is_refused_at_class_creation(
     # A before validator is allowed there, and runs on the raw value on every layer.
     class Allowed(Layered[L]):
         level: Annotated[
-            Inheritable[int], ByPresence(), Default(0), BeforeValidator(int)
+            Inheritable[int], _PRESENT, Default(0), BeforeValidator(int)
         ] = Field(default=...)
 
     assert Allowed[Edge].model_validate({"level": "3"}).level.stored == 3
@@ -390,7 +392,7 @@ def test_a_validator_marker_outside_the_kind_is_refused_at_class_creation(
 class _AfterInside(Layered[L]):
     level: Annotated[
         Inheritable[Annotated[int, AfterValidator(_not_negative)]],
-        ByPresence(),
+        _PRESENT,
         Default(0),
     ] = Field(default=...)
 

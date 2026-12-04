@@ -7,9 +7,11 @@ server returns for an edge; read only). One declaration gives all four::
 
     class Data(Layered[L]):
         segments: Annotated[list[Seg[L]], KeyField("segment.name")]
-        enabled: Annotated[Inheritable[bool], ByPresence(), Default(True)] = Field(
-            default=...
-        )
+        enabled: Annotated[
+            Inheritable[bool],
+            Layering("inheritable", Presence(null_inherits=True)),
+            Default(True),
+        ] = Field(default=...)
 
 ``Data[Edge]`` holds ``Owned[bool]`` in ``enabled``, ``Data[Profile]`` a
 ``bool``. The field *kind* (``Inheritable``, ``EdgeOnly``, ``ProfileOnly``,
@@ -71,13 +73,7 @@ from pydantic_core import CoreSchema, core_schema
 
 from .base import JsonObject, VcoModel, same_state, wire_name
 from .fields import ConfigContext
-from .owned import (
-    ByFlag,
-    ByPresence,
-    Encoding,
-    Owned,
-    check_groups,
-)
+from .owned import Owned
 from .owned import unwrap as unwrap  # noqa: PLC0414 (re-exported: it is defined beside Owned, which base imports)
 
 
@@ -139,7 +135,7 @@ class Kind(StrEnum):
 class FieldKind(NamedTuple):
     """What ``field_kind`` finds in a field.
 
-    That is its kind, the type it holds, its encoding and its markers.
+    That is its kind, the type it holds and its markers.
     """
 
     kind: Kind
@@ -148,7 +144,6 @@ class FieldKind(NamedTuple):
 
     For a structural field, the annotation.
     """
-    encoding: Encoding | None
     metadata: tuple[object, ...]
     """The field's own metadata, then the metadata inside the kind's type argument."""
 
@@ -166,7 +161,7 @@ class Default:
     display default, and the field is then not in ``model_fields_set``; on the
     edge layer an absent key is an ``Owned`` with nothing stored.
 
-    Usage: ``Annotated[Inheritable[bool], ByPresence(), Default(True)]``
+    Usage: ``Annotated[Inheritable[bool], Layering(...), Default(True)]``
     """
 
     __slots__ = ("_factory", "_value")
@@ -229,7 +224,7 @@ class Authority:
     It is the VCO's own rule for a few fields: the effective ``firewall_enabled``
     is ``false`` whenever the profile's is. Only the effective view reads it.
 
-    Usage: ``Annotated[Inheritable[bool], ByPresence(), Default(True),
+    Usage: ``Annotated[Inheritable[bool], Layering(...), Default(True),
     Authority(lambda profile_value: profile_value is False)]``
     """
 
@@ -563,7 +558,7 @@ def _without_annotated(annotation: object) -> tuple[object, tuple[object, ...]]:
 
 
 def field_kind(field_info: FieldInfo) -> FieldKind:
-    """What kind a field is, the type it holds, its encoding and its markers.
+    """What kind a field is, the type it holds and its markers.
 
     Every reader of ``FieldInfo.annotation`` and ``FieldInfo.metadata`` of a
     ``Layered`` model goes through here: ``model_fields[name].annotation`` is
@@ -588,8 +583,7 @@ def field_kind(field_info: FieldInfo) -> FieldKind:
         inner_type, inner_metadata = annotation, ()
         kind = Kind.STRUCTURAL
     metadata = (*field_info.metadata, *inner_metadata)
-    encoding = next((m for m in metadata if isinstance(m, ByPresence | ByFlag)), None)
-    found = FieldKind(kind, inner_type, encoding, metadata)
+    found = FieldKind(kind, inner_type, metadata)
     _FIELD_KINDS[id(field_info)] = (field_info, annotation, size, found)
     return found
 
@@ -890,17 +884,14 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
         return model
 
     def _attach_owned(self) -> None:
-        """Tell each ``Owned`` this edge-layer model holds where it belongs.
-
-        Each is made to know the model and the field it belongs to.
-        """
+        """Tell each ``Owned`` this edge-layer model holds the field it belongs to."""
         cls = type(self)
         if cls.layer() is not Edge:
             return
-        for name, encoding in cls._owned_encodings().items():
+        for name in cls._owned_fields():
             owned: object = self.__dict__.get(name)
             if isinstance(owned, Owned):
-                owned._attach(self, name, encoding)  # pyright: ignore[reportArgumentType, reportPrivateUsage]
+                owned._attach(name)  # pyright: ignore[reportPrivateUsage]
 
     @classmethod
     @override
@@ -931,7 +922,7 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
         # past __setattr__: an assignment would be refused on a detached copy,
         # and pydantic's would validate. The binding is private, so it is copied.
         copied = super().__copy__()
-        for name in type(self)._owned_encodings():
+        for name in type(self)._owned_fields():
             owned: object = copied.__dict__.get(name)
             if isinstance(owned, Owned):
                 object.__setattr__(copied, name, Owned(owned.stored))
@@ -967,17 +958,11 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
     @functools.cache
     def _owned_fields(cls) -> frozenset[str]:
         """The ``Inheritable`` fields, which hold an ``Owned`` on the edge layer."""
-        return frozenset(cls._owned_encodings())
-
-    @classmethod
-    @functools.cache
-    def _owned_encodings(cls) -> dict[str, Encoding | None]:
-        """The ``Inheritable`` fields, each with its encoding."""
-        return {
-            name: found.encoding
+        return frozenset(
+            name
             for name, info in cls.model_fields.items()
-            if (found := field_kind(info)).kind is Kind.INHERITABLE
-        }
+            if field_kind(info).kind is Kind.INHERITABLE
+        )
 
     @override
     @classmethod
@@ -992,12 +977,6 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
                         f"{cls.__name__}.{name}: an Inheritable field needs exactly "
                         "one Default, its display default (Default(True), "
                         f"Default(factory=list)); found {defaults}"
-                    )
-                if sum(isinstance(m, ByPresence | ByFlag) for m in found.metadata) != 1:
-                    raise TypeError(
-                        f"{cls.__name__}.{name}: an Inheritable field needs exactly "
-                        "one encoding, ByPresence() or ByFlag(...), which says "
-                        "how the edge stores an override"
                     )
                 _refuse_validators_after_the_kind(cls, name)
             elif defaults:
@@ -1014,7 +993,6 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
                     f"{found.kind.value}, which has no profile value to replace it "
                     "with"
                 )
-        check_groups(cls)
 
     @classmethod
     def _refuse_replacing(cls, name: str) -> None:

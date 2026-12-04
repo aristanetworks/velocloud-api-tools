@@ -12,19 +12,16 @@ from typing import (
     TYPE_CHECKING,
     Any,
     ClassVar,
-    cast,
     override,
 )
 
 from pydantic import MISSING
 
-from .fields import get_key_spec
-
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from .base import VcoModel
-    from .layers import Edge, Layered
+    from .layers import Layered
 
 
 @dataclass(frozen=True)
@@ -67,6 +64,16 @@ class MemberOf:
     group: str
 
 
+_WRITTEN_IN_A_DRAFT = (
+    "{name}() writes an owned place in a draft; a model instance is read-only: "
+    "write it in a pyvelo.engine.draft.edit block"
+)
+_READ_IN_A_VIEW = (
+    "{name} is read on a view: the field's encoding decides it, and a model "
+    "instance holds only what is stored; read it through pyvelo.engine.views.view"
+)
+
+
 class Owned[T]:
     """What an ``Inheritable[T]`` field holds on the edge layer.
 
@@ -75,48 +82,39 @@ class Owned[T]:
     """
 
     stored: T | None | MISSING
-    _owner: Layered[Edge] | None
     _field: str
-    _encoding: Encoding | None
 
     def __init__(self, stored: T | None | MISSING = MISSING) -> None:
         """An ``Owned`` no model holds yet; *stored* is ``MISSING`` unless given."""
         self.stored = stored
-        self._owner = None
         self._field = ""
-        self._encoding = None
 
-    def _attach(
-        self, owner: Layered[Edge], field: str, encoding: Encoding | None
-    ) -> None:
-        if self._owner is not None:
-            # The model that held it first keeps it: an Owned given to a second
-            # model (by model_construct, or validated as an instance) stays the
-            # first model's.
-            return
-        self._owner = owner
-        self._field = field
-        self._encoding = encoding
+    def _attach(self, field: str) -> None:
+        if not self._field:
+            self._field = field
 
     @property
     def is_local(self) -> bool:
-        """Whether *stored* counts as the edge overriding the profile.
-
-        ``MISSING`` and ``None`` never do; on a ``ByFlag`` field the stored object's
-        flag decides, and any other stored value does.
-        """
-        stored = self.stored
-        if stored is MISSING or stored is None:
-            return False
-        encoding = self._encoding
-        if isinstance(encoding, ByFlag):
-            return bool(getattr(stored, encoding.flag, False))
-        return True
+        """Whether *stored* overrides the profile; only a view or a draft node knows."""
+        raise TypeError(_READ_IN_A_VIEW.format(name="is_local"))
 
     @property
     def local(self) -> T | MISSING:
-        """*stored* when it is local (``is_local``), else ``MISSING``."""
-        return self.stored if self.is_local else MISSING  # pyright: ignore[reportReturnType]
+        """*stored* when it is local; only a view or a draft node knows."""
+        raise TypeError(_READ_IN_A_VIEW.format(name="local"))
+
+    def set_local(self, value: T) -> None:
+        """Make the place local with *value*; only a draft node can."""
+        del value
+        raise TypeError(_WRITTEN_IN_A_DRAFT.format(name="set_local"))
+
+    def inherit(self) -> None:
+        """Return the place to inheriting; only a draft node can."""
+        raise TypeError(_WRITTEN_IN_A_DRAFT.format(name="inherit"))
+
+    def localize(self) -> T:
+        """Copy the profile's value in as local; only a draft node can."""
+        raise TypeError(_WRITTEN_IN_A_DRAFT.format(name="localize"))
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Owned[T]:
         """A copy of *stored* in an ``Owned`` that belongs to no model."""
@@ -273,108 +271,3 @@ def item_value_at(item: object, path: str) -> object:
     for part in path.split("."):
         value = getattr(value, part, None)
     return value
-
-
-# ---------------------------------------------------------------------------
-# An object the backend uses although its flag says it inherits
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class UnflaggedInUse:
-    """An object stored at a ``presence_wins`` field with its flag off.
-
-    ``unflagged_in_use_at`` returns these.
-    """
-
-    steps: tuple[tuple[str, str | None], ...]
-    """The route to the field in wire keys: each step is a key and, when it
-    names a keyed list, the key of the item the route goes into."""
-    flag: str
-    """The wire key of the flag inside the object."""
-
-
-def _wire_value(model: type[VcoModel], item: object, path: str) -> object:
-    """The value at the python-name *path* below *item*; None when a step is absent.
-
-    *item* is a raw dict of *model*, read under wire keys.
-    """
-    from .base import field_models, is_dict, wire_name  # noqa: PLC0415 (base imports this module)
-
-    value: object = item
-    current: type[VcoModel] | None = model
-    for name in path.split("."):
-        if current is None or not is_dict(value) or name not in current.model_fields:
-            return None
-        value = value.get(wire_name(current, name))
-        found = field_models(current.model_fields[name])
-        current = found[0] if found else None
-    return value
-
-
-def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
-    model: type[Layered[Any]], data: Mapping[str, object]
-) -> list[UnflaggedInUse]:
-    """Every object in raw *data* that the backend uses although its flag is off.
-
-    *data* is read as *model*'s wire keys. A field declared
-    ``ByFlag(..., presence_wins=True)`` is read by the backend composer
-    whenever the edge stores the object, so an object that is present, not
-    ``null``, and has its flag absent or false, is the one the edge runs with
-    although ``is_local`` reads False. It walks structural ``Layered`` fields
-    and keyed lists of ``Layered`` items, an item by its key or else its alt
-    key; an item with neither is not walked. The plan names each place found
-    in its ``flag_off_in_use`` warning.
-    """
-    from .base import field_models, is_dict, is_list, wire_name  # noqa: PLC0415 (base imports this module)
-    from .layers import Kind, Layered, field_kind  # noqa: PLC0415 (layers imports this module)
-
-    found: list[UnflaggedInUse] = []
-
-    def walk(  # noqa: C901, PLR0912 (existing: split it when it next changes)
-        cls: type[Layered[Any]],
-        raw: Mapping[object, object],
-        above: tuple[tuple[str, str | None], ...],
-    ) -> None:
-        for name, info in cls.model_fields.items():
-            kind = field_kind(info)
-            key = wire_name(cls, name)
-            value = raw.get(key)
-            if value is None:
-                continue
-            if kind.kind is Kind.INHERITABLE:
-                encoding = kind.encoding
-                if not (isinstance(encoding, ByFlag) and encoding.presence_wins):
-                    continue
-                if not is_dict(value):
-                    continue
-                inner = kind.inner_type
-                flag = (
-                    wire_name(inner, encoding.flag)
-                    if isinstance(inner, type) and hasattr(inner, "model_fields")
-                    else encoding.flag
-                )
-                if not value.get(flag):
-                    found.append(UnflaggedInUse((*above, (key, None)), flag))
-            elif kind.kind is Kind.STRUCTURAL:
-                nested = [m for m in field_models(info) if issubclass(m, Layered)]
-                if not nested:
-                    continue
-                if is_dict(value):
-                    walk(nested[0], value, (*above, (key, None)))
-                elif is_list(value):
-                    spec = get_key_spec(info)
-                    if spec is None:
-                        continue
-                    for entry in value:
-                        if not is_dict(entry):
-                            continue
-                        identity = _wire_value(nested[0], entry, spec.paths[0])
-                        if identity is None and spec.alt is not None:
-                            identity = _wire_value(nested[0], entry, spec.alt)
-                        if identity is None:
-                            continue
-                        walk(nested[0], entry, (*above, (key, str(identity))))
-
-    walk(model, cast("Mapping[object, object]", data), ())
-    return found

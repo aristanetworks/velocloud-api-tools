@@ -1,23 +1,20 @@
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import MISSING, Discriminator, Tag
 from pydantic import Field as ModelField
 from pyvelo.core import (
     Alias,
-    ByPresence,
     Default,
     Edge,
     Inheritable,
     Layered,
-    MemberOf,
-    OwnedGroup,
     Secret,
     VcoModel,
 )
 from pyvelo.core.fields import KeyField
 from pyvelo.core.layers import L
-from pyvelo.engine.annotations import ServerOwned
+from pyvelo.engine.annotations import Layering, Member, Presence, ServerOwned
 from pyvelo.engine.diff import Move, Set, apply
 from pyvelo.engine.document import (
     Context,
@@ -449,19 +446,16 @@ class _Half(VcoModel):
     a: int = 0
 
 
-class _HalfBundle(VcoModel):
-    first: _Half
-    second: _Half | None
+_PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
 
 class _NullAnchor(Layered[L]):
     first: Annotated[
-        Inheritable[_Half], ByPresence(), MemberOf("pair"), Default(factory=_Half)
+        Inheritable[_Half], _PRESENT, Member("pair"), Default(factory=_Half)
     ] = ModelField(default=...)
     second: Annotated[
-        Inheritable[_Half | None], ByPresence(), MemberOf("pair"), Default(None)
+        Inheritable[_Half | None], _PRESENT, Member("pair", anchor=True), Default(None)
     ] = ModelField(default=...)
-    pair: ClassVar[OwnedGroup] = OwnedGroup("pair", anchor="second", bundle=_HalfBundle)
 
 
 def test_a_group_whose_anchor_runs_null_cannot_be_made_local() -> None:

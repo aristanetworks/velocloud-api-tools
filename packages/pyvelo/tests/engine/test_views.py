@@ -235,9 +235,9 @@ def test_every_write_through_a_view_raises() -> None:
         del items(segment.outbound)["Web"]
     edge = view(FirewallData[Edge], firewall(), layer="edge")
     with pytest.raises(ViewWriteError, match="edit"):
-        edge.firewall_enabled.set_local(True)  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
+        edge.firewall_enabled.set_local(True)
     with pytest.raises(ViewWriteError, match="edit"):
-        edge.firewall_enabled.inherit()  # pyright: ignore[reportAttributeAccessIssue] (a draft node typed as the model's Owned)
+        edge.firewall_enabled.inherit()
 
 
 def test_a_method_of_the_model_other_than_segment_names_value_of() -> None:

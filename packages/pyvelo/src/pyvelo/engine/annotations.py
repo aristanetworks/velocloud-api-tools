@@ -107,6 +107,7 @@ class Layering:
 @dataclass(frozen=True, slots=True)
 class Member:
     group: str
+    anchor: bool = False
 
 
 @dataclass(frozen=True, slots=True)
