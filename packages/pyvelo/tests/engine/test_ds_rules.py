@@ -537,7 +537,7 @@ RULES: Final = (
         _nsd(),
         _set("segments", 0, "routes", "nsd", 0, "nsdType", value="dataCenter"),
         NSD_LIST,
-        "fixed_list_item_changed",
+        "fixed_list_item_added",
         "edge",
         stored=False,
     ),

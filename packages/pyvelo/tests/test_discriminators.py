@@ -3,6 +3,11 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from pyvelo.client.enums.edge import EdgeState
+from pyvelo.client.models.configuration.device_settings.segment import (
+    NsdEdgeRoute,
+    NsdVcgRoute,
+    SegmentRoutes,
+)
 from pyvelo.client.models.enterprise.object_group import (
     AddressGroupEntry,
     DomainAddressEntry,
@@ -179,3 +184,29 @@ class TestEdgeFilterUnions:
         )
         result = TypeAdapter(EdgeFilters).validate_python(edge_state)
         assert result is edge_state
+
+
+_NSD_ROUTE = {
+    "nsdLogicalId": "3f2a0000-0000-4000-8000-000000000001",
+    "cidrIp": "10.0.0.0",
+    "cidrPrefix": "24",
+    "netMask": "255.255.255.0",
+    "destination": "10.0.0.0",
+    "nextHop": ["10.0.0.1"],
+    "gatewayLogicalId": "3f2a0000-0000-4000-8000-000000000002",
+}
+
+
+@pytest.mark.parametrize(
+    ("stated", "expected"),
+    [
+        ({"nsdType": "nvsViaEdgeService"}, NsdEdgeRoute),
+        ({"nsdType": "dataCenter"}, NsdVcgRoute),
+        ({}, NsdVcgRoute),
+    ],
+)
+def test_a_stated_nsd_type_picks_the_route_over_its_keys(
+    stated: dict[str, str], expected: type
+) -> None:
+    routes = SegmentRoutes.model_validate({"nsd": [{**_NSD_ROUTE, **stated}]})
+    assert type(routes.nsd[0]) is expected

@@ -231,7 +231,7 @@ def test_a_default_that_tells_the_variant_apart_is_kept() -> None:
     assert is_dict(item)
     assert item["nextHop"] == []
     assert item["metric"] == 5
-    assert "nsdType" not in item
+    assert item["nsdType"] == "dataCenter"
 
 
 def test_an_edge_route_still_drops_its_default_metric_and_gateway() -> None:
@@ -243,6 +243,23 @@ def test_an_edge_route_still_drops_its_default_metric_and_gateway() -> None:
     assert "metric" not in item
     assert "gateway" not in item
     assert "nsdType" not in item
+
+
+def test_a_stated_edge_route_holding_data_center_keys_is_an_edge_route() -> None:
+    route: dict[str, Json] = {
+        **_ROUTE,
+        "nsdType": "nvsViaEdgeService",
+        "nextHop": ["10.0.0.1"],
+        "gatewayLogicalId": "3f2a0000-0000-4000-8000-000000000002",
+        "metric": 5,
+        "gateway": None,
+    }
+    kept = _routes_after_normalizing(route)
+    assert is_list(kept)
+    item = kept[0]
+    assert is_dict(item)
+    assert "metric" not in item
+    assert "gateway" not in item
 
 
 @given(

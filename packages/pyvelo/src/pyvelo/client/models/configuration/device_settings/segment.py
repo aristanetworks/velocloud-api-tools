@@ -612,6 +612,9 @@ class NsdVcgRoute(NsdRouteBase):
 
 def _nsd_route_discriminator(v: Any) -> str:
     if isinstance(v, dict):
+        stated = v.get("nsdType", v.get("nsd_type"))
+        if stated is not None:
+            return str(stated)
         for key in ("next_hop", "nextHop", "gateway_logical_id", "gatewayLogicalId"):
             if key in v:
                 return "dataCenter"
