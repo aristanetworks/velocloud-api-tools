@@ -118,12 +118,9 @@ EXPECTED: dict[str, Expected] = {
     "a list value item added to a flagged list": {
         "segments": [{"segment": {"name": ""}, "css": {"sites": []}}]
     },
-    "an added item lacking a default the reading fills": (
-        "not_expressible",
-        Path(
-            steps=(FieldStep(wire="segments"), ItemStep(key=""), FieldStep(wire="css"))
-        ),
-    ),
+    "an added item with a section a layer declares no default for": {
+        "segments": {'""': {"css": {}}}
+    },
     "a changed server-owned alt key": (
         "not_expressible",
         Path(

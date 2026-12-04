@@ -30,6 +30,7 @@ from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
 
 from .common import (
+    ON_EDGE,
     DhcpServerOption,
     InterfaceL2,
     IPv6AddressingType,
@@ -41,15 +42,19 @@ VisibilityMode = Literal["IP", "MAC"]
 
 
 class EdgeManagementTraffic(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
     source_interface: Annotated[
-        str, EdgeOnly, rules.RefersTo("source_interface", none=("",))
+        str,
+        EdgeOnly,
+        rules.Layering("edge_only"),
+        rules.Default("", ON_EDGE),
+        rules.RefersTo("source_interface", none=("",)),
     ] = ""
 
 
 class EdgeClientVisibility(VcoModel):
     mode: VisibilityMode = "MAC"
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=True)] = True
 
 
 DropUntagged = Literal["drop"]
@@ -61,7 +66,7 @@ LanInterfaceType = Literal["wired", "wireless"]
 
 
 class LanInterfaceBase(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
     name: str
     cwp: bool = False
     disabled: bool = False
@@ -156,7 +161,7 @@ class EdgeLanDhcp(VcoModel):
         KeyField("option"),
         rules.Unique(("option",), scope="configuration"),
     ] = Field(default_factory=list)
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
 
 
 # A reservation is its MAC. Its IP is a value, so two reservations can exchange
@@ -174,7 +179,7 @@ def _none_empty_str_to_true(v: Any) -> Any:
 
 class LanOspf(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
     area: Annotated[
         int | str,
@@ -255,7 +260,7 @@ class LanV6Details(VcoModel):
     bind_edge_address: Literal[False] = False
     dhcp_server: LanDhcpServerV6 = Field(default_factory=LanDhcpServerV6)
     ospf: LanOspfV6 = Field(default_factory=LanOspfV6)
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
 
 
 class LanSecondaryIpAddress(VcoModel):
@@ -307,7 +312,24 @@ class LanNetwork(VcoModel):
     netmask: Annotated[str, EdgeLocal] = "255.255.255.0"
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 242
     ospf: LanOspf = Field(default_factory=LanOspf)
-    override: Annotated[bool, OverrideFlag] = False
+    override: Annotated[
+        bool,
+        OverrideFlag,
+        rules.LayerFlag(
+            shown=False,
+            keep=(
+                "cidrIp",
+                "cidrPrefix",
+                "netmask",
+                "fixedIp",
+                "interfaceAddress",
+                "secondaryIp",
+                "v6Detail.addressing.cidrIp",
+                "v6Detail.addressing.cidrPrefix",
+                "v6Detail.dhcpServer.fixedIp",
+            ),
+        ),
+    ] = False
     ping_response: bool | None = True
     radius_authentication: RadiusAuthentication = Field(
         default_factory=RadiusAuthentication
@@ -327,6 +349,7 @@ class LanNetwork(VcoModel):
         Alias("secondaryIp"),
         ProfileOnly,
         EdgeLocal,
+        rules.NoDefault(),
         KeyField("addressing.cidr_ip", "addressing.cidr_prefix"),
     ] = MISSING
 
@@ -345,6 +368,7 @@ class LanSettings(VcoModel):
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],
         EdgeOnly,
+        rules.Default([], ON_EDGE),
         KeyField("name"),
         rules.Provides("interface", key="name"),
     ] = Field(default_factory=list)

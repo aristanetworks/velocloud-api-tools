@@ -286,11 +286,11 @@ def test_an_added_item_holding_a_flag_is_written_as_a_list_value() -> None:
     assert written(root, s, t, PROFILE_DS) == {"segments": t["segments"]}
 
 
-def test_a_built_object_lacking_a_default_the_reading_fills() -> None:
+def test_a_built_object_a_layer_declares_no_default_for_is_written() -> None:
     root = schema_of(MODULE_ROOTS["deviceSettings"])
     s: Json = {"lan": {}, "segments": [{"segment": {"name": ""}}]}
     t: Json = {"lan": {}, "segments": [{"segment": {"name": ""}, "css": {}}]}
-    assert refusal(root, s, t, PROFILE_DS).path == SEGMENT_AT.child(FieldStep("css"))
+    assert written(root, s, t, PROFILE_DS) == {"segments": {'""': {"css": {}}}}
 
 
 _NIL = "00000000-0000-0000-0000-000000000000"
@@ -407,14 +407,6 @@ def test_c9_each_not_expressible_kind_has_an_edit_that_is_refused_as_it(
     kind: str, root: Object, s: Json, t: Json, scope: Scope
 ) -> None:
     assert listed_kind(refusal(root, s, t, scope)) == kind
-
-
-def test_c9_a_built_object_the_reading_fills_is_the_kind_listed_for_it() -> None:
-    root = schema_of(MODULE_ROOTS["deviceSettings"])
-    s: Json = {"lan": {}, "segments": [{"segment": {"name": ""}}]}
-    t: Json = {"lan": {}, "segments": [{"segment": {"name": ""}, "css": {}}]}
-    error = refusal(root, s, t, PROFILE_DS)
-    assert listed_kind(error) == "a_built_object_that_lacks_a_default_the_reading_fills"
 
 
 @st.composite

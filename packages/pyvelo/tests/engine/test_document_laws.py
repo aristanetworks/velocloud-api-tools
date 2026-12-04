@@ -44,6 +44,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     WRITTEN_ROOTS,
+    Field,
     List,
     Map,
     Object,
@@ -195,6 +196,18 @@ def cases_with_place(draw: st.DrawFn) -> PlaceCase:
     return root, ctx, s, path, held
 
 
+def _holds_misplaced(child: Field, fallback: Json, scope: Scope) -> bool:
+    return (
+        isinstance(child.node, Object)
+        and is_dict(fallback)
+        and any(
+            layers.misplaced(inner, scope.layer)
+            for inner in child.node.fields
+            if scope.layer is not None and inner.held_key(fallback) is not None
+        )
+    )
+
+
 def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
     found: list[tuple[Path, Json]] = []
     places = [(root_place(root), s), *_walk(root_place(root), s, scope)]
@@ -206,6 +219,8 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
             here = field_place(chosen, child)
             fallback = default_of(child, scope)
             if isinstance(fallback, Absent) or fallback is None:
+                continue
+            if _holds_misplaced(child, fallback, scope):
                 continue
             if (
                 not any(k in value for k in (child.wire, *child.keys))

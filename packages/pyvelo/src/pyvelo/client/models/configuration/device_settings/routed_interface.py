@@ -37,6 +37,7 @@ from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
 
 from .common import (
+    ON_EDGE,
     DhcpServerOption,
     InterfaceL2,
     IPv4AddressingType,
@@ -106,7 +107,7 @@ def _normalize_ospf_area(v: Any) -> Any:
     return v
 
 
-def _one_area(v: object) -> object:
+def _one_area(v: Any) -> Any:
     return [0] if v in ("", "0", 0, [], [0]) else v
 
 
@@ -114,6 +115,7 @@ OspfAreaV4 = Annotated[
     list[int | str],
     BeforeValidator(_normalize_ospf_area),
     Normalizer(_one_area),
+    rules.Equivalent("_one_area", _one_area),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),
@@ -123,6 +125,7 @@ OspfAreaV6 = Annotated[
     list[int | str],
     BeforeValidator(_normalize_ospf_area),
     Normalizer(_one_area),
+    rules.Equivalent("_one_area", _one_area),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),
@@ -160,17 +163,25 @@ class RoutedInterfaceOspf(RoutedInterfaceOspfBase):
 
 
 class RoutedInterfaceDhcpServerV6(VcoModel):
-    base_dhcp_address: Annotated[int, Alias("baseDhcpAddr")] = 2
-    enabled: bool = False
-    lease_time_seconds: int = 3600
-    dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 10
+    base_dhcp_address: Annotated[
+        int, Alias("baseDhcpAddr"), rules.Default(2, ON_EDGE)
+    ] = 2
+    enabled: Annotated[bool, rules.Default(json=False, layers=ON_EDGE)] = False
+    lease_time_seconds: Annotated[int, rules.Default(3600, ON_EDGE)] = 3600
+    dhcp_address_count: Annotated[
+        int, Alias("numDhcpAddr"), rules.Default(10, ON_EDGE)
+    ] = 10
     options: Annotated[
         list[DhcpServerOption] | None,
+        rules.Default(None, ON_EDGE),
         KeyField("option"),
         rules.Unique(("option",), scope="configuration"),
     ] = None
-    static_reserved: int = 10
-    prefix_delegation: PrefixDelegation = Field(default_factory=PrefixDelegation)
+    static_reserved: Annotated[int, rules.Default(10, ON_EDGE)] = 10
+    prefix_delegation: Annotated[
+        PrefixDelegation,
+        rules.Default({"enabled": True, "pdlist": []}, ON_EDGE),
+    ] = Field(default_factory=PrefixDelegation)
 
 
 class RoutedInterfaceClientPrefixDelegation(VcoModel):
@@ -193,9 +204,23 @@ class RoutedInterfaceV6Detail(VcoModel):
     client_prefix_delegation: RoutedInterfaceClientPrefixDelegation = Field(
         default_factory=RoutedInterfaceClientPrefixDelegation
     )
-    dhcp_server: Annotated[RoutedInterfaceDhcpServerV6, EdgeOnly, EdgeLocal] = Field(
-        default_factory=RoutedInterfaceDhcpServerV6
-    )
+    dhcp_server: Annotated[
+        RoutedInterfaceDhcpServerV6,
+        EdgeOnly,
+        EdgeLocal,
+        rules.Default(
+            {
+                "baseDhcpAddr": 2,
+                "enabled": False,
+                "leaseTimeSeconds": 3600,
+                "numDhcpAddr": 10,
+                "options": None,
+                "staticReserved": 10,
+                "prefixDelegation": {"enabled": True, "pdlist": []},
+            },
+            ON_EDGE,
+        ),
+    ] = Field(default_factory=RoutedInterfaceDhcpServerV6)
     wan_overlay: WanOverlay | None = "AUTO_DISCOVERED"
     trusted: bool = False
     rpf: ReversePathFilter = "SPECIFIC"
@@ -265,25 +290,35 @@ class GponSettings(VcoModel):
 
 
 class RoutedInterfaceDhcpRelay(VcoModel):
-    servers: Annotated[list[str], EdgeOnly] = Field(default_factory=list)
+    servers: Annotated[list[str], EdgeOnly, rules.Default([], ON_EDGE)] = Field(
+        default_factory=list
+    )
 
 
 class RoutedInterfaceDhcpServer(VcoModel):
     base_dhcp_address: Annotated[
-        int | Literal[""], Alias("baseDhcpAddr"), ContextDefault(profile=MISSING)
+        int | Literal[""],
+        Alias("baseDhcpAddr"),
+        ContextDefault(profile=MISSING),
+        rules.Default(13, ON_EDGE),
     ] = 13
-    enabled: Annotated[bool, EdgeOnly] = True
-    lease_time_seconds: Annotated[int, EdgeOnly] = 3600
+    enabled: Annotated[bool, EdgeOnly, rules.Default(json=True, layers=ON_EDGE)] = True
+    lease_time_seconds: Annotated[int, EdgeOnly, rules.Default(3600, ON_EDGE)] = 3600
     dhcp_address_count: Annotated[
-        int, Alias("numDhcpAddr"), NoneIsZero, ContextDefault(profile=MISSING)
+        int,
+        Alias("numDhcpAddr"),
+        NoneIsZero,
+        ContextDefault(profile=MISSING),
+        rules.Default(10, ON_EDGE),
     ] = 10
     options: Annotated[
         list[DhcpServerOption] | None,
         EdgeOnly,
+        rules.Default([], ON_EDGE),
         KeyField("option"),
         rules.Unique(("option",), scope="configuration"),
     ] = Field(default_factory=list)
-    static_reserved: Annotated[int, EdgeOnly] = 10
+    static_reserved: Annotated[int, EdgeOnly, rules.Default(10, ON_EDGE)] = 10
     dhcp_relay: RoutedInterfaceDhcpRelay | MISSING = MISSING
 
 
@@ -332,13 +367,62 @@ class RoutedInterfaceBase(VcoModel):
         Lenient(_none_is_missing_dhcp_server),
         EdgeOnly,
         EdgeLocal,
+        rules.NoDefault(),
     ] = MISSING
-    description: Annotated[str | MISSING, EdgeOnly, EdgeLocal] = MISSING
+    description: Annotated[str | MISSING, EdgeOnly, EdgeLocal, rules.NoDefault()] = (
+        MISSING
+    )
     dns_proxy: bool = False
     edge_to_edge_encryption: bool = True
 
 
+RoutedParentFlag = Annotated[
+    bool,
+    OverrideFlag,
+    rules.LayerFlag(
+        shown=True,
+        keep=(
+            "addressing.cidrIp",
+            "addressing.cidrPrefix",
+            "addressing.netmask",
+            "addressing.gateway",
+            "addressing.username",
+            "addressing.password",
+            "dhcpServer",
+            "v6Detail.addressing.cidrIp",
+            "v6Detail.addressing.cidrPrefix",
+            "v6Detail.addressing.netmask",
+            "v6Detail.addressing.gateway",
+            "v6Detail.dhcpServer",
+        ),
+    ),
+]
+
+RoutedSubinterfaceFlag = Annotated[
+    bool,
+    OverrideFlag,
+    rules.LayerFlag(
+        shown=True,
+        inherits=(
+            "trusted",
+            "rpf",
+            "natDirect",
+            "advertise",
+            "ospf",
+            "multicast",
+            "pingResponse",
+            "disableV4",
+            "disableV6",
+            "dnsProxy",
+            "v6Detail.trusted",
+            "v6Detail.rpf",
+        ),
+    ),
+]
+
+
 class RoutedSubInterface(RoutedInterfaceBase):
+    override: RoutedSubinterfaceFlag = False
     ospf: Annotated[
         RoutedInterfaceOspf,
         rules.UsedOnlyWhen("subinterfaceType", ("SUB_INTERFACE",)),
@@ -348,6 +432,7 @@ class RoutedSubInterface(RoutedInterfaceBase):
 
 
 class RoutedInterfaceCommon(RoutedInterfaceBase):
+    override: RoutedParentFlag = False
     name: Annotated[str, rules.RefersTo("port")]
     overlay_preference: OverlayAddressPreferenceType = "IPv4"
     wan_overlay: WanOverlay = "AUTO_DISCOVERED"
@@ -368,7 +453,7 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
 class RoutedInterfacePort(RoutedInterfaceCommon):
     """An Ethernet port, GE or SFP of any kind: what a LAG takes as a member."""
 
-    slave: Annotated[bool | MISSING, EdgeOnly] = MISSING
+    slave: Annotated[bool | MISSING, EdgeOnly, rules.NoDefault()] = MISSING
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 

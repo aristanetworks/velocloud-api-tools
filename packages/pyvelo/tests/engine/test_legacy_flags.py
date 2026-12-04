@@ -221,7 +221,7 @@ def test_null_inherits_an_edge_object_that_runs_by_its_presence() -> None:
     assert value == {"segments": [{"segment": {"name": ""}}]}
 
 
-def test_an_object_a_field_builds_holds_the_defaults_its_layer_leaves_out() -> None:
+def test_an_object_a_field_builds_builds_no_default_it_declares_none_for() -> None:
     root = schema_of(DeviceSegment)
     bgp = root.field("bgp")
     is_edge = schema_of(SegmentBgp).field("is_edge")
@@ -229,7 +229,7 @@ def test_an_object_a_field_builds_holds_the_defaults_its_layer_leaves_out() -> N
     assert is_dict(value.value)
     built = value.value[bgp.wire]
     assert is_dict(built)
-    assert built[is_edge.wire] is True
+    assert is_edge.wire not in built
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])

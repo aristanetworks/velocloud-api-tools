@@ -609,15 +609,6 @@ def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None
     assert client_refs(root) >= {k.ref for k in planned.added | planned.removed}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a profile document stating an edge-local object (a subinterface's DHCP "
-        "server): the reading fills it with the edge's defaults, which the "
-        "document never stated"
-    ),
-)
 def test_a_profile_edge_local_object_sends_only_what_is_stated() -> None:
     sub = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
     routed = {"name": "SFP2", "segmentId": -1, "subinterfaces": [sub]}
@@ -664,17 +655,6 @@ _SUB: Final = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECOND
 _V6: Final = {"v6Detail": {"addressing": {"type": "STATIC"}}}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a profile document giving a routed interface or a subinterface its "
-        "IPv6 details: the reading builds them with the edge-local DHCP server "
-        "and its edge defaults, which the document never stated; the law draws "
-        "leave new IPv6 details off profiles until edge-local fields leave "
-        "the profile"
-    ),
-)
 @pytest.mark.parametrize(
     ("held", "stated_v6"),
     [
@@ -745,18 +725,6 @@ def test_a_reordered_filter_without_an_action_is_refused() -> None:
     assert raised.value.data == {"field": "action"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a profile document giving a segment that "
-        "holds no BGP section its BGP settings builds that section with the "
-        "edge-only isEdge and override flags, which the document never stated; "
-        "a profile always holds its BGP section, so the VCO does not store this "
-        "shape; the document laws leave out profile readings that build an "
-        "object holding edge-only fields"
-    ),
-)
 def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
     scope = Scope("profile", "deviceSettings")
     stored = cast("Json", {"segments": [_seg(0), _seg(1)]})
