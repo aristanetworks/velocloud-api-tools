@@ -324,13 +324,17 @@ def _laid(
     out = copy_json(under)
     for field, kept, only in judged:
         mine, theirs = field.held_value(under), field.held_value(over)
-        if (kept or only is not None) and is_dict(mine):
+        if (kept or only is not None) and (is_dict(mine) or is_dict(theirs)):
+            own = mine if is_dict(mine) else {}
             held = theirs if is_dict(theirs) else {}
-            inner = _object_at(field, held or mine)
+            inner = _object_at(field, held or own)
             if inner is not None:
-                out[field.held_key(under) or field.wire] = _laid(
-                    mine, held, judged_below(inner, kept, only)
-                )
+                key = field.held_key(under) or field.wire
+                laid = _laid(own, held, judged_below(inner, kept, only))
+                if laid or is_dict(theirs):
+                    out[key] = laid
+                else:
+                    out.pop(key, None)
                 continue
         key = field.held_key(under)
         if key is not None:

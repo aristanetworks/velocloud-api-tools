@@ -608,3 +608,66 @@ def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
     assert sub["override"] is False
     profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(SUB_STORED, profile) == ()
+
+
+KEPT_ABSENT_CASES: Final = [
+    (
+        _ds(routedInterfaces=[{"name": "CELL1", "segmentId": -1}]),
+        _ds(
+            routedInterfaces=[
+                {
+                    "name": "CELL1",
+                    "v6Detail": {"addressing": {"netmask": "a38", "tag": "t"}},
+                }
+            ]
+        ),
+        "CELL1",
+    ),
+    (
+        _ds(routedInterfaces=[{"name": "LAG1", "segmentId": -1}]),
+        _ds(
+            routedInterfaces=[
+                {"name": "LAG1", "addressing": {"netmask": None, "gateway": "g"}}
+            ]
+        ),
+        "LAG1",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("stored", "profile", "name"), KEPT_ABSENT_CASES, ids=["cell v6", "lag gateway"]
+)
+def test_a_kept_path_the_edge_lacks_is_not_taken_from_the_profile(
+    stored: dict[str, Json], profile: dict[str, Json], name: str
+) -> None:
+    assert _read_back(stored, profile) == ()
+    doc: Json = {"routedInterfaces": {name: {"override": False}}}
+    edits, _ = _read(stored, doc, profile)
+    assert edits == ()
+
+
+def test_a_take_over_starts_from_the_profile_item_and_the_edges_kept_values() -> None:
+    stored = _ds(
+        routedInterfaces=[
+            {"name": "LAG1", "segmentId": -1, "addressing": {"cidrIp": "10.0.0.1"}}
+        ]
+    )
+    profile = _ds(
+        routedInterfaces=[
+            {
+                "name": "LAG1",
+                "segmentId": -1,
+                "description": "from profile",
+                "addressing": {"type": "STATIC", "gateway": "g", "cidrIp": "1.1.1.1"},
+            }
+        ]
+    )
+    doc: Json = {"routedInterfaces": {"LAG1": {"advertise": True}}}
+    _, saved = _read(stored, doc, profile)
+    assert is_dict(saved)
+    (item,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
+    assert item["override"] is True
+    assert item["advertise"] is True
+    assert item["description"] == "from profile"
+    assert item["addressing"] == {"type": "STATIC", "cidrIp": "10.0.0.1"}
