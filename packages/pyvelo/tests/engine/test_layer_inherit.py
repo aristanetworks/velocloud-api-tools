@@ -671,3 +671,36 @@ def test_a_take_over_starts_from_the_profile_item_and_the_edges_kept_values() ->
     assert item["advertise"] is True
     assert item["description"] == "from profile"
     assert item["addressing"] == {"type": "STATIC", "cidrIp": "10.0.0.1"}
+
+
+_SLAVES: Final[list[Json]] = [{"name": "GE1"}, {"name": "GE2"}]
+
+
+def _lag(**fields: Json) -> dict[str, Json]:
+    return {"name": "LAG1", "segmentId": -1, "l2": {}, "lacp": {}, **fields}
+
+
+def test_restating_an_inheriting_lags_slave_interfaces_at_the_edge_plans_nothing() -> (
+    None
+):
+    stored = _ds(routedInterfaces=[_lag(slaveInterfaces=_SLAVES)])
+    profile = _ds(routedInterfaces=[_lag()])
+    doc: Json = {
+        "routedInterfaces": {"LAG1": {"slaveInterfaces": {'"GE2"': {"name": "GE2"}}}}
+    }
+    edits, _ = _read(stored, doc, profile)
+    assert edits == ()
+
+
+def test_an_inheriting_lags_new_slave_interface_leaves_its_flag_alone() -> None:
+    stored = _ds(routedInterfaces=[_lag(slaveInterfaces=_SLAVES)])
+    profile = _ds(routedInterfaces=[_lag()])
+    doc: Json = {
+        "routedInterfaces": {"LAG1": {"slaveInterfaces": {'"GE3"': {"name": "GE3"}}}}
+    }
+    _, after = _read(stored, doc, profile)
+    assert after == _ds(
+        routedInterfaces=[
+            _lag(slaveInterfaces=[*_SLAVES, {"name": "GE3"}]),
+        ]
+    )

@@ -127,7 +127,10 @@ def judged_below(
 
 def judged_fields(obj: Object) -> tuple[Judged, ...]:
     """The fields whose change turns the flags of *obj* on."""
-    return judged_below(obj, kept_paths(obj), inherited_paths(obj))
+    found = judged_below(obj, kept_paths(obj), inherited_paths(obj))
+    if not any(flag.shown for _, flag in _layer_flags(obj)):
+        return found
+    return tuple(j for j in found if kind(j[0]) != "edge_only")
 
 
 def _encoding(field: Field) -> Presence | Flag:
