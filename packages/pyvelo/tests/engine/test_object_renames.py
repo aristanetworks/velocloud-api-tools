@@ -1,20 +1,24 @@
 from typing import Any, Final
 
 import pytest
+from pyvelo.engine.check import check
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep, ObjectStep
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.objects import (
+    ROOT,
     ObjectPlan,
+    ObjectUnit,
     break_name_cycles,
     plan_objects,
     stored_objects,
     temporary_name,
 )
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
 from pyvelo.engine.schedule import Plan
@@ -267,3 +271,46 @@ def test_a_netflow_collector_swap_moves_its_data_name_through_the_temporary_name
         (6, "A", "A"),
         (5, "B", "B"),
     ]
+
+
+def _nothing_lost(units: list[ObjectUnit], first: list[Json]) -> None:
+    rows = [r for r in first if is_dict(r)]
+    for unit in units:
+        end, held = unit.end, unit.stored
+        assert is_dict(end)
+        assert is_dict(held)
+        row = {"name": end["name"], "data": end["data"]}
+        rows = [{**r, **row} if r["id"] == held["id"] else r for r in rows]
+        after = stored_objects({"services.netflowCollector": rows})
+        found = check(ROOT, unit.edits, after, after, Scope())
+        assert found.lost == ()
+        assert len(found.held) == len(unit.edits)
+
+
+def test_a_netflow_collector_rename_is_checked_as_stored() -> None:
+    rows = [_collector(CORP, "A")]
+    stored = stored_objects({"services.netflowCollector": rows})
+    document: Json = {"services": {"netflowCollector": {"Z": {"_was": ["A"]}}}}
+    (unit,) = plan_objects(stored, document, CTX).units.values()
+    _nothing_lost([unit], rows)
+
+
+def test_each_write_of_a_netflow_collector_swap_is_checked_as_stored() -> None:
+    rows = [_collector(CORP, "A"), _collector(BRANCH, "B")]
+    stored = stored_objects({"services.netflowCollector": rows})
+    document: Json = {
+        "services": {
+            "netflowCollector": {"A": {"logicalId": BRANCH}, "B": {"logicalId": CORP}}
+        }
+    }
+    objects = plan_objects(stored, document, CTX)
+    planned = break_name_cycles(objects)
+    found = plan_save([], objects, Facts(), CTX)
+    ordered = [
+        planned.units[step.unit]
+        for each in found.rounds
+        for step in each
+        if isinstance(step, ObjectStep)
+    ]
+    assert len(ordered) == 3
+    _nothing_lost(ordered, rows)

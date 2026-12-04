@@ -338,7 +338,7 @@ def _following(unit: ObjectUnit, depth: int) -> tuple[ObjectUnit, tuple[Finding,
     if held is None:
         return _inserted(unit, named, depth), ()
     fixed: dict[str, Json] = {**end, "data": named}
-    at = _item_path(unit.kind, _name(held)).child(FieldStep("data"))
+    at = _item_path(unit.kind, _name(fixed)).child(FieldStep("data"))
     before = data.get("name", ABSENT)
     edits = (*unit.edits, Set(at.child(FieldStep("name")), before, end.get("name")))
     return ObjectUnit(unit.kind, unit.address, held, fixed, edits), ()
@@ -524,10 +524,26 @@ def _through_temporary(unit: ObjectUnit) -> tuple[ObjectUnit, ObjectUnit]:
     data = held.get("data")
     if unit.kind in _NAME_IN_DATA and is_dict(data) and "name" in data:
         parked["data"] = {**data, "name": temporary}
-        shown = at.child(FieldStep("data")).child(FieldStep("name"))
+        shown = _item_path(unit.kind, temporary).child(FieldStep("data"))
+        shown = shown.child(FieldStep("name"))
         edits = (*edits, Set(shown, data["name"], temporary))
     first = ObjectUnit(unit.kind, f"{unit.kind}[{temporary}]", held, parked, edits)
-    return first, ObjectUnit(unit.kind, unit.address, parked, unit.end, unit.edits)
+    name_at = at.child(FieldStep("name"))
+    data_name = _item_path(unit.kind, _name(unit.end)).child(FieldStep("data"))
+    data_name = data_name.child(FieldStep("name"))
+    moved = tuple(
+        Set(
+            _item_path(unit.kind, temporary).child(FieldStep("name")),
+            temporary,
+            e.after,
+        )
+        if isinstance(e, Set) and e.path == name_at
+        else Set(e.path, temporary, e.after)
+        if isinstance(e, Set) and e.path == data_name
+        else e
+        for e in unit.edits
+    )
+    return first, ObjectUnit(unit.kind, unit.address, parked, unit.end, moved)
 
 
 def break_name_cycles(plan: ObjectPlan) -> ObjectPlan:
