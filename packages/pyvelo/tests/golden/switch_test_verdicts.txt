@@ -1,6 +1,5 @@
 # Each test file of the old save and its verdict: retired (with the engine test that covers it),
 # ported (the behaviour and its new tests), or trimmed (what goes when the old engine goes).
-packages/pyvelo/tests/config/test_error_copies.py trim: the copies of the old write and validation errors go; transport errors stay
 packages/pyvelo/tests/engine/test_derive_segments.py trim: the comparisons with the old module write go
 packages/pyvelo/tests/engine/test_schedule.py trim: the comparisons with the old hub steps go
 packages/pyvelo/tests/engine/test_secrets.py trim: the comparisons with the old secrets and rebase paths go
