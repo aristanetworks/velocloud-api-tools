@@ -311,10 +311,6 @@ def unwrap_annotated(tp: object) -> object:
     return tp
 
 
-_union_members = union_members
-_unwrap_annotated = unwrap_annotated
-
-
 def _held_type(fi: FieldInfo) -> object:
     """The type a field holds: its annotation, or the type inside its kind.
 

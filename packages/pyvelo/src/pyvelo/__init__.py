@@ -19,7 +19,6 @@ from pyvelo.client import (
     ConfigConflictError,
     HubListError,
     LayerUnknownError,
-    UnboundError,
     VcoApiError,
     VcoAuth,
     VcoClient,
@@ -75,7 +74,6 @@ __all__ = [
     "SegmentResolver",
     "ServiceGroupResolver",
     # Client
-    "UnboundError",
     "VcoApiError",
     "VcoAuth",
     "VcoClient",

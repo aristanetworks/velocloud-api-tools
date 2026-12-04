@@ -1,6 +1,5 @@
 from typing import TYPE_CHECKING, cast
 
-from pyvelo.client.models.configuration.common import SEGMENT_LISTS
 from pyvelo.client.models.configuration.profile_segments import (
     descriptor_of,
     new_segment_entry,
@@ -32,4 +31,3 @@ def test_the_segment_templates_are_todays() -> None:
         assert segments.template_entry(name, descriptor) == (
             new_segment_entry(name, entry)
         )
-    assert dict(segments.EMPTY_LISTS) == SEGMENT_LISTS

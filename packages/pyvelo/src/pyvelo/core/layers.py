@@ -5,7 +5,6 @@ import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from types import UnionType
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -16,7 +15,6 @@ from typing import (
     NamedTuple,
     Self,
     TypeVar,
-    Union,  # pyright: ignore[reportDeprecated]  # the origin of ``T | MISSING``, below
     final,
     get_args,
     get_origin,
@@ -546,122 +544,16 @@ def field_kind(field_info: FieldInfo) -> FieldKind:
     return found
 
 
-@dataclass(frozen=True, slots=True)
-class FieldShape:
-    """What a field is declared to hold, one level deep."""
-
-    models: tuple[type[VcoModel], ...]
-    """The classes of a model it holds as it is."""
-    items: tuple[type[VcoModel], ...]
-    """The classes of the items of a list it holds."""
-    entries: tuple[type[VcoModel], ...]
-    """The classes of the values of a map it holds."""
-    is_list: bool
-    """Whether it can hold a list, of models or of anything else."""
-
-
-_UNION_ORIGINS: Final = (Union, UnionType)  # pyright: ignore[reportDeprecated]  # still an origin
-"""The origins of a union.
-
-Before Python 3.14 ``X | Y`` and ``typing.Union`` are two, and ``T | MISSING``
-is the second, since ``MISSING`` is a value and not a class.
-"""
-
-
-def _alternatives(annotation: object) -> list[object]:
-    """The types *annotation* allows: the members of a union, else itself.
-
-    Each is without its ``Annotated`` wrapper.
-    """
-    while get_origin(annotation) is Annotated:
-        annotation = get_args(annotation)[0]
-    if get_origin(annotation) in _UNION_ORIGINS:
-        return [
-            inner for member in get_args(annotation) for inner in _alternatives(member)
-        ]
-    return [annotation]
-
-
-def _model_classes(annotation: object) -> list[type[VcoModel]]:
-    """The model classes among the types *annotation* allows."""
-    return [
-        member
-        for member in _alternatives(annotation)
-        if isinstance(member, type) and issubclass(member, VcoModel)
-    ]
-
-
-@functools.cache
-def field_shape(field_info: FieldInfo) -> FieldShape:
-    """What *field_info* is declared to hold.
-
-    The one reading of it for the walks that go by the declared type (the
-    names a value is shown by, and its secrets). A model is looked for in the
-    field itself, in the items of a list and in the values of a map, and no
-    deeper: the keys of a map of lists are data, and nothing below them is
-    known. A tuple of any length (``tuple[X, ...]``) is a list here: its JSON
-    is one. A tuple of fixed length is not read.
-    """
-    models: list[type[VcoModel]] = []
-    items: list[type[VcoModel]] = []
-    entries: list[type[VcoModel]] = []
-    holds_list = False
-    for member in _alternatives(field_kind(field_info).inner_type):
-        origin, args = get_origin(member), get_args(member)
-        any_length = origin is tuple and args[1:] == (Ellipsis,)
-        if member is list or origin is list or any_length:
-            holds_list = True
-            items += _model_classes(args[0]) if args else []
-        elif origin is dict and len(args) == 2:  # noqa: PLR2004 (dict[K, V] has two type arguments)
-            entries += _model_classes(args[1])
-        else:
-            models += _model_classes(member)
-    return FieldShape(tuple(models), tuple(items), tuple(entries), holds_list)
-
-
 def _default_of(field_info: FieldInfo) -> Default | None:
     return next(
         (m for m in field_kind(field_info).metadata if isinstance(m, Default)), None
     )
 
 
-def display_default(field_info: FieldInfo) -> object:
-    """A fresh display default of an ``Inheritable`` field.
-
-    It is what the profile layer reads at an absent key.
-
-    ``TypeError`` for a field that has none.
-    """
-    default = _default_of(field_info)
-    if default is None:
-        raise TypeError(
-            f"{field_info!r} is not an Inheritable field: only that kind has a "
-            "display default"
-        )
-    return default.make()
-
-
 def _is_stored(model: VcoModel, name: str, default: Default) -> bool:
     return name in model.model_fields_set or not same_state(
         getattr(model, name), default.make()
     )
-
-
-def profile_stores(model: "Layered[Profile]", name: str) -> bool:
-    """Whether the profile layer stores the ``Inheritable`` field *name* of *model*.
-
-    It does when the field is in ``model_fields_set`` (read from data or
-    assigned) or its value differs from the display default (changed in
-    place). The profile dump writes exactly the fields that are stored, and
-    the effective view takes a value from the profile only when it is.
-    """
-    default = _default_of(type(model).model_fields[name])
-    if default is None:
-        raise TypeError(
-            f"{type(model).__name__}.{name} is not an Inheritable field: only that "
-            "kind has a display default, which says whether a profile stores it"
-        )
-    return _is_stored(model, name, default)
 
 
 _FIELD_VALIDATOR_MARKERS = {

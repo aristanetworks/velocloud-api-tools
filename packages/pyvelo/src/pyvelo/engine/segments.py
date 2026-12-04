@@ -20,6 +20,7 @@ TEMPLATE_FILE: Final = "new_segment_templates.json"
 TEMPLATE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
     {"deviceSettings": "deviceSettings", "QOS": "qos", "firewall": "firewall"}
 )
+# The VCO refuses a deviceSettings segment entry without routes.static.
 EMPTY_LISTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {"firewall": ("outbound",), "QOS": ("rules",), "deviceSettings": ("routes.static",)}
 )

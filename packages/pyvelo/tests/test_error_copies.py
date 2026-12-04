@@ -11,7 +11,6 @@ from pyvelo.client.exceptions import (
     ConfigConflictError,
     HubListError,
     LayerUnknownError,
-    UnboundError,
     VcoApiError,
     VcoClientNotInitializedError,
     VcoCredentialsError,
@@ -99,7 +98,6 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoUserTypeUnknownError(),
         VcoCredentialsError("VCO_HOST is not set"),
         ConfigConflictError(1, "v1", "the VCO refused the version"),
-        UnboundError("not bound"),
         LayerUnknownError(
             "the row has no layer", module_id=1, answer={"id": 1, "data": {}}
         ),

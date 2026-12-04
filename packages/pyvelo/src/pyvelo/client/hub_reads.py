@@ -5,14 +5,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, Protocol, Self
 
-from pydantic import MISSING, ValidationError
+from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
     EnterpriseServiceType,
 )
 from pyvelo.client.exceptions import HubListError
-from pyvelo.client.models.enterprise.service_data import EdgeRoles
 from pyvelo.client.schemas.enterprise import (
     AnyEnterpriseService,
     EdgeHubClusterService,
@@ -184,19 +183,6 @@ class HubServices:
     def cluster(self, logical_id: uuid.UUID) -> EdgeHubClusterService | None:
         """The hub cluster with logical ID *logical_id*, or None."""
         return next((c for c in self.clusters if c.logical_id == logical_id), None)
-
-    @staticmethod
-    def cluster_roles(
-        cluster: EdgeHubClusterService, configuration_id: int, segment_id: int
-    ) -> EdgeRoles | None:
-        """The roles *cluster* has in a segment of a profile, or None."""
-        held = (cluster.data.model_extra or {}).get(str(configuration_id))
-        entry = held.get(str(segment_id)) if is_dict(held) else None
-        roles = entry.get("roles") if is_dict(entry) else None
-        try:
-            return EdgeRoles.model_validate(roles) if is_dict(roles) else None
-        except ValidationError:
-            return None
 
 
 def _has_configuration(

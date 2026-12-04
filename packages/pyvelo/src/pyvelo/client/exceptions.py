@@ -295,16 +295,6 @@ class ConfigConflictError(VcoError):
         )
 
 
-class UnboundError(VcoError):
-    """Raised when a layer is asked for something that only its profile can give.
-
-    The layer has no profile.
-
-    A segment a layer lacks is asked for with no profile to copy it from: the
-    layer data has not been bound to a profile (see ``bind_profile``).
-    """
-
-
 class LayerUnknownError(VcoError):
     """Raised by an update that was given no layer and answered with a firewall row.
 
