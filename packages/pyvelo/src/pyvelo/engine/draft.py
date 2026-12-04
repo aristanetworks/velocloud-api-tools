@@ -462,31 +462,66 @@ class _Unit:
         return found
 
     def reread(self, at: At, anchor: _Anchor) -> None:
-        """Read the item at *anchor* whole where a choice or family move states it."""
+        """Read the item at *anchor* whole where the reading of its document would."""
+        if not self.touched:
+            return
         try:
-            found = Path(self.found(anchor))
+            prefix = self.found(anchor)
         except _Stale:
             return
-        scope = self.unit.scope
-        here = Place(found, cast("List", anchor.place.node).item, None)
+        item = self.json_at(Path(prefix))
+        if not is_dict(item):
+            return
+        place = replace(anchor.place, path=Path(prefix[:-1]))
+        step = cast("ItemStep | AtStep", prefix[-1])
+        origin = self.origins.get(id(item))
+        if origin is not None and origin[0] is item:
+            read, held = self.chosen_read(place, step, anchor, item), origin[1]
+        else:
+            read, held = self.made_read(place, step, anchor, item)
+        if read is None:
+            return
+        quiet = replace(at, defaults=())
+        for edit in diff_at(
+            item_place(place, step), item, read, self.unit.scope, "exact"
+        ):
+            self.change(quiet, edit)
+        if held is not None:
+            self.origins[id(item)] = (item, held)
+
+    def chosen_read(
+        self, place: Place, step: ItemStep | AtStep, anchor: _Anchor, item: Json
+    ) -> Json | None:
+        """A stored item as read whole, where it states a choice or a family move."""
+        scope, here = self.unit.scope, item_place(place, step)
         if not choices.declared(here, scope):
-            return
-        stored, item = self.stored_at(found), self.json_at(found)
-        if not (is_dict(stored) and is_dict(item)):
-            return
+            return None
+        stored = self.stored_at(here.path)
+        if not is_dict(stored):
+            return None
         stated = written_value(here, stored, item, scope)
         if not isinstance(stated, Fields) or not (
             choices.chosen_of(here, scope, stated)
             or choices.moved_family(here, scope, stated, stored)
         ):
-            return
-        profile = profile_counterpart(
-            anchor.place, anchor.profile(), AtStep(0), item, scope
-        )
-        read = read_item(here, stated, stored, profile, self.ctx)
-        quiet = replace(at, defaults=())
-        for edit in diff_at(here, item, read, scope, "exact"):
-            self.change(quiet, edit)
+            return None
+        above = profile_counterpart(place, anchor.profile(), AtStep(0), item, scope)
+        return read_item(here, stated, stored, above, self.ctx)
+
+    def made_read(
+        self, place: Place, step: ItemStep | AtStep, anchor: _Anchor, item: Json
+    ) -> tuple[Json | None, Json | None]:
+        """A draft-made item, read over the stored item it pairs with, or as added."""
+        scope, here = self.unit.scope, item_place(place, step)
+        depth = len(here.path.steps)
+        if not same_json(strip_owned(here, item, scope), item) or any(
+            pin.steps[:depth] == here.path.steps for pin in self.pinned()
+        ):
+            return None, None  # its owned places read through their pins
+        match = self.stored_match(place, item)
+        if match is not None and pairs_alone(place, match[1], item, scope):
+            return self.as_stored(place, anchor.profile(), item), match[1]
+        return read_added(place, step, item, anchor.profile(), self.ctx), None
 
     def written(self, at: At, op: Write) -> object:  # noqa: C901, PLR0911, PLR0912 (one branch per write kind)
         self._open()
@@ -586,9 +621,8 @@ class _Unit:
         self.change(at, Set(place.path, before, after))
         try:
             self.refuse_rename(at, anchor)
-            if self.renamed(at, anchor, old):
-                return
-            now = self.read_back(at, place, after)
+            renamed = self.renamed(at, anchor, old)
+            now = after if renamed else self.read_back(at, place, after)
         except BaseException:
             self.change(at, Set(self.below(anchor, place.path), after, before))
             raise
@@ -877,25 +911,32 @@ class _Unit:
     ) -> None:
         _refuse_held(at.place, at.scope, item, held_by, skip)
 
-    def as_stored(self, at: At, item: Json) -> Json:
-        """*item* as its document reads where the stored list holds it by key or ID."""
-        scope, stored = at.scope, self.stored_at(at.place.path)
-        alt, key = alt_of(at.place, item, scope), key_of(at.place, item, scope)
+    def stored_match(self, place: Place, item: Json) -> tuple[Place, Json] | None:
+        """The one stored item of the list at *place* holding *item*'s key or ID."""
+        scope, stored = self.unit.scope, self.stored_at(place.path)
+        alt, key = alt_of(place, item, scope), key_of(place, item, scope)
         if not is_list(stored) or (alt is None and key is None):
-            return item
-        keys = self.stored.keys(at.place, stored)
+            return None
+        keys = self.stored.keys(place, stored)
         found = () if alt is None else keys.holding(stored, alt, by_alt=True)
         if not found and key is not None:
             found = keys.holding(stored, key)
         if len(found) != 1:
+            return None
+        return item_place(place, keys.step(stored, found[0])), stored[found[0]]
+
+    def as_stored(self, place: Place, profile: Value, item: Json) -> Json:
+        """*item* as its document reads where the stored list holds it by key or ID."""
+        match = self.stored_match(place, item)
+        if match is None:
             return item
-        held = stored[found[0]]
-        here = item_place(at.place, keys.step(stored, found[0]))
+        here, held = match
+        scope = self.unit.scope
         stated = written_value(here, held, item, scope)
         if isinstance(stated, Absent):
             return copy_json(held)
-        profile = profile_counterpart(at.place, at.profile(), AtStep(0), item, scope)
-        return copy_json(read_item(here, stated, held, profile, self.ctx))
+        above = profile_counterpart(place, profile, AtStep(0), item, scope)
+        return copy_json(read_item(here, stated, held, above, self.ctx))
 
     def position(self, at: At, selector: str | int) -> int:
         found = cast("ListNode", node(at)).position(selector)
@@ -909,7 +950,7 @@ class _Unit:
         return found
 
     def added(self, at: At, index: int, item: Json) -> int:
-        item = self.as_stored(at, item)
+        item = self.as_stored(at.place, at.profile(), item)
         items, keys = list_keys(at)
         after = None if index == 0 else keys.step(items, index - 1)
         self.change(at, Add(at.place.path, item, after))
@@ -1010,7 +1051,12 @@ class _Unit:
             return
         item = self.new_item(at, value)
         self.refuse_held(at, item, (items, keys), skip=position)
-        self.change(at, Replace(path, items[position], self.as_stored(at, item)))
+        self.change(
+            at,
+            Replace(
+                path, items[position], self.as_stored(at.place, at.profile(), item)
+            ),
+        )
 
     def clear(self, at: At) -> None:
         self.guard(at, None)

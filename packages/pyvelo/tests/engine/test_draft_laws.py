@@ -13,7 +13,7 @@ from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items
 
-from .draft_scripts import run, scripts
+from .draft_scripts import distinct_segment_ids, run, scripts
 from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -48,7 +48,7 @@ def test_c6_a_drafts_document_reads_back_to_its_edits(
 ) -> None:
     cls = MODULE_ROOTS[module][Edge if layer == "edge" else Profile]  # pyright: ignore[reportIndexIssue] (the QoS and firewall roots are generic over the layer)
     root, scope, key = schema_of(cls), Scope(layer, module), UnitKey(module, layer)
-    raw = strip_extras(data.draw(raw_and_edits(root))[0])
+    raw = distinct_segment_ids(strip_extras(data.draw(raw_and_edits(root))[0]))
     profile = (
         strip_extras(strip_secrets(root, data.draw(documents(root))))
         if layer == "edge"

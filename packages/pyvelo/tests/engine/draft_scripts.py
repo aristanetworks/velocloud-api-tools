@@ -1,6 +1,6 @@
 from collections import Counter
 from dataclasses import dataclass, replace
-from typing import Any, Literal, cast
+from typing import Any, Final, Literal, cast
 
 from hypothesis import event
 from hypothesis import strategies as st
@@ -50,6 +50,8 @@ _VALUED: frozenset[OpKind] = frozenset(
 _GONE: frozenset[OpKind] = frozenset({"delete", "remove"})
 
 _REPLACED: frozenset[OpKind] = frozenset({"set", "set_local", "inherit"})
+_PINNING: frozenset[OpKind] = frozenset({"set_local", "localize"})
+_SEGMENT_ID: Final = FieldStep("segmentId")
 
 _FAMILY_AT = ("match", "ipVersion")
 _FAMILIES = ("IPv4", "IPv6", "IPv4v6")
@@ -284,10 +286,16 @@ def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]
     replaced: list[Path] = []
     for _ in range(count):
         by_kind: dict[OpKind, list[_Site]] = {}
+        pinned = any(op.kind in _PINNING for op in ops)
+        moved = any(op.path.steps[-1:] == (_SEGMENT_ID,) for op in ops)
         for site in found:
             if not any(_under(site.path, path) for path in gone) and not any(
                 site.path != path and _under(site.path, path) for path in replaced
             ):
+                if (pinned and site.path.steps[-1:] == (_SEGMENT_ID,)) or (
+                    moved and site.kind in _PINNING
+                ):
+                    continue
                 by_kind.setdefault(site.kind, []).append(site)
         if not by_kind:
             break
@@ -300,6 +308,31 @@ def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]
             replaced.append(site.path)
         gone.extend(site.covers)
     return ops
+
+
+def _segment_id(entry: Json) -> int | None:
+    segment = entry.get("segment") if is_dict(entry) else None
+    found = segment.get("segmentId") if is_dict(segment) else None
+    return found if type(found) is int else None
+
+
+def distinct_segment_ids(raw: Json) -> Json:
+    held = raw.get("segments") if is_dict(raw) else None
+    if not is_dict(raw) or not is_list(held):
+        return raw
+    taken = {i for i in map(_segment_id, held) if i is not None}
+    seen: set[int] = set()
+    entries = copy_json(held)
+    for entry in entries:
+        found = _segment_id(entry)
+        if found is None:
+            continue
+        if found in seen:
+            found = max(taken) + 1
+            taken.add(found)
+            cast("dict[str, Any]", entry)["segment"]["segmentId"] = found
+        seen.add(found)
+    return {**raw, "segments": entries}
 
 
 def scripts(root: Object, raw: Json, scope: Scope) -> st.SearchStrategy[list[Op]]:

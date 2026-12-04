@@ -903,3 +903,37 @@ def test_a_field_set_beside_a_route_type_keeps_the_rule_read_back() -> None:
         rule_a.action.route_type = "edge2Cloud"
         rule_a.match.source_ip = "10.0.0.1"
     c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, {})
+
+
+@pytest.mark.parametrize("back", ["to_its_id", "by_a_delete"])
+def test_a_segment_id_changed_and_changed_back_reads_over_its_stored_segment(
+    back: str,
+) -> None:
+    raw = firewall(fw_rule("Web"))
+    with profile_edit(raw) as (fw, d):
+        segment = items(fw.segments)["Global Segment"].segment
+        segment.segment_id = 5
+        if back == "to_its_id":
+            segment.segment_id = 0
+        else:
+            del segment.segment_id
+    c6_holds(d, FIREWALL, schema_of(FirewallData[Profile]), raw, None)
+
+
+def test_a_field_set_on_an_added_rule_reads_back_as_its_document_builds_it() -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
+        rules = q.segment("Global Segment").rules
+        rules.append(value_of(rules[0]).model_copy(update={"name": "b"}))
+        items(rules)["b"].action.edge_to_edge_route_action.link_policy = "auto"
+    c6_holds(d, QOS_PROFILE, schema_of(QosData[Profile]), raw, None)
+
+
+def test_a_rule_field_set_in_a_segment_whose_id_changed_reads_back() -> None:
+    raw = qos(target_rule("a"))
+    with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
+        segment = items(q.segments)["Global Segment"]
+        segment.segment.segment_id = 7
+        route = items(segment.rules)["a"].action.edge_to_edge_route_action
+        route.link_policy = "auto"
+    c6_holds(d, QOS_PROFILE, schema_of(QosData[Profile]), raw, None)
