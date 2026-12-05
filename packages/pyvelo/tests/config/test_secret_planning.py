@@ -1,13 +1,15 @@
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from engine_save_support import world
 from enterprise_helpers import enterprise_client
 from pyvelo.client.engine_save import plan_configuration_document
 from pyvelo.client.enterprise_reads import plan_enterprise_save
+from pyvelo.client.object_reads import read_objects
 from pyvelo.client.plan_send import ModuleTarget, SavePlan, send_save
 from pyvelo.engine.contracts import ModuleStep, ObjectStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.objects import OBJECT_KINDS, stored_objects
 from pyvelo.engine.secrets import SecretCounts
 from pyvelo.testing import MockVcoClient
 from refs_helpers import CONFIG, DS_ID
@@ -123,24 +125,75 @@ async def test_a_radius_secret_the_vco_dropped_is_a_lost_edit() -> None:
         del request.data["primary"]["secret"]
         return await insert(request, **kwargs)
 
-    client.insert_enterprise_service = dropping  # pyright: ignore[reportAttributeAccessIssue]
+    client.insert_enterprise_service = dropping  # pyright: ignore[reportAttributeAccessIssue] (patch)
     result = await send_save(client, await plan_radius(client))
     assert (result.failed, list(result.lost)) == (None, ["services.radius[rad-1]"])
     assert RADIUS_PW not in repr(result)
 
 
-async def test_a_tacacs_service_with_an_equal_secret_plans_nothing() -> None:
+TACACS: Final[dict[str, Json]] = {
+    "type": "Tacacs",
+    "sharedSecret": "{ENCRYPTED}t",
+    "servers": [{"server": "10.0.0.6", "port": 49}],
+}
+
+
+def with_authentication_rows() -> MockVcoClient:
     client = enterprise_client()
     client.store.object_store.ciphertexts["{ENCRYPTED}t"] = "t4cacs-pw"
-    handlers = client.store.object_store.handlers()
-    tacacs: dict[str, Json] = {
-        "type": "Tacacs",
-        "sharedSecret": "{ENCRYPTED}t",
+    insert = client.store.object_store.handlers()["enterprise/insertEnterpriseService"]
+    radius: Json = {
+        "type": "Radius",
+        "primary": {"server": "10.0.0.5", "port": 1812, "secret": "{ENCRYPTED}r"},
+    }
+    _ = insert({"type": "authentication", "name": "rad-1", "data": radius})
+    _ = insert({"type": "authentication", "name": "tac-1", "data": TACACS})
+    return client
+
+
+async def test_each_authentication_row_is_read_under_the_kind_its_data_type_names() -> (
+    None
+):
+    rows = await read_objects(with_authentication_rows(), None, OBJECT_KINDS)
+    services = stored_objects(rows)
+    assert is_dict(services)
+    held = services["services"]
+    assert is_dict(held)
+    names = {
+        kind: [r["name"] for r in cast("list[dict[str, Json]]", held[kind])]
+        for kind in ("radius", "tacacs")
+    }
+    assert names == {"radius": ["rad-1"], "tacacs": ["tac-1"]}
+
+
+async def test_a_tacacs_insert_sends_the_authentication_type_and_its_data_type() -> (
+    None
+):
+    client = enterprise_client()
+    data: Json = {
+        "sharedSecret": {"_secret": "k"},
         "servers": [{"server": "10.0.0.6", "port": 49}],
     }
-    _ = handlers["enterprise/insertEnterpriseService"](
-        {"type": "tacacs", "name": "tac-1", "data": tacacs}
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        objects={"services": {"tacacs": {"tac-1": {"data": data}}}},
+        secrets=provider_of({"k": "t4cacs-pw"}),
     )
+    assert refusals(planned.plan.findings) == ()
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.lost)
+    ((type_, data_type),) = [
+        (params["type"], params["data"]["type"])
+        for method, params in client.store.requests
+        if method == "enterprise/insertEnterpriseService"
+    ]
+    assert (type_, data_type) == ("authentication", "Tacacs")
+
+
+async def test_a_tacacs_service_with_an_equal_secret_plans_nothing() -> None:
+    client = with_authentication_rows()
+    tacacs = TACACS
     document: Json = {
         "services": {
             "tacacs": {"tac-1": {"data": {**tacacs, "sharedSecret": {"_secret": "k"}}}}
@@ -163,3 +216,37 @@ async def test_aws_subscriptions_stay_read_only() -> None:
         "kind_read_only",
         {"kind": "services.iaasSubscription"},
     )
+
+
+async def test_a_tacacs_row_takes_a_radius_name_only_after_the_radius_row_goes() -> (
+    None
+):
+    client = with_authentication_rows()
+    data: Json = {**TACACS, "sharedSecret": {"_secret": "k"}}
+    kept = await plan_enterprise_save(
+        client,
+        None,
+        objects={"services": {"tacacs": {"rad-1": {"data": data}}}},
+        secrets=provider_of({"k": "t4cacs-pw"}),
+    )
+    assert [f.rule for f in refusals(kept.plan.findings)] == [
+        "names_differ_only_in_case"
+    ]
+    moved = await plan_enterprise_save(
+        client,
+        None,
+        objects={
+            "services": {
+                "radius": {"rad-1": {"_op": "delete"}},
+                "tacacs": {"rad-1": {"data": data}},
+            }
+        },
+        secrets=provider_of({"k": "t4cacs-pw"}),
+    )
+    assert refusals(moved.plan.findings) == ()
+    assert services_of(moved) == [
+        ("services.radius", "delete"),
+        ("services.tacacs", "insert"),
+    ]
+    result = await send_save(client, moved)
+    assert result.ok, (result.failed, result.lost)

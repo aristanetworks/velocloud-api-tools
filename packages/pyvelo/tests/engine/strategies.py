@@ -1619,6 +1619,7 @@ OBJECT_LAW_KINDS: Final = (
     "services.tacacs",
     "object_groups.address",
 )
+_AUTHENTICATION_KINDS: Final = frozenset({"services.radius", "services.tacacs"})
 OBJECT_LAW_SECRETS: Final = {"a": "s3cret-a", "b": "s3cret-b"}
 _OBJECT_NAMES: Final = ("Corp", "Branch", "Lab", "Guest DNS", "corp")
 _ADDRESSES: Final = ("10.0.0.1", "10.0.0.2", "192.168.1.1", "172.16.0.9")
@@ -1688,42 +1689,58 @@ def _selectors(kind: str, rows: list[dict[str, Json]]) -> list[str]:
     return [selector_of(place, items, at, Scope()) for at in range(len(rows))]
 
 
+def _row_fates(
+    draw: st.DrawFn, kind: str, rows: list[dict[str, Json]]
+) -> tuple[list[dict[str, Json]], list[dict[str, Json]], list[str]]:
+    stated: list[dict[str, Json]] = []
+    deleted: list[dict[str, Json]] = []
+    omitted: list[str] = []
+    for row in rows:
+        match draw(st.sampled_from(["keep", "change", "delete", "omit"])):
+            case "keep":
+                stated.append(row)
+            case "change":
+                stated.append({**row, "data": draw(_object_data(kind))})
+            case "delete":
+                deleted.append(row)
+            case _:
+                omitted.append(cast("str", row["name"]))
+    return stated, deleted, omitted
+
+
+def _name_pool(taken: set[str]) -> list[str]:
+    return [n for n in _OBJECT_NAMES if n.casefold() not in taken]
+
+
+def _drawn_names(draw: st.DrawFn, pool: list[str], most: int) -> list[str]:
+    if not pool:
+        return []
+    return draw(st.lists(st.sampled_from(pool), max_size=most, unique_by=str.casefold))
+
+
 @st.composite
 def object_cases(draw: st.DrawFn) -> ObjectCase:
     stored: dict[str, tuple[dict[str, Json], ...]] = {}
     document: dict[str, dict[str, dict[str, Json]]] = {}
     ends: list[str] = []
+    authentication: set[str] = set()
     for kind in OBJECT_LAW_KINDS:
-        names = draw(
-            st.lists(st.sampled_from(_OBJECT_NAMES), max_size=3, unique_by=str.casefold)
-        )
+        shares = kind in _AUTHENTICATION_KINDS
+        pool = _name_pool(authentication if shares else set())
+        names = _drawn_names(draw, pool, 3)
         rows = [{"name": name, "data": draw(_object_data(kind))} for name in names]
         stored[kind] = tuple(rows)
-        stated: list[dict[str, Json]] = []
-        deleted: list[dict[str, Json]] = []
-        omitted: list[str] = []
-        for row in rows:
-            match draw(st.sampled_from(["keep", "change", "delete", "omit"])):
-                case "keep":
-                    stated.append(row)
-                case "change":
-                    stated.append({**row, "data": draw(_object_data(kind))})
-                case "delete":
-                    deleted.append(row)
-                case _:
-                    omitted.append(cast("str", row["name"]))
+        stated, deleted, omitted = _row_fates(draw, kind, rows)
         kept = {
             cast("str", row["name"]).casefold() for row in rows if row not in deleted
         }
-        free = [n for n in _OBJECT_NAMES if n not in names and n.casefold() not in kept]
-        added = (
-            draw(st.lists(st.sampled_from(free), max_size=2, unique_by=str.casefold))
-            if free
-            else []
-        )
+        free = [n for n in pool if n not in names and n.casefold() not in kept]
+        added = _drawn_names(draw, free, 2)
         stated.extend(
             {"name": name, "data": draw(_object_data(kind))} for name in added
         )
+        if shares:
+            authentication.update(n.casefold() for n in [*names, *added])
         entries: dict[str, Json] = {}
         for selector, row in zip(_selectors(kind, stated), stated, strict=True):
             entries[selector] = {"data": row["data"]}

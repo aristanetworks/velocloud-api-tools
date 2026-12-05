@@ -40,6 +40,7 @@ class ObjectKind:
     type_text: str | None
     family: Family
     usage: bool
+    data_type: str | None = None
 
 
 OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
@@ -55,10 +56,18 @@ OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
             "services.netflowFilter", "netflowFilter", "service", usage=True
         ),
         "services.radius": ObjectKind(
-            "services.radius", "authentication", "service", usage=True
+            "services.radius",
+            "authentication",
+            "service",
+            usage=True,
+            data_type="Radius",
         ),
         "services.tacacs": ObjectKind(
-            "services.tacacs", "tacacs", "service", usage=True
+            "services.tacacs",
+            "authentication",
+            "service",
+            usage=True,
+            data_type="Tacacs",
         ),
         "object_groups.address": ObjectKind(
             "object_groups.address", "address_group", "object_group", usage=False
@@ -84,6 +93,23 @@ type _Derived = dict[tuple[str, str], dict[str, Json]]
 
 def _steps(kind: str) -> tuple[str, ...]:
     return tuple(OBJECT_KINDS[kind].collection.split("."))
+
+
+def _sharing(kind: str) -> tuple[str, ...]:
+    """The kinds listed under *kind*'s type text; the VCO keeps names unique there."""
+    held = OBJECT_KINDS[kind]
+    return tuple(
+        other
+        for other, found in OBJECT_KINDS.items()
+        if (found.family, found.type_text) == (held.family, held.type_text)
+    )
+
+
+def holds(kind: str, row: Json) -> bool:
+    """Whether a row listed under *kind*'s type text is one of *kind*'s rows."""
+    wanted = OBJECT_KINDS[kind].data_type
+    data = row.get("data") if is_dict(row) else None
+    return wanted is None or (is_dict(data) and data.get("type") == wanted)
 
 
 def _row_of(kind: str) -> Object:
@@ -511,8 +537,9 @@ def plan_objects(
 def _case_clashes(kind: str, end: Json, units: Sequence[ObjectUnit]) -> list[Finding]:
     """A written row whose name another row shares without regard to case."""
     by_folded: dict[str, list[str]] = {}
-    for row in _rows(end, _steps(kind)):
-        by_folded.setdefault(_name(row).casefold(), []).append(_name(row))
+    for other in _sharing(kind):
+        for row in _rows(end, _steps(other)):
+            by_folded.setdefault(_name(row).casefold(), []).append(_name(row))
     found: list[Finding] = []
     for unit in units:
         if not is_dict(unit.end):
@@ -647,6 +674,9 @@ def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
         out["description"] = end.get("description")
     if unit.kind == "segments":
         out["type"] = end.get("type")
+    data_type = OBJECT_KINDS[unit.kind].data_type
+    if data_type is not None and is_dict(sent):
+        sent = {**sent, "type": data_type}
     out["data"] = sent
     return ObjectStep(unit.kind, unit.address, op, row_id, out)
 
@@ -659,13 +689,16 @@ def _known(kind: str, row: Json) -> tuple[Fact, ...]:
 
 
 def _object_job(
-    unit: ObjectUnit, names: frozenset[str], minted: str | None
+    unit: ObjectUnit, names: Mapping[str, frozenset[str]], minted: str | None
 ) -> Job[Fact, Pointer]:
     kind, held, end = unit.kind, unit.stored, unit.end
-    folded = {name.casefold() for name in names}
 
     def taken(name: str) -> tuple[Fact, ...]:
-        return (NameFree(kind, name),) if name.casefold() in folded else ()
+        return tuple(
+            NameFree(other, name)
+            for other in _sharing(kind)
+            if name.casefold() in {n.casefold() for n in names.get(other, ())}
+        )
 
     if held is None:
         free = taken(_name(end))
@@ -711,11 +744,7 @@ def object_jobs(
         EditJob(
             unit.edits[0],
             _item_path(unit.kind, _name(unit.stored if unit.end is None else unit.end)),
-            _object_job(
-                unit,
-                stored_names.get(unit.kind, frozenset()),
-                logical.get(unit.address),
-            ),
+            _object_job(unit, stored_names, logical.get(unit.address)),
         )
         for unit in plan.units.values()
         if unit.edits
