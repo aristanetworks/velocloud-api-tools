@@ -278,6 +278,8 @@ class ObjectStore:
         name: str = self._required(params, "name", path)
         data = self._required(params, "data", path)
         self._write()
+        if type_ == "authentication" and data.get("type") != "Radius":
+            raise self._refused("")
         if self._named(_SERVICE, type_, name):
             raise self._validation(
                 "name", "Name must be unique", "INSERT_ENTERPRISE_SERVICE_0005"

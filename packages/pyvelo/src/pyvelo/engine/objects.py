@@ -64,7 +64,7 @@ OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
         ),
         "services.tacacs": ObjectKind(
             "services.tacacs",
-            "authentication",
+            "tacacs",
             "service",
             usage=True,
             data_type="Tacacs",
@@ -93,16 +93,6 @@ type _Derived = dict[tuple[str, str], dict[str, Json]]
 
 def _steps(kind: str) -> tuple[str, ...]:
     return tuple(OBJECT_KINDS[kind].collection.split("."))
-
-
-def _sharing(kind: str) -> tuple[str, ...]:
-    """The kinds listed under *kind*'s type text; the VCO keeps names unique there."""
-    held = OBJECT_KINDS[kind]
-    return tuple(
-        other
-        for other, found in OBJECT_KINDS.items()
-        if (found.family, found.type_text) == (held.family, held.type_text)
-    )
 
 
 def holds(kind: str, row: Json) -> bool:
@@ -537,9 +527,8 @@ def plan_objects(
 def _case_clashes(kind: str, end: Json, units: Sequence[ObjectUnit]) -> list[Finding]:
     """A written row whose name another row shares without regard to case."""
     by_folded: dict[str, list[str]] = {}
-    for other in _sharing(kind):
-        for row in _rows(end, _steps(other)):
-            by_folded.setdefault(_name(row).casefold(), []).append(_name(row))
+    for row in _rows(end, _steps(kind)):
+        by_folded.setdefault(_name(row).casefold(), []).append(_name(row))
     found: list[Finding] = []
     for unit in units:
         if not is_dict(unit.end):
@@ -689,16 +678,13 @@ def _known(kind: str, row: Json) -> tuple[Fact, ...]:
 
 
 def _object_job(
-    unit: ObjectUnit, names: Mapping[str, frozenset[str]], minted: str | None
+    unit: ObjectUnit, names: frozenset[str], minted: str | None
 ) -> Job[Fact, Pointer]:
     kind, held, end = unit.kind, unit.stored, unit.end
+    folded = {name.casefold() for name in names}
 
     def taken(name: str) -> tuple[Fact, ...]:
-        return tuple(
-            NameFree(other, name)
-            for other in _sharing(kind)
-            if name.casefold() in {n.casefold() for n in names.get(other, ())}
-        )
+        return (NameFree(kind, name),) if name.casefold() in folded else ()
 
     if held is None:
         free = taken(_name(end))
@@ -744,7 +730,11 @@ def object_jobs(
         EditJob(
             unit.edits[0],
             _item_path(unit.kind, _name(unit.stored if unit.end is None else unit.end)),
-            _object_job(unit, stored_names, logical.get(unit.address)),
+            _object_job(
+                unit,
+                stored_names.get(unit.kind, frozenset()),
+                logical.get(unit.address),
+            ),
         )
         for unit in plan.units.values()
         if unit.edits

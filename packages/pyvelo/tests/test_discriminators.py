@@ -16,6 +16,7 @@ from pyvelo.client.models.enterprise.object_group import (
     PortGroupEntry,
     TcpUdpPortEntry,
 )
+from pyvelo.client.models.enterprise.service_data import TacacsServiceData
 from pyvelo.client.schemas.edge_filters import (
     EdgeActivationStateFilter,
     EdgeDateNullFilter,
@@ -28,6 +29,7 @@ from pyvelo.client.schemas.edge_filters import (
     EdgeStringNullFilter,
     EdgeStringValueFilter,
 )
+from pyvelo.client.schemas.enterprise import AnyEnterpriseService, TacacsService
 from pyvelo.core.base import ApiFilter, ApiFilters, ApiFiltersAnd, ApiFiltersOr
 
 
@@ -219,3 +221,21 @@ def test_a_port_entry_without_a_protocol_takes_the_old_defaults() -> None:
     icmp = TypeAdapter(PortGroupEntry).validate_python({"type": 8})
     assert (type(port), port.proto) == (TcpUdpPortEntry, 6)
     assert (type(icmp), icmp.proto) == (IcmpPortEntry, 1)
+
+
+def test_a_tacacs_service_row_reads_into_the_tacacs_model() -> None:
+    row = {
+        "id": 1,
+        "logicalId": "4b8e8f8a-0000-4000-8000-000000000001",
+        "created": "2024-01-01T00:00:00.000Z",
+        "name": "tac-1",
+        "type": "tacacs",
+        "data": {
+            "type": "Tacacs",
+            "sharedSecret": "s",
+            "servers": [{"server": "10.0.0.6", "port": 49}],
+        },
+    }
+    found = TypeAdapter(AnyEnterpriseService).validate_python(row)
+    assert isinstance(found, TacacsService)
+    assert isinstance(found.data, TacacsServiceData)

@@ -48,12 +48,6 @@ class TacacsServiceData(VcoModel):
     servers: list[TacacsServer]
 
 
-AuthenticationServiceData = Annotated[
-    RadiusServiceData | TacacsServiceData,
-    Discriminator(discriminator="type_"),
-]
-
-
 _FROM_SERVERS = DerivedFrom(("ipv4_servers", "ipv6_servers"))
 
 

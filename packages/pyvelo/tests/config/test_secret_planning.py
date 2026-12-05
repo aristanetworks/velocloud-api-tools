@@ -147,13 +147,11 @@ def with_authentication_rows() -> MockVcoClient:
         "primary": {"server": "10.0.0.5", "port": 1812, "secret": "{ENCRYPTED}r"},
     }
     _ = insert({"type": "authentication", "name": "rad-1", "data": radius})
-    _ = insert({"type": "authentication", "name": "tac-1", "data": TACACS})
+    _ = insert({"type": "tacacs", "name": "tac-1", "data": TACACS})
     return client
 
 
-async def test_each_authentication_row_is_read_under_the_kind_its_data_type_names() -> (
-    None
-):
+async def test_radius_and_tacacs_rows_are_read_under_their_own_kinds() -> None:
     rows = await read_objects(with_authentication_rows(), None, OBJECT_KINDS)
     services = stored_objects(rows)
     assert is_dict(services)
@@ -166,9 +164,7 @@ async def test_each_authentication_row_is_read_under_the_kind_its_data_type_name
     assert names == {"radius": ["rad-1"], "tacacs": ["tac-1"]}
 
 
-async def test_a_tacacs_insert_sends_the_authentication_type_and_its_data_type() -> (
-    None
-):
+async def test_a_tacacs_insert_sends_the_tacacs_type_and_its_data_type() -> None:
     client = enterprise_client()
     data: Json = {
         "sharedSecret": {"_secret": "k"},
@@ -188,7 +184,7 @@ async def test_a_tacacs_insert_sends_the_authentication_type_and_its_data_type()
         for method, params in client.store.requests
         if method == "enterprise/insertEnterpriseService"
     ]
-    assert (type_, data_type) == ("authentication", "Tacacs")
+    assert (type_, data_type) == ("tacacs", "Tacacs")
 
 
 async def test_a_tacacs_service_with_an_equal_secret_plans_nothing() -> None:
@@ -218,35 +214,16 @@ async def test_aws_subscriptions_stay_read_only() -> None:
     )
 
 
-async def test_a_tacacs_row_takes_a_radius_name_only_after_the_radius_row_goes() -> (
-    None
-):
+async def test_a_tacacs_row_may_share_a_radius_row_name() -> None:
     client = with_authentication_rows()
     data: Json = {**TACACS, "sharedSecret": {"_secret": "k"}}
-    kept = await plan_enterprise_save(
+    planned = await plan_enterprise_save(
         client,
         None,
         objects={"services": {"tacacs": {"rad-1": {"data": data}}}},
         secrets=provider_of({"k": "t4cacs-pw"}),
     )
-    assert [f.rule for f in refusals(kept.plan.findings)] == [
-        "names_differ_only_in_case"
-    ]
-    moved = await plan_enterprise_save(
-        client,
-        None,
-        objects={
-            "services": {
-                "radius": {"rad-1": {"_op": "delete"}},
-                "tacacs": {"rad-1": {"data": data}},
-            }
-        },
-        secrets=provider_of({"k": "t4cacs-pw"}),
-    )
-    assert refusals(moved.plan.findings) == ()
-    assert services_of(moved) == [
-        ("services.radius", "delete"),
-        ("services.tacacs", "insert"),
-    ]
-    result = await send_save(client, moved)
+    assert refusals(planned.plan.findings) == ()
+    assert services_of(planned) == [("services.tacacs", "insert")]
+    result = await send_save(client, planned)
     assert result.ok, (result.failed, result.lost)

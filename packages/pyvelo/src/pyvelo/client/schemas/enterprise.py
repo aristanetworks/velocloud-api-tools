@@ -37,7 +37,6 @@ from pyvelo.client.enums.enterprise import (
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import (
     AddressGroupEntry,
-    AuthenticationServiceData,
     CloudSecurityServiceData,
     CustomAppData,
     DataCenterServiceData,
@@ -53,10 +52,12 @@ from pyvelo.client.models.enterprise import (
     NvsViaEdgeServiceData,
     PortGroupEntry,
     PrefixTagData,
+    RadiusServiceData,
     ServiceConfiguration,
     ServiceEdgeUsage,
     ServiceQosUsage,
     SymantecWssLocationUsage,
+    TacacsServiceData,
     WssIntegrationData,
 )
 from pyvelo.client.models.enterprise.service_data import IaasSubscriptionData
@@ -271,7 +272,12 @@ class EnterpriseServiceBase(VcoModel):
 
 class AuthenticationService(EnterpriseServiceBase):
     type_: Annotated[Literal["authentication"], Alias("type")] = "authentication"
-    data: AuthenticationServiceData
+    data: RadiusServiceData
+
+
+class TacacsService(EnterpriseServiceBase):
+    type_: Annotated[Literal["tacacs"], Alias("type")] = "tacacs"
+    data: TacacsServiceData
 
 
 class DnsService(EnterpriseServiceBase):
@@ -369,6 +375,7 @@ class GenericService(EnterpriseServiceBase):
 
 type AnyEnterpriseService = Annotated[
     AuthenticationService
+    | TacacsService
     | DnsService
     | DataCenterService
     | NetflowCollectorService
