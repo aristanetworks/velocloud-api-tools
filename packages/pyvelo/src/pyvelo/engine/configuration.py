@@ -291,7 +291,7 @@ class _Planning:
             if path in places.places or (
                 item in places.new_items and not isinstance(have, Absent)
             ):
-                self.findings.append(_list_stated(path, vlan, want))
+                self.findings.append(_list_stated(path, vlan, want, have))
             else:
                 edits.append(Set(path, have, want))
         return edits
@@ -363,12 +363,15 @@ class _Planning:
         return list(plan_edits(root, payload, reading, ctx.scope))
 
 
-def _list_stated(path: Path, vlan: int, ports: list[Json]) -> Finding:
-    names = ", ".join(str(p) for p in ports) or "none"
+def _list_stated(path: Path, vlan: int, ports: list[Json], stated: Value) -> Finding:
+    given = list(stated) if is_list(stated) else []
+    extra = ", ".join(str(p) for p in given if p not in ports) or "none"
+    missing = ", ".join(str(p) for p in ports if p not in given) or "none"
     why = (
         "the VCO rebuilds a network's interface list from its ports' VLANs on every "
-        f"write, so a stated list that differs is overwritten without notice; the "
-        f"ports on VLAN {vlan} are {names}; leave the list out, or change the VLANs "
+        f"write, so a stated list that differs is overwritten without notice; on "
+        f"VLAN {vlan} the stated ports not on it are {extra} and the ports missing "
+        f"from the list are {missing}; leave the list out, or change the VLANs "
         "of the ports instead"
     )
     data: dict[str, Json] = {"ports": ports, "why": why}

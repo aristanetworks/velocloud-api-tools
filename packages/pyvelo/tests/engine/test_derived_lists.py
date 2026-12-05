@@ -102,7 +102,8 @@ def test_a_stated_network_interface_list_that_differs_from_the_ports_is_refused(
     assert refused.rule == "network_interfaces_follow_ports"
     assert refused.data["ports"] == ["GE3"]
     why = str(refused.data["why"])
-    assert "GE3" in why
+    assert "stated ports not on it are GE4" in why
+    assert "missing from the list are GE3" in why
     assert "change the VLANs of the ports instead" in why
 
 
@@ -111,6 +112,9 @@ def test_a_stated_list_for_a_new_network_that_differs_is_refused() -> None:
     (refused,) = refusals(_plan(_stored(), doc).findings)
     assert refused.rule == "network_interfaces_follow_ports"
     assert refused.data["ports"] == []
+    why = str(refused.data["why"])
+    assert "not on it are GE3" in why
+    assert "missing from the list are none" in why
 
 
 @pytest.mark.parametrize(
@@ -133,11 +137,13 @@ def test_a_stated_list_equal_to_the_ports_is_accepted(doc: Any) -> None:
 
 
 def test_network_interfaces_read_back_plans_nothing() -> None:
-    doc = {"lan": {"interfaces": {"GE4": {"vlanIds": [41]}}}}
-    saved = _ends(_plan(_stored(), doc))
-    again = _plan(saved, doc)
+    first = _plan(_stored(), {"lan": {"interfaces": {"GE4": {"vlanIds": [41]}}}})
+    saved = _ends(first)
+    assert _lists(first)[41] == ["GE3", "GE4"]
+    again = _plan(saved, {"lan": {"networks": {"north": {"cost": 7}}}})
     assert refusals(again.findings) == ()
-    assert again.rounds == ()
+    assert _lists(again) == _lists(first)
+    assert _ends(again)["lan"]["networks"][0]["cost"] == 7
 
 
 def test_an_edge_without_ports_of_its_own_lists_its_profile_s_ports() -> None:
