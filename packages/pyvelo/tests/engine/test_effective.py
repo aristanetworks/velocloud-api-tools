@@ -140,7 +140,10 @@ def test_a_selector_flag_false_with_no_profile_parent_runs_the_default() -> None
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["lan"] == {"networks": []}
+    assert seen.value["lan"] == {
+        "networks": [],
+        "visibility": {"override": False, "mode": "IP"},
+    }
     zscaler = seen.value["zscaler"]
     assert isinstance(zscaler, dict)
     config = zscaler["config"]
@@ -149,6 +152,27 @@ def test_a_selector_flag_false_with_no_profile_parent_runs_the_default() -> None
     assert config["cloud"] == ""
     assert seen.origin(at("zscaler", "config")) == "default"
     assert seen.origin(at("lan", "networks")) == "edge"
+
+
+def test_a_profile_without_lan_leaves_the_edges_lan_whole_unless_a_block_matches() -> (
+    None
+):
+    lan: dict[str, Json] = {
+        "networks": [],
+        "visibility": {"override": False, "mode": "IP"},
+        "edgeOnlyKey": 1,
+    }
+    edge = _edge(lan=lan)
+    block: dict[str, Json] = {"segments": [], "models": {"edge840": {}}}
+
+    seen = effective(DS, edge, {"segments": []}, "edge840")
+    flattened = effective(DS, edge, block, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["lan"] == lan
+    assert seen.origin(at("lan", "edgeOnlyKey")) == "edge"
+    assert isinstance(flattened.value, dict)
+    assert flattened.value["lan"] == {"networks": []}
 
 
 def test_a_root_section_only_one_layer_holds_is_that_layers() -> None:
@@ -538,6 +562,16 @@ def test_lan_and_bgp_compose_field_by_field_with_the_edge_winning() -> None:
     assert seen.origin(at("lan", "interfaces", 0)) == "edge"
     assert seen.origin(at("lan", "interfaces", 1)) == "profile"
     assert seen.origin(at("lan", "management", "cidrIp")) == "profile"
+    valid: dict[str, Json] = {"cidrIp": "10.1.1.1", "cidrPrefix": 32}
+    lan = edge["lan"]
+    assert isinstance(lan, dict)
+    stated: dict[str, Json] = {**edge, "lan": {**lan, "management": valid}}
+    kept = effective(DS, stated, profile, "edge840")
+    assert isinstance(kept.value, dict)
+    kept_lan = kept.value["lan"]
+    assert isinstance(kept_lan, dict)
+    assert kept_lan["management"] == valid
+    assert kept.origin(at("lan", "management", "cidrIp")) == "edge"
     assert seen.origin(at("bgp", "ASN")) == "edge"
     assert seen.origin(at("bgp", "keepalive")) == "profile"
     assert seen.origin(at("bgp", "neighbors")) == "edge"
@@ -611,3 +645,55 @@ def test_a_matched_block_without_a_routed_list_runs_no_routed_interfaces() -> No
     assert seen.origin(at("routedInterfaces")) == "profile"
     assert isinstance(empty.value, dict)
     assert empty.value["routedInterfaces"] == []
+
+
+def test_an_inherited_parent_runs_ipv6_addresses_by_the_profiles_type() -> None:
+    def v6(kind: str, ip: str, server: str) -> dict[str, Json]:
+        return {
+            "addressing": {
+                "type": kind,
+                "cidrIp": ip,
+                "cidrPrefix": 64,
+                "netmask": None,
+                "gateway": f"{ip}1",
+            },
+            "dhcpServer": {"server": server},
+        }
+
+    edge = _edge(
+        routedInterfaces=[
+            _ge("GE3", v6Detail=v6("STATIC", "2001:db8::", "edge")),
+            _ge("GE4", v6Detail=v6("STATIC", "2001:db8::", "edge")),
+            _ge("GE5"),
+        ]
+    )
+    profile = _edge(
+        routedInterfaces=[
+            _ge("GE3", v6Detail=v6("STATIC", "fd00::", "profile")),
+            _ge("GE4", v6Detail=v6("DHCP_STATELESS", "fd00::", "profile")),
+            _ge("GE5", v6Detail=v6("STATIC", "fd00::", "profile")),
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    routed = seen.value["routedInterfaces"]
+    assert isinstance(routed, list)
+    static, dhcp, untouched = (r["v6Detail"] for r in routed if isinstance(r, dict))
+    assert static == v6("STATIC", "2001:db8::", "edge")
+    for slot in ("cidrIp", "cidrPrefix", "netmask", "gateway"):
+        path = at("routedInterfaces", 0, "v6Detail", "addressing", slot)
+        assert seen.origin(path) == "edge"
+    assert seen.origin(at("routedInterfaces", 0, "v6Detail", "dhcpServer")) == "edge"
+    assert dhcp == {
+        "addressing": {
+            "type": "DHCP_STATELESS",
+            "cidrIp": None,
+            "cidrPrefix": None,
+            "netmask": None,
+            "gateway": None,
+        },
+        "dhcpServer": {"server": "profile"},
+    }
+    assert untouched == v6("STATIC", "fd00::", "profile")

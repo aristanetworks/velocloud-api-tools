@@ -217,7 +217,7 @@ _LAN_PARTS: tuple[tuple[str, _Part], ...] = (
 
 
 def _lan(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
-    if not is_dict(mine):
+    if not is_dict(mine) or isinstance(theirs, Absent):
         return at.either(mine, theirs)
     held = theirs if is_dict(theirs) else {}
     out: dict[str, Json] = {}
@@ -455,7 +455,9 @@ def effective(
         return Effective(copy_json(edge), origins)
     edge, seen = _without(edge, MODELS, _VPN), _without(seen, _VPN)
     block = _matched_block(profile, model) if is_dict(profile) else ABSENT
-    if not isinstance(block, Absent) and not (is_dict(block) and ROUTED in block):
-        seen[ROUTED] = []
+    if not isinstance(block, Absent):
+        _ = seen.setdefault(LAN, {})
+        if not (is_dict(block) and ROUTED in block):
+            seen[ROUTED] = []
     value = _walk(root, edge, seen, _Here(Path(), origins), _MERGES)
     return Effective(value, origins)
