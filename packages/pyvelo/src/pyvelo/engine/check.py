@@ -132,16 +132,13 @@ class _Places:
         ):
             return False
         positions = self.positions(place, sent, stored, items)
-        # Surviving neighbors bound the requested placement. Server additions
-        # do not change the order of these items relative to one another.
-        before = next(
-            (positions[i] for i in range(intended - 1, -1, -1) if i in positions), -1
+        # Every surviving peer bounds the placement. Newly inserted items
+        # have no position in the sent list.
+        return all(
+            held < index if peer < intended else held > index
+            for peer, held in positions.items()
+            if peer != intended
         )
-        after = next(
-            (positions[i] for i in range(intended + 1, len(sent)) if i in positions),
-            len(items),
-        )
-        return before < index < after
 
     def positions(
         self, place: Place, sent: list[Json], stored: Locator, items: list[Json]

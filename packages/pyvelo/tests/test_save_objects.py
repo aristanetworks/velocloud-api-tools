@@ -33,7 +33,7 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateEnterpriseService,
 )
-from pyvelo.engine.check import check
+from pyvelo.engine.check import ReferenceLoss, check
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
@@ -421,6 +421,80 @@ async def test_a_lost_dns_reference_holds_back_the_service_delete(
         result.reference_losses[f"configurations[{P1}].deviceSettings"]
     )
     assert result.redo == {}
+
+
+@pytest.mark.parametrize(
+    ("write_refs", "read_refs"),
+    [
+        ("omitted", "malformed"),
+        ("omitted", "omitted"),
+        ("omitted", "empty"),
+        ("malformed", "empty"),
+    ],
+)
+async def test_a_dns_removal_requires_authoritative_refs(
+    monkeypatch: pytest.MonkeyPatch, write_refs: str, read_refs: str
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    corp = await insert_dns(client, "Corp DNS")
+    await _use(client, P1, "Corp DNS")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp DNS": {"_op": "delete"}}}},
+        configurations={ModuleTarget(profile_id=P1): provider_document(None)},
+    )
+    retained = client.store.rows[P1 + 10]["refs"][PRIMARY]
+    malformed = [retained]
+    wrote = False
+    reads = []
+    handle = client.store.handle
+
+    def answer(method: str, params: dict[str, Any]) -> object:
+        nonlocal wrote
+        result = handle(method, params)
+        if method == "configuration/updateConfigurationModule":
+            assert isinstance(result, dict)
+            wrote = True
+            if read_refs == "malformed":
+                client.store.rows[P1 + 10]["refs"][PRIMARY] = retained
+            if write_refs == "omitted":
+                del result["refs"]
+            else:
+                result["refs"] = malformed
+        elif wrote and method == "configuration/getConfiguration":
+            assert isinstance(result, dict)
+            reads.append(params["id"])
+            module = next(row for row in result["modules"] if row["id"] == P1 + 10)
+            if read_refs == "omitted":
+                del module["refs"]
+            elif read_refs == "malformed":
+                module["refs"] = malformed
+            else:
+                module["refs"] = {}
+        return result
+
+    monkeypatch.setattr(client.store, "handle", answer)
+    client.store.requests.clear()
+
+    result = await send_save(client, planned)
+
+    assert result.failed is None
+    assert reads == [P1]
+    if read_refs == "malformed":
+        assert result.reference_losses == {
+            f"configurations[{P1}].deviceSettings": (
+                ReferenceLoss(Path((FieldStep("refs"), FieldStep(PRIMARY))), "remove"),
+            )
+        }
+        assert not result.ok
+        assert len(result.not_sent) == 1
+        assert [method for method, _ in _writes(client)] == [
+            "configuration/updateConfigurationModule"
+        ]
+        assert corp in client.store.objects
+    else:
+        assert result.ok
+        assert "Corp DNS" not in _dns_rows(client)
 
 
 async def test_removing_one_of_two_scoped_references_keeps_the_other() -> None:

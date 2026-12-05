@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
 import httpx
-from pydantic import MISSING
+from pydantic import MISSING, ValidationError
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.enums.profiles import GetConfigurationWith
@@ -520,18 +520,21 @@ def _ref_changes(
     return found
 
 
-def _refs_in(row: Json) -> dict[str, Json]:
-    refs = row.get("refs") if is_dict(row) else None
-    return refs if is_dict(refs) else {}
+def _refs_in(row: Json) -> dict[str, Json] | None:
+    # A scoped row can omit an empty refs map. A present non-object is unknown.
+    refs = row.get("refs", {}) if is_dict(row) else None
+    return refs if is_dict(refs) else None
 
 
-def _ref_losses(changes: Mapping[str, _RefChange]) -> tuple[ReferenceLoss, ...]:
+def _ref_losses(
+    changes: Mapping[str, _RefChange], *, confirmed: bool
+) -> tuple[ReferenceLoss, ...]:
     found: list[ReferenceLoss] = []
     for name, change in changes.items():
         path = Path((FieldStep("refs"), FieldStep(name)))
         if change.added - change.held:
             found.append(ReferenceLoss(path, "add"))
-        if any(
+        if (change.removed and not confirmed) or any(
             _possible_ref(old, held) for old in change.removed for held in change.held
         ):
             found.append(ReferenceLoss(path, "remove"))
@@ -716,20 +719,24 @@ class _Sender:
             row = await self.insert(
                 part, step, data, cast("dict[str, Any] | None", refs)
             )
+            scoped_refs = False
         else:
-            row = await self.update(part, step, data, (module_id, version), refs)
+            row, scoped_refs = await self.update(
+                part, step, data, (module_id, version), refs
+            )
         key = (part.configuration_id, step.module)
         before_refs = self.refs.get(key, part.units[step.module].refs)
         stored_refs = _refs_in(row)
-        ref_changes = _ref_changes(before_refs, refs, stored_refs, part.layer)
-        read_refs = bool(ref_changes.keys() - stored_refs.keys()) or any(
-            change.ambiguous for change in ref_changes.values()
-        )
-        if read_refs:
+        ref_changes = _ref_changes(before_refs, refs, stored_refs or {}, part.layer)
+        if not scoped_refs and (
+            ref_changes.keys() - (stored_refs or {}).keys()
+            or any(change.ambiguous for change in ref_changes.values())
+        ):
             stored_id = row.get("id") if step.insert and is_dict(row) else module_id
             row = await self.read_back_refs(part, step.module, stored_id)
+            scoped_refs = True
             stored_refs = _refs_in(row)
-            ref_changes = _ref_changes(before_refs, refs, stored_refs, part.layer)
+            ref_changes = _ref_changes(before_refs, refs, stored_refs or {}, part.layer)
         sent_version = version
         version = row.get("version") if is_dict(row) else None
         held = self.read.get(part.configuration_id)
@@ -755,8 +762,16 @@ class _Sender:
                 sent_version if isinstance(sent_version, str) else "",
                 "the VCO answered with the module unchanged",
             )
-        checked = replace(checked, reference_losses=_ref_losses(ref_changes))
-        self.refs[key] = stored_refs if read_refs else {**before_refs, **stored_refs}
+        checked = replace(
+            checked,
+            reference_losses=_ref_losses(
+                ref_changes, confirmed=stored_refs is not None
+            ),
+        )
+        if stored_refs is not None:
+            self.refs[key] = (
+                stored_refs if scoped_refs else {**before_refs, **stored_refs}
+            )
         self.data[key] = stored
         self.versions[number] = version
         return Sent(step, row, checked)
@@ -782,7 +797,7 @@ class _Sender:
         data: Json,
         held: tuple[Json, Json],
         refs: Json,
-    ) -> Json:
+    ) -> tuple[Json, bool]:
         module_id, version = held
         request = UpdateConfigurationModule(
             configuration_module_id=cast("int", module_id),
@@ -800,19 +815,27 @@ class _Sender:
             )
         except httpx.TimeoutException:
             answer = None
+        except ValidationError as error:
+            if not all(
+                detail["loc"][-3:] == ("module", step.module, "refs")
+                and detail["type"] in ("dict_type", "model_type")
+                for detail in error.errors(include_url=False, include_context=False)
+            ):
+                raise
+            return await self.read_back_refs(part, step.module, module_id), True
         row = None if answer is None else _row(answer)
         if is_dict(row) and (
             row.get("id") != module_id or row.get("name") != step.module
         ):
-            return await self.read_back_refs(part, step.module, module_id)
+            return await self.read_back_refs(part, step.module, module_id), True
         if (
             not is_dict(row)
             or "data" not in row
             or not isinstance(row.get("version"), str)
             or row.get("version") == version
         ):
-            return await self.read_back(part, step.module, module_id)
-        return row
+            return await self.read_back(part, step.module, module_id), False
+        return row, False
 
     async def insert(
         self, part: _Part, step: ModuleStep, sent: Json, refs: dict[str, Any] | None

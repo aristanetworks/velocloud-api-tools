@@ -377,6 +377,23 @@ def test_a_move_is_held_with_an_unrelated_insertion_between_it_and_its_anchor() 
     assert found.ok
 
 
+def test_a_move_crossing_a_farther_intended_peer_is_lost() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    sent, stored = qos(b, a, c), qos(c, b, a)
+    edits = diff(QOS, qos(a, b, c), sent, PROFILE_QOS)
+    assert edits == (Move(RULES.child(ItemStep("B")), None),)
+
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+
+    assert found.held == ()
+    assert found.lost == edits
+    assert not found.ok
+    retry = redo(QOS, found.lost, stored, PROFILE_QOS)
+    restored = target(QOS, retry, stored, ctx=Context(PROFILE_QOS))
+    assert restored == qos(b, c, a)
+    assert check(QOS, edits, sent, restored, PROFILE_QOS).held == edits
+
+
 def test_a_move_with_ambiguous_stored_identity_does_not_recreate_an_item() -> None:
     a, b = (built_rule({"name": name}) for name in ("A", "B"))
     sent, stored = qos(b, a), qos(a, b, b)
