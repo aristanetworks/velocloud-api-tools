@@ -1,10 +1,11 @@
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import final, override
 
 from pyvelo.engine.diff import (
     Add,
     Edit,
+    EditError,
     Locator,
     Move,
     Remove,
@@ -14,9 +15,9 @@ from pyvelo.engine.diff import (
     diff_at,
     judge_each,
 )
-from pyvelo.engine.json import Absent, Json, is_dict, same_json
-from pyvelo.engine.normalize import is_owned, is_readded
-from pyvelo.engine.pairing import key_of, value_at
+from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.normalize import is_owned, is_readded, own_order
+from pyvelo.engine.pairing import key_of, pair_items, value_at
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, item_place, object_children, variant
 from pyvelo.engine.schema import List, Object
@@ -34,6 +35,7 @@ class Checked:
     left_out: tuple[Edit, ...]
     lost: tuple[Edit, ...]
     server: tuple[Edit, ...]
+    placement_changed: bool = field(default=False, compare=False, kw_only=True)
 
     @property
     def ok(self) -> bool:
@@ -69,10 +71,12 @@ def _list_of(edit: Edit) -> Path | None:
 class _Places:
     locator: Locator
     scope: Scope
+    _positions: dict[Path, dict[int, int]]
 
     def __init__(self, root: Object, sent: Json, scope: Scope) -> None:
         self.locator = Locator(root, sent, scope)
         self.scope = scope
+        self._positions = {}
 
     def at(self, path: Path) -> Place | None:
         place = self.locator.place_at(path)
@@ -86,9 +90,87 @@ class _Places:
             return Place(path, child.node, child.field)
         return None
 
+    def placement(self, edit: Add | Move) -> tuple[Path, ItemStep] | None:
+        if isinstance(edit, Add):
+            item = self.concerns(edit)
+            if item != edit.path and isinstance(step := item.steps[-1], ItemStep):
+                return edit.path, step
+        elif isinstance(step := edit.path.steps[-1], ItemStep):
+            return Path(edit.path.steps[:-1]), step
+        return None
+
+    def placed(
+        self, stored: Locator, edit: Add | Move, at: tuple[Path, ItemStep]
+    ) -> bool:
+        listing, step = at
+        place, items = stored.place_at(listing), stored.value_at(listing)
+        if place is None or not is_list(items):
+            return False
+        index = stored.index(place, items, step)
+        if index is None:
+            return False
+        if isinstance(edit, Add) and own_order(place):
+            return True
+        if isinstance(edit.after, ItemStep):
+            anchor = stored.index(place, items, edit.after)
+            if anchor is None or anchor >= index:
+                return False
+        sent = self.locator.value_at(listing)
+        if (
+            not is_list(sent)
+            or (intended := self.locator.index(place, sent, step)) is None
+        ):
+            return False
+        positions = self.positions(place, sent, stored, items)
+        # Surviving neighbors bound the requested placement. Server additions
+        # do not change the order of these items relative to one another.
+        before = next(
+            (positions[i] for i in range(intended - 1, -1, -1) if i in positions), -1
+        )
+        after = next(
+            (positions[i] for i in range(intended + 1, len(sent)) if i in positions),
+            len(items),
+        )
+        return before < index < after
+
+    def positions(
+        self, place: Place, sent: list[Json], stored: Locator, items: list[Json]
+    ) -> dict[int, int]:
+        if place.path not in self._positions:
+            keys = self.locator.keys(place, sent)
+            steps = [keys.step(sent, i) for i in range(len(sent))]
+            found = {
+                i: index
+                for i, step in enumerate(steps)
+                if isinstance(step, ItemStep)
+                and (index := stored.index(place, items, step)) is not None
+            }
+            if any(isinstance(step, AtStep) for step in steps):
+                found.update(
+                    (i, j)
+                    for i, j in pair_items(place, sent, items, self.scope).pairs
+                    if isinstance(steps[i], AtStep)
+                )
+            self._positions[place.path] = found
+        return self._positions[place.path]
+
+    def missing_move(self, edit: Move) -> bool:
+        step = edit.path.steps[-1]
+        if not isinstance(step, ItemStep):
+            return False
+        listing = Path(edit.path.steps[:-1])
+        place, items = self.locator.place_at(listing), self.locator.value_at(listing)
+        if place is None:
+            return True
+        return (
+            isinstance(place.node, List)
+            and is_list(items)
+            and not self.locator.keys(place, items).holding(items, step.key)
+        )
+
     def shown(self, edit: Edit) -> Edit:
         """*edit* with each secret value in it masked."""
-        if isinstance(edit, Move):
+        if isinstance(edit, Move) and isinstance(edit.item, Absent):
             return edit
         holder = edit.path if isinstance(edit, Add) else Path(edit.path.steps[:-1])
         found = [
@@ -97,8 +179,8 @@ class _Places:
         ]
         secret = any(p is not None and is_secret(p.field) for p in found)
         outer = found[-1]
-        if isinstance(edit, Add | Remove):
-            if outer is None:
+        if isinstance(edit, Add | Remove | Move):
+            if outer is None or isinstance(edit.item, Absent):
                 return edit
             item = masked_at(outer, [edit.item], secret=secret)
             return replace(edit, item=item[0] if isinstance(item, list) else item)
@@ -284,14 +366,29 @@ def check(
     held: list[Edit] = []
     left_out: list[Edit] = []
     lost: list[Edit] = []
-    judged = judge_each(root, edits, stored, scope, unplaced)
+    answer = _Places(root, stored, scope)
+    moves = {i for i, edit in enumerate(edits) if isinstance(edit, Move)}
+    judged = judge_each(root, edits, stored, scope, unplaced | moves)
+    placement_changed = False
     for edit, verdict, listing in zip(edits, judged, lists, strict=True):
-        if listing is None:
-            stands = verdict
-        else:
+        if listing is not None:
             stands = not any(_overlap(listing, path) for path in reached)
+        elif (
+            isinstance(edit, Add | Move)
+            and (placement := places.placement(edit)) is not None
+        ):
+            stands = (isinstance(edit, Move) or verdict) and places.placed(
+                answer.locator, edit, placement
+            )
+            if isinstance(edit, Add) and verdict and not stands:
+                placement_changed = True
+        else:
+            stands = verdict
         if not stands:
-            lost.append(edit)
+            missing = _lost_edit(places, answer, edit) if listing is None else edit
+            lost.append(missing)
+            if isinstance(missing, Move) and not isinstance(missing.item, Absent):
+                placement_changed = True
         elif _owns(places, root, stored, edit):
             left_out.append(edit)
         else:
@@ -312,8 +409,45 @@ def check(
         tuple(left_out),
         tuple(places.shown(edit) for edit in lost),
         tuple(places.shown(change) for change in server),
+        placement_changed=placement_changed,
     )
 
 
+def _lost_edit(sent: _Places, stored: _Places, edit: Edit) -> Edit:
+    if isinstance(edit, Move) and stored.missing_move(edit):
+        return replace(edit, item=sent.locator.value_at(edit.path))
+    return edit
+
+
 def redo(root: Object, lost: Sequence[Edit], stored: Json, scope: Scope) -> Json:
-    return masked(root, document(root, lost, stored, scope), scope)
+    places = _Places(root, copy_json(stored), scope)
+    work = places.locator
+    edits: list[Edit] = []
+    for lost_edit in lost:
+        edit = lost_edit
+        if isinstance(edit, Add):
+            path = places.concerns(edit)
+            place = work.place_at(path) if path != edit.path else None
+            if place is not None and not isinstance(
+                held := work.value_at(path), Absent
+            ):
+                wanted = _adopted(place, edit.item, held, scope)
+                for change in diff_at(place, held, wanted, scope):
+                    work.change(change)
+                    edits.append(change)
+                listing = work.place_at(edit.path)
+                if listing is not None and own_order(listing):
+                    continue
+                edit = Move(path, edit.after)
+        elif isinstance(edit, Move) and isinstance(work.value_at(edit.path), Absent):
+            if isinstance(edit.item, Absent) or not places.missing_move(edit):
+                continue
+            edit = Add(Path(edit.path.steps[:-1]), edit.item, edit.after)
+        try:
+            work.change(edit)
+        except EditError:
+            if isinstance(edit, Add | Move):
+                continue
+            raise
+        edits.append(edit)
+    return masked(root, document(root, edits, stored, scope), scope)

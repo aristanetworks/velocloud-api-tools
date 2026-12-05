@@ -645,7 +645,12 @@ class _Sender:
         before = self.data.get(key, part.units[step.module].raw)
         edits = diff(root, before, wanted, scope)
         checked = check(root, edits, wanted, stored, scope)
-        if not self.was_read and checked.lost and not checked.held:
+        if (
+            not self.was_read
+            and checked.lost
+            and not checked.held
+            and not checked.placement_changed
+        ):
             raise ConfigConflictError(
                 cast("int", module_id),
                 sent_version if isinstance(sent_version, str) else "",

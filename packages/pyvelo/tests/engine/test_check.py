@@ -6,9 +6,10 @@ from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
 from pyvelo.engine.check import Checked, check, redo
-from pyvelo.engine.diff import Add, Edit, Remove, Set, apply, diff
+from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
+from pyvelo.engine.paths import ItemStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import MASK
@@ -20,6 +21,7 @@ from .document_support import (
     PROFILE_FW,
     PROFILE_QOS,
     QOS,
+    RULES,
     built_rule,
     qos,
     rules_of,
@@ -300,3 +302,94 @@ def test_an_add_inside_a_positional_item_the_vco_dropped_is_lost() -> None:
     assert is_dict(held)
     held["dscpTags"] = []
     assert not check(WAN, edits, sent, stored, EDGE_WAN).ok
+
+
+def test_a_keyed_add_stored_beyond_its_intended_neighbor_is_lost() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    sent, stored = qos(a, b, c), qos(a, c, b)
+    edits = diff(QOS, qos(a, c), sent, PROFILE_QOS)
+    assert edits == (Add(RULES, b, ItemStep("A")),)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert not found.ok
+    retry = redo(QOS, found.lost, stored, PROFILE_QOS)
+    assert (
+        diff(
+            QOS, sent, target(QOS, retry, stored, ctx=Context(PROFILE_QOS)), PROFILE_QOS
+        )
+        == ()
+    )
+
+
+def test_an_unrelated_insertion_between_a_keyed_add_and_its_anchor_is_held() -> None:
+    a, b, c, x = (built_rule({"name": name}) for name in ("A", "B", "C", "X"))
+    sent, stored = qos(a, b, c), qos(a, x, b, c)
+    edits = diff(QOS, qos(a, c), sent, PROFILE_QOS)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.held == edits
+    assert found.server == (Add(RULES, x, ItemStep("A")),)
+    assert found.ok
+
+
+def test_a_missing_moved_item_is_lost_and_recreated_from_the_sent_item() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    sent, stored = qos(b, a, c), qos(a, c)
+    edits = (Move(RULES.child(ItemStep("B")), None),)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert not found.ok
+    retry = redo(QOS, found.lost, stored, PROFILE_QOS)
+    assert (
+        diff(
+            QOS, sent, target(QOS, retry, stored, ctx=Context(PROFILE_QOS)), PROFILE_QOS
+        )
+        == ()
+    )
+
+
+def test_a_missing_moved_item_without_a_sent_item_has_no_redo() -> None:
+    a = built_rule({"name": "A"})
+    stored = qos(a)
+    edits = (Move(RULES.child(ItemStep("B")), None),)
+    found = check(QOS, edits, stored, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert redo(QOS, found.lost, stored, PROFILE_QOS) == {}
+
+
+def test_redo_of_an_add_restores_both_the_value_and_its_placement() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    wrong_b = built_rule({"name": "B", "match": {"appid": 5}})
+    sent, stored = qos(a, b, c), qos(a, c, wrong_b)
+    edits = diff(QOS, qos(a, c), sent, PROFILE_QOS)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    retry = redo(QOS, found.lost, stored, PROFILE_QOS)
+    restored = target(QOS, retry, stored, ctx=Context(PROFILE_QOS))
+    assert diff(QOS, sent, restored, PROFILE_QOS) == ()
+
+
+def test_a_move_is_held_with_an_unrelated_insertion_between_it_and_its_anchor() -> None:
+    a, b, c, x = (built_rule({"name": name}) for name in ("A", "B", "C", "X"))
+    sent, stored = qos(a, b, c), qos(a, x, b, c)
+    edits = (Move(RULES.child(ItemStep("B")), ItemStep("A")),)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.held == edits
+    assert found.ok
+
+
+def test_a_move_with_ambiguous_stored_identity_does_not_recreate_an_item() -> None:
+    a, b = (built_rule({"name": name}) for name in ("A", "B"))
+    sent, stored = qos(b, a), qos(a, b, b)
+    edits = (Move(RULES.child(ItemStep("B")), None),)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert redo(QOS, found.lost, stored, PROFILE_QOS) == {}
+
+
+def test_a_keyed_add_is_lost_if_its_requested_anchor_is_missing() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    sent, stored = qos(a, b, c), qos(b, c)
+    edits = (Add(RULES, b, ItemStep("A")),)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert redo(QOS, found.lost, stored, PROFILE_QOS) == {}

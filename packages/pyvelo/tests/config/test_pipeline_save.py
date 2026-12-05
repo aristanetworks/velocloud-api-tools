@@ -357,3 +357,61 @@ async def test_a_value_given_back_equal_to_what_is_stored_plans_nothing() -> Non
     assert result.ok
     assert result.sent == ()
     assert writes(client) == []
+
+
+@pytest.mark.parametrize("change", ["add", "move"])
+async def test_a_lost_rule_placement_makes_the_save_fail(change: str) -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    if change == "add":
+        edit = {
+            "c": {
+                "action": {"allow_or_deny": "deny"},
+                "match": {},
+                "_position": {"after": "a"},
+            }
+        }
+        order = ["a", "c", "b"]
+    else:
+        edit = {"b": {"_position": "first"}}
+        order = ["b", "a"]
+
+    def lose_placement(row: dict[str, Any], _old: object) -> None:
+        rules = global_rules(row["data"], "outbound")
+        assert [rule["name"] for rule in rules] == order
+        if change == "add":
+            rules.append(rules.pop(1))
+        else:
+            del rules[0]
+
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG),
+        in_global("outbound", edit),
+        at="firewall",
+    )
+    client.store.on_store.append(lose_placement)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is None
+    assert len(result.lost["firewall"]) == 1
+    client.store.on_store.clear()
+    retry = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), result.redo["firewall"], at="firewall"
+    )
+    assert (await pipeline.save(retry)).ok
+    rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
+    assert [rule["name"] for rule in rules] == order
+
+
+async def test_an_unchanged_update_answer_still_reports_a_conflict() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    client.store.on_store.append(drop_deny)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.redo == {}
