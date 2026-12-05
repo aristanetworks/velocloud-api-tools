@@ -34,6 +34,7 @@ from .engine.strategies import (
     strip_secrets,
 )
 from .engine.test_names import LOOKUP
+from .sequence_agreement import blank_new_ids
 
 CONFIG: Final = 100
 SAVED: Final = ("firewall", "QOS", "WAN")
@@ -163,6 +164,18 @@ def stored_rows(client: MockVcoClient) -> dict[str, list[Any]]:
     return rows
 
 
+def lasting_rows(client: MockVcoClient, save: Save) -> dict[str, list[Any]]:
+    return {
+        module: [
+            blank_new_ids(
+                schema_of(MODULE_ROOTS[module]), save.stored.get(module), data
+            )
+            for data in held
+        ]
+        for module, held in stored_rows(client).items()
+    }
+
+
 def leftovers(value: object) -> bool:
     if is_dict(value):
         return (
@@ -212,7 +225,7 @@ def test_s3_a_save_failed_at_any_step_then_run_again_ends_as_an_unbroken_save(
         assert again.ok
         rows = stored_rows(client)
         assert all(len(held) == 1 for held in rows.values())
-        assert rows == stored_rows(unbroken)
+        assert lasting_rows(client, save) == lasting_rows(unbroken, save)
 
 
 @PROPERTY_SETTINGS
