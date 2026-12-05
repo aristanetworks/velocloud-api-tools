@@ -559,8 +559,10 @@ def test_lan_and_bgp_compose_field_by_field_with_the_edge_winning() -> None:
         "routerId": None,
         "keepalive": "30",
         "neighbors": [],
-        "v6Detail": {"connectedRoutes": False},
+        "aggregation": [],
+        "v6Detail": _v6_detail(connectedRoutes=False),
     }
+    assert seen.value["routeMaps"] == []
     assert seen.origin(at("lan", "interfaces", 0)) == "edge"
     assert seen.origin(at("lan", "interfaces", 1)) == "profile"
     assert seen.origin(at("lan", "management", "cidrIp")) == "profile"
@@ -705,6 +707,26 @@ def _segment(segment_id: int, **held: Json) -> Json:
     return {"segment": {"segmentId": segment_id, "name": f"S{segment_id}"}, **held}
 
 
+def _using(*segment_ids: int) -> dict[str, Json]:
+    networks: list[Json] = [
+        {"vlanId": 100 + n, "segmentId": n, "interfaces": ["GE1"]} for n in segment_ids
+    ]
+    return {"networks": networks}
+
+
+def _v6_detail(**held: Json) -> dict[str, Json]:
+    fields = (
+        "networks",
+        "connectedRoutes",
+        "defaultRoute",
+        "overlayPrefix",
+        "disableASPathCarryOver",
+        "propagateUplink",
+        "ospf",
+    )
+    return {**dict.fromkeys(fields), "aggregation": [], **held}
+
+
 def _segments(seen: object) -> list[Json]:
     assert isinstance(seen, dict)
     found = seen["segments"]
@@ -714,6 +736,7 @@ def _segments(seen: object) -> list[Json]:
 
 def test_segments_pair_by_segment_id() -> None:
     edge = _edge(
+        lan=_using(2),
         segments=[
             _segment(
                 2,
@@ -721,7 +744,7 @@ def test_segments_pair_by_segment_id() -> None:
                 syslog={"enabled": True, "override": True, "collectors": []},
             ),
             _segment(0, ecmp={"override": True, "enabledForNSD": True}),
-        ]
+        ],
     )
     profile = _edge(
         segments=[
@@ -734,16 +757,16 @@ def test_segments_pair_by_segment_id() -> None:
 
     found = _segments(seen.value)
     assert [s["segment"] for s in found if isinstance(s, dict)] == [
-        {"segmentId": 2, "name": "S2"},
         {"segmentId": 0, "name": "S0"},
+        {"segmentId": 2, "name": "S2"},
     ]
     assert isinstance(found[0], dict)
     assert isinstance(found[1], dict)
-    assert found[0]["syslog"] == {"enabled": True, "collectors": []}
-    assert found[1]["syslog"] == {"enabled": False, "collectors": []}
-    assert seen.origin(at("segments", 0, "syslog")) == "edge"
-    assert seen.origin(at("segments", 1, "syslog")) == "profile"
-    assert seen.origin(at("segments", 1, "ecmp")) == "edge"
+    assert found[1]["syslog"] == {"enabled": True, "collectors": []}
+    assert found[0]["syslog"] == {"enabled": False, "collectors": []}
+    assert seen.origin(at("segments", 1, "syslog")) == "edge"
+    assert seen.origin(at("segments", 0, "syslog")) == "profile"
+    assert seen.origin(at("segments", 0, "ecmp")) == "edge"
 
 
 def test_a_profile_segment_the_edge_lacks_is_not_run() -> None:
@@ -765,7 +788,9 @@ def test_an_edge_without_segments_runs_none_of_its_profiles() -> None:
 
 
 def test_an_edge_segment_the_profile_lacks_stays_as_the_edge_holds_it() -> None:
-    edge = _edge(segments=[_segment(0), _segment(7, syslog={"enabled": True})])
+    edge = _edge(
+        lan=_using(7), segments=[_segment(0), _segment(7, syslog={"enabled": True})]
+    )
     profile = _edge(segments=[_segment(0, syslog={"enabled": False})])
 
     seen = effective(DS, edge, profile, "edge840")
@@ -774,41 +799,6 @@ def test_an_edge_segment_the_profile_lacks_stays_as_the_edge_holds_it() -> None:
     assert found[1] == _segment(7, syslog={"enabled": True})
     assert seen.origin(at("segments", 1)) == "edge"
     assert found[0] == _segment(0, syslog={"enabled": False})
-
-
-def test_an_edge_segment_section_runs_by_its_encoding() -> None:
-    edge = _edge(
-        segments=[
-            _segment(
-                0,
-                nat={"override": True, "rules": [{"type": "x"}]},
-                edgeDirect={"override": False, "enabled": False},
-            ),
-            _segment(
-                1,
-                edgeDirect={"override": True, "enabled": True},
-            ),
-        ]
-    )
-    nat: dict[str, Json] = {"override": True, "rules": []}
-    direct: dict[str, Json] = {"override": True, "enabled": False, "providers": []}
-    profile = _edge(
-        segments=[
-            _segment(0, nat=nat, edgeDirect=direct),
-            _segment(1, edgeDirect=direct),
-        ]
-    )
-
-    seen = effective(DS, edge, profile, "edge840")
-
-    found = _segments(seen.value)
-    assert isinstance(found[0], dict)
-    assert isinstance(found[1], dict)
-    assert found[0]["nat"] == {"rules": [{"type": "x"}]}
-    assert found[0]["edgeDirect"] == direct
-    assert seen.origin(at("segments", 0, "edgeDirect")) == "profile"
-    assert found[1]["edgeDirect"] == {"override": True, "enabled": True}
-    assert seen.origin(at("segments", 1, "edgeDirect")) == "edge"
 
 
 def test_a_segments_bgp_composes_like_the_roots() -> None:
@@ -830,7 +820,12 @@ def test_a_segments_bgp_composes_like_the_roots() -> None:
 
     found = _segments(seen.value)
     assert isinstance(found[0], dict)
-    assert found[0]["bgp"] == {"ASN": "65001", "keepalive": "30"}
+    assert found[0]["bgp"] == {
+        "ASN": "65001",
+        "keepalive": "30",
+        "aggregation": [],
+        "v6Detail": _v6_detail(),
+    }
     assert seen.origin(at("segments", 0, "bgp", "ASN")) == "edge"
     assert seen.origin(at("segments", 0, "bgp", "keepalive")) == "profile"
 
@@ -872,3 +867,245 @@ def test_effective_with_a_profile_never_holds_a_marker_or_a_models_block() -> No
     assert found[0]["ecmp"] == {"enabledForNSD": True}
     assert isinstance(seen.value, dict)
     assert "models" not in seen.value
+
+
+def test_a_matched_segment_whose_profile_holds_css_drops_the_edges_css() -> None:
+    css: dict[str, Json] = {"override": True, "enabled": True}
+    edge = _edge(lan=_using(1), segments=[_segment(0, css=css), _segment(1, css=css)])
+    profile = _edge(segments=[_segment(0, css={"enabled": False}), _segment(1)])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert isinstance(found[1], dict)
+    assert "css" not in found[0]
+    assert found[1]["css"] == {"enabled": True}
+
+
+def test_nat_on_a_matched_pair_is_hoisted_to_nat_rules() -> None:
+    edge = _edge(
+        segments=[
+            _segment(0, nat={"override": True, "rules": [{"type": "x"}]}),
+        ]
+    )
+    profile = _edge(
+        segments=[
+            _segment(
+                0,
+                natRules=["stale"],
+                nat={"rules": [], "dualRules": [{"type": "d"}]},
+            )
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert "nat" not in found[0]
+    assert found[0]["natRules"] == [{"type": "x"}]
+    assert found[0]["dualNatRules"] == [{"type": "d"}]
+    assert found[0]["lanSideNat"] == {"lanToLanEnabled": False}
+    assert seen.origin(at("segments", 0, "natRules")) == "edge"
+    assert seen.origin(at("segments", 0, "dualNatRules")) == "profile"
+    assert seen.origin(at("segments", 0, "lanSideNat")) == "default"
+
+
+def test_nat_held_only_by_the_edge_is_left_alone() -> None:
+    nat: dict[str, Json] = {"override": True, "rules": [{"type": "x"}]}
+    edge = _edge(segments=[_segment(0, nat=nat)])
+    profile = _edge(segments=[_segment(0)])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert found[0]["nat"] == {"rules": [{"type": "x"}]}
+    assert "natRules" not in found[0]
+
+
+def test_an_edge_held_segment_ospf_is_rebuilt_field_by_field() -> None:
+    edge = _edge(
+        lan=_using(1),
+        segments=[
+            _segment(0, ospf={"enabled": "TRUE", "areas": None, "extra": 1}),
+            _segment(1, ospf=None),
+        ],
+    )
+    held: dict[str, Json] = {
+        "enabled": False,
+        "defaultRoutes": "E1",
+        "defaultPrefixes": 1,
+        "aggregation": None,
+    }
+    profile = _edge(segments=[_segment(0, ospf=held), _segment(1, ospf=held)])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert isinstance(found[1], dict)
+    assert found[0]["ospf"] == {
+        "enabled": True,
+        "areas": None,
+        "defaultRoutes": "E1",
+        "defaultPrefixes": True,
+        "defaultRouteAdvertise": "ALWAYS",
+        "aggregation": [],
+    }
+    assert seen.origin(at("segments", 0, "ospf", "enabled")) == "edge"
+    assert seen.origin(at("segments", 0, "ospf", "areas")) == "edge"
+    assert seen.origin(at("segments", 0, "ospf", "defaultRoutes")) == "profile"
+    assert seen.origin(at("segments", 0, "ospf", "defaultRouteAdvertise")) == "default"
+    assert seen.origin(at("segments", 0, "ospf", "aggregation")) == "default"
+    assert found[1]["ospf"] == {**held, "aggregation": []}
+    assert seen.origin(at("segments", 1, "ospf")) == "profile"
+
+
+def test_disabled_ospf_runs_an_empty_aggregation_even_when_absent() -> None:
+    edge = _edge(
+        lan=_using(1, 2),
+        segments=[
+            _segment(0, ospf={"enabled": "no"}),
+            _segment(1),
+            _segment(2, ospf={"enabled": None}),
+            _segment(3),
+        ],
+    )
+    profile = _edge(
+        segments=[
+            _segment(0, ospf={"aggregation": [{"cidrIp": "1.1.1.0"}]}),
+            _segment(1, ospf={"enabled": False}),
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert isinstance(found[1], dict)
+    assert isinstance(found[2], dict)
+    first, second, third = found[0]["ospf"], found[1]["ospf"], found[2]["ospf"]
+    assert isinstance(first, dict)
+    assert first["enabled"] is False
+    assert first["aggregation"] == []
+    assert second == {"enabled": False, "aggregation": []}
+    assert third == {"enabled": None}
+
+
+def test_edge_direct_is_gone_from_a_composed_segment() -> None:
+    direct: dict[str, Json] = {"override": False, "enabled": True, "providers": []}
+    edge = _edge(lan=_using(1), segments=[_segment(0, edgeDirect=direct), _segment(1)])
+    profile = _edge(
+        segments=[_segment(0, edgeDirect=direct), _segment(1, edgeDirect=direct)]
+    )
+    unpaired = _edge(ntp=NTP_PROFILE)
+
+    seen = effective(DS, edge, profile, "edge840")
+    alone = effective(DS, edge, unpaired, "edge840")
+
+    for view in (seen, alone):
+        found = _segments(view.value)
+        assert [s for s in found if isinstance(s, dict) and "edgeDirect" in s] == []
+        assert view.origins.get(at("segments", 0, "edgeDirect")) is None
+
+
+def test_composed_segments_are_those_in_use_in_number_order() -> None:
+    edge = _edge(
+        lan={
+            "networks": [
+                {"vlanId": 1, "segmentId": 5, "interfaces": ["GE1"]},
+                {"vlanId": 2, "segmentId": 9, "interfaces": ["GE2"], "disabled": 1},
+                {"vlanId": 3, "segmentId": 8, "interfaces": []},
+                {"vlanId": None, "segmentId": 6, "interfaces": ["GE3"]},
+                {"vlanId": 4, "segmentId": 42, "interfaces": ["GE4"]},
+            ]
+        },
+        routedInterfaces=[
+            {"name": "GE5", "segmentId": 3, "disabled": "false"},
+            {
+                "name": "GE6",
+                "segmentId": 0,
+                "disabled": "TRUE",
+                "subinterfaces": [{"subinterfaceId": 1, "segmentId": 7}],
+            },
+            {
+                "name": "GE7",
+                "segmentId": -1,
+                "subinterfaces": [
+                    {"subinterfaceId": 1, "segmentId": 2},
+                    {"subinterfaceId": 2, "segmentId": 10, "disabled": True},
+                ],
+            },
+        ],
+        loopbackInterfaces={"LO1": {"segmentId": 4, "disabled": True}},
+        segments=[
+            _segment(5, syslog={"enabled": True}),
+            _segment(9),
+            _segment(8),
+            _segment(6),
+            _segment(7),
+            _segment(10),
+            _segment(4),
+            _segment(3),
+            _segment(2),
+            _segment(0),
+        ],
+    )
+    profile = _edge(segments=[_segment(5, syslog={"enabled": False})])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert [s["segment"] for s in found if isinstance(s, dict)] == [
+        {"segmentId": n, "name": f"S{n}"} for n in (0, 2, 3, 4, 5)
+    ]
+    assert seen.origin(at("segments", 4, "syslog")) == "edge"
+    assert seen.origins.get(at("segments", 5)) is None
+
+
+def test_segment_bgp_holds_route_maps_and_v6_detail() -> None:
+    edge = _edge(
+        lan=_using(1),
+        segments=[
+            _segment(0, bgp={"ASN": "65001"}, routeMaps=[{"name": "stale"}]),
+            _segment(1, routeMaps=[{"name": "kept"}]),
+        ],
+    )
+    profile = _edge(
+        segments=[
+            _segment(
+                0,
+                bgp={
+                    "ASN": "65000",
+                    "v6Detail": {"connectedRoutes": True, "other": 1},
+                },
+            ),
+            _segment(1, bgp={"ASN": "65000", "aggregation": [{"prefix": "a"}]}),
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert isinstance(found[1], dict)
+    assert found[0]["routeMaps"] == []
+    assert found[0]["bgp"] == {
+        "ASN": "65001",
+        "aggregation": [],
+        "v6Detail": _v6_detail(connectedRoutes=True),
+    }
+    assert seen.origin(at("segments", 0, "bgp", "v6Detail", "ospf")) == "default"
+    assert (
+        seen.origin(at("segments", 0, "bgp", "v6Detail", "connectedRoutes"))
+        == "profile"
+    )
+    assert found[1]["routeMaps"] == []
+    assert found[1]["bgp"] == {
+        "ASN": "65000",
+        "aggregation": [{"prefix": "a"}],
+        "v6Detail": _v6_detail(),
+    }
+    assert seen.origin(at("segments", 1, "bgp", "aggregation")) == "profile"

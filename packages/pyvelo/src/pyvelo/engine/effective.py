@@ -1,5 +1,5 @@
 import ipaddress
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, Self
 
@@ -33,7 +33,38 @@ _AGGREGATION = "aggregation"
 _BGP = "bgp"
 _BGP_OWNED = ("neighbors", "aggregation")
 _BGP_BY_ID = "filters"
+_ROUTE_MAPS = "routeMaps"
 _V6 = "v6Detail"
+_V6_BGP = (
+    "networks",
+    "connectedRoutes",
+    "defaultRoute",
+    "overlayPrefix",
+    "disableASPathCarryOver",
+    "propagateUplink",
+    "ospf",
+)
+_OSPF_FIELDS: tuple[tuple[str, Json], ...] = (
+    (_ENABLED, False),
+    ("areas", None),
+    ("defaultRoutes", "NONE"),
+    ("defaultPrefixes", False),
+    ("defaultRouteAdvertise", "ALWAYS"),
+    (_AGGREGATION, []),
+)
+_OSPF_FLAGS = (_ENABLED, "defaultPrefixes")
+_CSS = "css"
+_NAT = "nat"
+_NAT_FIELDS: tuple[tuple[str, str, Json], ...] = (
+    ("natRules", "rules", []),
+    ("dualNatRules", "dualRules", []),
+    ("lanSideNat", "lanSideNat", {"lanToLanEnabled": False}),
+)
+_EDGE_DIRECT = "edgeDirect"
+_DISABLED = "disabled"
+_LOOPBACKS = "loopbackInterfaces"
+_UNASSIGNED = -1
+_INDEX_LIMIT = 2**32 - 1
 _OVERRIDE = "override"
 _ADDRESSING = "addressing"
 _DHCP = "dhcpServer"
@@ -92,6 +123,18 @@ class _Here:
         if not isinstance(mine, Absent):
             return self.take(mine, "edge")
         return self.take(theirs, "profile")
+
+    def pick(self, mine: Value, theirs: Value, default: Json) -> Json:
+        found = self.either(mine, theirs)
+        if isinstance(found, Absent):
+            self.mark("default")
+            return copy_json(default)
+        return found
+
+    def forget(self) -> None:
+        size = len(self.path.steps)
+        for path in [p for p in self.origins if p.steps[:size] == self.path.steps]:
+            del self.origins[path]
 
 
 type _Merge = Callable[[Node | None, Value, Value, _Here], Value]
@@ -401,45 +444,113 @@ def _by_id(mine: Value, theirs: Value, here: _Here) -> Value:
     return out
 
 
+def _owned(whole: dict[str, Json], key: str, owner: Origin, here: _Here) -> Json:
+    found = here.take(whole.get(key, ABSENT), owner)
+    if isinstance(found, Absent):
+        here.mark("default")
+        return []
+    return found
+
+
+def _v6_bgp(
+    mine: dict[str, Json], theirs: dict[str, Json], owner: Origin, at: _Here
+) -> dict[str, Json]:
+    own, held = mine.get(_V6), theirs.get(_V6)
+    own = own if is_dict(own) else {}
+    held = held if is_dict(held) else {}
+    whole = own if owner == "edge" else held
+    out: dict[str, Json] = {
+        key: at.child(key).pick(own.get(key, ABSENT), held.get(key, ABSENT), None)
+        for key in _V6_BGP
+    }
+    found = whole.get("neighbors", ABSENT)
+    _put(out, "neighbors", at.child("neighbors").take(found, owner))
+    out[_AGGREGATION] = _owned(whole, _AGGREGATION, owner, at.child(_AGGREGATION))
+    return out
+
+
 def _bgp_fields(
-    mine: dict[str, Json],
-    theirs: dict[str, Json],
-    owner: Origin,
-    at: _Here,
-    *,
-    top: bool,
+    mine: dict[str, Json], theirs: dict[str, Json], owner: Origin, at: _Here
 ) -> dict[str, Json]:
     out: dict[str, Json] = {}
     whole = mine if owner == "edge" else theirs
     for key in dict.fromkeys((*theirs, *mine)):
         here = at.child(key)
         own, held = mine.get(key, ABSENT), theirs.get(key, ABSENT)
+        if key == _V6:
+            continue
         if key in _BGP_OWNED:
             _put(out, key, here.take(whole.get(key, ABSENT), owner))
-        elif top and key == _BGP_BY_ID:
+        elif key == _BGP_BY_ID:
             _put(out, key, _by_id(own, held, here))
-        elif top and key == _V6 and (is_dict(own) or is_dict(held)):
-            own = own if is_dict(own) else {}
-            held = held if is_dict(held) else {}
-            out[key] = _bgp_fields(own, held, owner, here, top=False)
         else:
             _put(out, key, here.either(own, held))
+    out[_AGGREGATION] = _owned(whole, _AGGREGATION, owner, at.child(_AGGREGATION))
+    out[_V6] = _v6_bgp(mine, theirs, owner, at.child(_V6))
     return out
 
 
+def _rebuilds_bgp(mine: Value, theirs: Value) -> bool:
+    return is_dict(theirs) and (
+        mine is None or isinstance(mine, Absent) or is_dict(mine)
+    )
+
+
 def _bgp(_node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
-    if not is_dict(theirs) or not (mine is None or is_dict(mine)):
+    if not is_dict(theirs) or not _rebuilds_bgp(mine, theirs):
         return at.either(mine, theirs)
     owner: Origin = "edge" if is_dict(mine) else "profile"
     at.mark(owner)
-    return _bgp_fields(mine if is_dict(mine) else {}, theirs, owner, at, top=True)
+    return _bgp_fields(mine if is_dict(mine) else {}, theirs, owner, at)
+
+
+def _route_maps(
+    out: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json], at: _Here
+) -> None:
+    if _rebuilds_bgp(mine.get(_BGP, ABSENT), theirs.get(_BGP, ABSENT)):
+        here = at.child(_ROUTE_MAPS)
+        here.forget()
+        here.mark("default")
+        out[_ROUTE_MAPS] = []
+
+
+def _flag(value: Json) -> Json:
+    return None if value is None else _selected(value)
+
+
+def _ospf(_node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
+    if isinstance(mine, Absent):
+        return at.take(theirs, "profile")
+    held = dict(theirs) if is_dict(theirs) else {}
+    if held.get(_AGGREGATION) is None:
+        _ = held.pop(_AGGREGATION, None)
+    if mine is None:
+        ensured = {**held, _AGGREGATION: held.get(_AGGREGATION, [])}
+        return at.take(ensured if is_dict(theirs) else theirs, "profile")
+    own = mine if is_dict(mine) else {}
+    at.mark("edge")
+    out: dict[str, Json] = {}
+    for key, default in _OSPF_FIELDS:
+        found = at.child(key).pick(own.get(key, ABSENT), held.get(key, ABSENT), default)
+        out[key] = _flag(found) if key in _OSPF_FLAGS else found
+    return out
+
+
+def _css(_node: Node | None, mine: Value, theirs: Value, here: _Here) -> Value:
+    return here.take(mine, "edge") if isinstance(theirs, Absent) else ABSENT
 
 
 def _kept(_node: Node | None, mine: Value, _theirs: Value, here: _Here) -> Value:
     return here.take(mine, "edge")
 
 
-_SEGMENT_MERGES: Mapping[str, _Merge] = {_BGP: _bgp, _VPN: _kept, _SEGMENT: _kept}
+_SEGMENT_MERGES: Mapping[str, _Merge] = {
+    _BGP: _bgp,
+    _VPN: _kept,
+    _SEGMENT: _kept,
+    _CSS: _css,
+    _OSPF: _ospf,
+}
 
 
 def _segment_id(item: Json) -> Value:
@@ -447,11 +558,30 @@ def _segment_id(item: Json) -> Value:
     return held.get(_SEGMENT_ID, ABSENT) if is_dict(held) else ABSENT
 
 
-def _unaggregated(ran: dict[str, Json]) -> dict[str, Json]:
+def _unaggregated(ran: dict[str, Json], at: _Here) -> dict[str, Json]:
     ospf = ran.get(_OSPF)
-    if is_dict(ospf) and ospf.get(_ENABLED) is False and _AGGREGATION in ospf:
-        return {**ran, _OSPF: {**ospf, _AGGREGATION: []}}
+    if is_dict(ospf) and ospf.get(_ENABLED) is False:
+        ospf[_AGGREGATION] = []
+        at.below((_OSPF, _AGGREGATION)).mark("default")
     return ran
+
+
+def _hoist_nat(
+    ran: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json], at: _Here
+) -> None:
+    if _NAT not in theirs:
+        return
+    _ = ran.pop(_NAT, None)
+    at.child(_NAT).forget()
+    own, held = mine.get(_NAT), theirs.get(_NAT)
+    own = own if is_dict(own) else {}
+    held = held if is_dict(held) else {}
+    for target, source, default in _NAT_FIELDS:
+        here = at.child(target)
+        here.forget()
+        ran[target] = here.pick(
+            own.get(source, ABSENT), held.get(source, ABSENT), default
+        )
 
 
 def _segments(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
@@ -469,10 +599,93 @@ def _segments(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value
         if not is_dict(own):
             out.append(copy_json(own))
         elif not is_dict(paired) or obj is None:
-            out.append(_unaggregated(copy_json(own)))
+            out.append(_unaggregated(copy_json(own), here))
         else:
-            out.append(_unaggregated(_walk(obj, own, paired, here, _SEGMENT_MERGES)))
+            ran = _walk(obj, own, paired, here, _SEGMENT_MERGES)
+            _hoist_nat(ran, own, paired, here)
+            _route_maps(ran, own, paired, here)
+            out.append(_unaggregated(ran, here))
     return out
+
+
+def _key(value: Value) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return _text(value)
+
+
+def _index_like(key: str) -> bool:
+    numeric = key.isascii() and key.isdigit()
+    return numeric and str(int(key)) == key and int(key) < _INDEX_LIMIT
+
+
+def _assigned(value: Value) -> bool:
+    if value is None or isinstance(value, Absent):
+        return False
+    return not (isinstance(value, int | float) and value == _UNASSIGNED)
+
+
+def _rows(value: Value) -> list[dict[str, Json]]:
+    found = value if is_list(value) else []
+    return [row for row in found if is_dict(row)]
+
+
+def _marks(value: dict[str, Json]) -> Iterator[Value]:
+    lan = value.get(LAN)
+    for net in _rows(lan.get("networks") if is_dict(lan) else None):
+        faces = net.get("interfaces")
+        if (
+            not _selected(net.get(_DISABLED, ABSENT))
+            and net.get("vlanId") is not None
+            and _assigned(net.get(_SEGMENT_ID, ABSENT))
+            and is_list(faces)
+            and faces
+        ):
+            yield net[_SEGMENT_ID]
+    for parent in _rows(value.get(ROUTED)):
+        if not _selected(parent.get(_DISABLED, ABSENT)):
+            yield parent.get(_SEGMENT_ID, ABSENT)
+            for sub in _rows(parent.get(_SUBS)):
+                if not _selected(sub.get(_DISABLED, ABSENT)):
+                    yield sub.get(_SEGMENT_ID, ABSENT)
+    loops = value.get(_LOOPBACKS)
+    for loop in _rows(list(loops.values()) if is_dict(loops) else loops):
+        if _assigned(found := loop.get(_SEGMENT_ID, ABSENT)):
+            yield found
+    yield 0
+
+
+def _in_use(value: dict[str, Json], at: _Here) -> None:
+    """Only segments the edge's interfaces use, in segment-number order."""
+    held = value.get(_SEGMENTS)
+    if not is_list(held):
+        return
+    for item in _rows(held):
+        _ = item.pop(_EDGE_DIRECT, None)
+    if not held:
+        return
+    index = {_key(_segment_id(item)): i for i, item in enumerate(held)}
+    used: dict[str, int] = {}
+    for mark in _marks(value):
+        key = _key(mark)
+        if key in index:
+            _ = used.setdefault(key, index[key])
+    numbered = sorted((k for k in used if _index_like(k)), key=int)
+    order = [*numbered, *(k for k in used if not _index_like(k))]
+    moved = {used[k]: j for j, k in enumerate(order)}
+    value[_SEGMENTS] = [held[used[k]] for k in order]
+    size = len(at.path.steps)
+    kept: dict[Path, Origin] = {}
+    for path in [p for p in at.origins if p.steps[:size] == at.path.steps]:
+        origin = at.origins.pop(path)
+        step, *below = path.steps[size:] or (None,)
+        if step is None:
+            kept[path] = origin
+        elif below[:1] == [FieldStep(_EDGE_DIRECT)]:
+            continue
+        elif isinstance(step, AtStep) and step.index in moved:
+            kept[Path((*at.path.steps, AtStep(moved[step.index]), *below))] = origin
+    at.origins.update(kept)
 
 
 _MERGES: Mapping[str, _Merge] = {
@@ -510,6 +723,9 @@ def effective(
         _ = seen.setdefault(LAN, {})
         if not (is_dict(block) and ROUTED in block):
             seen[ROUTED] = []
-    value = _walk(root, edge, seen, _Here(Path(), origins), _MERGES)
+    top = _Here(Path(), origins)
+    value = _walk(root, edge, seen, top, _MERGES)
+    _route_maps(value, edge, seen, top)
+    _in_use(value, top.child(_SEGMENTS))
     clean = layers.without_markers(Place(Path(), root, None), value)
     return Effective(clean, origins)
