@@ -205,14 +205,14 @@ class SecretRun:
 
     def same(self, key: str, stored: Value) -> bool:
         """Whether the provider's secret for *key* equals *stored*."""
-        if stored is None or stored == "" or isinstance(stored, Absent):
-            return False
-        text = stored if isinstance(stored, str) else str(stored)
-        cipher = is_encrypted(stored)
         waiting = False
         if not self._asked(key):
             self._pending_keys.add(key)
             waiting = True
+        if stored is None or stored == "" or isinstance(stored, Absent):
+            return False
+        text = stored if isinstance(stored, str) else str(stored)
+        cipher = is_encrypted(stored)
         if cipher and text not in self._tokens and text not in self._unreadable:
             self._pending_ciphertexts.add(text)
             waiting = True

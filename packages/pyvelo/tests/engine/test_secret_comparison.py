@@ -122,3 +122,34 @@ async def test_a_list_secret_compares_each_item() -> None:
     found = edits(held, BOTH, ctx)
     assert found != ()
     assert all(edit.path.steps[:3] == LISTED.steps for edit in found)
+
+
+async def test_nothing_stored_and_a_missing_key_is_refused_secret_unavailable() -> None:
+    run = run_of({}, fake_decrypt({}))
+    _ = configuration(stored(community=None), REFERENCE, run)
+    await run.resolve()
+    plan = configuration(stored(community=None), REFERENCE, run)
+    (found,) = refusals(plan.findings)
+    assert (found.rule, found.data) == ("secret_unavailable", {"key": "k"})
+
+
+async def test_an_equal_pinned_reference_keeps_the_stored_value() -> None:
+    run = run_of({"k": "pw"}, fake_decrypt({CIPHER: "pw"}))
+    ctx = Context(secrets=run)
+    pinned: Json = {"snmp": {"snmpv2c": {"community": {"_pin": {"_secret": "k"}}}}}
+    _ = plan_row("deviceSettings", stored(), pinned, ctx)
+    await run.resolve()
+    planned = plan_row("deviceSettings", stored(), pinned, ctx)
+    assert at(planned.edits, COMMUNITY) == []
+    assert planned.reading.pins == (COMMUNITY,)
+    assert planned.payload == stored()
+
+
+async def test_a_list_longer_than_stored_with_a_missing_key_is_refused() -> None:
+    held = stored(listed=["{ENCRYPTED}a"])
+    run = run_of({"ka": "pa"}, fake_decrypt({"{ENCRYPTED}a": "pa"}))
+    _ = configuration(held, BOTH, run)
+    await run.resolve()
+    plan = configuration(held, BOTH, run)
+    (found,) = refusals(plan.findings)
+    assert (found.rule, found.data) == ("secret_unavailable", {"key": "kb"})

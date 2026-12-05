@@ -1057,7 +1057,7 @@ class Reader:
         if isinstance(stmt, Mask):
             return self.mask(slot, pinned=pinned)
         if is_secret(named) and self.same_secret(slot, stmt):
-            return _KEEP
+            return slot.old if pinned else _KEEP
         if isinstance(stmt, Given):
             stmt = Given(stmt.path, self.typed(slot, stmt.value))
         if is_owned(slot.here, self.scope):
@@ -1080,24 +1080,29 @@ class Reader:
         if isinstance(stmt, Given):
             key = reference_key(stmt.value)
             return key is not None and _held_secret(run, slot.here.path, key, slot.old)
-        old = slot.old
-        if not isinstance(stmt, Exact) or not is_list(old):
+        if not isinstance(stmt, Exact):
             return False
+        old = slot.old if is_list(slot.old) else []
         keys = [
             reference_key(item.value) if isinstance(item, Given) else None
             for item in stmt.items
         ]
-        if len(old) != len(keys) or all(key is None for key in keys):
+        if all(key is None for key in keys):
             return False
         equal = [
-            _held_secret(run, stmt.path.child(AtStep(index)), key, held)
-            if key is not None
-            else isinstance(item, Given) and same_json(item.value, held)
-            for index, (item, key, held) in enumerate(
-                zip(stmt.items, keys, old, strict=True)
+            _held_secret(
+                run,
+                stmt.path.child(AtStep(index)),
+                key,
+                old[index] if index < len(old) else ABSENT,
             )
+            if key is not None
+            else index < len(old)
+            and isinstance(item, Given)
+            and same_json(item.value, old[index])
+            for index, (item, key) in enumerate(zip(stmt.items, keys, strict=True))
         ]
-        return all(equal)
+        return len(old) == len(keys) and all(equal)
 
     def typed(self, slot: _Slot, value: Json) -> Json:
         if isinstance(value, bool) and not _takes_bool(slot.here.node):

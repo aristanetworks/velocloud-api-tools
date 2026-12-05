@@ -29,11 +29,12 @@ async def test_plain_stored_text_is_compared_without_a_decrypt() -> None:
 
 
 @pytest.mark.parametrize("stored", [None, "", ABSENT])
-async def test_nothing_stored_is_a_change_with_nothing_asked(stored: Value) -> None:
+async def test_nothing_stored_is_a_change_that_asks_the_key_only(stored: Value) -> None:
     run = SecretRun(provider_of({"k": "pw"}), fake_decrypt({}))
     assert run.same("k", stored) is False
-    assert await run.resolve() is False
-    assert run.counts == SecretCounts(asks=0, decrypts=0)
+    assert await run.resolve() is True
+    assert run.same("k", stored) is False
+    assert run.counts == SecretCounts(asks=1, decrypts=0)
 
 
 async def test_each_key_and_each_ciphertext_is_asked_once() -> None:
