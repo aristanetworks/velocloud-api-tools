@@ -85,6 +85,7 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
+from pyvelo.engine.secrets import SecretProvider, SecretRun
 from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
 
@@ -420,8 +421,10 @@ async def plan_module_document(  # noqa: PLR0913 (a public operation: each argum
     before: Json | None = None,
     resets: Owns = (),
     enforce: bool = True,
+    secrets: SecretProvider | None = None,
 ) -> SlicePlan:
     """Read, plan the document against what is stored and plan the module write."""
+    run = None if secrets is None else secret_run(client, target.enterprise_id, secrets)
     own, profile = await _read(client, target)
     stored = _module(own, module)
     if stored is None:
@@ -439,9 +442,12 @@ async def plan_module_document(  # noqa: PLR0913 (a public operation: each argum
         profile=held,
         names=registry,
         route_services=basis.facts(),
+        secrets=run,
     )
     how = (resets, enforce)
     row = await _row(basis, module, document, ctx, before, how=how)
+    while run is not None and await run.resolve():
+        row = await _row(basis, module, document, ctx, before, how=how)
     row = await _checked_rows(
         basis, row, lambda: _row(basis, module, document, ctx, before, how=how)
     )
@@ -860,6 +866,7 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
     in_use: Literal["refuse", "warn"] = "refuse",
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
+    secrets: SecretRun | None = None,
 ) -> ConfigurationPlan:
     """Plan every module's document in rounds, from what *loaded* read; no read."""
     edge = loaded.target.edge_id is not None
@@ -873,17 +880,19 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
         units,
         documents,
         facts,
-        Context(names=loaded.names, route_services=facts),
+        Context(names=loaded.names, route_services=facts, secrets=secrets),
         profile=_profile_raw(loaded),
         before=before,
         stored_roles=(loaded.roles or {}) if roles else {},
         in_use=in_use,
         enterprise_id=loaded.target.enterprise_id,
-        reads={} if row is None or row.read is None else {"deviceSettings": row.read},
+        reads={}
+        if secrets is not None or row is None or row.read is None
+        else {"deviceSettings": row.read},
         resets=resets,
         enforce=enforce,
     )
-    return ConfigurationPlan(plan, units, loaded.configuration_id)
+    return ConfigurationPlan(plan, units, loaded.configuration_id, secrets)
 
 
 def _names_held(registry: ResolverRegistry) -> set[type]:
@@ -904,6 +913,16 @@ async def names_for(loaded: Loaded, planned: ConfigurationPlan) -> bool:
     return any(found)
 
 
+def secret_run(
+    client: VcoClientProtocol,
+    enterprise_id: int | MISSING | None,
+    provider: SecretProvider,
+) -> SecretRun:
+    """A run that asks *provider* and decrypts through the enterprise's VCO."""
+    held = MISSING if enterprise_id is None else enterprise_id
+    return SecretRun(provider, lambda ct: client.decode_enterprise_key(held, ct))
+
+
 async def plan_configuration_document(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
     client: VcoClientProtocol,
     target: ModuleTarget,
@@ -913,8 +932,10 @@ async def plan_configuration_document(  # noqa: PLR0913 (a public operation: eac
     in_use: Literal["refuse", "warn"] = "refuse",
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
+    secrets: SecretProvider | None = None,
 ) -> ConfigurationPlan:
     """Read the configuration, then plan every module's document in rounds."""
+    run = None if secrets is None else secret_run(client, target.enterprise_id, secrets)
     loaded = await with_documents(
         client,
         await load_configuration(client, target),
@@ -931,9 +952,13 @@ async def plan_configuration_document(  # noqa: PLR0913 (a public operation: eac
             in_use=in_use,
             resets=resets,
             enforce=enforce,
+            secrets=run,
         )
-        if not await names_for(loaded, planned):
-            return planned
+        if await names_for(loaded, planned) or (
+            run is not None and await run.resolve()
+        ):
+            continue
+        return planned
 
 
 @dataclass(frozen=True, slots=True)

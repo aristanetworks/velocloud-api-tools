@@ -85,6 +85,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
     HeldSecrets,
+    SecretRun,
     filled,
     is_mask,
     masked,
@@ -114,6 +115,7 @@ class ConfigurationPlan:
     plan: Plan
     units: Mapping[str, Unit]
     configuration_id: int
+    secrets: SecretRun | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,7 @@ class SavePlan:
     minted: Minted
     enterprise_id: int | None
     targets: tuple[ModuleTarget, ...]
+    secrets: SecretRun | None = field(default=None, compare=False, repr=False)
 
 
 type Step = ModuleStep | CallStep
