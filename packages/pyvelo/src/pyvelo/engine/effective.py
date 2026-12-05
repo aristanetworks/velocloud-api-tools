@@ -6,7 +6,10 @@ from pyvelo.engine import layers
 from pyvelo.engine.effective_base import (
     Here,
     Origin,
+    enumerated,
+    flag,
     item_object,
+    key_text,
     put,
     selected,
     text,
@@ -56,7 +59,6 @@ _EDGE_DIRECT = "edgeDirect"
 _DISABLED = "disabled"
 _LOOPBACKS = "loopbackInterfaces"
 _UNASSIGNED = -1
-_INDEX_LIMIT = 2**32 - 1
 
 
 @dataclass(frozen=True)
@@ -197,10 +199,6 @@ def _lan(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     return out
 
 
-def _flag(value: Json) -> Json:
-    return None if value is None else selected(value)
-
-
 def _ospf(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     if isinstance(mine, Absent):
         return at.take(theirs, "profile")
@@ -216,7 +214,7 @@ def _ospf(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     out: dict[str, Json] = {}
     for key, default in _OSPF_FIELDS:
         found = at.child(key).pick(own.get(key, ABSENT), held.get(key, ABSENT), default)
-        out[key] = _flag(found) if key in _OSPF_FLAGS else found
+        out[key] = flag(found) if key in _OSPF_FLAGS else found
     return out
 
 
@@ -287,20 +285,9 @@ def _segments(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
         else:
             ran = _walk(obj, own, paired, here, _SEGMENT_MERGES)
             _hoist_nat(ran, own, paired, here)
-            route_maps(ran, paired, here)
+            route_maps(ran, own, paired, here)
             out.append(_unaggregated(ran, here))
     return out
-
-
-def _key(value: Value) -> str:
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return text(value)
-
-
-def _index_like(key: str) -> bool:
-    numeric = key.isascii() and key.isdigit()
-    return numeric and str(int(key)) == key and int(key) < _INDEX_LIMIT
 
 
 def _assigned(value: Value) -> bool:
@@ -348,14 +335,13 @@ def _in_use(value: dict[str, Json], at: Here) -> None:
         _ = item.pop(_EDGE_DIRECT, None)
     if not held:
         return
-    index = {_key(_segment_id(item)): i for i, item in enumerate(held)}
+    index = {key_text(_segment_id(item)): i for i, item in enumerate(held)}
     used: dict[str, int] = {}
     for mark in _marks(value):
-        key = _key(mark)
+        key = key_text(mark)
         if key in index:
             _ = used.setdefault(key, index[key])
-    numbered = sorted((k for k in used if _index_like(k)), key=int)
-    order = [*numbered, *(k for k in used if not _index_like(k))]
+    order = enumerated(used)
     moved = {used[k]: j for j, k in enumerate(order)}
     value[_SEGMENTS] = [held[used[k]] for k in order]
     size = len(at.path.steps)
@@ -398,7 +384,7 @@ def effective(
             seen[ROUTED] = []
     top = Here(Path(), origins)
     value = _walk(root, edge, seen, top, _MERGES)
-    route_maps(value, seen, top)
+    route_maps(value, edge, seen, top)
     _in_use(value, top.child(_SEGMENTS))
     clean = layers.without_markers(Place(Path(), root, None), value)
     return Effective(clean, origins)

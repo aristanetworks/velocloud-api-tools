@@ -554,14 +554,9 @@ def test_lan_and_bgp_compose_field_by_field_with_the_edge_winning() -> None:
         "management": {"cidrIp": "192.168.1.1", "cidrPrefix": 32},
         "managementTraffic": {"sourceInterface": "GE1"},
     }
-    assert seen.value["bgp"] == {
-        "ASN": "65001",
-        "routerId": None,
-        "keepalive": "30",
-        "neighbors": [],
-        "aggregation": [],
-        "v6Detail": _v6_detail(connectedRoutes=False),
-    }
+    assert seen.value["bgp"] == _bgp(
+        ASN="65001", keepalive="30", v6Detail=_v6_detail(connectedRoutes=False)
+    )
     assert seen.value["routeMaps"] == []
     assert seen.origin(at("lan", "interfaces", 0)) == "edge"
     assert seen.origin(at("lan", "interfaces", 1)) == "profile"
@@ -604,14 +599,9 @@ def test_an_edge_bgp_without_neighbours_runs_the_profiles_from_a_null_edge() -> 
     assert isinstance(merged.value, dict)
     bgp = merged.value["bgp"]
     assert isinstance(bgp, dict)
-    assert "neighbors" not in bgp
-    assert bgp["filters"] == [
-        {"id": "a", "name": "p"},
-        {"id": "b", "name": "edge"},
-        {"id": "c"},
-    ]
-    assert merged.origin(at("bgp", "filters", 0)) == "profile"
-    assert merged.origin(at("bgp", "filters", 1)) == "edge"
+    assert bgp["neighbors"] == []
+    assert "filters" not in bgp
+    assert merged.origin(at("bgp", "neighbors")) == "default"
 
 
 def test_an_edge_or_profile_that_is_not_settings_leaves_the_edge_as_stored() -> None:
@@ -724,7 +714,33 @@ def _v6_detail(**held: Json) -> dict[str, Json]:
         "propagateUplink",
         "ospf",
     )
-    return {**dict.fromkeys(fields), "aggregation": [], **held}
+    return {**dict.fromkeys(fields), "neighbors": [], "aggregation": [], **held}
+
+
+def _bgp(**held: Json) -> dict[str, Json]:
+    fields = (
+        "ASN",
+        "routerId",
+        "networks",
+        "holdtime",
+        "keepalive",
+        "connectedRoutes",
+        "overlayPrefix",
+        "propagateUplink",
+        "uplinkCommunity",
+        "disableASPathCarryOver",
+        "ospf",
+        "defaultRoute",
+    )
+    return {
+        "enabled": False,
+        "enableGracefulRestart": False,
+        **dict.fromkeys(fields),
+        "neighbors": [],
+        "v6Detail": _v6_detail(),
+        "aggregation": [],
+        **held,
+    }
 
 
 def _segments(seen: object) -> list[Json]:
@@ -820,12 +836,7 @@ def test_a_segments_bgp_composes_like_the_roots() -> None:
 
     found = _segments(seen.value)
     assert isinstance(found[0], dict)
-    assert found[0]["bgp"] == {
-        "ASN": "65001",
-        "keepalive": "30",
-        "aggregation": [],
-        "v6Detail": _v6_detail(),
-    }
+    assert found[0]["bgp"] == _bgp(ASN="65001", keepalive="30")
     assert seen.origin(at("segments", 0, "bgp", "ASN")) == "edge"
     assert seen.origin(at("segments", 0, "bgp", "keepalive")) == "profile"
 
@@ -1092,22 +1103,16 @@ def test_segment_bgp_holds_route_maps_and_v6_detail() -> None:
     assert isinstance(found[0], dict)
     assert isinstance(found[1], dict)
     assert found[0]["routeMaps"] == []
-    assert found[0]["bgp"] == {
-        "ASN": "65001",
-        "aggregation": [],
-        "v6Detail": _v6_detail(connectedRoutes=True),
-    }
+    assert found[0]["bgp"] == _bgp(
+        ASN="65001", v6Detail=_v6_detail(connectedRoutes=True)
+    )
     assert seen.origin(at("segments", 0, "bgp", "v6Detail", "ospf")) == "default"
     assert (
         seen.origin(at("segments", 0, "bgp", "v6Detail", "connectedRoutes"))
         == "profile"
     )
     assert found[1]["routeMaps"] == []
-    assert found[1]["bgp"] == {
-        "ASN": "65000",
-        "aggregation": [{"prefix": "a"}],
-        "v6Detail": _v6_detail(),
-    }
+    assert found[1]["bgp"] == _bgp(ASN="65000", aggregation=[{"prefix": "a"}])
     assert seen.origin(at("segments", 1, "bgp", "aggregation")) == "profile"
 
 
@@ -1143,11 +1148,7 @@ def test_an_edge_bgp_that_is_not_an_object_still_owns_the_rebuild() -> None:
 
     found = _segments(seen.value)
     assert isinstance(found[0], dict)
-    assert found[0]["bgp"] == {
-        "ASN": "65000",
-        "aggregation": [],
-        "v6Detail": _v6_detail(),
-    }
+    assert found[0]["bgp"] == _bgp(ASN="65000")
     assert found[0]["routeMaps"] == []
     assert seen.origin(at("segments", 0, "bgp")) == "edge"
     assert seen.origin(at("segments", 0, "bgp", "aggregation")) == "default"

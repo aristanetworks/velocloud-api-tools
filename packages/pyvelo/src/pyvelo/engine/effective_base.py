@@ -8,6 +8,8 @@ from pyvelo.engine.schema import List, Object
 
 type Origin = Literal["edge", "profile", "default"]
 
+_INDEX_LIMIT = 2**32 - 1
+
 
 @dataclass(frozen=True, slots=True)
 class Here:
@@ -95,3 +97,25 @@ def selected(value: Value) -> bool:
 
 def without(value: dict[str, Json], *keys: str) -> dict[str, Json]:
     return {k: copy_json(v) for k, v in value.items() if k not in keys}
+
+
+def flag(value: Json) -> Json:
+    return None if value is None else selected(value)
+
+
+def key_text(value: Value) -> str:
+    """A value as the text key the VCO indexes it by."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return text(value)
+
+
+def _index_like(key: str) -> bool:
+    numeric = key.isascii() and key.isdigit()
+    return numeric and str(int(key)) == key and int(key) < _INDEX_LIMIT
+
+
+def enumerated[T](index: dict[str, T]) -> list[str]:
+    """An index's keys in the VCO's order: array-index keys by number, then the rest."""
+    numbered = sorted((k for k in index if _index_like(k)), key=int)
+    return [*numbered, *(k for k in index if not _index_like(k))]
