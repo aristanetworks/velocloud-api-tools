@@ -4,7 +4,9 @@ from typing import Any, Final
 import pytest
 from engine_save_support import EDGE_CONFIG, EDGE_ID, world
 from pyvelo.config import build_default_pipeline
+from pyvelo.engine.diff import Add, Remove
 from pyvelo.engine.effective import compare_effective
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient, make_module_json
 
@@ -81,8 +83,18 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
     changed["routedInterfaces"][0]["name"] = "GE4"
     client.store.composed[EDGE_ID] = {"deviceSettings": changed}
     edits = await build_default_pipeline(client).compare_effective(EDGE_ID)
-    assert edits
-    assert any("GE4" in repr(edit) for edit in edits)
+    assert len(edits) == 4
+    assert edits[-2:] == (
+        Remove(
+            Path((FieldStep("routedInterfaces"), ItemStep("GE3"))),
+            {"name": "GE3", "segmentId": -1},
+        ),
+        Add(
+            Path((FieldStep("routedInterfaces"),)),
+            {"name": "GE4", "segmentId": -1},
+            None,
+        ),
+    )
 
 
 async def test_compare_effective_without_composed_settings_is_refused() -> None:
