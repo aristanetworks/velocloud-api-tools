@@ -62,6 +62,13 @@ async def test_output_that_is_not_utf8_fails_without_its_bytes() -> None:
     assert "s3cret" not in repr(raised.value.args)
 
 
+async def test_a_key_the_command_cannot_take_fails() -> None:
+    provider = CommandProvider([sys.executable, "-c", "pass"])
+    with pytest.raises(ProviderFailed) as raised:
+        await provider.value("a\0b")
+    assert (raised.value.key, raised.value.status) == ("a\0b", None)
+
+
 async def test_a_missing_command_fails(tmp_path: Path) -> None:
     provider = CommandProvider([str(tmp_path / "absent")])
     with pytest.raises(ProviderFailed) as raised:

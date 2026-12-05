@@ -27,7 +27,7 @@ class CommandProvider:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-        except OSError:
+        except (OSError, ValueError):
             raise ProviderFailed(key) from None
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), self._timeout)
