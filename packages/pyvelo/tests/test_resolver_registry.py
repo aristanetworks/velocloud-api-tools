@@ -40,7 +40,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     SegmentName,
 )
-from pyvelo.testing import make_network_service_resolver
+from pyvelo.testing import MockVcoClient, make_network_service_resolver
 
 from ._type_support import SegmentResolverFactory
 
@@ -181,6 +181,16 @@ class NoCopyResolver:
 
     def identities(self) -> list[BarIdentity]:
         return []
+
+
+class FailingClearResolver(NoCopyResolver):
+    """A protocol-only resolver that optionally fails to clear its cache."""
+
+    fail_clear: bool = False
+
+    def _clear(self) -> None:
+        if self.fail_clear:
+            raise RuntimeError("cache clear failed")
 
 
 class WrongIdentityResolver(BaseResolver[FooIdentity]):
@@ -444,6 +454,79 @@ class TestResolverRegistry:
             assert resolver.cleared == 1
             with pytest.raises(KeyError, match="Unknown foo"):
                 _ = await resolver.resolve("alpha")
+
+    @pytest.fixture
+    def clear_failure_resolvers(
+        self, registry: ResolverRegistry
+    ) -> tuple[FailingClearResolver, EdgeResolver]:
+        custom = FailingClearResolver()
+        edge = EdgeResolver(
+            MockVcoClient(
+                edges=[
+                    GetEnterpriseEdgesItem(
+                        id_=2, name="Branch", logical_id=uuid.UUID(int=2)
+                    )
+                ]
+            )
+        )
+        registry.register(custom)
+        registry.register(edge)
+        return custom, edge
+
+    async def test_context_failed_entry_restores_context_and_clears_later_resolvers(
+        self,
+        registry: ResolverRegistry,
+        clear_failure_resolvers: tuple[FailingClearResolver, EdgeResolver],
+    ) -> None:
+        custom, edge = clear_failure_resolvers
+        outer = ResolverContext(enterprise_id=1)
+        registry.set_context(outer)
+        await edge.load(outer)
+        assert registry.lookup(EdgeName("Branch")).id == 2
+
+        custom.fail_clear = True
+        with (
+            pytest.raises(RuntimeError, match="cache clear failed"),
+            registry.context(ResolverContext(enterprise_id=2)),
+        ):
+            pytest.fail("The scope body ran after entry failed")
+
+        assert registry.current_context is outer
+        with pytest.raises(ResolverNotLoadedError):
+            _ = registry.find(EdgeId(2))
+
+    @pytest.mark.parametrize(
+        "raise_in_scope", [False, True], ids=["normal", "exception"]
+    )
+    async def test_context_failed_exit_clears_later_resolvers(
+        self,
+        registry: ResolverRegistry,
+        clear_failure_resolvers: tuple[FailingClearResolver, EdgeResolver],
+        *,
+        raise_in_scope: bool,
+    ) -> None:
+        custom, edge = clear_failure_resolvers
+        outer = ResolverContext(enterprise_id=1)
+        inner = ResolverContext(enterprise_id=2)
+        registry.set_context(outer)
+        body_failure = ValueError("body failed")
+
+        with (  # noqa: PT012 - the failure comes from leaving the scope
+            pytest.raises(RuntimeError, match="cache clear failed") as caught,
+            registry.context(inner),
+        ):
+            await edge.load(inner)
+            assert registry.lookup(EdgeId(2)).name == "Branch"
+            custom.fail_clear = True
+            if raise_in_scope:
+                raise body_failure
+
+        assert registry.current_context is outer
+        assert caught.value.__context__ is (body_failure if raise_in_scope else None)
+        with pytest.raises(ResolutionError):
+            _ = registry.lookup(EdgeName("Branch"))
+        with pytest.raises(ResolutionError):
+            _ = registry.lookup(EdgeId(2))
 
     def test_resolver_for_gives_the_resolver_of_an_identity_type_or_none(
         self, registry: ResolverRegistry, foo_resolver: MockFooResolver

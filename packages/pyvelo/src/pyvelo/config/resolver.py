@@ -336,23 +336,35 @@ class ResolverRegistry:
         Resolvers that provide a callable ``_clear()`` have their caches
         cleared on entry and exit. Exit restores the previous context. Call
         ``load()`` with the restored context before using its cached inventory
-        again. Use this when a single :class:`ResolverRegistry` instance is
-        shared across resources whose resolution scopes differ.
+        again. If a hook raises, the other hooks still run and the previous
+        context is restored. Use this when a single :class:`ResolverRegistry`
+        instance is shared across resources whose resolution scopes differ.
         """
         prev = self._context
         self._context = ctx
-        self._clear_resolvers()
+        entered = False
         try:
+            self._clear_resolvers()
+            entered = True
             yield ctx
         finally:
             self._context = prev
-            self._clear_resolvers()
+            if entered:
+                self._clear_resolvers()
 
     def _clear_resolvers(self) -> None:
-        for resolver in self._resolvers.values():
-            clear = getattr(resolver, "_clear", None)
-            if callable(clear):
-                clear()
+        failures: list[BaseException] = []
+        for resolver in tuple(self._resolvers.values()):
+            try:
+                clear = getattr(resolver, "_clear", None)
+                if callable(clear):
+                    clear()
+            except BaseException as failure:  # noqa: BLE001 - reraised after cleanup
+                failures.append(failure)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise BaseExceptionGroup("Failed to clear resolver caches", failures)
 
     @property
     def current_context(self) -> ResolverContext | None:
