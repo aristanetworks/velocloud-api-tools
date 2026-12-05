@@ -9,7 +9,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
-    SecretProvider,
+    HeldSecrets,
     filled,
     is_mask,
     is_secret,
@@ -153,7 +153,7 @@ def test_a_reference_is_not_held_where_the_vco_stored_nothing() -> None:
 
 
 def test_an_int_secret_and_each_literal_item_of_a_list_are_referenced() -> None:
-    provider = SecretProvider()
+    provider = HeldSecrets()
     held = referenced(1234, provider)
     listed = referenced(["a", MASK, "{ENCRYPTED}b"], provider)
     assert is_dict(held)

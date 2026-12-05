@@ -1,5 +1,6 @@
 import secrets
-from typing import Final, final, override
+from collections.abc import Awaitable, Callable
+from typing import Final, Protocol, final, override
 
 from pyvelo.engine.annotations import Secret
 from pyvelo.engine.diff import Edit, Locator, Set, apply
@@ -24,10 +25,36 @@ REFERENCE: Final = "_secret"
 ENCRYPTED: Final = "{ENCRYPTED}"
 
 type _Held = tuple[tuple[Step, ...], Json]
+type Decrypt = Callable[[str], Awaitable[str]]
+
+
+class DecryptRefused(Exception):  # noqa: N818 - name fixed by the interface
+    """The VCO refused to decrypt a stored secret."""
+
+    def __init__(self) -> None:
+        super().__init__("the VCO refused to decrypt a stored secret")
+
+
+class ProviderFailed(Exception):  # noqa: N818 - name fixed by the interface
+    """A secret provider could not answer for a key."""
+
+    def __init__(self, key: str, status: int | None = None) -> None:
+        self.key: str = key
+        self.status: int | None = status
+        text = f"the secret provider failed for key {key!r}"
+        if status is not None:
+            text += f" (exit {status})"
+        super().__init__(text)
+
+
+class SecretProvider(Protocol):
+    """Answers a secret by key, or None when it has none."""
+
+    async def value(self, key: str) -> str | None: ...
 
 
 @final
-class SecretProvider:
+class HeldSecrets:
     """Secrets a caller gave, held in memory by key so no document holds one."""
 
     __slots__ = ("_values",)
@@ -39,7 +66,7 @@ class SecretProvider:
     @override
     def __repr__(self) -> str:
         """Name the provider and how many secrets it holds, never one of them."""
-        return f"SecretProvider({len(self._values)} held)"
+        return f"HeldSecrets({len(self._values)} held)"
 
     def __contains__(self, key: object) -> bool:
         """Whether *key* is one this provider gave."""
@@ -54,6 +81,48 @@ class SecretProvider:
     def value(self, key: str) -> Json:
         """The secret *key* stands for."""
         return self._values[key]
+
+    async def answer(self, key: str) -> str | None:
+        """The text of the secret *key* stands for, or None when it is not held."""
+        if key not in self._values:
+            return None
+        held = self._values[key]
+        return held if isinstance(held, str) else str(held)
+
+
+@final
+class _HeldProvider:
+    __slots__ = ("_held",)
+
+    def __init__(self, held: HeldSecrets) -> None:
+        self._held = held
+
+    async def value(self, key: str) -> str | None:
+        """What the held secrets answer for *key*."""
+        return await self._held.answer(key)
+
+
+def as_provider(held: HeldSecrets) -> SecretProvider:
+    """*held* as a provider."""
+    return _HeldProvider(held)
+
+
+@final
+class ChainProvider:
+    """Asks each provider in order and gives the first answer."""
+
+    __slots__ = ("_providers",)
+
+    def __init__(self, *providers: SecretProvider) -> None:
+        self._providers = providers
+
+    async def value(self, key: str) -> str | None:
+        """The first answer any provider gives for *key*."""
+        for provider in self._providers:
+            answer = await provider.value(key)
+            if answer is not None:
+                return answer
+        return None
 
 
 def reference(key: str) -> Json:
@@ -70,7 +139,7 @@ def reference_key(value: Value) -> str | None:
     return None
 
 
-def filled(payload: Json, marked: Json, provider: SecretProvider) -> Json:
+def filled(payload: Json, marked: Json, provider: HeldSecrets) -> Json:
     """*payload* with each reference *marked* as a secret replaced by its value."""
     key = reference_key(payload)
     if key is not None and is_mask(marked) and key in provider:
@@ -160,7 +229,7 @@ def is_held(value: Value) -> bool:
     return value in (None, "") or is_mask(value) or is_encrypted(value)
 
 
-def referenced(value: Json, provider: SecretProvider) -> Json:
+def referenced(value: Json, provider: HeldSecrets) -> Json:
     """*value* with each literal secret in it held by *provider* behind a reference."""
     if is_list(value):
         return [referenced(item, provider) for item in value]

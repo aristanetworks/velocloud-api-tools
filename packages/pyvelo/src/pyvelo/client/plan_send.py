@@ -84,7 +84,7 @@ from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
-    SecretProvider,
+    HeldSecrets,
     filled,
     is_mask,
     masked,
@@ -350,7 +350,7 @@ def _unsent(
     payload: Json,
     root: Object | None = None,
     scope: Scope | None = None,
-    secrets: SecretProvider | None = None,
+    secrets: HeldSecrets | None = None,
 ) -> list[Path]:
     """Where *payload* holds a placeholder, unknown secret, mask or minted value."""
     marked = (
@@ -370,7 +370,7 @@ def _minted_at(value: Json, key: str | None) -> bool:
 def _find(
     value: Json,
     marked: Json,
-    at: tuple[Path, SecretProvider | None],
+    at: tuple[Path, HeldSecrets | None],
     found: list[Path],
     key: str | None = None,
 ) -> None:
@@ -500,7 +500,7 @@ class _Sender:
         default_factory=dict[int, Mapping[str, Json]]
     )
     was_read: bool = False
-    secrets: SecretProvider | None = None
+    secrets: HeldSecrets | None = None
 
     @property
     def enterprise_id(self) -> int | MISSING:
@@ -1075,7 +1075,7 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
     expect: ConfigurationPlan | None = None,
     changed_since: ChangedSince = versions_changed,
     replan: Callable[[], Awaitable[ConfigurationPlan]] | None = None,
-    secrets: SecretProvider | None = None,
+    secrets: HeldSecrets | None = None,
 ) -> SaveResult:
     """Send the plan's rounds in order, check each write, stop at a failed step."""
     layer = _layer(target)
