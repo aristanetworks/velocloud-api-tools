@@ -1030,4 +1030,4 @@ def test_a_via_gateway_layout_with_bypass_is_held_by_its_name(scope: Scope) -> N
     assert at(shown, "match.nsd") == GW.name
     plan = plan_row("QOS", qos(rule), web(to(GW.name)), ctx_of(scope))
     assert not plan.changed
-    assert plan.repairs == ()
+    assert [r.kind for r in plan.repairs] == ["family_addresses"]

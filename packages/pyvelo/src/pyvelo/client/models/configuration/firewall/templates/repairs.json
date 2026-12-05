@@ -20,6 +20,20 @@
       "names": {"absent": ["match.sip", "match.sipV6", "match.dip", "match.dipV6"]},
       "reason": "missing",
       "fix": null
+    },
+    {
+      "kind": "family_addresses",
+      "family": "IPv4v6",
+      "names": {
+        "value": {
+          "match.sip": [],
+          "match.sipV6": [],
+          "match.dip": ["dc:"],
+          "match.dipV6": ["dc:"]
+        }
+      },
+      "reason": "not_any",
+      "fix": null
     }
   ]
 }

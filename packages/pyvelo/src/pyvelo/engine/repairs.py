@@ -82,6 +82,7 @@ class _Declared:
     when: tuple[tuple[Steps, Json], ...]
     family: str | None
     fields: tuple[bool, tuple[str, ...]] | None
+    values: tuple[tuple[str, tuple[str, ...]], ...] | None
     listed: Steps | None
     held: str | None
     held_with: Json
@@ -107,11 +108,15 @@ def _declared(entry: dict[str, Json]) -> _Declared:
     listed = names.get("listed")
     held = next((h for h in ("present", "absent") if h in names), None)
     fields = None if held is None else cast("list[str]", names[held])
+    values = cast("dict[str, list[str]] | None", names.get("value"))
     return _Declared(
         cast("RepairKind", entry["kind"]),
         tuple(_leaves(entry.get("when", {}))),
         cast("str | None", entry.get("family")),
         None if fields is None else (held == "present", tuple(fields)),
+        None
+        if values is None
+        else tuple((text, tuple(prefixes)) for text, prefixes in values.items()),
         _steps(listed) if isinstance(listed, str) else None,
         cast("str | None", names.get("held")),
         names.get("with", {}),
@@ -163,6 +168,31 @@ def _other_kind(
     return kind != choices.held_kind(place, scope, stored, choice)
 
 
+def _foreign(
+    obj: Object, stored: dict[str, Json], text: str, ok: tuple[str, ...]
+) -> bool:
+    value = held_at(obj, stored, _steps(text))
+    if isinstance(value, Absent) or value == "any":
+        return False
+    return not (isinstance(value, str) and value.startswith(ok))
+
+
+def _fielded(
+    found: _Declared, obj: Object, stored: dict[str, Json]
+) -> list[Json] | None:
+    given: list[Json] = []
+    if found.fields is not None:
+        present, fields = found.fields
+        given = [
+            text
+            for text in fields
+            if isinstance(held_at(obj, stored, _steps(text)), Absent) != present
+        ]
+    elif found.values is not None:
+        given = [text for text, ok in found.values if _foreign(obj, stored, text, ok)]
+    return given or None
+
+
 def _names(
     found: _Declared,
     place: Place,
@@ -171,14 +201,8 @@ def _names(
     names: NameLookup | None,
 ) -> list[Json] | None:
     obj = cast("Object", place.node)
-    if found.fields is not None:
-        present, fields = found.fields
-        given: list[Json] = [
-            text
-            for text in fields
-            if isinstance(held_at(obj, stored, _steps(text)), Absent) != present
-        ]
-        return given or None
+    if found.fields is not None or found.values is not None:
+        return _fielded(found, obj, stored)
     if found.listed is not None:
         listed = held_at(obj, stored, found.listed)
         items = listed if is_list(listed) else []
@@ -217,7 +241,7 @@ def _found(
     given = _names(found, place, scope, stored, names)
     if given is None:
         return None
-    if found.fields is not None:
+    if found.family is not None:
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
     reason: Json = given if found.listed is not None else given[0]
