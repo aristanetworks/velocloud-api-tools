@@ -125,6 +125,7 @@ class ConfigurationPlan:
     drift: Mapping[str, tuple[Edit, ...]] = field(
         default_factory=dict[str, tuple[Edit, ...]]
     )
+    target: ModuleTarget | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -1104,6 +1105,13 @@ async def _guarded(  # noqa: PLR0913 (the plan and how it is checked)
     changed_since: ChangedSince,
     replan: Callable[[], Awaitable[ConfigurationPlan]] | None,
 ) -> ConfigurationPlan:
+    if planned.target != target and (planned.target is not None or expect is not None):
+        raise PlanChanged((_changed("destination"),), None)
+    if expect is not None and (
+        expect.target != target or expect.configuration_id != planned.configuration_id
+    ):
+        raise PlanChanged((_changed("destination"),), None)
+
     layer = _layer(target)
     changed = await changed_since(client, target, planned)
     chosen = planned
@@ -1112,6 +1120,11 @@ async def _guarded(  # noqa: PLR0913 (the plan and how it is checked)
             units = sorted(_written(planned) if changed is None else changed)
             raise PlanChanged(tuple(_changed(unit) for unit in units), None)
         chosen = await replan()
+        if chosen.configuration_id != planned.configuration_id or (
+            chosen.target != target
+            and (planned.target is not None or chosen.target is not None)
+        ):
+            raise PlanChanged((_changed("destination"),), None)
     if chosen is not planned or expect is not None:
         found = _differences(chosen, expect or planned, layer)
         if found:
@@ -1284,7 +1297,9 @@ async def _save_guarded(
             for s in steps
             if isinstance(s, ModuleStep) and _configuration_of(s, first) == config
         )
-        plan = ConfigurationPlan(Plan((mine,), ()), part.units, config)
+        plan = ConfigurationPlan(
+            Plan((mine,), ()), part.units, config, target=part.target
+        )
         found = await changed_since(client, part.target, plan)
         written = _written(plan) if found is None else found & _written(plan)
         changed.extend(

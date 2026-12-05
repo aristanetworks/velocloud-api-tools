@@ -564,3 +564,71 @@ async def test_a_replan_with_a_refusal_sends_nothing() -> None:
     assert result.findings == (refusal,)
     assert not result.ok
     assert [m for m, _ in sends(client) if m == UPDATE] == []
+
+
+@pytest.mark.parametrize(
+    "reviewed_target",
+    [ModuleTarget(profile_id=CONFIG, enterprise_id=7), ModuleTarget(edge_id=CONFIG)],
+    ids=["enterprise", "target-kind"],
+)
+async def test_send_refuses_approval_from_another_destination(
+    reviewed_target: ModuleTarget,
+) -> None:
+    client = world()
+    documents: Any = {"firewall": DENY_B}
+    planned = await plan_configuration_document(client, PROFILE, documents)
+    reviewed = await plan_configuration_document(client, reviewed_target, documents)
+    # Isolate target identity from the resolved ID and the contents of the edit.
+    reviewed = replace(
+        reviewed, plan=planned.plan, units=planned.units, configuration_id=CONFIG
+    )
+    client.store.requests.clear()
+
+    with pytest.raises(PlanChanged):
+        _ = await send_plan(client, PROFILE, planned, expect=reviewed)
+
+    assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]
+
+
+async def test_send_refuses_an_approval_without_a_target() -> None:
+    client = world()
+    planned = await plan_configuration_document(client, PROFILE, {"firewall": DENY_B})
+    reviewed = ConfigurationPlan(planned.plan, planned.units, planned.configuration_id)
+    client.store.requests.clear()
+
+    with pytest.raises(PlanChanged):
+        _ = await send_plan(client, PROFILE, planned, expect=reviewed)
+
+    assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]
+
+
+@pytest.mark.parametrize("replan_destination", [False, True], ids=["preview", "replan"])
+async def test_send_refuses_a_changed_configuration_id(
+    *, replan_destination: bool
+) -> None:
+    client = world()
+    planned = await plan_configuration_document(client, PROFILE, {"firewall": DENY_B})
+    other = replace(planned, configuration_id=909)
+    client.store.requests.clear()
+
+    async def changed(*_args: object) -> frozenset[str]:
+        return frozenset({"firewall"})
+
+    async def replan() -> ConfigurationPlan:
+        return other
+
+    if replan_destination:
+        with pytest.raises(PlanChanged):
+            _ = await send_plan(
+                client,
+                PROFILE,
+                planned,
+                expect=planned,
+                changed_since=changed,
+                replan=replan,
+            )
+    else:
+        with pytest.raises(PlanChanged):
+            _ = await send_plan(client, PROFILE, planned, expect=other)
+
+    assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]

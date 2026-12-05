@@ -524,7 +524,11 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
     )
     if isinstance(prepared, Plan):
         return ConfigurationPlan(
-            prepared, units, loaded.configuration_id, secrets=secrets
+            prepared,
+            units,
+            loaded.configuration_id,
+            secrets=secrets,
+            target=loaded.target,
         )
     return ConfigurationPlan(
         scheduled(prepared, kind, loaded.target.enterprise_id),
@@ -533,6 +537,7 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
         secrets=secrets,
         repairs=prepared.repairs,
         drift=prepared.drift,
+        target=loaded.target,
     )
 
 

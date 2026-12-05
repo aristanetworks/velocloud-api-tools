@@ -381,3 +381,40 @@ async def test_revert_drops_the_modules_document() -> None:
     assert "firewall" not in reverted.documents
     assert (await pipeline.plan(reverted)).plan.rounds == ()
     assert "firewall" in state.documents
+
+
+async def test_save_with_expect_refuses_another_profile_with_identical_edits() -> None:
+    client = world()
+    firewall = copy.deepcopy(client.store.rows[MODULE_IDS["profile", "firewall"]])
+    firewall.update(id=910, configurationId=909)
+    client.store.add_configuration({"id": 909, "name": "Other", "modules": [firewall]})
+    pipeline = ConfigPipeline(client)
+    reviewed = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    other = await pipeline.apply(
+        await pipeline.load_profile(909), DENY_B, at="firewall"
+    )
+    approval = await pipeline.plan(reviewed)
+    client.store.requests.clear()
+
+    try:
+        with pytest.raises(PlanChanged):
+            _ = await pipeline.save(other, expect=approval)
+    finally:
+        assert UPDATE not in methods(client)
+        assert client.store.rows[910]["data"] == firewall["data"]
+
+
+async def test_save_with_expect_accepts_a_preview_of_the_same_profile() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG, enterprise_id=7), DENY_B, at="firewall"
+    )
+    approval = await pipeline.plan(state)
+
+    result = await pipeline.save(state, expect=approval)
+
+    assert result.ok
+    assert written(result.sent) == ["firewall"]
