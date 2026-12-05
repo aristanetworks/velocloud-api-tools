@@ -10,7 +10,6 @@ from typing import Final, cast
 
 import hypothesis.internal.conjecture.engine as hypothesis_engine
 import pytest
-from _pytest.mark.expression import Expression
 from hypothesis import is_hypothesis_test
 from pyvelo.testing import (
     FakeEdge,
@@ -45,30 +44,6 @@ __all__ = [
 ]
 
 _CALL_PASSED = pytest.StashKey[bool]()
-
-# The marks of a live test that only reads, and of one that writes.
-_LIVE_MARKS = ({"integration"}, {"integration", "live_write"})
-
-
-def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
-    """No workers when the live tests are selected, so they run in one process.
-
-    Each worker would connect its own client, each with its own rate limit, so
-    together they could send the Orchestrator many times its limit. And the
-    tests that write would write to the one enterprise at once.
-    """
-    selection = cast("str", config.getoption("markexpr"))
-    if not selection:
-        return 0
-    expression = Expression.compile(selection)
-    if any(_selects(expression, marks) for marks in _LIVE_MARKS):
-        return 0
-    return None
-
-
-def _selects(expression: Expression, marks: set[str]) -> bool:
-    """Whether ``-m`` selects a test with these marks."""
-    return expression.evaluate(lambda name, /, **_: name in marks)
 
 
 @pytest.fixture
