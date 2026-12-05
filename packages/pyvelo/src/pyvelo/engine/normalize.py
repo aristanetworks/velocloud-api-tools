@@ -8,6 +8,7 @@ from typing import cast
 from pyvelo.engine import legacy
 from pyvelo.engine.annotations import (
     Default,
+    DerivedFrom,
     Equivalent,
     FixedOnceStored,
     NewItemId,
@@ -49,6 +50,7 @@ from pyvelo.engine.schema import (
     Opaque,
     Tuple,
     Union,
+    node_variants,
     schema_of,
 )
 from pyvelo.engine.text import key_text
@@ -143,7 +145,11 @@ def default_of(field: Field, scope: Scope) -> Value:
 
 
 def is_owned(place: Place, scope: Scope) -> bool:
-    if place.field is not None and place.field.annotation(ServerOwned) is not None:
+    field = place.field
+    if field is not None and (
+        field.annotation(ServerOwned) is not None
+        or field.annotation(DerivedFrom) is not None
+    ):
         return True
     return _matches_any(place.path, _rules(scope).server_owned)
 
@@ -179,6 +185,48 @@ def fixed_change(place: Place, stored: Json, new: Json, scope: Scope) -> str | N
         ):
             return record
     return None
+
+
+def _sources_changed(
+    obj: Object, derived: DerivedFrom, stored: dict[str, Json], sent: dict[str, Json]
+) -> bool:
+    for attr in derived.fields:
+        source = obj.field(attr)
+        before, after = source.held_value(stored), source.held_value(sent)
+        if isinstance(before, Absent) != isinstance(after, Absent):
+            return True
+        if not isinstance(before, Absent) and not same_json(
+            before, cast("Json", after)
+        ):
+            return True
+    return False
+
+
+def derived_wires(node: Node) -> frozenset[str]:
+    """The wire keys of *node*'s fields that the VCO derives from others."""
+    return frozenset(
+        field.wire
+        for obj in node_variants(node)
+        if isinstance(obj, Object)
+        for field in obj.fields
+        if field.annotation(DerivedFrom) is not None
+    )
+
+
+def without_stale_derived(place: Place, stored: Value, sent: Json) -> Json:
+    """*sent* less each derived key whose sources differ from *stored*'s."""
+    chosen = variant(place, sent)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(sent):
+        return sent
+    old: dict[str, Json] = stored if is_dict(stored) else {}
+    out: dict[str, Json] = {}
+    for key, child in object_children(chosen, sent):
+        field = child.field
+        derived = None if field is None else field.annotation(DerivedFrom)
+        if derived is not None and _sources_changed(chosen.node, derived, old, sent):
+            continue
+        out[key] = without_stale_derived(child, old.get(key, ABSENT), sent[key])
+    return out
 
 
 def is_readded(place: Place, scope: Scope) -> bool:

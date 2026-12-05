@@ -7,7 +7,9 @@ properties, alerts, routes and users, the hub roles of a cluster, and
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+from pydantic import RootModel
 
 from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import VcoError, VcoUserTypeUnknownError
@@ -87,6 +89,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseRouteConfiguration,
     GetEnterpriseRouteTable,
     GetEnterpriseSecurityObjects,
+    GetEnterpriseService,
     GetEnterpriseServices,
     GetEnterprisesMissingGateway,
     GetEnterpriseSpecificOperatorConfigurations,
@@ -100,6 +103,8 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     NetworkSegment,
     PrivateNetwork,
+    UpdateEnterpriseNetworkSegment,
+    UpdateEnterpriseService,
     UpdateObjectGroup,
 )
 from pyvelo.client.schemas.enterprise_proxy import (
@@ -129,6 +134,10 @@ if TYPE_CHECKING:
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+
+
+class _Row(RootModel[dict[str, Any]]):
+    """One object as the JSON object it came as."""
 
 
 class EnterpriseMixin(Protocol):
@@ -244,6 +253,32 @@ class EnterpriseMixin(Protocol):
         )
 
     @domain_tag(CONFIG)
+    async def get_enterprise_service_rows(
+        self: VcoClientBaseProtocol, request: GetEnterpriseServices
+    ) -> list[dict[str, Any]]:
+        """List enterprise network services, each as the JSON object it came as."""
+        rows = await self.portal_list("enterprise/getEnterpriseServices", request, _Row)
+        return [row.root for row in rows]
+
+    @domain_tag(CONFIG)
+    async def get_enterprise_service(
+        self: VcoClientBaseProtocol, request: GetEnterpriseService
+    ) -> dict[str, Any]:
+        """One enterprise network service by its ID, as the JSON object it came as."""
+        row = await self.portal("enterprise/getEnterpriseNetworkService", request, _Row)
+        return row.root
+
+    async def update_enterprise_service(
+        self: VcoClientBaseProtocol, request: UpdateEnterpriseService
+    ) -> RowsModifiedConfirmation:
+        """Update an enterprise service; its ``data`` is replaced whole."""
+        return await self.portal(
+            "enterprise/updateEnterpriseService",
+            request,
+            RowsModifiedConfirmation,
+        )
+
+    @domain_tag(CONFIG)
     async def get_nsd_configuration(
         self: VcoClientBaseProtocol, request: GetNsdConfiguration
     ) -> GetEnterpriseNsdConfigurationResult:
@@ -283,6 +318,14 @@ class EnterpriseMixin(Protocol):
             request,
             AnyObjectGroup,  # pyright: ignore[reportArgumentType]
         )
+
+    @domain_tag(CONFIG)
+    async def get_object_group_rows(
+        self: VcoClientBaseProtocol, request: GetObjectGroups
+    ) -> list[dict[str, Any]]:
+        """List object groups of one type, each as the JSON object it came as."""
+        rows = await self.portal_list("enterprise/getObjectGroups", request, _Row)
+        return [row.root for row in rows]
 
     async def insert_object_group(
         self: VcoClientBaseProtocol, request: InsertObjectGroup
@@ -352,6 +395,26 @@ class EnterpriseMixin(Protocol):
             "enterprise/insertEnterpriseNetworkSegment",
             request,
             NetworkSegment,
+        )
+
+    @domain_tag(CONFIG)
+    async def get_enterprise_network_segment_rows(
+        self: VcoClientBaseProtocol, request: GetEnterpriseNetworkSegments
+    ) -> list[dict[str, Any]]:
+        """List network segments, each as the JSON object it came as."""
+        rows = await self.portal_list(
+            "enterprise/getEnterpriseNetworkSegments", request, _Row
+        )
+        return [row.root for row in rows]
+
+    async def update_enterprise_network_segment(
+        self: VcoClientBaseProtocol, request: UpdateEnterpriseNetworkSegment
+    ) -> RowsModifiedConfirmation:
+        """Update a network segment; its ``data`` keeps the stored ``segmentId``."""
+        return await self.portal(
+            "enterprise/updateEnterpriseNetworkSegment",
+            request,
+            RowsModifiedConfirmation,
         )
 
     async def delete_enterprise_network_segment(

@@ -2,7 +2,7 @@
 
 import contextlib
 import copy
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Final, Literal, cast, final
 
@@ -714,6 +714,7 @@ class Loaded:
     names: ResolverRegistry
     roles: Mapping[RoleKey, Json] | None
     settings: tuple[Json, RowPlan | None] | None = None
+    name: str | None = None
 
 
 async def load_configuration(client: VcoClientProtocol, target: ModuleTarget) -> Loaded:
@@ -733,7 +734,9 @@ async def load_configuration(client: VcoClientProtocol, target: ModuleTarget) ->
         models={} if model is None else {configuration_id: model},
         edge_profiles={configuration_id: owner} if edge and owner is not None else {},
     )
-    found = Loaded(target, configuration_id, units, inherited, facts, registry, None)
+    found = Loaded(
+        target, configuration_id, units, inherited, facts, registry, None, name=own.name
+    )
     return found if edge else await _with_roles(client, found)
 
 
@@ -926,6 +929,61 @@ async def plan_configuration_document(  # noqa: PLR0913 (a public operation: eac
         )
         if not await names_for(loaded, planned):
             return planned
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigurationRead:
+    """One configuration as read for a plan of its documents."""
+
+    kind: Layer
+    configuration_id: int
+    name: str | None
+    units: Mapping[str, Unit]
+    profile: Mapping[str, Json] | None
+    stored_roles: Mapping[RoleKey, Json]
+    facts: Facts
+    registry: ResolverRegistry
+
+    async def load_lacking(self, findings: Iterable[Finding]) -> bool:
+        """Load each identity a ``names`` refusal lacks; whether one was loaded."""
+        held = _names_held(self.registry)
+        lacking = [
+            await _loaded_for(self.registry, held, f.rule, f.data)
+            for f in refusals(findings)
+        ]
+        return any(lacking)
+
+
+async def read_configuration(  # noqa: PLR0913 (the target, its documents, how they are read)
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    documents: Mapping[str, Json],
+    *,
+    before: Mapping[str, Json] | None = None,
+    resets: Mapping[str, Owns] | None = None,
+    enforce: bool = True,
+) -> ConfigurationRead:
+    """Read the configuration and every fact a plan of *documents* needs."""
+    loaded = await with_documents(
+        client,
+        await load_configuration(client, target),
+        documents,
+        before=before,
+        resets=resets,
+        enforce=enforce,
+    )
+    edge = target.edge_id is not None
+    roles = loaded.roles is not None and (not edge or "QOS" in documents)
+    return ConfigurationRead(
+        "edge" if edge else "profile",
+        loaded.configuration_id,
+        loaded.name,
+        _planned_units(loaded, documents),
+        _profile_raw(loaded),
+        (loaded.roles or {}) if roles else {},
+        loaded.facts if roles else replace(loaded.facts, hub_users={}),
+        loaded.names,
+    )
 
 
 def _raw_of(units: Mapping[str, Unit], module: str) -> Json | None:

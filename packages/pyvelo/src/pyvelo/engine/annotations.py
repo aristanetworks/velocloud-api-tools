@@ -52,6 +52,11 @@ class ServerOwned:
 
 
 @dataclass(frozen=True, slots=True)
+class DerivedFrom:
+    fields: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class FixedOnceStored:
     record: str
 
@@ -281,6 +286,7 @@ type Annotation = (
     | Readded
     | OwnOrder
     | ServerOwned
+    | DerivedFrom
     | FixedOnceStored
     | MostItems
     | NewItemId
@@ -317,6 +323,7 @@ type Annotation = (
 OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
     ServerOwned: "pyvelo.engine.normalize",
+    DerivedFrom: "pyvelo.engine.normalize",
     FixedOnceStored: "pyvelo.engine.normalize",
     MostItems: "pyvelo.engine.validate",
     NewItemId: "pyvelo.engine.normalize",

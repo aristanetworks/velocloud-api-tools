@@ -6,6 +6,7 @@ from typing import Final, Protocol, cast
 
 from pyvelo.engine.annotations import Requires, SegmentBinding
 from pyvelo.engine.contracts import role_call
+from pyvelo.engine.derive import ROW_ANNOTATIONS, row_kind
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.jobs import (
@@ -26,6 +27,7 @@ from pyvelo.engine.jobs import (
     scope_of,
 )
 from pyvelo.engine.json import Absent, Json, is_dict, is_list, whole
+from pyvelo.engine.names import NAME_ANNOTATIONS, named_kind
 from pyvelo.engine.order import Job, Start
 from pyvelo.engine.pairing import ListKeys, key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
@@ -70,6 +72,8 @@ DEVICE_SETTINGS: Final = "deviceSettings"
 _STEP: Final = re.compile(r"([a-z_]+)(?:\[([^\[\]]*)\])?")
 _ARGS: Final = {"edges": 1, "hub_roles": 4, "hub_lists": 4, "segments": 1}
 _REQUIRES: Final = (Requires,)
+_REFERENCES: Final = (Requires, *ROW_ANNOTATIONS, *NAME_ANNOTATIONS)
+_SEGMENTS_KIND: Final = "segments"
 _USED_BY_RULES: Final[tuple[Role, ...]] = ("hub", "backhaul")
 _ORDER: Final = tuple(MODULE_ROOTS)
 
@@ -181,6 +185,7 @@ class SetMember:
     set: str
     segment: int | None
     member: str | int
+    configuration: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,17 +228,87 @@ class Unassigned:
     path: Path
 
 
-type Fact = SetMember | SegmentOn | RoleEnabled | HubListed | EdgeKnown | Unbound
+@dataclass(frozen=True, slots=True)
+class ObjectKnown:
+    kind: str
+    logical_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class NameFree:
+    """No stored object of *kind* holds *name*, compared without regard to case."""
+
+    kind: str
+    name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", self.name.casefold())
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileKnown:
+    handle: str
+
+
+@dataclass(frozen=True, slots=True)
+class SegmentNamed:
+    """Segment *segment* still holds the name its configurations were read with."""
+
+    segment: int
+
+
+type Fact = (
+    SetMember
+    | SegmentOn
+    | RoleEnabled
+    | HubListed
+    | EdgeKnown
+    | Unbound
+    | ObjectKnown
+    | NameFree
+    | ProfileKnown
+    | SegmentNamed
+)
 
 
 def _role_text(key: RoleKey) -> str:
     return f"{key.hub}, {key.configuration_id}, {key.segment_id}, {key.role}"
 
 
-def shown(fact: Fact) -> str:
+type _EnterpriseFact = ObjectKnown | NameFree | ProfileKnown | SegmentNamed
+
+
+def _enterprise_shown(fact: _EnterpriseFact) -> str:
+    match fact:
+        case ObjectKnown():
+            return f"{fact.kind}[{fact.logical_id}]"
+        case NameFree():
+            return f"{fact.kind}.names[{fact.name}]"
+        case ProfileKnown():
+            return f"profiles[{fact.handle}]"
+        case SegmentNamed():
+            return f"segments.numbers[{fact.segment}].name"
+
+
+def _enterprise_order(fact: _EnterpriseFact) -> tuple[int, str]:
+    match fact:
+        case ProfileKnown():
+            return (6, repr((fact.handle,)))
+        case ObjectKnown():
+            return (7, repr((fact.kind, fact.logical_id)))
+        case NameFree():
+            return (8, repr((fact.kind, fact.name)))
+        case SegmentNamed():
+            return (9, repr((fact.segment,)))
+
+
+def shown(fact: Fact) -> str:  # noqa: PLR0911 (one case per fact kind)
     match fact:
         case SetMember():
-            return f"{fact.set}[{fact.segment}, {fact.member}]"
+            text = f"{fact.set}[{fact.segment}, {fact.member}]"
+            if fact.configuration is None:
+                return text
+            return f"configurations[{fact.configuration}].{text}"
         case SegmentOn():
             return (
                 f"configurations[{fact.configuration}]"
@@ -247,13 +322,15 @@ def shown(fact: Fact) -> str:
             return f"edges[{fact.name}]"
         case Unbound():
             return fact.template
+        case ObjectKnown() | NameFree() | ProfileKnown() | SegmentNamed():
+            return _enterprise_shown(fact)
 
 
 def _role_fields(key: RoleKey) -> tuple[object, ...]:
     return (key.hub, key.configuration_id, key.segment_id, key.role)
 
 
-def fact_order(fact: Fact) -> tuple[int, str]:
+def fact_order(fact: Fact) -> tuple[int, str]:  # noqa: PLR0911 (one case per fact kind)
     match fact:
         case EdgeKnown():
             return (0, repr((fact.name,)))
@@ -264,9 +341,14 @@ def fact_order(fact: Fact) -> tuple[int, str]:
         case SegmentOn():
             return (3, repr((fact.configuration, fact.segment)))
         case SetMember():
-            return (4, repr((fact.set, fact.segment, fact.member)))
+            held = (fact.set, fact.segment, fact.member)
+            if fact.configuration is not None:
+                held = (*held, fact.configuration)
+            return (4, repr(held))
         case Unbound():
             return (5, repr((fact.template, fact.binding, fact.path)))
+        case ObjectKnown() | NameFree() | ProfileKnown() | SegmentNamed():
+            return _enterprise_order(fact)
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,15 +437,41 @@ def _segments_of(data: Json) -> frozenset[int]:
     )
 
 
+type StoredRows = Mapping[str, Sequence[Json]]
+
+
+def _row_text(row: Json, key: str) -> str | None:
+    found = row.get(key) if is_dict(row) else None
+    return found if isinstance(found, str) else None
+
+
 class Exists:
     """Whether facts exist in one state; what its modules create is read once."""
 
-    def __init__(self, state: Simulated, config: int | None) -> None:
+    def __init__(
+        self, state: Simulated, config: int | None, *, objects: StoredRows | None = None
+    ) -> None:
         self.state: Simulated = state
         self.config: int | None = config
+        self.objects: StoredRows | None = objects
         self.segments: frozenset[int] | None = None
         self.members: frozenset[SetMember] | None = None
         self.listed: frozenset[RoleKey] | None = None
+        self.held: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+
+    def stored(self, kind: str) -> tuple[frozenset[str], frozenset[str]] | None:
+        """The logical IDs and names of the stored objects of *kind*, if given."""
+        if self.objects is None:
+            return None
+        if kind not in self.held:
+            rows = self.objects.get(kind, ())
+            ids = (_row_text(row, "logicalId") for row in rows)
+            names = (_row_text(row, "name") for row in rows)
+            self.held[kind] = (
+                frozenset(i.lower() for i in ids if i),
+                frozenset(n.casefold() for n in names if n is not None),
+            )
+        return self.held[kind]
 
     def own_segments(self) -> frozenset[int] | None:
         unit = self.state.units.get(DEVICE_SETTINGS)
@@ -399,7 +507,7 @@ class Exists:
             return fact.key in self.own_listed()
         return self.holds(fact)
 
-    def holds(self, fact: Fact) -> bool:
+    def holds(self, fact: Fact) -> bool:  # noqa: PLR0911 (one case per fact kind)
         match fact:
             case RoleEnabled(key=key):
                 return key.role in ROLES and key in self.state.roles
@@ -412,12 +520,30 @@ class Exists:
                 )
             case EdgeKnown(name=edge):
                 found = self.state.facts.edges.get(edge)
-                return found is not None and found.profile is not None
-            case SetMember(set=name, segment=segment, member=member):
-                inherited = self.state.facts.inherited.get((name, segment), ())
-                return member in inherited or fact in self.created_members()
+                return found is not None and found.profile is not None and found.id >= 0
+            case SetMember():
+                return self.member_holds(fact)
+            case ObjectKnown() | NameFree():
+                return self.object_holds(fact)
+            case SegmentNamed():
+                return True
             case _:
                 return False
+
+    def member_holds(self, fact: SetMember) -> bool:
+        if fact.configuration not in {None, self.config}:
+            return False
+        inherited = self.state.facts.inherited.get((fact.set, fact.segment), ())
+        own = replace(fact, configuration=None)
+        return fact.member in inherited or own in self.created_members()
+
+    def object_holds(self, fact: ObjectKnown | NameFree) -> bool:
+        held = self.stored(fact.kind)
+        if held is None:
+            return True
+        if isinstance(fact, ObjectKnown):
+            return fact.logical_id.lower() in held[0]
+        return fact.name not in held[1]
 
 
 def holds(state: Simulated, template: Template, bindings: Bindings) -> bool:
@@ -446,9 +572,13 @@ class _Walk:
     scope: Scope
     config: int | None
     found: list[Requirement] = field(default_factory=list[Requirement])
+    reach: tuple[type, ...] = _REQUIRES
+    objects: list[tuple[ObjectKnown, Path]] = field(
+        default_factory=list[tuple[ObjectKnown, Path]]
+    )
 
     def value(self, place: Place, value: Json, path: Path, segment: int | None) -> None:
-        if not reaches(place.node, _REQUIRES):
+        if not reaches(place.node, self.reach):
             return
         chosen = variant(place, value)
         if chosen is None:
@@ -475,12 +605,15 @@ class _Walk:
         at: tuple[Path, int | None],
     ) -> None:
         path, segment = at
-        for found in fields_reaching(node, _REQUIRES):
+        for found in fields_reaching(node, self.reach):
             held = found.held_value(value)
             if isinstance(held, Absent):
                 continue
             here = field_place(place, found)
             below = path.child(FieldStep(found.wire))
+            kind = row_kind(found) or named_kind(found)
+            if kind is not None and isinstance(held, str) and held:
+                self.objects.append((ObjectKnown(kind, held.lower()), below))
             for marked in found.annotations:
                 if isinstance(marked, Requires):
                     self.mark(marked, here, held, (below, segment))
@@ -526,18 +659,41 @@ class _Walk:
         )
 
 
+def _walked(
+    module: str,
+    data: Json,
+    configuration_id: int | None,
+    layer: Layer,
+    reach: tuple[type, ...],
+) -> _Walk:
+    walk = _Walk(scope_of(module, layer), configuration_id, reach=reach)
+    if module in MODULE_ROOTS:
+        walk.value(root_place(root_of(module)), data, Path(()), None)
+    return walk
+
+
+@dataclass(frozen=True, slots=True)
+class References:
+    """What a module's data requires, and the objects its fields name."""
+
+    requirements: tuple[Requirement, ...]
+    objects: tuple[tuple[ObjectKnown, Path], ...]
+
+
+def references(
+    module: str, data: Json, configuration_id: int | None, layer: Layer
+) -> References:
+    walk = _walked(module, data, configuration_id, layer, _REFERENCES)
+    return References(tuple(walk.found), tuple(walk.objects))
+
+
 def requirements(
     module: str,
     data: Json,
     configuration_id: int | None,
     layer: Layer,
 ) -> tuple[Requirement, ...]:
-    if module not in MODULE_ROOTS:
-        return ()
-    root = root_of(module)
-    walk = _Walk(scope_of(module, layer), configuration_id)
-    walk.value(root_place(root), data, Path(()), None)
-    return tuple(walk.found)
+    return tuple(_walked(module, data, configuration_id, layer, _REQUIRES).found)
 
 
 def _segment_items(data: Json, scope: Scope, root: Object) -> list[tuple[int, Path]]:
@@ -562,14 +718,14 @@ def _pointed(target: Fact) -> tuple[Fact, ...]:
     return tuple(RoleEnabled(replace(target.key, role=r)) for r in _USED_BY_RULES)
 
 
-def read_marks(  # noqa: PLR0913 (the requirements a caller already walked are passed in)
+def read_marks(  # noqa: PLR0913 (the references a caller already walked are passed in)
     module: str,
     data: Json,
     config: int | None,
     facts: Facts,
     layer: Layer,
     *,
-    found_requirements: tuple[Requirement, ...] | None = None,
+    found: References | None = None,
 ) -> tuple[Footprint[Fact], tuple[Unbound, ...]]:
     """The module data's footprint, and the requirements it cannot bind."""
     root, scope = root_of(module), scope_of(module, layer)
@@ -586,24 +742,31 @@ def read_marks(  # noqa: PLR0913 (the requirements a caller already walked are p
     )
     referred = [(SetMember(*at.set, at.member), at.path) for at in refers if at.in_use]
     points_at.extend(referred)
-    if found_requirements is None:
-        found_requirements = requirements(module, data, config, layer)
-    for found in found_requirements:
-        target = named(found.template, found.bindings, facts)
+    if found is None:
+        found = references(module, data, config, layer)
+    for each in found.requirements:
+        target = named(each.template, each.bindings, facts)
         if isinstance(target, str):
-            unbound.append(Unbound(found.template.text, target, found.path))
+            unbound.append(Unbound(each.template.text, target, each.path))
         elif target is not None:
-            if found.blocks_delete:
-                points_at.extend((p, found.path) for p in _pointed(target))
-            (at_write if found.at_write else needs).append((target, found.path))
+            if each.blocks_delete:
+                points_at.extend((p, each.path) for p in _pointed(target))
+            (at_write if each.at_write else needs).append((target, each.path))
+    for known, path in found.objects:
+        points_at.append((known, path))
+        if known.kind != _SEGMENTS_KIND:
+            at_write.append((known, path))
     if module == DEVICE_SETTINGS and config is not None:
         creates.extend(
             (SegmentOn(config, number), path)
             for number, path in _segment_items(data, scope, root)
         )
-        creates.extend(
-            (HubListed(key), path)
-            for key, path in role_places(root, data, config).items()
+        listed = role_places(root, data, config)
+        creates.extend((HubListed(key), path) for key, path in listed.items())
+        points_at.extend(
+            (EdgeKnown(key.hub), path)
+            for key, path in listed.items()
+            if key.hub not in facts.clusters
         )
     footprint = Footprint(
         tuple(creates), tuple(points_at), tuple(needs), (*referred, *at_write)
@@ -656,17 +819,17 @@ def configuration_of(state: Simulated, roles: Sequence[RoleEdit]) -> int | None:
 type _Read = tuple[Footprint[Fact], tuple[Unbound, ...]]
 
 
-type _Requirements = Callable[[str, Json], tuple[Requirement, ...]]
+type _References = Callable[[str, Json], References]
 
 
-def _requirements_reader(config: int | None, layer: Layer) -> _Requirements:
-    held: dict[tuple[str, int], tuple[Json, tuple[Requirement, ...]]] = {}
+def _references_reader(config: int | None, layer: Layer) -> _References:
+    held: dict[tuple[str, int], tuple[Json, References]] = {}
 
-    def read(module: str, data: Json) -> tuple[Requirement, ...]:
+    def read(module: str, data: Json) -> References:
         found = held.get((module, id(data)))
         if found is not None and found[0] is data:
             return found[1]
-        result = requirements(module, data, config, layer)
+        result = references(module, data, config, layer)
         held[module, id(data)] = (data, result)
         return result
 
@@ -674,7 +837,7 @@ def _requirements_reader(config: int | None, layer: Layer) -> _Requirements:
 
 
 def _reader(
-    config: int | None, facts: Facts, layer: Layer, found: _Requirements
+    config: int | None, facts: Facts, layer: Layer, found: _References
 ) -> Callable[[str, Json], _Read]:
     held: dict[tuple[str, int], tuple[Json, _Read]] = {}
 
@@ -683,7 +846,7 @@ def _reader(
         if known is not None and known[0] is data:
             return known[1]
         result = read_marks(
-            module, data, config, facts, layer, found_requirements=found(module, data)
+            module, data, config, facts, layer, found=found(module, data)
         )
         held[module, id(data)] = (data, result)
         return result
@@ -700,6 +863,11 @@ def _role_pointer(key: RoleKey) -> tuple[Fact, Pointer]:
     return HubListed(key), Pointer(ROLE_UNIT, fold(path), path)
 
 
+def _role_pointers(key: RoleKey) -> tuple[tuple[Fact, Pointer], ...]:
+    fact, pointer = _role_pointer(key)
+    return (fact, pointer), (EdgeKnown(key.hub), pointer)
+
+
 def _role_job(edit: RoleEdit, *, sent: bool) -> Job[Fact, Pointer]:
     """A role call's job; one never *sent* waits as a call would but changes no role."""
     key = edit.key
@@ -710,13 +878,15 @@ def _role_job(edit: RoleEdit, *, sent: bool) -> Job[Fact, Pointer]:
             needs_before=(SegmentOn(key.configuration_id, key.segment_id),),
             needs_at_write=() if needed is None else (RoleEnabled(needed),),
             creates=frozenset({RoleEnabled(key)} if sent else ()),
-            starts_pointing=(_role_pointer(key),) if sent else (),
+            starts_pointing=_role_pointers(key) if sent else (),
         )
     gone = (key, *removed_with(key))
     return Job(
         ROLE_UNIT,
         deletes=tuple(sorted((RoleEnabled(g) for g in gone), key=fact_order)),
-        stops_pointing=frozenset(_role_pointer(g) for g in gone if sent),
+        stops_pointing=frozenset(
+            held for g in gone if sent for held in _role_pointers(g)
+        ),
     )
 
 
@@ -746,12 +916,13 @@ def _start(
     state: Simulated,
     config: int | None,
     marks: Callable[[str, Json], Footprint[Fact]],
+    objects: StoredRows | None,
 ) -> Start[Fact, Pointer]:
     pointers = dict(pointers_of(state.units, marks))
     for key in sorted(state.roles):
-        fact, pointer = _role_pointer(key)
-        pointers[fact] = (*pointers.get(fact, ()), pointer)
-    exists = _cached(Exists(state, config))
+        for fact, pointer in _role_pointers(key):
+            pointers[fact] = (*pointers.get(fact, ()), pointer)
+    exists = _cached(Exists(state, config, objects=objects))
     return Start(exists, pointers, frozenset({ROLE_UNIT}))
 
 
@@ -814,9 +985,14 @@ def _placed_in_items(
     return tuple(given), tuple(left)
 
 
-def start_of(state: Simulated, config: int | None) -> Start[Fact, Pointer]:
+def start_of(
+    state: Simulated, config: int | None, *, objects: StoredRows | None = None
+) -> Start[Fact, Pointer]:
     return _start(
-        state, config, lambda m, d: marks(m, d, config, state.facts, state.layer)
+        state,
+        config,
+        lambda m, d: marks(m, d, config, state.facts, state.layer),
+        objects,
     )
 
 
@@ -865,12 +1041,12 @@ def _unassigned_one(
 
 
 def _unassigned(
-    ends: Mapping[str, Ends], config: int | None, facts: Facts, read: _Requirements
+    ends: Mapping[str, Ends], config: int | None, facts: Facts, read: _References
 ) -> tuple[tuple[str, Unassigned], ...]:
     found: dict[tuple[str, Unassigned], None] = {}
     for module, at in ends.items():
-        held = {(r.template.text, r.path) for r in read(module, at.start)}
-        for each in read(module, at.end):
+        held = {(r.template.text, r.path) for r in read(module, at.start).requirements}
+        for each in read(module, at.end).requirements:
             if (each.template.text, each.path) in held:
                 continue
             made = _unassigned_one(each, config, facts)
@@ -883,10 +1059,13 @@ def jobs_of(
     pending: Mapping[str, tuple[Edit, ...]],
     roles: Sequence[RoleEdit],
     state: Simulated,
+    *,
+    objects: StoredRows | None = None,
+    address: str | None = None,
 ) -> Jobs:
     """The jobs of *pending* and *roles*, where they start, and what cannot be bound."""
     config = configuration_of(state, roles)
-    found = _requirements_reader(config, state.layer)
+    found = _references_reader(config, state.layer)
     read = _reader(config, state.facts, state.layer, found)
 
     def footprint(module: str, data: Json) -> Footprint[Fact]:
@@ -895,7 +1074,7 @@ def jobs_of(
     order = read_order(state.units)
     modules = sorted((m for m in pending if m in MODULE_ROOTS), key=order.__getitem__)
     ends = ends_of(pending, state.units, modules, state.layer)
-    start = _start(state, config, footprint)
+    start = _start(state, config, footprint, objects)
     calls = role_jobs(roles)
     edited = module_jobs(
         pending,
@@ -911,7 +1090,7 @@ def jobs_of(
     ]
     placed, unplaced = _placed_in_items(edited.jobs, edited.unplaced)
     every.extend(EditJob(job.edit, job.path, job.job) for job in placed)
-    return Jobs(
+    made = Jobs(
         tuple(every),
         start,
         ends,
@@ -922,3 +1101,76 @@ def jobs_of(
         state.layer,
         _unassigned(ends, config, state.facts, found),
     )
+    return made if address is None else _Addressed(address, config).jobs(made)
+
+
+@dataclass(frozen=True, slots=True)
+class _Addressed:
+    """One configuration's jobs among others: its modules and set members named."""
+
+    address: str
+    config: int | None
+
+    def target(self, name: str) -> str:
+        return f"{self.address}.{name}" if name in MODULE_ROOTS else name
+
+    def fact(self, fact: Fact) -> Fact:
+        if isinstance(fact, SetMember) and fact.configuration is None:
+            return replace(fact, configuration=self.config)
+        return fact
+
+    def pointing(self, held: tuple[Fact, Pointer]) -> tuple[Fact, Pointer]:
+        fact, pointer = held
+        return self.fact(fact), replace(pointer, target=self.target(pointer.target))
+
+    def facts(self, found: Sequence[Fact]) -> tuple[Fact, ...]:
+        return tuple(dict.fromkeys(self.fact(f) for f in found))
+
+    def job(self, job: Job[Fact, Pointer]) -> Job[Fact, Pointer]:
+        return replace(
+            job,
+            target=self.target(job.target),
+            needs_before=self.facts(job.needs_before),
+            needs_at_write=self.facts(job.needs_at_write),
+            creates=frozenset(self.fact(f) for f in job.creates),
+            deletes=self.facts(job.deletes),
+            stops_pointing=frozenset(self.pointing(p) for p in job.stops_pointing),
+            starts_pointing=tuple(
+                dict.fromkeys(self.pointing(p) for p in job.starts_pointing)
+            ),
+        )
+
+    def pointers(
+        self, found: Mapping[Fact, Sequence[Pointer]]
+    ) -> dict[Fact, tuple[Pointer, ...]]:
+        moved: dict[Fact, dict[Pointer, None]] = {}
+        for fact, held in found.items():
+            into = moved.setdefault(self.fact(fact), {})
+            for pointer in held:
+                into[replace(pointer, target=self.target(pointer.target))] = None
+        return {fact: tuple(held) for fact, held in moved.items()}
+
+    def own(self, units: Mapping[str, Json]) -> dict[str, Json]:
+        prefix = f"{self.address}."
+        return {
+            name.removeprefix(prefix): unit
+            for name, unit in units.items()
+            if name.startswith(prefix)
+        }
+
+    def jobs(self, made: Jobs) -> Jobs:
+        start = made.start
+        return Jobs(
+            tuple(EditJob(j.edit, j.path, self.job(j.job)) for j in made.jobs),
+            Start(start.exists, self.pointers(start.pointers), start.call_targets),
+            {self.target(m): ends for m, ends in made.ends.items()},
+            made.config,
+            tuple((self.target(m), found) for m, found in made.unbound),
+            tuple(
+                replace(u, module=self.target(u.module), fact=self.fact(u.fact))
+                for u in made.unplaced
+            ),
+            lambda units: self.pointers(made.pointers(self.own(units))),
+            made.layer,
+            tuple((self.target(m), found) for m, found in made.unassigned),
+        )

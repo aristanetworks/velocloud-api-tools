@@ -146,3 +146,29 @@ def stored_as(
         ):
             _rewrite(out, _steps(rewrite.path), rewrite)
     return out
+
+
+class RpcError(Exception):
+    """A JSON-RPC error the store answers with."""
+
+    def __init__(self, code: int, message: str, data: object = None) -> None:
+        """The error *code*, *message* and *data* of the JSON-RPC answer."""
+        self.code: int = code
+        self.message: str = message
+        self.data: object = data
+        super().__init__(f"{code}: {message}")
+
+
+def validation_error(path: str, message: str, *, code: str | None = None) -> RpcError:
+    """The VCO's ``validationError``, with one entry.
+
+    It has a ``code`` when given one.
+    """
+    entry: dict[str, str] = {"message": message, "path": path}
+    if code is not None:
+        entry = {"code": code, **entry}
+    return RpcError(
+        -32003,
+        "validationError",
+        {"valid": False, "error": [entry], "warning": []},
+    )

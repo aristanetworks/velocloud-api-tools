@@ -7,12 +7,13 @@ from types import MappingProxyType
 from typing import Final
 
 from pyvelo.engine.annotations import RefRow
-from pyvelo.engine.facts import Facts
+from pyvelo.engine.facts import Answer, Facts, answer_of
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.paths import Path
 from pyvelo.engine.records import Note
 from pyvelo.engine.schema import (
+    ENGINE_UNSENT_REF_ROWS,
     MODULE_ROOTS,
     Field,
     HubService,
@@ -38,6 +39,39 @@ SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
         "deviceSettings:css:provider": "cloudSecurityService",
     }
 )
+UNSENT_REFS: Final = frozenset(
+    row.name for row in ENGINE_UNSENT_REF_ROWS.values() if row.name is not None
+)
+_OBJECT_TYPES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        **SERVICE_TYPES,
+        "deviceSettings:segment:netflowCollectors": "netflowCollector",
+        "deviceSettings:segment:netflowFilters": "netflowFilter",
+        "deviceSettings:interface:prefixTag": "prefixTag",
+    }
+)
+_SERVICE_KINDS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "dns": "services.dns",
+        "prefixTag": "services.prefixTag",
+        "netflowCollector": "services.netflowCollector",
+        "netflowFilter": "services.netflowFilter",
+    }
+)
+ROW_ANNOTATIONS: Final = (RefRow,)
+
+
+def row_type(field: Field) -> str | None:
+    """The service type whose logical ID the field's ref row names."""
+    row = field.annotation(RefRow)
+    if row is None or row.name is None or row.value is not None:
+        return None
+    return _OBJECT_TYPES.get(row.name)
+
+
+def row_kind(field: Field) -> str | None:
+    """The enterprise service kind whose logical ID the field's ref row names."""
+    return _SERVICE_KINDS.get(row_type(field) or "")
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -107,7 +141,9 @@ def client_refs(root: Object, layer: str | None = None) -> frozenset[str]:
     return frozenset(
         row.name
         for row in _rows_below(root)
-        if row.name is not None and _at_level(row, layer)
+        if row.name is not None
+        and row.name not in UNSENT_REFS
+        and _at_level(row, layer)
     )
 
 
@@ -273,7 +309,9 @@ def _key(site: _Site) -> RowKey | None:
 
 def derive(root: Object, value: Json, layer: str | None = None) -> frozenset[RowKey]:
     return frozenset(
-        key for site in _sites(root, value, layer) if (key := _key(site)) is not None
+        key
+        for site in _sites(root, value, layer)
+        if site.row.name not in UNSENT_REFS and (key := _key(site)) is not None
     )
 
 
@@ -448,7 +486,7 @@ def _refused(rule: str, data: dict[str, Json]) -> Finding:
 
 def _object_id(
     key: RowKey, row: RefRow, segment_object: int | None, facts: Facts
-) -> int | Finding:
+) -> int | Answer | Finding:
     if _referent(row) == "segment" and segment_object is not None:
         return segment_object
     if _referent(row) == "hub_service":
@@ -489,7 +527,9 @@ def new_row(
     row: dict[str, Json] = {"configurationId": configuration_id}
     if module_id is not None:
         row["moduleId"] = module_id
-    row["enterpriseObjectId"] = object_id
+    row["enterpriseObjectId"] = (
+        answer_of(object_id) if isinstance(object_id, Answer) else object_id
+    )
     row["ref"] = key.ref
     if _scoped(held):
         row["segmentObjectId"] = segment_object

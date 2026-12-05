@@ -6,6 +6,7 @@ from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers, legacy
 from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated
+from pyvelo.engine.derive import row_type
 from pyvelo.engine.diff import (
     differs,
 )
@@ -996,7 +997,8 @@ class Reader:
 
     def resolved(self, slot: _Slot, text: str) -> Json:
         try:
-            return resolve_text(slot.named, text, self.ctx.names)
+            types = (wanted,) if (wanted := row_type(slot.named)) else ()
+            return resolve_text(slot.named, text, self.ctx.names, types)
         except (NameNotFound, NamesNotLoaded) as error:
             raise _names_refused(slot.here.path, error, text) from None
 

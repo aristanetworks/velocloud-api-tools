@@ -177,6 +177,7 @@ class InsertEnterpriseService(VcoModel):
     type_: Annotated[str, Alias("type")]
     name: str
     data: dict[str, Any]
+    description: str | None | MISSING = MISSING
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -188,6 +189,29 @@ class DeleteEnterpriseService(VcoModel):
 
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
     logical_id: str | MISSING = MISSING
+    enterprise_id: int | MISSING = MISSING
+
+
+class GetEnterpriseService(VcoModel):
+    """Request for one enterprise service by its ID."""
+
+    id_: Annotated[int, Alias("id")]
+    enterprise_id: int | MISSING = MISSING
+
+
+class EnterpriseServiceFields(VcoModel):
+    """The fields an enterprise service update sets; ``data`` replaces the stored."""
+
+    name: str | MISSING = MISSING
+    description: str | None | MISSING = MISSING
+    data: dict[str, Any]
+
+
+class UpdateEnterpriseService(VcoModel):
+    """Request to update an enterprise service."""
+
+    id_: Annotated[int, Alias("id")]
+    update: Annotated[EnterpriseServiceFields, Alias("_update")]
     enterprise_id: int | MISSING = MISSING
 
 
@@ -485,7 +509,7 @@ class InsertObjectGroup(VcoModel):
     type_: Annotated[ObjectGroupType | MISSING, Alias("type")] = MISSING
     data: list[dict[str, Any]]
     enterprise_id: int | MISSING = MISSING
-    description: str | MISSING = MISSING
+    description: str | None | MISSING = MISSING
 
 
 class UpdateObjectGroup(VcoModel):
@@ -494,7 +518,7 @@ class UpdateObjectGroup(VcoModel):
     id_: Annotated[int, Alias("id")]
     enterprise_id: int | MISSING = MISSING
     name: str | MISSING = MISSING
-    description: str | MISSING = MISSING
+    description: str | None | MISSING = MISSING
     data: list[dict[str, Any]] | MISSING = MISSING
 
 
@@ -644,7 +668,7 @@ class InsertEnterpriseNetworkSegment(VcoModel):
 
     name: str
     type_: Annotated[NetworkSegmentType, Alias("type")]
-    data: NetworkSegmentData
+    data: NetworkSegmentData | dict[str, Any]
     enterprise_id: int | MISSING = MISSING
     description: str | None | MISSING = MISSING
 
@@ -653,6 +677,23 @@ class DeleteEnterpriseNetworkSegment(VcoModel):
     """Request to delete a network segment."""
 
     id_: Annotated[int, Alias("id")]
+    enterprise_id: int | MISSING = MISSING
+
+
+class NetworkSegmentFields(VcoModel):
+    """The fields a segment update sets; ``data`` keeps the stored ``segmentId``."""
+
+    name: str
+    description: str | None | MISSING = MISSING
+    type_: Annotated[NetworkSegmentType, Alias("type")]
+    data: dict[str, Any]
+
+
+class UpdateEnterpriseNetworkSegment(VcoModel):
+    """Request to update a network segment."""
+
+    id_: Annotated[int, Alias("id")]
+    update: Annotated[NetworkSegmentFields, Alias("_update")]
     enterprise_id: int | MISSING = MISSING
 
 

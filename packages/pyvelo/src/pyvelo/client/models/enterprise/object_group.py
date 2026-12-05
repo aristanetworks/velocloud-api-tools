@@ -42,6 +42,10 @@ AddressGroupEntry = Annotated[
 
 def _port_entry_discriminator(v: Any) -> str:
     if isinstance(v, dict):
+        if v.get("proto") in (6, 17):
+            return "port"
+        if v.get("proto") in (1, 58):
+            return "icmp"
         if "port_low" in v or "port_high" in v:
             return "port"
         if "type" in v or "code_low" in v:

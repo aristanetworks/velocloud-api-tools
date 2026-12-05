@@ -1,15 +1,19 @@
 import heapq
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from dataclasses import replace as replaced
 from itertools import groupby
 from typing import Final, cast
 
 from pyvelo.engine.contracts import (
     CallStep,
+    CreateStep,
     ModuleStep,
+    ObjectStep,
     placeholder,
     role_call,
 )
+from pyvelo.engine.derive import without_row_values
 from pyvelo.engine.diff import Edit, apply
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
@@ -23,6 +27,7 @@ from pyvelo.engine.jobs import (
     scope_of,
 )
 from pyvelo.engine.json import Json, is_dict, is_list, whole
+from pyvelo.engine.minted import NO_MINTED, Minted
 from pyvelo.engine.order import (
     Missing,
     Rounds,
@@ -49,9 +54,17 @@ from pyvelo.engine.roles import ROLE_UNIT, ROLES, RoleEdit, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS
 
 type Step = ModuleStep | CallStep
+type SaveStep = ModuleStep | CallStep | ObjectStep | CreateStep
 type Reread = Callable[[Mapping[str, Json]], Mapping[Fact, Sequence[Pointer]]]
 
 _ANSWER_PARTS: Final = 6
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    module: str
+    layer: Layer
+    configuration_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +74,8 @@ class Exclusive:
 
 
 @dataclass(frozen=True, slots=True)
-class Emitted:
-    rounds: tuple[tuple[Step, ...], ...]
+class Emitted[S: SaveStep = Step]:
+    rounds: tuple[tuple[S, ...], ...]
     findings: tuple[Finding, ...]
     must_precede: tuple[tuple[tuple[int, int], ...], ...]
     exclusive: tuple[tuple[Exclusive, ...], ...]
@@ -144,11 +157,11 @@ def _listed(ends: Ends | None, config: int | None, *, end: bool) -> dict[RoleKey
     return {key: index for index, key in enumerate(found)}
 
 
-def _where(target: str, path: Path, fact: Fact) -> str:
-    if target not in MODULE_ROOTS:
+def _where(module: str, path: Path, fact: Fact) -> str:
+    if module not in MODULE_ROOTS:
         return shown(RoleEnabled(fact.key) if isinstance(fact, HubListed) else fact)
     try:
-        return render(path, root_of(target))
+        return render(path, root_of(module))
     except PathError:
         return repr(path)
 
@@ -216,6 +229,7 @@ class _Item:
     jobs: tuple[int, ...]
     call: CallStep | None = None
     edits: tuple[Edit, ...] = ()
+    object: ObjectStep | CreateStep | None = None
 
 
 def _sequence(ties: Sequence[_Tie], pairs: Collection[tuple[int, int]]) -> list[int]:
@@ -258,10 +272,15 @@ class _Emitter:
     units: dict[str, Json]
     orders: Mapping[int, Sequence[int]]
     layer: Layer
+    targets: Mapping[str, Target]
+    objects: Mapping[str, ObjectStep | CreateStep]
+    starts: Mapping[str, Json]
+    minted: Minted = NO_MINTED
     left: set[int] = field(default_factory=set[int])
     written: set[str] = field(default_factory=set[str])
     steps: int = 0
     inserted: dict[str, int] = field(default_factory=dict[str, int])
+    made: dict[str, int] = field(default_factory=dict[str, int])
     since: dict[str, tuple[int, ...]] = field(
         default_factory=dict[str, tuple[int, ...]]
     )
@@ -279,7 +298,29 @@ class _Emitter:
         at = places.get(key, len(places))
         return (0, enable, at, key.hub, key.configuration_id, key.segment_id, key.role)
 
+    def target(self, name: str) -> Target:
+        return self.targets.get(name) or Target(name, self.layer, None)
+
+    def changes(self, name: str) -> frozenset[str]:
+        held = self.targets.get(name)
+        if held is None or held.module == name:
+            return changes(name)
+        prefix = name[: len(name) - len(held.module)]
+        return frozenset(prefix + module for module in changes(held.module))
+
+    def module_id(self, config: int) -> Json:
+        for name, held in self.targets.items():
+            if held.module == DEVICE_SETTINGS and held.configuration_id == config:
+                return self.unit_id(name)
+        return self.unit_id(DEVICE_SETTINGS)
+
+    def object_item(self, name: str, jobs: Sequence[int]) -> _Item:
+        tie: _Tie = (1, 2, 0, name, 0, 0, "")
+        return _Item(name, tie, (name,), tuple(jobs), object=self.objects[name])
+
     def write_item(self, module: str, jobs: Sequence[int]) -> _Item:
+        if module in self.objects:
+            return self.object_item(module, jobs)
         first, read, name = self.order[module]
         edits = tuple(cast("Edit", self.jobs[i].edit) for i in jobs)
         return _Item(
@@ -290,8 +331,7 @@ class _Emitter:
             edits=edits,
         )
 
-    def send(self, sending: Sequence[int]) -> tuple[Step, ...]:
-        module_id = self.unit_id(DEVICE_SETTINGS)
+    def send(self, sending: Sequence[int]) -> tuple[SaveStep, ...]:
         items: list[_Item] = []
         calls: list[tuple[_Tie, int, RoleEdit]] = []
         for index in sending:
@@ -301,6 +341,7 @@ class _Emitter:
                 calls.append((tie, index, edit))
         lock = role_modules()
         for tie, index, edit in sorted(calls):
+            module_id = self.module_id(edit.key.configuration_id)
             call = role_call(edit, module_id, self.enterprise_id)
             if call is None:
                 about: dict[str, Json] = {"hub": edit.key.hub, "role": edit.key.role}
@@ -332,7 +373,7 @@ class _Emitter:
         written = {item.target: i for i, item in enumerate(items) if item.call is None}
         creators: dict[tuple[str, Fact], list[int]] = {}
         for i, item in enumerate(items):
-            for target in changes(item.target):
+            for target in self.changes(item.target):
                 later = written.get(target)
                 if later is not None and later != i:
                     found.add((i, later))
@@ -349,7 +390,7 @@ class _Emitter:
 
     def round(
         self, items: Sequence[_Item], waiting: frozenset[RoleKey]
-    ) -> tuple[Step, ...]:
+    ) -> tuple[SaveStep, ...]:
         pairs = self.pairs(items)
         sequence = _sequence([item.tie for item in items], pairs)
         chosen = self.orders.get(len(self.must_precede))
@@ -362,24 +403,20 @@ class _Emitter:
         count = len(sequence)
         begin = self.steps
         fresh: dict[str, list[int]] = {}
-        steps: list[Step] = []
+        steps: list[SaveStep] = []
         for place, index in enumerate(sequence):
             item = items[index]
-            step: Step
-            if item.call is not None:
-                step = item.call
-                if step.enable:
-                    self.answered[step.key] = self.steps
-            else:
+            step = self.made_step(item)
+            if step is None:
                 changed = fresh.get(item.target)
                 since = (
                     tuple(begin + c for c in _last(changed, after, count))
                     if changed
                     else self.since.get(item.target)
                 )
-                step = self.write(item.target, item.edits, waiting, since)
+                step = self.bound(self.write(item.target, item.edits, waiting, since))
                 fresh[item.target] = []
-            for target in changes(item.target):
+            for target in self.changes(item.target):
                 fresh.setdefault(target, []).append(place)
             steps.append(step)
             self.steps += 1
@@ -394,6 +431,38 @@ class _Emitter:
         )
         return tuple(steps)
 
+    def made_step(self, item: _Item) -> SaveStep | None:
+        if item.call is not None:
+            call = self.bound(item.call)
+            if call.enable:
+                self.answered[call.key] = self.steps
+            return call
+        if item.object is not None:
+            made = self.bound(item.object)
+            if made.op in {"insert", "create"}:
+                self.made[made.unit] = self.steps
+            return made
+        return None
+
+    def bound[S: SaveStep](self, step: S) -> S:
+        if not self.minted.logical:
+            return step
+        made = self.made
+        match step:
+            case ModuleStep():
+                refs = self.minted.bound(step.refs, made)
+                return replaced(
+                    step,
+                    data=self.minted.bound(step.data, made),
+                    refs=cast("dict[str, Json] | None", refs),
+                )
+            case ObjectStep():
+                return replaced(step, row=self.minted.bound(step.row, made))
+            case CreateStep():
+                return replaced(step, params=self.minted.bound(step.params, made))
+            case CallStep():
+                return replaced(step, params=self.minted.bound_call(step.params, made))
+
     def write(
         self,
         module: str,
@@ -402,8 +471,10 @@ class _Emitter:
         since: tuple[int, ...] | None,
     ) -> ModuleStep:
         record = record_of(self.units.get(module))
+        target = self.target(module)
+        root = root_of(target.module)
         data = apply(
-            root_of(module), edits, record.get("data"), scope_of(module, self.layer)
+            root, edits, record.get("data"), scope_of(target.module, target.layer)
         )
         known = self.unit_id(module)
         insert = known is None
@@ -419,7 +490,14 @@ class _Emitter:
         self.written.add(module)
         if insert:
             self.inserted[module] = self.steps
-        return ModuleStep(module, known, version, data, refs, insert)
+        sent = (
+            without_row_values(root, data, target.layer, before=self.starts.get(module))
+            if module in self.targets
+            else data
+        )
+        return ModuleStep(
+            target.module, known, version, sent, refs, insert, target.configuration_id
+        )
 
     def unit_id(self, module: str) -> Json:
         known = whole(record_of(self.units.get(module)).get("id"))
@@ -427,7 +505,7 @@ class _Emitter:
             return placeholder("answer", self.inserted[module], "id")
         return known
 
-    def last(self, touched: Collection[str]) -> tuple[Step, ...]:
+    def last(self, touched: Collection[str]) -> tuple[SaveStep, ...]:
         modules = [m for m in set(touched) - self.written if m in self.units]
         if not modules:
             return ()
@@ -438,11 +516,13 @@ class _Emitter:
             case Missing(fact=fact):
                 return {"requires": shown(fact)}
             case StillPointedAt(fact=fact, pointer=pointer):
-                where = _where(pointer.target, pointer.path, fact)
+                module = self.target(pointer.target).module
+                where = _where(module, pointer.path, fact)
                 return {"referred_by": {"unit": pointer.target, "path": where}}
             case StillNeeded(fact=fact, job=job):
                 other = self.jobs[job]
-                where = _where(other.job.target, other.path, fact)
+                module = self.target(other.job.target).module
+                where = _where(module, other.path, fact)
                 return {"needed_by": {"unit": other.job.target, "path": where}}
 
     def cycle(
@@ -467,6 +547,34 @@ class _Emitter:
                 )
             )
         return found
+
+
+def _read_order(
+    units: Mapping[str, Json], targets: Mapping[str, Target]
+) -> dict[str, tuple[int, int, str]]:
+    found = read_order(units)
+    for at, name in enumerate(units):
+        held = targets.get(name)
+        if held is not None and held.module != name:
+            found[name] = (held.module != DEVICE_SETTINGS, at, name)
+    return found
+
+
+def _positions(
+    ends: Mapping[str, Ends], config: int | None, targets: Mapping[str, Target]
+) -> tuple[dict[RoleKey, int], dict[RoleKey, int]]:
+    if not targets:
+        held = ends.get(DEVICE_SETTINGS)
+        return _listed(held, config, end=False), _listed(held, config, end=True)
+    before: dict[RoleKey, int] = {}
+    after: dict[RoleKey, int] = {}
+    for name, target in targets.items():
+        if target.module != DEVICE_SETTINGS or name not in ends:
+            continue
+        own = config if target.configuration_id is None else target.configuration_id
+        before.update(_listed(ends[name], own, end=False))
+        after.update(_listed(ends[name], own, end=True))
+    return before, after
 
 
 def _in_data_order(
@@ -503,17 +611,55 @@ def emit(  # noqa: PLR0913 (what the steps are made from)
     reread: Reread | None = None,
     orders: Mapping[int, Sequence[int]] | None = None,
     layer: Layer,
+    targets: Mapping[str, Target] | None = None,
 ) -> Emitted:
     """The steps of each round, or the rounds sent and why the rest are stuck."""
-    held = ends.get(DEVICE_SETTINGS)
+    found = emit_save(
+        result,
+        jobs,
+        units,
+        ends=ends,
+        config=config,
+        enterprise_id=enterprise_id,
+        touched=touched,
+        reread=reread,
+        orders=orders,
+        layer=layer,
+        targets=targets,
+    )
+    return cast("Emitted", found)
+
+
+def emit_save(  # noqa: PLR0913 (what the steps are made from)
+    result: Rounds | Stuck[Fact, Pointer],
+    jobs: Sequence[EditJob[Edit | RoleEdit, Fact]],
+    units: Mapping[str, Json],
+    *,
+    ends: Mapping[str, Ends],
+    config: int | None,
+    enterprise_id: int | None,
+    touched: Collection[str],
+    reread: Reread | None = None,
+    orders: Mapping[int, Sequence[int]] | None = None,
+    layer: Layer,
+    targets: Mapping[str, Target] | None = None,
+    objects: Mapping[str, ObjectStep | CreateStep] | None = None,
+    minted: Minted = NO_MINTED,
+) -> Emitted[SaveStep]:
+    """As ``emit``, with an ``ObjectStep`` for each object unit's jobs in a round."""
+    found = targets or {}
     emitter = _Emitter(
         jobs,
         enterprise_id,
-        read_order(units),
-        (_listed(held, config, end=False), _listed(held, config, end=True)),
+        _read_order(units, found),
+        _positions(ends, config, found),
         dict(units),
         orders or {},
         layer,
+        found,
+        objects or {},
+        {name: record_of(unit).get("data") for name, unit in units.items()},
+        minted,
         set(range(len(jobs))),
     )
     rounds = [emitter.send(sent) for sent in result.rounds]

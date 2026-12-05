@@ -46,6 +46,9 @@ from pyvelo.client.models.configuration.device_settings import (
     DeviceSegment,
     EdgeToEdgeDetail,
     EdgeToEdgeHub,
+    NetflowCollector,
+    NetflowCollectorFilter,
+    RoutedInterfaceAddressingV6,
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
@@ -61,6 +64,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
+from pyvelo.client.models.enterprise.rows import Creates, EnterpriseObjects
 from pyvelo.core import (
     Layered,
     VcoModel,
@@ -75,10 +79,14 @@ from pyvelo.core import (
 )
 from pyvelo.core import fields as markers
 from pyvelo.core import layers as core_layers
+from pyvelo.core.identity import AddressGroupIdentity as AddressGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import LicenseIdentity as LicenseIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import ProfileIdentity as ProfileIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import ServiceGroupIdentity as ServiceGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.core.owned import Owned as Owned  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.engine import checks
@@ -88,6 +96,7 @@ from pyvelo.engine.annotations import (
     Annotation,
     Check,
     Default,
+    DerivedFrom,
     FixedList,
     FixedOnceStored,
     HubRole,
@@ -469,6 +478,35 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 )
 
 
+ENGINE_UNSENT_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
+    {
+        (NetflowCollector, "logical_id"): RefRow(
+            "deviceSettings:segment:netflowCollectors",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            scope="segment",
+        ),
+        (NetflowCollectorFilter, "logical_id"): RefRow(
+            "deviceSettings:segment:netflowFilters",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+            scope="segment",
+        ),
+        (RoutedInterfaceAddressingV6, "tag_logical_id"): RefRow(
+            "deviceSettings:interface:prefixTag",
+            row_only=False,
+            identity=NetworkServiceIdentity,
+            attribute="logical_id",
+            row="logicalId",
+        ),
+    }
+)
+
+
 SEGMENT_MODULES: tuple[str, ...] = ("deviceSettings", "QOS", "firewall")
 
 ENGINE_SEGMENT_LISTS: Mapping[tuple[type[BaseModel], str], tuple[Annotation, ...]] = (
@@ -762,6 +800,15 @@ def _written_annotations(
     return out
 
 
+def _check_derived(
+    cls: type[BaseModel], where: str, found: tuple[Annotation, ...]
+) -> None:
+    for derived in (a for a in found if isinstance(a, DerivedFrom)):
+        unknown = [attr for attr in derived.fields if attr not in cls.model_fields]
+        if unknown or not derived.fields:
+            raise SchemaError(f"{where}: DerivedFrom names no field of it: {unknown}")
+
+
 def _annotations(
     cls: type[BaseModel], attr: str, fi: FieldInfo, where: str, node: Node
 ) -> tuple[Annotation, ...]:
@@ -779,6 +826,8 @@ def _annotations(
         out.append(own)
     if (cls, attr) in ENGINE_REF_ROWS:
         out.append(ENGINE_REF_ROWS[cls, attr])
+    if (cls, attr) in ENGINE_UNSENT_REF_ROWS:
+        out.append(ENGINE_UNSENT_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))
@@ -786,6 +835,7 @@ def _annotations(
     out.extend(ENGINE_REQUIRES.get((cls, attr), ()))
     out.extend(_read_markers(_MARKER_READERS, fi))
     out.extend(_written_annotations(fi, where, node, layered=layered))
+    _check_derived(cls, where, tuple(out))
     return tuple(out)
 
 
@@ -1000,6 +1050,10 @@ ROOTS: tuple[type[BaseModel], ...] = (
     ManagementPlaneData,
     *_enterprise_models(),
 )
+
+OBJECTS_ROOT: type[BaseModel] = EnterpriseObjects
+CREATES_ROOT: type[BaseModel] = Creates
+
 
 MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
     {

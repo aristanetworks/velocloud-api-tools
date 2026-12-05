@@ -4,7 +4,9 @@ from dataclasses import dataclass, field
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.emit import (
     Exclusive,
+    SaveStep,
     Step,
+    Target,
     emit,
     unassigned_refusals,
     unbound_refusals,
@@ -31,21 +33,22 @@ class SimState:
 
 
 @dataclass(frozen=True, slots=True)
-class Plan:
-    rounds: tuple[tuple[Step, ...], ...]
+class Plan[S: SaveStep = Step]:
+    rounds: tuple[tuple[S, ...], ...]
     findings: tuple[Finding, ...]
     must_precede: tuple[tuple[tuple[int, int], ...], ...] = ()
     exclusive: tuple[tuple[Exclusive, ...], ...] = ()
     ends: Mapping[str, Json] = field(default_factory=dict, compare=False, repr=False)
 
 
-def schedule(
+def schedule(  # noqa: PLR0913 (the edits, the roles, the state and how they are sent)
     pending: Mapping[str, tuple[Edit, ...]],
     roles: Sequence[RoleEdit],
     state: SimState,
     *,
     enterprise_id: int | None = None,
     touched: Collection[str] = (),
+    targets: Mapping[str, Target] | None = None,
 ) -> Plan:
     """The rounds of *pending* and *roles*, with every *touched* unit written."""
     made = jobs_of(pending, roles, state)
@@ -65,6 +68,7 @@ def schedule(
         touched=touched,
         reread=made.pointers,
         layer=state.layer,
+        targets=targets,
     )
     return Plan(
         emitted.rounds, emitted.findings, emitted.must_precede, emitted.exclusive

@@ -1,6 +1,13 @@
 """Testing helpers for pyvelo and its dependents: ``ModuleStore``, ``MockVcoClient``."""
 
-from pyvelo.testing.answers import ANSWERS, ERRORS, ErrorAnswer, Rewrite, stored_as
+from pyvelo.testing.answers import (
+    ANSWERS,
+    ERRORS,
+    ErrorAnswer,
+    Rewrite,
+    RpcError,
+    stored_as,
+)
 from pyvelo.testing.fixtures import (
     FakeEdge,
     FakeSegment,
@@ -20,13 +27,13 @@ from pyvelo.testing.mock_client import (
 )
 from pyvelo.testing.module_store import (
     ModuleStore,
-    RpcError,
     StoreHook,
     as_stored,
     configuration_row,
     module_row,
     store_of,
 )
+from pyvelo.testing.object_store import ObjectStore
 
 __all__ = [
     "ANSWERS",
@@ -37,6 +44,7 @@ __all__ = [
     "FakeSegmentData",
     "MockVcoClient",
     "ModuleStore",
+    "ObjectStore",
     "Rewrite",
     "RpcError",
     "StoreHook",

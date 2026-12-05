@@ -1207,3 +1207,31 @@ def test_a_segment_renamed_in_a_firewall_document_is_held() -> None:
     assert len(edits) == 1
     sent = apply(FIREWALL, edits, segments("2"), PROFILE_FW)
     assert check(FIREWALL, edits, sent, sent, PROFILE_FW).lost == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a check fault, atypical: a zscaler sub-location renamed in the same write "
+        "as an entry of its gwProperties map; leaving any other edit out of "
+        "stored reports the gwProperties entry lost too"
+    ),
+)
+def test_a_dropped_edit_beside_a_renamed_sub_location_is_the_only_loss() -> None:
+    scope = Scope("edge", "deviceSettings")
+
+    def held(extra: Json, properties: Json, name: str) -> Json:
+        location: Json = {"gwProperties": properties, "internalId": "", "name": name}
+        return {
+            "lan": {"managementTraffic": extra},
+            "zscaler": {"config": {"subLocations": [location]}},
+        }
+
+    raw = held({"__extra_0": 1}, {}, "a")
+    edits = diff(DS, raw, held({}, {"": None}, "a1"), scope)
+    assert len(edits) == 3
+    (dropped,) = [e for e in edits if e.path.steps[0] == FieldStep("lan")]
+    sent = apply(DS, edits, raw, scope)
+    stored = apply(DS, tuple(e for e in edits if e is not dropped), raw, scope)
+    assert check(DS, edits, sent, stored, scope).lost == (dropped,)

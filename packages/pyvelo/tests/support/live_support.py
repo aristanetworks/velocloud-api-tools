@@ -72,7 +72,17 @@ A test that writes is marked ``live_write``. The client the suite connects
   ``list`` or ``is``. This covers a raw ``client.portal(...)`` and every other
   write method of the client (``create_edge``, ``delete_edge``, the enterprise,
   object-group and network-segment writes, the diagnostic bundles and the
-  rest);
+  rest). The exceptions are what this run makes and removes again, each named
+  with ``pyvelo-it-``: ``create_edge`` of an edge on a profile marked as a
+  target or one this run created; ``create_enterprise_profile`` (a clone of
+  the enterprise template); the insert of a network service, an object group
+  or a network segment; an update of one this run inserted, to a name of the
+  suite; and the delete of an edge, a profile or an object only by an ID this
+  run created. ``enable_edge_hub`` and ``disable_edge_hub`` are sent for an
+  edge this run created on a marked profile and its device settings module,
+  outside any ``restoring`` block, and for an edge marked as a target inside
+  a ``restoring`` block on the device settings module of a marked profile
+  that the call names;
 * those three writes from a test that is not marked ``live_write``, outside a
   ``restoring`` block, or to a module no open block found or inserted: the
   suite can only write what it will put back. A delete names its module by ID
@@ -249,6 +259,14 @@ if TYPE_CHECKING:
         Sequence,
     )
 
+    from pyvelo.client.schemas.configuration import DeleteConfiguration
+    from pyvelo.client.schemas.edge import (
+        CreateEdge,
+        DeleteEdge,
+        DisableEdgeHub,
+        EnableEdgeHub,
+    )
+    from pyvelo.client.schemas.profiles import CreateProfile
     from pyvelo.engine.json import Json
 
 SYNTHETIC_PREFIX = "pyvelo-it-"
@@ -1130,6 +1148,36 @@ type Block = tuple[Site, int | None]
 """An open ``restoring`` block: its site, and the ID of the module it found there."""
 
 
+type ObjectFamily = Literal["service", "object_group", "segment"]
+
+OBJECT_WRITES: dict[ObjectFamily, tuple[str, str, str]] = {
+    "service": (
+        "insert_enterprise_service",
+        "update_enterprise_service",
+        "delete_enterprise_service",
+    ),
+    "object_group": (
+        "insert_object_group",
+        "update_object_group",
+        "delete_object_group",
+    ),
+    "segment": (
+        "insert_enterprise_network_segment",
+        "update_enterprise_network_segment",
+        "delete_enterprise_network_segment",
+    ),
+}
+
+
+def _camel(method: str) -> str:
+    first, *rest = method.split("_")
+    return first + "".join(part.capitalize() for part in rest)
+
+
+def _synthetic(name: object) -> bool:
+    return isinstance(name, str) and name.startswith(SYNTHETIC_PREFIX)
+
+
 @dataclass(frozen=True)
 class HubTarget:
     """The hub ``PYVELO_IT_HUB`` names: its kind and the ID a role call takes."""
@@ -1175,6 +1223,14 @@ class LiveRun:
     (``take_unanswered``). An entry goes when its block closes: a module that a
     later block finds there is not known to be this run's.
     """
+    enterprise_id: int | None = None
+    target_profiles: dict[int, int] = field(default_factory=dict[int, int])
+    marked_edges: set[int] = field(default_factory=set[int])
+    edges: set[int] = field(default_factory=set[int])
+    profiles: set[int] = field(default_factory=set[int])
+    objects: set[tuple[ObjectFamily, int]] = field(
+        default_factory=set[tuple[ObjectFamily, int]]
+    )
     sent: int = 0
     """How many portal calls that are not reads the client has begun: a write that
     raised with this unchanged sent nothing.
@@ -1192,6 +1248,77 @@ class LiveRun:
             raise WritesRefusedError(self.access.refusal)
         if not self.open:
             raise WritesRefusedError(OUTSIDE_RESTORING)
+
+    def _may_write_own(self) -> bool:
+        return _writer.marked and self.access.granted
+
+    def may_create_edge(self, request: CreateEdge) -> bool:
+        return (
+            self._may_write_own()
+            and _synthetic(request.name)
+            and (
+                request.configuration_id in self.target_profiles
+                or request.configuration_id in self.profiles
+            )
+        )
+
+    def may_delete_edge(self, request: DeleteEdge) -> bool:
+        return self._may_write_own() and request.id_ in self.edges
+
+    def may_role_call_edge(self, request: EnableEdgeHub | DisableEdgeHub) -> bool:
+        return self._may_write_own() and (
+            (
+                request.id_ in self.edges
+                and self.target_profiles.get(request.configuration_id)
+                == request.module_id
+            )
+            or (
+                request.id_ in self.marked_edges
+                and self._settings_open(request.configuration_id, request.module_id)
+            )
+        )
+
+    def _own_enterprise(self, request: object) -> bool:
+        held = getattr(request, "enterprise_id", MISSING)
+        return held == (MISSING if self.enterprise_id is None else self.enterprise_id)
+
+    def may_create_profile(self, request: CreateProfile) -> bool:
+        return (
+            self._may_write_own()
+            and _synthetic(request.name)
+            and self._own_enterprise(request)
+        )
+
+    def may_delete_profile(self, request: DeleteConfiguration) -> bool:
+        return self._may_write_own() and request.id_ in self.profiles
+
+    def may_insert_object(self, request: object) -> bool:
+        return (
+            self._may_write_own()
+            and _synthetic(getattr(request, "name", MISSING))
+            and self._own_enterprise(request)
+            and getattr(request, "edge_id", MISSING) is MISSING
+        )
+
+    def may_change_object(
+        self, family: ObjectFamily, object_id: object, name: object = MISSING
+    ) -> bool:
+        return (
+            self._may_write_own()
+            and isinstance(object_id, int)
+            and (family, object_id) in self.objects
+            and (name is MISSING or _synthetic(name))
+        )
+
+    def _settings_open(self, configuration_id: int, module_id: int) -> bool:
+        return any(
+            site.profile
+            and site.target
+            and site.name == ConfigurationModuleName.DEVICE_SETTINGS
+            and site.configuration_id == configuration_id
+            and found == module_id
+            for site, found in self.open
+        )
 
     def _covers(self, module_id: int) -> bool:
         """Whether an open block found module *module_id* or inserted it."""
@@ -1340,14 +1467,7 @@ class LiveRun:
         self._check_may_write()
         if self.hub is None:
             raise WritesRefusedError(ROLE_CALL_NOT_ADMITTED)
-        if not any(
-            site.profile
-            and site.target
-            and site.name == ConfigurationModuleName.DEVICE_SETTINGS
-            and site.configuration_id == configuration_id
-            and found == module_id
-            for site, found in self.open
-        ):
+        if not self._settings_open(configuration_id, module_id):
             raise WritesRefusedError(ROLE_CALL_NOT_COVERED)
         if (kind, target_id) != (self.hub.kind, self.hub.id_):
             raise WritesRefusedError(ROLE_CALL_NOT_THE_HUB)
@@ -1471,7 +1591,9 @@ def check_call(method: str) -> None:
         "checks; nothing was sent; the live suite writes only module updates, "
         "inserts and deletes, and the role calls of the hub it admitted, each "
         "through the client's own methods (a delete through delete_module too) "
-        "and inside a restoring block, so leave this call out of a live test"
+        "and inside a restoring block, and the edges, profiles and objects named "
+        "for the suite that it makes and removes, so leave this call out of a "
+        "live test"
     )
 
 
@@ -1538,9 +1660,10 @@ def _guarded_role_call(
     """
 
     async def guarded(request: Any) -> Any:
-        run.check_role_call(
-            kind, request.configuration_id, request.module_id, request.id_
-        )
+        if not (method in EDGE_PROBE_CALLS and run.may_role_call_edge(request)):
+            run.check_role_call(
+                kind, request.configuration_id, request.module_id, request.id_
+            )
         try:
             with _sends(method):
                 return await original(request)
@@ -1548,6 +1671,117 @@ def _guarded_role_call(
             raise _redacted(exc) from None
 
     return guarded
+
+
+EDGE_PROBE_CALLS = frozenset(
+    {"edge/enableEdgeForEdgeHub", "edge/disableEdgeForEdgeHub"}
+)
+
+
+def _guarded_own[R, A](
+    original: Callable[[R], Awaitable[A]],
+    method: str,
+    admit: Callable[[R], bool],
+    made: Callable[[R, A], None],
+) -> Callable[[R], Awaitable[A]]:
+    async def guarded(request: R) -> A:
+        if not admit(request):
+            return await original(request)
+        try:
+            with _sends(method):
+                answer = await original(request)
+        except VcoOperationError as exc:
+            raise _redacted(exc) from None
+        made(request, answer)
+        return answer
+
+    return guarded
+
+
+def _removed(answer: object) -> bool:
+    return not isinstance(answer, RowsModifiedConfirmation) or answer.rows != 0
+
+
+def _new_name(request: Any) -> object:
+    fields = getattr(request, "update", request)
+    return getattr(fields, "name", MISSING)
+
+
+def _object_writes(
+    run: LiveRun, family: ObjectFamily
+) -> list[tuple[str, Callable[[Any], bool], Callable[[Any, Any], None]]]:
+    insert, update, delete = OBJECT_WRITES[family]
+
+    def made(_: Any, answer: Any) -> None:
+        run.objects.add((family, answer.id_))
+
+    def gone(request: Any, answer: object) -> None:
+        if _removed(answer):
+            run.objects.discard((family, request.id_))
+
+    def kept(*_: object) -> None:
+        return None
+
+    return [
+        (insert, run.may_insert_object, made),
+        (
+            update,
+            lambda request: run.may_change_object(
+                family, request.id_, _new_name(request)
+            ),
+            kept,
+        ),
+        (
+            delete,
+            lambda request: (
+                getattr(request, "logical_id", MISSING) is MISSING
+                and run.may_change_object(family, request.id_)
+            ),
+            gone,
+        ),
+    ]
+
+
+def _own_writes(run: LiveRun, client: VcoClient) -> dict[str, Callable[..., Any]]:
+    def profile_gone(request: DeleteConfiguration, answer: object) -> None:
+        if _removed(answer):
+            run.profiles.discard(request.id_)
+
+    writes: list[tuple[str, str, Callable[[Any], bool], Callable[[Any, Any], None]]] = [
+        (
+            "create_edge",
+            "edge/edgeProvision",
+            run.may_create_edge,
+            lambda _, answer: run.edges.add(answer.id_),
+        ),
+        (
+            "delete_edge",
+            "edge/deleteEdge",
+            run.may_delete_edge,
+            lambda request, _: run.edges.discard(request.id_),
+        ),
+        (
+            "create_enterprise_profile",
+            "configuration/cloneEnterpriseTemplate",
+            run.may_create_profile,
+            lambda _, answer: run.profiles.add(answer.id_),
+        ),
+        (
+            "delete_enterprise_profile",
+            "configuration/deleteConfiguration",
+            run.may_delete_profile,
+            profile_gone,
+        ),
+    ]
+    for family in OBJECT_WRITES:
+        writes += [
+            (name, f"enterprise/{_camel(name)}", admit, done)
+            for name, admit, done in _object_writes(run, family)
+        ]
+    return {
+        name: _guarded_own(getattr(client, name), method, admit, done)
+        for name, method, admit, done in writes
+    }
 
 
 async def admit_hub(
@@ -1810,6 +2044,7 @@ def run_of(client: VcoClient) -> LiveRun:
     attributes["delete_configuration_module"] = _guarded_delete(
         run, client.delete_configuration_module
     )
+    attributes.update(_own_writes(run, client))
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
         attributes[name] = _guarded_role_call(run, getattr(client, name), method, kind)
@@ -1836,12 +2071,26 @@ async def connect() -> AsyncGenerator[VcoClient]:
 
 
 async def discover_lab(client: VcoClient, enterprise_id: int | None) -> Lab:
-    run_of(client).access = await check_write_access(client, enterprise_id)
+    run = run_of(client)
+    run.enterprise_id = enterprise_id
+    run.access = await check_write_access(client, enterprise_id)
+    profiles = await list_profiles(client, enterprise_id)
+    for entry in profiles:
+        if not entry.target:
+            continue
+        settings = find_module(
+            await read_profile(client, entry.profile_id, enterprise_id),
+            ConfigurationModuleName.DEVICE_SETTINGS,
+        )
+        if settings is not None:
+            run.target_profiles[entry.profile_id] = settings.id_
+    layouts = await discover_layouts(client, enterprise_id)
+    run.marked_edges = {layout.edge_id for layout in layouts if layout.target}
     return Lab(
         client=client,
         enterprise_id=enterprise_id,
-        layouts=await discover_layouts(client, enterprise_id),
-        profiles=await list_profiles(client, enterprise_id),
+        layouts=layouts,
+        profiles=profiles,
     )
 
 
@@ -2026,7 +2275,7 @@ class Original:
     module_id: int
     data: object
     refs: object
-    """Only to insert the module again if a test deleted it."""
+    """To insert the module again, and to put back the rows ``restored_refs`` keeps."""
     beside: frozenset[int] = frozenset()
     """The IDs of the other modules of the name, where the read that found this
     one listed more than one. The block deals with this one alone; the others
@@ -2299,12 +2548,80 @@ def refs_as_read(
     }
 
 
-async def write_data(site: Site, module: AnyStoredModule, data: object) -> None:
+_ROLE_REF_WORDS = ("edgeHub", "backHaul", "Bridge", "dataCenter", "clientConnector")
+
+
+def _restorable(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and name not in APPEND_ONLY_REF_NAMES
+        and not any(word in name for word in _ROLE_REF_WORDS)
+    )
+
+
+def _ref_rows(rows: object) -> list[dict[str, Any]]:
+    held = rows if isinstance(rows, list) else [rows]
+    return [
+        cast("dict[str, Any]", r)
+        for r in cast("list[object]", held)
+        if isinstance(r, dict)
+    ]
+
+
+def _ref_key(row: Mapping[str, Any]) -> tuple[object, object]:
+    segment = row.get("segmentLogicalId") or row.get("segmentObjectId")
+    return segment, row.get("logicalId") or row.get("enterpriseObjectId")
+
+
+def ref_associations(refs: object) -> dict[str, list[tuple[object, object]]]:
+    """What each restorable ref names: segment and object, never row IDs or tokens."""
+    if not isinstance(refs, dict):
+        return {}
+    found = {
+        str(name): sorted((_ref_key(row) for row in _ref_rows(rows)), key=repr)
+        for name, rows in cast("dict[object, object]", refs).items()
+        if _restorable(name)
+    }
+    return {name: keys for name, keys in found.items() if keys}
+
+
+def restored_refs(original: object, current: Mapping[str, Any]) -> dict[str, Any]:
+    """*current* with each restorable ref set back to the rows *original* held.
+
+    A row still there is sent as read; one gone is sent as the original had it,
+    less its row ID.
+    """
+    out = dict(current)
+    held = cast("dict[object, object]", original) if isinstance(original, dict) else {}
+    for name in {*held, *current}:
+        if not _restorable(name):
+            continue
+        now = {_ref_key(row): row for row in _ref_rows(current.get(str(name)))}
+        rows = [
+            copy.deepcopy(now.get(_ref_key(row)))
+            or {k: copy.deepcopy(v) for k, v in row.items() if k != "id"}
+            for row in _ref_rows(held.get(name))
+        ]
+        if not rows:
+            _ = out.pop(str(name), None)
+        else:
+            was = held.get(name)
+            out[str(name)] = rows if isinstance(was, list) or len(rows) > 1 else rows[0]
+    return out
+
+
+async def write_data(
+    site: Site, module: AnyStoredModule, data: object, refs: object = None
+) -> None:
     """Send *data* to the module as it stands (its version).
 
-    Send it with the refs a library write of it carries (``refs_as_read``).
+    Send it with the refs a library write of it carries (``refs_as_read``), or
+    with the restorable refs of *refs* put back (``restored_refs``).
     """
     document = expect(data, dict, "the data to write")
+    sent = refs_as_read(module, document)
+    if refs is not None and sent is not MISSING:
+        sent = restored_refs(refs, sent)
     _ = await site.client.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=module.id_,
@@ -2312,9 +2629,7 @@ async def write_data(site: Site, module: AnyStoredModule, data: object) -> None:
                 site.enterprise_id if site.enterprise_id is not None else MISSING
             ),
             version=module.version or MISSING,
-            update=ConfigurationModuleUpdate(
-                data=copy.deepcopy(document), refs=refs_as_read(module, document)
-            ),
+            update=ConfigurationModuleUpdate(data=copy.deepcopy(document), refs=sent),
             return_data=True,
         ),
         level=module.config_context,
@@ -2408,8 +2723,11 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
                 f"this run's changes; check who else changed the {name} module, "
                 "and put the original back by hand if it is wanted",
             )
-        if changes_between(site.name, original.data, current.raw_data):
-            await write_data(site, current, original.data)
+        if changes_between(site.name, original.data, current.raw_data) or (
+            _refs_sent(current, original.data)
+            and ref_associations(original.refs) != ref_associations(current.raw_refs)
+        ):
+            await write_data(site, current, original.data, original.refs)
     after = await site.read()
     check(after is not None, f"restore: the {name} module is missing")
     assert after is not None
@@ -2427,6 +2745,21 @@ async def restore(site: Site, original: Original | None, block: Block) -> None:
         not changes,
         f"restore: the {name} module differs from the original after "
         f"writing it back: {describe(changes)}",
+    )
+    if _refs_sent(after, original.data):
+        now, was = ref_associations(after.raw_refs), ref_associations(original.refs)
+        differ = sorted(n for n in {*now, *was} if now.get(n) != was.get(n))
+        check(
+            not differ,
+            f"restore: the refs of the {name} module differ from the original "
+            f"after writing it back: {', '.join(differ)}",
+        )
+
+
+def _refs_sent(module: AnyStoredModule, data: object) -> bool:
+    return (
+        isinstance(data, dict)
+        and refs_as_read(module, cast("Mapping[str, Any]", data)) is not MISSING
     )
 
 

@@ -1,12 +1,30 @@
 import enum
 import re
 import uuid
-from collections.abc import Callable, Collection, Sequence
-from typing import ClassVar, Literal, Protocol, get_args, get_origin
+from collections.abc import Callable, Collection, Mapping, Sequence
+from types import MappingProxyType
+from typing import ClassVar, Final, Literal, Protocol, get_args, get_origin
 
 from pyvelo.engine.annotations import Names
 from pyvelo.engine.json import Json, copy_json, is_dict
-from pyvelo.engine.schema import Field, HubIdentity, Object, Scalar
+from pyvelo.engine.schema import (
+    AddressGroupIdentity,
+    Field,
+    HubIdentity,
+    Object,
+    Scalar,
+    SegmentIdentity,
+    ServiceGroupIdentity,
+)
+
+NAME_ANNOTATIONS: Final = (Names,)
+_NAMED_KINDS: Final[Mapping[type, str]] = MappingProxyType(
+    {
+        AddressGroupIdentity: "object_groups.address",
+        ServiceGroupIdentity: "object_groups.port",
+        SegmentIdentity: "segments",
+    }
+)
 
 _INTEGER = re.compile(r"\s*[+-]?[0-9]+(?:_[0-9]+)*(?:\.0*)?\s*")
 
@@ -83,6 +101,14 @@ def names_of(field: Field | None) -> Names | None:
     return None if field is None else field.annotation(Names)
 
 
+def named_kind(field: Field) -> str | None:
+    """The enterprise object kind whose logical ID the field names, if one."""
+    named = field.annotation(Names)
+    if named is None or named.attribute != "logical_id":
+        return None
+    return _NAMED_KINDS.get(named.identity)
+
+
 def _types(field: Field) -> tuple[object, ...]:
     return field.node.types if isinstance(field.node, Scalar) else ()
 
@@ -156,12 +182,21 @@ def _lookup(identity_type: type, text: str, names: NameLookup) -> object:
         raise NameNotFound(identity_type, text) from error
 
 
-def resolve_text(field: Field, text: str, names: NameLookup | None) -> Json:
+def resolve_text(
+    field: Field, text: str, names: NameLookup | None, types: tuple[str, ...] = ()
+) -> Json:
     found = names_of(field)
     if found is None or found.attribute is None or not is_name(field, text):
         raise ValueError(f"{text!r} is not a name at {field.wire}")
     if names is None or _state(names, found.identity) != "ready":
         raise NamesNotLoaded(found.identity)
+    if types:
+        try:
+            typed = service_named(names, found.identity, text, types)
+        except LookupError:
+            typed = None
+        if typed is not None:
+            return _attribute(typed, found.attribute)
     return _attribute(_lookup(found.identity, text, names), found.attribute)
 
 

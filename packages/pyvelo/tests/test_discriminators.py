@@ -210,3 +210,12 @@ def test_a_stated_nsd_type_picks_the_route_over_its_keys(
 ) -> None:
     routes = SegmentRoutes.model_validate({"nsd": [{**_NSD_ROUTE, **stated}]})
     assert type(routes.nsd[0]) is expected
+
+
+def test_a_port_entry_without_a_protocol_takes_the_old_defaults() -> None:
+    port = TypeAdapter(PortGroupEntry).validate_python(
+        {"port_low": 80, "port_high": 80}
+    )
+    icmp = TypeAdapter(PortGroupEntry).validate_python({"type": 8})
+    assert (type(port), port.proto) == (TcpUdpPortEntry, 6)
+    assert (type(icmp), icmp.proto) == (IcmpPortEntry, 1)

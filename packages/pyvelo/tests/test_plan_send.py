@@ -158,6 +158,22 @@ async def test_a_new_segment_with_a_hub_is_sent_in_three_rounds_with_the_version
     assert second["version"] != first["version"]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a new segment with a hub is first written with its Branch-to-Hub list "
+        "enabled and no hub, before the role call; the VCO refuses that write "
+        "with DS00000010"
+    ),
+)
+async def test_a_new_segment_with_a_hub_is_accepted_by_the_vcos_hub_check() -> None:
+    client = await hub_world()
+    client.store.vpn_check = True
+    result = await send_plan(client, PROFILE, await three_rounds(client))
+    assert result.failed is None
+
+
 async def test_an_inserted_modules_id_fills_the_later_step() -> None:
     client = world()
     del client.store.rows[EDGE_FW_ID]
@@ -222,7 +238,7 @@ async def test_a_placeholder_left_in_a_payload_stops_the_step_with_nothing_sent(
     (step,) = steps_of(planned)
     assert isinstance(step, ModuleStep)
     data = copy.deepcopy(cast("dict[str, Any]", step.data))
-    global_rules(data, "outbound")[0]["name"] = placeholder("answer", 7, "name")
+    global_rules(data, "outbound")[0]["name"] = placeholder("version", 7)
     bad = replace(step, data=data)
     client.store.requests.clear()
     result = await send_plan(client, PROFILE, with_rounds(planned, (bad,)))

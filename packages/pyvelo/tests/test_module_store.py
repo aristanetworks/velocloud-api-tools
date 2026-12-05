@@ -23,9 +23,9 @@ from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation
 from pyvelo.core.layers import Edge
 from pyvelo.testing import MockVcoClient, make_module_json
+from pyvelo.testing.answers import RpcError
 from pyvelo.testing.module_store import (
     ModuleStore,
-    RpcError,
     as_stored,
     module_row,
     store_of,
