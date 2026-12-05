@@ -25,7 +25,7 @@ from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
-from pyvelo.engine.repairs import repair_document, stored_repairs
+from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.roles import (
     HUB_ROW_REFS,
     ROLE_UNIT,
@@ -515,6 +515,8 @@ class Prepared:
     touched: tuple[str, ...]
     findings: tuple[Finding, ...]
     ends: Mapping[str, Json]
+    repairs: Mapping[str, tuple[Repair, ...]]
+    drift: Mapping[str, tuple[Edit, ...]]
 
 
 def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents and what they are read against)
@@ -582,6 +584,8 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
         _refs_changed(units, rows, records),
         tuple(planning.findings),
         payloads,
+        {m: row.repairs for m, row in rows.items()},
+        {m: () if row.change is None else row.change.drift for m, row in rows.items()},
     )
 
 
@@ -620,6 +624,13 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     )
     if isinstance(prepared, Plan):
         return prepared
+    return scheduled(prepared, kind, enterprise_id)
+
+
+def scheduled(
+    prepared: Prepared, kind: Literal["edge", "profile"], enterprise_id: int | None
+) -> Plan:
+    """The rounds that send what *prepared* found pending."""
     planned = schedule(
         prepared.pending,
         prepared.roles,

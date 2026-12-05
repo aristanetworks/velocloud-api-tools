@@ -50,7 +50,10 @@ document; applying it plans nothing.
 `await pipeline.plan(state)` makes the reads `save` makes and gives a
 `ConfigurationPlan`:
 `plan.rounds` (module writes and hub role calls, in the order the VCO needs)
-and `plan.findings`. `pipeline.save(state, expect=planned)` checks the
+and `plan.findings`, then `repairs` (by module, the stored items to repair,
+each with the document that fixes it) and `drift` (by module, what the VCO
+changed where a document before stated it; empty without one).
+`pipeline.save(state, expect=planned)` checks the
 versions read, raises `PlanChanged` (with the fresh plan, sending nothing) when
 the plan differs from `expect`, then sends the rounds and checks each answer.
 

@@ -59,7 +59,7 @@ from pyvelo.config.resolvers.network_service import NetworkServiceResolver
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
-from pyvelo.engine.diff import Add, Edit, Remove
+from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.document import named
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import ItemStep
@@ -835,7 +835,9 @@ def settled(planned: ConfigurationPlan) -> bool:
 
 
 def finding_rules(planned: ConfigurationPlan) -> Counter[str]:
-    return Counter(note.rule for note in planned.plan.findings)
+    found = [note.rule for note in planned.plan.findings]
+    repairs = [r.kind for held in planned.repairs.values() for r in held]
+    return Counter([*found, *repairs])
 
 
 def differences(sent: dict[str, Any], stored: dict[str, Any]) -> list[str]:
@@ -1574,6 +1576,26 @@ async def test_stored_backhaul_and_destination_rules_export_and_plan_nothing(
     )
 
 
+async def test_the_repairs_of_each_marked_module_are_counted_by_kind(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marked = [module for module in await read_only_modules(lab) if module[3]]
+    if not marked:
+        pytest.skip("no marked edge or profile has a QOS module")
+    for number, (layer, target, _, _) in enumerate(marked, 1):
+        what = f"repairs: marked {layer} module {number}"
+        planned = await plan_module(lab.client, target, "QOS", {})
+        refused = refusals(planned.plan.findings)
+        if refused:
+            record(capsys, f"{what}: the plan was refused as {refused[0].rule}")
+            continue
+        kinds = Counter(repair.kind for repair in planned.repairs.get("QOS", ()))
+        if not kinds:
+            record(capsys, f"{what}: none")
+        for kind in sorted(kinds):
+            record(capsys, f"{what}: {kinds[kind]} x {kind}")
+
+
 async def test_the_address_family_of_the_enterprise_services_is_counted(
     lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1796,7 +1818,25 @@ async def three_way_exercise(
     await scene.vco_edit(change_b=values[DRIFTED], add_ui=True, move_c=True)
 
     after_b = scene.three(renamed=True, edit=values[EDITED])
-    _ = await plan_against(ops, after_b, after_a)
+    planned = await plan_against(ops, after_b, after_a)
+    drift = planned.drift.get(module, ())
+    record(capsys, f"probe, {label}: the drift {shape(drift)}")
+    check(
+        bool(of_kind(drift, Set, tag("b"))),
+        f"{label}: the drift lacks the field of b; it holds {shape(drift)}",
+    )
+    check(
+        module == "firewall" or any(isinstance(e, Move) for e in drift),
+        f"{label}: the drift lacks the move; it holds {shape(drift)}",
+    )
+    check(
+        not of_kind(drift, Add, tag("ui")),
+        f"{label}: the drift holds the rule the document never named",
+    )
+    check(
+        not [f for f in refusals(planned.plan.findings) if f.rule == "both_changed"],
+        f"{label}: the plan holds clashes",
+    )
     before_names = [tag("a2") if n == tag("a") else n for n in await scene.names()]
 
     await ops.save(after_b, after_a)
@@ -1827,7 +1867,13 @@ async def three_way_exercise(
 
     again = await plan_against(ops, after_b, after_b)
     check(again.plan.rounds == (), f"{label}: a second plan still changes")
-    record(capsys, f"probe, {label}: the second plan changes nothing")
+    kept = again.drift.get(module, ())
+    check(len(kept) > 0, f"{label}: the second plan no longer reports the drift")
+    record(
+        capsys,
+        f"probe, {label}: the second plan changes nothing and reports"
+        f" {len(kept)} drift edits",
+    )
 
 
 async def run_three_way(

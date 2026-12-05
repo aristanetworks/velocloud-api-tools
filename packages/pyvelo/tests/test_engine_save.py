@@ -55,7 +55,7 @@ from pyvelo.config.registry import IDENTITIES, identity_named
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.derive import RowKey
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
 from pyvelo.engine.draft import UnitKey
@@ -1214,6 +1214,13 @@ async def test_a_change_only_three_way_save_sends_the_intent_and_keeps_the_drift
     first = await _drifted(client, target, layer)
     second = copy.deepcopy(first)
     second["segments"][GLOBAL_NAME]["rules"]["web"] = {"match": {"dscp": 12}}
+    planned = await plan_module_before(
+        client, target, "QOS", second, before=first, enforce=False
+    )
+    drift = planned.drift["QOS"]
+    assert [(e.path.steps[-1], e) for e in drift] == [
+        (FieldStep("dscp"), Set(drift[0].path, 9, 30))
+    ]
     await save_module_before(client, target, "QOS", second, before=first, enforce=False)
     _, sent = updates(client)
     data = sent["_update"]["data"]
@@ -1222,6 +1229,7 @@ async def test_a_change_only_three_way_save_sends_the_intent_and_keeps_the_drift
         client, target, "QOS", second, before=second, enforce=False
     )
     assert replay.plan.rounds == ()
+    assert replay.drift["QOS"] == drift
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -1238,7 +1246,7 @@ async def test_a_three_way_save_reverts_drift_at_a_place_the_document_states(
     data = sent["_update"]["data"]
     assert (_dscp_in(data, "web"), _dscp_in(data, "voice")) == (12, 9)
     replay = await plan_module_before(client, target, "QOS", second, before=second)
-    assert replay.plan.rounds == ()
+    assert (replay.plan.rounds, replay.drift["QOS"]) == ((), ())
 
 
 @pytest.mark.parametrize("layer", LAYERS)

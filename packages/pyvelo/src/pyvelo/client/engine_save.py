@@ -51,7 +51,8 @@ from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.configuration import (
     Unit,
     edge_profile,
-    plan_configuration,
+    prepare_configuration,
+    scheduled,
 )
 from pyvelo.engine.contracts import RowPlan, plan_row
 from pyvelo.engine.draft import Draft, UnitKey, edit
@@ -65,6 +66,7 @@ from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
+from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
 from pyvelo.engine.secrets import DecryptRefused, SecretProvider, SecretRun
 from pyvelo.engine.segments import segment_numbers
@@ -502,8 +504,9 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
     row = _settings_read(loaded, units, documents, before, resets, enforce=enforce)
     roles = loaded.roles is not None and (not edge or "QOS" in documents)
     facts = loaded.facts if roles else replace(loaded.facts, hub_users={})
-    plan = plan_configuration(
-        "edge" if edge else "profile",
+    kind: Literal["edge", "profile"] = "edge" if edge else "profile"
+    prepared = prepare_configuration(
+        kind,
         loaded.configuration_id,
         units,
         documents,
@@ -513,14 +516,24 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
         before=before,
         stored_roles=(loaded.roles or {}) if roles else {},
         in_use=in_use,
-        enterprise_id=loaded.target.enterprise_id,
         reads={}
         if secrets is not None or row is None or row.read is None
         else {"deviceSettings": row.read},
         resets=resets,
         enforce=enforce,
     )
-    return ConfigurationPlan(plan, units, loaded.configuration_id, secrets)
+    if isinstance(prepared, Plan):
+        return ConfigurationPlan(
+            prepared, units, loaded.configuration_id, secrets=secrets
+        )
+    return ConfigurationPlan(
+        scheduled(prepared, kind, loaded.target.enterprise_id),
+        units,
+        loaded.configuration_id,
+        secrets=secrets,
+        repairs=prepared.repairs,
+        drift=prepared.drift,
+    )
 
 
 def _names_held(registry: ResolverRegistry) -> set[type]:
