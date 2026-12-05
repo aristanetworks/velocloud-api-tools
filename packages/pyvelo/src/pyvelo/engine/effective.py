@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Self
 
+from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine import layers
 from pyvelo.engine.inventory import LAN, MODELS, ROUTED, block_view
 from pyvelo.engine.json import (
@@ -435,6 +436,13 @@ def _without(value: dict[str, Json], *keys: str) -> dict[str, Json]:
     return {k: copy_json(v) for k, v in value.items() if k not in keys}
 
 
+def _matched_block(profile: dict[str, Json], model: str | None) -> Value:
+    held = profile.get(MODELS)
+    if not model or not is_dict(held):
+        return ABSENT
+    return held.get(families.block_key(model, held.keys()), ABSENT)
+
+
 def effective(
     root: Node, edge: Json, profile: Json | None, model: str | None
 ) -> Effective:
@@ -446,5 +454,8 @@ def effective(
     if not is_dict(seen):
         return Effective(copy_json(edge), origins)
     edge, seen = _without(edge, MODELS, _VPN), _without(seen, _VPN)
+    block = _matched_block(profile, model) if is_dict(profile) else ABSENT
+    if not isinstance(block, Absent) and not (is_dict(block) and ROUTED in block):
+        seen[ROUTED] = []
     value = _walk(root, edge, seen, _Here(Path(), origins), _MERGES)
     return Effective(value, origins)

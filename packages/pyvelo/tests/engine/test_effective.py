@@ -596,3 +596,18 @@ def test_an_inherited_parent_without_edge_subinterfaces_runs_the_profiles() -> N
     assert isinstance(seen.value, dict)
     assert seen.value["routedInterfaces"] == [_ge("GE3", subinterfaces=[sub])]
     assert seen.origin(at("routedInterfaces", 0, "subinterfaces", 0)) == "profile"
+
+
+def test_a_matched_block_without_a_routed_list_runs_no_routed_interfaces() -> None:
+    lan: dict[str, Json] = {"interfaces": []}
+    profile = _edge(models={"edge840": {"lan": lan}}, routedInterfaces=[_ge("GE9")])
+    nulled = _edge(models={"edge840": None}, routedInterfaces=[_ge("GE9")])
+
+    seen = effective(DS, {"segments": []}, profile, "edge840")
+    empty = effective(DS, {"segments": []}, nulled, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == []
+    assert seen.origin(at("routedInterfaces")) == "profile"
+    assert isinstance(empty.value, dict)
+    assert empty.value["routedInterfaces"] == []
