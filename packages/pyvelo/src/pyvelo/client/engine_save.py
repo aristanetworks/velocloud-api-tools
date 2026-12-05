@@ -40,23 +40,19 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import EdgeHubService
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
+from pyvelo.config.refusals import error_of
+from pyvelo.config.registry import (
+    IDENTITIES,
+    PRELOADED,
+    facts_of,
+    identity_named,
+    load_identity,
+    registry_for,
+)
+from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.identity import (
-    AddressGroupIdentity,
-    ApplicationIdentity,
-    HubIdentity,
-    HubService,
-    HubServiceNotFoundError,
     NetworkServiceIdentity,
-    ResolutionError,
     SegmentIdentity,
-    ServiceGroupIdentity,
 )
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.configuration import (
@@ -66,19 +62,14 @@ from pyvelo.engine.configuration import (
     plan_configuration,
 )
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
-from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, UnitKey, edit
 from pyvelo.engine.facts import (
-    ClusterFact,
     EdgeFact,
     Facts,
-    HubServiceFact,
-    SegmentFact,
-    ServiceFact,
 )
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, whole
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, whole
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
@@ -90,19 +81,6 @@ from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
-
-IDENTITIES: Final[tuple[type, ...]] = (
-    SegmentIdentity,
-    AddressGroupIdentity,
-    ServiceGroupIdentity,
-    ApplicationIdentity,
-    HubIdentity,
-    NetworkServiceIdentity,
-)
-
-
-def _identity_named(text: object) -> type | None:
-    return next((cls for cls in IDENTITIES if cls.__name__ == text), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,96 +125,14 @@ async def _read(
     return config, config
 
 
+def _configuration_id(config: _Configuration) -> int | None:
+    return None if config.id_ is MISSING else config.id_
+
+
 def _module(config: _Configuration, name: str) -> AnyStoredModule | None:
     if config.modules is MISSING:
         return None
     return next((m for m in config.modules if m.name == name), None)
-
-
-def _registry(
-    client: VcoClientProtocol, target: ModuleTarget, own: _Configuration
-) -> ResolverRegistry:
-    registry = ResolverRegistry()
-    registry.register(SegmentResolver(client))
-    registry.register(AddressGroupResolver(client))
-    registry.register(ServiceGroupResolver(client))
-    registry.register(ApplicationResolver(client))
-    registry.register(HubResolver(client))
-    registry.register(NetworkServiceResolver(client))
-    registry.set_context(
-        ResolverContext(
-            enterprise_id=target.enterprise_id,
-            edge_id=target.edge_id,
-            configuration_id=None if own.id_ is MISSING else own.id_,
-        )
-    )
-    return registry
-
-
-async def _load(registry: ResolverRegistry, identity: type) -> None:
-    context = registry.current_context
-    resolver = registry.resolver_for(identity)
-    if context is None or resolver is None:
-        raise LookupError(f"no {identity.__name__} resolver to load")
-    await resolver.load(context)
-
-
-def hub_service_facts(
-    table: HubServiceTable,
-) -> dict[tuple[int, str], HubServiceFact]:
-    """The services of *table* by segment object ID and the hub's own logical ID."""
-    found: dict[tuple[int, str], HubServiceFact] = {}
-    for service in table.services():
-        if service.segment_object_id is None or service.data_logical_id is None:
-            continue
-        key = (service.segment_object_id, str(service.data_logical_id))
-        _ = found.setdefault(key, _hub_fact(service))
-    return found
-
-
-def hub_services_by_id(
-    table: HubServiceTable,
-) -> dict[tuple[int, str], HubServiceFact]:
-    """Every service of *table* by segment object ID and its own logical ID."""
-    found: dict[tuple[int, str], HubServiceFact] = {}
-    for service in table.services():
-        if service.segment_object_id is not None:
-            key = (service.segment_object_id, str(service.logical_id))
-            _ = found.setdefault(key, _hub_fact(service))
-    return found
-
-
-def _hub_fact(service: HubService) -> HubServiceFact:
-    return HubServiceFact(
-        service.object_id, str(service.logical_id), service.kind, service.name
-    )
-
-
-def facts_of(registry: ResolverRegistry, hubs: HubServiceTable) -> Facts:
-    """The facts the registry has loaded, and the hub services of *hubs*."""
-    hub_ids = registry.identities(HubIdentity)
-    return Facts(
-        segments={
-            s.segment_id: SegmentFact(s.object_id, s.name, str(s.logical_id))
-            for s in registry.identities(SegmentIdentity)
-        },
-        services={
-            str(s.logical_id): ServiceFact(s.object_id, s.type_)
-            for s in registry.identities(NetworkServiceIdentity)
-        },
-        edges={
-            str(h.logical_id): EdgeFact(h.edge_id, h.name)
-            for h in hub_ids
-            if h.kind == "edge" and h.edge_id is not None
-        },
-        clusters={
-            str(h.logical_id): ClusterFact(h.cluster_id, h.name)
-            for h in hub_ids
-            if h.kind == "cluster" and h.cluster_id is not None
-        },
-        hub_services=hub_service_facts(hubs),
-        hub_services_by_id=hub_services_by_id(hubs),
-    )
 
 
 def _refs_read(stored: AnyStoredModule) -> dict[str, Json]:
@@ -260,7 +156,7 @@ class _Basis:
 async def _basis(
     registry: ResolverRegistry, stored: AnyStoredModule, profile: _Configuration
 ) -> _Basis:
-    await _load(registry, SegmentIdentity)
+    await load_identity(registry, SegmentIdentity)
     settings = _module(profile, "deviceSettings")
     hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
     return _Basis(registry, stored, _refs_read(stored), hubs)
@@ -277,11 +173,11 @@ async def _loaded_for(
     registry: ResolverRegistry, loaded: set[type], rule: str, data: Mapping[str, Json]
 ) -> bool:
     """Load the identity a ``names`` refusal lacks, once; whether one was loaded."""
-    identity = _identity_named(data.get("identity"))
+    identity = identity_named(data.get("identity"))
     if rule != "names" or identity is None or identity in loaded:
         return False
     loaded.add(identity)
-    await _load(registry, identity)
+    await load_identity(registry, identity)
     return True
 
 
@@ -317,76 +213,6 @@ async def _row(  # noqa: PLR0913 (the document, what it is read against, how it 
                 raise
 
 
-def _unknown_service(key: RowKey) -> ResolutionError:
-    return ResolutionError(
-        name=key.logical_id,
-        identity_type=NetworkServiceIdentity,
-        candidates=[],
-        message=(
-            f"The VCO has no network service with logical ID {key.logical_id}, "
-            f"so the {key.ref} row it goes with cannot be added."
-        ),
-    )
-
-
-def _unknown_segment(key: RowKey) -> ResolutionError:
-    return ResolutionError(
-        name=str(key.segment_id),
-        identity_type=SegmentIdentity,
-        candidates=[],
-        message=(
-            f"The VCO has no segment with segment ID {key.segment_id}, "
-            f"so the {key.ref} row it goes with cannot be added."
-        ),
-    )
-
-
-def _wrong_type(found: Finding) -> ResolutionError:
-    wanted, held = found.data.get("wanted"), found.data.get("found")
-    return ResolutionError(
-        name=str(held),
-        identity_type=NetworkServiceIdentity,
-        candidates=[],
-        message=(
-            f"The row names a service of type {held!r}, and it wants a service "
-            f"of type {wanted!r}."
-        ),
-        wanted=str(wanted),
-    )
-
-
-def _hub_named(value: Json, logical_id: str) -> str | None:
-    if is_dict(value):
-        held, name = value.get("logicalId"), value.get("name")
-        if isinstance(held, str) and held.lower() == logical_id:
-            return name if isinstance(name, str) and name else None
-        return next(
-            (n for below in value.values() if (n := _hub_named(below, logical_id))),
-            None,
-        )
-    if is_list(value):
-        return next(
-            (n for below in value if (n := _hub_named(below, logical_id))), None
-        )
-    return None
-
-
-def _error_of(found: Finding, payload: Json) -> ResolutionError:
-    data = found.data
-    if found.rule == "hub_service_missing":
-        hub = str(data.get("hub"))
-        return HubServiceNotFoundError(
-            hub=_hub_named(payload, hub) or hub,
-            segment=str(data.get("segment")),
-        )
-    if found.rule == "wrong_service_type":
-        return _wrong_type(found)
-    ref, value = str(data.get("ref")), data.get("value")
-    if isinstance(value, int):
-        return _unknown_segment(RowKey(ref, "", value))
-    return _unknown_service(RowKey(ref, str(value), -1))
-
-
 def _wants_services(row: RowPlan) -> bool:
     return any(
         f.rule in {"unknown_referent", "wrong_service_type"}
@@ -404,15 +230,15 @@ async def _checked_rows(
     if not (planned.added or planned.removed):
         return row
     if _wants_services(row) and not basis.registry.identities(NetworkServiceIdentity):
-        await _load(basis.registry, NetworkServiceIdentity)
+        await load_identity(basis.registry, NetworkServiceIdentity)
         row = await again()
     refused = refusals(row.findings)
     if refused:
-        raise _error_of(refused[0], row.payload)
+        raise error_of(refused[0], row.payload)
     return row
 
 
-async def plan_module_document(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
+async def _plan_module_document(  # noqa: PLR0913 (each argument is an option of the plan)  # pyright: ignore[reportUnusedFunction] (module-level tests call it)
     client: VcoClientProtocol,
     target: ModuleTarget,
     module: str,
@@ -434,7 +260,7 @@ async def plan_module_document(  # noqa: PLR0913 (a public operation: each argum
     held: Value = ABSENT if inherited is None else cast("Json", inherited.raw_data)
     if edge and module == "deviceSettings":
         held = edge_profile(module, held, await _model(client, target))
-    registry = _registry(client, target, own)
+    registry = registry_for(client, target, _configuration_id(own))
     layer = "edge" if edge else "profile"
     basis = await _basis(registry, stored, profile)
     ctx = Context(
@@ -454,7 +280,7 @@ async def plan_module_document(  # noqa: PLR0913 (a public operation: each argum
     return SlicePlan(row, stored)
 
 
-async def save_module_document(  # noqa: PLR0913 (a public operation: each argument is an option of the save)
+async def _save_module_document(  # noqa: PLR0913 (each argument is an option of the save)  # pyright: ignore[reportUnusedFunction] (module-level tests call it)
     client: VcoClientProtocol,
     target: ModuleTarget,
     module: str,
@@ -681,29 +507,15 @@ async def _model(client: VcoClientProtocol, target: ModuleTarget) -> str | None:
     return found.model_number if isinstance(found.model_number, str) else None
 
 
-async def _loaded(registry: ResolverRegistry, identity: type) -> None:
-    try:
-        await _load(registry, identity)
-    except Exception:  # noqa: BLE001 (a referent the VCO cannot list is refused where it is named)
-        return
-
-
-_PRELOADED: Final[tuple[type, ...]] = (
-    SegmentIdentity,
-    HubIdentity,
-    NetworkServiceIdentity,
-)
-
-
 async def _planning_names(
     client: VcoClientProtocol,
     target: ModuleTarget,
     own: _Configuration,
     profile: _Configuration,
 ) -> tuple[ResolverRegistry, Facts]:
-    registry = _registry(client, target, own)
-    for identity in _PRELOADED:
-        await _loaded(registry, identity)
+    registry = registry_for(client, target, _configuration_id(own))
+    for identity in PRELOADED:
+        await load_identity(registry, identity, swallow=True)
     settings = _module(profile, "deviceSettings")
     hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
     return registry, facts_of(registry, hubs)
@@ -900,7 +712,7 @@ def _names_held(registry: ResolverRegistry) -> set[type]:
         identity
         for identity in IDENTITIES
         if (found := registry.resolver_for(identity)) is not None and found.loaded
-    } | set(_PRELOADED)
+    } | set(PRELOADED)
 
 
 async def names_for(loaded: Loaded, planned: ConfigurationPlan) -> bool:
@@ -1177,27 +989,3 @@ async def plan_draft(
     return await plan_configuration_document(
         client, target, draft.documents(), in_use=in_use
     )
-
-
-_SENT_DRAFTS = frozenset({"QOS", "firewall"})
-
-
-async def save_draft(
-    client: VcoClientProtocol, target: ModuleTarget, draft: ConfigurationDraft
-) -> SaveResult | None:
-    """Write the one QoS or firewall module a draft changed; ``None`` if none."""
-    documents = draft.documents()
-    if len(documents) > 1:
-        raise ValueError(
-            f"the draft changes {sorted(documents)}: plan_draft plans a change of"
-            " several modules, and only a change of one module is sent"
-        )
-    if not documents:
-        return None
-    ((module, document),) = documents.items()
-    if module not in _SENT_DRAFTS:
-        raise ValueError(
-            f"the draft changes {module}: plan_draft plans it, and drafts of"
-            f" {module} are planned but not yet sent"
-        )
-    return await save_module_document(client, target, module, document)

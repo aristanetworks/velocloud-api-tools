@@ -14,10 +14,7 @@ from engine_save_support import (
     world,
 )
 from hub_helpers import HUB_A
-from pyvelo.client.engine_save import (
-    plan_configuration_document,
-    save_module_document,
-)
+from pyvelo.client.engine_save import plan_configuration_document
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
@@ -27,6 +24,7 @@ from pyvelo.client.plan_send import (
     UnsentValues,
     send_plan,
 )
+from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
@@ -436,6 +434,19 @@ async def test_a_save_stopped_after_an_enable_finishes_without_a_second_enable()
     assert replayed.plan.rounds == ()
 
 
+async def pipeline_save(
+    client: MockVcoClient, target: ModuleTarget, module: str, document: Json
+) -> SaveResult:
+    pipeline = ConfigPipeline(client)
+    state = await (
+        pipeline.load(target.edge_id)
+        if target.edge_id is not None
+        else pipeline.load_profile(cast("int", target.profile_id))
+    )
+    state = await pipeline.apply(state, document, at=module)
+    return await pipeline.save(state)
+
+
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @pytest.mark.parametrize(
     ("module", "document"),
@@ -445,11 +456,11 @@ async def test_a_save_stopped_after_an_enable_finishes_without_a_second_enable()
     ],
     ids=["firewall", "QOS"],
 )
-async def test_save_module_document_sends_through_send_plan(
+async def test_a_pipeline_save_sends_through_send_plan(
     layer: str, module: str, document: Json
 ) -> None:
     client = world()
-    result = await save_module_document(client, TARGETS[layer], module, document)
+    result = await pipeline_save(client, TARGETS[layer], module, document)
     assert result.ok
     assert all_held(result)
     (guard, (method, update)) = [
@@ -461,7 +472,7 @@ async def test_save_module_document_sends_through_send_plan(
     assert method == UPDATE
     assert update["id"] == MODULE_IDS[layer, module]
     assert update["returnData"] is True
-    replay = await save_module_document(client, TARGETS[layer], module, document)
+    replay = await pipeline_save(client, TARGETS[layer], module, document)
     assert replay.sent == ()
     assert replay.ok
 

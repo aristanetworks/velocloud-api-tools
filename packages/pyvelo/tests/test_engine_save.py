@@ -38,19 +38,18 @@ from hub_helpers import CLUSTER, HUB_A, HUB_B, backhaul_entry, backhaul_rule
 from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
-    IDENTITIES,
     SlicePlan,
-    _identity_named,  # pyright: ignore[reportPrivateUsage]
-    _unknown_segment,  # pyright: ignore[reportPrivateUsage]
+    _plan_module_document,  # pyright: ignore[reportPrivateUsage]
+    _save_module_document,  # pyright: ignore[reportPrivateUsage]
     edit_configuration,
     plan_configuration_document,
-    plan_module_document,
-    save_module_document,
 )
 from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+from pyvelo.config.refusals import _unknown_segment  # pyright: ignore[reportPrivateUsage]
+from pyvelo.config.registry import IDENTITIES, identity_named
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
@@ -161,7 +160,7 @@ SCENARIOS = [
 async def test_a_document_saves_in_one_write(scenario: Scenario) -> None:
     client = world()
     target = TARGETS[scenario.layer]
-    await save_module_document(client, target, scenario.module, scenario.document)
+    await _save_module_document(client, target, scenario.module, scenario.document)
     (sent,) = updates(client)
     assert sent["id"] == MODULE_IDS[scenario.layer, scenario.module]
     data = stored_data(client, scenario.layer, scenario.module)
@@ -169,7 +168,7 @@ async def test_a_document_saves_in_one_write(scenario: Scenario) -> None:
     rules = global_rules(data, scenario.key)
     assert [r["name"] for r in rules] == scenario.names
     if scenario.idempotent:
-        replay = await plan_module_document(
+        replay = await _plan_module_document(
             client, target, scenario.module, scenario.document
         )
         assert not replay.row.changed
@@ -193,10 +192,10 @@ async def test_an_edge_module_that_lacks_a_profile_segment_gets_the_empty_entry(
     module: str,
 ) -> None:
     client = world()
-    await save_module_document(client, TARGETS["edge"], module, a_change(module))
+    await _save_module_document(client, TARGETS["edge"], module, a_change(module))
     data = stored_data(client, "edge", module)
     assert [s["segment"]["name"] for s in data["segments"]] == [GLOBAL_NAME, "Guest"]
-    replay = await plan_module_document(
+    replay = await _plan_module_document(
         client, TARGETS["edge"], module, a_change(module)
     )
     assert not replay.row.changed
@@ -207,8 +206,8 @@ async def test_a_business_policy_rule_added_after_another_is_saved_once(
     layer: str,
 ) -> None:
     client = world()
-    first = await save_module_document(client, TARGETS[layer], "QOS", ADD_DOCUMENT)
-    second = await save_module_document(client, TARGETS[layer], "QOS", ADD_DOCUMENT)
+    first = await _save_module_document(client, TARGETS[layer], "QOS", ADD_DOCUMENT)
+    second = await _save_module_document(client, TARGETS[layer], "QOS", ADD_DOCUMENT)
     assert (len(first.sent), second.sent) == (1, ())
     assert len(updates(client)) == 1
 
@@ -217,12 +216,12 @@ async def test_a_business_policy_rule_added_after_another_is_saved_once(
 async def test_a_changed_rule_the_vco_gives_a_new_id_is_held(layer: str) -> None:
     client = world(issue_rule_ids=True)
     document = a_change("firewall")
-    write = await save_module_document(client, TARGETS[layer], "firewall", document)
+    write = await _save_module_document(client, TARGETS[layer], "firewall", document)
     assert write.ok
     assert write.server_changes == {}
     rules = global_rules(stored_data(client, layer, "firewall"), "outbound")
     assert rules[1]["ruleLogicalId"] != firewall_rule("b", "b")["ruleLogicalId"]
-    replay = await plan_module_document(client, TARGETS[layer], "firewall", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "firewall", document)
     assert not replay.row.changed
 
 
@@ -231,7 +230,7 @@ async def test_a_segment_named_in_a_document_is_found_by_loading_the_names() -> 
     document = in_global(
         "outbound", {"c": {"action": {"allow_or_deny": "deny"}, "match": {}}}
     )
-    planned = await plan_module_document(client, TARGETS["edge"], "firewall", document)
+    planned = await _plan_module_document(client, TARGETS["edge"], "firewall", document)
     names = [
         name for name, _ in client.calls if name == "get_enterprise_network_segments"
     ]
@@ -270,7 +269,7 @@ async def test_a_name_that_needs_another_resolver_loads_it_once(
             }
         },
     )
-    planned = await plan_module_document(
+    planned = await _plan_module_document(
         client, TARGETS["profile"], "firewall", document
     )
     assert len(asked) == 1
@@ -297,7 +296,7 @@ async def test_a_name_the_loaded_names_lack_is_refused_as_names(
         },
     )
     with pytest.raises(DocumentError) as raised:
-        await plan_module_document(client, TARGETS["profile"], "firewall", document)
+        await _plan_module_document(client, TARGETS["profile"], "firewall", document)
     assert raised.value.rule == "names"
 
 
@@ -360,7 +359,7 @@ async def test_a_configuration_plan_refuses_a_name_the_loaded_names_lack(
 
 @pytest.mark.parametrize("identity", IDENTITIES)
 def test_a_names_refusal_names_the_identity_the_adapter_loads(identity: type) -> None:
-    assert _identity_named(identity.__name__) is identity
+    assert identity_named(identity.__name__) is identity
 
 
 SERVICE = HUB_SERVICE.logical_id
@@ -461,7 +460,7 @@ async def test_the_last_use_of_a_hub_deleted_sends_the_refs_without_its_row(
     layer: str, case: str
 ) -> None:
     client = backhaul_world()
-    write = await save_module_document(
+    write = await _save_module_document(
         client, TARGETS[layer], "QOS", BACKHAUL_CASES[case]
     )
     assert BACKHAUL_REF not in sent_refs(client)
@@ -478,7 +477,7 @@ async def test_a_hub_entry_added_in_a_rule_sends_the_row_the_data_difference_giv
         BACKHAUL_CASES["a_rule_with_entries_deleted"],
         in_global("rules", {"more": _new_hub_rule()}),
     ):
-        write = await save_module_document(client, TARGETS[layer], "QOS", document)
+        write = await _save_module_document(client, TARGETS[layer], "QOS", document)
     configuration_id, module_id = CONFIGURATIONS[layer]
     assert sent_refs(client)[BACKHAUL_REF] == [
         {
@@ -495,7 +494,7 @@ async def test_a_hub_entry_added_in_a_rule_sends_the_row_the_data_difference_giv
 
 async def test_a_default_rules_backhaul_entry_sends_its_row() -> None:
     client = backhaul_world()
-    await save_module_document(
+    await _save_module_document(
         client, TARGETS["profile"], "QOS", BACKHAUL_CASES["a_rule_with_entries_deleted"]
     )
     assert stored_keys(client, "profile", BACKHAUL_REF) == []
@@ -507,7 +506,7 @@ async def test_a_default_rules_backhaul_entry_sends_its_row() -> None:
             )
         },
     )
-    await save_module_document(client, TARGETS["profile"], "QOS", document)
+    await _save_module_document(client, TARGETS["profile"], "QOS", document)
     assert stored_keys(client, "profile", BACKHAUL_REF) == [(SERVICE, GLOBAL[3])]
 
 
@@ -530,14 +529,14 @@ async def test_a_module_whose_rows_disagree_with_its_data_saves_an_unrelated_edi
         edge_qos_refs={NSD: orphan},
     )
     document = in_global("rules", {"web": {"match": {"dscp": 9}}})
-    planned = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    planned = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert {note.names for note in planned.findings} == {
         (BACKHAUL_REF, SERVICE),
         (NSD, NSD_GATEWAY.logical_id),
     }
     assert not planned.row.rows.added
     assert not planned.row.rows.removed
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     assert stored_keys(client, layer, NSD) == [(NSD_GATEWAY.logical_id, GLOBAL[3])]
     assert stored_keys(client, layer, BACKHAUL_REF) == []
     rules = global_rules(stored_data(client, layer, "QOS"), "rules")
@@ -555,7 +554,7 @@ async def test_a_row_read_twice_is_a_warning_the_caller_of_a_module_plan_sees(
         edge_qos_refs={BACKHAUL_REF: [row, copy.deepcopy(row)]},
     )
     document = in_global("rules", {"web": {"match": {"dscp": 9}}})
-    planned = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    planned = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     repeated = [f for f in planned.findings if f.rule == "rows_repeated"]
     assert [(f.severity, f.data) for f in repeated] == [
         ("warning", {"ref": BACKHAUL_REF, "logical_id": SERVICE})
@@ -571,7 +570,7 @@ async def test_a_target_changed_swaps_the_rows_and_a_shared_row_stays(
         "one": copy.deepcopy(_css_rule(CSS)),
         "two": copy.deepcopy(_css_rule(CSS)),
     }
-    await save_module_document(client, TARGETS[layer], "QOS", in_global("rules", both))
+    await _save_module_document(client, TARGETS[layer], "QOS", in_global("rules", both))
     assert stored_keys(client, layer, DATA_CENTER) == [(CSS.logical_id, GLOBAL[3])]
     other = Service("css-two", CSS.logical_id.replace("01", "05"), 705, CSS.type_)
     client.store.add_object(
@@ -582,12 +581,12 @@ async def test_a_target_changed_swaps_the_rows_and_a_shared_row_stays(
     )
     first = _css_rule(other)["action"][CLOUD_ROUTE]["routeCfg"]
     move = {"one": {"action": {CLOUD_ROUTE: {"routeCfg": first}}}}
-    await save_module_document(client, TARGETS[layer], "QOS", in_global("rules", move))
+    await _save_module_document(client, TARGETS[layer], "QOS", in_global("rules", move))
     assert stored_keys(client, layer, DATA_CENTER) == sorted(
         [(CSS.logical_id, GLOBAL[3]), (other.logical_id, GLOBAL[3])]
     )
     move_back = {"two": {"action": {CLOUD_ROUTE: {"routeCfg": first}}}}
-    await save_module_document(
+    await _save_module_document(
         client, TARGETS[layer], "QOS", in_global("rules", move_back)
     )
     assert stored_keys(client, layer, DATA_CENTER) == [(other.logical_id, GLOBAL[3])]
@@ -602,7 +601,7 @@ async def test_a_change_beside_the_backhaul_and_a_plain_rule_are_saved(
         "rules",
         {"hubbed": {"match": {"dscp": 7}}, "plain": _new_qos_rule()},
     )
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     rules = global_rules(stored_data(client, layer, "QOS"), "rules")
     assert [r["name"] for r in rules] == ["voice", "web", "hubbed", "plain"]
     assert stored_keys(client, layer, BACKHAUL_REF) == [(SERVICE, GLOBAL[3])]
@@ -622,7 +621,7 @@ async def test_a_rule_to_a_service_added_and_deleted_sends_the_row_and_drops_it(
 ) -> None:
     rule, name, service = SERVICE_RULES[kind]
     client = service_world()
-    write = await save_module_document(
+    write = await _save_module_document(
         client,
         TARGETS[layer],
         "QOS",
@@ -640,7 +639,7 @@ async def test_a_rule_to_a_service_added_and_deleted_sends_the_row_and_drops_it(
     ]
     assert stored_keys(client, layer, name) == [(service.logical_id, GLOBAL[3])]
     assert write.ok
-    replay = await plan_module_document(
+    replay = await _plan_module_document(
         client,
         TARGETS[layer],
         "QOS",
@@ -648,7 +647,7 @@ async def test_a_rule_to_a_service_added_and_deleted_sends_the_row_and_drops_it(
     )
     assert not replay.row.changed
     assert replay.findings == ()
-    write = await save_module_document(
+    write = await _save_module_document(
         client, TARGETS[layer], "QOS", in_global("rules", {"fresh": {"_op": "delete"}})
     )
     assert name not in sent_refs(client)
@@ -663,7 +662,7 @@ async def test_a_new_web_security_rule_sends_no_row_and_the_second_plan_is_uncha
     client = service_world()
     rule = _css_rule(WEB)
     document = in_global("rules", {"fresh": rule})
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     assert WSS not in sent_refs(client)
     configuration_id, module_id = CONFIGURATIONS[layer]
     row = {
@@ -674,7 +673,7 @@ async def test_a_new_web_security_rule_sends_no_row_and_the_second_plan_is_uncha
         "segmentObjectId": GLOBAL[3],
     }
     client.store.rows[MODULE_IDS[layer, "QOS"]].setdefault("refs", {})[WSS] = row
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
     assert replay.findings == ()
     assert len(updates(client)) == 1
@@ -705,7 +704,7 @@ async def test_a_rule_given_by_its_choices_alone_is_saved_complete_in_one_write(
 ) -> None:
     client = world()
     document = _choices_document(network_service="multipath", priority="high")
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     (sent,) = updates(client)
     rule = _fresh_rule(client, layer)
     assert sent["_update"]["data"] == stored_data(client, layer, "QOS")
@@ -728,8 +727,8 @@ async def test_the_second_plan_of_a_rule_given_by_its_choices_changes_nothing(
 ) -> None:
     client = world()
     document = _choices_document(network_service="multipath", priority="high")
-    await save_module_document(client, TARGETS[layer], "QOS", document)
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
     assert len(updates(client)) == 1
 
@@ -740,9 +739,9 @@ async def test_direct_sets_the_cloud_route_and_keeps_the_outer_tags(
 ) -> None:
     client = world()
     first = _choices_document(network_service="multipath", priority="high")
-    await save_module_document(client, TARGETS[layer], "QOS", first)
+    await _save_module_document(client, TARGETS[layer], "QOS", first)
     direct = _later(network_service="direct")
-    await save_module_document(client, TARGETS[layer], "QOS", direct)
+    await _save_module_document(client, TARGETS[layer], "QOS", direct)
     assert len(updates(client)) == 2
     action = _fresh_rule(client, layer)["action"]
     assert action[CLOUD]["routePolicy"] == "direct"
@@ -751,14 +750,14 @@ async def test_direct_sets_the_cloud_route_and_keeps_the_outer_tags(
     for name in ROUTE_ACTIONS:
         assert action[name]["routePolicy"] == "auto"
     assert action["QoS"]["txScheduler"]["priority"] == "high"
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", direct)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", direct)
     assert not replay.row.changed
 
 
 @pytest.mark.parametrize("layer", LAYERS)
 async def test_multipath_after_direct_fills_the_tags_again(layer: str) -> None:
     client = world()
-    await save_module_document(
+    await _save_module_document(
         client,
         TARGETS[layer],
         "QOS",
@@ -767,7 +766,7 @@ async def test_multipath_after_direct_fills_the_tags_again(layer: str) -> None:
     action = _fresh_rule(client, layer)["action"]
     assert action[CLOUD]["routePolicy"] == "direct"
     assert action[CLOUD]["linkOuterDscpTag"] is None
-    await save_module_document(
+    await _save_module_document(
         client, TARGETS[layer], "QOS", _later(network_service="multipath")
     )
     action = _fresh_rule(client, layer)["action"]
@@ -784,12 +783,12 @@ async def test_conditional_backhaul_beside_direct_sets_both_flags(
     flag = word == "true"
     client = world()
     document = _choices_document(network_service="direct", conditional_backhaul=flag)
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     action = _fresh_rule(client, layer)["action"]
     assert action["allowConditionalBh"] is flag
     assert action["userDisableConditionalBh"] is (not flag)
     assert action[CLOUD]["routePolicy"] == "direct"
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
 
 
@@ -798,13 +797,13 @@ async def test_a_conditional_backhaul_added_to_a_stored_direct_rule_sets_the_fla
     layer: str,
 ) -> None:
     client = world()
-    await save_module_document(
+    await _save_module_document(
         client,
         TARGETS[layer],
         "QOS",
         _choices_document(network_service="direct", priority="low"),
     )
-    await save_module_document(
+    await _save_module_document(
         client, TARGETS[layer], "QOS", _later(conditional_backhaul=True)
     )
     action = _fresh_rule(client, layer)["action"]
@@ -819,7 +818,7 @@ async def test_a_conditional_backhaul_without_a_network_service_is_refused(
     layer: str,
 ) -> None:
     client = world()
-    saved = await save_module_document(
+    saved = await _save_module_document(
         client,
         TARGETS[layer],
         "QOS",
@@ -839,7 +838,7 @@ async def test_a_choice_on_a_rule_to_a_data_center_service_is_refused(
         "rules",
         {FRESH: {"match": {"dip": "dc:service"}, "network_service": "direct"}},
     )
-    saved = await save_module_document(client, TARGETS[layer], "QOS", document)
+    saved = await _save_module_document(client, TARGETS[layer], "QOS", document)
     (refused,) = refusals(saved.findings)
     assert refused.rule == "choice_unsupported"
     assert updates(client) == []
@@ -871,7 +870,7 @@ async def test_a_rule_given_a_backhaul_choice_alone_is_saved_in_one_write_with_i
     value, name, service = BACKHAUL_TARGETS[kind]
     client = service_world()
     document = _choices_document(network_service=copy.deepcopy(value))
-    write = await save_module_document(client, TARGETS[layer], "QOS", document)
+    write = await _save_module_document(client, TARGETS[layer], "QOS", document)
     (sent,) = updates(client)
     rule = _fresh_rule(client, layer)
     assert sent["_update"]["data"] == stored_data(client, layer, "QOS")
@@ -899,11 +898,11 @@ async def test_the_second_plan_of_a_backhaul_choice_changes_nothing(
     value, name, service = BACKHAUL_TARGETS[kind]
     client = service_world()
     document = _choices_document(network_service=copy.deepcopy(value))
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     if kind == "web":
         stored = client.store.rows[MODULE_IDS[layer, "QOS"]]
         stored.setdefault("refs", {})[name] = _row_of(layer, name, service)
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
     assert replay.findings == ()
     assert len(updates(client)) == 1
@@ -917,11 +916,11 @@ async def test_a_switch_from_a_backhaul_target_to_direct_removes_its_row(
     value, name, service = BACKHAUL_TARGETS[kind]
     client = service_world()
     first = _choices_document(network_service=copy.deepcopy(value))
-    await save_module_document(client, TARGETS[layer], "QOS", first)
+    await _save_module_document(client, TARGETS[layer], "QOS", first)
     if kind == "web":
         stored = client.store.rows[MODULE_IDS[layer, "QOS"]]
         stored.setdefault("refs", {})[name] = _row_of(layer, name, service)
-    await save_module_document(
+    await _save_module_document(
         client, TARGETS[layer], "QOS", _later(network_service="direct")
     )
     rule = _fresh_rule(client, layer)
@@ -972,7 +971,7 @@ async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_c
 ) -> None:
     value, name, service = BACKHAUL_TARGETS[kind]
     client = service_world()
-    await save_module_document(
+    await _save_module_document(
         client, TARGETS[layer], "QOS", _choices_document(network_service="direct")
     )
     before = stored_data(client, layer, "QOS")
@@ -980,7 +979,7 @@ async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_c
     if kind == "css":
         match["ipVersion"] = "IPv4"
     later = _later(match=match, network_service=copy.deepcopy(value))
-    await save_module_document(client, TARGETS[layer], "QOS", later)
+    await _save_module_document(client, TARGETS[layer], "QOS", later)
     sent = _sent_data(client)
     assert sent == stored_data(client, layer, "QOS")
     fresh = _fresh_rule(client, layer)
@@ -1012,7 +1011,7 @@ async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_c
     assert body["network_service"] == value
     assert body["match"] == match
     assert "action" not in body
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", later)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", later)
     assert not replay.row.changed
 
 
@@ -1024,7 +1023,7 @@ async def test_a_switch_from_a_css_rule_to_an_nsd_sends_its_row_and_its_choice(
     service, policy = NSD_TARGETS[kind]
     value, css_ref, css = BACKHAUL_TARGETS["css"]
     client = service_world()
-    await save_module_document(
+    await _save_module_document(
         client,
         TARGETS[layer],
         "QOS",
@@ -1032,7 +1031,7 @@ async def test_a_switch_from_a_css_rule_to_an_nsd_sends_its_row_and_its_choice(
     )
     before = stored_data(client, layer, "QOS")
     later = _later(match={"nsd": service.name})
-    await save_module_document(client, TARGETS[layer], "QOS", later)
+    await _save_module_document(client, TARGETS[layer], "QOS", later)
     sent = _sent_data(client)
     assert sent == stored_data(client, layer, "QOS")
     rule = _fresh_rule(client, layer)
@@ -1060,7 +1059,7 @@ async def test_a_switch_from_a_css_rule_to_an_nsd_sends_its_row_and_its_choice(
     action = body.get("action", {})
     assert not set(action) - {"allowConditionalBh", "userDisableConditionalBh", CLOUD}
     assert action.get(CLOUD, {}) == {"routePolicy": "gateway"}
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", later)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", later)
     assert not replay.row.changed
 
 
@@ -1077,7 +1076,7 @@ async def test_a_hub_entry_with_no_service_is_refused_naming_the_hub_by_its_name
     }
     document = in_global("rules", {FRESH: rule})
     with pytest.raises(HubServiceNotFoundError) as raised:
-        _ = await plan_module_document(client, TARGETS[layer], "QOS", document)
+        _ = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert raised.value.hub == HUB_A.name
 
 
@@ -1104,7 +1103,7 @@ async def test_a_rule_given_its_nsd_alone_is_saved_in_one_write_with_its_row(
 ) -> None:
     service, policy = NSD_TARGETS[kind]
     client = service_world()
-    write = await save_module_document(
+    write = await _save_module_document(
         client, TARGETS[layer], "QOS", _nsd_document(service)
     )
     (sent,) = updates(client)
@@ -1134,8 +1133,8 @@ async def test_the_second_plan_of_an_nsd_rule_changes_nothing(
     service, _ = NSD_TARGETS[kind]
     client = service_world()
     document = _nsd_document(service)
-    await save_module_document(client, TARGETS[layer], "QOS", document)
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert not replay.row.changed
     assert replay.findings == ()
     assert len(updates(client)) == 1
@@ -1146,8 +1145,8 @@ async def test_the_second_plan_of_an_nsd_rule_changes_nothing(
 async def test_deleting_an_nsd_rule_removes_its_row(layer: str, kind: str) -> None:
     service, _ = NSD_TARGETS[kind]
     client = service_world()
-    await save_module_document(client, TARGETS[layer], "QOS", _nsd_document(service))
-    await save_module_document(
+    await _save_module_document(client, TARGETS[layer], "QOS", _nsd_document(service))
+    await _save_module_document(
         client, TARGETS[layer], "QOS", in_global("rules", {FRESH: {"_op": "delete"}})
     )
     assert len(updates(client)) == 2
@@ -1163,12 +1162,12 @@ async def test_a_swap_of_two_policy_rule_names_by_their_ids_saves_once_and_then_
     client = world(issue_rule_ids=True, qos_rules=(web, mail))
     ids = {web["ruleLogicalId"]: "Mail", mail["ruleLogicalId"]: "Web"}
     document = in_global("rules", {id_: {"name": name} for id_, name in ids.items()})
-    await save_module_document(client, TARGETS[layer], "QOS", document)
+    await _save_module_document(client, TARGETS[layer], "QOS", document)
     assert len(updates(client)) == 1
     rules = global_rules(stored_data(client, layer, "QOS"), "rules")
     names = {r["ruleLogicalId"]: r["name"] for r in rules}
     assert {id_: names[id_] for id_ in ids} == ids
-    replay = await plan_module_document(client, TARGETS[layer], "QOS", document)
+    replay = await _plan_module_document(client, TARGETS[layer], "QOS", document)
     assert replay.row.changed is False
 
 
@@ -1176,7 +1175,7 @@ async def test_a_rule_selector_in_id_form_that_names_nothing_writes_nothing() ->
     client = world(issue_rule_ids=True)
     unknown = "99999999-9999-4999-8999-999999999999"
     document = in_global("rules", {unknown: {"priority": "low"}})
-    saved = await save_module_document(client, TARGETS["profile"], "QOS", document)
+    saved = await _save_module_document(client, TARGETS["profile"], "QOS", document)
     (refused,) = refusals(saved.findings)
     assert refused.rule == "no_item"
     assert updates(client) == []
@@ -1195,7 +1194,7 @@ async def test_a_module_never_renames_its_segment_entry_away_from_the_record(
     entry: dict[str, Any],
 ) -> None:
     client = world()
-    saved = await save_module_document(
+    saved = await _save_module_document(
         client, TARGETS["profile"], "QOS", {"segments": entry}
     )
     (refused,) = refusals(saved.findings)
@@ -1217,7 +1216,7 @@ async def _drifted(
 ) -> dict[str, Any]:
     nine = {"match": {"dscp": 9}}
     first = in_global("rules", {"web": nine, "voice": copy.deepcopy(nine)})
-    await save_module_document(client, target, "QOS", first)
+    await _save_module_document(client, target, "QOS", first)
     held = client.store.rows[MODULE_IDS[layer, "QOS"]]["data"]
     (voice,) = [r for r in global_rules(held, "rules") if r["name"] == "voice"]
     voice["match"]["dscp"] = 30
@@ -1233,19 +1232,19 @@ async def test_a_change_only_three_way_save_sends_the_intent_and_keeps_the_drift
     first = await _drifted(client, target, layer)
     second = copy.deepcopy(first)
     second["segments"][GLOBAL_NAME]["rules"]["web"] = {"match": {"dscp": 12}}
-    planned = await plan_module_document(
+    planned = await _plan_module_document(
         client, target, "QOS", second, before=first, enforce=False
     )
     assert [(e.path.steps[-1], e) for e in planned.drift] == [
         (FieldStep("dscp"), Set(planned.drift[0].path, 9, 30))
     ]
-    await save_module_document(
+    await _save_module_document(
         client, target, "QOS", second, before=first, enforce=False
     )
     _, sent = updates(client)
     data = sent["_update"]["data"]
     assert (_dscp_in(data, "web"), _dscp_in(data, "voice")) == (12, 30)
-    replay = await plan_module_document(
+    replay = await _plan_module_document(
         client, target, "QOS", second, before=second, enforce=False
     )
     assert replay.row.changed is False
@@ -1261,11 +1260,11 @@ async def test_a_three_way_save_reverts_drift_at_a_place_the_document_states(
     first = await _drifted(client, target, layer)
     second = copy.deepcopy(first)
     second["segments"][GLOBAL_NAME]["rules"]["web"] = {"match": {"dscp": 12}}
-    await save_module_document(client, target, "QOS", second, before=first)
+    await _save_module_document(client, target, "QOS", second, before=first)
     _, sent = updates(client)
     data = sent["_update"]["data"]
     assert (_dscp_in(data, "web"), _dscp_in(data, "voice")) == (12, 9)
-    replay = await plan_module_document(client, target, "QOS", second, before=second)
+    replay = await _plan_module_document(client, target, "QOS", second, before=second)
     assert (replay.row.changed, replay.drift) == (False, ())
 
 
@@ -1276,18 +1275,18 @@ async def test_a_reset_puts_an_unstated_field_back_without_the_document(
     client = world()
     target = TARGETS[layer]
     document = in_global("rules", {"web": {"match": {"proto": 6}}})
-    await save_module_document(client, target, "QOS", document)
+    await _save_module_document(client, target, "QOS", document)
     held = client.store.rows[MODULE_IDS[layer, "QOS"]]["data"]
     (web,) = [r for r in global_rules(held, "rules") if r["name"] == "web"]
     web["match"]["dscp"] = 30
     reset = parse_reset(
         "segments[*].rules[*].match.dscp", schema_of(MODULE_ROOTS["QOS"])
     )
-    unreset = await plan_module_document(
+    unreset = await _plan_module_document(
         client, target, "QOS", document, before=document
     )
     assert unreset.row.changed is False
-    await save_module_document(
+    await _save_module_document(
         client, target, "QOS", document, before=document, resets=(reset,)
     )
     _, sent = updates(client)
@@ -1710,7 +1709,7 @@ async def test_a_module_plan_restating_what_its_model_block_runs_changes_nothing
 ):
     client = _inheriting_ge3(_held_edge(world(), "edge510"))
     document: Any = {"routedInterfaces": {"GE3": {"natDirect": True}}}
-    planned = await plan_module_document(
+    planned = await _plan_module_document(
         client, TARGETS["edge"], "deviceSettings", document
     )
     assert planned.row.edits == ()

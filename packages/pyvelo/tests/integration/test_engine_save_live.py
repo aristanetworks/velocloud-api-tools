@@ -27,16 +27,17 @@ from live_support import (
 from pydantic import MISSING
 from pyvelo.client import VcoError
 from pyvelo.client.engine_save import (
+    ConfigurationDraft,
     SlicePlan,
+    _plan_module_document,  # pyright: ignore[reportPrivateUsage]
+    _save_module_document,  # pyright: ignore[reportPrivateUsage]
     edit_configuration,
-    plan_module_document,
-    save_draft,
-    save_module_document,
+    plan_configuration_document,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.hub_reads import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
-from pyvelo.client.plan_send import ModuleTarget
+from pyvelo.client.plan_send import ModuleTarget, SaveResult, send_plan
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     EdgeConfiguration,
@@ -62,6 +63,7 @@ from pyvelo.engine.views import items as keyed
 from pyvelo.engine.views import segment_entry, value_of
 
 if TYPE_CHECKING:
+    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.engine.change import Change
     from pyvelo.engine.json import Json
     from pyvelo.engine.templates import Template
@@ -339,14 +341,14 @@ class Ops:
     ) -> SlicePlan:
         message: str
         try:
-            planned = await plan_module_document(
+            planned = await _plan_module_document(
                 self.lab.client,
                 self.target,
                 self.module,
                 cast("Json", document),
                 before=cast("Json | None", before),
             )
-            saved = await save_module_document(
+            saved = await _save_module_document(
                 self.lab.client,
                 self.target,
                 self.module,
@@ -365,7 +367,7 @@ class Ops:
         self, document: Document, before: Document | None = None
     ) -> str | None:
         try:
-            saved = await save_module_document(
+            saved = await _save_module_document(
                 self.lab.client,
                 self.target,
                 self.module,
@@ -386,7 +388,7 @@ class Ops:
 
     async def replay(self, document: Document) -> str:
         try:
-            planned = await plan_module_document(
+            planned = await _plan_module_document(
                 self.lab.client, self.target, self.module, cast("Json", document)
             )
         except DocumentError as error:
@@ -968,7 +970,7 @@ async def find_world(ops: Ops, segment: str, refs: object) -> World:
 
 async def plan_of(ops: Ops, document: Document) -> SlicePlan:
     try:
-        return await plan_module_document(
+        return await _plan_module_document(
             ops.lab.client, ops.target, ops.module, cast("Json", document)
         )
     except DocumentError as error:
@@ -1497,7 +1499,7 @@ async def export_outcome(
     if document is None:
         return f"{what} not matched to the stored rule", Counter()
     try:
-        planned = await plan_module_document(
+        planned = await _plan_module_document(
             lab.client, target, "QOS", cast("Json", document)
         )
     except DocumentError as error:
@@ -1577,7 +1579,7 @@ async def test_the_repairs_of_each_marked_module_are_counted_by_kind(
     for number, (layer, target, _, _) in enumerate(marked, 1):
         what = f"repairs: marked {layer} module {number}"
         try:
-            planned = await plan_module_document(lab.client, target, "QOS", {})
+            planned = await _plan_module_document(lab.client, target, "QOS", {})
         except DocumentError as error:
             record(capsys, f"{what}: the plan was refused as {error.rule}")
             continue
@@ -1710,7 +1712,7 @@ class Scenario:
                     listed.move(tag("c"), after=tag("b"))
         message: str
         try:
-            saved = await save_draft(client, target, draft)
+            saved = await save_documents(client, target, draft)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
@@ -1794,7 +1796,7 @@ def clash_paths(error: DocumentError) -> str:
 async def plan_against(ops: Ops, document: Document, before: Document) -> SlicePlan:
     refused: str
     try:
-        return await plan_module_document(
+        return await _plan_module_document(
             ops.lab.client,
             ops.target,
             ops.module,
@@ -1998,6 +2000,17 @@ async def test_a_list_value_the_change_edits_reverts_drift_on_a_profile(
         )
 
 
+async def save_documents(
+    client: VcoClientProtocol, target: ModuleTarget, draft: ConfigurationDraft
+) -> SaveResult | None:
+    documents = draft.documents()
+    if not documents:
+        return None
+    return await send_plan(
+        client, target, await plan_configuration_document(client, target, documents)
+    )
+
+
 async def swap_in_one_update(
     ops: Ops, segment: str, first: str, second: str
 ) -> str | None:
@@ -2008,7 +2021,7 @@ async def swap_in_one_update(
         listed[tag("swap")].name = second
     refused: str
     try:
-        _ = await save_draft(ops.lab.client, ops.target, draft)
+        _ = await save_documents(ops.lab.client, ops.target, draft)
     except VcoError as error:
         refused = failure_text(error) or type(error).__name__
     except DocumentError as error:

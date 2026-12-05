@@ -20,6 +20,7 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.identity import HubService
+from pyvelo.engine.facts import HubServiceFact
 
 
 def rows_named(raw_refs: object, name: str) -> list[dict[object, object]]:
@@ -223,3 +224,34 @@ async def read_services(
         tuple(s for s in edge_hubs if isinstance(s, EdgeHubService)),
         tuple(s for s in clusters if isinstance(s, EdgeHubClusterService)),
     )
+
+
+def _hub_fact(service: HubService) -> HubServiceFact:
+    return HubServiceFact(
+        service.object_id, str(service.logical_id), service.kind, service.name
+    )
+
+
+def hub_service_facts(
+    table: HubServiceTable,
+) -> dict[tuple[int, str], HubServiceFact]:
+    """The services of *table* by segment object ID and the hub's own logical ID."""
+    found: dict[tuple[int, str], HubServiceFact] = {}
+    for service in table.services():
+        if service.segment_object_id is None or service.data_logical_id is None:
+            continue
+        key = (service.segment_object_id, str(service.data_logical_id))
+        _ = found.setdefault(key, _hub_fact(service))
+    return found
+
+
+def hub_services_by_id(
+    table: HubServiceTable,
+) -> dict[tuple[int, str], HubServiceFact]:
+    """Every service of *table* by segment object ID and its own logical ID."""
+    found: dict[tuple[int, str], HubServiceFact] = {}
+    for service in table.services():
+        if service.segment_object_id is not None:
+            key = (service.segment_object_id, str(service.logical_id))
+            _ = found.setdefault(key, _hub_fact(service))
+    return found

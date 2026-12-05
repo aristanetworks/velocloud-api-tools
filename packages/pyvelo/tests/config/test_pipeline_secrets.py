@@ -2,8 +2,6 @@ import sys
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from engine_save_support import world
-from pyvelo.client.engine_save import plan_module_document
-from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.config import ConfigPipeline
 from pyvelo.config.providers import CommandProvider
 from pyvelo.engine.contracts import ModuleStep
@@ -114,10 +112,11 @@ async def test_no_ref_row_secret_is_in_the_state_the_plan_or_the_result() -> Non
 
 async def test_no_ref_row_secret_is_in_a_module_document_plan() -> None:
     document: Json = {"snmp": {"snmpv2c": {"enabled": False}}}
-    planned = await plan_module_document(
-        with_radius(), ModuleTarget(profile_id=CONFIG), "deviceSettings", document
-    )
-    assert planned.row.changed
+    pipeline = ConfigPipeline(with_radius())
+    state = await pipeline.load_profile(CONFIG)
+    state = await pipeline.apply(state, document, at="deviceSettings")
+    planned = await pipeline.plan(state)
+    assert planned.plan.rounds != ()
     assert RADIUS not in repr(planned)
 
 

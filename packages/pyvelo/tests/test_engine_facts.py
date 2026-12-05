@@ -1,7 +1,10 @@
 from typing import Final
 
-from pyvelo.client.engine_save import hub_service_facts, hub_services_by_id
-from pyvelo.client.hub_reads import HubServiceTable
+from pyvelo.client.hub_reads import (
+    HubServiceTable,
+    hub_service_facts,
+    hub_services_by_id,
+)
 from pyvelo.engine.derive import RowKey, new_row
 from pyvelo.engine.facts import Facts, HubServiceFact, SegmentFact
 from pyvelo.engine.findings import Finding

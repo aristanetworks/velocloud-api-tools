@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 from engine_save_support import (
+    EDGE_ID,
     GLOBAL_NAME,
     MODULE_IDS,
     TARGETS,
@@ -23,12 +24,12 @@ from pyvelo.client.engine_save import (
     edit_configuration,
     plan_configuration_document,
     plan_draft,
-    save_draft,
 )
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.plan_send import ConfigurationPlan, ModuleTarget
+from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.draft import DraftClosed, UnitKey
 from pyvelo.engine.findings import refusals
@@ -184,54 +185,40 @@ async def test_a_draft_that_cancels_out_plans_no_rounds() -> None:
     assert draft.documents() == {}
     planned = await plan_draft(client, target, draft)
     assert planned.plan.rounds == ()
-    assert await save_draft(client, target, draft) is None
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load_profile(CONFIG)
+    async with pipeline.edit(state) as piped:
+        rules = segment_entry(piped.firewall, GLOBAL_NAME).outbound
+        rules.append(deny("Tmp"))
+        del items(rules)["Tmp"]
+    assert piped.state is not None
+    assert (await pipeline.save(piped.state)).sent == ()
     assert updates(client) == []
 
 
-async def test_save_draft_of_one_module_writes_it_and_a_second_read_plans_nothing() -> (
+async def test_a_pipeline_save_of_one_edited_module_writes_it_and_a_second_read_plans_nothing() -> (  # noqa: E501 (a long test name)
     None
 ):
-    client, target = world(), TARGETS["edge"]
-    async with edit_configuration(client, target) as draft:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load(EDGE_ID)
+    async with pipeline.edit(state) as draft:
         items(segment_entry(draft.firewall, GLOBAL_NAME).outbound)[
             "a"
         ].action.allow_or_deny = "deny"
-    written = await save_draft(client, target, draft)
-    assert written is not None
+    assert draft.state is not None
+    assert (await pipeline.save(draft.state)).ok
     (sent,) = updates(client)
     assert sent["id"] == MODULE_IDS["edge", "firewall"]
     stored = client.store.rows[MODULE_IDS["edge", "firewall"]]["data"]
     (rule,) = [r for r in global_rules(stored, "outbound") if r["name"] == "a"]
     assert rule["action"]["allow_or_deny"] == "deny"
-    again = await plan_draft(client, target, draft)
-    assert again.plan.rounds == ()
-    async with edit_configuration(client, target) as reread:
+    again = await pipeline.load(EDGE_ID)
+    assert (await pipeline.plan(again)).plan.rounds == ()
+    async with edit_configuration(client, TARGETS["edge"]) as reread:
         held = items(segment_entry(reread.firewall, GLOBAL_NAME).outbound)["a"]
         assert held.action.allow_or_deny == "deny"
     assert reread.documents() == {}
-
-
-async def test_save_draft_of_two_modules_raises() -> None:
-    client, target = world(), TARGETS["edge"]
-    async with edit_configuration(client, target) as draft:
-        segment_entry(draft.firewall, GLOBAL_NAME).outbound.append(deny("web"))
-        items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.proto = 6
-    assert set(draft.documents()) == {"firewall", "QOS"}
-    with pytest.raises(ValueError, match="plan_draft"):
-        _ = await save_draft(client, target, draft)
-    assert updates(client) == []
-
-
-async def test_save_draft_of_device_settings_raises_and_sends_nothing() -> None:
-    client = world()
-    hub_b_on_a_profile_without_global(client)
-    target = TARGETS["profile"]
-    async with edit_configuration(client, target) as draft:
-        segment_entry(draft.device_settings, GUEST_NAME).vpn.enabled = True
-    assert set(draft.documents()) == {"deviceSettings"}
-    with pytest.raises(ValueError, match="deviceSettings"):
-        _ = await save_draft(client, target, draft)
-    assert updates(client) == []
 
 
 async def test_a_draft_whose_block_raises_gives_no_documents() -> None:

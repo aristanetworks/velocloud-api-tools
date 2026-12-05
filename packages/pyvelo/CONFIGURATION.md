@@ -78,7 +78,4 @@ are not in the repr of a state, a plan or a save result.
 
 ## Below the pipeline
 
-`pyvelo.client.engine_save` plans and saves one module
-(`plan_module_document`, `save_module_document`) or a draft
-(`edit_configuration`, `plan_draft`, `save_draft`), and
 `pyvelo.client.plan_send.send_plan` sends a plan's rounds.
