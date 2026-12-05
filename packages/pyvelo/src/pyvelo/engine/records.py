@@ -17,6 +17,7 @@ from pyvelo.engine.paths import (
 from pyvelo.engine.places import (
     Scope,
 )
+from pyvelo.engine.secrets import SecretRun
 
 type DocumentRule = Literal[
     "not_json",
@@ -115,6 +116,7 @@ class Context:
     names: NameLookup | None = None
     route_services: RouteServices | None = None
     new_id: Callable[[Path], Json] = field(default=new_uuid, compare=False)
+    secrets: SecretRun | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
