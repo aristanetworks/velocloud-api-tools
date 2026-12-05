@@ -127,19 +127,23 @@ class ConfigPipeline:
         request = GetEdgeConfigurationModules(
             edge_id=cast("int", loaded.target.edge_id),
             modules=[ConfigurationModuleName.DEVICE_SETTINGS],
+            enterprise_id=MISSING if enterprise_id is None else enterprise_id,
         )
-        if enterprise_id is not None:
-            request.enterprise_id = enterprise_id
         modules = await self._client.get_edge_configuration_modules(request)
         read = modules.device_settings
-        composed = None if read is None or read is MISSING else read.raw_data
+        if read is None or read is MISSING:
+            raise LookupError(
+                f"the VCO returned no composed device settings for edge {edge!r}, so"
+                " nothing was compared: check the edge is activated and has a"
+                " configuration, then compare again"
+            )
         held = loaded.units.get("deviceSettings")
         inherited = (loaded.profile_units or {}).get("deviceSettings")
         return compare_effective(
             schema_of(MODULE_ROOTS["deviceSettings"]),
             {} if held is None else held.raw,
             None if inherited is None else inherited.raw,
-            cast("Json", composed),
+            cast("Json", read.raw_data),
             loaded.facts.models.get(loaded.configuration_id),
         )
 
