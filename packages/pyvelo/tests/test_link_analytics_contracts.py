@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, cast
+from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
@@ -10,13 +11,19 @@ from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
     GetLinkQualityEventsResult,
 )
-from pyvelo.client.schemas.metrics import EdgeLinkSeriesItem, GetEdgeLinkSeries
+from pyvelo.client.schemas.metrics import (
+    EdgeLinkSeriesItem,
+    GetEdgeLinkSeries,
+    LinkPair,
+    SdwanEdgePeerPathSeriesItem,
+)
 from pyvelo.core import ApiInterval
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.metrics import GetEdgeSdwanPeerPathSeries
 
 
 @pytest.fixture
@@ -94,7 +101,16 @@ class TestLinkAnalyticsRequests:
             self.qoe_requests.append(request)
             return GetLinkQualityEventsResult()
 
-    def _analytics(self, client: FakeClient) -> Analytics:
+    class FakePathClient:
+        def __init__(self, series: list[SdwanEdgePeerPathSeriesItem]) -> None:
+            self.series: Sequence[SdwanEdgePeerPathSeriesItem] = series
+
+        async def get_edge_sdwan_peer_path_series(
+            self, _request: GetEdgeSdwanPeerPathSeries
+        ) -> Sequence[SdwanEdgePeerPathSeriesItem]:
+            return self.series
+
+    def _analytics(self, client: FakeClient | FakePathClient) -> Analytics:
         protocol = cast("VcoClientProtocol", cast("object", client))
         return Analytics(protocol, enterprise_id=1)
 
@@ -184,6 +200,89 @@ class TestLinkAnalyticsRequests:
             (t0, "18", 21, 24, None),
             (t1, "18", None, 25, None),
             (t2, "18", 23, None, None),
+        ]
+
+    @pytest.mark.anyio
+    async def test_path_series_preserves_distinct_endpoint_identities(
+        self, interval: ApiInterval
+    ) -> None:
+        sources = [UUID(int=1), UUID(int=2)]
+        destinations = [UUID(int=3), UUID(int=4)]
+        pairs = [
+            LinkPair(src_link_logical_id=src, dest_link_logical_id=dst)
+            for src, dst in zip(sources, destinations, strict=True)
+        ]
+        series = [
+            SdwanEdgePeerPathSeriesItem.model_validate(
+                {
+                    "source": {
+                        "linkName": "WAN",
+                        "linkLogicalId": str(src),
+                        "deviceName": "Branch",
+                        "deviceLogicalId": str(UUID(int=5)),
+                    },
+                    "destination": {
+                        "linkName": "WAN",
+                        "linkLogicalId": str(dst),
+                    },
+                    "timeSeries": [
+                        {
+                            "metric": "bytesRx",
+                            "startTime": 1767225600000,
+                            "tickInterval": 1000,
+                            "data": [value],
+                        },
+                    ],
+                }
+            )
+            for src, dst, value in zip(sources, destinations, [11, 22], strict=True)
+        ]
+
+        frame = await self._analytics(self.FakePathClient(series)).get_edge_path_series(
+            edge_id=2, interval=interval, peer_logical_id=UUID(int=6), paths=pairs
+        )
+
+        first, second = frame.rows
+        assert first["path"] == f"{sources[0]} -> {destinations[0]}"
+        assert second["path"] == f"{sources[1]} -> {destinations[1]}"
+        assert frame.select(
+            [
+                "timestamp",
+                "src_link_name",
+                "src_link_logical_id",
+                "src_device_name",
+                "src_device_logical_id",
+                "dst_link_name",
+                "dst_link_logical_id",
+                "dst_device_name",
+                "dst_device_logical_id",
+                "bytes_rx",
+            ]
+        ).to_polars().rows() == [
+            (
+                interval.start,
+                "WAN",
+                str(sources[0]),
+                "Branch",
+                str(UUID(int=5)),
+                "WAN",
+                str(destinations[0]),
+                None,
+                None,
+                11.0,
+            ),
+            (
+                interval.start,
+                "WAN",
+                str(sources[1]),
+                "Branch",
+                str(UUID(int=5)),
+                "WAN",
+                str(destinations[1]),
+                None,
+                None,
+                22.0,
+            ),
         ]
 
     @pytest.mark.anyio

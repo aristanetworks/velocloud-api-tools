@@ -494,6 +494,16 @@ class Analytics:
         """The series of *paths* from an edge to the peer *peer_logical_id*.
 
         The rows are grouped by *view_by*, by path when it is None.
+
+        The ``path`` label identifies the two endpoints using the first available
+        link ID, link name, device ID, or device name for each endpoint. The
+        label uses ``?`` for an unidentified endpoint and is null if both are
+        unidentified.
+        Link columns are ``src_link_name``, ``src_link_logical_id``,
+        ``dst_link_name``, and ``dst_link_logical_id``. Device columns are
+        ``src_device_name``, ``src_device_logical_id``, ``dst_device_name``, and
+        ``dst_device_logical_id``. Logical IDs are UUID strings. Missing fields
+        are null.
         """
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
@@ -508,8 +518,45 @@ class Analytics:
             max_samples=max_samples if max_samples is not None else MISSING,
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
+        endpoint_fields = (
+            "link_logical_id",
+            "link_name",
+            "device_logical_id",
+            "device_name",
+        )
+        group_fields = [
+            f"{side}_{field}" for side in ("src", "dst") for field in endpoint_fields
+        ]
+        items: list[dict[str, Any]] = []
+        for item in result:
+            entry: dict[str, Any] = {"series": item.time_series}
+            labels: list[str | None] = []
+            for side, endpoint in (("src", item.source), ("dst", item.destination)):
+                fields = endpoint.model_dump(
+                    mode="json", by_alias=False, include=set(endpoint_fields)
+                )
+                entry.update(
+                    {f"{side}_{field}": fields.get(field) for field in endpoint_fields}
+                )
+                labels.append(
+                    next(
+                        (
+                            fields[field]
+                            for field in endpoint_fields
+                            if fields.get(field)
+                        ),
+                        None,
+                    )
+                )
+            source_label, destination_label = labels
+            entry["path"] = (
+                f"{source_label or '?'} -> {destination_label or '?'}"
+                if source_label or destination_label
+                else None
+            )
+            items.append(entry)
         return denormalize_timeseries(
-            list(result), "path", timeseries_field="time_series"
+            items, "path", group_field="path", group_fields=group_fields
         )
 
     # -----------------------------------------------------------------------

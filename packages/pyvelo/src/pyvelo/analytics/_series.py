@@ -21,10 +21,13 @@ def denormalize_timeseries(
     group_key: str,
     group_field: str = "name",
     timeseries_field: str = "series",
+    *,
+    group_fields: Sequence[str] = (),
 ) -> MetricFrame:
     """Convert structured time-series responses into flat rows.
 
     Within each group, align metrics by timestamp and leave missing samples null.
+    Copy any *group_fields* from the input group to each sample row.
 
     Takes items shaped like::
 
@@ -47,7 +50,7 @@ def denormalize_timeseries(
         ]
     """
     if not items:
-        return MetricFrame(columns=["timestamp", group_key], rows=[])
+        return MetricFrame(columns=["timestamp", group_key, *group_fields], rows=[])
 
     rows: list[dict[str, Any]] = []
     metric_names: set[str] = set()
@@ -56,7 +59,6 @@ def denormalize_timeseries(
         raw_group = get_field(item, group_field)
         if is_other_bucket(raw_group):
             continue
-        group_value = raw_group
         series_list = get_field(item, timeseries_field)
         if not series_list:
             continue
@@ -80,16 +82,18 @@ def denormalize_timeseries(
                 ts_ms = start_ms + (i * tick_interval)
                 samples_by_time.setdefault(ts_ms, {})[col_name] = value
 
+        group_metadata = {field: get_field(item, field) for field in group_fields}
         rows.extend(
             {
                 "timestamp": datetime.fromtimestamp(ts_ms / 1000, tz=UTC),
-                group_key: group_value,
+                group_key: raw_group,
+                **group_metadata,
                 **samples_by_time[ts_ms],
             }
             for ts_ms in sorted(samples_by_time)
         )
 
-    columns = ["timestamp", group_key, *sorted(metric_names)]
+    columns = ["timestamp", group_key, *group_fields, *sorted(metric_names)]
     return MetricFrame(columns=columns, rows=rows)
 
 
