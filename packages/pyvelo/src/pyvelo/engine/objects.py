@@ -40,6 +40,7 @@ class ObjectKind:
     type_text: str | None
     family: Family
     usage: bool
+    data_type: str | None = None
 
 
 OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
@@ -53,6 +54,20 @@ OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
         ),
         "services.netflowFilter": ObjectKind(
             "services.netflowFilter", "netflowFilter", "service", usage=True
+        ),
+        "services.radius": ObjectKind(
+            "services.radius",
+            "authentication",
+            "service",
+            usage=True,
+            data_type="Radius",
+        ),
+        "services.tacacs": ObjectKind(
+            "services.tacacs",
+            "tacacs",
+            "service",
+            usage=True,
+            data_type="Tacacs",
         ),
         "object_groups.address": ObjectKind(
             "object_groups.address", "address_group", "object_group", usage=False
@@ -80,6 +95,13 @@ def _steps(kind: str) -> tuple[str, ...]:
     return tuple(OBJECT_KINDS[kind].collection.split("."))
 
 
+def holds(kind: str, row: Json) -> bool:
+    """Whether a row listed under *kind*'s type text is one of *kind*'s rows."""
+    wanted = OBJECT_KINDS[kind].data_type
+    data = row.get("data") if is_dict(row) else None
+    return wanted is None or (is_dict(data) and data.get("type") == wanted)
+
+
 def _row_of(kind: str) -> Object:
     node: Node = ROOT
     for wire in _steps(kind):
@@ -90,6 +112,11 @@ def _row_of(kind: str) -> Object:
     if not isinstance(node, List) or not isinstance(node.item, Object):
         raise SchemaError(f"objects root: {kind} is not a list of rows")
     return node.item
+
+
+def row_schema(kind: str) -> Object:
+    """The schema of one row of *kind*."""
+    return _row_of(kind)
 
 
 def _derived_wires(kind: str) -> frozenset[str]:
@@ -636,6 +663,9 @@ def object_step(unit: ObjectUnit, data: Json) -> ObjectStep:
         out["description"] = end.get("description")
     if unit.kind == "segments":
         out["type"] = end.get("type")
+    data_type = OBJECT_KINDS[unit.kind].data_type
+    if data_type is not None and is_dict(sent):
+        sent = {**sent, "type": data_type}
     out["data"] = sent
     return ObjectStep(unit.kind, unit.address, op, row_id, out)
 

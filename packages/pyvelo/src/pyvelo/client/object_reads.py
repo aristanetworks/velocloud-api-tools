@@ -18,7 +18,7 @@ from pyvelo.client.schemas.enterprise import (
     GetObjectGroups,
 )
 from pyvelo.engine.json import Json
-from pyvelo.engine.objects import OBJECT_KINDS
+from pyvelo.engine.objects import OBJECT_KINDS, holds
 
 
 def _enterprise(enterprise_id: int | None) -> int | MISSING:
@@ -34,7 +34,8 @@ async def _rows_of(
             type_=EnterpriseServiceType(held.type_text),
             enterprise_id=_enterprise(enterprise_id),
         )
-        return cast("list[Json]", await client.get_enterprise_service_rows(services))
+        rows = await client.get_enterprise_service_rows(services)
+        return [row for row in cast("list[Json]", rows) if holds(kind, row)]
     if held.family == "object_group":
         groups = GetObjectGroups(
             type_=ObjectGroupType(held.type_text),

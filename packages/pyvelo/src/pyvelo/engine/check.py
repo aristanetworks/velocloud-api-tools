@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import final, override
 
 from pyvelo.engine.diff import (
@@ -20,7 +20,7 @@ from pyvelo.engine.pairing import key_of, value_at
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, item_place, object_children, variant
 from pyvelo.engine.schema import List, Object
-from pyvelo.engine.secrets import masked
+from pyvelo.engine.secrets import is_secret, masked, masked_at
 from pyvelo.engine.writing import document
 
 
@@ -85,6 +85,32 @@ class _Places:
         for _, child in object_children(parent, {step.wire: None}):
             return Place(path, child.node, child.field)
         return None
+
+    def shown(self, edit: Edit) -> Edit:
+        """*edit* with each secret value in it masked."""
+        if isinstance(edit, Move):
+            return edit
+        holder = edit.path if isinstance(edit, Add) else Path(edit.path.steps[:-1])
+        found = [
+            self.at(Path(holder.steps[:depth]))
+            for depth in range(len(holder.steps) + 1)
+        ]
+        secret = any(p is not None and is_secret(p.field) for p in found)
+        outer = found[-1]
+        if isinstance(edit, Add | Remove):
+            if outer is None:
+                return edit
+            item = masked_at(outer, [edit.item], secret=secret)
+            return replace(edit, item=item[0] if isinstance(item, list) else item)
+        place = self.at(edit.path)
+        if place is None:
+            return edit
+        secret = secret or is_secret(place.field)
+        return replace(
+            edit,
+            before=masked_at(place, edit.before, secret=secret),
+            after=masked_at(place, edit.after, secret=secret),
+        )
 
     def unkeyed(self, edit: Edit) -> Path | None:
         match edit:
@@ -195,8 +221,6 @@ def _settled(places: _Places, changes: Sequence[Edit]) -> list[Edit]:
 
 
 def _shifted(edit: Edit, groups: set[Path]) -> Path | None:
-    if not isinstance(edit, Set | Replace):
-        return None
     return next(
         (
             group
@@ -283,7 +307,12 @@ def check(
             for edit, listing in zip(edits, lists, strict=True)
         )
     )
-    return Checked(tuple(held), tuple(left_out), tuple(lost), server)
+    return Checked(
+        tuple(held),
+        tuple(left_out),
+        tuple(places.shown(edit) for edit in lost),
+        tuple(places.shown(change) for change in server),
+    )
 
 
 def redo(root: Object, lost: Sequence[Edit], stored: Json, scope: Scope) -> Json:

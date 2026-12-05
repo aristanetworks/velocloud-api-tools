@@ -82,7 +82,12 @@ from pyvelo.engine.schema import (
     node_objects,
     schema_of,
 )
-from pyvelo.engine.secrets import is_secret
+from pyvelo.engine.secrets import (
+    HeldSecrets,
+    is_mask,
+    is_secret,
+    reference,
+)
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
@@ -116,7 +121,9 @@ __all__ = [
     "LAW_MODULES",
     "MUTATIONS",
     "OBJECT_LAW_KINDS",
+    "OBJECT_LAW_SECRETS",
     "PROPERTY_SETTINGS",
+    "STORED_PLACEHOLDER",
     "ObjectCase",
     "cases_of_two",
     "choice_cases",
@@ -136,6 +143,7 @@ __all__ = [
     "paths",
     "raw_and_edits",
     "reachable",
+    "referenced_secrets",
     "stored_qos",
     "strip_extras",
     "strip_secrets",
@@ -363,6 +371,7 @@ def raw_and_edits(
 
 
 _PLACEHOLDER = "{ENCRYPTED}placeholder"
+STORED_PLACEHOLDER: Final = _PLACEHOLDER
 
 
 def _without_secrets(place: Place, value: Json) -> Json:
@@ -468,6 +477,21 @@ def _required(named: Field | None) -> bool:
 
 def strip_secrets(root: Object, value: Json) -> Json:
     return _without_secrets(root_place(root), value)
+
+
+def referenced_secrets(
+    document: Json, held: HeldSecrets, numbers: Iterator[int]
+) -> Json:
+    if is_mask(document):
+        return reference(held.put(f"SENTINEL-{next(numbers)}"))
+    if is_dict(document):
+        return {
+            key: referenced_secrets(item, held, numbers)
+            for key, item in document.items()
+        }
+    if is_list(document):
+        return [referenced_secrets(item, held, numbers) for item in document]
+    return document
 
 
 def _null_removes(named: Field | None, scope: Scope) -> bool:
@@ -1614,8 +1638,11 @@ def three_way_cases(
 OBJECT_LAW_KINDS: Final = (
     "services.dns",
     "services.prefixTag",
+    "services.radius",
+    "services.tacacs",
     "object_groups.address",
 )
+OBJECT_LAW_SECRETS: Final = {"a": "s3cret-a", "b": "s3cret-b"}
 _OBJECT_NAMES: Final = ("Corp", "Branch", "Lab", "Guest DNS", "corp")
 _ADDRESSES: Final = ("10.0.0.1", "10.0.0.2", "192.168.1.1", "172.16.0.9")
 
@@ -1640,6 +1667,27 @@ def _object_data(kind: str) -> st.SearchStrategy[Json]:
         return dns
     if kind == "services.prefixTag":
         return st.just({})
+    secret = st.sampled_from(sorted(OBJECT_LAW_SECRETS)).map(lambda k: {"_secret": k})
+    server = st.sampled_from(_ADDRESSES)
+    if kind == "services.radius":
+        primary = st.fixed_dictionaries(
+            {"server": server, "port": st.just(1812), "secret": secret}
+        )
+        radius: st.SearchStrategy[Any] = st.fixed_dictionaries(
+            {"type": st.just("Radius"), "primary": primary}
+        )
+        return radius
+    if kind == "services.tacacs":
+        servers = st.lists(
+            st.fixed_dictionaries({"server": server, "port": st.just(49)}),
+            min_size=1,
+            max_size=2,
+            unique_by=lambda s: s["server"],
+        )
+        tacacs: st.SearchStrategy[Any] = st.fixed_dictionaries(
+            {"type": st.just("Tacacs"), "sharedSecret": secret, "servers": servers}
+        )
+        return tacacs
     entry = st.fixed_dictionaries(
         {
             "ip": st.sampled_from(_ADDRESSES),
@@ -1663,39 +1711,46 @@ def _selectors(kind: str, rows: list[dict[str, Json]]) -> list[str]:
     return [selector_of(place, items, at, Scope()) for at in range(len(rows))]
 
 
+def _row_fates(
+    draw: st.DrawFn, kind: str, rows: list[dict[str, Json]]
+) -> tuple[list[dict[str, Json]], list[dict[str, Json]], list[str]]:
+    stated: list[dict[str, Json]] = []
+    deleted: list[dict[str, Json]] = []
+    omitted: list[str] = []
+    for row in rows:
+        match draw(st.sampled_from(["keep", "change", "delete", "omit"])):
+            case "keep":
+                stated.append(row)
+            case "change":
+                stated.append({**row, "data": draw(_object_data(kind))})
+            case "delete":
+                deleted.append(row)
+            case _:
+                omitted.append(cast("str", row["name"]))
+    return stated, deleted, omitted
+
+
+def _drawn_names(draw: st.DrawFn, pool: list[str], most: int) -> list[str]:
+    if not pool:
+        return []
+    return draw(st.lists(st.sampled_from(pool), max_size=most, unique_by=str.casefold))
+
+
 @st.composite
 def object_cases(draw: st.DrawFn) -> ObjectCase:
     stored: dict[str, tuple[dict[str, Json], ...]] = {}
     document: dict[str, dict[str, dict[str, Json]]] = {}
     ends: list[str] = []
     for kind in OBJECT_LAW_KINDS:
-        names = draw(
-            st.lists(st.sampled_from(_OBJECT_NAMES), max_size=3, unique_by=str.casefold)
-        )
+        names = _drawn_names(draw, list(_OBJECT_NAMES), 3)
         rows = [{"name": name, "data": draw(_object_data(kind))} for name in names]
         stored[kind] = tuple(rows)
-        stated: list[dict[str, Json]] = []
-        deleted: list[dict[str, Json]] = []
-        omitted: list[str] = []
-        for row in rows:
-            match draw(st.sampled_from(["keep", "change", "delete", "omit"])):
-                case "keep":
-                    stated.append(row)
-                case "change":
-                    stated.append({**row, "data": draw(_object_data(kind))})
-                case "delete":
-                    deleted.append(row)
-                case _:
-                    omitted.append(cast("str", row["name"]))
+        stated, deleted, omitted = _row_fates(draw, kind, rows)
         kept = {
             cast("str", row["name"]).casefold() for row in rows if row not in deleted
         }
         free = [n for n in _OBJECT_NAMES if n not in names and n.casefold() not in kept]
-        added = (
-            draw(st.lists(st.sampled_from(free), max_size=2, unique_by=str.casefold))
-            if free
-            else []
-        )
+        added = _drawn_names(draw, free, 2)
         stated.extend(
             {"name": name, "data": draw(_object_data(kind))} for name in added
         )

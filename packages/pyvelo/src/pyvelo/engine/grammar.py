@@ -70,6 +70,7 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Scalar,
     Union,
     module_of,
     node_objects,
@@ -482,10 +483,21 @@ def parse_value(place: Place, value: Json, scope: Scope | None) -> Statement:
     return Given(place.path, value)
 
 
+def _holds_string(node: Node) -> bool:
+    if isinstance(node, Scalar):
+        return str in node.types
+    return isinstance(node, Union) and any(_holds_string(v) for v in node.variants)
+
+
 def _secret(place: Place, value: Json) -> Statement | None:
     if is_mask(value):
         return Mask(place.path)
     if is_reference(value):
+        node = place.node
+        if isinstance(node, Object | Map) or (
+            isinstance(node, Union) and not _holds_string(node)
+        ):
+            return Refused("reference_not_scalar", value)
         return Given(place.path, value)
     return None if is_held(value) else Refused("literal_secret", value)
 

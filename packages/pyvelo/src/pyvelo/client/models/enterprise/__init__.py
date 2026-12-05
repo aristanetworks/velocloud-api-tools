@@ -45,7 +45,6 @@ from .service import (
     SymantecWssProfileUsage,
 )
 from .service_data import (
-    AuthenticationServiceData,
     AwsSubscriptionData,
     AwsTransitGatewayServiceData,
     AwsVendorSpecificData,
@@ -119,7 +118,6 @@ __all__ = [  # noqa: RUF022
     "TcpUdpPortEntry",
     "IcmpPortEntry",
     # Service data models
-    "AuthenticationServiceData",
     "RadiusServer",
     "RadiusAttributeModel",
     "RadiusServiceData",

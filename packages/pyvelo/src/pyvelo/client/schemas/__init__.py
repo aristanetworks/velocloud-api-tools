@@ -100,6 +100,7 @@ from pyvelo.client.schemas.enterprise import (
     PrefixTagService,
     PrivateNetwork,
     PrivateNetworkData,
+    TacacsService,
     WssIntegrationService,
 )
 from pyvelo.client.schemas.event import (
@@ -292,6 +293,7 @@ __all__ = [
     "SdwanEdgePeerPathPair",
     "SdwanEdgePeerPathSeriesItem",
     "Site",
+    "TacacsService",
     "UpdateConfigurationModule",
     "WanConfigurationModule",
     "WssIntegrationService",

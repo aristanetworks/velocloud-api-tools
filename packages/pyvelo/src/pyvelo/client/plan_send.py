@@ -71,6 +71,7 @@ from pyvelo.engine.objects import (
     ObjectPlan,
     ObjectUnit,
     break_name_cycles,
+    row_schema,
     stored_objects,
     stored_rows,
 )
@@ -84,12 +85,14 @@ from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
-    SecretProvider,
+    SecretCounts,
+    SecretRun,
+    confirmed_held,
     filled,
     is_mask,
     masked,
     reference_key,
-    restored,
+    reference_keys,
 )
 
 
@@ -114,6 +117,7 @@ class ConfigurationPlan:
     plan: Plan
     units: Mapping[str, Unit]
     configuration_id: int
+    secrets: SecretRun | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,7 @@ class SavePlan:
     minted: Minted
     enterprise_id: int | None
     targets: tuple[ModuleTarget, ...]
+    secrets: SecretRun | None = field(default=None, compare=False, repr=False)
 
 
 type Step = ModuleStep | CallStep
@@ -192,6 +197,9 @@ def _unit_key(step: SaveStep, *, qualified: bool) -> str | None:
             return None
 
 
+NO_SECRETS: Final = SecretCounts(0, 0)
+
+
 @dataclass(frozen=True)
 class SaveResult:
     """What a save sent, the step that failed, what it did not send and why."""
@@ -206,6 +214,7 @@ class SaveResult:
     layers: Mapping[int, Literal["edge", "profile"]] = field(
         default_factory=dict[int, Literal["edge", "profile"]]
     )
+    secrets: SecretCounts = NO_SECRETS
 
     @property
     def ok(self) -> bool:
@@ -350,7 +359,7 @@ def _unsent(
     payload: Json,
     root: Object | None = None,
     scope: Scope | None = None,
-    secrets: SecretProvider | None = None,
+    secrets: SecretRun | None = None,
 ) -> list[Path]:
     """Where *payload* holds a placeholder, unknown secret, mask or minted value."""
     marked = (
@@ -370,7 +379,7 @@ def _minted_at(value: Json, key: str | None) -> bool:
 def _find(
     value: Json,
     marked: Json,
-    at: tuple[Path, SecretProvider | None],
+    at: tuple[Path, SecretRun | None],
     found: list[Path],
     key: str | None = None,
 ) -> None:
@@ -380,7 +389,7 @@ def _find(
         if (
             reference is not None
             and secrets is not None
-            and reference in secrets
+            and secrets.has_value(reference)
             and is_mask(marked)
         ):
             return
@@ -500,7 +509,7 @@ class _Sender:
         default_factory=dict[int, Mapping[str, Json]]
     )
     was_read: bool = False
-    secrets: SecretProvider | None = None
+    secrets: SecretRun | None = None
 
     @property
     def enterprise_id(self) -> int | MISSING:
@@ -621,8 +630,8 @@ class _Sender:
         else:
             _ = self.read.pop(part.configuration_id, None)
         stored = row.get("data") if is_dict(row) else None
-        if is_dict(row) and "data" in row:
-            stored = restored(root, stored, wanted, scope)
+        if is_dict(row) and "data" in row and self.secrets is not None:
+            stored = await confirmed_held(root, stored, wanted, scope, self.secrets)
             row = {**row, "data": stored}
         key = (part.configuration_id, step.module)
         before = self.data.get(key, part.units[step.module].raw)
@@ -726,7 +735,7 @@ class _Sender:
 
     async def write_object(self, step: ObjectStep) -> Sent:
         row = self.filled(step.row)
-        found = [*_unsent(row), *_unsent(step.id)]
+        found = [*self.unsent_row(step.kind, row), *_unsent(step.id)]
         if found:
             raise UnsentValues(found)
         if step.op == "delete":
@@ -734,11 +743,23 @@ class _Sender:
             _ = self.rows.pop(cast("int", step.id), None)
             return Sent(step, answer, None)
         fields = cast("dict[str, Json]", row)
+        sending = cast("dict[str, Json]", self.filled_row(step.kind, row))
         if step.op == "insert":
-            stored = await self.insert_object(step.kind, fields)
+            stored = await self.insert_object(step.kind, sending)
         else:
-            stored = await self.update_object(step.kind, cast("int", step.id), fields)
-        return Sent(step, stored, self.check_object(step, fields, stored))
+            stored = await self.update_object(step.kind, cast("int", step.id), sending)
+        return Sent(step, stored, await self.check_object(step, fields, stored))
+
+    def unsent_row(self, kind: str, row: Json) -> list[Path]:
+        if OBJECT_KINDS[kind].family != "service":
+            return _unsent(row)
+        return _unsent(row, row_schema(kind), Scope(), self.secrets)
+
+    def filled_row(self, kind: str, row: Json) -> Json:
+        if self.secrets is None or OBJECT_KINDS[kind].family != "service":
+            return row
+        row_root = row_schema(kind)
+        return filled(row, masked(row_root, row, Scope()), self.secrets)
 
     async def inserted_id(self, kind: str, row: dict[str, Json]) -> int:
         held = OBJECT_KINDS[kind]
@@ -885,7 +906,7 @@ class _Sender:
             None,
         )
 
-    def check_object(
+    async def check_object(
         self, step: ObjectStep, row: dict[str, Json], stored: Json
     ) -> Checked | None:
         unit = self.objects.get(step.unit)
@@ -910,6 +931,8 @@ class _Sender:
         self.rows[object_id] = stored
         sent = stored_objects({step.kind: [made]})
         now = stored_objects({step.kind: [stored]})
+        if self.secrets is not None:
+            now = await confirmed_held(OBJECTS, now, sent, Scope(), self.secrets)
         return check(OBJECTS, edits, sent, now, Scope())
 
     async def create(self, step: CreateStep) -> Sent:
@@ -1010,6 +1033,26 @@ async def _send_rounds(
     )
 
 
+def _module_summary(
+    module: str, stored: Json, data: Json, scope: Scope
+) -> tuple[tuple[Edit, ...], tuple[str, ...]]:
+    """The edits from *stored* to *data* with secrets masked, and the keys written."""
+    root = _root(module)
+    edits = diff(root, masked(root, stored, scope), masked(root, data, scope), scope)
+    return edits, reference_keys(data)
+
+
+def _row_summary(kind: str, row: Json) -> tuple[Json, tuple[str, ...]]:
+    """*row* with its secrets masked, and the keys of the secrets it writes."""
+    return masked(row_schema(kind), row, Scope()), reference_keys(row)
+
+
+def _masked_data(kind: str, row: dict[str, Json]) -> Json:
+    """The data of a stored *row* with its secrets masked."""
+    shown = masked(row_schema(kind), row, Scope())
+    return shown.get("data") if is_dict(shown) else None
+
+
 def _summary(
     planned: ConfigurationPlan, layer: Literal["edge", "profile"]
 ) -> list[tuple[str, object]]:
@@ -1020,7 +1063,9 @@ def _summary(
             found.append((ROLE_UNIT, (step.method, step.params, step.key, step.enable)))
             continue
         scope = Scope(layer, step.module)
-        edits = diff(_root(step.module), data.get(step.module, {}), step.data, scope)
+        edits = _module_summary(
+            step.module, data.get(step.module, {}), step.data, scope
+        )
         data[step.module] = step.data
         found.append((step.module, (step.insert, edits, step.refs)))
     return found
@@ -1075,12 +1120,15 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
     expect: ConfigurationPlan | None = None,
     changed_since: ChangedSince = versions_changed,
     replan: Callable[[], Awaitable[ConfigurationPlan]] | None = None,
-    secrets: SecretProvider | None = None,
+    secrets: SecretRun | None = None,
 ) -> SaveResult:
     """Send the plan's rounds in order, check each write, stop at a failed step."""
     layer = _layer(target)
     if refusals(planned.plan.findings):
-        return SaveResult((), None, (), (), planned.plan.findings, layer)
+        counts = _counts(secrets if secrets is not None else planned.secrets)
+        return SaveResult(
+            (), None, (), (), planned.plan.findings, layer, secrets=counts
+        )
     chosen = await _guarded(
         client,
         target,
@@ -1089,14 +1137,24 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
         changed_since=changed_since,
         replan=replan,
     )
+    run = secrets if secrets is not None else chosen.secrets
     if refusals(chosen.plan.findings):
-        return SaveResult((), None, (), (), chosen.plan.findings, layer)
+        return SaveResult(
+            (), None, (), (), chosen.plan.findings, layer, secrets=_counts(run)
+        )
     part = _Part(target, chosen.configuration_id, chosen.units)
     sender = _Sender(
-        client, {part.configuration_id: part}, part.configuration_id, secrets=secrets
+        client, {part.configuration_id: part}, part.configuration_id, secrets=run
     )
     sent, failed, not_sent, stale = await _send_rounds(sender, chosen.plan.rounds)
-    return SaveResult(sent, failed, not_sent, stale, chosen.plan.findings, layer)
+    findings = chosen.plan.findings
+    return SaveResult(
+        sent, failed, not_sent, stale, findings, layer, secrets=_counts(run)
+    )
+
+
+def _counts(run: SecretRun | None) -> SecretCounts:
+    return NO_SECRETS if run is None else run.counts
 
 
 def _save_parts(planned: SavePlan) -> dict[int, _Part]:
@@ -1135,7 +1193,8 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 about = (step.method, step.params, step.key, step.enable)
                 found.append((ROLE_UNIT, about))
             case ObjectStep():
-                found.append((step.unit, (step.op, step.id, step.row)))
+                row = _row_summary(step.kind, step.row)
+                found.append((step.unit, (step.op, step.id, row)))
             case CreateStep():
                 found.append((step.unit, (step.op, step.params)))
             case ModuleStep():
@@ -1144,7 +1203,9 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 layer = "profile" if part is None else part.layer
                 scope = Scope(layer, step.module)
                 key = (config, step.module)
-                edits = diff(_root(step.module), data.get(key, {}), step.data, scope)
+                edits = _module_summary(
+                    step.module, data.get(key, {}), step.data, scope
+                )
                 data[key] = step.data
                 found.append((_unit_name(step), (step.insert, edits, step.refs)))
     return found
@@ -1182,7 +1243,9 @@ async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list
                 held is None
                 or found is None
                 or found.get("version") != held.get("version")
-                or not same_json(found.get("data"), held.get("data"))
+                or not same_json(
+                    _masked_data(step.kind, found), _masked_data(step.kind, held)
+                )
             ):
                 changed.append(step.unit)
         elif step.op == "insert" and is_dict(step.row):
@@ -1406,17 +1469,21 @@ async def send_save(
     """Send a save's rounds in order, check each write, stop at a failed step."""
     layer = planned.parts[0].kind if planned.parts else "profile"
     if refusals(planned.plan.findings):
-        return SaveResult((), None, (), (), planned.plan.findings, layer)
+        counts = _counts(planned.secrets)
+        return SaveResult(
+            (), None, (), (), planned.plan.findings, layer, secrets=counts
+        )
     chosen = await _save_guarded(
         client, planned, expect=expect, changed_since=changed_since, replan=replan
     )
+    run = chosen.secrets
     findings = (
         *chosen.plan.findings,
         *await _in_use(client, chosen),
         *await _edges_in_use(client, chosen),
     )
     if refusals(findings):
-        return SaveResult((), None, (), (), findings, layer)
+        return SaveResult((), None, (), (), findings, layer, secrets=_counts(run))
     parts = _save_parts(chosen)
     sender = _Sender(
         client,
@@ -1431,11 +1498,20 @@ async def send_save(
             for row in held
             if is_dict(row) and isinstance(row.get("id"), int)
         },
+        secrets=run,
     )
     sent, failed, not_sent, stale = await _send_rounds(sender, chosen.plan.rounds)
     layers: dict[int, Literal["edge", "profile"]] = {
         config: part.layer for config, part in parts.items()
     }
     return SaveResult(
-        sent, failed, not_sent, stale, findings, layer, qualified=True, layers=layers
+        sent,
+        failed,
+        not_sent,
+        stale,
+        findings,
+        layer,
+        qualified=True,
+        layers=layers,
+        secrets=_counts(run),
     )

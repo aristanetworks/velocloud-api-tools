@@ -17,6 +17,8 @@ from .service_data import (
     NetflowCollectorData,
     NetflowFilterData,
     PrefixTagData,
+    RadiusServiceData,
+    TacacsServiceData,
 )
 
 
@@ -33,6 +35,14 @@ class _Row(VcoModel):
 
 class DnsServiceRow(_Row):
     data: DnsServiceData
+
+
+class RadiusServiceRow(_Row):
+    data: RadiusServiceData
+
+
+class TacacsServiceRow(_Row):
+    data: TacacsServiceData
 
 
 class PrefixTagRow(_Row):
@@ -84,6 +94,12 @@ class Services(VcoModel):
     ] = Field(default_factory=list)
     netflow_filter: Annotated[list[NetflowFilterRow], _by_name(), rules.OwnOrder()] = (
         Field(default_factory=list)
+    )
+    radius: Annotated[list[RadiusServiceRow], _by_name(), rules.OwnOrder()] = Field(
+        default_factory=list
+    )
+    tacacs: Annotated[list[TacacsServiceRow], _by_name(), rules.OwnOrder()] = Field(
+        default_factory=list
     )
 
 

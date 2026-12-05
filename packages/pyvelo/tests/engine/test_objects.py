@@ -250,8 +250,8 @@ def test_a_security_object_entry_is_refused_as_read_only() -> None:
         "kind_read_only",
         {"kind": "object_groups.idps"},
     )
-    secret = _refusal(_plan({}, {"services": {"radius": {"Auth": {}}}}))
-    assert dict(secret.data) == {"kind": "services.radius"}
+    secret = _refusal(_plan({}, {"services": {"iaasSubscription": {"Aws": {}}}}))
+    assert dict(secret.data) == {"kind": "services.iaasSubscription"}
 
 
 def _collector(name: str, data_name: str) -> Json:
@@ -282,12 +282,14 @@ def test_netflow_collector_data_name_follows_the_row_on_insert_and_rename() -> N
     }
 
 
-def test_the_kinds_are_the_seven_of_this_phase() -> None:
+def test_the_kinds_are_the_nine_writable_ones() -> None:
     assert set(OBJECT_KINDS) == {
         "services.dns",
         "services.prefixTag",
         "services.netflowCollector",
         "services.netflowFilter",
+        "services.radius",
+        "services.tacacs",
         "object_groups.address",
         "object_groups.port",
         "segments",

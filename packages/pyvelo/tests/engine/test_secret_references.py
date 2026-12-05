@@ -1,13 +1,18 @@
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Annotated, Any, Final, cast
 
 import pytest
 from engine_save_support import in_global, world
+from pydantic import MISSING, Field
 from pyvelo.client.engine_save import plan_configuration_document
 from pyvelo.client.plan_send import ConfigurationPlan, ModuleTarget
 from pyvelo.config import ConfigPipeline, ConfigState
+from pyvelo.core import Secret, VcoModel
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import PlanRefused, refusals
+from pyvelo.engine.grammar import parse
+from pyvelo.engine.parsed import Mask, Refused, Stated, Statement
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.schema import schema_of
 from pyvelo.testing import MockVcoClient
 from refs_helpers import CONFIG, DS_ID
 from segment_helpers import GLOBAL
@@ -175,3 +180,35 @@ async def test_an_encrypted_value_in_a_list_of_secrets_is_accepted() -> None:
     (found,) = caught.value.findings
     assert found.rule == "literal_secret"
     assert SECRET not in repr(caught.value.findings)
+
+
+class _Refs(VcoModel):
+    data: Annotated[dict[str, Any] | MISSING, Secret()] = MISSING
+    many: Annotated[list[str], Secret()] = Field(default_factory=list)
+
+
+REFS = schema_of(_Refs)
+
+
+def _statement(document: "Json", wire: str) -> Statement:
+    (found,) = [
+        item.value
+        for item in parse(REFS, document, None).body.stated
+        if isinstance(item, Stated) and item.field.wire == wire
+    ]
+    return found
+
+
+def test_a_reference_at_a_dict_secret_is_refused() -> None:
+    found = _statement({"data": {"_secret": "k"}}, "data")
+    assert isinstance(found, Refused)
+    assert found.rule == "reference_not_scalar"
+
+
+def test_a_mask_at_a_dict_secret_is_still_a_mask() -> None:
+    assert isinstance(_statement({"data": "***"}, "data"), Mask)
+
+
+def test_a_reference_in_a_list_secret_item_is_given() -> None:
+    found = _statement({"many": ["{ENCRYPTED}a", {"_secret": "k"}]}, "many")
+    assert not isinstance(found, Refused)

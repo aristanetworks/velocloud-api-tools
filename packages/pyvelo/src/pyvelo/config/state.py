@@ -13,7 +13,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.json import Json
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS
-from pyvelo.engine.secrets import SecretProvider
+from pyvelo.engine.secrets import HeldSecrets
 from pyvelo.engine.views import view
 
 _NO_DOCUMENTS: Mapping[str, Json] = MappingProxyType({})
@@ -31,10 +31,10 @@ class ConfigState:
     names: ResolverRegistry
     roles: Mapping[RoleKey, Json] | None = None
     documents: Mapping[str, Json] = _NO_DOCUMENTS
-    secrets: SecretProvider = field(default_factory=SecretProvider)
+    secrets: HeldSecrets = field(default_factory=HeldSecrets)
 
     @classmethod
-    def of(cls, loaded: Loaded, secrets: SecretProvider | None = None) -> "ConfigState":
+    def of(cls, loaded: Loaded, secrets: HeldSecrets | None = None) -> "ConfigState":
         """The state of one read, with no document applied."""
         return cls(
             loaded.target,
@@ -44,7 +44,7 @@ class ConfigState:
             loaded.configuration_id,
             loaded.names,
             loaded.roles,
-            secrets=SecretProvider() if secrets is None else secrets,
+            secrets=HeldSecrets() if secrets is None else secrets,
         )
 
     @property

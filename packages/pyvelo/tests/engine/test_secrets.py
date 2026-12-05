@@ -9,15 +9,19 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
-    SecretProvider,
+    HeldSecrets,
+    SecretRun,
+    as_provider,
+    confirmed_held,
     filled,
     is_mask,
     is_secret,
     masked,
     reference,
+    reference_key,
     referenced,
-    restored,
 )
+from secret_support import provider_of
 
 from .schema_support import reachable_classes
 
@@ -128,7 +132,15 @@ class Roster(VcoModel):
 ROSTER = schema_of(Roster)
 
 
-def test_a_reordered_answer_holds_each_reference_at_its_own_item() -> None:
+async def resolved(answers: dict[str, str], *keys: str) -> SecretRun:
+    run = SecretRun(provider_of(answers), None)
+    for key in keys:
+        _ = run.same(key, None)
+    _ = await run.resolve()
+    return run
+
+
+async def test_a_reordered_answer_holds_each_reference_at_its_own_item() -> None:
     sent: Json = {
         "users": [
             {"name": "a", "password": reference("ka")},
@@ -138,7 +150,8 @@ def test_a_reordered_answer_holds_each_reference_at_its_own_item() -> None:
     stored: Json = {
         "users": [{"name": "b", "password": "pb"}, {"name": "a", "password": "pa"}]
     }
-    assert restored(ROSTER, stored, sent, UNSCOPED) == {
+    run = await resolved({"ka": "pa", "kb": "pb"}, "ka", "kb")
+    assert await confirmed_held(ROSTER, stored, sent, UNSCOPED, run) == {
         "users": [
             {"name": "b", "password": reference("kb")},
             {"name": "a", "password": reference("ka")},
@@ -146,18 +159,38 @@ def test_a_reordered_answer_holds_each_reference_at_its_own_item() -> None:
     }
 
 
-def test_a_reference_is_not_held_where_the_vco_stored_nothing() -> None:
+async def test_a_reference_is_not_held_where_the_vco_stored_nothing() -> None:
     sent: Json = {"users": [{"name": "a", "password": reference("ka")}]}
     stored: Json = {"users": [{"name": "a", "password": None}, {"name": "c"}]}
-    assert restored(ROSTER, stored, sent, UNSCOPED) == stored
+    run = await resolved({"ka": "pa"}, "ka")
+    assert await confirmed_held(ROSTER, stored, sent, UNSCOPED, run) == stored
 
 
-def test_an_int_secret_and_each_literal_item_of_a_list_are_referenced() -> None:
-    provider = SecretProvider()
+async def test_a_reference_is_not_held_where_the_vco_stored_another_value() -> None:
+    sent: Json = {"users": [{"name": "a", "password": reference("ka")}]}
+    stored: Json = {"users": [{"name": "a", "password": "other"}]}
+    run = await resolved({"ka": "pa"}, "ka")
+    assert await confirmed_held(ROSTER, stored, sent, UNSCOPED, run) == stored
+
+
+async def test_a_written_int_secret_is_held() -> None:
+    sent: Json = {"users": [{"name": "a", "password": reference("ka")}]}
+    stored: Json = {"users": [{"name": "a", "password": 1234}]}
+    run = await resolved({"ka": "1234"}, "ka")
+    assert await confirmed_held(ROSTER, stored, sent, UNSCOPED, run) == sent
+
+
+async def test_an_int_secret_and_each_literal_item_of_a_list_are_referenced() -> None:
+    provider = HeldSecrets()
     held = referenced(1234, provider)
     listed = referenced(["a", MASK, "{ENCRYPTED}b"], provider)
     assert is_dict(held)
     assert is_list(listed)
     assert listed[1:] == [MASK, "{ENCRYPTED}b"]
-    assert filled(held, MASK, provider) == 1234
-    assert filled(listed, MASK, provider) == ["a", MASK, "{ENCRYPTED}b"]
+    keys = [k for k in (reference_key(held), reference_key(listed[0])) if k]
+    run = SecretRun(as_provider(provider), None)
+    for key in keys:
+        _ = run.same(key, None)
+    _ = await run.resolve()
+    assert filled(held, MASK, run) == "1234"
+    assert filled(listed, MASK, run) == ["a", MASK, "{ENCRYPTED}b"]

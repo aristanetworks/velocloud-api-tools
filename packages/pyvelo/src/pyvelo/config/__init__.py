@@ -21,6 +21,7 @@ from pyvelo.client.plan_send import (
     Sent,
     UnsentValues,
 )
+from pyvelo.config.providers import CommandProvider
 from pyvelo.core.identity import (
     HubIdentity,
     HubServiceNotFoundError,
@@ -28,19 +29,22 @@ from pyvelo.core.identity import (
     ResolverNotLoadedError,
 )
 from pyvelo.engine.findings import Finding, PlanRefused
-from pyvelo.engine.secrets import SecretProvider
+from pyvelo.engine.secrets import ChainProvider, HeldSecrets, SecretProvider
 
 from .pipeline import ConfigPipeline, StateDraft, build_default_pipeline
 from .resolver import ResolutionError, ResolverContext, ResolverRegistry
 from .state import ConfigState
 
 __all__ = [
+    "ChainProvider",
+    "CommandProvider",
     "ConfigConflictError",
     "ConfigPipeline",
     "ConfigState",
     "ConfigurationModuleName",
     "ConfigurationPlan",
     "Finding",
+    "HeldSecrets",
     "HubIdentity",
     "HubListError",
     "HubServiceNotFoundError",

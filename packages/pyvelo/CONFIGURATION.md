@@ -70,7 +70,7 @@ the change needs; removing a hub other edges still use is refused unless
 ## Secrets
 
 No document holds a secret. A secret set in a draft is held by the state's
-`SecretProvider`, and the document holds `{"_secret": key}` (one per item in a
+`HeldSecrets`, and the document holds `{"_secret": key}` (one per item in a
 list of secrets), which the sender fills only at a field marked `Secret`. Reading
 any document refuses a literal secret (rule `literal_secret`); `***` (the mask)
 is no change, and an `{ENCRYPTED}` value is accepted. Secrets, ref row data included,

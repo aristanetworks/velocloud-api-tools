@@ -1,10 +1,12 @@
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import count
 from typing import Any, Final, get_args
 
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pyvelo.client.engine_save import secret_run
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -20,16 +22,24 @@ from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.secrets import MASK
+from pyvelo.engine.secrets import MASK, HeldSecrets, SecretRun, as_provider
 from pyvelo.testing import MockVcoClient, make_module_json
 
 from .engine.laws import judged
-from .engine.strategies import PROPERTY_SETTINGS, raw_and_edits, strip_secrets
+from .engine.strategies import (
+    PROPERTY_SETTINGS,
+    STORED_PLACEHOLDER,
+    raw_and_edits,
+    referenced_secrets,
+    strip_secrets,
+)
 from .engine.test_names import LOOKUP
+from .sequence_agreement import blank_new_ids
 
 CONFIG: Final = 100
-SAVED: Final = ("firewall", "QOS")
-IDS: Final = {"firewall": 11, "QOS": 12}
+SAVED: Final = ("firewall", "QOS", "WAN")
+EDGE_ONLY: Final = ("WAN",)
+IDS: Final = {"firewall": 11, "QOS": 12, "WAN": 13}
 
 
 @dataclass(frozen=True)
@@ -37,6 +47,7 @@ class Save:
     layer: Layer
     stored: Mapping[str, Json | None]
     documents: Mapping[str, Json]
+    held: HeldSecrets = field(default_factory=HeldSecrets, compare=False)
 
     @property
     def target(self) -> ModuleTarget:
@@ -50,15 +61,20 @@ def saves(draw: st.DrawFn) -> Save:
     layer = draw(st.sampled_from(get_args(Layer.__value__)))
     stored: dict[str, Json | None] = {}
     documents: dict[str, Json] = {}
+    held = HeldSecrets()
+    numbers = count()
     for module in SAVED:
+        if layer == "profile" and module in EDGE_ONLY:
+            continue
         root = schema_of(MODULE_ROOTS[module])
         raw, wanted = draw(raw_and_edits(root))
-        present = draw(st.booleans())
+        present = module == "WAN" or draw(st.booleans())
         stored[module] = strip_secrets(root, raw) if present else None
-        end = strip_secrets(root, wanted)
-        documents[module] = named(root, end, Scope(layer, module))
+        documents[module] = referenced_secrets(
+            named(root, wanted, Scope(layer, module)), held, numbers
+        )
         event(f"{module}: {'stored' if present else 'inserted'}")
-    return Save(layer, stored, documents)
+    return Save(layer, stored, documents, held)
 
 
 def store_for(save: Save) -> MockVcoClient:
@@ -75,6 +91,7 @@ def store_for(save: Save) -> MockVcoClient:
         for module, data in save.stored.items()
         if data is not None
     ]
+    client.store.object_store.ciphertexts[STORED_PLACEHOLDER] = "STORED-PLACEHOLDER"
     client.store.add_configuration({"id": CONFIG, "name": "C", "modules": modules})
     return client
 
@@ -89,27 +106,38 @@ def units_of(client: MockVcoClient) -> dict[str, Unit]:
     return found
 
 
+def run_of(client: MockVcoClient, save: Save) -> SecretRun:
+    return secret_run(client, None, as_provider(save.held))
+
+
+async def planned_with(client: MockVcoClient, save: Save) -> ConfigurationPlan:
+    run = run_of(client, save)
+    while True:
+        plan = plan_configuration(
+            save.layer,
+            CONFIG,
+            units_of(client),
+            save.documents,
+            Facts(),
+            Context(names=LOOKUP, secrets=run),
+        )
+        if not await run.resolve():
+            return ConfigurationPlan(plan, units_of(client), CONFIG, run)
+
+
 def plan_of(client: MockVcoClient, save: Save) -> ConfigurationPlan:
-    plan = plan_configuration(
-        save.layer,
-        CONFIG,
-        units_of(client),
-        save.documents,
-        Facts(),
-        Context(names=LOOKUP),
-    )
-    return ConfigurationPlan(plan, units_of(client), CONFIG)
+    return asyncio.run(planned_with(client, save))
 
 
-async def _saved(client: MockVcoClient, save: Save) -> SaveResult:
+async def saved_async(client: MockVcoClient, save: Save) -> SaveResult:
     async def replan() -> ConfigurationPlan:
-        return plan_of(client, save)
+        return await planned_with(client, save)
 
     return await send_plan(client, save.target, await replan(), replan=replan)
 
 
 def saved(client: MockVcoClient, save: Save) -> SaveResult:
-    return asyncio.run(_saved(client, save))
+    return asyncio.run(saved_async(client, save))
 
 
 def first_plan(save: Save) -> ConfigurationPlan:
@@ -134,6 +162,18 @@ def stored_rows(client: MockVcoClient) -> dict[str, list[Any]]:
         if row["configurationId"] == CONFIG:
             rows.setdefault(row["name"], []).append(row["data"])
     return rows
+
+
+def lasting_rows(client: MockVcoClient, save: Save) -> dict[str, list[Any]]:
+    return {
+        module: [
+            blank_new_ids(
+                schema_of(MODULE_ROOTS[module]), save.stored.get(module), data
+            )
+            for data in held
+        ]
+        for module, held in stored_rows(client).items()
+    }
 
 
 def leftovers(value: object) -> bool:
@@ -185,7 +225,7 @@ def test_s3_a_save_failed_at_any_step_then_run_again_ends_as_an_unbroken_save(
         assert again.ok
         rows = stored_rows(client)
         assert all(len(held) == 1 for held in rows.values())
-        assert rows == stored_rows(unbroken)
+        assert lasting_rows(client, save) == lasting_rows(unbroken, save)
 
 
 @PROPERTY_SETTINGS
@@ -203,3 +243,49 @@ def test_s4_no_placeholder_mask_or_secret_token_is_sent(save: Save) -> None:
         clients.append(client)
     for client in clients:
         assert not any(leftovers(params) for params in requests_of(client))
+
+
+def _wan(classes: list[Json], *, wire: bool) -> Json:
+    if wire:
+        return {
+            "links": [
+                {
+                    "internalId": "00000000-0000-0000-0000-000000000043",
+                    "addressingVersion": "IPv4",
+                    "type": "WIRED",
+                    "name": "w",
+                    "classesOfService": {"classId": "c", "classesOfService": classes},
+                }
+            ]
+        }
+    return {
+        "links": [
+            {
+                "internal_id": "00000000-0000-0000-0000-000000000043",
+                "addressing_version": "IPv4",
+                "type_": "WIRED",
+                "name": "w",
+                "classes_of_service": {"class_id": "c", "classes_of_service": classes},
+            }
+        ]
+    }
+
+
+def test_a_class_inserted_before_an_edited_class_saves_ok() -> None:
+    old = "00000000-0000-0000-0000-00000000000f"
+    new = "00000000-0000-0000-0000-00000000000e"
+    stored: list[Json] = [
+        {"bandwidthPct": 1, "dscpTags": []},
+        {"bandwidthPct": 2, "dscpTags": [], "id": old},
+    ]
+    wanted: list[Json] = [
+        {"bandwidth_percent": 1, "dscp_tags": []},
+        {"bandwidth_percent": 5, "dscp_tags": [], "id": new},
+        {"bandwidth_percent": 2, "dscp_tags": ["b"], "id": old},
+    ]
+    save = Save(
+        "edge", {"WAN": _wan(stored, wire=True)}, {"WAN": _wan(wanted, wire=False)}
+    )
+    result = saved(store_for(save), save)
+    assert result.failed is None
+    assert result.ok

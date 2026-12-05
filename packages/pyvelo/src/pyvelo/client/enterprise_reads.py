@@ -8,7 +8,11 @@ from typing import Final, Literal, cast
 
 from pydantic import MISSING
 
-from pyvelo.client.engine_save import ConfigurationRead, read_configuration
+from pyvelo.client.engine_save import (
+    ConfigurationRead,
+    read_configuration,
+    secret_run,
+)
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.object_reads import read_objects
@@ -45,6 +49,7 @@ from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan, plan_objects, stored
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
+from pyvelo.engine.secrets import SecretProvider
 from pyvelo.engine.segments import segment_numbers
 
 _PRELOADED: Final = (SegmentIdentity, NetworkServiceIdentity)
@@ -242,8 +247,10 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     configurations: Mapping[ModuleTarget, Mapping[str, Json]] = _NO_CONFIGURATIONS,
     before: Json | None = None,
     in_use: Literal["refuse", "warn"] = "refuse",
+    secrets: SecretProvider | None = None,
 ) -> SavePlan:
     """Read what the documents touch, then plan their objects, records and modules."""
+    run = None if secrets is None else secret_run(client, enterprise_id, secrets)
     reads = [
         await read_configuration(client, target, documents)
         for target, documents in configurations.items()
@@ -255,12 +262,12 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         reads,
         licenses=creates is not None and _edges_named(creates),
     )
-    ctx = Context(names=registry, route_services=facts)
-    if objects is None:
-        object_plan = ObjectPlan(MappingProxyType({}), ())
-    else:
-        rows = await read_objects(client, enterprise_id, OBJECT_KINDS)
-        object_plan = plan_objects(stored_objects(rows), objects, ctx, before=before)
+    ctx = Context(names=registry, route_services=facts, secrets=run)
+    stored = (
+        None
+        if objects is None
+        else stored_objects(await read_objects(client, enterprise_id, OBJECT_KINDS))
+    )
     create_plan = None
     if creates is not None:
         create_plan, held = await _plan_creates(client, enterprise_id, creates, ctx)
@@ -280,6 +287,11 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         for read, documents in zip(reads, configurations.values(), strict=True)
     )
     while True:
+        object_plan = (
+            ObjectPlan(MappingProxyType({}), ())
+            if objects is None
+            else plan_objects(stored, objects, ctx, before=before)
+        )
         plan = plan_save(
             parts,
             object_plan,
@@ -289,7 +301,8 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
             enterprise_id=enterprise_id,
             creates=create_plan,
         )
-        if not reads or not await reads[0].load_lacking(plan.findings):
+        lacking = bool(reads) and await reads[0].load_lacking(plan.findings)
+        if not lacking and not (run is not None and await run.resolve()):
             break
     plan = replace(plan, findings=(*plan.findings, *_unread_usage(object_plan)))
     return SavePlan(
@@ -300,4 +313,5 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         mint(object_plan, create_plan),
         enterprise_id,
         tuple(configurations),
+        run,
     )

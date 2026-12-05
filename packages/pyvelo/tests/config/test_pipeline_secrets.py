@@ -1,9 +1,11 @@
+import sys
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from engine_save_support import world
 from pyvelo.client.engine_save import plan_module_document
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.config import ConfigPipeline
+from pyvelo.config.providers import CommandProvider
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.secrets import MASK
 from pyvelo.testing import MockVcoClient
@@ -117,3 +119,68 @@ async def test_no_ref_row_secret_is_in_a_module_document_plan() -> None:
     )
     assert planned.row.changed
     assert RADIUS not in repr(planned)
+
+
+async def test_a_draft_secret_and_a_provider_reference_resolve_in_one_run() -> None:
+    client = with_snmp(world())
+    provider = CommandProvider([sys.executable, "-c", "print('pw')"])
+    pipeline = ConfigPipeline(client, secrets=provider)
+    state = await pipeline.load_profile(CONFIG)
+    async with pipeline.edit(state) as draft:
+        snmp = cast("EdgeSnmp", draft.device_settings.snmp)
+        snmp.v2c.community = NEW
+    assert draft.state is not None
+    listed: Json = {"snmp": {"snmpv2c": {"communityList": [{"_secret": "k"}]}}}
+    state = await pipeline.apply(draft.state, listed, at="deviceSettings")
+    result = await pipeline.save(state)
+    assert result.ok
+    (sent,) = snmp_sent(client)
+    assert (sent["community"], sent["communityList"]) == (NEW, ["pw"])
+
+
+async def test_saving_twice_plans_nothing_the_second_time() -> None:
+    client = with_snmp(world())
+    provider = CommandProvider([sys.executable, "-c", "print('pw')"])
+    pipeline = ConfigPipeline(client, secrets=provider)
+    document: Json = {"snmp": {"snmpv2c": {"community": {"_secret": "k"}}}}
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), document, at="deviceSettings"
+    )
+    assert (await pipeline.save(state)).ok
+    again = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), document, at="deviceSettings"
+    )
+    assert (await pipeline.plan(again)).plan.rounds == ()
+
+
+class CountingProvider:
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def value(self, key: str) -> str | None:
+        self.asked.append(key)
+        return "pw"
+
+
+async def test_a_replan_after_the_vco_changed_is_counted_in_the_one_run() -> None:
+    client = with_snmp(world())
+    client.store.object_store.ciphertexts["{ENCRYPTED}x"] = "old"
+    snmp = client.store.rows[DS_ID]["data"]["snmp"]["snmpv2c"]
+    snmp["community"] = "{ENCRYPTED}x"
+    provider = CountingProvider()
+    pipeline = ConfigPipeline(client, secrets=provider)
+    document: Json = {"snmp": {"snmpv2c": {"community": {"_secret": "k"}}}}
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), document, at="deviceSettings"
+    )
+
+    def widen(row: dict[str, Any]) -> None:
+        row["data"]["snmp"]["snmpv2c"]["allowedIp"] = ["10.0.0.1"]
+
+    client.store.other_writer(DS_ID, widen)
+    provider.asked.clear()
+    result = await pipeline.save(state)
+    assert result.ok
+    assert [s["community"] for s in snmp_sent(client)] == ["pw"]
+    assert provider.asked == ["k"]
+    assert (result.secrets.asks, result.secrets.decrypts) == (1, 1)

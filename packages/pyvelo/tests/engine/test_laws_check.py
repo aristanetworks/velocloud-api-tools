@@ -137,6 +137,8 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     index, stored = data.draw(st.sampled_from(droppable))
     judged()
     found = check(root, edits, sent, stored, scope)
-    assert found.lost == (edits[index],)
+    assert [(type(e), e.path) for e in found.lost] == [
+        (type(edits[index]), edits[index].path)
+    ]
     assert not found.ok
     event(f"edits: {min(len(edits), 3)}")

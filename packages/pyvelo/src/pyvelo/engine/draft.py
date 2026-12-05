@@ -71,7 +71,7 @@ from pyvelo.engine.schema import (
     module_of,
     schema_of,
 )
-from pyvelo.engine.secrets import SecretProvider, is_secret, referenced
+from pyvelo.engine.secrets import HeldSecrets, is_secret, referenced
 from pyvelo.engine.templates import family_change_of
 from pyvelo.engine.views import (
     At,
@@ -1169,10 +1169,10 @@ class Draft:
     __slots__ = ("_ctx", "_documents", "_edits", "_pins", "_units", "closed", "secrets")
 
     def __init__(
-        self, ctx: Context | None = None, *, secrets: SecretProvider | None = None
+        self, ctx: Context | None = None, *, secrets: HeldSecrets | None = None
     ) -> None:
         self._ctx: Context = Context() if ctx is None else ctx
-        self.secrets: SecretProvider = SecretProvider() if secrets is None else secrets
+        self.secrets: HeldSecrets = HeldSecrets() if secrets is None else secrets
         self.closed: bool = False
         self._units: dict[UnitKey, _Unit] = {}
         self._edits: dict[UnitKey, tuple[Edit, ...]] | None = None
@@ -1272,7 +1272,7 @@ class Draft:
 
 @contextlib.contextmanager
 def edit(
-    ctx: Context | None = None, *, secrets: SecretProvider | None = None
+    ctx: Context | None = None, *, secrets: HeldSecrets | None = None
 ) -> Generator[Draft]:
     draft = Draft(ctx, secrets=secrets)
     try:

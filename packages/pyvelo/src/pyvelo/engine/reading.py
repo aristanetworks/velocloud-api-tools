@@ -156,7 +156,14 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
-from pyvelo.engine.secrets import MASK, is_mask, is_secret, unreferenced
+from pyvelo.engine.secrets import (
+    MASK,
+    SecretRun,
+    is_mask,
+    is_secret,
+    reference_key,
+    unreferenced,
+)
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, held_family, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -511,6 +518,14 @@ def _added_key(place: Place, item: Json, scope: Scope) -> KeyValue | None:
             if not isinstance(default, Absent):
                 filled[chain[0].wire] = default
     return key_of(place, filled, scope)
+
+
+def _held_secret(run: SecretRun, path: Path, key: str, stored: Value) -> bool:
+    if run.missing(key):
+        raise DocumentError(path, "secret_unavailable", {"key": key})
+    if run.unreadable(key, stored):
+        raise DocumentError(path, "secret_unreadable", {"key": key})
+    return run.same(key, stored)
 
 
 def _absent_or_null(value: Value) -> bool:
@@ -1035,12 +1050,14 @@ class Reader:
         now = {} if isinstance(new, Absent) else {wire: new}
         return not differs(place, was, now, self.scope)
 
-    def value(
+    def value(  # noqa: PLR0911 (one case per kind of statement)
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
     ) -> _Outcome:
         named = slot.named
         if isinstance(stmt, Mask):
             return self.mask(slot, pinned=pinned)
+        if is_secret(named) and self.same_secret(slot, stmt):
+            return slot.old if pinned else _KEEP
         if isinstance(stmt, Given):
             stmt = Given(stmt.path, self.typed(slot, stmt.value))
         if is_owned(slot.here, self.scope):
@@ -1054,6 +1071,38 @@ class Reader:
             return self.inherited(slot, stmt, pinned=pinned, whole=whole)
         new = self.plain(slot.here, stmt, slot.old, slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
+
+    def same_secret(self, slot: _Slot, stmt: Statement) -> bool:
+        """Whether the references *stmt* gives equal the secrets *slot* holds."""
+        run = self.ctx.secrets
+        if run is None:
+            return False
+        if isinstance(stmt, Given):
+            key = reference_key(stmt.value)
+            return key is not None and _held_secret(run, slot.here.path, key, slot.old)
+        if not isinstance(stmt, Exact):
+            return False
+        old = slot.old if is_list(slot.old) else []
+        keys = [
+            reference_key(item.value) if isinstance(item, Given) else None
+            for item in stmt.items
+        ]
+        if all(key is None for key in keys):
+            return False
+        equal = [
+            _held_secret(
+                run,
+                stmt.path.child(AtStep(index)),
+                key,
+                old[index] if index < len(old) else ABSENT,
+            )
+            if key is not None
+            else index < len(old)
+            and isinstance(item, Given)
+            and same_json(item.value, old[index])
+            for index, (item, key) in enumerate(zip(stmt.items, keys, strict=True))
+        ]
+        return len(old) == len(keys) and all(equal)
 
     def typed(self, slot: _Slot, value: Json) -> Json:
         if isinstance(value, bool) and not _takes_bool(slot.here.node):
