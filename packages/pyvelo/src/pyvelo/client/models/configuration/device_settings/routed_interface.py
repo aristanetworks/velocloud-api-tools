@@ -332,8 +332,26 @@ class Lacp(VcoModel):
 
 
 class SlaveInterface(VcoModel):
-    name: Annotated[str, rules.RefersTo("interface")]
+    name: Annotated[str, rules.RefersTo("routed_row")]
     port_priority: int | MISSING = MISSING
+
+
+def inside_a_lag(row: Any, rows: Any, layer: str | None) -> bool:
+    if layer != "edge" or not isinstance(row, dict) or not isinstance(rows, list):
+        return False
+    name = row.get("name")
+    lags = [r for r in rows if isinstance(r, dict) and _is_lag_name(r.get("name"))]
+    if _is_lag_name(name):
+        return not row.get("slaveInterfaces")
+    return any(
+        isinstance(m, dict) and m.get("name") == name
+        for lag in lags
+        for m in lag.get("slaveInterfaces") or ()
+    )
+
+
+def _is_lag_name(name: Any) -> bool:
+    return isinstance(name, str) and name.rstrip("0123456789") == "LAG"
 
 
 def _none_is_missing_dhcp_server(v: Any) -> Any:
@@ -505,7 +523,10 @@ class RoutedInterfaceCell(RoutedInterfaceCommon):
 class RoutedInterfaceLag(RoutedInterfaceCommon):
     lacp: Lacp = Field(default_factory=Lacp)
     slave_interfaces: Annotated[
-        list[SlaveInterface], KeyField("name"), rules.Layering("edge_only")
+        list[SlaveInterface],
+        KeyField("name"),
+        rules.Layering("edge_only"),
+        rules.Provides("lag_member", key="name", under="name"),
     ] = Field(default_factory=list)
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 

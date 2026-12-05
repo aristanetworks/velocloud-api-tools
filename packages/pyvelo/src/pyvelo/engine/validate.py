@@ -70,6 +70,7 @@ type Sets = Mapping[SetKey, frozenset[Member]]
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
 PORT: Final = "port"
+LAG_MEMBER: Final = "lag_member"
 RULE_REPAIRS: Final = ("deviceSettings",)
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
 _MARKS: Final = (
@@ -735,6 +736,10 @@ class _Walk:
         if provides.under is not None and parent is None:
             return
         for here, item, step in items:
+            if provides.skip is not None and provides.skip(
+                item, held, self.scope.layer
+            ):
+                continue
             segment = self.provided_segment(provides, item, within)
             if provides.scope == "segment" and segment is None:
                 continue
@@ -807,14 +812,34 @@ class _Walk:
             held = sets.get((refers.set, segment), frozenset())
             if member is None or member not in held:
                 data: dict[str, Json] = {"set": refers.set, "value": pending.value}
+                rule = "reference_unknown"
+                lag = _lag_of(sets, member) if refers.set == "interface" else None
+                if lag is not None:
+                    rule = "lag_member_named"
+                    data["lag"] = lag
+                    data["why"] = (
+                        f"{pending.value} is a member of {lag}, and the VCO does not "
+                        "match a rule naming a port inside a LAG; name "
+                        f"{lag} instead"
+                    )
                 self.found.append(
                     Violation(
                         _path(pending.trail),
-                        "reference_unknown",
+                        rule,
                         data,
                         refused_if_stated=refers.refused_if_stated,
                     )
                 )
+
+
+def _lag_of(sets: Sets, member: Member | None) -> str | None:
+    if not isinstance(member, str):
+        return None
+    for held in sets.get((LAG_MEMBER, None), frozenset()):
+        lag, _, port = str(held).partition(":")
+        if port == member:
+            return lag.upper()
+    return None
 
 
 def _walked(

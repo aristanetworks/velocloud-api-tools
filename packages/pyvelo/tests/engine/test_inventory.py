@@ -179,7 +179,7 @@ def test_an_edge_judges_a_loopback_it_lacks() -> None:
 
 
 def test_the_sets_only_an_edge_holds() -> None:
-    assert edge_held_sets() == {"loopback", "source_interface", "port"}
+    assert edge_held_sets() == {"loopback", "source_interface", "port", "lag_member"}
     assert not judged("port", "edge", {})
     assert judged("port", "edge", {("port", None): frozenset({"ge1"})})
     assert not judged("loopback", "profile", {})
@@ -316,3 +316,54 @@ def test_a_set_the_view_drops_keeps_its_stored_members() -> None:
     assert sets[("segment", None)] == {0, 1}
     assert sets[("segment_name", None)] == {"s0", "s1"}
     assert sets[("bgp_filter", 1)] == {"f1"}
+
+
+def _lag_ds(*rows: dict[str, Json], ha: str | None = None) -> dict[str, Json]:
+    raw = _ds(routed=list(rows))
+    if ha is not None:
+        raw["ha"] = {"enabled": True, "interface": ha}
+    return raw
+
+
+def _lag(name: str, *members: str) -> dict[str, Json]:
+    return {"name": name, "slaveInterfaces": [{"name": m} for m in members]}
+
+
+def _interface_members(raw: dict[str, Json]) -> frozenset[str]:
+    return frozenset(
+        str(m) for m in provided(DS, raw, EDGE).get(("interface", None), frozenset())
+    )
+
+
+def test_an_empty_lag_is_not_an_interface_a_rule_can_name() -> None:
+    raw = _lag_ds(_ge("GE5"), _lag("LAG1"), _lag("LAG2", "GE5"), ha="LAG1")
+    assert _interface_members(raw) == {"lag2"}
+    unknown = [
+        v.data["value"]
+        for v in violations(DS, raw, EDGE, stored=ABSENT, whole=True)
+        if v.rule == "reference_unknown"
+    ]
+    assert unknown == ["LAG1"]
+
+
+def test_a_selector_naming_a_lag_member_is_refused_naming_its_lag() -> None:
+    raw = _lag_ds(_ge("GE5"), _lag("LAG1", "GE5"), ha="GE5")
+    found = [
+        v
+        for v in violations(DS, raw, EDGE, stored=ABSENT, whole=True)
+        if v.rule == "lag_member_named"
+    ]
+    (named,) = found
+    assert named.data["value"] == "GE5"
+    assert named.data["lag"] == "LAG1"
+    assert "name LAG1 instead" in str(named.data["why"])
+    assert not [
+        v
+        for v in violations(DS, raw, EDGE, stored=ABSENT, whole=True)
+        if v.rule == "reference_unknown"
+    ]
+
+
+def test_a_lag_row_is_still_an_interface_a_member_list_can_name() -> None:
+    raw = _lag_ds(_ge("GE5"), _lag("LAG1", "GE5"))
+    assert violations(DS, raw, EDGE, stored=ABSENT, whole=True) == ()

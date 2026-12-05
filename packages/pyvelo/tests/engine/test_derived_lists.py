@@ -165,3 +165,67 @@ def test_a_save_that_writes_no_device_settings_leaves_stored_lists_alone() -> No
     stored = _settings([_port("GE3", 41)], [_network("north", 41)])
     plan = _plan(stored, {})
     assert plan.rounds == ()
+
+
+def _routed(name: str, *members: str, **held: Any) -> Raw:
+    row: Raw = {"name": name, **held}
+    if name.startswith("LAG"):
+        row["slaveInterfaces"] = [{"name": m} for m in members]
+    return row
+
+
+def _lag_settings(*rows: Raw) -> Raw:
+    segment = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
+    return {"segments": [{"segment": segment}], "routedInterfaces": list(rows)}
+
+
+def _slaves(plan: Plan) -> dict[str, Json]:
+    return {r["name"]: r.get("slave") for r in _ends(plan)["routedInterfaces"]}
+
+
+def test_a_lag_member_is_written_as_a_slave_and_a_removed_member_is_not() -> None:
+    stored = _lag_settings(
+        _routed("GE5"), _routed("GE6", slave=True), _routed("LAG1", "GE6")
+    )
+    doc = {
+        "routedInterfaces": {
+            "LAG1": {"slaveInterfaces": [{"name": "GE5"}]},
+        }
+    }
+    plan = _plan(stored, doc)
+    assert refusals(plan.findings) == ()
+    assert _slaves(plan) == {"GE5": True, "GE6": False, "LAG1": None}
+
+
+def test_a_stated_slave_flag_that_differs_from_the_lag_members_is_refused() -> None:
+    stored = _lag_settings(_routed("GE5"), _routed("LAG1"))
+    doc = {"routedInterfaces": {"GE5": {"slave": True}}}
+    (refused,) = refusals(_plan(stored, doc).findings)
+    assert refused.rule == "slave_follows_lag_members"
+    why = str(refused.data["why"])
+    assert "GE5" in why
+    assert "slaveInterfaces" in why
+
+
+def test_a_stated_slave_flag_equal_to_the_lag_members_is_accepted() -> None:
+    stored = _lag_settings(_routed("GE5"), _routed("LAG1"))
+    doc = {
+        "routedInterfaces": {
+            "GE5": {"slave": True},
+            "LAG1": {"slaveInterfaces": [{"name": "GE5"}]},
+        }
+    }
+    plan = _plan(stored, doc)
+    assert refusals(plan.findings) == ()
+    assert _slaves(plan)["GE5"] is True
+
+
+def test_slave_flags_read_back_plans_nothing() -> None:
+    stored = _lag_settings(_routed("GE5"), _routed("LAG1"))
+    first = _plan(
+        stored, {"routedInterfaces": {"LAG1": {"slaveInterfaces": [{"name": "GE5"}]}}}
+    )
+    assert _slaves(first)["GE5"] is True
+    again = _plan(_ends(first), {"routedInterfaces": {"GE5": {"advertise": True}}})
+    assert refusals(again.findings) == ()
+    assert _slaves(again) == _slaves(first)

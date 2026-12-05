@@ -59,3 +59,19 @@ def network_interfaces(lan: Json) -> dict[int, list[str]]:
             if type(vlan) is int:
                 found.setdefault(vlan, []).append(name)
     return found
+
+
+def lag_slaves(settings: Json) -> dict[str, str]:
+    """Each port name to the LAG whose ``slaveInterfaces`` hold it."""
+    rows = settings.get(ROUTED) if is_dict(settings) else None
+    found: dict[str, str] = {}
+    for row in rows if is_list(rows) else []:
+        name = row.get("name") if is_dict(row) else None
+        members = row.get("slaveInterfaces") if is_dict(row) else None
+        if not isinstance(name, str) or not is_list(members):
+            continue
+        for member in members:
+            port = member.get("name") if is_dict(member) else None
+            if isinstance(port, str):
+                found.setdefault(port, name)
+    return found

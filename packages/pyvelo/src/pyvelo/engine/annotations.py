@@ -180,6 +180,9 @@ class Provides:
     segment_at: str | None = None
     under: str | None = None
     none: tuple[Json, ...] = ()
+    skip: Callable[[Json, Json, str | None], bool] | None = field(
+        default=None, compare=False
+    )
 
 
 @dataclass(frozen=True, slots=True)

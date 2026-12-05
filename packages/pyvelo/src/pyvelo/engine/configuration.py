@@ -20,7 +20,14 @@ from pyvelo.engine.effective import edge_sets, effective
 from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
-from pyvelo.engine.inventory import LAN, block_view, network_interfaces, port_members
+from pyvelo.engine.inventory import (
+    LAN,
+    ROUTED,
+    block_view,
+    lag_slaves,
+    network_interfaces,
+    port_members,
+)
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -52,6 +59,7 @@ from pyvelo.engine.validate import judge as judged
 DEVICE_SETTINGS: Final = "deviceSettings"
 _NETWORKS: Final = "networks"
 _INTERFACES: Final = "interfaces"
+_SLAVE: Final = "slave"
 ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
@@ -217,6 +225,7 @@ class _Planning:
         self.findings.extend(found)
         extra: dict[str, list[Edit]] = {m: list(e) for m, e in shared.items()}
         lists = self.network_lists(payloads.get(DEVICE_SETTINGS, ABSENT))
+        lists.extend(self.slave_flags(payloads.get(DEVICE_SETTINGS, ABSENT)))
         if lists:
             extra.setdefault(DEVICE_SETTINGS, []).extend(lists)
         if self.kind != "edge":
@@ -296,6 +305,46 @@ class _Planning:
                 edits.append(Set(path, have, want))
         return edits
 
+    def slave_flags(self, payload: Value) -> list[Edit]:
+        """Each written port's ``slave`` flag as the LAG members set it."""
+        unit = self.units.get(DEVICE_SETTINGS)
+        if unit is None or isinstance(payload, Absent) or not is_dict(payload):
+            return []
+        if payload == self.bases.get(DEVICE_SETTINGS, unit.raw):
+            return []
+        rows = payload.get(ROUTED)
+        if not is_list(rows):
+            return []
+        members = lag_slaves(payload)
+        places: StatedPlaces | None = None
+        edits: list[Edit] = []
+        for row in rows:
+            name = row.get("name") if is_dict(row) else None
+            if not is_dict(row) or not isinstance(name, str):
+                continue
+            have = row.get(_SLAVE, ABSENT)
+            want: Value = True if name in members else have
+            if have is True and name not in members:
+                want = False
+            if have == want:
+                continue
+            item = Path((FieldStep(ROUTED), ItemStep(name)))
+            path = item.child(FieldStep(_SLAVE))
+            if places is None:
+                places = stated(
+                    _root(DEVICE_SETTINGS),
+                    self.documents.get(DEVICE_SETTINGS, {}),
+                    unit.raw,
+                    Scope(self.kind, DEVICE_SETTINGS),
+                )
+            if path in places.places or (
+                item in places.new_items and not isinstance(have, Absent)
+            ):
+                self.findings.append(_slave_stated(path, name, members.get(name)))
+            else:
+                edits.append(Set(path, have, want))
+        return edits
+
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
@@ -317,7 +366,7 @@ class _Planning:
         """A stored unknown reference its document states, declared so, is refused."""
         if (
             found.severity != "warning"
-            or found.rule != "reference_unknown"
+            or found.rule not in ("reference_unknown", "lag_member_named")
             or not found.refused_if_stated
         ):
             return found
@@ -379,6 +428,24 @@ def _list_stated(path: Path, vlan: int, ports: list[Json], stated: Value) -> Fin
         _unit_path(DEVICE_SETTINGS),
         path,
         "network_interfaces_follow_ports",
+        "refusal",
+        data,
+    )
+
+
+def _slave_stated(path: Path, port: str, lag: str | None) -> Finding:
+    held = f"a member of {lag}" if lag else "not in any LAG"
+    why = (
+        "the VCO sets a port's slave flag from the LAGs' slaveInterfaces on every "
+        f"write, so a stated flag that differs is overwritten without notice; "
+        f"{port} is {held}; leave the flag out, or add or remove {port} in a LAG's "
+        "slaveInterfaces instead"
+    )
+    data: dict[str, Json] = {"port": port, "why": why}
+    return Finding(
+        _unit_path(DEVICE_SETTINGS),
+        path,
+        "slave_follows_lag_members",
         "refusal",
         data,
     )
