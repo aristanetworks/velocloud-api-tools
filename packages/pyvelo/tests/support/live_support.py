@@ -192,7 +192,7 @@ import weakref
 from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, NoReturn, cast
 
 import httpx
 import pytest
@@ -1554,6 +1554,12 @@ def require_writes(run: LiveRun) -> None:
 
 
 _READ = re.compile(r"(get|list|is)[A-Z]")
+_READS_TOO: Final = frozenset({"enterprise/decodeEnterpriseKey"})
+
+
+def _is_read(method: str) -> bool:
+    return method in _READS_TOO or bool(_READ.match(method.rsplit("/", 1)[-1]))
+
 
 _sending: ContextVar[str | None] = ContextVar("live_support_sending", default=None)
 """The one write method the code now running has checked and may send."""
@@ -1578,13 +1584,14 @@ def check_call(method: str) -> None:
     A write already checked is not refused either.
 
     A read is a method whose name, after its namespace, starts with ``get``,
-    ``list`` or ``is``. A write passes only from the code that checked it:
+    ``list`` or ``is``, or ``enterprise/decodeEnterpriseKey``, which changes
+    nothing. A write passes only from the code that checked it:
     ``update_configuration_module``, ``insert_configuration_module`` and
     ``delete_configuration_module`` as ``run_of`` guards them (``delete_module``
     and ``delete_again`` send through the last), and the twelve role calls of
     a hub as ``run_of`` guards them (``ROLE_CALLS``).
     """
-    if _READ.match(method.rsplit("/", 1)[-1]) or _sending.get() == method:
+    if _is_read(method) or _sending.get() == method:
         return
     raise WritesRefusedError(
         f"a call to {method}, which is not a read and is not a write the suite "
@@ -1612,7 +1619,7 @@ def _checked_call(
 
     async def checked(method: str, *args: Any, **kwargs: Any) -> Any:
         check_call(method)
-        if not _READ.match(method.rsplit("/", 1)[-1]):
+        if not _is_read(method):
             run.sent += 1
         return await original(method, *args, **kwargs)
 

@@ -2327,6 +2327,15 @@ def test_a_method_that_starts_with_a_read_verb_passes(method: str) -> None:
     live.check_call(method)
 
 
+def test_decrypting_a_stored_value_passes_as_a_read() -> None:
+    live.check_call("enterprise/decodeEnterpriseKey")
+
+
+def test_another_decode_is_refused() -> None:
+    with pytest.raises(live.WritesRefusedError, match=r"^a call to "):
+        live.check_call("enterprise/decodeSomething")
+
+
 @pytest.mark.parametrize(
     "method",
     [
