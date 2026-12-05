@@ -6,8 +6,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 import pytest
-from pyvelo.engine.configuration import judge_save, profile_sets
-from pyvelo.engine.inventory import port_members
+from pyvelo.engine.configuration import judge_save, running_sets
 from pyvelo.engine.json import ABSENT
 from pyvelo.engine.paths import FieldStep, render
 from pyvelo.engine.places import Scope
@@ -35,10 +34,7 @@ def _typical() -> tuple[Raw, Raw]:
 
 
 PROFILE_DS, EDGE_DS = _typical()
-INHERITED: Final[Sets] = {
-    **profile_sets({"deviceSettings": PROFILE_DS}, MODEL),
-    **port_members(MODEL),
-}
+PROFILE: Final[dict[str, Any]] = {"deviceSettings": PROFILE_DS}
 OTHER_SEGMENT: Final = cast("int", EDGE_DS["segments"][1]["segment"]["segmentId"])
 S0: Final = 'segments["Global Segment"]'
 STATIC: Final = f'{S0}.routes.static["10.7.0.0","16","10.0.0.1",GE3]'
@@ -106,6 +102,7 @@ def _edge(
         "LO2": {"cidrIp": "10.255.2.1", "segmentId": OTHER_SEGMENT},
     }
     ge3 = _row(raw, "GE3", "routedInterfaces")
+    ge3["override"] = True
     ge3["vlanId"] = 88
     ge3["subinterfaces"] = [
         {
@@ -570,10 +567,14 @@ def _config(ds: Raw | None = None, **modules: Raw) -> dict[str, Any]:
 def _judged(
     stored: Raw, ends: Raw, layer: Layer, module: str = "deviceSettings"
 ) -> set[tuple[str, str, str]]:
-    inherited = INHERITED if layer == "edge" else None
+    profile = PROFILE if layer == "edge" else None
     beside = {} if module == "deviceSettings" else {"deviceSettings": BESIDE}
     found = judge_save(
-        layer, {**beside, module: stored}, {**beside, module: ends}, inherited
+        layer,
+        {**beside, module: stored},
+        {**beside, module: ends},
+        profile,
+        model=MODEL,
     )
     root = schema_of(MODULE_ROOTS[module])
     return {
@@ -583,10 +584,15 @@ def _judged(
     }
 
 
+def _running(settings: Raw) -> Sets:
+    return running_sets({"deviceSettings": settings}, PROFILE, MODEL)
+
+
 def _repairs(stored: Raw, layer: Layer, module: str) -> tuple[Repair, ...]:
     root = schema_of(MODULE_ROOTS[module])
-    inherited = INHERITED if layer == "edge" else None
-    return stored_repairs(root, stored, Scope(layer, module), inherited=inherited)
+    sets = _running(stored if module == "deviceSettings" else BESIDE)
+    sets = sets if layer == "edge" else None
+    return stored_repairs(root, stored, Scope(layer, module), sets=sets)
 
 
 def _repair_rules(stored: Raw, layer: Layer, module: str) -> set[str]:
@@ -645,10 +651,12 @@ def test_a_disabled_port_in_both_lists_is_no_finding() -> None:
     assert violations(DS, raw, EDGE, stored=ABSENT) == ()
 
 
-def test_a_ha_port_only_the_profile_block_holds_is_no_finding() -> None:
+def test_a_ha_port_only_the_profile_block_holds_is_not_run_by_the_edge() -> None:
     raw = _edge(ha={"enabled": True, "interface": "GE4"})
     raw["routedInterfaces"] = [r for r in raw["routedInterfaces"] if r["name"] != "GE4"]
-    assert _judged(raw, raw, "edge") == set()
+    assert _judged(raw, raw, "edge") == {
+        ("ha.interface", "reference_unknown", "warning")
+    }
 
 
 def test_the_violations_name_the_port() -> None:
@@ -660,10 +668,6 @@ def test_the_violations_name_the_port() -> None:
         ("lag_member_twice", "GE5"),
         ("port_in_two_lists", "GE3"),
     }
-
-
-def _inherited() -> Sets:
-    return INHERITED
 
 
 def _profile_config(models: dict[str, list[str]], **modules: Raw) -> dict[str, Any]:
@@ -681,7 +685,7 @@ def _profile_config(models: dict[str, list[str]], **modules: Raw) -> dict[str, A
 def test_a_stored_broken_selector_is_a_warning_beside_an_unrelated_edit() -> None:
     stored = _config(qos=_rule_matching(s_interface="GE8"))
     ends = _config(qos=_rule_matching(s_interface="GE8", dport_low=80))
-    found = judge_save("edge", stored, ends, _inherited())
+    found = judge_save("edge", stored, ends, PROFILE, model=MODEL)
     assert [(f.rule, f.severity) for f in found] == [("reference_unknown", "warning")]
 
 
@@ -718,16 +722,16 @@ def _ha_on(port: str) -> Raw:
     }
 
 
-def _unknown_repairs(raw: Raw, inherited: Sets | None) -> list[str]:
+def _unknown_repairs(raw: Raw, sets: Sets | None) -> list[str]:
     return [
         render(r.path, DS, "wire")
-        for r in stored_repairs(DS, raw, EDGE, inherited=inherited)
+        for r in stored_repairs(DS, raw, EDGE, sets=sets)
         if isinstance(r.reason, dict) and r.reason.get("rule") == "reference_unknown"
     ]
 
 
 def test_a_ha_port_only_the_profile_block_holds_is_no_repair() -> None:
-    assert _unknown_repairs(_ha_on("GE1"), INHERITED) == []
+    assert _unknown_repairs(_ha_on("GE1"), _running(_ha_on("GE1"))) == []
 
 
 def test_an_edge_read_without_its_profile_gets_no_unknown_reference_repair() -> None:
@@ -735,4 +739,5 @@ def test_an_edge_read_without_its_profile_gets_no_unknown_reference_repair() -> 
 
 
 def test_a_ha_port_named_nowhere_is_a_repair_once_the_profile_is_read() -> None:
-    assert _unknown_repairs(_ha_on("GE99"), INHERITED) == ["ha.interface"]
+    raw = _ha_on("GE99")
+    assert _unknown_repairs(raw, _running(raw)) == ["ha.interface"]

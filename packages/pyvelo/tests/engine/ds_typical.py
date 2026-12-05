@@ -13,8 +13,7 @@ from pyvelo.client.models.configuration.device_settings.families import (
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import UsedOnlyWhen
-from pyvelo.engine.configuration import profile_sets
-from pyvelo.engine.inventory import port_members
+from pyvelo.engine.configuration import running_sets
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Layer, Scope
@@ -560,17 +559,8 @@ def _typical_parts(value: Json) -> Json:
     return found
 
 
-def _joined(*found: Sets) -> Sets:
-    joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
-    for sets in found:
-        for key, members in sets.items():
-            joined[key] = joined.get(key, frozenset()) | members
-    return joined
-
-
-def edge_sets(edge: Json, profile: Json, family: str) -> tuple[Sets, Sets]:
-    inherited = _joined(profile_sets({MODULE: profile}, family), port_members(family))
-    return inherited, _joined(inherited, provided(DS, edge, Scope("edge", MODULE)))
+def edge_sets(edge: Json, profile: Json, family: str) -> Sets:
+    return running_sets({MODULE: edge}, {MODULE: profile}, family)
 
 
 def _sourced(rng: Chooser, value: Json, members: Members, share: float) -> Json:
@@ -597,7 +587,7 @@ def ds_typical(
         profile = ds_typical(rng, "profile", family, segments)
     assert is_dict(profile)
     built = _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
-    _, sets = edge_sets(built, profile, family)
+    sets = edge_sets(built, profile, family)
     members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
     return _sourced(rng, built, members, 0.5)
 
@@ -609,7 +599,7 @@ def _case(
     if layer == "profile":
         return layer, profile, {}
     edge = ds_typical(rng, "edge", family, count, profile=profile)
-    return layer, edge, provided(DS, profile, Scope("profile", MODULE))
+    return layer, edge, edge_sets(edge, profile, family)
 
 
 TYPICAL: Final = 0.75
@@ -818,7 +808,8 @@ SELECTED: Final = ("QOS", "firewall")
 class SelectorCase:
     kind: Layer
     modules: Mapping[str, Json]
-    inherited: Sets | None
+    profile: Mapping[str, Json] | None
+    model: str
     named: int
 
 
@@ -870,17 +861,18 @@ def selector_case(rng: Chooser) -> SelectorCase:
     family = rng.choice(sorted(FAMILIES))
     count = rng.randrange(0, 3)
     profile = ds_typical(rng, "profile", family, count)
-    settings, inherited = profile, None
+    settings, held = profile, None
     sets = provided(DS, profile, Scope("profile", MODULE))
     if kind == "edge":
         settings = ds_typical(rng, "edge", family, count, profile=profile)
-        inherited, sets = edge_sets(settings, profile, family)
+        held = {MODULE: profile}
+        sets = edge_sets(settings, profile, family)
     modules = {MODULE: settings, **selected_modules(rng, settings)}
     named = 0
     if chance(rng, NAMING):
         members = Members(sets, kind, SELECTOR_SHARE, spelling(settings, profile))
         modules, named = with_selectors(rng, modules, members)
-    return SelectorCase(kind, modules, inherited, named)
+    return SelectorCase(kind, modules, held, family, named)
 
 
 def selector_cases() -> st.SearchStrategy[SelectorCase]:

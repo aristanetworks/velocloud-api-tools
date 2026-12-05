@@ -49,7 +49,9 @@ def test_v1_every_drawn_device_settings_value_is_valid(
 ) -> None:
     layer, value, sets = case
     judged()
-    assert violations(DS, value, _scope(layer), sets, stored=ABSENT) == ()
+    edge = layer == "edge"
+    found = violations(DS, value, _scope(layer), sets, stored=ABSENT, complete=edge)
+    assert found == ()
 
 
 @given(selector_cases())
@@ -57,7 +59,9 @@ def test_v1_every_drawn_device_settings_value_is_valid(
 def test_v1_holds_for_drawn_selectors(case: SelectorCase) -> None:
     event("names a member" if case.named else "sentinels only")
     judged()
-    assert judge_save(case.kind, case.modules, case.modules, case.inherited) == ()
+    modules = case.modules
+    found = judge_save(case.kind, modules, modules, case.profile, model=case.model)
+    assert found == ()
 
 
 def test_a_quarter_of_drawn_configurations_name_a_member() -> None:

@@ -15,6 +15,7 @@ from pyvelo.engine.contracts import (
 from pyvelo.engine.derive import RowKey, key_of_facts, with_row_values
 from pyvelo.engine.diff import Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.effective import edge_sets
 from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
@@ -74,12 +75,8 @@ def _with_unit(module: str, found: Finding) -> Finding:
     return replace(found, unit=_unit_path(module))
 
 
-def _sets(
-    kind: Literal["edge", "profile"],
-    data: Mapping[str, Json],
-    inherited: Sets = _NO_SETS,
-) -> Sets:
-    joined: dict[tuple[str, int | None], frozenset[str | int]] = dict(inherited)
+def _sets(kind: Literal["edge", "profile"], data: Mapping[str, Json]) -> Sets:
+    joined: dict[tuple[str, int | None], frozenset[str | int]] = {}
     for module, value in data.items():
         for key, members in provided(_root(module), value, Scope(kind, module)).items():
             joined[key] = joined.get(key, frozenset()) | members
@@ -94,6 +91,16 @@ def profile_sets(profile: Mapping[str, Json], model: str | None = None) -> Sets:
     return _sets("profile", {**profile, DEVICE_SETTINGS: block_view(held, model)})
 
 
+def running_sets(
+    edge: Mapping[str, Json], profile: Mapping[str, Json] | None, model: str | None
+) -> Sets:
+    """The set members an edge of *model* runs with, its ports included."""
+    held = edge.get(DEVICE_SETTINGS, {})
+    theirs = None if profile is None else profile.get(DEVICE_SETTINGS)
+    found = edge_sets(_root(DEVICE_SETTINGS), held, theirs, model)
+    return {**found, **port_members(model)}
+
+
 def edge_profile(module: str, held: Value, model: str | None) -> Value:
     """The profile's *module* as an edge of *model* reads it."""
     if module != DEVICE_SETTINGS or isinstance(held, Absent):
@@ -101,26 +108,37 @@ def edge_profile(module: str, held: Value, model: str | None) -> Value:
     return block_view(held, model)
 
 
-def judge_save(
+def judge_save(  # noqa: PLR0913 (the edge's profile and model decide what it runs)
     kind: Literal["edge", "profile"],
     stored: Mapping[str, Json],
     ends: Mapping[str, Json],
-    inherited: Sets | None = None,
+    profile: Mapping[str, Json] | None = None,
     *,
+    model: str | None = None,
     whole: bool | None = None,
 ) -> tuple[Finding, ...]:
     """Each rule the save breaks; one the stored data breaks too is a warning."""
     if whole is None:
-        whole = inherited is not None
-    whole = whole or kind == "profile"
-    joined = _NO_SETS if inherited is None else inherited
-    was, now = _sets(kind, stored, joined), _sets(kind, ends, joined)
+        whole = profile is not None
+    edge = kind == "edge"
+    whole = whole or not edge
+    if edge:
+        was, now = (
+            running_sets(stored, profile, model),
+            running_sets(ends, profile, model),
+        )
+    else:
+        was, now = _sets(kind, stored), _sets(kind, ends)
     found: list[Finding] = []
     for module, raw in stored.items():
         root, scope = _root(module), Scope(kind, module)
         held = raw if is_dict(raw) else ABSENT
-        before = violations(root, raw, scope, was, stored=held, whole=whole)
-        after = violations(root, ends[module], scope, now, stored=held, whole=whole)
+        before = violations(
+            root, raw, scope, was, stored=held, whole=whole, complete=edge
+        )
+        after = violations(
+            root, ends[module], scope, now, stored=held, whole=whole, complete=edge
+        )
         found.extend(judged(_unit_path(module), before, after))
     return tuple(found)
 
@@ -141,6 +159,7 @@ class _Planning:
     reads: dict[str, RowRead]
     resets: Mapping[str, Owns]
     enforce: bool
+    stored_sets: Sets | None
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
@@ -164,7 +183,7 @@ class _Planning:
                 ids=RowIds(self.configuration_id, unit.id),
                 extra=extra,
                 read=self.reads.get(module),
-                inherited=self.facts.inherited if self.kind == "edge" else None,
+                sets=self.stored_sets,
                 resets=self.resets.get(module, ()),
                 enforce=self.enforce,
             )
@@ -208,8 +227,14 @@ class _Planning:
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
         ends = {m: payloads.get(m, u.raw) for m, u in self.units.items()}
-        inherited = self.facts.inherited if self.kind == "edge" else None
-        found = judge_save(self.kind, stored, ends, inherited, whole=self.loaded)
+        found = judge_save(
+            self.kind,
+            stored,
+            ends,
+            self.profile if self.loaded else None,
+            model=self.facts.models.get(self.configuration_id),
+            whole=self.loaded,
+        )
         named: dict[str, frozenset[Path]] = {}
         self.findings.extend(self.entry_stated(f, named) for f in found)
 
@@ -506,10 +531,12 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     enforce: bool = True,
 ) -> Prepared | Plan:
     """What *units* need to reach their *documents*, or the plan that refuses them."""
+    stored_sets: Sets | None = None
     if kind == "edge":
         model = facts.models.get(configuration_id)
         own = facts.inherited if profile is None else profile_sets(profile, model)
         facts = replace(facts, inherited={**own, **port_members(model)})
+        stored_sets = running_sets({m: u.raw for m, u in units.items()}, profile, model)
     planning = _Planning(
         kind,
         configuration_id,
@@ -525,6 +552,7 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
         dict(reads or {}),
         resets or {},
         enforce,
+        stored_sets,
     )
     planning.findings.extend(
         Finding(_unit_path(m), Path(()), "unknown_module", "refusal", {"module": m})

@@ -336,15 +336,6 @@ def _profile_with(
     return {"deviceSettings": settings}
 
 
-def test_an_edge_dropping_its_own_vlan_its_profile_also_has_keeps_the_rule() -> None:
-    plan = _plan(
-        stored=_edge(vlans=[20, 30], firewall=_matching(svlan=20)),
-        documents={"deviceSettings": _drop_vlan(20)},
-        profile=_profile_with(networks=[_network(20)]),
-    )
-    assert _rounds(plan) == [["deviceSettings"]]
-
-
 def test_an_edge_dropping_a_subinterface_its_profile_also_has_keeps_the_route() -> None:
     subinterface = {"subinterfaceId": 10, "segmentId": -1, "vlanId": None}
     block = {
@@ -378,3 +369,19 @@ def test_an_edge_dropping_a_port_row_its_profile_also_has_keeps_the_rule() -> No
         ),
     )
     assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_an_edge_dropping_a_network_its_selector_names_is_refused_although_the_profile_holds_it() -> (  # noqa: E501 (a test's name)
+    None
+):
+    plan = _plan(
+        stored=_edge(vlans=[20, 30], firewall=_matching(svlan=20)),
+        documents={"deviceSettings": _drop_vlan(20)},
+        profile=_profile_with(networks=[_network(20)]),
+    )
+    (found,) = refusals(plan.findings)
+    assert (found.rule, found.data) == (
+        "reference_unknown",
+        {"set": "vlan", "value": 20},
+    )
+    assert "svlan" in str(found.path)

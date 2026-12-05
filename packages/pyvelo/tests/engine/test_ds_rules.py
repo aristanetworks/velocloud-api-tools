@@ -4,7 +4,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import pytest
-from pyvelo.engine.configuration import Unit, judge_save, plan_configuration
+from pyvelo.engine.configuration import (
+    Unit,
+    judge_save,
+    plan_configuration,
+    running_sets,
+)
 from pyvelo.engine.contracts import ModuleStep, plan_row
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
@@ -796,9 +801,10 @@ def _judged(stored: Raw, ends: Raw, layer: Layer) -> set[tuple[str, str, str]]:
 
 
 def _repair_rules(stored: Raw, layer: Layer) -> set[str]:
+    sets = running_sets({"deviceSettings": stored}, None, None)
     return {
         str(r.reason["rule"]) if r.kind == "rule_broken" else r.kind
-        for r in stored_repairs(DS, stored, _scope(layer), inherited={})
+        for r in stored_repairs(DS, stored, _scope(layer), sets=sets)
         if isinstance(r.reason, dict)
     }
 

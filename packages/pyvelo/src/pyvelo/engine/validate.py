@@ -918,12 +918,17 @@ def violations(  # noqa: PLR0913 (whether every provider is loaded decides refer
     *,
     stored: Json | Absent,
     whole: bool | None = None,
+    complete: bool = False,
 ) -> tuple[Violation, ...]:
-    """Each rule *data* breaks; a set nothing loaded holds is judged only if *whole*."""
+    """Each rule *data* breaks; *complete* sets already hold what *data* provides.
+
+    A set nothing loaded holds is judged only if *whole*.
+    """
     lists = None if isinstance(stored, Absent) else _walked(root, stored, scope).lists
     walk = _walked(root, data, scope, lists)
     every = scope.layer == "profile" if whole is None else whole
-    walk.references(_joined(walk.sets, sets), sets, whole=every)
+    held = sets if complete else _joined(walk.sets, sets)
+    walk.references(held, sets, whole=every)
     unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
     return tuple(sorted(unique.values(), key=_order))
 

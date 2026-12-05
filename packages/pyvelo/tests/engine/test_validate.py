@@ -9,7 +9,7 @@ from pyvelo.client.models.configuration.profile_segments import (
     repaired_entry,
 )
 from pyvelo.engine.annotations import Check
-from pyvelo.engine.configuration import judge_save, profile_sets
+from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import read_document
 from pyvelo.engine.findings import Finding
@@ -595,8 +595,7 @@ EDGE_QOS: Final = Scope(layer="edge", module="QOS")
 def _hub_save(profile: Mapping[str, Json] | None) -> list[tuple[str, str]]:
     stored = {"QOS": segments_of(qos_segment(GLOBAL, None))}
     ends = {"QOS": segments_of(qos_segment(GLOBAL, None, backhaul_rule("V", HUB_A)))}
-    inherited = None if profile is None else profile_sets(profile)
-    found = judge_save("edge", stored, ends, inherited)
+    found = judge_save("edge", stored, ends, profile)
     return [(f.rule, f.severity) for f in found]
 
 
