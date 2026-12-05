@@ -22,6 +22,9 @@ class Tables(Protocol):
     stacks: dict[int | None, tuple[int, int]]
     enterprise_id: int | None
 
+    def delete_edge_hubs(self, logical_id: str) -> None:
+        """Delete the hub services of Edge *logical_id* and the ref rows naming them."""
+
 
 _SERVICE: Final = "NETWORK_SERVICE"
 _GROUP: Final = "PROPERTY"
@@ -635,8 +638,10 @@ class ObjectStore:
     def _delete_edge(self, params: dict[str, Any]) -> object:
         edge_id = self._required(params, "id", "edge/deleteEdge")
         self._write()
-        if self.store.edges.pop(edge_id, None) is None:
+        edge = self.store.edges.pop(edge_id, None)
+        if edge is None:
             return {"rows": 0}
+        self.store.delete_edge_hubs(edge["logicalId"])
         stack = self.store.stacks.pop(edge_id, None)
         if stack is not None:
             self._drop_configuration(stack[0])
