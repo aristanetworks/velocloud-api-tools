@@ -352,8 +352,9 @@ def _same_alt(a: KeyScalar | None, b: KeyScalar | None) -> bool:
 
 def _unique_keys(place: Place, items: list[Json], scope: Scope) -> bool:
     keys = [key_of(place, item, scope) for item in items]
-    return all(k is not None for k in keys) and not any(
-        _same_key(a, b) for n, a in enumerate(keys) for b in keys[n + 1 :]
+    return all(
+        k is not None and index_of(place, items, k, scope) == n
+        for n, k in enumerate(keys)
     )
 
 
