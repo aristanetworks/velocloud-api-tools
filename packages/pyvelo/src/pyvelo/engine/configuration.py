@@ -98,7 +98,8 @@ def running_sets(
     held = edge.get(DEVICE_SETTINGS, {})
     theirs = None if profile is None else profile.get(DEVICE_SETTINGS)
     found = edge_sets(_root(DEVICE_SETTINGS), held, theirs, model)
-    return {**found, **port_members(model)}
+    others = _sets("edge", {m: v for m, v in edge.items() if m != DEVICE_SETTINGS})
+    return {**others, **found, **port_members(model)}
 
 
 def edge_profile(module: str, held: Value, model: str | None) -> Value:

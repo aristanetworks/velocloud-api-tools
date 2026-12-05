@@ -14,7 +14,7 @@ from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry, qos_en
 type Raw = dict[str, Any]
 
 CONFIG: Final = 100
-IDS: Final = {"deviceSettings": 10, "QOS": 11, "firewall": 12}
+IDS: Final = {"deviceSettings": 10, "QOS": 11, "firewall": 12, "WAN": 13}
 PROBE: Final = "88888888-8888-4888-8888-888888888888"
 FACTS: Final = Facts(
     segments={GLOBAL[0]: SegmentFact(GLOBAL[3], GLOBAL[1], GLOBAL[2])},
@@ -432,3 +432,102 @@ def test_a_rule_naming_a_profile_vlan_the_edge_runs_is_one_write() -> None:
         profile=_profile_with(networks=[_network(20)]),
     )
     assert _rounds(plan) == [["firewall"]]
+
+
+GOLD: Final = "00000000-0000-4000-8000-0000000000c1"
+SILVER: Final = "00000000-0000-4000-8000-0000000000c2"
+LINK: Final = "00000000-0000-4000-8000-0000000000a1"
+
+
+def _class(name: str, class_id: str) -> Raw:
+    return {"name": name, "id": class_id, "dscpTags": [], "bandwidthPct": 50}
+
+
+def _wan(*classes: Raw) -> Raw:
+    link = {
+        "logicalId": "logical-MPLS",
+        "internalId": LINK,
+        "addressingVersion": "IPv4",
+        "discovery": "USER_DEFINED",
+        "mode": "PRIVATE",
+        "type": "WIRED",
+        "name": "MPLS",
+        "interfaces": ["GE3"],
+        "classesOfService": {"classesOfService": list(classes)},
+    }
+    return {"links": [link], "networks": []}
+
+
+def _via_class(class_id: str) -> list[Raw]:
+    action = {"linkInternalLogicalId": LINK, "linkCosLogicalId": class_id}
+    return [_qos_rule(action={"edge2CloudRouteAction": action})]
+
+
+def _add_rule_via_class(class_id: str) -> Raw:
+    (rule,) = _via_class(class_id)
+    return {"segments": {SEGMENT: {"rules": {"Via": {"_op": "add", **rule}}}}}
+
+
+def _classes(statement: Raw) -> Raw:
+    cos = {"classesOfService": {"classesOfService": statement}}
+    return {"links": {"MPLS": cos}}
+
+
+def _edge_with_wan(*classes: Raw, qos: list[Raw] | None = None) -> Raw:
+    return {**_edge(qos=qos), "WAN": _wan(*classes)}
+
+
+def test_a_rule_naming_a_stored_class_is_one_qos_write() -> None:
+    plan = _plan(
+        stored=_edge_with_wan(_class("Gold", GOLD)),
+        documents={"QOS": _add_rule_via_class(GOLD)},
+    )
+    assert _rounds(plan) == [["QOS"]]
+
+
+def test_a_rule_naming_a_class_no_link_holds_is_refused() -> None:
+    plan = _plan(
+        stored=_edge_with_wan(_class("Gold", GOLD)),
+        documents={"QOS": _add_rule_via_class(SILVER)},
+    )
+    assert _refused_rules(plan) == ["reference_unknown"]
+
+
+def test_a_removed_class_a_kept_rule_still_names_is_refused() -> None:
+    plan = _plan(
+        stored=_edge_with_wan(
+            _class("Gold", GOLD), _class("Silver", SILVER), qos=_via_class(SILVER)
+        ),
+        documents={"WAN": _classes({"Silver": DELETE})},
+    )
+    assert _refused_rules(plan) == ["reference_unknown"]
+
+
+def test_an_added_class_goes_a_round_before_the_rule_naming_it() -> None:
+    added = {"Silver": {"_op": "add", **_class("Silver", SILVER)}}
+    plan = _plan(
+        stored=_edge_with_wan(_class("Gold", GOLD)),
+        documents={"WAN": _classes(added), "QOS": _add_rule_via_class(SILVER)},
+    )
+    assert _rounds(plan) == [["WAN"], ["QOS"]]
+
+
+def test_a_removed_class_waits_for_the_rule_that_names_it() -> None:
+    plan = _plan(
+        stored=_edge_with_wan(
+            _class("Gold", GOLD), _class("Silver", SILVER), qos=_via_class(SILVER)
+        ),
+        documents={"WAN": _classes({"Silver": DELETE}), "QOS": _drop_rule()},
+    )
+    assert _rounds(plan) == [["QOS"], ["WAN"]]
+
+
+def test_a_profile_rule_naming_a_class_is_refused_as_profiles_hold_no_links() -> None:
+    stored = {**PROFILE, "QOS": {"segments": [qos_entry(GLOBAL)]}, "WAN": {}}
+    plan = _plan(
+        stored=stored,
+        documents={"QOS": _add_rule_via_class(GOLD)},
+        kind="profile",
+        profile=None,
+    )
+    assert _refused_rules(plan) == ["reference_unknown"]
