@@ -36,6 +36,7 @@ from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.save import ConfigurationPart
 from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, GUEST
@@ -855,3 +856,36 @@ async def test_an_edge_deleted_on_its_own_takes_its_hub_service_and_refs_and_lea
         "refs", {}
     )
     assert _hubs_of(client, P2) == [HUB_A.logical_id]
+
+
+async def test_a_delete_of_an_edge_with_the_profile_written_but_still_naming_it_as_hub_is_refused_by_the_plan() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = await _hub_of_second_profile()
+    vpn: Json = {"edge_to_data_center": True}
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        creates={"edges": {HUB_A.name: {"_op": "delete"}}},
+        configurations={
+            ModuleTarget(profile_id=P1): {"deviceSettings": {}},
+            ModuleTarget(profile_id=P2): {
+                "deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}
+            },
+        },
+    )
+    (refused,) = refusals(planned.plan.findings)
+    assert refused.rule == "cycle"
+    assert refused.unit == Path((FieldStep(f"edges[{HUB_A.name}]"),))
+    waits: Any = refused.data["waits_on"]
+    assert {
+        "referred_by": {
+            "unit": f"configurations[{P2}].deviceSettings",
+            "path": f"segments[{GUEST[1]}].vpn.hub_edges.vpn_hubs[{HUB_A.logical_id}]",
+        }
+    } in waits
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
+    assert HUB_A.id in client.store.edges

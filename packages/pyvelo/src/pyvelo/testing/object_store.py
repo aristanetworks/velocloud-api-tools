@@ -22,8 +22,7 @@ class Tables(Protocol):
     stacks: dict[int | None, tuple[int, int]]
     enterprise_id: int | None
 
-    def delete_edge_hubs(self, logical_id: str) -> None:
-        """Delete the hub services of Edge *logical_id* and the ref rows naming them."""
+    delete_edge_hubs: Callable[[str], None]
 
 
 _SERVICE: Final = "NETWORK_SERVICE"
