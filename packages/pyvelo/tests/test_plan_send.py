@@ -13,8 +13,16 @@ from engine_save_support import (
     stored_data,
     world,
 )
+from enterprise_helpers import (
+    EDGE,
+    EDGE_CONFIG,
+    P1,
+    add_edge_configuration,
+    enterprise_client,
+)
 from hub_helpers import HUB_A
 from pyvelo.client.engine_save import plan_configuration_document
+from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
@@ -23,6 +31,7 @@ from pyvelo.client.plan_send import (
     SaveResult,
     UnsentValues,
     send_plan,
+    send_save,
 )
 from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
@@ -119,6 +128,63 @@ async def three_rounds(client: MockVcoClient) -> ConfigurationPlan:
     assert [len(r) for r in planned.plan.rounds] == [3, 1, 1]
     client.store.requests.clear()
     return planned
+
+
+@pytest.mark.parametrize("collection", ["profiles", "edges"])
+@pytest.mark.parametrize(
+    ("answer", "applied"),
+    [({"rows": 0}, False), ({}, False), ({}, True), ({"rows": 1}, True)],
+    ids=["zero", "missing-count", "confirmed-absent", "positive-count"],
+)
+async def test_create_record_deletes_require_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+    collection: str,
+    answer: dict[str, int],
+    *,
+    applied: bool,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    client.store.enterprise_id = 7
+    if collection == "edges":
+        add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+        name, candidate, records = "Hub", EDGE, client.store.edges
+        delete = "edge/deleteEdge"
+        listing = "enterprise/getEnterpriseEdgeList"
+    else:
+        name, candidate, records = "P1", P1, client.store.configurations
+        delete = "configuration/deleteConfiguration"
+        listing = "enterprise/getEnterpriseConfigurations"
+    planned = await plan_enterprise_save(
+        client, 7, creates={collection: {name: {"_op": "delete"}}}
+    )
+    handle = client.store.handle
+
+    def reply(method: str, params: dict[str, Any]) -> object:
+        if method == delete:
+            if applied:
+                _ = handle(method, params)
+            return answer
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", reply)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+
+    assert result.ok is applied
+    assert (candidate not in records) is applied
+    if not applied:
+        assert result.failed is not None
+        assert isinstance(result.failed[1], LookupError)
+    requests = client.store.requests
+    deleted_at = next(i for i, (method, _) in enumerate(requests) if method == delete)
+    after = requests[deleted_at + 1 :]
+    if answer.get("rows") == 1:
+        assert not after
+    else:
+        assert len(after) == 1
+        [(method, params)] = after
+        assert method == listing
+        assert params["enterpriseId"] == 7
 
 
 async def test_a_one_module_plan_is_sent_and_every_edit_held() -> None:

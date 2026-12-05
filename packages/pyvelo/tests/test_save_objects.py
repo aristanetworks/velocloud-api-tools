@@ -20,6 +20,7 @@ from enterprise_helpers import (
 from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn
 from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.plan_send import (
     ModuleTarget,
     PlanChanged,
@@ -250,6 +251,42 @@ async def test_a_delete_of_a_service_a_profile_not_in_the_save_uses_is_refused_b
     users: Any = refused.data["users"]
     assert [(u["id"], u["moduleId"]) for u in users] == [(P1, P1 + 10)]
     assert object_id in {o["id"] for o in client.store.objects.values()}
+
+
+async def test_a_refused_object_delete_stops_later_deletes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    corp = await insert_dns(client, "Corp")
+    branch = await insert_dns(client, "Branch")
+    planned = await _plan(
+        client,
+        objects={
+            "services": {
+                "dns": {"Corp": {"_op": "delete"}, "Branch": {"_op": "delete"}}
+            }
+        },
+    )
+    delete = "enterprise/deleteEnterpriseService"
+    handle = client.store.handle
+
+    def refuse_first(method: str, params: dict[str, Any]) -> object:
+        if method == delete and params["id"] == branch:
+            return {"rows": 0, "error": "delete refused"}
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", refuse_first)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], VcoOperationError)
+    assert result.failed[1].error == "delete refused"
+    assert len(result.not_sent) == 1
+    assert _writes(client) == [(delete, {"id": branch})]
+    assert corp in client.store.objects
+    assert branch in client.store.objects
 
 
 async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() -> None:

@@ -74,6 +74,16 @@ def stack_with_levels(
     return (stack[0].for_edge(), stack[1].for_profile())
 
 
+async def delete_edge_with_confirmation(
+    client: VcoClientBaseProtocol, request: DeleteEdge
+) -> RowsModifiedConfirmation:
+    """Delete an edge and retain the VCO's row count."""
+    result = await client.portal("edge/deleteEdge", request, RowsModifiedConfirmation)
+    if result.error:
+        raise VcoOperationError("delete edge", result.error)
+    return result
+
+
 class EdgeMixin(Protocol):
     """Operations for edge/ API endpoints."""
 
@@ -87,9 +97,7 @@ class EdgeMixin(Protocol):
     @domain_tag(EDGE)
     async def delete_edge(self: VcoClientBaseProtocol, request: DeleteEdge) -> None:
         """Delete an edge from the enterprise."""
-        result = await self.portal("edge/deleteEdge", request, RowsModifiedConfirmation)
-        if result.error:
-            raise VcoOperationError("delete edge", result.error)
+        _ = await delete_edge_with_confirmation(self, request)
 
     @domain_tag(EDGE, CONFIG)
     async def get_edge_configuration_stack(
