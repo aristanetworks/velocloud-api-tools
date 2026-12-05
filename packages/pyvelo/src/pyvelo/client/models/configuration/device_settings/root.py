@@ -35,6 +35,8 @@ from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
 
 from .common import (
+    ON_EDGE,
+    ON_PROFILE,
     DeviceSettingsRef,
     RadioBand,
     RadioMode,
@@ -51,19 +53,58 @@ class EdgeHaNode(VcoModel):
     instance_id: Literal[1, 2]
 
 
+_HA_EDGE = rules.Layering("edge_only")
+_INHERITS = rules.Layering("inheritable", rules.Presence())
+_INHERITS_OR_NULL = rules.Layering("inheritable", rules.Presence(null_inherits=True))
+
+
 # for edge, most fields are filled
 # for profile, this is just an empty object - all fields missing
 class EdgeHaSettings(VcoModel):
-    enabled: Annotated[bool, EdgeOnly] = False
-    interface: Annotated[str, EdgeOnly, rules.RefersTo("interface", none=("",))] = "GE1"
-    unique_lan_macs: Annotated[bool, Alias("vmacoverride"), EdgeOnly] = False
-    unique_wan_macs: Annotated[bool, Alias("wanmacoverride"), EdgeOnly] = False
-    nodes: Annotated[list[EdgeHaNode] | MISSING, EdgeOnly, KeyField("instance_id")] = (
-        MISSING
-    )
-    ha_graceful_switchover: Annotated[bool, EdgeOnly] = False
-    ha_failover_count: Annotated[float, EdgeOnly] = 7
-    preempt_switchover: Annotated[bool, Alias("preEmptSwitchover"), EdgeOnly] = False
+    enabled: Annotated[
+        bool, EdgeOnly, _HA_EDGE, rules.Default(json=False, layers=ON_EDGE)
+    ] = False
+    interface: Annotated[
+        str,
+        EdgeOnly,
+        _HA_EDGE,
+        rules.Default("GE1", ON_EDGE),
+        rules.RefersTo("interface", none=("",)),
+    ] = "GE1"
+    unique_lan_macs: Annotated[
+        bool,
+        Alias("vmacoverride"),
+        EdgeOnly,
+        _HA_EDGE,
+        rules.Default(json=False, layers=ON_EDGE),
+    ] = False
+    unique_wan_macs: Annotated[
+        bool,
+        Alias("wanmacoverride"),
+        EdgeOnly,
+        _HA_EDGE,
+        rules.Default(json=False, layers=ON_EDGE),
+    ] = False
+    nodes: Annotated[
+        list[EdgeHaNode] | MISSING,
+        EdgeOnly,
+        _HA_EDGE,
+        rules.NoDefault(),
+        KeyField("instance_id"),
+    ] = MISSING
+    ha_graceful_switchover: Annotated[
+        bool, EdgeOnly, _HA_EDGE, rules.Default(json=False, layers=ON_EDGE)
+    ] = False
+    ha_failover_count: Annotated[
+        float, EdgeOnly, _HA_EDGE, rules.Default(7.0, ON_EDGE)
+    ] = 7
+    preempt_switchover: Annotated[
+        bool,
+        Alias("preEmptSwitchover"),
+        EdgeOnly,
+        _HA_EDGE,
+        rules.Default(json=False, layers=ON_EDGE),
+    ] = False
 
 
 class EdgeBfdRule(VcoModel):
@@ -128,7 +169,7 @@ class NtpServerEntry(VcoModel):
 
 
 class Ntp(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
     enabled: bool = False
     servers: Annotated[list[NtpServerEntry], KeyField("server")] = Field(
         default_factory=list
@@ -146,7 +187,7 @@ class Md5AuthKey(VcoModel):
 
 
 class NtpServer(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
     enabled: bool = False
     authentication: Literal["NONE", "MD5"] = "NONE"
     keys: Annotated[
@@ -266,7 +307,9 @@ class EdgeZscaler(VcoModel):
             include_all_lan_interfaces: bool | MISSING = MISSING
             other_sub_location: bool | MISSING = MISSING
 
-        override: Annotated[bool | MISSING, OverrideFlag] = True
+        override: Annotated[
+            bool | MISSING, OverrideFlag, rules.LayerFlag(shown=True)
+        ] = True
         enabled: bool = False
         vendor: Literal["zscaler"] = "zscaler"
         cloud: str = ""
@@ -276,9 +319,11 @@ class EdgeZscaler(VcoModel):
             list[SubLocation], KeyField("name", alt="internal_id", renames=True)
         ] = Field(default_factory=list)
 
-    config_: Annotated[ZscalerConfig, Alias("config")] = Field(
-        default_factory=ZscalerConfig
-    )
+    config_: Annotated[
+        ZscalerConfig,
+        Alias("config"),
+        rules.Layering("inheritable", rules.Flag("override", absent_local=True)),
+    ] = Field(default_factory=ZscalerConfig)
     deployment: Annotated[dict[str, Any] | MISSING, rules.Layering("edge_only")] = (
         MISSING
     )
@@ -331,37 +376,98 @@ class EdgeVnfs(VcoModel):
 
 
 class DeviceSettingsData(VcoModel):
-    ha: Annotated[EdgeHaSettings, ContextDefault(profile=EdgeHaSettings)] = Field(
-        default_factory=EdgeHaSettings
-    )
+    ha: Annotated[
+        EdgeHaSettings,
+        ContextDefault(profile=EdgeHaSettings),
+        rules.Default(
+            {
+                "enabled": False,
+                "interface": "GE1",
+                "vmacoverride": False,
+                "wanmacoverride": False,
+                "haGracefulSwitchover": False,
+                "haFailoverCount": 7.0,
+                "preEmptSwitchover": False,
+            },
+            ON_EDGE,
+        ),
+        rules.Default({}, ("profile",)),
+    ] = Field(default_factory=EdgeHaSettings)
     lan: LanSettings
     loopback_interfaces: Annotated[
         dict[str, LoopbackInterface],
         EdgeOnly,
         rules.Layering("edge_only"),
+        rules.Default({}, ON_EDGE),
         rules.Provides("loopback", key=None, scope="segment", segment_at="segmentId"),
         rules.Provides("source_interface", key=None),
         rules.Unique(("cidrIp",), scope="segment", segment_at="segmentId"),
         rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=dict)
-    ntp: Annotated[Ntp | MISSING, ContextDefault(edge=MISSING, profile=Ntp)] = MISSING
+    ntp: Annotated[
+        Ntp | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=Ntp),
+        rules.Default({"override": True, "enabled": False, "servers": []}, ON_PROFILE),
+    ] = MISSING
     ntp_server: Annotated[
-        NtpServer | MISSING, ContextDefault(edge=MISSING, profile=NtpServer)
+        NtpServer | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=NtpServer),
+        rules.Default(
+            {"override": True, "enabled": False, "authentication": "NONE", "keys": []},
+            ON_PROFILE,
+        ),
     ] = MISSING
     radio_settings: Annotated[
-        RadioSettings | MISSING, ContextDefault(edge=MISSING, profile=RadioSettings)
+        RadioSettings | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=RadioSettings),
+        rules.NoDefault(),
     ] = MISSING
     l2_settings: Annotated[
-        Layer2Settings | MISSING, ContextDefault(edge=MISSING, profile=Layer2Settings)
+        Layer2Settings | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=Layer2Settings),
+        rules.Default(
+            {
+                "overrideARPTimeout": False,
+                "arpStaleTimeoutMinutes": 2,
+                "arpDeadTimeoutMinutes": 25,
+                "arpCleanupTimeoutMinutes": 240,
+                "neighborDiscoveryReachableTime": 30,
+            },
+            ON_PROFILE,
+        ),
     ] = MISSING
     global_ipv6_settings: Annotated[
         GlobalIpv6Settings | MISSING,
+        _INHERITS,
         Alias("globalIPv6Settings"),
         ContextDefault(edge=MISSING, profile=GlobalIpv6Settings),
+        rules.Default(
+            {
+                "advancedConfiguration": {
+                    "disableAllIPv6Traffic": False,
+                    "dropRoutingHeaderTypeZeroPackets": False,
+                    "dropnLogPacketsForRFCReservedFields": False,
+                    "enforceExtensionHeaderOrderCheck": False,
+                    "enforceExtensionHeaderValidation": False,
+                },
+                "icmpV6Messages": {
+                    "disableDestinationUnreachable": False,
+                    "disableParameterProblem": False,
+                    "disableRedirect": False,
+                    "disableTimeExceeded": False,
+                },
+            },
+            ON_PROFILE,
+        ),
     ] = MISSING
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None,
         EdgeOnly,
+        rules.Default([], ON_EDGE),
         KeyField("name"),
         rules.Provides("interface", key="name"),
         rules.Provides("source_interface", key="name"),
@@ -371,6 +477,7 @@ class DeviceSettingsData(VcoModel):
         dict[str, ModelInterfaces],
         ProfileOnly,
         rules.Layering("profile_only"),
+        rules.Default({}, ON_PROFILE),
     ] = Field(default_factory=dict)
     segments: Annotated[
         list[DeviceSegment],
@@ -379,23 +486,49 @@ class DeviceSettingsData(VcoModel):
         rules.Provides("segment_name", key="segment.name"),
     ]
     snmp: Annotated[
-        EdgeSnmp | MISSING, ContextDefault(edge=MISSING, profile=EdgeSnmp)
+        EdgeSnmp | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=EdgeSnmp),
+        rules.Default(
+            {
+                "port": 161,
+                "snmpv2c": {
+                    "enabled": False,
+                    "community": "",
+                    "communityList": [],
+                    "allowedIp": [],
+                },
+                "snmpv3": {"enabled": False, "users": []},
+            },
+            ON_PROFILE,
+        ),
     ] = MISSING
     zscaler: Annotated[EdgeZscaler, Lenient(_empty_string_to_zscaler)] = Field(
         default_factory=EdgeZscaler
     )
     auto_sim_switchover: Annotated[
-        EdgeAutoSimSwitchover | MISSING, EdgeOnly, rules.Layering("edge_only")
+        EdgeAutoSimSwitchover | MISSING,
+        EdgeOnly,
+        rules.Layering("edge_only"),
+        rules.NoDefault(),
     ] = MISSING
     cc_firewall: Annotated[
-        EdgeCcFirewall | MISSING, ContextDefault(edge=MISSING, profile=EdgeCcFirewall)
+        EdgeCcFirewall | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=EdgeCcFirewall),
+        rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     vnfs: Annotated[
-        EdgeVnfs | MISSING, ContextDefault(edge=MISSING, profile=EdgeVnfs)
+        EdgeVnfs | MISSING,
+        _INHERITS,
+        ContextDefault(edge=MISSING, profile=EdgeVnfs),
+        rules.Default({}, ON_PROFILE),
     ] = MISSING
     wireless_link_management: Annotated[
         EdgeWirelessLinkManagement | MISSING,
+        _INHERITS_OR_NULL,
         ContextDefault(edge=MISSING, profile=EdgeWirelessLinkManagement),
+        rules.Default({"limitControlTrafficFrequency": False}, ON_PROFILE),
     ] = MISSING
 
     def get_segment(

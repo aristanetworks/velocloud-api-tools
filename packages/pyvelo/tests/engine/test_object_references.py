@@ -406,10 +406,8 @@ def test_the_three_new_rows_are_declared_and_the_wire_is_unchanged() -> None:
         "added": sorted(str(key) for key in planned.rows.added),
         "findings": [[f.rule, dict(f.data)] for f in planned.findings],
     }
-    expected = copy.deepcopy(document)
-    expected["segments"][0]["netflow"]["override"] = True
     assert sent == {
-        "payload": expected,
+        "payload": document,
         "refs": refs,
         "built": [],
         "added": [],
@@ -419,4 +417,4 @@ def test_the_three_new_rows_are_declared_and_the_wire_is_unchanged() -> None:
     assert hashlib.sha256(wire).hexdigest() == WIRE_BEFORE
 
 
-WIRE_BEFORE: Final = "9c21d8575f92b5fd0e8ffdd922ff94c0b343e83585d7167b30bbef223ba4beee"
+WIRE_BEFORE: Final = "115b7551d798663eb5e6be4a4a9916b1809960019e4a323cc3a7a50b25d7ada4"

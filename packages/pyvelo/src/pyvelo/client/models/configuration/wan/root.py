@@ -6,6 +6,7 @@ from pydantic import MISSING
 
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import EdgeLocal, KeyField
+from pyvelo.engine import annotations as rules
 from pyvelo.engine.annotations import BelongsTo, Generated, PairedBy
 
 from .link import WanLink
@@ -19,6 +20,8 @@ class WanData(VcoModel):
         EdgeLocal,
         PairedBy(("name", "interface"), renamed="name"),
         BelongsTo("links", "internal_id"),
+        rules.Layering("edge_only"),
+        rules.NoDefault(),
     ] = MISSING
     links: Annotated[
         list[WanLink] | MISSING,
@@ -26,4 +29,6 @@ class WanData(VcoModel):
         EdgeLocal,
         PairedBy(("name", "interfaces"), renamed="name"),
         Generated("discovery", ("AUTO_DISCOVERED",), absent=True),
+        rules.Layering("edge_only"),
+        rules.NoDefault(),
     ] = MISSING

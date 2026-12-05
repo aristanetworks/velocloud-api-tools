@@ -63,9 +63,11 @@ from .strategies import (
     documents,
     expected_refusal,
     fills_a_default_ref,
+    fills_its_layer_defaults,
     patches,
     reachable_edits,
     strip_secrets,
+    takes_over_what_the_edge_ran_with,
 )
 from .test_target_lists import body, names_of, rule
 
@@ -1124,6 +1126,14 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     left = [e for e in outside if not fills_a_default_ref(root, held, e, ctx.scope)]
     if len(left) < len(outside):
         event("a built object given its default ref (a pinned defect)")
+    built = [e for e in left if fills_its_layer_defaults(root, held, e, ctx.scope)]
+    if built:
+        event("a built object given the defaults its layer fills")
+    left = [e for e in left if e not in built]
+    taken = [e for e in left if takes_over_what_the_edge_ran_with(root, held, e, ctx)]
+    if taken:
+        event("an edge take-over filled with what the edge ran with")
+    left = [e for e in left if e not in taken]
     assert left == []
 
 

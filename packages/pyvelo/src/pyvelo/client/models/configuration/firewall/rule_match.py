@@ -66,10 +66,20 @@ class OutboundRuleMatch(VcoModel):
 
     # Subnet masks
     source_subnet_mask: Annotated[
-        str, Alias("ssm"), Normalizer(_subnet_mask_normalizer)
+        str,
+        Alias("ssm"),
+        Normalizer(_subnet_mask_normalizer),
+        rules.Equivalent(
+            "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
+        ),
     ] = "any"
     destination_subnet_mask: Annotated[
-        str, Alias("dsm"), Normalizer(_subnet_mask_normalizer)
+        str,
+        Alias("dsm"),
+        Normalizer(_subnet_mask_normalizer),
+        rules.Equivalent(
+            "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
+        ),
     ] = "any"
 
     # Port ranges

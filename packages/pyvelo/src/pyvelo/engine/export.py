@@ -1,6 +1,6 @@
 from typing import cast
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, layers
 from pyvelo.engine.json import (
     Json,
     copy_json,
@@ -12,6 +12,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.pairing import (
     key_fields,
+    read_attr,
 )
 from pyvelo.engine.paths import (
     AtStep,
@@ -30,6 +31,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.schema import (
     Field,
+    Keyed,
     List,
     Map,
     Object,
@@ -48,6 +50,33 @@ def _key_paths(place: Place, item: Path) -> frozenset[Path]:
     )
 
 
+def _identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
+    identity = cast("List", place.node).identity
+    if not isinstance(identity, Keyed):
+        return frozenset()
+    dotted = (*identity.key, *(() if identity.alt is None else (identity.alt,)))
+    found = (read_attr(at, item, d) for d in dotted)
+    return frozenset(hit[0].path for hit in found if hit is not None)
+
+
+def _taken(place: Place, at: Place, item: Json, scope: Scope) -> frozenset[Path]:
+    """What an inheriting edge item takes from its profile copy, left out of export."""
+    chosen = place_variant(at, item)
+    node = None if chosen is None else chosen.node
+    if (
+        scope.layer != "edge"
+        or not isinstance(node, Object)
+        or not is_dict(item)
+        or not layers.inherits_item(node, item)
+    ):
+        return frozenset()
+    found = {
+        Path((*at.path.steps, *(FieldStep(wire) for wire in steps)))
+        for steps in layers.taken_from_profile(node, item)
+    }
+    return frozenset(found) - _identity_paths(place, at, item)
+
+
 def _named_item(
     place: Place,
     index: int,
@@ -57,17 +86,42 @@ def _named_item(
 ) -> Json:
     kept, left = held
     at = item_place(place, AtStep(index))
-    return _named(at, item, scope, (kept | _key_paths(place, at.path), left))
+    return _named(
+        at,
+        item,
+        scope,
+        (kept | _key_paths(place, at.path), left | _taken(place, at, item, scope)),
+    )
 
 
 def derived_flags(place: Place, obj: Object, scope: Scope) -> frozenset[str]:
-    """The wires of the flags an export leaves out because the engine derives them."""
-    flags = {f.wire for f in legacy.flag_fields(obj)}
+    """The wires an export leaves out: hidden markers and an inheriting flag key."""
+    flags = {f.wire for f in layers.flag_fields(obj) if layers.is_marker(f)}
     here = place.field
     key = None if here is None else layers.flag_key(here)
     if here is not None and key is not None and layers.inherits_here(here, scope):
         flags.add(key)
     return frozenset(flags)
+
+
+def inheriting_flags(
+    place: Place, obj: Object, value: dict[str, Json], scope: Scope
+) -> tuple[str, ...]:
+    """The flag attributes an export states false on an inheriting edge object."""
+    if scope.layer != "edge":
+        return ()
+    here = place.field
+    if here is None:
+        if not layers.inherits_item(obj, value):
+            return ()
+        return tuple(f.attr for f in layers.flag_fields(obj) if not layers.is_marker(f))
+    key = layers.flag_key(here)
+    if key is None or not layers.inherits_here(here, scope):
+        return ()
+    if layers.runs_local(here, value):
+        return ()
+    found = obj.by_key(key)
+    return (key if found is None else found.attr,)
 
 
 def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
@@ -128,6 +182,8 @@ def _named(
                 if child.path in above and shown == {}:
                     continue
                 out[child.field.attr] = shown
+        for flag in inheriting_flags(chosen, node, value, scope):
+            out[flag] = False
         return choices.shown_with(node, out, giving)
     if isinstance(node, List) and is_list(value):
         return [

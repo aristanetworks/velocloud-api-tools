@@ -50,9 +50,11 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.annotations import Readded
+from pyvelo.engine.annotations import Default, LayerFlag, Layering, Readded
 
 from .common import (
+    ON_EDGE,
+    ON_PROFILE,
     AdvertiseDefaultRoutes,
     AdvertiseDefaultRoutesMethod,
     DeviceSettingsRef,
@@ -61,6 +63,10 @@ from .common import (
     OspfExternalRouteType,
     ProviderRef,
 )
+
+MARKER = LayerFlag(shown=False)
+SELECTOR = LayerFlag(shown=True)
+_INHERITS = Layering("inheritable", rules.Presence())
 
 
 class BfdRuleBase(VcoModel):
@@ -80,7 +86,7 @@ class BfdRuleNsd(BfdRuleBase):
 
 class SegmentBfd(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     rules: Annotated[list[BfdRuleBase], KeyField("peer_address")] = Field(
         default_factory=list
     )
@@ -101,7 +107,7 @@ class SegmentEdgeDirectProvider(VcoModel):
 
 class SegmentEdgeDirect(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, SELECTOR] = True
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )
@@ -134,7 +140,7 @@ class SegmentHandoffGateways(VcoModel):
     gateway_list: Annotated[list[GatewayListItem], KeyField("logical_id")] = Field(
         default_factory=list
     )
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     gateways: Annotated[list[HandoffGatewayRow], KeyField("logical_id")] = Field(
         default_factory=list
     )
@@ -243,7 +249,7 @@ class SegmentMulticast(VcoModel):
     ] = 5
     igmp_host_query_interval_seconds: None = None
     igmp_max_query_response: None = None
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
 
 
 class OspfAggregation(VcoModel):
@@ -340,7 +346,12 @@ class BgpFilterRule(VcoModel):
 class BgpFilter(VcoModel):
     id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
     name: str
-    is_locked_by_profile: Annotated[bool, ProfileOnly] = False
+    is_locked_by_profile: Annotated[
+        bool,
+        ProfileOnly,
+        Layering("profile_only"),
+        Default(json=False, layers=ON_PROFILE),
+    ] = False
     rules: Annotated[list[BgpFilterRule], Positional()] = Field(default_factory=list)
     version: str | MISSING = MISSING
 
@@ -451,11 +462,11 @@ class SegmentBgp(BgpBase):
         rules.Provides("bgp_filter", key="id_", scope="segment"),
     ] = Field(default_factory=list)
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     asn: Annotated[str | None, Alias("ASN")] = None
     router_id: str | None = None
     uplink_community: str | None = None
-    is_edge: Annotated[bool, EdgeOnly] = True
+    is_edge: Annotated[bool, EdgeOnly, rules.NoDefault()] = True
     keepalive: Annotated[str, DefaultingScalar(str, default="60")] = "60"
     holdtime: Annotated[
         str,
@@ -481,7 +492,7 @@ class EcmpLoadSharing(VcoModel):
 
 
 class SegmentEcmp(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     enabled_for_nsd: Annotated[bool, Alias("enabledForNSD")] = False
     enabled_for_interface: bool = False
     maximum_paths: int = 2
@@ -733,7 +744,7 @@ class NatDualRule(VcoModel):
 
 
 class SegmentNat(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     rules: Annotated[list[NatRule], Positional()] = Field(default_factory=list)
     dual_rules: Annotated[list[NatDualRule], Positional()] = Field(default_factory=list)
 
@@ -770,7 +781,7 @@ class SegmentNetflowIntervals(VcoModel):
 
 class SegmentNetflow(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     version: int = 10
     collectors: Annotated[
         list[NetflowCollector], KeyField("logical_id", label="name")
@@ -819,7 +830,7 @@ class SegmentSyslog(VcoModel):
     collectors: Annotated[
         list[SyslogCollector], KeyField("host", "protocol", "port"), rules.MostItems(2)
     ] = Field(default_factory=list)
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
 
 
 class DnsProvider(VcoModel):
@@ -877,7 +888,7 @@ class SegmentDns(VcoModel):
     backup_provider: DnsBackupProvider | list[DnsProvider]
     private_providers: DnsProvider | list[DnsProvider]
     source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, OverrideFlag, MARKER] = True
     local_dns: Annotated[list[LocalDomainItem], Alias("localDNS"), KeyField("fqdn")] = (
         Field(default_factory=list)
     )
@@ -1020,11 +1031,14 @@ CssSite = Annotated[
 
 class SegmentCss(VcoModel):
     enabled: bool | MISSING = MISSING
-    override: Annotated[bool, OverrideFlag] = False
+    override: Annotated[bool, OverrideFlag, MARKER] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
     sites: Annotated[
-        list[SerializeAsAny[CssSite]], EdgeOnly, KeyField("logical_id")
+        list[SerializeAsAny[CssSite]],
+        EdgeOnly,
+        rules.Default([], ON_EDGE),
+        KeyField("logical_id"),
     ] = Field(default_factory=list)
 
     @field_validator("sites")
@@ -1044,16 +1058,18 @@ class DeviceSegment(VcoModel):
     ref row: the row goes with the segment ID.
     """
 
-    bfd: SegmentBfd | MISSING = MISSING
-    edge_direct: SegmentEdgeDirect | MISSING = MISSING
+    bfd: Annotated[SegmentBfd | MISSING, _INHERITS] = MISSING
+    edge_direct: Annotated[
+        SegmentEdgeDirect | MISSING, Layering("inheritable", rules.Flag("override"))
+    ] = MISSING
     hub_interconnect: Annotated[
         SegmentHubInterconnect | MISSING, rules.Layering("profile_only")
     ] = MISSING
     handoff_controllers: Annotated[
-        SegmentHandoffGateways | MISSING, Alias("handOffControllers")
+        SegmentHandoffGateways | MISSING, Alias("handOffControllers"), _INHERITS
     ] = MISSING
     handoff_gateways: Annotated[
-        SegmentHandoffGateways | MISSING, Alias("handOffGateways")
+        SegmentHandoffGateways | MISSING, Alias("handOffGateways"), _INHERITS
     ] = MISSING
     segment: Annotated[
         SegmentMetadata,
@@ -1067,23 +1083,58 @@ class DeviceSegment(VcoModel):
         ),
     ]
     vrrp: SegmentVrrp | MISSING = MISSING
-    vpn: Annotated[SegmentVpn, ProfileOnly, rules.Layering("profile_only")] = Field(
-        default_factory=SegmentVpn
-    )
-    multicast: Annotated[SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment()] = (
-        MISSING
-    )
+    vpn: Annotated[
+        SegmentVpn,
+        ProfileOnly,
+        rules.Layering("profile_only"),
+        rules.Default(
+            {
+                "enabled": False,
+                "edgeToDataCenter": False,
+                "conditionalBackhaul": False,
+                "ref": "deviceSettings:vpn:dataCenter",
+                "edgeToEdgeHub": {
+                    "enabled": False,
+                    "ref": "deviceSettings:vpn:edgeHub",
+                    "vpnHubs": [],
+                },
+                "edgeToEdge": False,
+                "edgeToEdgeDetail": {
+                    "isolation": {"enabled": False},
+                    "useCloudGateway": True,
+                    "encryptionProtocol": "GROUP_IPSEC",
+                    "dynamic": {
+                        "enabled": True,
+                        "type": "DIRECT",
+                        "timeout": 180,
+                        "isolation": {"enabled": False},
+                    },
+                    "vpnHubs": [],
+                    "autoSelectVpnHubs": False,
+                    "isolationGroupId": None,
+                    "isolationGroups": [],
+                },
+                "backHaulEdges": [],
+            },
+            ON_PROFILE,
+        ),
+    ] = Field(default_factory=SegmentVpn)
+    multicast: Annotated[
+        SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS
+    ] = MISSING
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
-    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",))] = MISSING
+    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes
     )
     authentication: Annotated[
         SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
     ] = MISSING
-    nat: SegmentNat | MISSING = MISSING
-    netflow: SegmentNetflow | MISSING = MISSING
-    syslog: SegmentSyslog | MISSING = MISSING
-    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment()] = MISSING
-    css: SegmentCss | MISSING = MISSING
+    nat: Annotated[SegmentNat | MISSING, _INHERITS] = MISSING
+    netflow: Annotated[SegmentNetflow | MISSING, _INHERITS] = MISSING
+    syslog: Annotated[SegmentSyslog | MISSING, _INHERITS] = MISSING
+    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS] = (
+        MISSING
+    )
+    css: Annotated[SegmentCss | MISSING, _INHERITS] = MISSING

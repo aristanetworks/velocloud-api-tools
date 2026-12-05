@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pyvelo.client.models.configuration import (
@@ -25,8 +25,8 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.draft import UnitKey, edit_one
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json
-from pyvelo.engine.pairing import key_of, selector_of
+from pyvelo.engine.json import Absent, Json, copy_json
+from pyvelo.engine.pairing import key_of, selector_of, value_at
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
@@ -483,6 +483,25 @@ def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
+    reason="a BGP neighbour restated under replace is given a new id each time "
+    "the document is read",
+)
+def test_a_bgp_neighbour_restated_under_replace_keeps_its_id_when_read_again() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("profile", "deviceSettings")
+    ctx = Context(scope)
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
+    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
+    bgp: Json = {"enabled": True, "neighbors": {"10.0.0.2": {"neighbor_as": "65000"}}}
+    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
+    first = read_document(root, d, s, ctx=ctx)
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
     raises=EditError,
     reason="a list of plain values with repeats: a move pairs a repeated value "
     "with itself",
@@ -611,31 +630,6 @@ def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None
 
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
-    reason=(
-        "a profile document stating an edge-local object (a subinterface's DHCP "
-        "server): the reading fills it with the edge's defaults, which the "
-        "document never stated"
-    ),
-)
-def test_a_profile_edge_local_object_sends_only_what_is_stated() -> None:
-    sub = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
-    routed = {"name": "SFP2", "segmentId": -1, "subinterfaces": [sub]}
-    stored = _ds(
-        _seg(0),
-        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
-    )
-    held = {**sub, "dhcpServer": {"baseDhcpAddr": 5}}
-    routes = cast("Json", {"routedInterfaces": {"SFP2": {"subinterfaces": [held]}}})
-    after: Json = {"models": {"edge6X0": routes}}
-    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
-    case: ThreeWayCase = (schema_of(DeviceSettingsData), ctx, {}, after, stored, False)
-    left, _ = _unheld_and_unnamed(case, _three_way(case).payload)
-    assert left == []
-
-
-@pytest.mark.xfail(
-    strict=True,
     raises=DocumentError,
     reason=(
         "a CSS sites list holding a Zscaler GRE site beside a site with empty "
@@ -658,47 +652,6 @@ def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
     stored = _ds(_seg(0, css={"sites": sites}))
     for path, held in _absent_defaults(root, stored, scope):
         _ = read_document(root, nest(path, {"_pin": held}), stored, ctx=Context(scope))
-
-
-_SUB: Final = {"subinterfaceId": 1, "segmentId": -1, "subinterfaceType": "SECONDARY_IP"}
-_V6: Final = {"v6Detail": {"addressing": {"type": "STATIC"}}}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a profile document giving a routed interface or a subinterface its "
-        "IPv6 details: the reading builds them with the edge-local DHCP server "
-        "and its edge defaults, which the document never stated; the law draws "
-        "leave new IPv6 details off profiles until edge-local fields leave "
-        "the profile"
-    ),
-)
-@pytest.mark.parametrize(
-    ("held", "stated_v6"),
-    [
-        ({}, _V6),
-        ({"subinterfaces": [_SUB]}, {"subinterfaces": [{**_SUB, **_V6}]}),
-    ],
-    ids=["routed interface", "subinterface"],
-)
-def test_a_profile_document_adding_ipv6_details_sends_only_what_it_states(
-    held: Json, stated_v6: Json
-) -> None:
-    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
-    routed = cast(
-        "Json", {"name": "GE4", "segmentId": -1, **cast("dict[str, Json]", held)}
-    )
-    stored = _ds(
-        _seg(0),
-        models={"edge6X0": {"lan": {"interfaces": []}, "routedInterfaces": [routed]}},
-    )
-    v6 = {"GE4": stated_v6}
-    doc = cast("Json", {"models": {"edge6X0": {"routedInterfaces": v6}}})
-    reading = read_document(root, doc, stored, ctx=Context(scope))
-    edits = plan_edits(root, stored, reading, scope)
-    assert stated(root, doc, stored, scope).unheld(edits) == []
 
 
 def test_a_renamed_bgp_neighbour_sends_only_what_the_document_states() -> None:
@@ -743,28 +696,6 @@ def test_a_reordered_filter_without_an_action_is_refused() -> None:
         _ = read_document(DS, p, stored, ctx=Context(scope))
     assert raised.value.rule == "item_incomplete"
     assert raised.value.data == {"field": "action"}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a profile document giving a segment that "
-        "holds no BGP section its BGP settings builds that section with the "
-        "edge-only isEdge and override flags, which the document never stated; "
-        "a profile always holds its BGP section, so the VCO does not store this "
-        "shape; the document laws leave out profile readings that build an "
-        "object holding edge-only fields"
-    ),
-)
-def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
-    scope = Scope("profile", "deviceSettings")
-    stored = cast("Json", {"segments": [_seg(0), _seg(1)]})
-    segment = {"segment": {"name": "S1"}, "bgp": {"enabled": False}}
-    doc = cast("Json", {"segments": [segment]})
-    reading = read_document(DS, doc, stored, ctx=Context(scope))
-    edits = plan_edits(DS, stored, reading, scope)
-    assert stated(DS, doc, stored, scope).unheld(edits) == []
 
 
 @pytest.mark.xfail(
@@ -1052,76 +983,6 @@ def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin() -> None:
     c6_holds(d, UnitKey("QOS", "edge"), schema_of(QosData[Edge]), raw, profile)
 
 
-_NETWORK_FLAG_REASON = (
-    "a flag fault: the legacy flag rule turns flags on for profile documents and "
-    "reads an added item differently from the same item read again, so a profile "
-    "document that replaces a LAN network by a list value turns its override flag "
-    "on when read again; the VCO never reads this flag on a profile, and flags set "
-    "only by edge documents replace the rule; the law that a document read "
-    "twice plans nothing leaves this shape out"
-)
-
-
-def _replaced_network_read_again(network: Json) -> None:
-    scope = Scope("profile", "deviceSettings")
-    segment: Json = {
-        "segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-    }
-    stored: Json = {
-        "lan": {"networks": [{"name": "", "vlanId": 412, "segmentId": 0}]},
-        "segments": [segment],
-    }
-    doc: Json = {"lan": {"_exact": {"networks": [network]}}}
-    first = read_document(DS, doc, stored, ctx=Context(scope))
-    t = apply(DS, plan_edits(DS, stored, first, scope), stored, scope)
-    again = read_document(DS, doc, t, ctx=Context(scope))
-    assert plan_edits(DS, t, again, scope) == ()
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_NETWORK_FLAG_REASON)
-def test_a_profile_network_replaced_by_a_list_value_reads_twice_alike() -> None:
-    _replaced_network_read_again({"name": "", "vlanId": 97, "segmentId": 0})
-
-
-@pytest.mark.xfail(strict=True, raises=DocumentError, reason=_NETWORK_FLAG_REASON)
-def test_a_profile_network_replaced_with_its_flag_off_reads_twice_alike() -> None:
-    network: Json = {"name": "", "vlanId": 97, "segmentId": 0, "override": False}
-    _replaced_network_read_again(network)
-
-
-_EDGE_NETWORK_FLAG_REASON = (
-    "a flag fault: the legacy flag rule turns a flag on when the same item is "
-    "read again, so an edge document that replaces the LAN networks by a list "
-    "value turns the new network's override flag on when read again, or refuses "
-    "a stated DHCP override that is off; flags set by a declared layer encoding "
-    "replace the rule; the law that a document read twice plans nothing leaves "
-    "this shape out"
-)
-
-
-def _edge_network_read_again(network: Json, profile: Json | None = None) -> None:
-    scope = Scope("edge", "deviceSettings")
-    ctx = Context(scope) if profile is None else Context(scope, profile=profile)
-    stored: Json = {"lan": {"networks": []}, "segments": []}
-    doc: Json = {"lan": {"_exact": {"networks": [network]}}}
-    first = read_document(DS, doc, stored, ctx=ctx)
-    t = apply(DS, plan_edits(DS, stored, first, scope), stored, scope)
-    again = read_document(DS, doc, t, ctx=ctx)
-    assert plan_edits(DS, t, again, scope) == ()
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_EDGE_NETWORK_FLAG_REASON)
-def test_an_edge_network_added_by_a_list_value_reads_twice_alike() -> None:
-    _edge_network_read_again({"name": "", "vlanId": 0})
-
-
-@pytest.mark.xfail(strict=True, raises=DocumentError, reason=_EDGE_NETWORK_FLAG_REASON)
-def test_an_edge_network_with_its_dhcp_override_off_reads_twice_alike() -> None:
-    dhcp: Json = {"leaseTimeSeconds": 22, "override": False}
-    network: Json = {"name": "", "vlanId": 0, "dhcp": dhcp}
-    _edge_network_read_again(network, {"lan": {"networks": []}})
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
@@ -1235,3 +1096,155 @@ def test_a_dropped_edit_beside_a_renamed_sub_location_is_the_only_loss() -> None
     sent = apply(DS, edits, raw, scope)
     stored = apply(DS, tuple(e for e in edits if e is not dropped), raw, scope)
     assert check(DS, edits, sent, stored, scope).lost == (dropped,)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: a routed interface prefix held as a numeric "
+        "string is written as that string and read back as a number; the "
+        "document-of-edits law leaves this shape out"
+    ),
+)
+def test_a_prefix_held_as_a_numeric_string_reads_back_as_written() -> None:
+    scope = Scope("profile", "deviceSettings")
+
+    def held(prefix: Json) -> Json:
+        routed = {"name": "USB1", "segmentId": -1, "addressing": {"cidrPrefix": prefix}}
+        return cast("Json", {"segments": [], "routedInterfaces": [routed]})
+
+    s, t = held(""), held("1")
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
+
+
+def test_a_route_with_a_text_prefix_deleted_later_is_gone_from_the_composition() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+    route: dict[str, Json] = {
+        "cidrIp": "2001:db8:1::",
+        "cidrPrefix": "48",
+        "netMask": "",
+        "destination": "",
+        "nsdLogicalId": "00000000-0000-0000-0000-000000000054",
+        "nextHop": [],
+        "nsdType": "dataCenter",
+        "gatewayLogicalId": _NIL,
+    }
+    segment = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    s = cast("Json", {"segments": [{"segment": segment, "routes": {"nsdV6": [route]}}]})
+    nsd = [{**route, "cidrPrefix": "A81"}]
+    first = cast("Json", {"segments": {'"Global Segment"': {"routes": {"nsdV6": nsd}}}})
+    key = f'00000000-0000-0000-0000-000000000054,{_NIL},null,"2001:db8:1::/128",A81'
+    gone = {"nsdV6": {key: {"_op": "delete"}}}
+    second = cast("Json", {"segments": {'"Global Segment"': {"routes": gone}}})
+    _later_level_holds(scope, s, first, second)
+
+
+def test_a_static_route_with_a_text_prefix_added_by_its_key_changes_nothing_else() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+
+    def route(gateway: str) -> dict[str, Json]:
+        return {
+            "destination": "2001:db8:2::",
+            "netmask": "A72",
+            "sourceIp": "x y14",
+            "gateway": gateway,
+            "cidrPrefix": "Ab76",
+            "wanInterface": "",
+            "icmpProbeLogicalId": None,
+        }
+
+    segment = {"segmentId": 0, "name": "Segment 2", "type": "REGULAR"}
+    s = cast(
+        "Json",
+        {"segments": [{"segment": segment, "routes": {"staticV6": [route("e")]}}]},
+    )
+    stated_route = {k: v for k, v in route("a").items() if k != "gateway"}
+    key = '"2001:db8:2::",Ab76,"a.b21",""'
+    first = cast(
+        "Json",
+        {"segments": {'"Segment 2"': {"routes": {"staticV6": {key: stated_route}}}}},
+    )
+    second = cast("Json", {})
+    held = target(DS, compose(DS, first, second), s, ctx=Context(scope))
+    between = target(DS, first, s, ctx=Context(scope))
+    assert c8d_outside(DS, scope, (first, second), (s, between, held)) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a reading fault, atypical: an edge lan visibility stored as an empty "
+        "object and then removed reads back as an empty object; the "
+        "document-of-edits law leaves this shape out"
+    ),
+)
+def test_an_empty_lan_visibility_removed_reads_back_absent() -> None:
+    scope = Scope("edge", "deviceSettings")
+    s = cast("Json", {"lan": {"visibility": {}}})
+    t = cast("Json", {"lan": {}})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "a three-way fault, atypical: on an edge with no profile, a stored "
+        "segments edgeDirect without an override key is read as inheriting, so a "
+        "three-way that leaves it out sends no removals of its providers; the "
+        "three-way law leaves this shape out"
+    ),
+)
+def test_a_three_way_leaving_out_an_inheriting_edge_direct_removes_its_providers() -> (
+    None
+):
+    scope = Scope("edge", "deviceSettings")
+    provider = "00000000-0000-0000-0000-0000000013a5"
+    segment = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    now = cast(
+        "Json",
+        {
+            "segments": [
+                {
+                    "segment": segment,
+                    "edgeDirect": {
+                        "providers": [{"config": {}, "logicalId": provider}]
+                    },
+                }
+            ]
+        },
+    )
+    named = {"name": "Global Segment", "type_": "REGULAR", "segment_id": 0}
+    stated_provider = {"config": {}, "logical_id": provider}
+    before = cast(
+        "Json",
+        {
+            "segments": [
+                {
+                    "segment": named,
+                    "edge_direct": {"providers": [stated_provider], "override": False},
+                }
+            ]
+        },
+    )
+    after = cast("Json", {"lan": {"networks": []}})
+    case: ThreeWayCase = (DS, Context(scope, names=LOOKUP), before, after, now, False)
+    gone = Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Global Segment"),
+            FieldStep("edgeDirect"),
+            FieldStep("providers"),
+            ItemStep(provider),
+        )
+    )
+    payload = _three_way(case).payload
+    assert isinstance(value_at(DS, payload, gone, scope=scope), Absent)

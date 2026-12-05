@@ -3,7 +3,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final, cast
 
-from pyvelo.engine import layers, legacy
+from pyvelo.engine import layers
 from pyvelo.engine.annotations import (
     Check,
     FixedList,
@@ -282,8 +282,6 @@ class Gen:
 
     def misplaced(self, f: Field) -> bool:
         layer = None if self.scope is None else self.scope.layer
-        if layer == "profile" and legacy.is_edge_local(f):
-            return True
         return layer is not None and layers.misplaced(f, layer)
 
     def field(self, f: Field, depth: int, below: tuple[tuple[str, ...], ...]) -> Value:

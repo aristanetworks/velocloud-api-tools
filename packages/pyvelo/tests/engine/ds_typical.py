@@ -11,7 +11,7 @@ from pyvelo.client.models.configuration.device_settings.families import (
     ports,
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
-from pyvelo.engine import layers, legacy
+from pyvelo.engine import layers
 from pyvelo.engine.annotations import UsedOnlyWhen
 from pyvelo.engine.configuration import profile_sets
 from pyvelo.engine.inventory import port_members
@@ -619,26 +619,8 @@ def typical_parts(root: Object, value: Json) -> Json:
     return _typical_parts(value) if root.cls is DS.cls else value
 
 
-def _objects(node: Node) -> tuple[Object, ...]:
-    if isinstance(node, Union):
-        return tuple(o for v in node.variants for o in _objects(v))
-    return (node,) if isinstance(node, Object) else ()
-
-
-def _builds_edge_local(field: Field) -> bool:
-    return any(
-        legacy.is_edge_local(inner) and _objects(inner.node)
-        for obj in _objects(field.node)
-        for inner in obj.fields
-    )
-
-
 def _dropped(field: Field, layer: Layer) -> bool:
-    if layers.misplaced(field, layer):
-        return True
-    return layer == "profile" and (
-        legacy.is_edge_local(field) or _builds_edge_local(field)
-    )
+    return layers.misplaced(field, layer)
 
 
 def _held(node: Node, value: Json, layer: Layer) -> Json:

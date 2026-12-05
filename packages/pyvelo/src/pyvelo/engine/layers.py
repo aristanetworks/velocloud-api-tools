@@ -1,8 +1,15 @@
 import functools
+from collections.abc import Iterator
 from typing import Literal, cast
 
-from pyvelo.engine import legacy
-from pyvelo.engine.annotations import Flag, Layering, LayerKind, Member, Presence
+from pyvelo.engine.annotations import (
+    Flag,
+    LayerFlag,
+    Layering,
+    LayerKind,
+    Member,
+    Presence,
+)
 from pyvelo.engine.diff import differs
 from pyvelo.engine.json import (
     ABSENT,
@@ -14,9 +21,14 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, is_owned, strip_owned
+from pyvelo.engine.normalize import (
+    default_of,
+    is_owned,
+    layer_default,
+    strip_owned,
+)
 from pyvelo.engine.pairing import index_of, read_attr
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Step
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -37,6 +49,7 @@ from pyvelo.engine.schema import (
     Object,
     Tuple,
     Union,
+    is_layered,
 )
 
 _PRESENCE = Presence()
@@ -47,13 +60,77 @@ def kind(field: Field | None) -> LayerKind:
     return "structural" if found is None else found.kind
 
 
-def governed(obj: Object) -> tuple[Field, ...]:
-    flags = legacy.flag_fields(obj)
+def _layer_flags(obj: Object) -> tuple[tuple[Field, LayerFlag], ...]:
     return tuple(
-        f
-        for f in obj.fields
-        if f not in flags and not legacy.is_edge_local(f) and kind(f) != "inheritable"
+        (f, found) for f in obj.fields if (found := f.annotation(LayerFlag)) is not None
     )
+
+
+def flag_fields(obj: Object) -> tuple[Field, ...]:
+    return tuple(f for f, _ in _layer_flags(obj))
+
+
+def is_marker(field: Field) -> bool:
+    found = field.annotation(LayerFlag)
+    return found is not None and not found.shown
+
+
+def kept_paths(obj: Object) -> tuple[str, ...]:
+    return tuple(path for _, flag in _layer_flags(obj) for path in flag.keep)
+
+
+def inherited_paths(obj: Object) -> tuple[str, ...] | None:
+    """The only paths the profile decides, when a flag of *obj* names them."""
+    found = [
+        flag.inherits for _, flag in _layer_flags(obj) if flag.inherits is not None
+    ]
+    return None if not found else tuple(path for paths in found for path in paths)
+
+
+def _holds_flagged_items(node: Node) -> bool:
+    match node:
+        case List(item) | Map(_, item):
+            return any(
+                isinstance(v, Object) and bool(flag_fields(v))
+                for v in (item.variants if isinstance(item, Union) else (item,))
+            )
+        case _:
+            return False
+
+
+def _below(paths: tuple[str, ...], wire: str) -> tuple[str, ...]:
+    return tuple(p.removeprefix(f"{wire}.") for p in paths if p.startswith(f"{wire}."))
+
+
+type Judged = tuple[Field, tuple[str, ...], tuple[str, ...] | None]
+
+
+def judged_below(
+    obj: Object, kept: tuple[str, ...], only: tuple[str, ...] | None
+) -> tuple[Judged, ...]:
+    """The fields a flag above *obj* is judged by, with what each keeps and takes."""
+    flags = flag_fields(obj)
+    found: list[Judged] = []
+    for f in obj.fields:
+        if (
+            f in flags
+            or f.wire in kept
+            or kind(f) == "inheritable"
+            or _holds_flagged_items(f.node)
+        ):
+            continue
+        inner = None if only is None or f.wire in only else _below(only, f.wire)
+        if inner != ():
+            found.append((f, _below(kept, f.wire), inner))
+    return tuple(found)
+
+
+def judged_fields(obj: Object) -> tuple[Judged, ...]:
+    """The fields whose change turns the flags of *obj* on."""
+    found = judged_below(obj, kept_paths(obj), inherited_paths(obj))
+    if not any(flag.shown for _, flag in _layer_flags(obj)):
+        return found
+    return tuple(j for j in found if kind(j[0]) != "edge_only")
 
 
 def _encoding(field: Field) -> Presence | Flag:
@@ -160,7 +237,10 @@ def flag_key(field: Field) -> str | None:
 def is_local(field: Field, edge: Value) -> bool:
     encoding = _encoding(field)
     if isinstance(encoding, Flag):
-        return is_dict(edge) and edge.get(_flag_key(field, encoding)) is True
+        if not is_dict(edge):
+            return False
+        key = _flag_key(field, encoding)
+        return edge.get(key) is True or (encoding.absent_local and key not in edge)
     if isinstance(edge, Absent):
         return False
     return not (edge is None and encoding.null_inherits)
@@ -211,7 +291,90 @@ def make_local(field: Field, value: Json) -> Json:
     encoding = _encoding(field)
     if isinstance(encoding, Flag) and is_dict(value):
         return {**copy_json(value), _flag_key(field, encoding): True}
+    node = field.node
+    if isinstance(node, Object) and is_dict(value):
+        markers = {f.wire: True for f in flag_fields(node) if is_marker(f)}
+        return {**copy_json(value), **markers}
     return copy_json(value)
+
+
+def holds_as(place: Place, edge: Value, new: Json, scope: Scope) -> bool:
+    """Whether *new* restates what the edge stores at the inheritable field *place*."""
+    field = cast("Field", place.field)
+    if not is_dict(edge):
+        return False
+    was, now = make_local(field, edge), make_local(field, new)
+    return not differs(place, was, now, scope)
+
+
+def inherits_item(obj: Object, item: Value) -> bool:
+    """Whether the list item *item* runs with its profile counterpart."""
+    shown = [f for f, flag in _layer_flags(obj) if flag.shown]
+    if not shown or not is_dict(item):
+        return False
+    return all(item.get(f.wire) is not True for f in shown)
+
+
+def _object_at(field: Field, value: Json) -> Object | None:
+    chosen = variant(Place(Path(), field.node, field), value)
+    node = None if chosen is None else chosen.node
+    return node if isinstance(node, Object) else None
+
+
+def _laid(
+    under: dict[str, Json], over: dict[str, Json], judged: tuple[Judged, ...]
+) -> dict[str, Json]:
+    out = copy_json(under)
+    for field, kept, only in judged:
+        mine, theirs = field.held_value(under), field.held_value(over)
+        if (kept or only is not None) and (is_dict(mine) or is_dict(theirs)):
+            own = mine if is_dict(mine) else {}
+            held = theirs if is_dict(theirs) else {}
+            inner = _object_at(field, held or own)
+            if inner is not None:
+                key = field.held_key(under) or field.wire
+                laid = _laid(own, held, judged_below(inner, kept, only))
+                if laid or is_dict(theirs):
+                    out[key] = laid
+                else:
+                    out.pop(key, None)
+                continue
+        key = field.held_key(under)
+        if key is not None:
+            del out[key]
+        if not isinstance(theirs, Absent):
+            out[field.wire] = copy_json(theirs)
+    return out
+
+
+def _taken(
+    value: dict[str, Json], judged: tuple[Judged, ...], at: tuple[str, ...]
+) -> Iterator[tuple[str, ...]]:
+    for field, kept, only in judged:
+        mine = field.held_value(value)
+        if isinstance(mine, Absent):
+            continue
+        if (kept or only is not None) and is_dict(mine):
+            inner = _object_at(field, mine)
+            if inner is not None:
+                below = judged_below(inner, kept, only)
+                yield from _taken(mine, below, (*at, field.wire))
+                continue
+        yield (*at, field.wire)
+
+
+def taken_from_profile(
+    obj: Object, item: dict[str, Json]
+) -> tuple[tuple[str, ...], ...]:
+    """The wire paths of *item* an inheriting edge item takes from its profile copy."""
+    return tuple(_taken(item, judged_fields(obj), ()))
+
+
+def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:
+    """The profile's item with what the edge keeps laid over it."""
+    if not is_dict(edge_item) or not is_dict(profile_item):
+        return copy_json(edge_item)
+    return _laid(edge_item, profile_item, judged_fields(obj))
 
 
 def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:
@@ -336,6 +499,28 @@ def counterpart(
             return ABSENT
 
 
+def without_markers(here: Place, value: Json) -> Json:
+    """*value* without the markers the reading sets, at any depth."""
+    chosen = variant(here, value)
+    node = None if chosen is None else chosen.node
+    if chosen is None:
+        return value
+    if isinstance(node, List) and is_list(value):
+        return [
+            without_markers(item_place(chosen, AtStep(i)), item)
+            for i, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        return {k: without_markers(entry_place(chosen, k), v) for k, v in value.items()}
+    if not isinstance(node, Object) or not is_dict(value):
+        return value
+    markers = {f.wire for f in flag_fields(node) if is_marker(f)}
+    kept = {k: v for k, v in value.items() if k not in markers}
+    for key, child in object_children(chosen, kept):
+        kept[key] = without_markers(child, kept[key])
+    return kept
+
+
 def holds_flags(here: Place, value: Json) -> bool:
     chosen = variant(here, value)
     node = None if chosen is None else chosen.node
@@ -351,45 +536,43 @@ def holds_flags(here: Place, value: Json) -> bool:
         return any(holds_flags(entry_place(chosen, k), v) for k, v in value.items())
     if not isinstance(node, Object) or not is_dict(value):
         return False
-    return bool(legacy.flag_fields(node)) or any(
+    return bool(flag_fields(node)) or any(
         holds_flags(child, value[key]) for key, child in object_children(chosen, value)
     )
 
 
-def context_free(
-    obj: Object, result: dict[str, Json], layer: Layer | None
+def with_defaults(
+    obj: Object, result: dict[str, Json], scope: Scope, *, sections: bool = False
 ) -> dict[str, Json] | None:
+    """*result* with its layer's defaults; a default section only when *sections*."""
+    if is_layered(obj.cls):
+        return None
     filled = dict(result)
-    flags = legacy.flag_fields(obj)
     for named in obj.fields:
-        if named in flags:
+        default = layer_default(named, scope)
+        if is_dict(default) and not sections:
             continue
-        default = default_of(named, Scope())
-        if (
-            named.wire not in filled
-            and isinstance(legacy.context_default(named, layer), Absent)
-            and not isinstance(default, Absent)
-        ):
+        if named.held_key(filled) is None and not isinstance(default, Absent):
             filled[named.wire] = copy_json(default)
     return filled if len(filled) > len(result) else None
 
 
-def fills(here: Place, value: Json, layer: Layer | None) -> bool:
+def fills(here: Place, value: Json, scope: Scope) -> bool:
     chosen = variant(here, value)
     node = None if chosen is None else chosen.node
     if chosen is None:
         return False
     if isinstance(node, List) and is_list(value):
         return any(
-            fills(item_place(chosen, AtStep(i)), item, layer)
+            fills(item_place(chosen, AtStep(i)), item, scope)
             for i, item in enumerate(value)
         )
     if isinstance(node, Map) and is_dict(value):
-        return any(fills(entry_place(chosen, k), v, layer) for k, v in value.items())
+        return any(fills(entry_place(chosen, k), v, scope) for k, v in value.items())
     if not isinstance(node, Object) or not is_dict(value):
         return False
-    if here.field is not None and context_free(node, value, layer) is not None:
+    if here.field is not None and with_defaults(node, value, scope) is not None:
         return True
     return any(
-        fills(child, value[key], layer) for key, child in object_children(chosen, value)
+        fills(child, value[key], scope) for key, child in object_children(chosen, value)
     )

@@ -433,6 +433,25 @@ def test_a_wrong_layer_value_in_its_default_form_passes() -> None:
     assert _rules(violations(DS, changed, PROFILE, stored=ABSENT)) == ["wrong_layer"]
 
 
+def test_a_wrong_layer_value_is_plain_against_the_default_of_the_layer_holding_it() -> (
+    None
+):
+    edge_ha: dict[str, Any] = {
+        "enabled": False,
+        "interface": "GE1",
+        "vmacoverride": False,
+        "wanmacoverride": False,
+        "haGracefulSwitchover": False,
+        "haFailoverCount": 7.0,
+        "preEmptSwitchover": False,
+    }
+    assert violations(DS, {"ha": {}}, PROFILE, stored=ABSENT) == ()
+    assert violations(DS, {"ha": edge_ha}, EDGE, stored=ABSENT) == ()
+    assert violations(DS, {"ha": edge_ha}, PROFILE, stored=ABSENT) == ()
+    changed: dict[str, Any] = {"ha": {**edge_ha, "enabled": True}}
+    assert _rules(violations(DS, changed, PROFILE, stored=ABSENT)) == ["wrong_layer"]
+
+
 def test_a_document_changing_a_profiles_default_form_is_refused() -> None:
     stored: dict[str, Any] = {"lan": {"managementTraffic": {}}, "segments": []}
     document: dict[str, Any] = {

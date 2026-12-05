@@ -5,9 +5,12 @@ import pytest
 from document_selectors import document_path
 from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
-from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
+from pyvelo.client.models.configuration.device_settings.segment import (
+    BgpNeighbor,
+    SegmentBgp,
+)
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import Add, Edit, Set, apply
+from pyvelo.engine.diff import Add, Edit, Set, apply, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -26,7 +29,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, is_owned
+from pyvelo.engine.normalize import default_of, is_owned, new_item_id_field
 from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
@@ -55,6 +58,7 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
+from pyvelo.engine.text import key_text
 
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
@@ -65,8 +69,10 @@ from .strategies import (
     documents,
     fields_at,
     fills_a_default_ref,
+    fills_its_layer_defaults,
     patches,
     strip_secrets,
+    takes_over_what_the_edge_ran_with,
 )
 from .test_names import LOOKUP
 from .test_target_lists import rule
@@ -176,6 +182,7 @@ def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json
         chosen = variant(place, value)
         if (
             place.field is not None
+            and not layers.is_marker(place.field)
             and chosen is not None
             and isinstance(chosen.node, Scalar)
             and value is not None
@@ -184,10 +191,38 @@ def _scalar_places(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json
     return found
 
 
+def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
+    if scope.layer != "edge":
+        return []
+    found: list[Path] = []
+    for place, value in _walk(root_place(root), s, scope):
+        chosen = variant(place, value)
+        node = None if chosen is None else chosen.node
+        if (
+            place.field is not None
+            and layers.flag_key(place.field) is not None
+            and layers.inherits_here(place.field, scope)
+            and not layers.runs_local(place.field, value)
+        ):
+            found.append(place.path)
+        elif isinstance(node, Object) and layers.inherits_item(node, value):
+            assert is_dict(value)
+            found.extend(
+                Path((*place.path.steps, *(FieldStep(w) for w in wires)))
+                for wires in layers.taken_from_profile(node, value)
+            )
+    return found
+
+
 @st.composite
 def cases_with_place(draw: st.DrawFn) -> PlaceCase:
     root, ctx, s = draw(cases_of_one())
-    found = _scalar_places(root, s, ctx.scope)
+    inheriting = _inheriting_selectors(root, s, ctx.scope)
+    found = [
+        (path, value)
+        for path, value in _scalar_places(root, s, ctx.scope)
+        if not any(is_prefix(at, path) for at in inheriting)
+    ]
     if not found:
         event("no scalar place")
         reject()
@@ -207,6 +242,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
             fallback = default_of(child, scope)
             if isinstance(fallback, Absent) or fallback is None:
                 continue
+            fallback = layers.without_markers(here, fallback)
             if (
                 not any(k in value for k in (child.wire, *child.keys))
                 and layers.writable(child, scope.layer)
@@ -304,39 +340,13 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     assume(not any(n.rule == "not_idempotent" for n in first.notes))
     judged()
     t = apply(root, plan_edits(root, s, first, scope), s, scope)
-    try:
-        again = read_document(root, d, t, ctx=ctx)
-    except DocumentError as error:
-        if error.rule == "flag_contradicts" and _network_flag(scope, error.path):
-            event("a network's flag turned on when read again (pinned)")
-            return
-        raise
-    edits = plan_edits(root, t, again, scope)
-    if edits and all(
-        isinstance(e, Set) and e.after is True and _network_flag(scope, e.path)
-        for e in edits
-    ):
-        event("a network's flag turned on when read again (pinned)")
-        return
-    assert edits == ()
-
-
-def _network_flag(scope: Scope, path: Path) -> bool:
-    steps = path.steps
-    if scope.module != "deviceSettings" or len(steps) < 4:
-        return False
-    flags = {
-        "profile": ((FieldStep("override"),),),
-        "edge": (
-            (FieldStep("override"),),
-            (FieldStep("dhcp"), FieldStep("override")),
-        ),
-    }
-    return (
-        steps[:2] == (FieldStep("lan"), FieldStep("networks"))
-        and isinstance(steps[2], ItemStep | AtStep)
-        and steps[3:] in flags.get(str(scope.layer), ())
-    )
+    again = read_document(root, d, t, ctx=ctx)
+    plan = plan_edits(root, t, again, scope)
+    assert [
+        e
+        for e in plan
+        if not _regenerates_a_replaced_neighbour_id(root, d, t, e, scope)
+    ] == []
 
 
 @PROPERTY_SETTINGS
@@ -354,10 +364,61 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
     if len(left) < len(unheld):
         event("a built object given its default ref (a pinned defect)")
+    built = [e for e in left if fills_its_layer_defaults(root, found, e, ctx.scope)]
+    if built:
+        event("a built object given the defaults its layer fills")
+    left = [e for e in left if e not in built]
+    taken = [e for e in left if takes_over_what_the_edge_ran_with(root, found, e, ctx)]
+    if taken:
+        event("an edge take-over filled with what the edge ran with")
+    left = [e for e in left if e not in taken]
     routes = [e for e in left if _adds_a_v6_route_with_its_netmask(e)]
     if routes:
         event("an IPv6 static route added with its netmask (a pinned defect)")
     assert [e for e in left if e not in routes] == []
+
+
+def _replaced_in(d: Json, path: Path) -> bool:
+    here = d
+    for step in path.steps:
+        if is_dict(here):
+            if here.get("_op") == "replace":
+                return True
+            keys = (
+                [step.wire]
+                if isinstance(step, FieldStep)
+                else [str(step.key), key_text(step.key)]
+                if isinstance(step, ItemStep)
+                else []
+            )
+            found = next((k for k in keys if k in here), None)
+            if found is None:
+                return False
+            here = here[found]
+        elif is_list(here) and isinstance(step, AtStep) and step.index < len(here):
+            here = here[step.index]
+        else:
+            return False
+    return False
+
+
+def _regenerates_a_replaced_neighbour_id(
+    root: Object, d: Json, t: Json, edit: Edit, scope: Scope
+) -> bool:
+    if not isinstance(edit, Set) or not edit.path.steps:
+        return False
+    owner = place_at(root, t, Path(edit.path.steps[:-1]), scope)
+    if owner is None or not isinstance(owner.node, Object):
+        return False
+    id_field = new_item_id_field(owner.node)
+    last = edit.path.steps[-1]
+    return (
+        owner.node.cls is BgpNeighbor
+        and id_field is not None
+        and isinstance(last, FieldStep)
+        and last.wire == id_field.wire
+        and _replaced_in(d, document_path(root, t, Path(edit.path.steps[:-1]), scope))
+    )
 
 
 def _adds_a_v6_route_with_its_netmask(edit: Edit) -> bool:
@@ -400,8 +461,31 @@ def _derived_flags(place: Place, value: Json, scope: Scope) -> frozenset[str]:
     return export.derived_flags(chosen, chosen.node, scope)
 
 
-def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
+def _taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
+    chosen = variant(place, value)
+    if (
+        scope.layer != "edge"
+        or place.field is not None
+        or chosen is None
+        or not isinstance(chosen.node, Object)
+        or not is_dict(value)
+        or not layers.inherits_item(chosen.node, value)
+    ):
+        return frozenset()
+    return frozenset(
+        Path((*place.path.steps, *(FieldStep(wire) for wire in steps)))
+        for steps in layers.taken_from_profile(chosen.node, value)
+    )
+
+
+_NONE_TAKEN: frozenset[Path] = frozenset()
+
+
+def _stateable(
+    place: Place, value: Json, scope: Scope, taken: frozenset[Path] = _NONE_TAKEN
+) -> Iterator[tuple[Place, Json]]:
     flags = _derived_flags(place, value, scope)
+    taken = taken | _taken(place, value, scope)
     for child, item in _below(place, value, scope):
         field = child.field
         if (
@@ -409,10 +493,11 @@ def _stateable(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place,
             or is_owned(child, scope)
             or (field is not None and not layers.writable(field, scope.layer))
             or (field is not None and field.wire in flags)
+            or child.path in taken
         ):
             continue
         yield child, item
-        yield from _stateable(child, item, scope)
+        yield from _stateable(child, item, scope, taken)
 
 
 def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:

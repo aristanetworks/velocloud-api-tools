@@ -35,6 +35,7 @@ from pyvelo.engine.layers import (
     inherit,
     inherits_here,
     is_local,
+    is_marker,
     localize_base,
     make_local,
     null_reads_as,
@@ -56,7 +57,7 @@ from pyvelo.engine.parsed import Fields
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, Scope, entry_place, item_place
 from pyvelo.engine.reading import read_added, read_field, read_item
-from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.records import MARKER_STATED, Context, DocumentError
 from pyvelo.engine.schema import (
     BaseModel,
     Field,
@@ -99,6 +100,17 @@ class DraftClosed(RuntimeError):  # noqa: N818 (named for what happened, as the 
 class UnitKey:
     module: str
     layer: Layer | None
+
+
+def _written(at: At, name: str) -> Field:
+    field = _field(cast("Object", at.place.node), name)
+    if is_marker(field):
+        raise DocumentError(
+            at.place.path.child(FieldStep(field.wire)),
+            "marker_stated",
+            {"why": MARKER_STATED},
+        )
+    return field
 
 
 def _field(obj: Object, name: str) -> Field:
@@ -614,7 +626,7 @@ class _Unit:
 
     def set_attr(self, at: At, name: str, value: object) -> None:
         obj = cast("Object", at.place.node)
-        field = _field(obj, name)
+        field = _written(at, name)
         place = field_at(at, field)
         found = node_at(value)
         if (
@@ -635,7 +647,7 @@ class _Unit:
         self.set_field(at, place, self.json_at(place.path), after)
 
     def delete_attr(self, at: At, name: str) -> None:
-        field = _field(cast("Object", at.place.node), name)
+        field = _written(at, name)
         place = field_at(at, field)
         self.guard(at, place)
         if inherits_here(field, at.scope):

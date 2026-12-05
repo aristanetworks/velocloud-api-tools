@@ -12,7 +12,7 @@ from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import StatedPlaces, stated
 
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS, RULES, qos
-from .test_legacy_flags import EDGE_DS, routed_interface_fields
+from .test_layer_flags import EDGE_DS, routed_interface_fields
 from .test_target_lists import rule
 
 
@@ -69,9 +69,9 @@ def test_an_nsd_rule_states_its_row_and_its_family_markers() -> None:
     assert v4.states(_at(web, "match", "ipVersion"))
 
 
-def test_a_stated_governed_field_holds_its_legacy_flag() -> None:
+def test_a_stated_judged_field_holds_its_flag() -> None:
     obj, flag, sibling = routed_interface_fields()
-    assert sibling in layers.governed(obj)
+    assert sibling in [f for f, _, _ in layers.judged_fields(obj)]
     held: dict[str, Json] = {flag: False, sibling.wire: False}
     found = stated(obj, {sibling.wire: True}, held, EDGE_DS)
     assert found.holds(Set(Path((FieldStep(flag),)), before=False, after=True))
@@ -252,6 +252,7 @@ def test_stated_keys_each_list_once() -> None:
 def test_c2_an_unkeyed_add_holds_only_an_add_of_its_own_body_once() -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
     s = _nat_segment(_nat("10.0.0.0"))
+    cast("Any", s)["segments"][0]["nat"]["override"] = True
     given = {
         "type": "source",
         "inside_cidr_ip": "10.1.0.0",

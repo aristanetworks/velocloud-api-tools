@@ -3,9 +3,9 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from typing import cast
 
-from pyvelo.engine import choices, layers, legacy
+from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import NewItemId
-from pyvelo.engine.diff import Edit, Move, Set, diff
+from pyvelo.engine.diff import Edit, Move, diff
 from pyvelo.engine.document import Context, DocumentError, compose, target
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.pairing import alt_of, key_of
@@ -125,19 +125,6 @@ def _read(root: Object, ctx: Context, s: Json, *docs: Json) -> Json | str:
     return blank_new_ids(root, s, here)
 
 
-def _is_flag(root: Object, edit: Edit) -> bool:
-    if not edit.path.steps:
-        return False
-    holders = fields_at(root, Path(edit.path.steps[:-1]))
-    named = fields_at(root, edit.path)
-    return any(
-        f in legacy.flag_fields(h.node)
-        for h in holders
-        if isinstance(h.node, Object)
-        for f in named
-    )
-
-
 def _inheritable(root: Object, edit: Edit) -> bool:
     return any(
         layers.kind(f) == "inheritable"
@@ -175,8 +162,6 @@ def _cause(
     docs: tuple[Json, Json],
     edits: tuple[Edit, ...],
 ) -> str:
-    if all(isinstance(e, Set) and _is_flag(root, e) for e in edits):
-        return "a legacy override flag"
     if _at_choices(_chosen(root, ctx, s, docs), edits):
         return "a choice read once"
     if all(_inheritable(root, e) for e in edits):

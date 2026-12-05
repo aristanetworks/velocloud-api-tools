@@ -16,9 +16,15 @@ class Default:
 
 
 @dataclass(frozen=True, slots=True)
+class NoDefault:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
+    sent_as_stated: bool = False
 
 
 def ipv6_text(value: Json) -> Json:
@@ -116,6 +122,14 @@ class Flag:
     flag: str
     presence_wins: bool = False
     inherit_as: Json | None = None
+    absent_local: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LayerFlag:
+    shown: bool
+    keep: tuple[str, ...] = ()
+    inherits: tuple[str, ...] | None = None
 
 
 type Encoding = Presence | Flag
@@ -256,32 +270,10 @@ class Names:
     attribute: str | None
 
 
-@dataclass(frozen=True, slots=True)
-class LegacyOverrideFlag:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyEdgeLocal:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyContextDefault:
-    edge: Json
-    profile: Json
-    edge_absent: bool
-    profile_absent: bool
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyNormalizer:
-    name: str
-    fn: Callable[..., object] = field(compare=False)
-
-
 type Annotation = (
     Default
+    | NoDefault
+    | LayerFlag
     | Equivalent
     | Readded
     | OwnOrder
@@ -314,14 +306,12 @@ type Annotation = (
     | Requires
     | AlsoChanges
     | Names
-    | LegacyOverrideFlag
-    | LegacyEdgeLocal
-    | LegacyContextDefault
-    | LegacyNormalizer
 )
 
 OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
+    NoDefault: "pyvelo.engine.normalize",
+    LayerFlag: "pyvelo.engine.layers",
     ServerOwned: "pyvelo.engine.normalize",
     DerivedFrom: "pyvelo.engine.normalize",
     FixedOnceStored: "pyvelo.engine.normalize",
@@ -354,8 +344,4 @@ OWNERS: Mapping[type, str] = {
     AlsoChanges: "pyvelo.engine.requires",
     Names: "pyvelo.engine.names",
     Secret: "pyvelo.engine.secrets",
-    LegacyOverrideFlag: "pyvelo.engine.legacy",
-    LegacyEdgeLocal: "pyvelo.engine.legacy",
-    LegacyContextDefault: "pyvelo.engine.legacy",
-    LegacyNormalizer: "pyvelo.engine.legacy",
 }

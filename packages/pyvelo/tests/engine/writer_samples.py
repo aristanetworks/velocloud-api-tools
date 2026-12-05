@@ -202,7 +202,7 @@ SAMPLES: tuple[Sample, ...] = (
         PROFILE_DS,
     ),
     (
-        "an added item lacking a default the reading fills",
+        "an added item with a section a layer declares no default for",
         DS,
         {"lan": {}, "segments": [SEGMENT]},
         {"lan": {}, "segments": [{**SEGMENT, "css": {}}]},

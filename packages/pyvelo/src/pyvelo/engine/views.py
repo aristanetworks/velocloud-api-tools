@@ -10,6 +10,7 @@ from pyvelo.engine.layers import (
     counterpart,
     inherits_here,
     is_local,
+    is_marker,
     refused_at,
     runs_with,
 )
@@ -359,9 +360,10 @@ class ObjectNode(Node):
 
     def _field(self, attr: str) -> Field | None:
         try:
-            return self._object().field(attr)
+            found = self._object().field(attr)
         except KeyError:
             return None
+        return None if is_marker(found) else found
 
     def __getattr__(self, attr: str) -> object:
         if attr.startswith("__"):

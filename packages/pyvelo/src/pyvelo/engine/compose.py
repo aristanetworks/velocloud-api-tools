@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
-from pyvelo.engine import choices, legacy
+from pyvelo.engine import choices, layers
 from pyvelo.engine.grammar import (
     entry_step,
     exactly,
@@ -311,7 +311,7 @@ def _reorders(at: Place, items: Items) -> bool:
 
 
 def _flag_off_beside_change(obj: Object, flagged: _Held, other: _Held) -> bool:
-    flags = {f.wire for f in legacy.flag_fields(obj)}
+    flags = {f.wire for f in layers.flag_fields(obj)}
     if not flags:
         return False
 
