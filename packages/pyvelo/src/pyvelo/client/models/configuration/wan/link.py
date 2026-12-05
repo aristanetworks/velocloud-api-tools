@@ -7,6 +7,7 @@ from pydantic import MISSING, Field, field_validator
 
 from pyvelo.client.models.configuration.common import AddressType
 from pyvelo.core import Alias, NewItemId, ServerOwned, VcoModel
+from pyvelo.core.fields import KeyField
 from pyvelo.engine.annotations import AddedHolds
 
 from .common import (
@@ -38,7 +39,9 @@ class WanLinkCosEntry(VcoModel):
 
 class WanLinkCos(VcoModel):
     class_id: str | None = None
-    classes_of_service: list[WanLinkCosEntry] = Field(default_factory=list)
+    classes_of_service: Annotated[
+        list[WanLinkCosEntry], KeyField("name", alt="id", renames=True)
+    ] = Field(default_factory=list)
 
 
 class WanLink(VcoModel):

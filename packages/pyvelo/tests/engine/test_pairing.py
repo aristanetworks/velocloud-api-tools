@@ -1,16 +1,18 @@
+import uuid
 from dataclasses import dataclass
-from typing import cast
+from typing import Annotated, cast
 
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
-from pydantic import BaseModel
+from pydantic import MISSING, BaseModel
+from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
     QosData,
-    WanData,
 )
+from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import pairing
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import (
@@ -60,6 +62,15 @@ from .laws import judged
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, edited, values
 
 
+class _Minted(VcoModel):
+    id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING
+    name: str | MISSING = MISSING
+
+
+class _MintedList(VcoModel):
+    entries: list[_Minted] = ModelField(default_factory=list)
+
+
 def _list_place(root: type[BaseModel], *attrs: str) -> Place:
     place = root_place(schema_of(root))
     for attr in attrs:
@@ -71,7 +82,7 @@ def _list_place(root: type[BaseModel], *attrs: str) -> Place:
 
 RULES = _list_place(QosData, "segments", "rules")
 SEGMENTS = _list_place(QosData, "segments")
-COS = _list_place(WanData, "links", "classes_of_service", "classes_of_service")
+MINTED = _list_place(_MintedList, "entries")
 NTP = _list_place(DeviceSettingsData, "ntp", "servers")
 FIXED_IP = _list_place(DeviceSettingsData, "lan", "networks", "fixed_ips")
 LAN_INTERFACES = _list_place(DeviceSettingsData, "lan", "interfaces")
@@ -114,38 +125,38 @@ def test_repeated_keys_never_pair_the_wrong_items() -> None:
 
 
 def test_a_new_item_id_pairs_a_positional_list() -> None:
-    assert isinstance(cast("List", COS.node).identity, Positional)
+    assert isinstance(cast("List", MINTED.node).identity, Positional)
     xs: list[Json] = [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]
     ys: list[Json] = [{"id": "B", "name": "b"}]
-    assert pair_items(COS, xs, ys, WAN).pairs == ((1, 0),)
+    assert pair_items(MINTED, xs, ys, WAN).pairs == ((1, 0),)
 
 
 def test_an_item_that_gives_no_id_is_new_where_the_list_has_no_key() -> None:
     stored: list[Json] = [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]
     written: list[Json] = [{"name": "x"}, {"name": "y"}]
-    matching = pair_items(COS, stored, written, WAN)
+    matching = pair_items(MINTED, stored, written, WAN)
     assert matching == Matching((), (0, 1), (0, 1), whole=False)
     same: list[Json] = [{"name": "a"}]
-    assert pair_items(COS, [{"id": "A", "name": "a"}], same, WAN).pairs == ()
+    assert pair_items(MINTED, [{"id": "A", "name": "a"}], same, WAN).pairs == ()
 
 
 def test_an_item_that_gives_its_id_pairs_with_the_stored_item() -> None:
     stored: list[Json] = [{"id": "A", "name": "a"}]
     written: list[Json] = [{"id": "A", "name": "renamed"}]
-    assert pair_items(COS, stored, written, WAN).pairs == ((0, 0),)
+    assert pair_items(MINTED, stored, written, WAN).pairs == ((0, 0),)
 
 
 def test_items_without_ids_pair_in_order() -> None:
     xs: list[Json] = [{"name": "a"}, {"name": "b"}]
     ys: list[Json] = [{"name": "c"}, {"name": "d"}, {"name": "e"}]
-    matching = pair_items(COS, xs, ys, WAN)
+    matching = pair_items(MINTED, xs, ys, WAN)
     assert (matching.pairs, matching.only_b) == (((0, 0), (1, 1)), (2,))
 
 
 def test_a_positional_list_pairs_the_rest_in_order() -> None:
     xs: list[Json] = [{"name": "a"}, {"id": "X", "name": "b"}, {"name": "c"}]
     ys: list[Json] = [{"name": "z"}, {"id": "Y", "name": "b"}, {"name": "y"}]
-    matching = pair_items(COS, xs, ys, WAN)
+    matching = pair_items(MINTED, xs, ys, WAN)
     assert matching.pairs == ((0, 0), (2, 2))
     assert (matching.only_a, matching.only_b, matching.whole) == ((1,), (1,), False)
 
@@ -223,13 +234,13 @@ def test_a_key_or_alt_key_that_cannot_be_read_is_none() -> None:
         assert key_of(SEGMENTS, item, SCOPE) is None
     no_variant: Json = {"name": 5}
     assert key_of(LAN_INTERFACES, no_variant, DEVICE) is None
-    assert key_of(COS, {"id": "A"}, WAN) is None
-    assert alt_of(COS, {"id": {"x": 1}}, WAN) is None
+    assert key_of(MINTED, {"id": "A"}, WAN) is None
+    assert alt_of(MINTED, {"id": {"x": 1}}, WAN) is None
 
 
 def test_pairing_never_raises_on_stored_junk() -> None:
     junk: list[Json] = [None, 1, "x", [], {}, {"name": {}}, {"type": "nope"}]
-    for place, scope in ((RULES, SCOPE), (LAN_INTERFACES, DEVICE), (COS, WAN)):
+    for place, scope in ((RULES, SCOPE), (LAN_INTERFACES, DEVICE), (MINTED, WAN)):
         matching = pair_items(place, junk, list(reversed(junk)), scope)
         assert len(matching.pairs) + len(matching.only_a) == len(junk)
 
@@ -266,7 +277,7 @@ def test_an_item_step_names_a_unique_key() -> None:
     items: list[Json] = [{"name": "Web"}, {"name": "Mail"}, {"name": "Mail"}]
     assert item_step(RULES, items, 0, SCOPE) == ItemStep("Web")
     assert item_step(RULES, items, 1, SCOPE) == AtStep(1)
-    assert item_step(COS, [{"id": "A"}], 0, WAN) == AtStep(0)
+    assert item_step(MINTED, [{"id": "A"}], 0, WAN) == AtStep(0)
 
 
 @dataclass(frozen=True)
@@ -529,7 +540,7 @@ def test_equal_items_that_share_an_id_pair_in_order() -> None:
         {"name": "x"},
         {"id": "A", "name": "z"},
     ]
-    assert pair_items(COS, xs, xs, WAN) == Matching(
+    assert pair_items(MINTED, xs, xs, WAN) == Matching(
         ((0, 0), (1, 1), (2, 2)), (), (), whole=False
     )
     rules: list[Json] = [

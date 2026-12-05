@@ -407,8 +407,8 @@ def test_a_new_item_gets_a_new_id() -> None:
     assert added == {cos: [{"dscpTags": [], "id": new_id}]}
     given = target(root, {cos: [{"dscpTags": []}]}, {cos: []}, ctx=ctx)
     assert given == {cos: [{"dscpTags": [], "id": new_id}]}
-    error = refused(root, {cos: {"Gold": {}}}, {cos: []}, ctx=ctx)
-    assert error.rule == "no_item"
+    named = target(root, {cos: {"Gold": {"dscpTags": []}}}, {cos: []}, ctx=ctx)
+    assert named == {cos: [{"dscpTags": [], "name": "Gold", "id": new_id}]}
 
 
 def test_a_map_entry_is_added_and_deleted() -> None:
