@@ -2,11 +2,14 @@
 
 import asyncio
 import uuid
+from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, ClassVar, assert_type, cast, override
 
 import pytest
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 from pyvelo.config.resolver import (
     BaseResolver,
     Resolver,
@@ -24,6 +27,9 @@ from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core.identity import (
+    EdgeId,
+    EdgeIdentity,
+    EdgeName,
     HubIdentity,
     HubName,
     IdentityKey,
@@ -340,6 +346,70 @@ class TestResolverRegistry:
         ):
             raise RuntimeError("boom")
         assert registry.current_context is outer
+
+    @pytest.mark.parametrize(
+        "raise_in_inner_scope", [False, True], ids=["normal", "exception"]
+    )
+    async def test_nested_context_discards_inner_edge_inventory(
+        self, registry: ResolverRegistry, *, raise_in_inner_scope: bool
+    ) -> None:
+        outer = ResolverContext(enterprise_id=10)
+        inner = ResolverContext(enterprise_id=20)
+        inventories = {
+            10: [
+                GetEnterpriseEdgesItem(
+                    id_=1, name="Branch", logical_id=uuid.UUID(int=1)
+                )
+            ],
+            20: [
+                GetEnterpriseEdgesItem(
+                    id_=2, name="Branch", logical_id=uuid.UUID(int=2)
+                )
+            ],
+        }
+
+        class ScopedEdgeClient:
+            async def get_enterprise_edges(
+                self, request: GetEnterpriseEdges
+            ) -> Sequence[GetEnterpriseEdgesItem]:
+                assert isinstance(request.enterprise_id, int)
+                return inventories[request.enterprise_id]
+
+        resolver = EdgeResolver(
+            cast("VcoClientProtocol", cast("object", ScopedEdgeClient()))
+        )
+        registry.register(resolver)
+
+        with registry.context(outer):
+            await resolver.load(outer)
+            assert registry.lookup(EdgeName("Branch")).id == 1
+            assert registry.lookup(EdgeId(1)).name == "Branch"
+
+            expected_exit = (
+                pytest.raises(RuntimeError, match="scope failed")
+                if raise_in_inner_scope
+                else nullcontext()
+            )
+            with expected_exit, registry.context(inner):
+                await resolver.load(inner)
+                assert registry.lookup(EdgeName("Branch")).id == 2
+                assert registry.lookup(EdgeId(2)).name == "Branch"
+                if raise_in_inner_scope:
+                    raise RuntimeError("scope failed")
+
+            assert registry.current_context is outer
+            assert list(registry.identities(EdgeIdentity)) == []
+            with pytest.raises(ResolutionError):
+                _ = registry.lookup(EdgeName("Branch"))
+            with pytest.raises(ResolutionError):
+                _ = registry.lookup(EdgeId(2))
+            with pytest.raises(ResolverNotLoadedError):
+                _ = registry.find(EdgeName("Branch"))
+
+            await resolver.load(outer)
+            assert registry.lookup(EdgeName("Branch")).id == 1
+            assert registry.lookup(EdgeId(1)).name == "Branch"
+            assert registry.find(EdgeId(2)) is None
 
     async def test_context_manager_clears_caches(
         self, registry: ResolverRegistry
