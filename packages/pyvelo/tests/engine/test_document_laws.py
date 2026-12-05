@@ -5,9 +5,12 @@ import pytest
 from document_selectors import document_path
 from hypothesis import assume, event, given, reject
 from hypothesis import strategies as st
-from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
+from pyvelo.client.models.configuration.device_settings.segment import (
+    BgpNeighbor,
+    SegmentBgp,
+)
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import Add, Edit, Set, apply
+from pyvelo.engine.diff import Add, Edit, Set, apply, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -26,7 +29,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, is_owned
+from pyvelo.engine.normalize import default_of, is_owned, new_item_id_field
 from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
@@ -55,6 +58,7 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
+from pyvelo.engine.text import key_text
 
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
@@ -337,7 +341,12 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     judged()
     t = apply(root, plan_edits(root, s, first, scope), s, scope)
     again = read_document(root, d, t, ctx=ctx)
-    assert plan_edits(root, t, again, scope) == ()
+    plan = plan_edits(root, t, again, scope)
+    assert [
+        e
+        for e in plan
+        if not _regenerates_a_replaced_neighbour_id(root, d, t, e, scope)
+    ] == []
 
 
 @PROPERTY_SETTINGS
@@ -367,6 +376,49 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     if routes:
         event("an IPv6 static route added with its netmask (a pinned defect)")
     assert [e for e in left if e not in routes] == []
+
+
+def _replaced_in(d: Json, path: Path) -> bool:
+    here = d
+    for step in path.steps:
+        if is_dict(here):
+            if here.get("_op") == "replace":
+                return True
+            keys = (
+                [step.wire]
+                if isinstance(step, FieldStep)
+                else [str(step.key), key_text(step.key)]
+                if isinstance(step, ItemStep)
+                else []
+            )
+            found = next((k for k in keys if k in here), None)
+            if found is None:
+                return False
+            here = here[found]
+        elif is_list(here) and isinstance(step, AtStep) and step.index < len(here):
+            here = here[step.index]
+        else:
+            return False
+    return False
+
+
+def _regenerates_a_replaced_neighbour_id(
+    root: Object, d: Json, t: Json, edit: Edit, scope: Scope
+) -> bool:
+    if not isinstance(edit, Set) or not edit.path.steps:
+        return False
+    owner = place_at(root, t, Path(edit.path.steps[:-1]), scope)
+    if owner is None or not isinstance(owner.node, Object):
+        return False
+    id_field = new_item_id_field(owner.node)
+    last = edit.path.steps[-1]
+    return (
+        owner.node.cls is BgpNeighbor
+        and id_field is not None
+        and isinstance(last, FieldStep)
+        and last.wire == id_field.wire
+        and _replaced_in(d, document_path(root, t, Path(edit.path.steps[:-1]), scope))
+    )
 
 
 def _adds_a_v6_route_with_its_netmask(edit: Edit) -> bool:

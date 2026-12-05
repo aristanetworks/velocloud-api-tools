@@ -483,6 +483,25 @@ def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
+    reason="a BGP neighbour restated under replace is given a new id each time "
+    "the document is read",
+)
+def test_a_bgp_neighbour_restated_under_replace_keeps_its_id_when_read_again() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("profile", "deviceSettings")
+    ctx = Context(scope)
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
+    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
+    bgp: Json = {"enabled": True, "neighbors": {"10.0.0.2": {"neighbor_as": "65000"}}}
+    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
+    first = read_document(root, d, s, ctx=ctx)
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    assert plan_edits(root, t, read_document(root, d, t, ctx=ctx), scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
     raises=EditError,
     reason="a list of plain values with repeats: a move pairs a repeated value "
     "with itself",
