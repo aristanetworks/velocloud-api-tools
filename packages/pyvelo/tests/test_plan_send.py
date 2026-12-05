@@ -33,6 +33,7 @@ from pyvelo.client.plan_send import (
     send_plan,
     send_save,
 )
+from pyvelo.client.schemas.edge import DeleteEdge
 from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
@@ -185,6 +186,54 @@ async def test_create_record_deletes_require_confirmation(
         [(method, params)] = after
         assert method == listing
         assert params["enterpriseId"] == 7
+
+
+async def test_an_edge_delete_without_an_identifiable_readback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    planned = await plan_enterprise_save(
+        client, None, creates={"edges": {"Hub": {"_op": "delete"}}}
+    )
+    handle = client.store.handle
+
+    def ambiguous(method: str, params: dict[str, Any]) -> object:
+        if method == "edge/deleteEdge":
+            return {"rows": 0}
+        if method == "enterprise/getEnterpriseEdgeList" and params.get("edgeIds") == [
+            EDGE
+        ]:
+            return {"metaData": {"more": False}, "data": [{"name": "Hub"}]}
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", ambiguous)
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], LookupError)
+
+
+async def test_a_planned_edge_delete_dispatches_through_the_client_operation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    planned = await plan_enterprise_save(
+        client, None, creates={"edges": {"Hub": {"_op": "delete"}}}
+    )
+
+    async def delete_with_custom_policy(request: DeleteEdge) -> None:
+        assert request.id_ == EDGE
+        raise PermissionError("custom deletion policy")
+
+    monkeypatch.setattr(client, "delete_edge", delete_with_custom_policy)
+    result = await send_save(client, planned)
+
+    assert result.failed is not None
+    assert isinstance(result.failed[1], PermissionError)
+    assert EDGE in client.store.edges
 
 
 async def test_a_one_module_plan_is_sent_and_every_edit_held() -> None:

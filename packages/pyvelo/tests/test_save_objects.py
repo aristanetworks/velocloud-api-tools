@@ -289,6 +289,56 @@ async def test_a_refused_object_delete_stops_later_deletes(
     assert branch in client.store.objects
 
 
+@pytest.mark.parametrize("reply", ["zero", "missing", "timeout"])
+@pytest.mark.parametrize(
+    "identity", ["missing-subtype", "changed-subtype", "missing-id"]
+)
+async def test_an_ambiguous_service_delete_checks_the_raw_category_by_id(
+    monkeypatch: pytest.MonkeyPatch, reply: str, identity: str
+) -> None:
+    client = enterprise_client()
+    candidate = 2000
+    client.store.add_object(
+        candidate,
+        logical_id="00000000-0000-0000-0000-000000000001",
+        name="Corp",
+        type_="authentication",
+        object_="NETWORK_SERVICE",
+        data={"type": "Radius"},
+    )
+    planned = await _plan(
+        client, objects={"services": {"radius": {"Corp": {"_op": "delete"}}}}
+    )
+    handle = client.store.handle
+    deleted = False
+
+    def ambiguous(method: str, params: dict[str, Any]) -> object:
+        nonlocal deleted
+        if method == "enterprise/deleteEnterpriseService":
+            deleted = True
+            if reply == "timeout":
+                raise httpx.ReadTimeout("the delete answer was lost")
+            return {"rows": 0} if reply == "zero" else {}
+        if deleted and method == "enterprise/getEnterpriseServices":
+            row = dict(client.store.objects[candidate])
+            if identity == "missing-id":
+                del row["id"]
+            elif identity == "missing-subtype":
+                row["data"] = {}
+            else:
+                row["data"] = {"type": "Other"}
+            return [row]
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", ambiguous)
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is not None
+    assert result.sent == ()
+    assert candidate in client.store.objects
+
+
 async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() -> None:
     client = enterprise_client((P1, "P1"))
     corp = await insert_dns(client, "Corp")

@@ -18,9 +18,9 @@ from pyvelo.client.object_reads import (
     edge_hub_users,
     object_usage,
     read_create_records,
+    read_object_category,
     read_objects,
 )
-from pyvelo.client.operations.edge import delete_edge_with_confirmation
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -55,7 +55,6 @@ from pyvelo.client.schemas.enterprise import (
     EnableClusterHub,
     EnableClusterToEdgeBridge,
     EnterpriseServiceFields,
-    GetEnterpriseEdgeList,
     GetEnterpriseService,
     InsertEnterpriseNetworkSegment,
     InsertEnterpriseService,
@@ -1008,18 +1007,23 @@ class _Sender:
                     )
                 )
         except httpx.TimeoutException:
-            if await self.listed(kind, "id", object_id) is not None:
+            if not await self.object_absent(kind, object_id):
                 raise
             return None
         operation = f"delete {kind} object {object_id}"
-        if (
-            not _delete_confirmed(answer, operation)
-            and await self.listed(kind, "id", object_id) is not None
+        if not _delete_confirmed(answer, operation) and not await self.object_absent(
+            kind, object_id
         ):
-            raise LookupError(
-                f"could not confirm {operation}: the object is still present"
-            )
+            raise LookupError(f"could not confirm {operation}")
         return _dumped(answer)
+
+    async def object_absent(self, kind: str, object_id: int) -> bool:
+        # A service can still have this ID after its data subtype changes.
+        rows = await read_object_category(self.client, self.enterprise, kind)
+        ids = (row.get("id") if is_dict(row) else None for row in rows)
+        return all(
+            type(candidate) is int and candidate != object_id for candidate in ids
+        )
 
     async def object_row(self, kind: str, object_id: int) -> Json:
         if OBJECT_KINDS[kind].family == "service":
@@ -1073,36 +1077,18 @@ class _Sender:
             now = await confirmed_held(OBJECTS, now, sent, Scope(), self.secrets)
         return check(OBJECTS, edits, sent, now, Scope())
 
-    async def delete_record(
-        self, kind: Literal["profile", "edge"], held: dict[str, Json]
-    ) -> Json:
-        params = self.with_enterprise(held)
-        if kind == "profile":
-            request = DeleteConfiguration.model_validate(params)
-            answer = await self.client.delete_enterprise_profile(request)
-            object_id = request.id_
-        else:
-            edge = DeleteEdge.model_validate(params)
-            answer = await delete_edge_with_confirmation(self.client, edge)
-            object_id = edge.id_
-
-        operation = f"delete {kind} {object_id}"
+    async def delete_profile(self, request: DeleteConfiguration) -> Json:
+        answer = await self.client.delete_enterprise_profile(request)
+        operation = f"delete profile {request.id_}"
         if not _delete_confirmed(answer, operation):
-            if kind == "profile":
-                rows = await self.client.get_enterprise_configurations(
-                    GetEnterpriseConfigurations(enterprise_id=self.enterprise_id)
-                )
-            else:
-                rows = await self.client.get_enterprise_edge_list(
-                    GetEnterpriseEdgeList(
-                        enterprise_id=self.enterprise_id, edge_ids=[object_id]
-                    )
-                )
-            if any(row.id_ == object_id for row in rows):
-                raise LookupError(
-                    f"could not confirm {operation}: the {kind} is still present"
-                )
-        return _dumped(answer) if kind == "profile" else None
+            rows = await self.client.get_enterprise_configurations(
+                GetEnterpriseConfigurations(enterprise_id=request.enterprise_id)
+            )
+            if any(
+                not isinstance(row.id_, int) or row.id_ == request.id_ for row in rows
+            ):
+                raise LookupError(f"could not confirm {operation}")
+        return _dumped(answer)
 
     async def create(self, step: CreateStep) -> Sent:
         params = self.filled(step.params)
@@ -1111,7 +1097,14 @@ class _Sender:
             raise UnsentValues(found)
         held = cast("dict[str, Json]", params)
         if step.op == "delete":
-            return Sent(step, await self.delete_record(step.kind, held), None)
+            deletion = self.with_enterprise(held)
+            if step.kind == "profile":
+                answer = await self.delete_profile(
+                    DeleteConfiguration.model_validate(deletion)
+                )
+                return Sent(step, answer, None)
+            await self.client.delete_edge(DeleteEdge.model_validate(deletion))
+            return Sent(step, None, None)
         if step.kind == "profile":
             profile = CreateProfile.model_validate(self.with_enterprise(held))
             made = await self.client.create_enterprise_profile(profile)

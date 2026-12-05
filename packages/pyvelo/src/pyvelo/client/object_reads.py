@@ -107,17 +107,17 @@ async def read_create_records(
     return rows
 
 
-async def _rows_of(
+async def read_object_category(
     client: VcoClientProtocol, enterprise_id: int | None, kind: str
 ) -> list[Json]:
+    """Read raw rows for the enterprise and VCO category of *kind*."""
     held = OBJECT_KINDS[kind]
     if held.family == "service":
         services = GetEnterpriseServices(
             type_=EnterpriseServiceType(held.type_text),
             enterprise_id=_enterprise(enterprise_id),
         )
-        rows = await client.get_enterprise_service_rows(services)
-        return [row for row in cast("list[Json]", rows) if holds(kind, row)]
+        return cast("list[Json]", await client.get_enterprise_service_rows(services))
     if held.family == "object_group":
         groups = GetObjectGroups(
             type_=ObjectGroupType(held.type_text),
@@ -135,7 +135,11 @@ async def read_objects(
 ) -> Mapping[str, tuple[Json, ...]]:
     """One listing per kind of *kinds*, each row as the VCO answered it."""
     return {
-        kind: tuple(await _rows_of(client, enterprise_id, kind))
+        kind: tuple(
+            row
+            for row in await read_object_category(client, enterprise_id, kind)
+            if holds(kind, row)
+        )
         for kind in OBJECT_KINDS
         if kind in kinds
     }
