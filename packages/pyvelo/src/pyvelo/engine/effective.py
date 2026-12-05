@@ -1,6 +1,7 @@
 import ipaddress
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from typing import Final
 
 from pyvelo.engine import layers
 from pyvelo.engine.diff import Edit, diff_at
@@ -32,11 +33,11 @@ from pyvelo.engine.json import (
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Field, List, Node, Object
-from pyvelo.engine.validate import Member, SetKey, Sets, provided
+from pyvelo.engine.validate import Located, Member, SetKey, Sets, located, provided
 
 _SCOPE = Scope("edge", "deviceSettings")
 _PROFILE = Scope("profile", "deviceSettings")
-_VIEWED = frozenset({"interface", "source_interface", "vlan", "loopback"})
+VIEWED: Final = frozenset({"interface", "source_interface", "vlan", "loopback"})
 _VPN = "vpn"
 _SEGMENTS = "segments"
 _SEGMENT = "segment"
@@ -424,5 +425,19 @@ def edge_sets(
         and isinstance(matched_block(profile, model), Absent)
     ):
         seen = _union(seen, provided(root, {MODELS: held}, _PROFILE))
-    kept = {k: v for k, v in stored.items() if k[0] not in _VIEWED}
-    return {**kept, **{k: v for k, v in seen.items() if k[0] in _VIEWED}}
+    kept = {k: v for k, v in stored.items() if k[0] not in VIEWED}
+    return {**kept, **{k: v for k, v in seen.items() if k[0] in VIEWED}}
+
+
+def running_providers(
+    root: Object, edge: Json, profile: Json, model: str | None
+) -> tuple[Located, ...] | None:
+    """Where the edge's view provides its interfaces and networks; None if unknown."""
+    if (
+        is_dict(profile)
+        and is_dict(profile.get(MODELS))
+        and isinstance(matched_block(profile, model), Absent)
+    ):
+        return None
+    view = effective(root, edge, profile, model).value
+    return tuple(at for at in located(root, view, _SCOPE)[0] if at.set[0] in VIEWED)

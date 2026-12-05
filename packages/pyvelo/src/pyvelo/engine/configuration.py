@@ -116,17 +116,19 @@ def judge_save(  # noqa: PLR0913 (the edge's profile and model decide what it ru
     *,
     model: str | None = None,
     whole: bool | None = None,
+    running: Sets | None = None,
 ) -> tuple[Finding, ...]:
-    """Each rule the save breaks; one the stored data breaks too is a warning."""
+    """Each rule the save breaks; one the stored data breaks too is a warning.
+
+    An edge's *running* sets are those of its stored data, when already known.
+    """
     if whole is None:
         whole = profile is not None
     edge = kind == "edge"
     whole = whole or not edge
     if edge:
-        was, now = (
-            running_sets(stored, profile, model),
-            running_sets(ends, profile, model),
-        )
+        was = running_sets(stored, profile, model) if running is None else running
+        now = running_sets(ends, profile, model)
     else:
         was, now = _sets(kind, stored), _sets(kind, ends)
     found: list[Finding] = []
@@ -234,6 +236,7 @@ class _Planning:
             self.profile if self.loaded else None,
             model=self.facts.models.get(self.configuration_id),
             whole=self.loaded,
+            running=self.stored_sets,
         )
         named: dict[str, frozenset[Path]] = {}
         self.findings.extend(self.entry_stated(f, named) for f in found)
@@ -536,6 +539,10 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
         model = facts.models.get(configuration_id)
         own = facts.inherited if profile is None else profile_sets(profile, model)
         facts = replace(facts, inherited={**own, **port_members(model)})
+        if profile is not None:
+            held = profile.get(DEVICE_SETTINGS)
+            settings = {**facts.profile_settings, configuration_id: held}
+            facts = replace(facts, profile_settings=settings)
         stored_sets = running_sets({m: u.raw for m, u in units.items()}, profile, model)
     planning = _Planning(
         kind,

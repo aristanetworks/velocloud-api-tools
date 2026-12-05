@@ -559,7 +559,7 @@ def _typical_parts(value: Json) -> Json:
     return found
 
 
-def edge_sets(edge: Json, profile: Json, family: str) -> Sets:
+def _running(edge: Json, profile: Json, family: str) -> Sets:
     return running_sets({MODULE: edge}, {MODULE: profile}, family)
 
 
@@ -587,7 +587,7 @@ def ds_typical(
         profile = ds_typical(rng, "profile", family, segments)
     assert is_dict(profile)
     built = _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
-    sets = edge_sets(built, profile, family)
+    sets = _running(built, profile, family)
     members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
     return _sourced(rng, built, members, 0.5)
 
@@ -599,7 +599,7 @@ def _case(
     if layer == "profile":
         return layer, profile, {}
     edge = ds_typical(rng, "edge", family, count, profile=profile)
-    return layer, edge, edge_sets(edge, profile, family)
+    return layer, edge, _running(edge, profile, family)
 
 
 TYPICAL: Final = 0.75
@@ -866,7 +866,7 @@ def selector_case(rng: Chooser) -> SelectorCase:
     if kind == "edge":
         settings = ds_typical(rng, "edge", family, count, profile=profile)
         held = {MODULE: profile}
-        sets = edge_sets(settings, profile, family)
+        sets = _running(settings, profile, family)
     modules = {MODULE: settings, **selected_modules(rng, settings)}
     named = 0
     if chance(rng, NAMING):

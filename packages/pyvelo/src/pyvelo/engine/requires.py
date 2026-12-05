@@ -8,6 +8,7 @@ from pyvelo.engine.annotations import Requires, SegmentBinding
 from pyvelo.engine.contracts import role_call
 from pyvelo.engine.derive import ROW_ANNOTATIONS, row_kind
 from pyvelo.engine.diff import Edit
+from pyvelo.engine.effective import VIEWED, running_providers
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.jobs import (
     EditJob,
@@ -65,7 +66,7 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.segments import SEGMENTS, segment_id, segment_numbers
 from pyvelo.engine.text import KeyValue
-from pyvelo.engine.validate import located
+from pyvelo.engine.validate import Located, located
 
 BINDINGS: Final = frozenset({"$item", "$value", "$segment", "$config"})
 DEVICE_SETTINGS: Final = "deviceSettings"
@@ -447,6 +448,7 @@ class Exists:
         self.objects: StoredRows | None = objects
         self.segments: frozenset[int] | None = None
         self.members: frozenset[SetMember] | None = None
+        self.viewed: frozenset[str] = frozenset()
         self.listed: frozenset[RoleKey] | None = None
         self.held: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
 
@@ -483,14 +485,17 @@ class Exists:
 
     def created_members(self) -> frozenset[SetMember]:
         if self.members is None:
-            self.members = frozenset(
-                SetMember(*at.set, at.member)
-                for module, unit in self.state.units.items()
-                if module in MODULE_ROOTS
-                for at in located(
-                    root_of(module), data_of(unit), scope_of(module, self.state.layer)
-                )[0]
-            )
+            found: set[SetMember] = set()
+            for module, unit in self.state.units.items():
+                if module not in MODULE_ROOTS:
+                    continue
+                facts, layer = self.state.facts, self.state.layer
+                held, viewed = providers(
+                    module, data_of(unit), self.config, facts, layer
+                )
+                self.viewed |= viewed
+                found.update(SetMember(*at.set, at.member) for at in held)
+            self.members = frozenset(found)
         return self.members
 
     def __call__(self, fact: Fact) -> bool:
@@ -524,9 +529,14 @@ class Exists:
     def member_holds(self, fact: SetMember) -> bool:
         if fact.configuration not in {None, self.config}:
             return False
-        inherited = self.state.facts.inherited.get((fact.set, fact.segment), ())
         own = replace(fact, configuration=None)
-        return fact.member in inherited or own in self.created_members()
+        if own in self.created_members():
+            return True
+        if fact.set in self.viewed:
+            return False
+        return fact.member in self.state.facts.inherited.get(
+            (fact.set, fact.segment), ()
+        )
 
     def object_holds(self, fact: ObjectKnown | NameFree) -> bool:
         held = self.stored(fact.kind)
@@ -709,6 +719,23 @@ def _pointed(target: Fact) -> tuple[Fact, ...]:
     return tuple(RoleEnabled(replace(target.key, role=r)) for r in _USED_BY_RULES)
 
 
+def providers(
+    module: str, data: Json, config: int | None, facts: Facts, layer: Layer
+) -> tuple[tuple[Located, ...], frozenset[str]]:
+    """What *data* provides, an edge's interfaces and networks as it runs them."""
+    found = located(root_of(module), data, scope_of(module, layer))[0]
+    if module != DEVICE_SETTINGS or layer != "edge" or config is None:
+        return found, frozenset()
+    if config not in facts.profile_settings:
+        return found, frozenset()
+    profile, model = facts.profile_settings[config], facts.models.get(config)
+    running = running_providers(root_of(module), data, profile, model)
+    if running is None:
+        return found, frozenset()
+    kept = tuple(at for at in found if at.set[0] not in VIEWED)
+    return (*kept, *running), VIEWED
+
+
 def read_marks(  # noqa: PLR0913 (the references a caller already walked are passed in)
     module: str,
     data: Json,
@@ -725,11 +752,12 @@ def read_marks(  # noqa: PLR0913 (the references a caller already walked are pas
     needs: list[tuple[Fact, Path]] = []
     at_write: list[tuple[Fact, Path]] = []
     unbound: list[Unbound] = []
-    sets, refers = located(root, data, scope, given=facts.inherited)
+    _, refers = located(root, data, scope, given=facts.inherited)
+    sets, viewed = providers(module, data, config, facts, layer)
     creates.extend(
         (SetMember(*at.set, at.member), at.path)
         for at in sets
-        if at.member not in facts.inherited.get(at.set, ())
+        if at.set[0] in viewed or at.member not in facts.inherited.get(at.set, ())
     )
     referred = [(SetMember(*at.set, at.member), at.path) for at in refers if at.in_use]
     points_at.extend(referred)
