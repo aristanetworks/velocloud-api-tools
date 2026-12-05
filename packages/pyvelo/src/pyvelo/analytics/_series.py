@@ -76,21 +76,22 @@ def denormalize_timeseries(
             start_ms = _to_millis(start_time)
             ts_by_metric[col_name] = (start_ms, tick_interval, data)
 
-        samples_by_time: dict[float, dict[str, Any]] = {}
+        samples_by_time: dict[datetime, dict[str, Any]] = {}
         for col_name, (start_ms, tick_interval, data) in ts_by_metric.items():
             for i, value in enumerate(data):
                 ts_ms = start_ms + (i * tick_interval)
-                samples_by_time.setdefault(ts_ms, {})[col_name] = value
+                timestamp = datetime.fromtimestamp(ts_ms / 1000, tz=UTC)
+                samples_by_time.setdefault(timestamp, {})[col_name] = value
 
         group_metadata = {field: get_field(item, field) for field in group_fields}
         rows.extend(
             {
-                "timestamp": datetime.fromtimestamp(ts_ms / 1000, tz=UTC),
+                "timestamp": timestamp,
                 group_key: raw_group,
                 **group_metadata,
-                **samples_by_time[ts_ms],
+                **samples,
             }
-            for ts_ms in sorted(samples_by_time)
+            for timestamp, samples in sorted(samples_by_time.items())
         )
 
     columns = ["timestamp", group_key, *group_fields, *sorted(metric_names)]

@@ -203,6 +203,53 @@ class TestLinkAnalyticsRequests:
         ]
 
     @pytest.mark.anyio
+    async def test_path_series_merges_samples_at_the_same_output_timestamp(
+        self, interval: ApiInterval
+    ) -> None:
+        pair = LinkPair(
+            src_link_logical_id=UUID(int=1), dest_link_logical_id=UUID(int=2)
+        )
+        series = SdwanEdgePeerPathSeriesItem.model_validate(
+            {
+                "source": {
+                    "linkName": "WAN",
+                    "linkLogicalId": str(pair.src_link_logical_id),
+                },
+                "destination": {
+                    "linkName": "WAN",
+                    "linkLogicalId": str(pair.dest_link_logical_id),
+                },
+                "timeSeries": [
+                    {
+                        "metric": "bytesRx",
+                        "startTime": "2026-01-01T00:00:00Z",
+                        "tickInterval": 1333.329,
+                        "data": [None, 11],
+                    },
+                    {
+                        "metric": "bytesTx",
+                        "startTime": "2026-01-01T00:00:00.000001Z",
+                        "tickInterval": 166.666,
+                        "data": [None] * 8 + [22],
+                    },
+                ],
+            }
+        )
+
+        frame = await self._analytics(
+            self.FakePathClient([series])
+        ).get_edge_path_series(
+            edge_id=2, interval=interval, peer_logical_id=UUID(int=3), paths=[pair]
+        )
+
+        timestamp = datetime(2026, 1, 1, 0, 0, 1, 333329, tzinfo=UTC)
+        assert [
+            (row["bytes_rx"], row["bytes_tx"])
+            for row in frame.rows
+            if row["timestamp"] == timestamp
+        ] == [(11.0, 22.0)]
+
+    @pytest.mark.anyio
     async def test_path_series_preserves_distinct_endpoint_identities(
         self, interval: ApiInterval
     ) -> None:
