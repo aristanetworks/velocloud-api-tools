@@ -3,14 +3,15 @@ import json
 import os
 import uuid
 from collections.abc import Callable, Iterator
+from typing import Annotated
 
 import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
-from pyvelo.client.models.configuration.wan.link import WanLinkCos
-from pyvelo.core import VcoModel
+from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import Add, Edit, Move, diff
 from pyvelo.engine.document import (
@@ -165,9 +166,18 @@ def test_a_move_of_the_name_the_first_renames_into_composes() -> None:
     assert want == _sequential(QOS, PROFILE_QOS, s, composed)
 
 
+class _Minted(VcoModel):
+    id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING
+    dscp_tags: list[str]
+
+
+class _MintedList(VcoModel):
+    entries: list[_Minted] = ModelField(default_factory=list)
+
+
 def test_two_levels_that_each_add_with_one_handle_compose_to_two_items() -> None:
-    root = schema_of(WanLinkCos)
-    cos = root.field("classes_of_service").wire
+    root = schema_of(_MintedList)
+    cos = root.field("entries").wire
     add: Json = {cos: {"+": {"_op": "add", "dscpTags": []}}}
     composed = compose(root, add, add)
     assert composed == {

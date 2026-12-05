@@ -1,3 +1,5 @@
+import itertools
+import uuid
 from typing import cast
 
 import pytest
@@ -5,8 +7,9 @@ from pydantic import MISSING
 from pyvelo.client.models.configuration.wan.link import WanLink
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.core import VcoModel
-from pyvelo.engine.diff import Edit, Set, diff
-from pyvelo.engine.document import Context, read_document
+from pyvelo.engine.diff import Add, Edit, Set, diff
+from pyvelo.engine.document import Context, plan_edits, read_document
+from pyvelo.engine.export import named
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -392,3 +395,140 @@ def test_an_exact_object_naming_stored_links_plans_only_its_stated_changes() -> 
     where = Path((FieldStep("links"), COMCAST_KEY, FieldStep("description")))
     assert changes(value) == {Set(where, "", "cable")}
     assert read_exact(wan, value) == value
+
+
+GOLD_ID = "00000000-0000-0000-0000-0000000000c1"
+SILVER_ID = "00000000-0000-0000-0000-0000000000c2"
+BRONZE_ID = "00000000-0000-0000-0000-0000000000c3"
+
+
+def cos(name: str, pct: int, cos_id: str | None = None) -> Json:
+    entry: dict[str, Json] = {"name": name, "bandwidthPct": pct, "dscpTags": []}
+    return entry if cos_id is None else {**entry, "id": cos_id}
+
+
+CLASSES: list[Json] = [
+    cos("Gold", 50, GOLD_ID),
+    cos("Silver", 30, SILVER_ID),
+    cos("Bronze", 20, BRONZE_ID),
+]
+
+
+def with_classes(classes: list[Json]) -> dict[str, Json]:
+    link: Json = {**MPLS, "classesOfService": {"classesOfService": classes}}
+    return {"links": [link], "networks": [MPLS_NET]}
+
+
+def classes_doc_of(statement: Json) -> Json:
+    return {"links": {"MPLS": {"classesOfService": {"classesOfService": statement}}}}
+
+
+def classes_doc(classes: list[Json]) -> Json:
+    return classes_doc_of(classes)
+
+
+def read_classes(classes: list[Json], held: Json) -> dict[str, Json]:
+    ids = itertools.count(0xF0)
+    ctx = Context(EDGE_WAN, new_id=lambda _: str(uuid.UUID(int=next(ids))))
+    value = read_document(WAN, classes_doc(classes), held, ctx=ctx).value
+    assert is_dict(value)
+    return value
+
+
+def ids_by_name(value: dict[str, Json]) -> list[tuple[Json, Json]]:
+    found = links_of(value)["MPLS"]["classesOfService"]
+    assert is_dict(found)
+    entries = cast("list[dict[str, Json]]", found["classesOfService"])
+    return [(entry.get("name"), entry.get("id")) for entry in entries]
+
+
+def settled(classes: list[Json], value: dict[str, Json]) -> bool:
+    again = read_classes(classes, value)
+    return diff(WAN, value, again, EDGE_WAN) == ()
+
+
+def test_a_class_inserted_first_without_ids_leaves_the_stored_ids_in_place() -> None:
+    held = with_classes(CLASSES)
+    classes = [cos("Platinum", 5), cos("Gold", 50), cos("Silver", 25)]
+    classes += [cos("Bronze", 20)]
+    value = read_classes(classes, held)
+    names = ids_by_name(value)
+    assert names[1:] == [
+        ("Gold", GOLD_ID),
+        ("Silver", SILVER_ID),
+        ("Bronze", BRONZE_ID),
+    ]
+    assert names[0][0] == "Platinum"
+    assert names[0][1] not in {GOLD_ID, SILVER_ID, BRONZE_ID, None}
+    edits = diff(WAN, held, value, EDGE_WAN)
+    assert sum(isinstance(edit, Add) for edit in edits) == 1
+    assert settled(classes, value)
+
+
+def test_classes_reordered_without_ids_keep_their_ids() -> None:
+    classes = [cos("Bronze", 20), cos("Gold", 50), cos("Silver", 30)]
+    value = read_classes(classes, with_classes(CLASSES))
+    want = [("Bronze", BRONZE_ID), ("Gold", GOLD_ID), ("Silver", SILVER_ID)]
+    assert ids_by_name(value) == want
+    assert settled(classes, value)
+
+
+def test_a_class_removed_from_the_middle_without_ids_leaves_the_others_ids() -> None:
+    classes = [cos("Gold", 50), cos("Bronze", 20)]
+    value = read_classes(classes, with_classes(CLASSES))
+    assert ids_by_name(value) == [("Gold", GOLD_ID), ("Bronze", BRONZE_ID)]
+    assert settled(classes, value)
+
+
+def test_a_class_renamed_under_its_id_keeps_the_id() -> None:
+    classes = [cos("Gold", 50, GOLD_ID), cos("Premium", 30, SILVER_ID)]
+    classes += [cos("Bronze", 20, BRONZE_ID)]
+    value = read_classes(classes, with_classes(CLASSES))
+    want = [("Gold", GOLD_ID), ("Premium", SILVER_ID), ("Bronze", BRONZE_ID)]
+    assert ids_by_name(value) == want
+    assert settled(classes, value)
+
+
+def test_exported_classes_read_back_with_nothing_to_change() -> None:
+    held = with_classes(CLASSES)
+    exported = named(WAN, held, EDGE_WAN)
+    reading = read_document(WAN, exported, held, ctx=Context(EDGE_WAN))
+    assert plan_edits(WAN, held, reading, EDGE_WAN) == ()
+
+
+def test_stored_classes_without_ids_pair_by_name() -> None:
+    held = with_classes([cos("Gold", 50), cos("Silver", 30)])
+    classes = [cos("Silver", 25), cos("Gold", 50)]
+    value = read_classes(classes, held)
+    found = links_of(value)["MPLS"]["classesOfService"]
+    assert is_dict(found)
+    entries = cast("list[dict[str, Json]]", found["classesOfService"])
+    assert [entry["name"] for entry in entries] == ["Silver", "Gold"]
+    assert entries[0]["bandwidthPct"] == 25
+    assert all("id" not in entry for entry in entries)
+    assert settled(classes, value)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        [cos("Gold", 50, GOLD_ID), {"bandwidthPct": 10, "dscpTags": []}],
+        {"+": {"_op": "add", "bandwidthPct": 10, "dscpTags": []}},
+    ],
+    ids=["list", "add"],
+)
+def test_a_class_added_without_a_name_is_refused(statement: Json) -> None:
+    held = with_classes([cos("Gold", 50, GOLD_ID)])
+    error = refusal(classes_doc_of(statement), held)
+    assert error.rule == "invalid"
+    assert error.path is not None
+    assert FieldStep("name") in error.path.steps
+
+
+def test_a_stored_class_without_a_name_still_reads() -> None:
+    nameless: Json = {"bandwidthPct": 50, "dscpTags": [], "id": GOLD_ID}
+    held = with_classes([nameless])
+    value = read({"links": {"MPLS": {"MTU": 1400}}}, held)
+    found = links_of(value)["MPLS"]["classesOfService"]
+    assert is_dict(found)
+    assert found["classesOfService"] == [nameless]
