@@ -786,7 +786,6 @@ async def _hub_of_second_profile() -> MockVcoClient:
     planned = await _plan(
         client,
         configurations={
-            ModuleTarget(profile_id=P1): {"deviceSettings": {}},
             ModuleTarget(profile_id=P2): {
                 "deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}
             },
@@ -889,3 +888,95 @@ async def test_a_delete_of_an_edge_with_the_profile_written_but_still_naming_it_
     assert not result.ok
     assert _writes(client) == []
     assert HUB_A.id in client.store.edges
+
+
+_NEW_EDGE_ON_FIRST: Final[Json] = {
+    "edges": {"E1": {"profile": "P1", "model": "edge6X0", "license": "SKU-1"}}
+}
+
+
+def _second_profile_hubs(name: str) -> dict[ModuleTarget, dict[str, Json]]:
+    entry: Json = {"_op": "add", "name": name, "type": "edgeHub"}
+    vpn: Json = {
+        "enabled": True,
+        "hub_edges": {"enabled": True, "vpn_hubs": {name: entry}},
+    }
+    return {
+        ModuleTarget(profile_id=P2): {
+            "deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}
+        }
+    }
+
+
+async def test_a_hub_on_an_edge_created_on_a_profile_outside_the_save_that_holds_the_segment_saves() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client, _, _ = _edges_as_each_others_hubs("edge6X0", held=True)
+    client.store.requests.clear()
+    planned = await _plan(
+        client, creates=_NEW_EDGE_ON_FIRST, configurations=_second_profile_hubs("E1")
+    )
+    reads = [m for m, _ in client.store.requests]
+    assert reads.count("configuration/getConfiguration") == 2
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.findings)
+    methods = [m for m, _ in _writes(client)]
+    assert methods == [
+        "edge/edgeProvision",
+        "edge/enableEdgeForEdgeHub",
+        "configuration/updateConfigurationModule",
+    ]
+    (made,) = [e["logicalId"] for e in client.store.edges.values()]
+    assert _hubs_of(client, P2) == [made]
+
+
+async def test_a_hub_on_an_edge_created_on_a_profile_outside_the_save_without_the_segment_is_refused_unassigned() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client, _, _ = _edges_as_each_others_hubs("edge6X0", held=True)
+    client.store.rows[P1 + 10]["data"]["segments"] = [
+        s
+        for s in client.store.rows[P1 + 10]["data"]["segments"]
+        if s["segment"]["segmentId"] != GUEST[0]
+    ]
+    client.store.requests.clear()
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        creates=_NEW_EDGE_ON_FIRST,
+        configurations=_second_profile_hubs("E1"),
+    )
+    (refused,) = refusals(planned.plan.findings)
+    about = (
+        refused.data["name"],
+        refused.data["hub_profile"],
+        refused.data["segment_id"],
+    )
+    assert (refused.rule, *about) == ("hub_segment_unassigned", "E1", P1, GUEST[0])
+    assert planned.plan.rounds == ()
+    assert _writes(client) == []
+
+
+async def test_a_hub_on_an_existing_edge_of_a_profile_outside_the_save_that_holds_the_segment_saves() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    for config in (P1, P2):
+        client.store.rows[config + 10]["data"]["segments"].append(
+            ds_with_vpn(GUEST, enabled=False)
+        )
+    client.store.add_edge(HUB_A.id, logical_id=HUB_A.logical_id, name=HUB_A.name)
+    client.store.add_configuration(
+        {"id": 70, "name": "Edge Specific Profile", "modules": []}
+    )
+    client.store.add_stack(70, P1, edge_id=HUB_A.id)
+    planned = await _plan(client, configurations=_second_profile_hubs(HUB_A.name))
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.findings)
+    methods = [m for m, _ in _writes(client)]
+    assert methods == [
+        "edge/enableEdgeForEdgeHub",
+        "configuration/updateConfigurationModule",
+    ]
+    assert _hubs_of(client, P2) == [HUB_A.logical_id]

@@ -85,7 +85,7 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
-from pyvelo.engine.segments import segment_id
+from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
@@ -658,13 +658,7 @@ async def _profile_segments(
         settings = _module(profile, "deviceSettings")
         if number is None or number in held or settings is None:
             continue
-        entries = cast("Json", settings.raw_data)
-        found = entries.get("segments") if is_dict(entries) else None
-        held[number] = frozenset(
-            n
-            for entry in (found if is_list(found) else [])
-            if type(n := segment_id(entry)) is int
-        )
+        held[number] = segment_numbers(cast("Json", settings.raw_data))
     return edges, held
 
 

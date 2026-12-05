@@ -28,7 +28,7 @@ from pyvelo.engine.emit import (
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.jobs import EditJob, Ends, Pointer, data_of
-from pyvelo.engine.json import Json, is_dict, is_list, whole
+from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.minted import Minted, is_minted, mint
 from pyvelo.engine.objects import (
     ObjectPlan,
@@ -57,7 +57,7 @@ from pyvelo.engine.requires import (
 from pyvelo.engine.roles import ROLE_UNIT, RoleEdit, RoleKey
 from pyvelo.engine.schedule import Plan, SimState
 from pyvelo.engine.schema import MODULE_ROOTS, SEGMENT_MODULES
-from pyvelo.engine.segments import segment_id
+from pyvelo.engine.segments import segment_numbers
 
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
 
@@ -304,12 +304,6 @@ def _renamed_segments(objects: ObjectPlan) -> dict[SegmentNamed, str]:
     }
 
 
-def _numbers(data: Json) -> set[int]:
-    held = data.get("segments") if is_dict(data) else None
-    entries = held if is_list(held) else []
-    return {n for e in entries if (n := whole(segment_id(e))) is not None}
-
-
 def _holding(
     joined: _Joined, ends: Mapping[str, Ends], renamed: Mapping[SegmentNamed, str]
 ) -> dict[str, tuple[SegmentNamed, ...]]:
@@ -317,10 +311,10 @@ def _holding(
     for name, target in joined.targets.items():
         if target.module not in SEGMENT_MODULES:
             continue
-        numbers = _numbers(data_of(joined.units.get(name)))
+        numbers = segment_numbers(data_of(joined.units.get(name)))
         held = ends.get(name)
         if held is not None:
-            numbers |= _numbers(held.end)
+            numbers |= segment_numbers(held.end)
         facts = tuple(f for f in renamed if f.segment in numbers)
         if facts:
             found[name] = facts

@@ -1076,11 +1076,8 @@ async def test_a_save_refuses_deleting_an_edge_another_profile_names_as_hub_and_
     creates: Json = {
         "edges": {edge: _new_edge(names[targets.first], license_sku, model)}
     }
-    first, second = targets.target(targets.first), targets.target(targets.second)
-    documents: Documents = {
-        first: {"deviceSettings": {}},
-        second: _guest_hub(guest, edge, edge, add=True),
-    }
+    second = targets.target(targets.second)
+    documents: Documents = {second: _guest_hub(guest, edge, edge, add=True)}
     run = run_of(lab.client)
     answer = "not asked"
     after = "not read"

@@ -45,6 +45,7 @@ from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan, plan_objects, stored
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
+from pyvelo.engine.segments import segment_numbers
 
 _PRELOADED: Final = (SegmentIdentity, NetworkServiceIdentity)
 _NO_CONFIGURATIONS: Final[Mapping[ModuleTarget, Mapping[str, Json]]] = MappingProxyType(
@@ -155,9 +156,9 @@ async def _records(client: VcoClientProtocol, enterprise_id: int | None) -> Json
     }
 
 
-async def _models_of(
+async def _device_settings(
     client: VcoClientProtocol, enterprise_id: int | None, config_id: int
-) -> frozenset[str]:
+) -> Json:
     rows = await client.get_configuration_rows(
         GetConfiguration(
             id_=config_id,
@@ -166,16 +167,19 @@ async def _models_of(
         )
     )
     for row in rows:
-        data = row.get("data") if row.get("name") == "deviceSettings" else None
-        models = data.get("models") if isinstance(data, dict) else None
-        if isinstance(models, dict):
-            return frozenset(str(key) for key in models)
-    return frozenset()
+        if row.get("name") == "deviceSettings":
+            return row.get("data")
+    return None
 
 
-async def _profile_models(
+def _models(data: Json) -> frozenset[str]:
+    models = data.get("models") if is_dict(data) else None
+    return frozenset(str(key) for key in models) if is_dict(models) else frozenset()
+
+
+async def _edge_profiles(
     client: VcoClientProtocol, enterprise_id: int | None, records: Json, creates: Json
-) -> dict[str, frozenset[str]]:
+) -> dict[str, tuple[int, Json]]:
     edges = creates.get("edges") if is_dict(creates) else None
     named = {
         profile
@@ -183,12 +187,15 @@ async def _profile_models(
         if is_dict(edge) and isinstance(profile := edge.get("profile"), str)
     }
     held = records.get("profiles") if is_dict(records) else None
-    found: dict[str, frozenset[str]] = {}
+    found: dict[str, tuple[int, Json]] = {}
     for row in held if isinstance(held, list) else ():
         name = row.get("name") if is_dict(row) else None
         config_id = row.get("id") if is_dict(row) else None
         if isinstance(name, str) and name in named and isinstance(config_id, int):
-            found[name] = await _models_of(client, enterprise_id, config_id)
+            found[name] = (
+                config_id,
+                await _device_settings(client, enterprise_id, config_id),
+            )
     return found
 
 
@@ -197,10 +204,14 @@ async def _plan_creates(
     enterprise_id: int | None,
     creates: Json,
     ctx: Context,
-) -> CreatePlan:
+) -> tuple[CreatePlan, dict[int, frozenset[int]]]:
     records = await _records(client, enterprise_id)
-    models = await _profile_models(client, enterprise_id, records, creates)
-    return plan_creates(records, creates, ctx, models=models)
+    profiles = await _edge_profiles(client, enterprise_id, records, creates)
+    models = {name: _models(data) for name, (_, data) in profiles.items()}
+    segments = {
+        config_id: segment_numbers(data) for config_id, data in profiles.values()
+    }
+    return plan_creates(records, creates, ctx, models=models), segments
 
 
 def _edges_named(creates: Json) -> bool:
@@ -250,11 +261,12 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     else:
         rows = await read_objects(client, enterprise_id, OBJECT_KINDS)
         object_plan = plan_objects(stored_objects(rows), objects, ctx, before=before)
-    create_plan = (
-        None
-        if creates is None
-        else await _plan_creates(client, enterprise_id, creates, ctx)
-    )
+    create_plan = None
+    if creates is not None:
+        create_plan, held = await _plan_creates(client, enterprise_id, creates, ctx)
+        saved = {target.profile_id for target in configurations}
+        outside = {k: v for k, v in held.items() if k not in saved}
+        facts = replace(facts, profile_segments={**outside, **facts.profile_segments})
     parts = tuple(
         ConfigurationPart(
             read.kind,

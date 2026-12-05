@@ -9,7 +9,7 @@ from typing import Final, cast
 from pyvelo.engine.annotations import InheritedItems, SharedAcross
 from pyvelo.engine.diff import Add, Edit, Set
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
@@ -85,6 +85,13 @@ def segment_id(entry: Json) -> object | None:
     if isinstance(found, str) and _WHOLE_NUMBER.fullmatch(found):
         return int(found)
     return found
+
+
+def segment_numbers(data: Json) -> frozenset[int]:
+    """The segment IDs a module's ``segments`` list holds."""
+    held = data.get(SEGMENTS) if is_dict(data) else None
+    entries = held if is_list(held) else []
+    return frozenset(n for e in entries if (n := whole(segment_id(e))) is not None)
 
 
 def _name(entry: dict[str, Json], number: int) -> str:
