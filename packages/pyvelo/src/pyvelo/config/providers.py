@@ -20,19 +20,29 @@ class CommandProvider:
 
     async def value(self, key: str) -> str | None:
         """The command's output for *key*, less one final newline."""
-        proc = await asyncio.create_subprocess_exec(
-            *self._argv,
-            key,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self._argv,
+                key,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError:
+            raise ProviderFailed(key) from None
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), self._timeout)
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
             raise ProviderFailed(key) from None
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                _ = await proc.wait()
         if proc.returncode != 0:
             raise ProviderFailed(key, proc.returncode)
-        text = out.decode("utf-8")
+        try:
+            text = out.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        if text is None:
+            raise ProviderFailed(key)
         return text.removesuffix("\n")

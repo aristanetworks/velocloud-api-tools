@@ -125,7 +125,7 @@ async def test_a_radius_secret_the_vco_dropped_is_a_lost_edit() -> None:
         del request.data["primary"]["secret"]
         return await insert(request, **kwargs)
 
-    client.insert_enterprise_service = dropping  # pyright: ignore[reportAttributeAccessIssue] (patch)
+    client.insert_enterprise_service = dropping  # pyright: ignore[reportAttributeAccessIssue] (a stand-in for the VCO's answer)
     result = await send_save(client, await plan_radius(client))
     assert (result.failed, list(result.lost)) == (None, ["services.radius[rad-1]"])
     assert RADIUS_PW not in repr(result)

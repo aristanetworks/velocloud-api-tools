@@ -200,6 +200,8 @@ class DecodeEnterpriseKey(VcoModel):
 
 
 class DecodedKey(VcoModel):
+    """The plain text of one decrypted ``{ENCRYPTED}`` value."""
+
     key: str
 
 

@@ -112,6 +112,6 @@ async def test_nothing_secret_is_in_the_repr_or_a_token_repr() -> None:
     run = SecretRun(provider_of({"k": "pw"}), fake_decrypt({"{ENCRYPTED}x": "pw"}))
     run.same("k", "{ENCRYPTED}x")
     await run.resolve()
-    shown = repr(run) + repr(run._token("pw"))  # pyright: ignore[reportPrivateUsage]
+    shown = repr(run) + repr(run._token("pw"))  # pyright: ignore[reportPrivateUsage] (a token is made only inside the run)
     assert "pw" not in shown
     assert "{ENCRYPTED}" not in shown

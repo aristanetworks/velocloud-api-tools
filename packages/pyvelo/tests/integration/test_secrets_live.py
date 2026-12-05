@@ -149,11 +149,11 @@ async def test_a_wan_secret_reference_saves_then_plans_nothing(
         planned, result = await saved_wan(lab, target, document, provider)
         check_saved(result, "first save")
         answer = [encrypted_in(sent.answer) for sent in result.sent]
-        record(capsys, f"L4: the write answer held {ENCRYPTED} text: {any(answer)}")
+        record(capsys, f"the write answer held {ENCRYPTED} text: {any(answer)}")
         stored = await site.read_present()
         record(
             capsys,
-            f"L4: a read after the write held {ENCRYPTED} text: "
+            f"a read after the write held {ENCRYPTED} text: "
             f"{encrypted_in(stored.raw_data)}",
         )
         again = await planned_wan(lab, target, document, provider)
