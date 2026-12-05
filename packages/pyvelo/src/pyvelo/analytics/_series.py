@@ -24,6 +24,8 @@ def denormalize_timeseries(
 ) -> MetricFrame:
     """Convert structured time-series responses into flat rows.
 
+    Within each group, align metrics by timestamp and leave missing samples null.
+
     Takes items shaped like::
 
         [
@@ -72,22 +74,20 @@ def denormalize_timeseries(
             start_ms = _to_millis(start_time)
             ts_by_metric[col_name] = (start_ms, tick_interval, data)
 
-        if not ts_by_metric:
-            continue
+        samples_by_time: dict[float, dict[str, Any]] = {}
+        for col_name, (start_ms, tick_interval, data) in ts_by_metric.items():
+            for i, value in enumerate(data):
+                ts_ms = start_ms + (i * tick_interval)
+                samples_by_time.setdefault(ts_ms, {})[col_name] = value
 
-        first_col = next(iter(ts_by_metric))
-        start_ms, tick_interval, data = ts_by_metric[first_col]
-        num_points = len(data)
-
-        for i in range(num_points):
-            ts_ms = start_ms + (i * tick_interval)
-            row: dict[str, Any] = {
+        rows.extend(
+            {
                 "timestamp": datetime.fromtimestamp(ts_ms / 1000, tz=UTC),
                 group_key: group_value,
+                **samples_by_time[ts_ms],
             }
-            for col_name, (_, _, col_data) in ts_by_metric.items():
-                row[col_name] = col_data[i] if i < len(col_data) else None
-            rows.append(row)
+            for ts_ms in sorted(samples_by_time)
+        )
 
     columns = ["timestamp", group_key, *sorted(metric_names)]
     return MetricFrame(columns=columns, rows=rows)
