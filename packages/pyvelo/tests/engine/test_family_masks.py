@@ -1,9 +1,11 @@
 import pytest
-from pyvelo.engine.document import Context, nest, read_document
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, nest, read_document, target
 from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object
+from pyvelo.engine.writing import document
 
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
 from .test_templates import OUTBOUND, STORED_FIREWALL, outbound_of
@@ -107,3 +109,17 @@ def test_a_stored_rule_without_a_family_moves_from_ipv4(
     match = _match(root, read_document(root, changed, first, ctx=ctx).value)
     found = (match["ipVersion"], match["ssm"], match["dsm"])
     assert found == ("IPv6", V6_MASK, V6_MASK)
+
+
+def test_an_ipv6_move_with_its_masks_stated_reads_back_to_itself() -> None:
+    ctx = Context(EDGE_FW)
+    added = nest(OUTBOUND, {"r": _added(FIREWALL, "IPv4")})
+    s = read_document(FIREWALL, added, _stored(FIREWALL), ctx=ctx).value
+    t = copy_json(s)
+    match = _match(FIREWALL, t)
+    match.update({"ipVersion": "IPv6", "ssm": V6_MASK, "dsm": V6_MASK})
+    for key in ("sip", "dip"):
+        match.pop(key, None)
+    doc = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
+    read = target(FIREWALL, doc, s, ctx=ctx)
+    assert diff(FIREWALL, t, read, EDGE_FW) == ()

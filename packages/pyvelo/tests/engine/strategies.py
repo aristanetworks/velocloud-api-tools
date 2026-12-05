@@ -434,13 +434,14 @@ def _one_family(
     row = declaration(TABLE, place, scope)
     if row is None or not isinstance(place.node, Object):
         return value
+    node = place.node
     template = loaded(row.file)
-    family = held_at(place.node, value, template.switch)
+    family = held_at(node, value, template.switch)
     change = template.family_change
     if (
         change is None
         or not isinstance(family, str)
-        or same_json(family, held_at(place.node, held, template.switch))
+        or same_json(family, held_at(node, held, template.switch))
     ):
         return value
     dropped = change.drop.get(family, ())
@@ -449,7 +450,9 @@ def _one_family(
         scope,
         value,
         (held_family(place, scope, held), family),
-        lambda steps: steps not in dropped,
+        lambda steps: (
+            steps not in dropped and not isinstance(held_at(node, value, steps), Absent)
+        ),
     )
     return result
 
