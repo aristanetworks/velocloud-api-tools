@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 
 async def test_read(worker_id):
@@ -66,7 +66,16 @@ async def test_write(worker_id):
             "master",
         ),
         (("-m", "asyncio"), ("read", "write"), "master"),
+        (
+            (
+                "-m",
+                'asyncio(loop_scope="session") and not asyncio(loop_scope="function")',
+            ),
+            ("read", "write"),
+            "master",
+        ),
         ((), ("unit",), "worker"),
+        (("-m", "not asyncio"), ("unit", "slow"), "worker"),
         (("-m", "slow", "-n0"), ("slow",), "master"),
     ],
     ids=[
@@ -80,7 +89,9 @@ async def test_write(worker_id):
         "write-only",
         "live-path",
         "asyncio-selection",
+        "asyncio-keyword-selection",
         "default-unit",
+        "non-async-unit",
         "serial-slow",
     ],
 )
