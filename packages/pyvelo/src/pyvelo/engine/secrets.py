@@ -234,6 +234,10 @@ class SecretRun:
         """The provider's answer for *key*; KeyError when not resolved."""
         return self._values[key]
 
+    def has_value(self, key: str) -> bool:
+        """Whether value() answers for *key*."""
+        return key in self._values
+
     async def _decrypted(self, ciphertext: str) -> Token | None:
         if self._decrypt is None:
             return None
@@ -267,9 +271,12 @@ class SecretRun:
 
     async def confirmed(self, key: str, stored: Value) -> bool:
         """Decrypt *stored* afresh and compare it with the secret for *key*."""
-        if not isinstance(stored, str) or key not in self._values:
+        if stored is None or isinstance(stored, Absent) or key not in self._values:
             return False
-        token = await self._decrypted(stored)
+        if is_dict(stored) or is_list(stored):
+            return False
+        text = stored if isinstance(stored, str) else str(stored)
+        token = await self._decrypted(text) if is_encrypted(text) else self._token(text)
         return token is not None and token == self._token(self._values[key])
 
 
@@ -287,23 +294,22 @@ def reference_key(value: Value) -> str | None:
     return None
 
 
-def filled(payload: Json, marked: Json, provider: HeldSecrets) -> Json:
+def filled(payload: Json, marked: Json, run: SecretRun) -> Json:
     """*payload* with each reference *marked* as a secret replaced by its value."""
     key = reference_key(payload)
-    if key is not None and is_mask(marked) and key in provider:
-        return provider.value(key)
+    if key is not None and is_mask(marked) and run.has_value(key):
+        return run.value(key)
     if is_mask(marked) and is_list(payload):
-        return [filled(item, MASK, provider) for item in payload]
+        return [filled(item, MASK, run) for item in payload]
     if is_dict(payload):
         below = marked if is_dict(marked) else {}
         return {
-            name: filled(item, below.get(name), provider)
-            for name, item in payload.items()
+            name: filled(item, below.get(name), run) for name, item in payload.items()
         }
     if is_list(payload):
         held = marked if is_list(marked) and len(marked) == len(payload) else None
         return [
-            filled(item, None if held is None else held[index], provider)
+            filled(item, None if held is None else held[index], run)
             for index, item in enumerate(payload)
         ]
     return payload
@@ -346,8 +352,17 @@ def _keyed(sent: Locator, steps: tuple[Step, ...], scope: Scope) -> Path:
     return Path(tuple(named))
 
 
-def restored(root: Object, stored: Json, sent: Json, scope: Scope) -> Json:
-    """*stored* with each reference *sent* holds put at its item where a value is."""
+def reference_keys(value: Json) -> tuple[str, ...]:
+    """The key of each reference in *value*."""
+    found: list[_Held] = []
+    _references(value, (), found)
+    return tuple(key for _, held in found if (key := reference_key(held)) is not None)
+
+
+async def confirmed_held(
+    root: Object, stored: Json, sent: Json, scope: Scope, run: SecretRun
+) -> Json:
+    """*stored* with each reference *sent* holds put back where the VCO confirms it."""
     found: list[_Held] = []
     _references(sent, (), found)
     if not found:
@@ -355,9 +370,14 @@ def restored(root: Object, stored: Json, sent: Json, scope: Scope) -> Json:
     sent_at, stored_at = Locator(root, sent, scope), Locator(root, stored, scope)
     held: list[Edit] = []
     for steps, value in found:
+        key = reference_key(value)
         path = _keyed(sent_at, steps, scope)
         before = stored_at.value_at(path)
-        if not isinstance(before, Absent) and before is not None:
+        if (
+            key is not None
+            and not isinstance(before, Absent)
+            and await run.confirmed(key, before)
+        ):
             held.append(Set(path, before, value))
     return apply(root, held, stored, scope)
 

@@ -92,6 +92,11 @@ def _row_of(kind: str) -> Object:
     return node.item
 
 
+def row_schema(kind: str) -> Object:
+    """The schema of one row of *kind*."""
+    return _row_of(kind)
+
+
 def _derived_wires(kind: str) -> frozenset[str]:
     return derived_wires(_row_of(kind).field("data").node)
 

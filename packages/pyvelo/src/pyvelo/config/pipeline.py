@@ -14,6 +14,7 @@ from pyvelo.client.engine_save import (
     load_configuration,
     names_for,
     plan_loaded,
+    secret_run,
     with_documents,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName
@@ -31,6 +32,7 @@ from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
 from pyvelo.engine.compose import compose
+from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
 from pyvelo.engine.effective import compare_effective
@@ -39,6 +41,7 @@ from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.secrets import SecretRun, as_provider, reference_keys
 
 type InUse = Literal["refuse", "warn"]
 
@@ -238,8 +241,22 @@ class ConfigPipeline:
             planned,
             expect=expect,
             replan=replan,
-            secrets=state.secrets,
+            secrets=await self._held_run(state, planned),
         )
+
+    async def _held_run(
+        self, state: ConfigState, planned: ConfigurationPlan
+    ) -> SecretRun:
+        run = secret_run(
+            self._client, state.target.enterprise_id, as_provider(state.secrets)
+        )
+        for each in planned.plan.rounds:
+            for step in each:
+                if isinstance(step, ModuleStep):
+                    for key in reference_keys(step.data):
+                        _ = run.same(key, None)
+        _ = await run.resolve()
+        return run
 
     @staticmethod
     def revert(state: ConfigState, *, module: str) -> ConfigState:
