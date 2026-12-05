@@ -1,7 +1,7 @@
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.effective import effective
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.schema import schema_of
 
 DS = schema_of(DeviceSettingsData)
@@ -24,8 +24,11 @@ ZSCALER_PROFILE: dict[str, Json] = {
 }
 
 
-def at(*wires: str) -> Path:
-    return Path(tuple(FieldStep(w) for w in wires))
+def at(*steps: str | int) -> Path:
+    found: list[Step] = [
+        AtStep(s) if isinstance(s, int) else FieldStep(s) for s in steps
+    ]
+    return Path(tuple(found))
 
 
 def _edge(**extra: Json) -> dict[str, Json]:
@@ -185,3 +188,323 @@ def test_the_profile_is_seen_through_the_edges_model_block() -> None:
     assert isinstance(seen.value, dict)
     assert seen.value["routedInterfaces"] == [{"name": "GE3"}]
     assert "models" not in seen.value
+
+
+def _ge(name: str, **extra: Json) -> dict[str, Json]:
+    return {"name": name, "override": False, "subinterfaces": [], **extra}
+
+
+def _addressing(kind: str, ip: str, prefix: int, gateway: str) -> dict[str, Json]:
+    return {
+        "type": kind,
+        "cidrIp": ip,
+        "cidrPrefix": prefix,
+        "netmask": "255.255.255.0",
+        "gateway": gateway,
+    }
+
+
+def _block(**block: Json) -> dict[str, Json]:
+    return {"models": {"edge840": block}}
+
+
+def test_an_edge_lan_networks_list_is_taken_whole() -> None:
+    edge = _edge(lan={"networks": [{"vlanId": 1, "name": "edge", "override": False}]})
+    profile = _edge(
+        lan={
+            "networks": [
+                {"vlanId": 1, "name": "profile", "cidrIp": "10.0.0.1"},
+                {"vlanId": 2, "name": "other"},
+            ]
+        }
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    lan = seen.value["lan"]
+    assert isinstance(lan, dict)
+    assert lan["networks"] == [{"vlanId": 1, "name": "edge", "override": False}]
+    assert seen.origin(at("lan", "networks", 0, "name")) == "edge"
+
+
+def test_an_edge_routed_interfaces_list_is_taken_whole() -> None:
+    own = _ge("GE1", override=True, trusted=True)
+    edge = _edge(routedInterfaces=[own])
+    profile = _edge(
+        routedInterfaces=[_ge("GE1", trusted=False), _ge("GE2", trusted=False)]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [own]
+    assert seen.origin(at("routedInterfaces", 0, "trusted")) == "edge"
+
+
+def test_an_inheriting_routed_interface_the_profile_lacks_is_dropped() -> None:
+    edge = _edge(routedInterfaces=[_ge("GE4"), _ge("GE1", override=True)])
+    profile = _edge(routedInterfaces=[_ge("GE1")])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [_ge("GE1", override=True)]
+
+
+def test_without_an_edge_list_the_profile_block_for_the_model_is_used() -> None:
+    edge: dict[str, Json] = {"lan": {"networks": None}, "segments": []}
+    block: dict[str, Json] = {
+        "routedInterfaces": [_ge("GE3")],
+        "lan": {"networks": [{"vlanId": 7, "name": "block"}], "interfaces": []},
+    }
+    profile = _edge(**_block(**block), routedInterfaces=[_ge("GE9")])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [_ge("GE3")]
+    lan = seen.value["lan"]
+    assert isinstance(lan, dict)
+    assert lan["networks"] == [{"vlanId": 7, "name": "block"}]
+    assert seen.origin(at("routedInterfaces", 0)) == "profile"
+    assert seen.origin(at("lan", "networks", 0)) == "profile"
+
+
+def test_another_familys_block_never_appears() -> None:
+    profile = _edge(
+        models={
+            "edge840": {"routedInterfaces": [_ge("GE3")], "lan": {"interfaces": []}},
+            "edge6X0": {"routedInterfaces": [_ge("GE6")], "lan": {"interfaces": []}},
+        }
+    )
+
+    seen = effective(DS, {"segments": []}, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [_ge("GE3")]
+    assert "models" not in seen.value
+    assert "GE6" not in repr(seen.value)
+
+
+def test_the_view_never_holds_models_even_when_no_block_matches() -> None:
+    profile = _edge(models={"edge6X0": {"routedInterfaces": []}})
+    edge = _edge(models={"edge840": {}})
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert "models" not in seen.value
+
+
+def test_the_profiles_vpn_never_reaches_the_view() -> None:
+    profile = _edge(vpn={"enabled": True})
+
+    seen = effective(DS, _edge(), profile, "edge840")
+    held = effective(DS, _edge(vpn={"enabled": False}), profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert "vpn" not in seen.value
+    assert isinstance(held.value, dict)
+    assert held.value["vpn"] == {"enabled": False}
+    assert held.origin(at("vpn", "enabled")) == "edge"
+
+
+def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
+    edge = _edge(
+        routedInterfaces=[
+            _ge(
+                "GE3",
+                addressing=_addressing("DHCP", "192.168.5.2", 30, "192.168.5.1"),
+                trusted=True,
+                wanOverlay="USER_DEFINED",
+            )
+        ]
+    )
+    profile = _edge(
+        routedInterfaces=[
+            _ge(
+                "GE3",
+                addressing=_addressing("STATIC", "10.0.0.1", 24, "10.0.0.254"),
+                trusted=False,
+                wanOverlay="AUTO_DISCOVERED",
+            )
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [
+        _ge(
+            "GE3",
+            addressing=_addressing("STATIC", "192.168.5.2", 30, "192.168.5.1"),
+            trusted=False,
+            wanOverlay="AUTO_DISCOVERED",
+        )
+    ]
+    assert seen.origin(at("routedInterfaces", 0)) == "profile"
+    assert seen.origin(at("routedInterfaces", 0, "trusted")) == "profile"
+    assert seen.origin(at("routedInterfaces", 0, "addressing", "type")) == "profile"
+    assert seen.origin(at("routedInterfaces", 0, "addressing", "cidrIp")) == "edge"
+    assert seen.origin(at("routedInterfaces", 0, "addressing", "gateway")) == "edge"
+    assert seen.origin(at("routedInterfaces", 0, "override")) == "edge"
+
+
+def test_a_subinterface_with_override_true_is_the_edges() -> None:
+    own: dict[str, Json] = {"subinterfaceId": 1, "override": True, "trusted": True}
+    edge = _edge(
+        routedInterfaces=[
+            _ge(
+                "GE3",
+                subinterfaces=[
+                    own,
+                    {"subinterfaceId": 2, "override": False, "trusted": True},
+                    {"subinterfaceId": 9, "override": False, "trusted": True},
+                ],
+            )
+        ]
+    )
+    profile = _edge(
+        routedInterfaces=[
+            _ge(
+                "GE3",
+                subinterfaces=[
+                    {"subinterfaceId": 1, "trusted": False},
+                    {"subinterfaceId": 2, "trusted": False},
+                    {"subinterfaceId": 3, "trusted": False},
+                ],
+            )
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    routed = seen.value["routedInterfaces"]
+    assert isinstance(routed, list)
+    parent = routed[0]
+    assert isinstance(parent, dict)
+    assert parent["subinterfaces"] == [
+        own,
+        {"subinterfaceId": 2, "override": False, "trusted": False},
+        {"subinterfaceId": 3, "trusted": False},
+    ]
+    subs = ("routedInterfaces", 0, "subinterfaces")
+    assert seen.origin(at(*subs, 0, "trusted")) == "edge"
+    assert seen.origin(at(*subs, 1, "subinterfaceId")) == "edge"
+    assert seen.origin(at(*subs, 1, "trusted")) == "profile"
+    assert seen.origin(at(*subs, 2)) == "profile"
+
+
+def test_lan_and_bgp_compose_field_by_field_with_the_edge_winning() -> None:
+    edge = _edge(
+        lan={
+            "interfaces": [{"name": "GE1", "type": "wired"}],
+            "networks": [],
+            "management": {"cidrIp": "not an address", "cidrPrefix": 32},
+            "managementTraffic": {"sourceInterface": "GE1"},
+            "edgeOnlyKey": 1,
+        },
+        bgp={"ASN": "65001", "routerId": None, "neighbors": []},
+    )
+    profile = _edge(
+        lan={
+            "interfaces": [
+                {"name": "GE1", "type": "trunk"},
+                {"name": "GE2", "type": "wired"},
+            ],
+            "networks": [{"vlanId": 1}],
+            "management": {"cidrIp": "192.168.1.1", "cidrPrefix": 32},
+            "managementTraffic": {"sourceInterface": "GE2"},
+        },
+        bgp={
+            "ASN": "65000",
+            "routerId": "10.0.0.1",
+            "keepalive": "30",
+            "neighbors": [{"neighborIp": "10.0.0.2"}],
+            "aggregation": [{"prefix": "10.0.0.0", "prefixLength": 8}],
+            "v6Detail": {"connectedRoutes": False},
+        },
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["lan"] == {
+        "interfaces": [
+            {"name": "GE1", "type": "wired"},
+            {"name": "GE2", "type": "wired"},
+        ],
+        "networks": [],
+        "management": {"cidrIp": "192.168.1.1", "cidrPrefix": 32},
+        "managementTraffic": {"sourceInterface": "GE1"},
+    }
+    assert seen.value["bgp"] == {
+        "ASN": "65001",
+        "routerId": None,
+        "keepalive": "30",
+        "neighbors": [],
+        "v6Detail": {"connectedRoutes": False},
+    }
+    assert seen.origin(at("lan", "interfaces", 0)) == "edge"
+    assert seen.origin(at("lan", "interfaces", 1)) == "profile"
+    assert seen.origin(at("lan", "management", "cidrIp")) == "profile"
+    assert seen.origin(at("bgp", "ASN")) == "edge"
+    assert seen.origin(at("bgp", "keepalive")) == "profile"
+    assert seen.origin(at("bgp", "neighbors")) == "edge"
+    assert seen.origin(at("bgp", "v6Detail", "connectedRoutes")) == "profile"
+
+
+def test_an_edge_bgp_without_neighbours_runs_the_profiles_from_a_null_edge() -> None:
+    profile = _edge(
+        bgp={
+            "ASN": "65000",
+            "neighbors": [{"neighborIp": "10.0.0.2"}],
+            "filters": [{"id": "a", "name": "p"}, {"id": "b", "name": "q"}],
+        }
+    )
+    edge = _edge(bgp=None)
+    own = _edge(bgp={"filters": [{"id": "b", "name": "edge"}, {"id": "c"}]})
+
+    seen = effective(DS, edge, profile, "edge840")
+    merged = effective(DS, own, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    bgp = seen.value["bgp"]
+    assert isinstance(bgp, dict)
+    assert bgp["neighbors"] == [{"neighborIp": "10.0.0.2"}]
+    assert seen.origin(at("bgp", "neighbors")) == "profile"
+    assert isinstance(merged.value, dict)
+    bgp = merged.value["bgp"]
+    assert isinstance(bgp, dict)
+    assert "neighbors" not in bgp
+    assert bgp["filters"] == [
+        {"id": "a", "name": "p"},
+        {"id": "b", "name": "edge"},
+        {"id": "c"},
+    ]
+    assert merged.origin(at("bgp", "filters", 0)) == "profile"
+    assert merged.origin(at("bgp", "filters", 1)) == "edge"
+
+
+def test_an_edge_or_profile_that_is_not_settings_leaves_the_edge_as_stored() -> None:
+    odd = effective(DS, ["not", "settings"], _edge(), "edge840")
+    unread = effective(DS, _edge(ntp=NTP_EDGE), ["not", "settings"], "edge840")
+
+    assert odd.value == ["not", "settings"]
+    assert odd.origin(at(0)) == "edge"
+    assert unread.value == _edge(ntp=NTP_EDGE)
+    assert unread.origin(at("ntp", "enabled")) == "edge"
+
+
+def test_an_inherited_parent_without_edge_subinterfaces_runs_the_profiles() -> None:
+    edge = _edge(routedInterfaces=[{"name": "GE3", "override": False}])
+    sub: dict[str, Json] = {"subinterfaceId": 1, "trusted": False}
+    profile = _edge(routedInterfaces=[_ge("GE3", subinterfaces=[sub])])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [_ge("GE3", subinterfaces=[sub])]
+    assert seen.origin(at("routedInterfaces", 0, "subinterfaces", 0)) == "profile"
