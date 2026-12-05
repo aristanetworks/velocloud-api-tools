@@ -238,18 +238,30 @@ def test_an_edge_routed_interfaces_list_is_taken_whole() -> None:
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["routedInterfaces"] == [own]
+    assert seen.value["routedInterfaces"] == [
+        {"name": "GE1", "subinterfaces": [], "trusted": True}
+    ]
     assert seen.origin(at("routedInterfaces", 0, "trusted")) == "edge"
 
 
 def test_an_inheriting_routed_interface_the_profile_lacks_is_dropped() -> None:
-    edge = _edge(routedInterfaces=[_ge("GE4"), _ge("GE1", override=True)])
+    edge = _edge(
+        routedInterfaces=[
+            _ge("GE4"),
+            _ge("GE1", override=True),
+            _ge("GE5", override="TRUE"),
+            _ge("GE6", override=0),
+        ]
+    )
     profile = _edge(routedInterfaces=[_ge("GE1")])
 
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["routedInterfaces"] == [_ge("GE1", override=True)]
+    assert seen.value["routedInterfaces"] == [
+        {"name": "GE1", "subinterfaces": []},
+        {"name": "GE5", "subinterfaces": []},
+    ]
 
 
 def test_without_an_edge_list_the_profile_block_for_the_model_is_used() -> None:
@@ -287,17 +299,21 @@ def test_another_familys_block_never_appears() -> None:
     assert "GE6" not in repr(seen.value)
 
 
-def test_the_view_never_holds_models_even_when_no_block_matches() -> None:
-    profile = _edge(models={"edge6X0": {"routedInterfaces": []}})
+def test_the_profiles_models_stay_when_no_block_matches() -> None:
+    models: dict[str, Json] = {"edge6X0": {"routedInterfaces": []}}
     edge = _edge(models={"edge840": {}})
 
-    seen = effective(DS, edge, profile, "edge840")
+    seen = effective(DS, edge, _edge(models=models), "edge840")
+    matched = effective(DS, edge, _edge(models={"edge840": {}}), "edge840")
 
     assert isinstance(seen.value, dict)
-    assert "models" not in seen.value
+    assert seen.value["models"] == models
+    assert seen.origin(at("models")) == "profile"
+    assert isinstance(matched.value, dict)
+    assert "models" not in matched.value
 
 
-def test_the_profiles_vpn_never_reaches_the_view() -> None:
+def test_a_root_vpn_never_reaches_the_view() -> None:
     profile = _edge(vpn={"enabled": True})
 
     seen = effective(DS, _edge(), profile, "edge840")
@@ -306,8 +322,7 @@ def test_the_profiles_vpn_never_reaches_the_view() -> None:
     assert isinstance(seen.value, dict)
     assert "vpn" not in seen.value
     assert isinstance(held.value, dict)
-    assert held.value["vpn"] == {"enabled": False}
-    assert held.origin(at("vpn", "enabled")) == "edge"
+    assert "vpn" not in held.value
 
 
 def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
@@ -318,6 +333,8 @@ def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
                 addressing=_addressing("DHCP", "192.168.5.2", 30, "192.168.5.1"),
                 trusted=True,
                 wanOverlay="USER_DEFINED",
+                description="edge",
+                slaves=[{"name": "GE5"}],
             )
         ]
     )
@@ -328,6 +345,7 @@ def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
                 addressing=_addressing("STATIC", "10.0.0.1", 24, "10.0.0.254"),
                 trusted=False,
                 wanOverlay="AUTO_DISCOVERED",
+                description="profile",
             )
         ]
     )
@@ -338,9 +356,14 @@ def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
     assert seen.value["routedInterfaces"] == [
         _ge(
             "GE3",
-            addressing=_addressing("STATIC", "192.168.5.2", 30, "192.168.5.1"),
+            addressing={
+                **_addressing("STATIC", "192.168.5.2", 30, "192.168.5.1"),
+                "username": None,
+                "password": None,
+            },
             trusted=False,
             wanOverlay="AUTO_DISCOVERED",
+            description="profile",
         )
     ]
     assert seen.origin(at("routedInterfaces", 0)) == "profile"
@@ -348,7 +371,61 @@ def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
     assert seen.origin(at("routedInterfaces", 0, "addressing", "type")) == "profile"
     assert seen.origin(at("routedInterfaces", 0, "addressing", "cidrIp")) == "edge"
     assert seen.origin(at("routedInterfaces", 0, "addressing", "gateway")) == "edge"
-    assert seen.origin(at("routedInterfaces", 0, "override")) == "edge"
+    assert seen.origin(at("routedInterfaces", 0, "override")) == "profile"
+
+
+def test_an_inherited_parent_takes_the_profiles_override() -> None:
+    edge = _edge(routedInterfaces=[{"name": "GE3"}])
+    profile = _edge(routedInterfaces=[_ge("GE3", override=True)])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [_ge("GE3", override=True)]
+
+
+def test_an_inherited_parent_keeps_edge_addresses_only_by_the_profiles_type() -> None:
+    edge = _edge(
+        routedInterfaces=[
+            _ge(
+                "GE3",
+                addressing=_addressing("STATIC", "192.168.5.2", 30, "192.168.5.1"),
+                dhcpServer={"enabled": True},
+            ),
+            _ge("GE4", addressing={"type": "PPPOE", "username": "u", "cidrIp": "x"}),
+        ]
+    )
+    profile = _edge(
+        routedInterfaces=[
+            _ge(
+                "GE3",
+                addressing=_addressing("DHCP", "10.0.0.1", 24, "10.0.0.254"),
+                dhcpServer={"enabled": False},
+            ),
+            _ge("GE4", addressing={"type": "PPPOE", "password": "p"}),
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    cleared: dict[str, Json] = {
+        "cidrIp": None,
+        "cidrPrefix": None,
+        "netmask": None,
+        "gateway": None,
+        "username": None,
+        "password": None,
+    }
+    assert seen.value["routedInterfaces"] == [
+        _ge(
+            "GE3",
+            addressing={"type": "DHCP", **cleared},
+            dhcpServer={"enabled": False},
+        ),
+        _ge("GE4", addressing={"type": "PPPOE", **cleared, "username": "u"}),
+    ]
+    assert seen.origin(at("routedInterfaces", 1, "addressing", "username")) == "edge"
 
 
 def test_a_subinterface_with_override_true_is_the_edges() -> None:
@@ -359,7 +436,12 @@ def test_a_subinterface_with_override_true_is_the_edges() -> None:
                 "GE3",
                 subinterfaces=[
                     own,
-                    {"subinterfaceId": 2, "override": False, "trusted": True},
+                    {
+                        "subinterfaceId": 2,
+                        "override": False,
+                        "trusted": True,
+                        "natDirect": True,
+                    },
                     {"subinterfaceId": 9, "override": False, "trusted": True},
                 ],
             )
@@ -387,13 +469,19 @@ def test_a_subinterface_with_override_true_is_the_edges() -> None:
     assert isinstance(parent, dict)
     assert parent["subinterfaces"] == [
         own,
-        {"subinterfaceId": 2, "override": False, "trusted": False},
+        {
+            "subinterfaceId": 2,
+            "override": False,
+            "trusted": False,
+            "natDirect": True,
+        },
         {"subinterfaceId": 3, "trusted": False},
     ]
     subs = ("routedInterfaces", 0, "subinterfaces")
     assert seen.origin(at(*subs, 0, "trusted")) == "edge"
     assert seen.origin(at(*subs, 1, "subinterfaceId")) == "edge"
     assert seen.origin(at(*subs, 1, "trusted")) == "profile"
+    assert seen.origin(at(*subs, 1, "natDirect")) == "edge"
     assert seen.origin(at(*subs, 2)) == "profile"
 
 

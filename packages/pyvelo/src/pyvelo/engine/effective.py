@@ -1,5 +1,5 @@
 import ipaddress
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Self
 
@@ -26,7 +26,17 @@ _VPN = "vpn"
 _BGP = "bgp"
 _BGP_OWNED = ("neighbors", "aggregation")
 _BGP_BY_ID = "filters"
-_BGP_V6 = "v6Detail"
+_V6 = "v6Detail"
+_OVERRIDE = "override"
+_ADDRESSING = "addressing"
+_DHCP = "dhcpServer"
+_STATIC = "STATIC"
+_SUBS = "subinterfaces"
+_SUB_KEY = "subinterfaceId"
+_V4_SLOTS = ("cidrPrefix", "cidrIp", "netmask", "gateway", "username", "password")
+_V4_STATIC = ("netmask", "cidrIp", "cidrPrefix", "gateway")
+_V6_SLOTS = ("cidrPrefix", "cidrIp", "netmask", "gateway")
+_PPPOE = ("username", "password")
 
 
 @dataclass(frozen=True)
@@ -247,84 +257,105 @@ def _first(pool: list[Json], key: str, item: dict[str, Json]) -> Value:
     )
 
 
-def _leaves(value: Json, at: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
-    if not is_dict(value) or not value:
-        yield at
+def _selected(value: Value) -> bool:
+    """The VCO's reading of a selector flag: true, 1, "1" or any-case "true"."""
+    match value:
+        case bool():
+            return value
+        case int() | float():
+            return value == 1
+        case str():
+            return value == "1" or value.lower() == "true"
+        case _:
+            return False
+
+
+def _address(
+    ran: dict[str, Json],
+    mine: dict[str, Json],
+    slots: tuple[str, ...],
+    kinds: Mapping[str, tuple[str, ...]],
+    at: _Here,
+) -> None:
+    held, own = ran.get(_ADDRESSING), mine.get(_ADDRESSING)
+    if not is_dict(held):
         return
-    for key, child in value.items():
-        yield from _leaves(child, (*at, key))
+    for slot in slots:
+        held[slot] = None
+    kind = held.get("type")
+    taken = kinds.get(kind) if isinstance(kind, str) else None
+    for slot in taken or ():
+        if is_dict(own) and slot in own:
+            held[slot] = copy_json(own[slot])
+            at.below((_ADDRESSING, slot)).mark("edge")
+    if kind == _STATIC:
+        _ = ran.pop(_DHCP, None)
+        if _DHCP in mine:
+            ran[_DHCP] = copy_json(mine[_DHCP])
+            at.child(_DHCP).mark("edge")
 
 
-def _below(path: tuple[str, ...], roots: set[tuple[str, ...]]) -> bool:
-    return any(path[:end] in roots for end in range(1, len(path) + 1))
+def _parent(
+    node: List, mine: dict[str, Json], theirs: dict[str, Json], at: _Here
+) -> Json:
+    ran = copy_json(theirs)
+    at.mark("profile")
+    _address(ran, mine, _V4_SLOTS, {_STATIC: _V4_STATIC, "PPPOE": _PPPOE}, at)
+    own, held = mine.get(_V6), ran.get(_V6)
+    if is_dict(own) and is_dict(held):
+        _address(held, own, _V6_SLOTS, {_STATIC: _V6_SLOTS}, at.child(_V6))
+    obj = _item_object(node, theirs)
+    field = None if obj is None else obj.by_key(_SUBS)
+    subs = None if field is None else field.node
+    own, held = mine.get(_SUBS), theirs.get(_SUBS)
+    ran[_SUBS] = _subinterfaces(
+        subs if isinstance(subs, List) else None,
+        own if is_list(own) else [],
+        held if is_list(held) else [],
+        at.child(_SUBS),
+    )
+    return ran
 
 
-def _selects(obj: Object) -> bool:
-    return any(not layers.is_marker(f) for f in layers.flag_fields(obj))
+def _subinterface(
+    obj: Object | None, mine: dict[str, Json], theirs: dict[str, Json], at: _Here
+) -> Json:
+    ran = copy_json(mine)
+    at.mark("edge")
+    for dotted in (None if obj is None else layers.inherited_paths(obj)) or ():
+        path = tuple(dotted.split("."))
+        source: Value = theirs
+        for step in path:
+            source = source.get(step, ABSENT) if is_dict(source) else ABSENT
+        target: Json = ran
+        for step in path[:-1]:
+            target = target.get(step) if is_dict(target) else None
+        if not isinstance(source, Absent) and is_dict(target):
+            target[path[-1]] = copy_json(source)
+            at.below(path).mark("profile")
+    return ran
 
 
-def _selector_lists(obj: Object) -> Iterator[tuple[Field, List]]:
-    for field in obj.fields:
-        node = field.node
-        if isinstance(node, List) and any(map(_selects, node_objects(node.item))):
-            yield field, node
-
-
-def _items(
-    node: List, mine: list[Json], theirs: list[Json], here: _Here, *, imports: bool
+def _subinterfaces(
+    node: List | None, mine: list[Json], theirs: list[Json], at: _Here
 ) -> list[Json]:
-    """Edge items, an inheriting one run with its profile pair or dropped without."""
-    key = _key_wire(node)
+    key = (None if node is None else _key_wire(node)) or _SUB_KEY
     out: list[Json] = []
     for item in mine:
-        at = here.child(len(out))
-        obj = _item_object(node, item)
-        if key is None or obj is None or not layers.inherits_item(obj, item):
+        here = at.child(len(out))
+        if not is_dict(item) or _selected(item.get(_OVERRIDE, ABSENT)):
             out.append(copy_json(item))
-            at.mark("edge")
-        elif is_dict(item) and is_dict(paired := _first(theirs, key, item)):
-            out.append(_inheriting(obj, item, paired, at, record=imports))
-    if not imports or key is None:
-        return out
-    held = {_text(item.get(key, ABSENT)) for item in mine if is_dict(item)}
+            here.mark("edge")
+        elif is_dict(paired := _first(theirs, key, item)):
+            obj = None if node is None else _item_object(node, item)
+            out.append(_subinterface(obj, item, paired, here))
+    held = [item.get(key, ABSENT) for item in mine if is_dict(item)]
     for item in theirs:
-        if not is_dict(item) or _text(item.get(key, ABSENT)) not in held:
-            here.child(len(out)).mark("profile")
+        wanted = item.get(key, ABSENT) if is_dict(item) else ABSENT
+        if not any(same_json(wanted, h) for h in held):
+            at.child(len(out)).mark("profile")
             out.append(copy_json(item))
     return out
-
-
-def _inheriting(
-    obj: Object,
-    mine: dict[str, Json],
-    theirs: dict[str, Json],
-    at: _Here,
-    *,
-    record: bool,
-) -> Json:
-    ran = layers.item_runs_with(obj, mine, theirs)
-    taken = set(layers.taken_from_profile(obj, ran)) if is_dict(ran) else set()
-    if record or not is_dict(ran):
-        at.mark("edge")
-        for path in taken:
-            at.below(path).mark("profile")
-        return ran
-    at.mark("profile")
-    for path in _leaves(ran):
-        if path and not _below(path, taken):
-            at.below(path).mark("edge")
-    for field, node in _selector_lists(obj):
-        key = field.held_key(ran) or field.held_key(theirs)
-        if key is not None:
-            own, held = field.held_value(mine), field.held_value(theirs)
-            ran[key] = _items(
-                node,
-                own if is_list(own) else [],
-                held if is_list(held) else [],
-                at.child(key),
-                imports=True,
-            )
-    return ran
 
 
 def _routed(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
@@ -332,7 +363,19 @@ def _routed(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
         return at.either(mine, theirs)
     at.mark("edge")
     pool = theirs if is_list(theirs) else []
-    return _items(node, mine, pool, at, imports=False)
+    key = _key_wire(node) or "name"
+    out: list[Json] = []
+    for item in mine:
+        here = at.child(len(out))
+        if not is_dict(item):
+            out.append(copy_json(item))
+            here.mark("edge")
+        elif _selected(item.get(_OVERRIDE, ABSENT)):
+            out.append(_without(item, _OVERRIDE))
+            here.mark("edge")
+        elif is_dict(paired := _first(pool, key, item)):
+            out.append(_parent(node, item, paired, here))
+    return out
 
 
 def _by_id(mine: Value, theirs: Value, here: _Here) -> Value:
@@ -368,7 +411,7 @@ def _bgp_fields(
             _put(out, key, here.take(whole.get(key, ABSENT), owner))
         elif top and key == _BGP_BY_ID:
             _put(out, key, _by_id(own, held, here))
-        elif top and key == _BGP_V6 and (is_dict(own) or is_dict(held)):
+        elif top and key == _V6 and (is_dict(own) or is_dict(held)):
             own = own if is_dict(own) else {}
             held = held if is_dict(held) else {}
             out[key] = _bgp_fields(own, held, owner, here, top=False)
@@ -389,7 +432,7 @@ _MERGES: Mapping[str, _Merge] = {LAN: _lan, ROUTED: _routed, _BGP: _bgp}
 
 
 def _without(value: dict[str, Json], *keys: str) -> dict[str, Json]:
-    return {k: v for k, v in value.items() if k not in keys}
+    return {k: copy_json(v) for k, v in value.items() if k not in keys}
 
 
 def effective(
@@ -402,6 +445,6 @@ def effective(
     seen = block_view(profile, model)
     if not is_dict(seen):
         return Effective(copy_json(edge), origins)
-    edge, seen = _without(edge, MODELS), _without(seen, MODELS, _VPN)
+    edge, seen = _without(edge, MODELS, _VPN), _without(seen, _VPN)
     value = _walk(root, edge, seen, _Here(Path(), origins), _MERGES)
     return Effective(value, origins)
