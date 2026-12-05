@@ -87,6 +87,16 @@ def segment_id(entry: Json) -> object | None:
     return found
 
 
+def segment_numbers(data: Json) -> frozenset[int]:
+    """The segment IDs a module's ``segments`` list holds."""
+    held = data.get(SEGMENTS) if is_dict(data) else None
+    return frozenset(
+        n
+        for entry in (held if is_list(held) else [])
+        if type(n := segment_id(entry)) is int
+    )
+
+
 def _name(entry: dict[str, Json], number: int) -> str:
     held = entry.get("segment")
     name = held.get("name") if is_dict(held) else None
