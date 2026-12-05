@@ -29,3 +29,4 @@ jobs:
       - run: scripts/check.sh ${{ matrix.step }}
         env:
           PYVELO_TEST_BUDGET: "120"
+          PYTEST_ADDOPTS: "-n logical"

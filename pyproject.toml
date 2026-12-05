@@ -112,13 +112,13 @@ convention = "google"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# One worker per vCPU. `logical` rather than `auto`: with psutil installed,
-# `auto` counts physical cores. worksteal hands an idle worker the tests a busy
-# one has not reached. Pass -n0 to run in one process, as for a single file.
+# Two workers: the machine is shared, and one worker per vCPU starves it. Pass
+# `-n logical` for one per vCPU (`auto` counts physical cores with psutil).
+# worksteal hands an idle worker the tests a busy one has not reached. Pass -n0 to run in one process, as for a single file.
 # The live tests always run in one process (tests/conftest.py).
 addopts = [
     "-ra", "-q", "-m", "not integration and not slow", "--strict-markers", "--strict-config",
-    "-n", "logical", "--dist", "worksteal", "--durations=15",
+    "-n", "2", "--dist", "worksteal", "--durations=15",
 ]
 xfail_strict = true
 filterwarnings = ["error"]
@@ -138,8 +138,6 @@ exclude = [
     "**/node_modules",
     "**/__pycache__",
     "**/.*",
-    # Old test support, kept until the switch ports or deletes it.
-    "packages/pyvelo/tests/support/hub_state.py",
 ]
 extraPaths = ["packages/pyvelo/tests/support"]
 defineConstant = { DEBUG = true }
