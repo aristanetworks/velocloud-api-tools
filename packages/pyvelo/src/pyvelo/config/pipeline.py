@@ -80,8 +80,8 @@ class ConfigPipeline:
     def __init__(
         self,
         client: VcoClientProtocol,
-        resolvers: ResolverRegistry | None = None,
         *,
+        resolvers: ResolverRegistry | None = None,
         secrets: SecretProvider | None = None,
     ) -> None:
         """A pipeline over *client*; *secrets* answers a reference's key."""
@@ -252,7 +252,7 @@ class ConfigPipeline:
         async def replan() -> ConfigurationPlan:
             fresh = await load_configuration(self._client, state.target)
             _, planned = await self._read(
-                fresh, dict(state.documents), in_use=in_use, run=self._run(state)
+                fresh, dict(state.documents), in_use=in_use, run=run
             )
             return planned
 
