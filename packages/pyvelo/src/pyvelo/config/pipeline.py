@@ -32,7 +32,6 @@ from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
 from pyvelo.engine.compose import compose
-from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
 from pyvelo.engine.effective import compare_effective
@@ -41,7 +40,12 @@ from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.secrets import SecretRun, as_provider, reference_keys
+from pyvelo.engine.secrets import (
+    ChainProvider,
+    SecretProvider,
+    SecretRun,
+    as_provider,
+)
 
 type InUse = Literal["refuse", "warn"]
 
@@ -74,9 +78,14 @@ class ConfigPipeline:
     """Loads a configuration, applies documents to it, plans it and saves it."""
 
     def __init__(
-        self, client: VcoClientProtocol, resolvers: ResolverRegistry | None = None
+        self,
+        client: VcoClientProtocol,
+        resolvers: ResolverRegistry | None = None,
+        *,
+        secrets: SecretProvider | None = None,
     ) -> None:
-        """A pipeline over *client*; *resolvers* turn a name into its ID."""
+        """A pipeline over *client*; *secrets* answers a reference's key."""
+        self._secrets: SecretProvider | None = secrets
         self._client: VcoClientProtocol = client
         self._resolvers: ResolverRegistry = resolvers or ResolverRegistry()
 
@@ -163,14 +172,25 @@ class ConfigPipeline:
         target = ModuleTarget(profile_id=profile_id, enterprise_id=enterprise_id)
         return ConfigState.of(await load_configuration(self._client, target))
 
+    def _run(self, state: ConfigState) -> SecretRun:
+        held = as_provider(state.secrets)
+        provider = held if self._secrets is None else ChainProvider(held, self._secrets)
+        return secret_run(self._client, state.target.enterprise_id, provider)
+
     async def _read(
-        self, loaded: Loaded, documents: dict[str, Json], *, in_use: InUse
+        self,
+        loaded: Loaded,
+        documents: dict[str, Json],
+        *,
+        in_use: InUse,
+        run: SecretRun,
     ) -> tuple[Loaded, ConfigurationPlan]:
         loaded = await with_documents(self._client, loaded, documents)
         while True:
-            planned = plan_loaded(loaded, documents, in_use=in_use)
-            if not await names_for(loaded, planned):
-                return loaded, planned
+            planned = plan_loaded(loaded, documents, in_use=in_use, secrets=run)
+            if await names_for(loaded, planned) or await run.resolve():
+                continue
+            return loaded, planned
 
     async def apply(
         self, state: ConfigState, document: Json, *, at: str
@@ -185,7 +205,9 @@ class ConfigPipeline:
         except DocumentError as error:
             raise PlanRefused([of_error(_unit(at), error)]) from None
         documents = {**state.documents, at: composed}
-        loaded, planned = await self._read(state.loaded, documents, in_use="warn")
+        loaded, planned = await self._read(
+            state.loaded, documents, in_use="warn", run=self._run(state)
+        )
         refused = [f for f in refusals(planned.plan.findings) if f.unit == _unit(at)]
         if refused:
             raise PlanRefused(refused)
@@ -214,7 +236,7 @@ class ConfigPipeline:
     ) -> ConfigurationPlan:
         """The rounds from the state's units to its documents; reads what save reads."""
         _, planned = await self._read(
-            state.loaded, dict(state.documents), in_use=in_use
+            state.loaded, dict(state.documents), in_use=in_use, run=self._run(state)
         )
         return planned
 
@@ -229,11 +251,14 @@ class ConfigPipeline:
 
         async def replan() -> ConfigurationPlan:
             fresh = await load_configuration(self._client, state.target)
-            _, planned = await self._read(fresh, dict(state.documents), in_use=in_use)
+            _, planned = await self._read(
+                fresh, dict(state.documents), in_use=in_use, run=self._run(state)
+            )
             return planned
 
+        run = self._run(state)
         _, planned = await self._read(
-            state.loaded, dict(state.documents), in_use=in_use
+            state.loaded, dict(state.documents), in_use=in_use, run=run
         )
         return await send_plan(
             self._client,
@@ -241,22 +266,8 @@ class ConfigPipeline:
             planned,
             expect=expect,
             replan=replan,
-            secrets=await self._held_run(state, planned),
+            secrets=run,
         )
-
-    async def _held_run(
-        self, state: ConfigState, planned: ConfigurationPlan
-    ) -> SecretRun:
-        run = secret_run(
-            self._client, state.target.enterprise_id, as_provider(state.secrets)
-        )
-        for each in planned.plan.rounds:
-            for step in each:
-                if isinstance(step, ModuleStep):
-                    for key in reference_keys(step.data):
-                        _ = run.same(key, None)
-        _ = await run.resolve()
-        return run
 
     @staticmethod
     def revert(state: ConfigState, *, module: str) -> ConfigState:

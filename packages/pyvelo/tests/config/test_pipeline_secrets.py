@@ -1,9 +1,11 @@
+import sys
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from engine_save_support import world
 from pyvelo.client.engine_save import plan_module_document
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.config import ConfigPipeline
+from pyvelo.config.providers import CommandProvider
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.secrets import MASK
 from pyvelo.testing import MockVcoClient
@@ -117,3 +119,35 @@ async def test_no_ref_row_secret_is_in_a_module_document_plan() -> None:
     )
     assert planned.row.changed
     assert RADIUS not in repr(planned)
+
+
+async def test_a_draft_secret_and_a_provider_reference_resolve_in_one_run() -> None:
+    client = with_snmp(world())
+    provider = CommandProvider([sys.executable, "-c", "print('pw')"])
+    pipeline = ConfigPipeline(client, secrets=provider)
+    state = await pipeline.load_profile(CONFIG)
+    async with pipeline.edit(state) as draft:
+        snmp = cast("EdgeSnmp", draft.device_settings.snmp)
+        snmp.v2c.community = NEW
+    assert draft.state is not None
+    listed: Json = {"snmp": {"snmpv2c": {"communityList": [{"_secret": "k"}]}}}
+    state = await pipeline.apply(draft.state, listed, at="deviceSettings")
+    result = await pipeline.save(state)
+    assert result.ok
+    (sent,) = snmp_sent(client)
+    assert (sent["community"], sent["communityList"]) == (NEW, ["pw"])
+
+
+async def test_saving_twice_plans_nothing_the_second_time() -> None:
+    client = with_snmp(world())
+    provider = CommandProvider([sys.executable, "-c", "print('pw')"])
+    pipeline = ConfigPipeline(client, secrets=provider)
+    document: Json = {"snmp": {"snmpv2c": {"community": {"_secret": "k"}}}}
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), document, at="deviceSettings"
+    )
+    assert (await pipeline.save(state)).ok
+    again = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), document, at="deviceSettings"
+    )
+    assert (await pipeline.plan(again)).plan.rounds == ()
