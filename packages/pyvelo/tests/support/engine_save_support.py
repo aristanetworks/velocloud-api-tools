@@ -7,14 +7,26 @@ import hub_helpers
 from hub_helpers import CLUSTER, HUB_A, HUB_B
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
+from pyvelo.client.engine_save import plan_configuration_document
 from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration.profile_segments import segment_template
-from pyvelo.client.plan_send import ModuleTarget
+from pyvelo.client.plan_send import (
+    ConfigurationPlan,
+    ModuleTarget,
+    SaveResult,
+    send_plan,
+)
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
 from pyvelo.client.schemas.enterprise import NetworkSegment
+from pyvelo.config import ConfigPipeline
+from pyvelo.config.state import ConfigState
+from pyvelo.engine.contracts import ModuleStep
+from pyvelo.engine.json import Json
+from pyvelo.engine.owned import Owns
 from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
 from refs_helpers import CONFIG, QOS_ID, segment_row
 from segment_helpers import (
@@ -43,6 +55,86 @@ MODULE_IDS: Final = {
     ("profile", "QOS"): QOS_ID,
 }
 GLOBAL_NAME: Final = GLOBAL[1]
+
+
+async def _module_state(
+    client: VcoClientProtocol, target: ModuleTarget, module: str, document: Json
+) -> tuple[ConfigPipeline, ConfigState]:
+    pipeline = ConfigPipeline(client)
+    state = await (
+        pipeline.load(target.edge_id)
+        if target.edge_id is not None
+        else pipeline.load_profile(cast("int", target.profile_id))
+    )
+    return pipeline, state.with_document(module, document)
+
+
+async def plan_module(
+    client: VcoClientProtocol, target: ModuleTarget, module: str, document: Json
+) -> ConfigurationPlan:
+    pipeline, state = await _module_state(client, target, module, document)
+    return await pipeline.plan(state)
+
+
+async def save_module(
+    client: VcoClientProtocol, target: ModuleTarget, module: str, document: Json
+) -> SaveResult:
+    pipeline, state = await _module_state(client, target, module, document)
+    return await pipeline.save(state)
+
+
+async def plan_module_before(  # noqa: PLR0913 (each argument is an option of the plan)
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    module: str,
+    document: Json,
+    *,
+    before: Json,
+    resets: Owns = (),
+    enforce: bool = True,
+) -> ConfigurationPlan:
+    return await plan_configuration_document(
+        client,
+        target,
+        {module: document},
+        before={module: before},
+        resets={module: resets},
+        enforce=enforce,
+    )
+
+
+async def save_module_before(  # noqa: PLR0913 (each argument is an option of the save)
+    client: VcoClientProtocol,
+    target: ModuleTarget,
+    module: str,
+    document: Json,
+    *,
+    before: Json,
+    resets: Owns = (),
+    enforce: bool = True,
+) -> SaveResult:
+    async def plan() -> ConfigurationPlan:
+        return await plan_module_before(
+            client,
+            target,
+            module,
+            document,
+            before=before,
+            resets=resets,
+            enforce=enforce,
+        )
+
+    return await send_plan(client, target, await plan(), replan=plan)
+
+
+def module_data(planned: ConfigurationPlan, module: str) -> dict[str, Any]:
+    (step,) = [
+        step
+        for each in planned.plan.rounds
+        for step in each
+        if isinstance(step, ModuleStep) and step.module == module
+    ]
+    return cast("dict[str, Any]", step.data)
 
 
 def rule_id(letter: str) -> str:

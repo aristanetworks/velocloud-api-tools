@@ -78,6 +78,7 @@ from pyvelo.engine.objects import (
 from pyvelo.engine.objects import ROOT as OBJECTS
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import Repair
 from pyvelo.engine.requires import changes
 from pyvelo.engine.roles import ROLE_UNIT
 from pyvelo.engine.save import ConfigurationPart
@@ -118,6 +119,12 @@ class ConfigurationPlan:
     units: Mapping[str, Unit]
     configuration_id: int
     secrets: SecretRun | None = field(default=None, compare=False, repr=False)
+    repairs: Mapping[str, tuple[Repair, ...]] = field(
+        default_factory=dict[str, tuple[Repair, ...]]
+    )
+    drift: Mapping[str, tuple[Edit, ...]] = field(
+        default_factory=dict[str, tuple[Edit, ...]]
+    )
 
 
 @dataclass(frozen=True)

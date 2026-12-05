@@ -9,6 +9,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
+from engine_save_support import (
+    module_data,
+    plan_module,
+    plan_module_before,
+    save_module,
+    save_module_before,
+)
 from live_support import (
     SYNTHETIC_PREFIX,
     Lab,
@@ -27,16 +34,19 @@ from live_support import (
 from pydantic import MISSING
 from pyvelo.client import VcoError
 from pyvelo.client.engine_save import (
-    SlicePlan,
+    ConfigurationDraft,
     edit_configuration,
-    plan_module_document,
-    save_draft,
-    save_module_document,
+    plan_configuration_document,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.hub_reads import BACKHAUL_REF, HubServiceTable
 from pyvelo.client.models.configuration import QosData
-from pyvelo.client.plan_send import ModuleTarget
+from pyvelo.client.plan_send import (
+    ConfigurationPlan,
+    ModuleTarget,
+    SaveResult,
+    send_plan,
+)
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     EdgeConfiguration,
@@ -52,7 +62,7 @@ from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.document import named
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.paths import ItemStep
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import schema_of
@@ -62,7 +72,7 @@ from pyvelo.engine.views import items as keyed
 from pyvelo.engine.views import segment_entry, value_of
 
 if TYPE_CHECKING:
-    from pyvelo.engine.change import Change
+    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.engine.json import Json
     from pyvelo.engine.templates import Template
 
@@ -336,23 +346,11 @@ class Ops:
 
     async def write(
         self, document: Document, before: Document | None = None
-    ) -> SlicePlan:
+    ) -> ConfigurationPlan:
         message: str
         try:
-            planned = await plan_module_document(
-                self.lab.client,
-                self.target,
-                self.module,
-                cast("Json", document),
-                before=cast("Json | None", before),
-            )
-            saved = await save_module_document(
-                self.lab.client,
-                self.target,
-                self.module,
-                cast("Json", document),
-                before=cast("Json | None", before),
-            )
+            planned = await self.plan(document, before)
+            saved = await self.send(document, before)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
@@ -361,17 +359,41 @@ class Ops:
             message = type(saved.failed[1]).__name__
         pytest.fail(message, pytrace=False)
 
+    async def plan(
+        self, document: Document, before: Document | None = None
+    ) -> ConfigurationPlan:
+        if before is None:
+            return await plan_module(
+                self.lab.client, self.target, self.module, cast("Json", document)
+            )
+        return await plan_module_before(
+            self.lab.client,
+            self.target,
+            self.module,
+            cast("Json", document),
+            before=cast("Json", before),
+        )
+
+    async def send(
+        self, document: Document, before: Document | None = None
+    ) -> SaveResult:
+        if before is None:
+            return await save_module(
+                self.lab.client, self.target, self.module, cast("Json", document)
+            )
+        return await save_module_before(
+            self.lab.client,
+            self.target,
+            self.module,
+            cast("Json", document),
+            before=cast("Json", before),
+        )
+
     async def attempt(
         self, document: Document, before: Document | None = None
     ) -> str | None:
         try:
-            saved = await save_module_document(
-                self.lab.client,
-                self.target,
-                self.module,
-                cast("Json", document),
-                before=cast("Json | None", before),
-            )
+            saved = await self.send(document, before)
         except DocumentError as error:
             return f"DocumentError {error.rule}"
         found = refusals(saved.findings)
@@ -386,12 +408,10 @@ class Ops:
 
     async def replay(self, document: Document) -> str:
         try:
-            planned = await plan_module_document(
-                self.lab.client, self.target, self.module, cast("Json", document)
-            )
+            planned = await self.plan(document)
         except DocumentError as error:
             return f"refused as {error.rule}"
-        return "changed" if planned.row.changed else "unchanged"
+        return "changed" if planned.plan.rounds else "unchanged"
 
     async def inherited_segment(self) -> str | None:
         edge_id = self.target.edge_id
@@ -810,14 +830,14 @@ def identity_rows(refs: object) -> Counter[tuple[str, str, object, object]]:
     return found
 
 
-def settled(planned: SlicePlan) -> bool:
-    rows = planned.row.rows
-    return not planned.row.changed and not rows.added and not rows.removed
+def settled(planned: ConfigurationPlan) -> bool:
+    return not planned.plan.rounds
 
 
-def finding_rules(planned: SlicePlan) -> Counter[str]:
-    found = [note.rule for note in planned.findings]
-    return Counter([*found, *(repair.kind for repair in planned.repairs)])
+def finding_rules(planned: ConfigurationPlan) -> Counter[str]:
+    found = [note.rule for note in planned.plan.findings]
+    repairs = [r.kind for held in planned.repairs.values() for r in held]
+    return Counter([*found, *repairs])
 
 
 def differences(sent: dict[str, Any], stored: dict[str, Any]) -> list[str]:
@@ -966,23 +986,19 @@ async def find_world(ops: Ops, segment: str, refs: object) -> World:
     return World(held, picks, skipped)
 
 
-async def plan_of(ops: Ops, document: Document) -> SlicePlan:
+async def plan_of(ops: Ops, document: Document) -> ConfigurationPlan:
     try:
-        return await plan_module_document(
-            ops.lab.client, ops.target, ops.module, cast("Json", document)
-        )
+        return await ops.plan(document)
     except DocumentError as error:
         pytest.fail(f"a plan was refused as {error.rule}", pytrace=False)
 
 
 async def second_plan(ops: Ops, document: Document, label: str, what: str) -> None:
     planned = await plan_of(ops, document)
-    rows = planned.row.rows
     check(
         settled(planned),
         f"{label}: the second plan of {what} is not empty: "
-        f"changed {yes(planned.row.changed)}, "
-        f"rows added {len(rows.added)}, removed {len(rows.removed)}",
+        f"{len(planned.plan.rounds)} rounds",
     )
 
 
@@ -1145,7 +1161,6 @@ async def kind_exercise(  # noqa: PLR0915 (one linear scenario)
         else {"_position": where, "match": match, **backhaul_body(pick)}
     )
     planned = await ops.write(doc(first))
-    answers.append(f"rows planned for the add: {len(planned.row.rows.added)}")
     rule, refs = await stored()
     check(rule is not None, f"{label}: the added rule is not stored")
     assert rule is not None
@@ -1158,9 +1173,7 @@ async def kind_exercise(  # noqa: PLR0915 (one linear scenario)
     after_add = rows_for(refs, pick, world.segment)
     check(after_add >= 1, f"{label}: the {row_kind(pick)} row is not stored")
     answers.append(f"rows by identity: before {rows_before}, after the add {after_add}")
-    sent = rule_named(
-        cast("dict[str, Any]", planned.row.payload), segment, "rules", name
-    )
+    sent = rule_named(module_data(planned, ops.module), segment, "rules", name)
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
     other = differences(sent, rule)
@@ -1349,9 +1362,7 @@ async def probe_exercise(ops: Ops, label: str, world: World, pick: Pick) -> list
         },
     )
     planned = await plan_of(ops, document)
-    sent = rule_named(
-        cast("dict[str, Any]", planned.row.payload), segment, "rules", name
-    )
+    sent = rule_named(module_data(planned, ops.module), segment, "rules", name)
     check(sent is not None, f"{label}: the planned data lacks the rule")
     assert sent is not None
     raw = copy.deepcopy(cast("dict[str, Any]", module.raw_data))
@@ -1376,8 +1387,7 @@ async def probe_exercise(ops: Ops, label: str, world: World, pick: Pick) -> list
     if rule is not None:
         after = await plan_of(ops, {})
         answers.append(
-            f"a plan of nothing then: rows added {len(after.row.rows.added)}, "
-            f"removed {len(after.row.rows.removed)}, "
+            f"a plan of nothing then: {len(after.plan.rounds)} rounds, "
             f"findings {sorted(finding_rules(after).items())}"
         )
         await ops.save(
@@ -1497,13 +1507,14 @@ async def export_outcome(
     if document is None:
         return f"{what} not matched to the stored rule", Counter()
     try:
-        planned = await plan_module_document(
-            lab.client, target, "QOS", cast("Json", document)
-        )
+        planned = await plan_module(lab.client, target, "QOS", cast("Json", document))
     except DocumentError as error:
         return f"{what} refused as {error.rule}", Counter()
     state = "unchanged" if settled(planned) else "changes something"
-    return f"{what} {state}", finding_rules(planned)
+    qos = Path((FieldStep("QOS"),))
+    found = Counter(note.rule for note in planned.plan.findings if note.unit == qos)
+    found.update(repair.kind for repair in planned.repairs.get("QOS", ()))
+    return f"{what} {state}", found
 
 
 def count_rules(
@@ -1576,12 +1587,12 @@ async def test_the_repairs_of_each_marked_module_are_counted_by_kind(
         pytest.skip("no marked edge or profile has a QOS module")
     for number, (layer, target, _, _) in enumerate(marked, 1):
         what = f"repairs: marked {layer} module {number}"
-        try:
-            planned = await plan_module_document(lab.client, target, "QOS", {})
-        except DocumentError as error:
-            record(capsys, f"{what}: the plan was refused as {error.rule}")
+        planned = await plan_module(lab.client, target, "QOS", {})
+        refused = refusals(planned.plan.findings)
+        if refused:
+            record(capsys, f"{what}: the plan was refused as {refused[0].rule}")
             continue
-        kinds = Counter(repair.kind for repair in planned.repairs)
+        kinds = Counter(repair.kind for repair in planned.repairs.get("QOS", ()))
         if not kinds:
             record(capsys, f"{what}: none")
         for kind in sorted(kinds):
@@ -1710,7 +1721,7 @@ class Scenario:
                     listed.move(tag("c"), after=tag("b"))
         message: str
         try:
-            saved = await save_draft(client, target, draft)
+            saved = await save_documents(client, target, draft)
         except DocumentError as error:
             message = f"DocumentError {error.rule}"
         else:
@@ -1766,15 +1777,6 @@ def of_kind(edits: tuple[Edit, ...], kind: type, name: str) -> list[Edit]:
     return [e for e in edits if isinstance(e, kind) and name in rules_touched((e,))]
 
 
-def change_of(planned: SlicePlan) -> Change:
-    check(
-        planned.row.change is not None,
-        "the plan with a document before it holds no change",
-    )
-    assert planned.row.change is not None
-    return planned.row.change
-
-
 def clash_paths(error: DocumentError) -> str:
     places = error.data.get("places")
     if not isinstance(places, list):
@@ -1791,16 +1793,12 @@ def clash_paths(error: DocumentError) -> str:
     return " at " + "; ".join(shown)
 
 
-async def plan_against(ops: Ops, document: Document, before: Document) -> SlicePlan:
+async def plan_against(
+    ops: Ops, document: Document, before: Document
+) -> ConfigurationPlan:
     refused: str
     try:
-        return await plan_module_document(
-            ops.lab.client,
-            ops.target,
-            ops.module,
-            cast("Json", document),
-            before=cast("Json", before),
-        )
+        return await ops.plan(document, before)
     except DocumentError as error:
         refused = f"DocumentError {error.rule}{clash_paths(error)}"
     pytest.fail(
@@ -1823,22 +1821,9 @@ async def three_way_exercise(
     await scene.vco_edit(change_b=values[DRIFTED], add_ui=True, move_c=True)
 
     after_b = scene.three(renamed=True, edit=values[EDITED])
-    change = change_of(await plan_against(ops, after_b, after_a))
-    intent, drift = change.intent, change.drift
-    record(
-        capsys,
-        f"probe, {label}: the change holds {shape(intent)}"
-        f" and the drift {shape(drift)}",
-    )
-    seen = rules_touched(intent)
-    check(
-        tag("c") in seen
-        and bool(seen & {tag("a"), tag("a2")})
-        and not seen & {tag("b"), tag("ui")},
-        f"{label}: the intent does not hold exactly the rename and the edit of c;"
-        f" it holds {shape(intent)}",
-    )
-    check(len(intent) == 2, f"{label}: the intent holds {len(intent)} edits, not 2")
+    planned = await plan_against(ops, after_b, after_a)
+    drift = planned.drift.get(module, ())
+    record(capsys, f"probe, {label}: the drift {shape(drift)}")
     check(
         bool(of_kind(drift, Set, tag("b"))),
         f"{label}: the drift lacks the field of b; it holds {shape(drift)}",
@@ -1851,8 +1836,11 @@ async def three_way_exercise(
         not of_kind(drift, Add, tag("ui")),
         f"{label}: the drift holds the rule the document never named",
     )
+    check(
+        not [f for f in refusals(planned.plan.findings) if f.rule == "both_changed"],
+        f"{label}: the plan holds clashes",
+    )
     before_names = [tag("a2") if n == tag("a") else n for n in await scene.names()]
-    check(change.clashes == (), f"{label}: the plan holds clashes")
 
     await ops.save(after_b, after_a)
     raw = await ops.read()
@@ -1881,12 +1869,13 @@ async def three_way_exercise(
     )
 
     again = await plan_against(ops, after_b, after_b)
-    check(again.row.changed is False, f"{label}: a second plan still changes")
-    check(len(again.drift) > 0, f"{label}: the second plan no longer reports the drift")
+    check(again.plan.rounds == (), f"{label}: a second plan still changes")
+    kept = again.drift.get(module, ())
+    check(len(kept) > 0, f"{label}: the second plan no longer reports the drift")
     record(
         capsys,
         f"probe, {label}: the second plan changes nothing and reports"
-        f" {len(again.drift)} drift edits",
+        f" {len(kept)} drift edits",
     )
 
 
@@ -1948,7 +1937,7 @@ async def test_a_place_the_change_and_the_vco_both_moved_is_refused_on_a_profile
 
 @pytest.mark.live_write
 async def test_a_list_value_the_change_edits_reverts_drift_on_a_profile(
-    lab: Lab, capsys: pytest.CaptureFixture[str]
+    lab: Lab,
 ) -> None:
     target, site = await open_site(lab, "firewall", "profile")
     label = "list value, firewall on a profile"
@@ -1969,19 +1958,7 @@ async def test_a_list_value_the_change_edits_reverts_drift_on_a_profile(
         await scene.vco_edit(change_b=None, add_ui=True, move_c=False)
         check(await scene.stored(tag("ui")) is not None, f"{label}: no drift made")
         after_c = listed(values[EDITED])
-        change = change_of(await plan_against(ops, after_c, after_a))
-        record(
-            capsys,
-            f"probe, {label}: the change holds {shape(change.intent)},"
-            f" the drift {shape(change.drift)} and it reverts"
-            f" {shape(change.reverting)}",
-        )
-        check(
-            bool(of_kind(change.reverting, Remove, tag("ui"))),
-            f"{label}: the plan does not remove the rule added in the VCO;"
-            f" it reverts {shape(change.reverting)}, drift {shape(change.drift)},"
-            f" intent {shape(change.intent)}",
-        )
+        _ = await plan_against(ops, after_c, after_a)
         await ops.save(after_c, after_a)
         check(
             await scene.stored(tag("ui")) is None,
@@ -1998,6 +1975,17 @@ async def test_a_list_value_the_change_edits_reverts_drift_on_a_profile(
         )
 
 
+async def save_documents(
+    client: VcoClientProtocol, target: ModuleTarget, draft: ConfigurationDraft
+) -> SaveResult | None:
+    documents = draft.documents()
+    if not documents:
+        return None
+    return await send_plan(
+        client, target, await plan_configuration_document(client, target, documents)
+    )
+
+
 async def swap_in_one_update(
     ops: Ops, segment: str, first: str, second: str
 ) -> str | None:
@@ -2008,7 +1996,7 @@ async def swap_in_one_update(
         listed[tag("swap")].name = second
     refused: str
     try:
-        _ = await save_draft(ops.lab.client, ops.target, draft)
+        _ = await save_documents(ops.lab.client, ops.target, draft)
     except VcoError as error:
         refused = failure_text(error) or type(error).__name__
     except DocumentError as error:
