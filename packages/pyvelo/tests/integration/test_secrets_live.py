@@ -108,6 +108,15 @@ def encrypted_in(value: object) -> bool:
     return False
 
 
+def check_decode_allowed(result: SaveResult) -> None:
+    if result.failed is not None:
+        error = result.failed[1]
+        if isinstance(error, WritesRefusedError) and "decodeEnterpriseKey" in str(
+            error
+        ):
+            raise DecodeRefusedError
+
+
 def check_saved(result: SaveResult, label: str) -> None:
     failed = "nothing"
     if result.failed is not None:
@@ -201,10 +210,12 @@ async def remove_made(lab: Lab) -> list[str]:
     enterprise = MISSING if lab.enterprise_id is None else lab.enterprise_id
     for family, object_id in sorted(run_of(lab.client).objects):
         try:
-            if family == "service":
-                _ = await lab.client.delete_enterprise_service(
-                    DeleteEnterpriseService(id_=object_id, enterprise_id=enterprise)
-                )
+            if family != "service":
+                left.append(f"a made {family} was left")
+                continue
+            _ = await lab.client.delete_enterprise_service(
+                DeleteEnterpriseService(id_=object_id, enterprise_id=enterprise)
+            )
         except Exception as exc:  # noqa: BLE001 (every cleanup step runs; the test fails on what is left)
             code = refusal_codes(exc) if isinstance(exc, VcoOperationError) else ""
             left.append(f"deleting a {family} failed ({type(exc).__name__} {code})")
@@ -249,8 +260,13 @@ async def planned_objects(
     return planned
 
 
+class DecodeRefusedError(AssertionError):
+    pass
+
+
 @pytest.mark.live_write
 @pytest.mark.xfail(
+    raises=DecodeRefusedError,
     strict=True,
     reason="the live write guard refuses enterprise/decodeEnterpriseKey, which a save "
     "of a stored secret sends to confirm it",
@@ -271,6 +287,7 @@ async def test_radius_and_tacacs_with_references(
     try:
         planned = await planned_objects(lab, objects, provider)
         result = await send_save(lab.client, planned)
+        check_decode_allowed(result)
         check_saved(result, "radius and tacacs")
         rows = await authentication_rows(lab)
         for key, row in rows.items():

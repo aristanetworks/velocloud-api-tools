@@ -143,37 +143,41 @@ def test_no_secret_value_in_any_output(save: Save) -> None:
     finally:
         root.removeHandler(records)
         root.setLevel(before)
-    event(
-        f"references: {bool(any(reference_keys(d) for d in save.documents.values()))}"
-    )
+    event(f"references: {sum(len(reference_keys(d)) for d in save.documents.values())}")
     for text in [*texts, *records.texts]:
         assert not any(word in text for word in BANNED)
 
 
-def _converted(save: Save, flip: int) -> tuple[MockVcoClient, int, int]:
+def _converted(save: Save, flip: int) -> tuple[MockVcoClient, int, list[str]]:
     client = store_for(save)
     assert saved(client, save).failed is None
     if refusals(asyncio.run(planned_with(client, save)).plan.findings):
         reject()
-    flipped = 0
+    plains: set[str] = set()
 
     def answer(number: int, plain: str) -> str:
-        nonlocal flipped
         if (flip >> number) & 1:
-            flipped += 1
+            plains.add(plain)
             return f"FLIPPED-{number}"
         return plain
 
     total = ciphered(client, answer)
+    flipped = sorted(
+        key
+        for document in save.documents.values()
+        for key in reference_keys(document)
+        if save.held.value(key) in plains
+    )
     return client, total, flipped
 
 
-def _references_planned(planned: ConfigurationPlan) -> int:
-    return sum(
-        len(reference_keys(step.data))
+def _references_planned(planned: ConfigurationPlan) -> list[str]:
+    return sorted(
+        key
         for each in planned.plan.rounds
         for step in each
         if isinstance(step, ModuleStep)
+        for key in reference_keys(step.data)
     )
 
 
@@ -196,8 +200,8 @@ def test_equal_secrets_plan_nothing(save: Save) -> None:
 def test_each_differing_secret_is_one_set(save: Save, flip: int) -> None:
     first_plan(save)
     client, total, flipped = _converted(save, flip)
-    event(f"flipped: {min(flipped, 3)} of {min(total, 3)}")
+    event(f"flipped: {min(len(flipped), 3)} of {min(total, 3)}")
     planned = asyncio.run(planned_with(client, save))
     assert _references_planned(planned) == flipped
-    assert (planned.plan.rounds == ()) == (flipped == 0)
+    assert (planned.plan.rounds == ()) == (not flipped)
     judged()
