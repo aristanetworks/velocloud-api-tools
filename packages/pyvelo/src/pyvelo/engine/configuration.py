@@ -16,11 +16,11 @@ from pyvelo.engine.contracts import (
 from pyvelo.engine.derive import RowKey, key_of_facts, with_row_values
 from pyvelo.engine.diff import Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
-from pyvelo.engine.effective import edge_sets
+from pyvelo.engine.effective import edge_sets, effective
 from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
-from pyvelo.engine.inventory import block_view, port_members
+from pyvelo.engine.inventory import LAN, block_view, network_interfaces, port_members
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -45,11 +45,13 @@ from pyvelo.engine.segments import (
     segment_id,
     shared_segments,
 )
-from pyvelo.engine.stated import stated
+from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.validate import Sets, provided, violations
 from pyvelo.engine.validate import judge as judged
 
 DEVICE_SETTINGS: Final = "deviceSettings"
+_NETWORKS: Final = "networks"
+_INTERFACES: Final = "interfaces"
 ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
@@ -214,6 +216,9 @@ class _Planning:
         shared, found = shared_segments(payloads, stored, Scope(self.kind))
         self.findings.extend(found)
         extra: dict[str, list[Edit]] = {m: list(e) for m, e in shared.items()}
+        lists = self.network_lists(payloads.get(DEVICE_SETTINGS, ABSENT))
+        if lists:
+            extra.setdefault(DEVICE_SETTINGS, []).extend(lists)
         if self.kind != "edge":
             return extra
         for module, payload in payloads.items():
@@ -238,6 +243,58 @@ class _Planning:
                 )
                 extra.setdefault(module, []).extend((*start, *added))
         return extra
+
+    def ports_run(self, payload: Json) -> Json:
+        """The LAN whose ports this configuration runs, an edge's as it composes."""
+        if self.kind != "edge":
+            return payload.get(LAN) if is_dict(payload) else None
+        held = self.profile.get(DEVICE_SETTINGS) if self.loaded else None
+        model = self.facts.models.get(self.configuration_id)
+        ran = effective(_root(DEVICE_SETTINGS), payload, held, model).value
+        return ran.get(LAN) if is_dict(ran) else None
+
+    def network_lists(self, payload: Value) -> list[Edit]:
+        """Each written network's interface list as the VCO rebuilds it."""
+        unit = self.units.get(DEVICE_SETTINGS)
+        if unit is None or isinstance(payload, Absent) or not is_dict(payload):
+            return []
+        if payload == self.bases.get(DEVICE_SETTINGS, unit.raw):
+            return []
+        lan = payload.get(LAN)
+        networks = lan.get(_NETWORKS) if is_dict(lan) else None
+        ran = self.ports_run(payload)
+        ports = ran.get(_INTERFACES) if is_dict(ran) else None
+        if not is_list(networks) or not is_list(ports) or not ports:
+            return []
+        wanted = network_interfaces(ran)
+        places: StatedPlaces | None = None
+        edits: list[Edit] = []
+        for network in networks:
+            if not is_dict(network) or network.get("disabled") is True:
+                continue
+            vlan = network.get("vlanId")
+            if type(vlan) is not int:
+                continue
+            want: list[Json] = list(wanted.get(vlan, []))
+            have = network.get(_INTERFACES, ABSENT)
+            if have == want:
+                continue
+            item = Path((FieldStep(LAN), FieldStep(_NETWORKS), ItemStep(vlan)))
+            path = item.child(FieldStep(_INTERFACES))
+            if places is None:
+                places = stated(
+                    _root(DEVICE_SETTINGS),
+                    self.documents.get(DEVICE_SETTINGS, {}),
+                    unit.raw,
+                    Scope(self.kind, DEVICE_SETTINGS),
+                )
+            if path in places.places or (
+                item in places.new_items and not isinstance(have, Absent)
+            ):
+                self.findings.append(_list_stated(path, vlan, want))
+            else:
+                edits.append(Set(path, have, want))
+        return edits
 
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
@@ -304,6 +361,24 @@ class _Planning:
         fix = repair_document(root, found)
         reading = read_document(root, fix, payload, ctx=ctx)
         return list(plan_edits(root, payload, reading, ctx.scope))
+
+
+def _list_stated(path: Path, vlan: int, ports: list[Json]) -> Finding:
+    names = ", ".join(str(p) for p in ports) or "none"
+    why = (
+        "the VCO rebuilds a network's interface list from its ports' VLANs on every "
+        f"write, so a stated list that differs is overwritten without notice; the "
+        f"ports on VLAN {vlan} are {names}; leave the list out, or change the VLANs "
+        "of the ports instead"
+    )
+    data: dict[str, Json] = {"ports": ports, "why": why}
+    return Finding(
+        _unit_path(DEVICE_SETTINGS),
+        path,
+        "network_interfaces_follow_ports",
+        "refusal",
+        data,
+    )
 
 
 def _bases(

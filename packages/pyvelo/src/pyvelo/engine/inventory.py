@@ -3,7 +3,7 @@
 from typing import Final
 
 from pyvelo.client.models.configuration.device_settings import families
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.validate import PORT, Sets
 
 MODELS: Final = "models"
@@ -43,3 +43,19 @@ def port_members(model: str | None) -> Sets:
         return {}
     names = (*(p.name for p in families.ports(family)), *families.also_stored(family))
     return {(PORT, None): frozenset(n.lower() for n in names)}
+
+
+def network_interfaces(lan: Json) -> dict[int, list[str]]:
+    """Each VLAN ID to the names of the enabled ports whose ``vlanIds`` hold it."""
+    ports = lan.get(LAN_LISTS[0]) if is_dict(lan) else None
+    found: dict[int, list[str]] = {}
+    for port in ports if is_list(ports) else []:
+        if not is_dict(port) or port.get("disabled") is True:
+            continue
+        name, vlans = port.get("name"), port.get("vlanIds")
+        if not isinstance(name, str) or not is_list(vlans):
+            continue
+        for vlan in vlans:
+            if type(vlan) is int:
+                found.setdefault(vlan, []).append(name)
+    return found
