@@ -437,6 +437,8 @@ def test_a_rule_naming_a_profile_vlan_the_edge_runs_is_one_write() -> None:
 GOLD: Final = "00000000-0000-4000-8000-0000000000c1"
 SILVER: Final = "00000000-0000-4000-8000-0000000000c2"
 LINK: Final = "00000000-0000-4000-8000-0000000000a1"
+BRONZE: Final = "00000000-0000-4000-8000-0000000000c3"
+OTHER_LINK: Final = "00000000-0000-4000-8000-0000000000a2"
 
 
 def _class(name: str, class_id: str) -> Raw:
@@ -531,3 +533,60 @@ def test_a_profile_rule_naming_a_class_is_refused_as_profiles_hold_no_links() ->
         profile=None,
     )
     assert _refused_rules(plan) == ["reference_unknown"]
+
+
+def _two_links(on_first: Raw, on_other: Raw, qos: list[Raw] | None = None) -> Raw:
+    wan = _wan(on_first)
+    other = {
+        **wan["links"][0],
+        "logicalId": "logical-Cable",
+        "internalId": OTHER_LINK,
+        "name": "Cable",
+        "interfaces": ["GE4"],
+        "classesOfService": {"classesOfService": [on_other]},
+    }
+    return {**_edge(qos=qos), "WAN": {"links": [*wan["links"], other], "networks": []}}
+
+
+def _add_rule(link: str, class_id: str) -> Raw:
+    action = {"linkInternalLogicalId": link, "linkCosLogicalId": class_id}
+    rule = _qos_rule(action={"edge2CloudRouteAction": action})
+    return {"segments": {SEGMENT: {"rules": {"Via": {"_op": "add", **rule}}}}}
+
+
+def test_a_rule_naming_a_class_of_another_link_than_its_own_is_refused() -> None:
+    plan = _plan(
+        stored=_two_links(_class("Gold", GOLD), _class("Silver", SILVER)),
+        documents={"QOS": _add_rule(LINK, SILVER)},
+    )
+    assert _refused_rules(plan) == ["reference_unknown"]
+
+
+def test_a_rule_naming_a_class_of_its_chosen_link_is_one_qos_write() -> None:
+    plan = _plan(
+        stored=_two_links(_class("Gold", GOLD), _class("Silver", SILVER)),
+        documents={"QOS": _add_rule(OTHER_LINK, SILVER)},
+    )
+    assert _rounds(plan) == [["QOS"]]
+
+
+def test_a_rule_on_the_auto_link_naming_a_class_of_any_link_is_one_qos_write() -> None:
+    plan = _plan(
+        stored=_two_links(_class("Gold", GOLD), _class("Silver", SILVER)),
+        documents={"QOS": _add_rule("auto", SILVER)},
+    )
+    assert _rounds(plan) == [["QOS"]]
+
+
+def test_a_class_added_on_the_chosen_link_goes_a_round_before_the_rule() -> None:
+    added = {"Silver": {"_op": "add", **_class("Silver", SILVER)}}
+    plan = _plan(
+        stored=_two_links(_class("Gold", GOLD), _class("Bronze", BRONZE)),
+        documents={
+            "WAN": {
+                "links": {"Cable": {"classesOfService": {"classesOfService": added}}}
+            },
+            "QOS": _add_rule(OTHER_LINK, SILVER),
+        },
+    )
+    assert _rounds(plan) == [["WAN"], ["QOS"]]

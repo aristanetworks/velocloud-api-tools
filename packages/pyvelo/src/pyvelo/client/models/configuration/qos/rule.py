@@ -192,7 +192,14 @@ class RouteAction(VcoModel):
     wan_link: Annotated[str, Alias("wanlink")] = "auto"
     wan_link_name: str = ""
     link_cos_logical_id: Annotated[
-        uuid.UUID | None, rules.RefersTo("link_class", none=(None,))
+        uuid.UUID | None,
+        rules.RefersTo(
+            "link_class",
+            none=(None,),
+            beside="linkInternalLogicalId",
+            beside_none=("auto",),
+            beside_first=True,
+        ),
     ] = None
     link_outer_dscp_tag: str | None = None
     link_inner_dscp_tag: str | None = None

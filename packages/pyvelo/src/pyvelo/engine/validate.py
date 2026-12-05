@@ -283,23 +283,28 @@ def _reaches(node: Node) -> bool:
     )
 
 
-def _beside(refers: RefersTo, within: _Within) -> int | None:
+def _beside(refers: RefersTo, within: _Within) -> str | int | None:
     if refers.beside is None or not within.holders:
         return None
     held = within.holders[-1].get(refers.beside)
-    if isinstance(held, bool) or not isinstance(held, int) or held == -1:
+    if isinstance(held, bool) or not isinstance(held, str | int):
         return None
-    return held
+    return None if held in refers.beside_none else held
 
 
-def _paired(value: Json, beside: int | None) -> Json:
-    return value if beside is None else f"{value}:{beside}"
+def _paired(refers: RefersTo, value: Json, beside: str | int | None) -> Json:
+    if beside is None:
+        return value
+    return f"{beside}:{value}" if refers.beside_first else f"{value}:{beside}"
 
 
 def _under(provides: Provides, within: _Within) -> str | int | None:
     if provides.under is None or not within.holders:
         return None
-    held = within.holders[-1].get(provides.under)
+    held = next(
+        (h[provides.under] for h in reversed(within.holders) if provides.under in h),
+        None,
+    )
     if isinstance(held, bool) or not isinstance(held, str | int):
         return None
     return held
@@ -627,7 +632,7 @@ class _Walk:
         beside = _beside(refers, within)
         in_use = not self.unused
         self.pending.extend(
-            _Pending(at, refers, _paired(value, beside), segment, in_use=in_use)
+            _Pending(at, refers, _paired(refers, value, beside), segment, in_use=in_use)
             for at, value in values
             if value is not None and value not in refers.none
         )

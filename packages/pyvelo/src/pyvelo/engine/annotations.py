@@ -165,6 +165,8 @@ class RefersTo:
     scope: str | None = None
     segment_at: str | None = None
     beside: str | None = None
+    beside_none: tuple[Json, ...] = (-1,)
+    beside_first: bool = False
     at: str | None = None
     if_loaded: bool = False
     refused_if_stated: bool = False
