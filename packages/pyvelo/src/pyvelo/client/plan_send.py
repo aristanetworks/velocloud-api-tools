@@ -92,6 +92,7 @@ from pyvelo.engine.secrets import (
     is_mask,
     masked,
     reference_key,
+    reference_keys,
 )
 
 
@@ -1032,6 +1033,26 @@ async def _send_rounds(
     )
 
 
+def _module_summary(
+    module: str, stored: Json, data: Json, scope: Scope
+) -> tuple[tuple[Edit, ...], tuple[str, ...]]:
+    """The edits from *stored* to *data* with secrets masked, and the keys written."""
+    root = _root(module)
+    edits = diff(root, masked(root, stored, scope), masked(root, data, scope), scope)
+    return edits, reference_keys(data)
+
+
+def _row_summary(kind: str, row: Json) -> tuple[Json, tuple[str, ...]]:
+    """*row* with its secrets masked, and the keys of the secrets it writes."""
+    return masked(row_schema(kind), row, Scope()), reference_keys(row)
+
+
+def _masked_data(kind: str, row: dict[str, Json]) -> Json:
+    """The data of a stored *row* with its secrets masked."""
+    shown = masked(row_schema(kind), row, Scope())
+    return shown.get("data") if is_dict(shown) else None
+
+
 def _summary(
     planned: ConfigurationPlan, layer: Literal["edge", "profile"]
 ) -> list[tuple[str, object]]:
@@ -1042,7 +1063,9 @@ def _summary(
             found.append((ROLE_UNIT, (step.method, step.params, step.key, step.enable)))
             continue
         scope = Scope(layer, step.module)
-        edits = diff(_root(step.module), data.get(step.module, {}), step.data, scope)
+        edits = _module_summary(
+            step.module, data.get(step.module, {}), step.data, scope
+        )
         data[step.module] = step.data
         found.append((step.module, (step.insert, edits, step.refs)))
     return found
@@ -1170,7 +1193,8 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 about = (step.method, step.params, step.key, step.enable)
                 found.append((ROLE_UNIT, about))
             case ObjectStep():
-                found.append((step.unit, (step.op, step.id, step.row)))
+                row = _row_summary(step.kind, step.row)
+                found.append((step.unit, (step.op, step.id, row)))
             case CreateStep():
                 found.append((step.unit, (step.op, step.params)))
             case ModuleStep():
@@ -1179,7 +1203,9 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 layer = "profile" if part is None else part.layer
                 scope = Scope(layer, step.module)
                 key = (config, step.module)
-                edits = diff(_root(step.module), data.get(key, {}), step.data, scope)
+                edits = _module_summary(
+                    step.module, data.get(key, {}), step.data, scope
+                )
                 data[key] = step.data
                 found.append((_unit_name(step), (step.insert, edits, step.refs)))
     return found
@@ -1217,7 +1243,9 @@ async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list
                 held is None
                 or found is None
                 or found.get("version") != held.get("version")
-                or not same_json(found.get("data"), held.get("data"))
+                or not same_json(
+                    _masked_data(step.kind, found), _masked_data(step.kind, held)
+                )
             ):
                 changed.append(step.unit)
         elif step.op == "insert" and is_dict(step.row):
