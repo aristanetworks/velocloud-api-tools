@@ -5,8 +5,10 @@ from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.paths import FieldStep, Path, render
 from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry, qos_entry
 
 type Raw = dict[str, Any]
@@ -336,15 +338,6 @@ def _profile_with(
     return {"deviceSettings": settings}
 
 
-def test_an_edge_dropping_its_own_vlan_its_profile_also_has_keeps_the_rule() -> None:
-    plan = _plan(
-        stored=_edge(vlans=[20, 30], firewall=_matching(svlan=20)),
-        documents={"deviceSettings": _drop_vlan(20)},
-        profile=_profile_with(networks=[_network(20)]),
-    )
-    assert _rounds(plan) == [["deviceSettings"]]
-
-
 def test_an_edge_dropping_a_subinterface_its_profile_also_has_keeps_the_route() -> None:
     subinterface = {"subinterfaceId": 10, "segmentId": -1, "vlanId": None}
     block = {
@@ -378,3 +371,64 @@ def test_an_edge_dropping_a_port_row_its_profile_also_has_keeps_the_rule() -> No
         ),
     )
     assert _rounds(plan) == [["deviceSettings"]]
+
+
+def test_an_edge_dropping_a_network_its_selector_names_is_refused_although_the_profile_holds_it() -> (  # noqa: E501 (a test's name)
+    None
+):
+    plan = _plan(
+        stored=_edge(vlans=[20, 30], firewall=_matching(svlan=20)),
+        documents={"deviceSettings": _drop_vlan(20)},
+        profile=_profile_with(networks=[_network(20)]),
+    )
+    (found,) = refusals(plan.findings)
+    assert (found.rule, found.data) == (
+        "reference_unknown",
+        {"set": "vlan", "value": 20},
+    )
+    assert found.unit == Path((FieldStep("firewall"),))
+    rendered = render(found.path, schema_of(MODULE_ROOTS["firewall"]), "wire")
+    assert rendered == 'segments["Global Segment"].outbound[Match].match.svlan'
+
+
+def _without_networks(stored: Raw) -> Raw:
+    del stored["deviceSettings"]["lan"]["networks"]
+    return stored
+
+
+def test_a_profile_vlan_hidden_by_an_edge_list_waits_for_the_rule_naming_it() -> None:
+    plan = _plan(
+        stored=_without_networks(_edge(firewall=_matching(svlan=20))),
+        documents={"deviceSettings": _add_vlan(10), "firewall": _drop_firewall_rule()},
+        profile=_profile_with(networks=[_network(20)]),
+    )
+    assert _rounds(plan) == [["firewall"], ["deviceSettings"]]
+
+
+def test_a_profile_subinterface_an_edge_stops_hiding_goes_before_its_route() -> None:
+    stored = _edge(subinterfaces={"GE3": [10]})
+    stored["deviceSettings"]["routedInterfaces"][0]["override"] = True
+    subinterface = {"subinterfaceId": 20, "segmentId": -1, "vlanId": None}
+    block = {
+        "routedInterfaces": [{"name": "GE3", "subinterfaces": [subinterface]}],
+        "lan": {"interfaces": []},
+    }
+    (rule,) = _route_via("GE3", 20)
+    plan = _plan(
+        stored=stored,
+        documents={
+            "deviceSettings": {"routedInterfaces": {"GE3": {"override": False}}},
+            "QOS": {"segments": {SEGMENT: {"rules": {"Via": {"_op": "add", **rule}}}}},
+        },
+        profile=_profile_with(block=block),
+    )
+    assert _rounds(plan) == [["deviceSettings"], ["QOS"]]
+
+
+def test_a_rule_naming_a_profile_vlan_the_edge_runs_is_one_write() -> None:
+    plan = _plan(
+        stored=_without_networks(_edge()),
+        documents={"firewall": _add_firewall_rule(svlan=20)},
+        profile=_profile_with(networks=[_network(20)]),
+    )
+    assert _rounds(plan) == [["firewall"]]

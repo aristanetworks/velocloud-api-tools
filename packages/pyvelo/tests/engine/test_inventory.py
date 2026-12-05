@@ -2,6 +2,7 @@ from dataclasses import replace
 from typing import Any, Final
 
 from pyvelo.engine.configuration import Unit, plan_configuration, profile_sets
+from pyvelo.engine.effective import edge_sets
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.inventory import block_view, port_members
 from pyvelo.engine.json import ABSENT, Json
@@ -256,3 +257,62 @@ def test_a_wired_lan_row_names_a_port_and_a_wireless_one_does_not() -> None:
 def test_a_pair_referrer_without_its_sibling_names_the_interface() -> None:
     sets = provided(DS, _ds(routed=[_ge("GE3")]), EDGE)
     assert violations(QOS, _route_via("GE3", None), EDGE_QOS, sets, stored=ABSENT) == ()
+
+
+def _net(vlan: int) -> dict[str, Json]:
+    return {"vlanId": vlan, "segmentId": 0, "interfaces": ["LAN1"]}
+
+
+def _settings(**held: Json) -> dict[str, Json]:
+    return {"segments": [_segment(0)], **held}
+
+
+def test_an_edge_holding_its_own_networks_does_not_provide_the_profiles_other_vlans() -> (  # noqa: E501 (a test's name)
+    None
+):
+    profile = _settings(
+        lan={"interfaces": [{"name": "LAN1"}], "networks": [_net(10), _net(20)]}
+    )
+    edge = _settings(lan={"networks": [_net(10)]})
+    vlans = edge_sets(DS, edge, profile, "edge510")[("vlan", None)]
+    assert vlans == {10}
+
+
+def test_a_vlan_only_the_edge_holds_is_provided_whatever_the_block_holds() -> None:
+    edge = _settings(lan={"networks": [_net(40)]})
+    blocks: list[Json] = [
+        {"routedInterfaces": [], "lan": {"networks": [_net(30)]}},
+        {"routedInterfaces": [], "lan": {"networks": None}},
+        None,
+    ]
+    for block in blocks:
+        profile = _settings(lan={"networks": [_net(20)]}, models={"edge510": block})
+        assert edge_sets(DS, edge, profile, "edge510")[("vlan", None)] == {40}
+
+
+def test_an_edge_with_an_unknown_model_keeps_its_own_sets() -> None:
+    profile = _models(edge510=["LAN1"], edge6X0=["LAN7"])
+    edge = _settings(routedInterfaces=[_ge("GE9")], lan={"networks": [_net(40)]})
+    for model in ("edge9999", None):
+        sets = edge_sets(DS, edge, profile, model)
+        assert {"ge9", "lan1", "lan7"} <= sets[("interface", None)]
+        assert sets[("source_interface", None)] == {"ge9"}
+        assert sets[("vlan", None)] == {40}
+
+
+def test_an_edge_with_no_profile_provides_its_own_sets() -> None:
+    edge = _settings(
+        routedInterfaces=[_ge("GE3", subinterfaces=[10])],
+        loopbackInterfaces={"LO1": {"segmentId": 0, "cidrIp": "10.0.0.1"}},
+        lan={"interfaces": [{"name": "LAN2"}], "networks": [_net(40)]},
+    )
+    assert edge_sets(DS, edge, None, "edge510") == provided(DS, edge, EDGE)
+
+
+def test_a_set_the_view_drops_keeps_its_stored_members() -> None:
+    unused = _segment(1, bgp={"filters": [{"id": "F1", "name": "F1", "rules": []}]})
+    profile = _settings(segments=[_segment(0), unused])
+    sets = edge_sets(DS, _settings(), profile, "edge510")
+    assert sets[("segment", None)] == {0, 1}
+    assert sets[("segment_name", None)] == {"s0", "s1"}
+    assert sets[("bgp_filter", 1)] == {"f1"}

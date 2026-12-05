@@ -7,7 +7,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.core.base import VcoModel
 from pyvelo.engine.annotations import Related, UsedOnlyWhen
-from pyvelo.engine.configuration import judge_save, profile_sets
+from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.document import Context, read_document
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.layers import misplaced
@@ -188,7 +188,7 @@ def test_an_edge_save_judges_against_its_profiles_areas() -> None:
     stored = {"deviceSettings": _edge(routed={"enabled": False, "area": [0]})}
     ends = {"deviceSettings": _edge(routed={"enabled": True, "area": [9]})}
     profile = {"deviceSettings": _ds(profile_areas={0: [1]})}
-    found = judge_save("edge", stored, ends, profile_sets(profile))
+    found = judge_save("edge", stored, ends, profile)
     assert [(f.rule, f.severity) for f in found] == [("reference_unknown", "refusal")]
     assert judge_save("edge", stored, ends) == ()
 
@@ -197,7 +197,7 @@ def test_an_edge_save_naming_an_area_of_a_profile_with_none_is_refused() -> None
     stored = {"deviceSettings": _edge(routed={"enabled": False, "area": [0]})}
     ends = {"deviceSettings": _edge(routed={"enabled": True, "area": [5]})}
     profile = {"deviceSettings": _ds(profile_areas={0: []})}
-    found = judge_save("edge", stored, ends, profile_sets(profile))
+    found = judge_save("edge", stored, ends, profile)
     assert [(f.rule, f.severity) for f in found] == [("reference_unknown", "refusal")]
     assert judge_save("edge", stored, ends) == ()
 

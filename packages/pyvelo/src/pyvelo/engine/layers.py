@@ -267,12 +267,17 @@ def _display_default(field: Field, scope: Scope) -> Value:
     return default_of(field, Scope("profile", scope.module))
 
 
-def runs_with(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
+def runs_source(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
+    """The value the field runs with, its flag kept."""
     if runs_local(field, edge):
-        return _without_flag(field, edge)
+        return copy_json(edge)
     if not isinstance(profile, Absent):
-        return _without_flag(field, profile)
-    return _without_flag(field, _display_default(field, scope))
+        return copy_json(profile)
+    return copy_json(_display_default(field, scope))
+
+
+def runs_with(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
+    return _without_flag(field, runs_source(field, edge, profile, scope))
 
 
 def inherit(field: Field, edge: Value) -> Value:

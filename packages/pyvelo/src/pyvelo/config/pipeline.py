@@ -4,7 +4,9 @@ import contextlib
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
-from typing import Literal, final
+from typing import Literal, cast, final
+
+from pydantic import MISSING
 
 from pyvelo.client.engine_save import (
     ConfigurationDraft,
@@ -14,6 +16,7 @@ from pyvelo.client.engine_save import (
     plan_loaded,
     with_documents,
 )
+from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -21,13 +24,16 @@ from pyvelo.client.plan_send import (
     send_plan,
 )
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
 from pyvelo.engine.compose import compose
+from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
+from pyvelo.engine.effective import compare_effective
 from pyvelo.engine.findings import PlanRefused, of_error, refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
@@ -111,6 +117,36 @@ class ConfigPipeline:
         )
         target = ModuleTarget(edge_id=edge_id, enterprise_id=enterprise_id)
         return ConfigState.of(await load_configuration(self._client, target))
+
+    async def compare_effective(
+        self, edge: int | str, *, enterprise_id: int | None = None
+    ) -> tuple[Edit, ...]:
+        """The edits that turn an edge's effective settings into the VCO's composed."""
+        state = await self.load(edge, enterprise_id=enterprise_id)
+        loaded = state.loaded
+        request = GetEdgeConfigurationModules(
+            edge_id=cast("int", loaded.target.edge_id),
+            modules=[ConfigurationModuleName.DEVICE_SETTINGS],
+            enterprise_id=MISSING if enterprise_id is None else enterprise_id,
+        )
+        modules = await self._client.get_edge_configuration_modules(request)
+        read = modules.device_settings
+        raw = None if read is None or read is MISSING else read.raw_data
+        if raw is None or raw is MISSING:
+            raise LookupError(
+                f"the VCO returned no composed device settings for edge {edge!r}, so"
+                " nothing was compared: check the edge is activated and has a"
+                " configuration, then compare again"
+            )
+        held = loaded.units.get("deviceSettings")
+        inherited = (loaded.profile_units or {}).get("deviceSettings")
+        return compare_effective(
+            schema_of(MODULE_ROOTS["deviceSettings"]),
+            {} if held is None else held.raw,
+            None if inherited is None else inherited.raw,
+            cast("Json", raw),
+            loaded.facts.models.get(loaded.configuration_id),
+        )
 
     async def load_profile(
         self, profile: int | str, *, enterprise_id: int | None = None

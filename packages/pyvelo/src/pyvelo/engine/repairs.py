@@ -398,13 +398,21 @@ def _missing_items(
 
 
 def _broken_rules(
-    root: Object, stored: Json, scope: Scope, inherited: Sets | None
+    root: Object, stored: Json, scope: Scope, sets: Sets | None
 ) -> list[Repair]:
     held = stored if is_dict(stored) else ABSENT
     found: list[Repair] = []
-    sets = inherited or {}
-    held_now = violations(root, stored, scope, sets, stored=held, whole=False)
-    unread = scope.layer == "edge" and inherited is None
+    edge = scope.layer == "edge"
+    held_now = violations(
+        root,
+        stored,
+        scope,
+        sets or {},
+        stored=held,
+        whole=False,
+        complete=edge and sets is not None,
+    )
+    unread = edge and sets is None
     for broken in (*held_now, *fixed_repeats(root, stored, scope)):
         if unread and broken.rule == "reference_unknown":
             continue
@@ -431,9 +439,9 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
     names: NameLookup | None = None,
     *,
     conditional_backhaul: Mapping[int, bool] | None = None,
-    inherited: Sets | None = None,
+    sets: Sets | None = None,
 ) -> tuple[Repair, ...]:
-    """The repairs a stored module needs; an edge's references need its *inherited*."""
+    """The repairs a stored module needs; an edge's references need the sets it runs."""
     walk = _Walk(scope, names)
     for row in TABLE:
         if row.module == scope.module and row.layer in {"both", scope.layer}:
@@ -443,7 +451,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
         *(
-            _broken_rules(root, stored, scope, inherited)
+            _broken_rules(root, stored, scope, sets)
             if scope.module in RULE_REPAIRS
             else ()
         ),
