@@ -239,13 +239,19 @@ class SaveResult:
             self.failed is None
             and not self.not_sent
             and not self.lost
+            and not self.reference_losses
             and not refusals(self.findings)
         )
 
     @property
-    def lost(self) -> Mapping[str, tuple[Edit | ReferenceLoss, ...]]:
-        """The changes the VCO did not store, by unit as ``stale`` names it."""
-        return self._by_unit(lambda checked: (*checked.lost, *checked.reference_losses))
+    def lost(self) -> Mapping[str, tuple[Edit, ...]]:
+        """The data edits the VCO did not store, by unit as ``stale`` names it."""
+        return self._by_unit(lambda checked: checked.lost)
+
+    @property
+    def reference_losses(self) -> Mapping[str, tuple[ReferenceLoss, ...]]:
+        """Unconfirmed reference changes by unit. Retry using the original document."""
+        return self._by_unit(lambda checked: checked.reference_losses)
 
     @property
     def server_changes(self) -> Mapping[str, tuple[Edit, ...]]:
@@ -256,7 +262,7 @@ class SaveResult:
     def redo(self) -> Mapping[str, Json]:
         """For each module with lost data edits, the document that makes them again."""
         found: dict[str, Json] = {}
-        for unit, lost in self._by_unit(lambda checked: checked.lost).items():
+        for unit, lost in self.lost.items():
             done = next(
                 (
                     s
@@ -465,21 +471,38 @@ def _row(module: AnyStoredModule) -> Json:
 class _RefChange:
     added: frozenset[WriteRefKey]
     removed: frozenset[WriteRefKey]
+    held: frozenset[WriteRefKey]
+
+    @property
+    def ambiguous(self) -> bool:
+        return any(
+            _possible_ref(wanted, actual)
+            for wanted in (self.added | self.removed) - self.held
+            for actual in self.held
+        )
+
+
+def _possible_ref(a: WriteRefKey, b: WriteRefKey) -> bool:
+    return all(
+        left == right or left is None or right is None or type(left) is not type(right)
+        for left, right in zip(a, b, strict=True)
+    )
 
 
 def _ref_changes(
-    before: Mapping[str, Json], sent: Json, layer: str
+    before: Mapping[str, Json], sent: Json, stored: Mapping[str, Json], layer: str
 ) -> dict[str, _RefChange]:
     if not is_dict(sent):
         return {}
     found: dict[str, _RefChange] = {}
     for name in sorted(before.keys() | sent.keys()):
-        old = write_ref_keys(name, before.get(name), layer)
-        new = write_ref_keys(name, sent.get(name), layer)
+        old, new, held = write_ref_keys(
+            name, layer, before.get(name), sent.get(name), stored.get(name)
+        )
         added = new - old
         removed = frozenset() if name in APPEND_ONLY_REF_NAMES else old - new
         if added or removed:
-            found[name] = _RefChange(added, removed)
+            found[name] = _RefChange(added, removed, held)
     return found
 
 
@@ -488,16 +511,15 @@ def _refs_in(row: Json) -> dict[str, Json]:
     return refs if is_dict(refs) else {}
 
 
-def _ref_losses(
-    changes: Mapping[str, _RefChange], stored: Mapping[str, Json], layer: str
-) -> tuple[ReferenceLoss, ...]:
+def _ref_losses(changes: Mapping[str, _RefChange]) -> tuple[ReferenceLoss, ...]:
     found: list[ReferenceLoss] = []
     for name, change in changes.items():
-        held = write_ref_keys(name, stored.get(name), layer)
         path = Path((FieldStep("refs"), FieldStep(name)))
-        if change.added - held:
+        if change.added - change.held:
             found.append(ReferenceLoss(path, "add"))
-        if change.removed & held:
+        if any(
+            _possible_ref(old, held) for old in change.removed for held in change.held
+        ):
             found.append(ReferenceLoss(path, "remove"))
     return tuple(found)
 
@@ -684,11 +706,16 @@ class _Sender:
             row = await self.update(part, step, data, (module_id, version), refs)
         key = (part.configuration_id, step.module)
         before_refs = self.refs.get(key, part.units[step.module].refs)
-        ref_changes = _ref_changes(before_refs, refs, part.layer)
-        read_refs = bool(ref_changes.keys() - _refs_in(row).keys())
+        stored_refs = _refs_in(row)
+        ref_changes = _ref_changes(before_refs, refs, stored_refs, part.layer)
+        read_refs = bool(ref_changes.keys() - stored_refs.keys()) or any(
+            change.ambiguous for change in ref_changes.values()
+        )
         if read_refs:
-            stored_id = row.get("id") if is_dict(row) else module_id
+            stored_id = row.get("id") if step.insert and is_dict(row) else module_id
             row = await self.read_back_refs(part, step.module, stored_id)
+            stored_refs = _refs_in(row)
+            ref_changes = _ref_changes(before_refs, refs, stored_refs, part.layer)
         sent_version = version
         version = row.get("version") if is_dict(row) else None
         held = self.read.get(part.configuration_id)
@@ -714,10 +741,7 @@ class _Sender:
                 sent_version if isinstance(sent_version, str) else "",
                 "the VCO answered with the module unchanged",
             )
-        stored_refs = _refs_in(row)
-        checked = replace(
-            checked, reference_losses=_ref_losses(ref_changes, stored_refs, part.layer)
-        )
+        checked = replace(checked, reference_losses=_ref_losses(ref_changes))
         self.refs[key] = stored_refs if read_refs else {**before_refs, **stored_refs}
         self.data[key] = stored
         self.versions[number] = version
@@ -763,6 +787,10 @@ class _Sender:
         except httpx.TimeoutException:
             answer = None
         row = None if answer is None else _row(answer)
+        if is_dict(row) and (
+            row.get("id") != module_id or row.get("name") != step.module
+        ):
+            return await self.read_back_refs(part, step.module, module_id)
         if (
             not is_dict(row)
             or "data" not in row
@@ -810,6 +838,7 @@ class _Sender:
         raise LookupError(f"the {module} module {module_id} was not read back")
 
     async def read_back_refs(self, part: _Part, module: str, module_id: Json) -> Json:
+        self.was_read = True
         request = GetConfiguration(
             id_=part.configuration_id,
             enterprise_id=part.enterprise_id,

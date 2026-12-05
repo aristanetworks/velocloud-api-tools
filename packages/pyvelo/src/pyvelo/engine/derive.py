@@ -343,37 +343,67 @@ def _rows(held: Json | None) -> list[Json]:
     return list(held) if is_list(held) else [held]
 
 
-type WriteRefKey = tuple[str | int, str | int | None]
+type _RefId = str | int | None
+type WriteRefKey = tuple[_RefId, _RefId]
 
 
-def write_ref_keys(name: str, held: Json, layer: str) -> frozenset[WriteRefKey]:
-    """Keys of ref rows as sent or read, ignoring server-populated row metadata."""
+def _ref_id(value: Value) -> _RefId:
+    found = _text(value)
+    if found is None:
+        return None
+    text, number = found
+    return text if number is None else number
+
+
+def _write_ref_ids(row: Json, declared: RefRow) -> tuple[WriteRefKey, WriteRefKey]:
+    if not is_dict(row):
+        return (None, None), (None, None)
+    target = _ref_id(row.get("enterpriseObjectId"))
+    logical = _ref_id(_at(row, declared.row or "logicalId"))
+    if not _scoped(declared):
+        return (target, logical), (None, None)
+    return (target, logical), (
+        _ref_id(row.get("segmentObjectId")),
+        _ref_id(row.get("segmentLogicalId")),
+    )
+
+
+def _ref_aliases(ids: Iterator[WriteRefKey]) -> dict[str | int, str | int]:
+    found: dict[str | int, str | int] = {}
+    for object_id, logical in ids:
+        if object_id is not None and logical is not None:
+            _ = found.setdefault(logical, object_id)
+    return found
+
+
+def _canonical_ref_id(
+    ids: WriteRefKey, aliases: Mapping[str | int, str | int]
+) -> _RefId:
+    object_id, logical = ids
+    if object_id is not None or logical is None:
+        return object_id
+    return aliases.get(logical, logical)
+
+
+def write_ref_keys(
+    name: str, layer: str, *snapshots: Json
+) -> tuple[frozenset[WriteRefKey], ...]:
+    """Identity keys for each snapshot, sharing aliases for this reference name."""
     declared = declaration(name)
     if name in UNSENT_REFS or not _at_level(declared, layer):
-        return frozenset()
-    found: set[WriteRefKey] = set()
-    for row in _rows(held):
-        if not is_dict(row):
-            continue
-        # Writes identify the referent by object ID, including IDs bound to an
-        # earlier step's answer. Stored rows can also carry the declared key.
-        target = row.get("enterpriseObjectId")
-        if type(target) is not int:
-            identity = _text(_at(row, declared.row or "logicalId"))
-            if identity is None:
-                continue
-            text, number = identity
-            target = text if number is None else number
-        segment: str | int | None = None
-        if _scoped(declared):
-            number = row.get("segmentObjectId")
-            logical = row.get("segmentLogicalId")
-            if type(number) is int:
-                segment = number
-            elif isinstance(logical, str):
-                segment = logical.lower()
-        found.add((target, segment))
-    return frozenset(found)
+        return tuple(frozenset() for _ in snapshots)
+    rows = [
+        [_write_ref_ids(row, declared) for row in _rows(held)] for held in snapshots
+    ]
+    referents = _ref_aliases(target for snapshot in rows for target, _ in snapshot)
+    segments = _ref_aliases(segment for snapshot in rows for _, segment in snapshot)
+    return tuple(
+        frozenset(
+            (_canonical_ref_id(target, referents), _canonical_ref_id(segment, segments))
+            for target, segment in snapshot
+        )
+        for snapshot in rows
+    )
 
 
 def _row_only_sites(root: Object, value: Json, layer: str | None) -> list[_Site]:

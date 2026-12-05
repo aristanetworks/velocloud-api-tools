@@ -114,9 +114,19 @@ async def test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_not
     assert (await pipeline.plan(fresh)).plan.rounds == ()
 
 
-@pytest.mark.parametrize("stored_swap", [True, False])
+@pytest.mark.parametrize(
+    ("stored_swap", "wrong_id", "lost_data"),
+    [
+        (True, False, False),
+        (False, False, False),
+        (True, True, False),
+        (False, False, True),
+    ],
+)
 async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
     stored_swap: bool,  # noqa: FBT001 (a parameter)
+    wrong_id: bool,  # noqa: FBT001 (a parameter)
+    lost_data: bool,  # noqa: FBT001 (a parameter)
 ) -> None:
     client = enterprise_client((P1, "P1"))
     _ = await insert_dns(client, "Corp")
@@ -129,16 +139,20 @@ async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
         at="deviceSettings",
     )
     assert (await pipeline.save(old)).ok
+    document: Any = provider_document("Branch")["deviceSettings"]
+    if lost_data:
+        (segment,) = document["segments"].values()
+        segment["syslog"] = {"facility_code": "local1"}
     state = await pipeline.apply(
-        await pipeline.load_profile(P1),
-        provider_document("Branch")["deviceSettings"],
-        at="deviceSettings",
+        await pipeline.load_profile(P1), document, at="deviceSettings"
     )
 
     def store_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
         assert old is not None
         if not stored_swap:
             row["refs"][PRIMARY] = old["refs"][PRIMARY]
+        if lost_data:
+            row["data"] = old["data"]
         row["refs"][PRIMARY]["data"]["community"] = protected
 
     client.store.on_store.append(store_dns)
@@ -148,9 +162,12 @@ async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
         answer = await update(request, **kwargs)
         assert answer is not None
         row = dict(client.store.rows[P1 + 10])
-        row["refs"] = {
-            name: rows for name, rows in row["refs"].items() if name != PRIMARY
-        }
+        if wrong_id:
+            row["id"] = P1 + 11
+        else:
+            row["refs"] = {
+                name: rows for name, rows in row["refs"].items() if name != PRIMARY
+            }
         return type(answer).model_validate_json(json.dumps(row))
 
     client.update_configuration_module = without_dns_ref  # pyright: ignore[reportAttributeAccessIssue] (a partial VCO answer)
@@ -160,10 +177,12 @@ async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
     assert result.ok is stored_swap
     assert result.server_changes == {}
     assert protected not in repr(result)
-    assert protected not in repr(result.lost)
+    assert protected not in repr(result.reference_losses)
     if not stored_swap:
-        assert PRIMARY in repr(result.lost["deviceSettings"])
-        assert result.redo == {}
+        assert result.failed is None
+        assert bool(result.lost) is lost_data
+        assert PRIMARY in repr(result.reference_losses["deviceSettings"])
+        assert bool(result.redo) is lost_data
     [(method, params), *later] = client.store.requests[
         next(
             i for i, (method, _) in enumerate(client.store.requests) if method == UPDATE
@@ -171,9 +190,9 @@ async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
     ]
     assert method == UPDATE
     assert params["id"] == P1 + 10
-    assert [(m, p.get("id")) for m, p in later] == [
-        ("configuration/getConfiguration", P1)
-    ]
+    assert [
+        (m, p.get("id")) for m, p in later if m == "configuration/getConfiguration"
+    ] == [("configuration/getConfiguration", P1)]
     if stored_swap:
         assert (
             client.store.rows[P1 + 10]["refs"][PRIMARY]["enterpriseObjectId"] == branch

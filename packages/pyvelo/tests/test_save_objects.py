@@ -273,9 +273,13 @@ async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() 
     assert "Corp" not in _dns_rows(client)
 
 
-@pytest.mark.parametrize("replacement", ["Branch", None])
+@pytest.mark.parametrize(
+    ("replacement", "segment_form"),
+    [("Branch", "object"), (None, "object"), (None, "logical"), (None, "unknown")],
+)
 async def test_a_lost_dns_reference_holds_back_the_service_delete(
     replacement: str | None,
+    segment_form: str,
 ) -> None:
     client = enterprise_client((P1, "P1"))
     _ = await insert_dns(client, "Corp")
@@ -300,7 +304,12 @@ async def test_a_lost_dns_reference_holds_back_the_service_delete(
 
     def keep_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
         assert old is not None
-        row["refs"][PRIMARY] = old["refs"][PRIMARY]
+        retained = old["refs"][PRIMARY]
+        if segment_form != "object":
+            del retained["segmentObjectId"]
+        if segment_form == "unknown":
+            retained["segmentLogicalId"] = "00000000-0000-0000-0000-000000000040"
+        row["refs"][PRIMARY] = retained
 
     client.store.on_store.append(keep_dns)
     client.store.requests.clear()
@@ -312,7 +321,18 @@ async def test_a_lost_dns_reference_holds_back_the_service_delete(
     ]
     assert "Corp" in _dns_rows(client)
     assert len(result.not_sent) == 1
-    assert PRIMARY in repr(result.lost[f"configurations[{P1}].deviceSettings"])
+    after_write = False
+    reads = []
+    for method, params in client.store.requests:
+        if method == "configuration/updateConfigurationModule":
+            after_write = True
+        elif after_write and method == "configuration/getConfiguration":
+            reads.append(params["id"])
+    assert reads == ([P1] if segment_form == "unknown" else [])
+    assert result.lost == {}
+    assert PRIMARY in repr(
+        result.reference_losses[f"configurations[{P1}].deviceSettings"]
+    )
     assert result.redo == {}
 
 
@@ -373,7 +393,7 @@ async def test_a_sent_append_only_reference_addition_is_confirmed() -> None:
 
     assert not result.ok
     assert result.failed is None
-    assert append_only in repr(result.lost["deviceSettings"])
+    assert append_only in repr(result.reference_losses["deviceSettings"])
 
 
 async def test_removing_a_dns_reference_confirms_the_absent_row() -> None:
