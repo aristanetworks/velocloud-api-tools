@@ -47,11 +47,7 @@ from pyvelo.client.schemas.edge import (
     RequestEdgeHaFailover,
     SecureDeviceSecretsOptionResult,
 )
-from pyvelo.client.schemas.enterprise import (
-    EnterpriseServiceBase,
-    GetEnterpriseEdgeList,
-    GetEnterpriseEdgeListItem,
-)
+from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
 from pyvelo.core import RowsModifiedConfirmation
 
 if TYPE_CHECKING:
@@ -90,21 +86,10 @@ class EdgeMixin(Protocol):
 
     @domain_tag(EDGE)
     async def delete_edge(self: VcoClientBaseProtocol, request: DeleteEdge) -> None:
-        """Delete an edge and verify its absence if the VCO omits confirmation."""
+        """Delete an edge from the enterprise."""
         result = await self.portal("edge/deleteEdge", request, RowsModifiedConfirmation)
         if result.error:
             raise VcoOperationError("delete edge", result.error)
-        if result.rows is not None and result.rows > 0:
-            return
-        rows = await self.portal_paginated_list(
-            "enterprise/getEnterpriseEdgeList",
-            GetEnterpriseEdgeList(
-                enterprise_id=request.enterprise_id, edge_ids=[request.id_]
-            ),
-            GetEnterpriseEdgeListItem,
-        )
-        if any(not isinstance(row.id_, int) or row.id_ == request.id_ for row in rows):
-            raise LookupError(f"could not confirm deletion of edge {request.id_}")
 
     @domain_tag(EDGE, CONFIG)
     async def get_edge_configuration_stack(

@@ -55,6 +55,7 @@ from pyvelo.client.schemas.enterprise import (
     EnableClusterHub,
     EnableClusterToEdgeBridge,
     EnterpriseServiceFields,
+    GetEnterpriseEdgeList,
     GetEnterpriseService,
     InsertEnterpriseNetworkSegment,
     InsertEnterpriseService,
@@ -1090,6 +1091,17 @@ class _Sender:
                 raise LookupError(f"could not confirm {operation}")
         return _dumped(answer)
 
+    async def delete_edge(self, request: DeleteEdge) -> None:
+        await self.client.delete_edge(request)
+        # The direct operation has no return value with which to confirm deletion.
+        rows = await self.client.get_enterprise_edge_list(
+            GetEnterpriseEdgeList(
+                enterprise_id=request.enterprise_id, edge_ids=[request.id_]
+            )
+        )
+        if any(not isinstance(row.id_, int) or row.id_ == request.id_ for row in rows):
+            raise LookupError(f"could not confirm deletion of edge {request.id_}")
+
     async def create(self, step: CreateStep) -> Sent:
         params = self.filled(step.params)
         found = _unsent(params)
@@ -1103,7 +1115,7 @@ class _Sender:
                     DeleteConfiguration.model_validate(deletion)
                 )
                 return Sent(step, answer, None)
-            await self.client.delete_edge(DeleteEdge.model_validate(deletion))
+            await self.delete_edge(DeleteEdge.model_validate(deletion))
             return Sent(step, None, None)
         if step.kind == "profile":
             profile = CreateProfile.model_validate(self.with_enterprise(held))

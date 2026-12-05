@@ -179,13 +179,15 @@ async def test_create_record_deletes_require_confirmation(
     requests = client.store.requests
     deleted_at = next(i for i, (method, _) in enumerate(requests) if method == delete)
     after = requests[deleted_at + 1 :]
-    if answer.get("rows") == 1:
+    if collection == "profiles" and answer.get("rows") == 1:
         assert not after
     else:
         assert len(after) == 1
         [(method, params)] = after
         assert method == listing
         assert params["enterpriseId"] == 7
+        if collection == "edges":
+            assert params["edgeIds"] == [candidate]
 
 
 async def test_an_edge_delete_without_an_identifiable_readback_fails(
@@ -215,8 +217,9 @@ async def test_an_edge_delete_without_an_identifiable_readback_fails(
     assert isinstance(result.failed[1], LookupError)
 
 
+@pytest.mark.parametrize("refused", [True, False], ids=["refused", "unconfirmed"])
 async def test_a_planned_edge_delete_dispatches_through_the_client_operation(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, *, refused: bool
 ) -> None:
     client = enterprise_client((P1, "P1"))
     add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
@@ -226,13 +229,14 @@ async def test_a_planned_edge_delete_dispatches_through_the_client_operation(
 
     async def delete_with_custom_policy(request: DeleteEdge) -> None:
         assert request.id_ == EDGE
-        raise PermissionError("custom deletion policy")
+        if refused:
+            raise PermissionError("custom deletion policy")
 
     monkeypatch.setattr(client, "delete_edge", delete_with_custom_policy)
     result = await send_save(client, planned)
 
     assert result.failed is not None
-    assert isinstance(result.failed[1], PermissionError)
+    assert isinstance(result.failed[1], PermissionError if refused else LookupError)
     assert EDGE in client.store.edges
 
 
