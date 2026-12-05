@@ -81,6 +81,8 @@ class ObjectStore:
     """The ID of the enterprise template configuration a new profile clones."""
     licenses: list[dict[str, Any]]
     """What ``license/getEnterpriseEdgeLicenses`` answers."""
+    ciphertexts: dict[str, str]
+    """The plain text ``enterprise/decodeEnterpriseKey`` answers for a ciphertext."""
     _count_write: Callable[[], bool]
     _services: Handler
 
@@ -94,6 +96,7 @@ class ObjectStore:
         self.store = store
         self.template = None
         self.licenses = []
+        self.ciphertexts = {}
         self._count_write = count_write
         self._services = services
 
@@ -133,6 +136,7 @@ class ObjectStore:
             "edge/deleteEdge": self._delete_edge,
             "enterprise/getEnterpriseEdgeList": self._list_edges,
             "license/getEnterpriseEdgeLicenses": self._list_licenses,
+            "enterprise/decodeEnterpriseKey": self._decode_key,
         }
 
     def _write(self) -> None:
@@ -645,6 +649,12 @@ class ObjectStore:
         if stack is not None:
             self._drop_configuration(stack[0])
         return {"rows": 1}
+
+    def _decode_key(self, params: dict[str, Any]) -> object:
+        key = self._required(params, "key", "enterprise/decodeEnterpriseKey")
+        if not isinstance(key, str) or key not in self.ciphertexts:
+            raise self._refused("the key cannot be decoded")
+        return {"key": self.ciphertexts[key]}
 
     def _list_licenses(self, params: dict[str, Any]) -> object:
         del params

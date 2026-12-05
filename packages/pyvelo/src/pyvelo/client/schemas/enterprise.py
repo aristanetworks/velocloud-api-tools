@@ -192,6 +192,17 @@ class DeleteEnterpriseService(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
+class DecodeEnterpriseKey(VcoModel):
+    """Request to decrypt one ``{ENCRYPTED}`` value."""
+
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    key: str
+
+
+class DecodedKey(VcoModel):
+    key: str
+
+
 class GetEnterpriseService(VcoModel):
     """Request for one enterprise service by its ID."""
 

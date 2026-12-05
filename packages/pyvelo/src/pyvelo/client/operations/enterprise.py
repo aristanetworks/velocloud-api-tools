@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pydantic import RootModel
+from pydantic import MISSING, RootModel
 
 from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import VcoError, VcoUserTypeUnknownError
@@ -32,6 +32,8 @@ from pyvelo.client.schemas.enterprise import (
     AnyObjectGroup,
     AuthMigrationStatusResult,
     CustomApp,
+    DecodedKey,
+    DecodeEnterpriseKey,
     DeleteEnterpriseNetworkSegment,
     DeleteEnterpriseService,
     DeleteObjectGroup,
@@ -259,6 +261,17 @@ class EnterpriseMixin(Protocol):
         """List enterprise network services, each as the JSON object it came as."""
         rows = await self.portal_list("enterprise/getEnterpriseServices", request, _Row)
         return [row.root for row in rows]
+
+    @domain_tag(CONFIG)
+    async def decode_enterprise_key(
+        self: VcoClientBaseProtocol, enterprise_id: int | MISSING, ciphertext: str
+    ) -> str:
+        """Decrypt one ``{ENCRYPTED}`` value of an enterprise's configuration."""
+        request = DecodeEnterpriseKey(enterprise_id=enterprise_id, key=ciphertext)
+        answer = await self.portal(
+            "enterprise/decodeEnterpriseKey", request, DecodedKey
+        )
+        return answer.key
 
     @domain_tag(CONFIG)
     async def get_enterprise_service(
