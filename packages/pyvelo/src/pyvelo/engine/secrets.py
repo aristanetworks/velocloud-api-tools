@@ -270,7 +270,7 @@ class SecretRun:
         return bool(keys or ciphertexts)
 
     async def confirmed(self, key: str, stored: Value) -> bool:
-        """Decrypt *stored* afresh and compare it with the secret for *key*."""
+        """Whether *stored* is the secret for *key*; plain text is not decrypted."""
         if stored is None or isinstance(stored, Absent) or key not in self._values:
             return False
         if is_dict(stored) or is_list(stored):
@@ -504,3 +504,10 @@ def _below(chosen: Place, value: Json) -> Json:
 def masked(root: Object, value: Json, scope: Scope) -> Json:
     del scope
     return _walk(root_place(root), value)
+
+
+def masked_at(place: Place, value: Value, *, secret: bool = False) -> Value:
+    """*value* at *place* with each secret in it masked; all of it when *secret*."""
+    if isinstance(value, Absent) or value is None:
+        return value
+    return MASK if secret else _walk(place, value)

@@ -85,7 +85,7 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import Repair
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
-from pyvelo.engine.secrets import SecretProvider, SecretRun
+from pyvelo.engine.secrets import DecryptRefused, SecretProvider, SecretRun
 from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
 
@@ -920,7 +920,14 @@ def secret_run(
 ) -> SecretRun:
     """A run that asks *provider* and decrypts through the enterprise's VCO."""
     held = MISSING if enterprise_id is None else enterprise_id
-    return SecretRun(provider, lambda ct: client.decode_enterprise_key(held, ct))
+
+    async def decrypt(ciphertext: str) -> str:
+        try:
+            return await client.decode_enterprise_key(held, ciphertext)
+        except VcoOperationError:
+            raise DecryptRefused from None
+
+    return SecretRun(provider, decrypt)
 
 
 async def plan_configuration_document(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)

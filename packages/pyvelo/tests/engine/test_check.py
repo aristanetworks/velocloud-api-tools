@@ -250,7 +250,8 @@ def test_a_secret_place_is_masked_in_the_redo_document() -> None:
     stored: Json = {"logins": []}
     edits = diff(root, stored, sent, scope)
     found = check(root, edits, sent, stored, scope)
-    assert found.lost == edits
+    assert [e.path for e in found.lost] == [e.path for e in edits]
+    assert "hunter2" not in repr(found.lost)
     document = redo(root, found.lost, stored, scope)
     assert "hunter2" not in repr(document)
     assert MASK in repr(document)
