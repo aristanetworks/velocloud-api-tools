@@ -32,8 +32,11 @@ from pyvelo.engine.json import (
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Field, List, Node, Object
+from pyvelo.engine.validate import Member, SetKey, Sets, provided
 
 _SCOPE = Scope("edge", "deviceSettings")
+_PROFILE = Scope("profile", "deviceSettings")
+_VIEWED = frozenset({"interface", "source_interface", "vlan", "loopback"})
 _VPN = "vpn"
 _SEGMENTS = "segments"
 _SEGMENT = "segment"
@@ -397,3 +400,29 @@ def compare_effective(
     """The edits that turn the effective view into the VCO's composed settings."""
     seen = effective(root, edge, profile, model).value
     return diff_at(Place(Path(), root, None), seen, composed, _SCOPE)
+
+
+def _union(*found: Sets) -> Sets:
+    out: dict[SetKey, frozenset[Member]] = {}
+    for sets in found:
+        for key, members in sets.items():
+            out[key] = out.get(key, frozenset()) | members
+    return out
+
+
+def edge_sets(
+    root: Object, edge: Json, profile: Json | None, model: str | None
+) -> Sets:
+    """The sets an edge of *model* runs; interfaces and networks from its view."""
+    seen = provided(root, effective(root, edge, profile, model).value, _SCOPE)
+    stored = provided(root, edge, _SCOPE)
+    if profile is not None:
+        stored = _union(stored, provided(root, block_view(profile, model), _PROFILE))
+    if (
+        is_dict(profile)
+        and is_dict(held := profile.get(MODELS))
+        and isinstance(matched_block(profile, model), Absent)
+    ):
+        seen = _union(seen, provided(root, {MODELS: held}, _PROFILE))
+    kept = {k: v for k, v in stored.items() if k[0] not in _VIEWED}
+    return {**kept, **{k: v for k, v in seen.items() if k[0] in _VIEWED}}
