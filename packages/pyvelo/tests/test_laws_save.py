@@ -275,13 +275,13 @@ def test_a_class_inserted_before_an_edited_class_saves_ok() -> None:
     old = "00000000-0000-0000-0000-00000000000f"
     new = "00000000-0000-0000-0000-00000000000e"
     stored: list[Json] = [
-        {"bandwidthPct": 1, "dscpTags": []},
-        {"bandwidthPct": 2, "dscpTags": [], "id": old},
+        {"name": "a", "bandwidthPct": 1, "dscpTags": []},
+        {"name": "b", "bandwidthPct": 2, "dscpTags": [], "id": old},
     ]
     wanted: list[Json] = [
-        {"bandwidth_percent": 1, "dscp_tags": []},
-        {"bandwidth_percent": 5, "dscp_tags": [], "id": new},
-        {"bandwidth_percent": 2, "dscp_tags": ["b"], "id": old},
+        {"name": "a", "bandwidth_percent": 1, "dscp_tags": []},
+        {"name": "n", "bandwidth_percent": 5, "dscp_tags": [], "id": new},
+        {"name": "b", "bandwidth_percent": 2, "dscp_tags": ["b"], "id": old},
     ]
     save = Save(
         "edge", {"WAN": _wan(stored, wire=True)}, {"WAN": _wan(wanted, wire=False)}

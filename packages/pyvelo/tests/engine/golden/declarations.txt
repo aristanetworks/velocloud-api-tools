@@ -1411,7 +1411,7 @@ pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.bandwidth_percent | 
 pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.default_class_of_service | wire=defaultClassOfService | keys=['default_class_of_service', 'defaultClassOfService'] | optional | non-null | Scalar(builtins.bool) | [Default(json=False, layers=None)]
 pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.dscp_tags | wire=dscpTags | keys=['dscp_tags', 'dscpTags'] | required | non-null | List[Scalar(builtins.str); by_value; item_nullable=False] | []
 pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.id | wire=id | keys=['id'] | optional | non-null | Scalar(uuid.UUID) | [NewItemId(identity=True)]
-pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.name | wire=name | keys=['name'] | optional | non-null | Scalar(builtins.str) | []
+pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.name | wire=name | keys=['name'] | required | non-null | Scalar(builtins.str) | []
 pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.policing | wire=policing | keys=['policing'] | optional | non-null | Scalar(builtins.bool) | [Default(json=False, layers=None)]
 pyvelo.client.models.configuration.wan.link.WanLinkCosEntry.static_sla | wire=staticSLA | keys=['static_sla', 'staticSLA', 'staticSla'] | optional | non-null | Object(pyvelo.client.models.configuration.wan.link.WanLinkStaticSla) | [Default(json={'latencyMs': 0, 'jitterMs': 0, 'lossPct': 0}, layers=None)]
 pyvelo.client.models.configuration.wan.link.WanLinkStaticSla.jitter_ms | wire=jitterMs | keys=['jitter_ms', 'jitterMs'] | optional | non-null | Scalar(builtins.int, builtins.float, builtins.str) | [Default(json=0, layers=None)]

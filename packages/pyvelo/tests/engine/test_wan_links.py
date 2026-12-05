@@ -419,8 +419,12 @@ def with_classes(classes: list[Json]) -> dict[str, Json]:
     return {"links": [link], "networks": [MPLS_NET]}
 
 
+def classes_doc_of(statement: Json) -> Json:
+    return {"links": {"MPLS": {"classesOfService": {"classesOfService": statement}}}}
+
+
 def classes_doc(classes: list[Json]) -> Json:
-    return {"links": {"MPLS": {"classesOfService": {"classesOfService": classes}}}}
+    return classes_doc_of(classes)
 
 
 def read_classes(classes: list[Json], held: Json) -> dict[str, Json]:
@@ -503,3 +507,28 @@ def test_stored_classes_without_ids_pair_by_name() -> None:
     assert entries[0]["bandwidthPct"] == 25
     assert all("id" not in entry for entry in entries)
     assert settled(classes, value)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        [cos("Gold", 50, GOLD_ID), {"bandwidthPct": 10, "dscpTags": []}],
+        {"+": {"_op": "add", "bandwidthPct": 10, "dscpTags": []}},
+    ],
+    ids=["list", "add"],
+)
+def test_a_class_added_without_a_name_is_refused(statement: Json) -> None:
+    held = with_classes([cos("Gold", 50, GOLD_ID)])
+    error = refusal(classes_doc_of(statement), held)
+    assert error.rule == "invalid"
+    assert error.path is not None
+    assert FieldStep("name") in error.path.steps
+
+
+def test_a_stored_class_without_a_name_still_reads() -> None:
+    nameless: Json = {"bandwidthPct": 50, "dscpTags": [], "id": GOLD_ID}
+    held = with_classes([nameless])
+    value = read({"links": {"MPLS": {"MTU": 1400}}}, held)
+    found = links_of(value)["MPLS"]["classesOfService"]
+    assert is_dict(found)
+    assert found["classesOfService"] == [nameless]

@@ -30,7 +30,7 @@ class WanLinkCosEntry(VcoModel):
     default_class_of_service: bool = False
     dscp_tags: list[str]
     id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING
-    name: str | MISSING = MISSING
+    name: str
     policing: bool = False
     static_sla: Annotated[WanLinkStaticSla, Alias("staticSLA")] = Field(
         default_factory=WanLinkStaticSla
