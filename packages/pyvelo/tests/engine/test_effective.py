@@ -1,5 +1,6 @@
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine.effective import effective
+from pyvelo.engine.diff import Set
+from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.schema import schema_of
@@ -1152,3 +1153,26 @@ def test_an_edge_bgp_that_is_not_an_object_still_owns_the_rebuild() -> None:
     assert found[0]["routeMaps"] == []
     assert seen.origin(at("segments", 0, "bgp")) == "edge"
     assert seen.origin(at("segments", 0, "bgp", "aggregation")) == "default"
+
+
+def test_a_composed_configuration_equal_to_the_view_compares_empty() -> None:
+    edge = _edge(ntp=NTP_EDGE)
+    profile = _edge(ntp=NTP_PROFILE)
+    composed = _edge(ntp=NTP_EDGE_RUN)
+
+    assert compare_effective(DS, edge, profile, composed, "edge840") == ()
+
+
+def test_a_value_composed_differently_is_one_edit_at_its_path() -> None:
+    edge = _edge(ntp=NTP_EDGE)
+    composed = _edge(ntp={**NTP_EDGE_RUN, "enabled": False})
+
+    edits = compare_effective(DS, edge, _edge(ntp=NTP_PROFILE), composed, "edge840")
+
+    assert edits == (Set(at("ntp", "enabled"), before=True, after=False),)
+
+
+def test_an_edge_with_no_profile_compares_as_stored() -> None:
+    edge = _edge(ntp=NTP_EDGE)
+
+    assert compare_effective(DS, edge, None, edge, "edge840") == ()

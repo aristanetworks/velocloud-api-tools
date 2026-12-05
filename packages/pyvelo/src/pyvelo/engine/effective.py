@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 
 from pyvelo.engine import layers
+from pyvelo.engine.diff import Edit, diff_at
 from pyvelo.engine.effective_base import (
     Here,
     Origin,
@@ -388,3 +389,11 @@ def effective(
     _in_use(value, top.child(_SEGMENTS))
     clean = layers.without_markers(Place(Path(), root, None), value)
     return Effective(clean, origins)
+
+
+def compare_effective(
+    root: Node, edge: Json, profile: Json | None, composed: Json, model: str | None
+) -> tuple[Edit, ...]:
+    """The edits that turn the effective view into the VCO's composed settings."""
+    seen = effective(root, edge, profile, model).value
+    return diff_at(Place(Path(), root, None), seen, composed, _SCOPE)
