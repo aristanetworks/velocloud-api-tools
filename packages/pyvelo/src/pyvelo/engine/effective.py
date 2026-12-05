@@ -490,24 +490,16 @@ def _bgp_fields(
     return out
 
 
-def _rebuilds_bgp(mine: Value, theirs: Value) -> bool:
-    return is_dict(theirs) and (
-        mine is None or isinstance(mine, Absent) or is_dict(mine)
-    )
-
-
 def _bgp(_node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
-    if not is_dict(theirs) or not _rebuilds_bgp(mine, theirs):
+    if not is_dict(theirs):
         return at.either(mine, theirs)
-    owner: Origin = "edge" if is_dict(mine) else "profile"
+    owner: Origin = "profile" if mine is None or isinstance(mine, Absent) else "edge"
     at.mark(owner)
     return _bgp_fields(mine if is_dict(mine) else {}, theirs, owner, at)
 
 
-def _route_maps(
-    out: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json], at: _Here
-) -> None:
-    if _rebuilds_bgp(mine.get(_BGP, ABSENT), theirs.get(_BGP, ABSENT)):
+def _route_maps(out: dict[str, Json], theirs: dict[str, Json], at: _Here) -> None:
+    if is_dict(theirs.get(_BGP)):
         here = at.child(_ROUTE_MAPS)
         here.forget()
         here.mark("default")
@@ -521,12 +513,13 @@ def _flag(value: Json) -> Json:
 def _ospf(_node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
     if isinstance(mine, Absent):
         return at.take(theirs, "profile")
+    if isinstance(theirs, Absent):
+        return at.take(mine, "edge")
     held = dict(theirs) if is_dict(theirs) else {}
     if held.get(_AGGREGATION) is None:
-        _ = held.pop(_AGGREGATION, None)
+        held[_AGGREGATION] = []
     if mine is None:
-        ensured = {**held, _AGGREGATION: held.get(_AGGREGATION, [])}
-        return at.take(ensured if is_dict(theirs) else theirs, "profile")
+        return at.take(held if is_dict(theirs) else theirs, "profile")
     own = mine if is_dict(mine) else {}
     at.mark("edge")
     out: dict[str, Json] = {}
@@ -603,7 +596,7 @@ def _segments(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value
         else:
             ran = _walk(obj, own, paired, here, _SEGMENT_MERGES)
             _hoist_nat(ran, own, paired, here)
-            _route_maps(ran, own, paired, here)
+            _route_maps(ran, paired, here)
             out.append(_unaggregated(ran, here))
     return out
 
@@ -725,7 +718,7 @@ def effective(
             seen[ROUTED] = []
     top = _Here(Path(), origins)
     value = _walk(root, edge, seen, top, _MERGES)
-    _route_maps(value, edge, seen, top)
+    _route_maps(value, seen, top)
     _in_use(value, top.child(_SEGMENTS))
     clean = layers.without_markers(Place(Path(), root, None), value)
     return Effective(clean, origins)

@@ -958,7 +958,7 @@ def test_an_edge_held_segment_ospf_is_rebuilt_field_by_field() -> None:
     assert seen.origin(at("segments", 0, "ospf", "areas")) == "edge"
     assert seen.origin(at("segments", 0, "ospf", "defaultRoutes")) == "profile"
     assert seen.origin(at("segments", 0, "ospf", "defaultRouteAdvertise")) == "default"
-    assert seen.origin(at("segments", 0, "ospf", "aggregation")) == "default"
+    assert seen.origin(at("segments", 0, "ospf", "aggregation")) == "profile"
     assert found[1]["ospf"] == {**held, "aggregation": []}
     assert seen.origin(at("segments", 1, "ospf")) == "profile"
 
@@ -1109,3 +1109,45 @@ def test_segment_bgp_holds_route_maps_and_v6_detail() -> None:
         "v6Detail": _v6_detail(),
     }
     assert seen.origin(at("segments", 1, "bgp", "aggregation")) == "profile"
+
+
+def test_an_edge_only_segment_ospf_stays_as_stored() -> None:
+    ospf: dict[str, Json] = {"enabled": "yes", "areas": [{"id": 1}], "extra": 1}
+    edge = _edge(segments=[_segment(0, ospf=ospf)])
+    profile = _edge(segments=[_segment(0, syslog={"enabled": True})])
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert found[0]["ospf"] == ospf
+    assert seen.origin(at("segments", 0, "ospf")) == "edge"
+
+
+def test_an_edge_bgp_that_is_not_an_object_still_owns_the_rebuild() -> None:
+    edge = _edge(segments=[_segment(0, bgp=[])])
+    profile = _edge(
+        segments=[
+            _segment(
+                0,
+                bgp={
+                    "ASN": "65000",
+                    "neighbors": [{"neighborIp": "1"}],
+                    "aggregation": [{"prefix": "a"}],
+                },
+            )
+        ]
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    found = _segments(seen.value)
+    assert isinstance(found[0], dict)
+    assert found[0]["bgp"] == {
+        "ASN": "65000",
+        "aggregation": [],
+        "v6Detail": _v6_detail(),
+    }
+    assert found[0]["routeMaps"] == []
+    assert seen.origin(at("segments", 0, "bgp")) == "edge"
+    assert seen.origin(at("segments", 0, "bgp", "aggregation")) == "default"
