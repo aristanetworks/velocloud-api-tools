@@ -1,6 +1,5 @@
 """An enterprise's objects, records and configurations read, and their save planned."""
 
-import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import fields, replace
 from types import MappingProxyType
@@ -13,23 +12,11 @@ from pyvelo.client.engine_save import (
     read_configuration,
     secret_run,
 )
-from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.object_reads import read_objects
+from pyvelo.client.object_reads import read_create_records, read_objects
 from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.configuration import (
-    Configuration,
-    EnterpriseConfiguration,
-    EnterpriseConfigurationProfile,
-    GetConfiguration,
-)
-from pyvelo.client.schemas.edge import Site
-from pyvelo.client.schemas.enterprise import (
-    GetEnterpriseEdgeList,
-    GetEnterpriseEdgeListItem,
-)
-from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.client.schemas.configuration import GetConfiguration
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.license import LicenseResolver
@@ -40,7 +27,7 @@ from pyvelo.core.identity import (
     NetworkServiceIdentity,
     SegmentIdentity,
 )
-from pyvelo.engine.creates import CreatePlan, plan_creates
+from pyvelo.engine.creates import COLLECTIONS, CreatePlan, plan_creates
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json, is_dict
@@ -98,69 +85,6 @@ async def _names(
     return registry
 
 
-def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _record(
-    held: int | None | MISSING,
-    logical: uuid.UUID | None | MISSING,
-    name: str | None | MISSING,
-    description: str | None | MISSING,
-) -> dict[str, Json]:
-    return {
-        "id": held if isinstance(held, int) else None,
-        "logicalId": str(logical) if isinstance(logical, uuid.UUID) else None,
-        "name": _text(name),
-        "description": _text(description),
-    }
-
-
-def _profile_record(profile: EnterpriseConfigurationProfile) -> Json:
-    return _record(profile.id_, profile.logical_id, profile.name, profile.description)
-
-
-def _edge_record(edge: GetEnterpriseEdgeListItem) -> Json:
-    record = _record(edge.id_, edge.logical_id, edge.name, edge.description)
-    configuration = edge.configuration
-    profile = (
-        configuration.enterprise if isinstance(configuration, Configuration) else None
-    )
-    licenses = edge.licenses if isinstance(edge.licenses, list) else []
-    record["profile"] = (
-        _text(profile.name) if isinstance(profile, EnterpriseConfiguration) else None
-    )
-    record["model"] = _text(edge.model_number)
-    record["license"] = _text(licenses[0].sku) if licenses else None
-    if isinstance(edge.site, Site):
-        record["site"] = cast("Json", edge.site.model_dump(mode="json", by_alias=True))
-    return record
-
-
-async def _records(client: VcoClientProtocol, enterprise_id: int | None) -> Json:
-    profiles = await client.get_enterprise_configurations(
-        GetEnterpriseConfigurations(enterprise_id=_enterprise(enterprise_id))
-    )
-    edges = await client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(
-            with_=[
-                GetEnterpriseEdgeListWith.CONFIGURATION,
-                GetEnterpriseEdgeListWith.LICENSES,
-                GetEnterpriseEdgeListWith.SITE,
-            ],
-            enterprise_id=_enterprise(enterprise_id),
-        )
-    )
-    return {
-        "profiles": [_profile_record(p) for p in profiles if isinstance(p.id_, int)],
-        "edges": [
-            _edge_record(e)
-            for e in edges
-            if isinstance(e.id_, int) and isinstance(e.name, str)
-        ],
-    }
-
-
 async def _device_settings(
     client: VcoClientProtocol, enterprise_id: int | None, config_id: int
 ) -> Json:
@@ -210,7 +134,7 @@ async def _plan_creates(
     creates: Json,
     ctx: Context,
 ) -> tuple[CreatePlan, dict[int, frozenset[int]]]:
-    records = await _records(client, enterprise_id)
+    records = await read_create_records(client, enterprise_id, COLLECTIONS)
     profiles = await _edge_profiles(client, enterprise_id, records, creates)
     models = {name: _models(data) for name, (_, data) in profiles.items()}
     segments = {

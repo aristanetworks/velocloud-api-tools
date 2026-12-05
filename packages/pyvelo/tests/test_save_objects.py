@@ -602,6 +602,74 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     assert profile["id"] not in client.store.configurations
 
 
+@pytest.mark.parametrize(("collection", "name"), [("profiles", "P1"), ("edges", "Hub")])
+@pytest.mark.parametrize("missing", [False, True], ids=["renamed", "missing"])
+async def test_a_delete_with_a_changed_candidate_is_refused(
+    collection: str,
+    name: str,
+    *,
+    missing: bool,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    if collection == "edges":
+        add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+        records, candidate = client.store.edges, EDGE
+    else:
+        records, candidate = client.store.configurations, P1
+    planned = await _plan(client, creates={collection: {name: {"_op": "delete"}}})
+    if missing:
+        del records[candidate]
+    else:
+        records[candidate]["name"] = "Renamed"
+
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged) as raised:
+        _ = await send_save(client, planned)
+
+    assert raised.value.fresh is None
+    assert [finding.rule for finding in raised.value.findings] == ["plan_changed"]
+    assert _writes(client) == []
+
+
+@pytest.mark.parametrize("field", ["name", "description"])
+async def test_a_replan_with_the_same_profile_id_and_changed_fields_needs_review(
+    field: str,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await _plan(client, creates={"profiles": {"P1": {"_op": "delete"}}})
+    client.store.configurations[P1][field] = "Changed"
+
+    async def replan() -> SavePlan:
+        name = "Changed" if field == "name" else "P1"
+        return await _plan(client, creates={"profiles": {name: {"_op": "delete"}}})
+
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged) as raised:
+        _ = await send_save(client, planned, replan=replan)
+
+    assert isinstance(raised.value.fresh, SavePlan)
+    assert [finding.rule for finding in raised.value.findings] == (
+        ["plan_changed", "plan_changed"] if field == "name" else ["plan_changed"]
+    )
+    assert _writes(client) == []
+    assert client.store.configurations[P1][field] == "Changed"
+
+
+async def test_a_replan_returning_the_stale_deletion_is_refused() -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await _plan(client, creates={"profiles": {"P1": {"_op": "delete"}}})
+    client.store.configurations[P1]["name"] = "Renamed"
+
+    async def replan() -> SavePlan:
+        return planned
+
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged):
+        _ = await send_save(client, planned, replan=replan)
+
+    assert _writes(client) == []
+
+
 def _with_syslog(document: dict[str, Json], code: str) -> dict[str, Json]:
     held: Any = copy.deepcopy(document)
     held["deviceSettings"]["segments"][GLOBAL[1]]["syslog"] = {"facility_code": code}

@@ -10,7 +10,12 @@ from pydantic import MISSING
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
-from pyvelo.client.object_reads import edge_hub_users, object_usage, read_objects
+from pyvelo.client.object_reads import (
+    edge_hub_users,
+    object_usage,
+    read_create_records,
+    read_objects,
+)
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -67,7 +72,7 @@ from pyvelo.engine.contracts import (
     ModuleStep,
     ObjectStep,
 )
-from pyvelo.engine.creates import CreatePlan
+from pyvelo.engine.creates import COLLECTIONS, CreatePlan
 from pyvelo.engine.derive import WriteRefKey, write_ref_keys
 from pyvelo.engine.diff import Add, Edit, diff
 from pyvelo.engine.emit import SaveStep
@@ -1309,6 +1314,19 @@ def _unit_name(step: ModuleStep) -> str:
     return step.module if held is None else f"configurations[{held}].{step.module}"
 
 
+def _deletion_candidate(records: Json, step: CreateStep) -> Json:
+    candidate_id = step.params.get("id") if is_dict(step.params) else None
+    rows = records.get(COLLECTIONS[step.kind]) if is_dict(records) else None
+    if not isinstance(candidate_id, int) or not is_list(rows):
+        return None
+    candidates = [row for row in rows if is_dict(row) and row.get("id") == candidate_id]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _stored_create_records(planned: SavePlan) -> Json:
+    return planned.creates.stored if planned.creates is not None else None
+
+
 def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
     parts = _save_parts(planned)
     first = next(iter(parts), 0)
@@ -1327,7 +1345,15 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 row = _row_summary(step.kind, step.row)
                 found.append((step.unit, (step.op, step.id, row)))
             case CreateStep():
-                found.append((step.unit, (step.op, step.params)))
+                candidate = (
+                    (
+                        planned.enterprise_id,
+                        _deletion_candidate(_stored_create_records(planned), step),
+                    )
+                    if step.op == "delete"
+                    else None
+                )
+                found.append((step.unit, (step.op, step.params, candidate)))
             case ModuleStep():
                 config = _configuration_of(step, first)
                 part = parts.get(config)
@@ -1390,6 +1416,28 @@ async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list
     return changed
 
 
+async def _deletion_candidates_changed(
+    client: VcoClientProtocol, planned: SavePlan
+) -> list[str]:
+    steps = [
+        step
+        for step in _save_steps(planned)
+        if isinstance(step, CreateStep) and step.op == "delete"
+    ]
+    if not steps:
+        return []
+    now = await read_create_records(
+        client, planned.enterprise_id, {step.kind for step in steps}
+    )
+    then = _stored_create_records(planned)
+    changed: list[str] = []
+    for step in steps:
+        held = _deletion_candidate(then, step)
+        if held is None or not same_json(_deletion_candidate(now, step), held):
+            changed.append(step.unit)
+    return changed
+
+
 async def _save_guarded(
     client: VcoClientProtocol,
     planned: SavePlan,
@@ -1418,6 +1466,7 @@ async def _save_guarded(
             for module in sorted(written)
         )
     changed.extend(await _objects_changed(client, planned))
+    changed.extend(await _deletion_candidates_changed(client, planned))
     chosen = planned
     if changed:
         if replan is None:
@@ -1427,6 +1476,10 @@ async def _save_guarded(
         found_differences = _save_differences(chosen, expect or planned)
         if found_differences:
             raise PlanChanged(found_differences, chosen)
+    if changed:
+        stale_deletions = await _deletion_candidates_changed(client, chosen)
+        if stale_deletions:
+            raise PlanChanged(tuple(_changed(unit) for unit in stale_deletions), None)
     return chosen
 
 
@@ -1544,7 +1597,7 @@ async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding
 
 
 def _deleted_edges(planned: SavePlan) -> dict[str, str]:
-    stored = planned.creates.stored if planned.creates is not None else None
+    stored = _stored_create_records(planned)
     rows = stored.get("edges") if is_dict(stored) else None
     logical = {
         row.get("id"): row.get("logicalId")
