@@ -28,6 +28,7 @@ from engine_save_support import (
     profile_with_a_cluster_hub,
     profile_with_a_used_hub,
     qos_rule,
+    serve_segments,
     service_world,
     stored_data,
     updates,
@@ -1720,8 +1721,9 @@ NETFLOW_FILTER: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc02"
 PREFIX_TAG: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc03"
 
 
-async def test_the_netflow_and_prefix_tag_rows_reach_the_payload() -> None:
+async def test_netflow_rows_reach_the_payload_but_the_prefix_tag_row_does_not() -> None:
     client = _held_edge(_holding_port(world(), "GE3"), "edge510")
+    serve_segments(client)
     for object_id, logical_id, name, type_ in (
         (801, NETFLOW_COLLECTOR, "Flows", "netflowCollector"),
         (802, NETFLOW_FILTER, "Only web", "netflowFilter"),
@@ -1757,5 +1759,8 @@ async def test_the_netflow_and_prefix_tag_rows_reach_the_payload() -> None:
     } == {
         "deviceSettings:segment:netflowCollectors": [801],
         "deviceSettings:segment:netflowFilters": [802],
-        "deviceSettings:interface:prefixTag": [803],
     }
+    assert "deviceSettings:interface:prefixTag" not in sent
+    for held in sent.values():
+        for row in held:
+            assert row["segmentObjectId"] == GLOBAL[3]

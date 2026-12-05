@@ -494,6 +494,12 @@ ENGINE_OBJECT_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingPr
             row="logicalId",
             scope="segment",
         ),
+    }
+)
+
+
+ENGINE_UNSENT_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
+    {
         (RoutedInterfaceAddressingV6, "tag_logical_id"): RefRow(
             "deviceSettings:interface:prefixTag",
             row_only=False,
@@ -804,6 +810,8 @@ def _annotations(
         out.append(ENGINE_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_OBJECT_REF_ROWS:
         out.append(ENGINE_OBJECT_REF_ROWS[cls, attr])
+    if (cls, attr) in ENGINE_UNSENT_REF_ROWS:
+        out.append(ENGINE_UNSENT_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))

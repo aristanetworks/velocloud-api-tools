@@ -847,7 +847,7 @@ def test_a_disabled_segment_ospf_runs_no_aggregation() -> None:
     assert found[0]["ospf"] == {"enabled": False, "aggregation": []}
 
 
-def test_effective_never_holds_a_marker_or_a_models_block() -> None:
+def test_effective_with_a_profile_never_holds_a_marker_or_a_models_block() -> None:
     edge = _edge(
         segments=[
             _segment(

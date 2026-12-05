@@ -6,6 +6,7 @@ from typing import Any, Final
 from hub_helpers import HUB_A, ds_with_vpn
 from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.contracts import RowIds, plan_row
+from pyvelo.engine.derive import client_refs
 from pyvelo.engine.diff import Add, Edit, Remove, diff
 from pyvelo.engine.emit import emit
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
@@ -405,3 +406,30 @@ def test_the_three_rows_are_declared_and_a_new_service_plans_its_row() -> None:
     assert {(f.rule, f.data["ref"]) for f in planned.findings} == {
         ("unknown_referent", "deviceSettings:segment:netflowFilters")
     }
+
+
+def test_a_prefix_tag_is_declared_but_plans_no_row() -> None:
+    raw: dict[str, Any] = {"segments": [ds_entry(GLOBAL)]}
+    document: dict[str, Any] = copy.deepcopy(raw)
+    document["routedInterfaces"] = [
+        {
+            "name": "GE3",
+            "v6Detail": {"addressing": {"type": "DHCP_PD", "tagLogicalId": FLOWS}},
+        }
+    ]
+    planned = plan_row(
+        "deviceSettings",
+        raw,
+        document,
+        Context(scope=Scope("profile", "deviceSettings")),
+        refs={},
+        facts=FACTS,
+        send_refs=True,
+        ids=RowIds(PROFILE, 10),
+    )
+    assert "deviceSettings:interface:prefixTag" not in {
+        key.ref for key in planned.rows.added
+    }
+    assert "deviceSettings:interface:prefixTag" not in client_refs(
+        schema_of(MODULE_ROOTS["deviceSettings"])
+    )
