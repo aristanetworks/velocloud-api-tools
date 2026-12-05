@@ -9,7 +9,7 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
-from pyvelo.client.object_reads import object_usage, read_objects
+from pyvelo.client.object_reads import edge_hub_users, object_usage, read_objects
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -1347,6 +1347,54 @@ async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding
     return tuple(found)
 
 
+def _deleted_edges(planned: SavePlan) -> dict[str, str]:
+    stored = planned.creates.stored if planned.creates is not None else None
+    rows = stored.get("edges") if is_dict(stored) else None
+    logical = {
+        row.get("id"): row.get("logicalId")
+        for row in (rows if is_list(rows) else [])
+        if is_dict(row)
+    }
+    found: dict[str, str] = {}
+    for step in _save_steps(planned):
+        if (
+            isinstance(step, CreateStep)
+            and step.kind == "edge"
+            and step.op == "delete"
+            and is_dict(step.params)
+            and isinstance(held := logical.get(step.params.get("id")), str)
+        ):
+            found[step.unit] = held.lower()
+    return found
+
+
+async def _edges_in_use(
+    client: VcoClientProtocol, planned: SavePlan
+) -> tuple[Finding, ...]:
+    deleted = _deleted_edges(planned)
+    if not deleted:
+        return ()
+    users = await edge_hub_users(client, planned.enterprise_id, deleted.values())
+    configurations, edges = _released(planned)
+    found: list[Finding] = []
+    own: frozenset[int] | None = None
+    for unit, logical_id in deleted.items():
+        left = [
+            u
+            for u in users.get(logical_id, ())
+            if not _released_user(u, configurations)
+        ]
+        if left and own is None:
+            own = await _edge_configurations(client, planned, edges)
+        if left and own:
+            left = [u for u in left if not _released_user(u, own)]
+        if left:
+            about: dict[str, Json] = {"users": list(left)}
+            path = Path((FieldStep(unit),))
+            found.append(Finding(path, Path(()), "edge_used_as_hub", "refusal", about))
+    return tuple(found)
+
+
 async def send_save(
     client: VcoClientProtocol,
     planned: SavePlan,
@@ -1362,7 +1410,11 @@ async def send_save(
     chosen = await _save_guarded(
         client, planned, expect=expect, changed_since=changed_since, replan=replan
     )
-    findings = (*chosen.plan.findings, *await _in_use(client, chosen))
+    findings = (
+        *chosen.plan.findings,
+        *await _in_use(client, chosen),
+        *await _edges_in_use(client, chosen),
+    )
     if refusals(findings):
         return SaveResult((), None, (), (), findings, layer)
     parts = _save_parts(chosen)

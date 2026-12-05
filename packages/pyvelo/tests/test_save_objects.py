@@ -36,6 +36,7 @@ from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.save import ConfigurationPart
 from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, GUEST
@@ -765,3 +766,126 @@ async def test_two_edges_created_as_each_others_hubs_are_refused_where_the_profi
     ]
     assert planned.plan.rounds == ()
     assert _writes(client) == []
+
+
+async def _hub_of_second_profile() -> MockVcoClient:
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    for config in (P1, P2):
+        client.store.rows[config + 10]["data"]["segments"].append(
+            ds_with_vpn(GUEST, enabled=False)
+        )
+    client.store.add_edge(HUB_A.id, logical_id=HUB_A.logical_id, name=HUB_A.name)
+    client.store.add_configuration(
+        {"id": 70, "name": "Edge Specific Profile", "modules": []}
+    )
+    client.store.add_stack(70, P1, edge_id=HUB_A.id)
+    hubs: Json = {
+        HUB_A.logical_id: {"_op": "add", "name": HUB_A.name, "type": "edgeHub"}
+    }
+    vpn: Json = {"enabled": True, "hub_edges": {"enabled": True, "vpn_hubs": hubs}}
+    planned = await _plan(
+        client,
+        configurations={
+            ModuleTarget(profile_id=P1): {"deviceSettings": {}},
+            ModuleTarget(profile_id=P2): {
+                "deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}
+            },
+        },
+    )
+    assert (await send_save(client, planned)).ok
+    return client
+
+
+def _hubs_of(client: MockVcoClient, config: int) -> list[str]:
+    data = client.store.rows[config + 10]["data"]
+    (guest,) = [s for s in data["segments"] if s["segment"]["segmentId"] == GUEST[0]]
+    return [h["logicalId"] for h in guest["vpn"]["edgeToEdgeHub"]["vpnHubs"]]
+
+
+async def test_a_delete_of_an_edge_a_profile_outside_the_save_names_as_hub_is_refused_before_anything_is_sent() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = await _hub_of_second_profile()
+    planned = await _plan(client, creates={"edges": {HUB_A.name: {"_op": "delete"}}})
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
+    (refused,) = refusals(result.findings)
+    assert refused.rule == "edge_used_as_hub"
+    users: Any = refused.data["users"]
+    assert {u["id"] for u in users} == {P2}
+    assert HUB_A.id in client.store.edges
+
+
+async def test_a_delete_of_an_edge_with_the_profile_dropping_it_as_hub_writes_the_profile_first() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = await _hub_of_second_profile()
+    dropped: Json = {"_op": "delete"}
+    vpn: Json = {
+        "enabled": False,
+        "hub_edges": {"enabled": False, "vpn_hubs": {HUB_A.logical_id: dropped}},
+    }
+    planned = await _plan(
+        client,
+        creates={"edges": {HUB_A.name: {"_op": "delete"}}},
+        configurations={
+            ModuleTarget(profile_id=P2): {
+                "deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}
+            }
+        },
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.findings)
+    methods = [m for m, _ in _writes(client)]
+    assert methods[-1] == "edge/deleteEdge"
+    assert "configuration/updateConfigurationModule" in methods
+    assert _hubs_of(client, P2) == []
+    assert HUB_A.id not in client.store.edges
+
+
+async def test_an_edge_deleted_on_its_own_takes_its_hub_service_and_refs_and_leaves_the_hub_entry() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = await _hub_of_second_profile()
+    _ = client.store.handle("edge/deleteEdge", {"id": HUB_A.id})
+    assert not [o for o in client.store.objects.values() if o["type"] == "edgeHub"]
+    assert "deviceSettings:vpn:edgeHub" not in client.store.rows[P2 + 10].get(
+        "refs", {}
+    )
+    assert _hubs_of(client, P2) == [HUB_A.logical_id]
+
+
+async def test_a_delete_of_an_edge_with_the_profile_written_but_still_naming_it_as_hub_is_refused_by_the_plan() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = await _hub_of_second_profile()
+    vpn: Json = {"edge_to_data_center": True}
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        creates={"edges": {HUB_A.name: {"_op": "delete"}}},
+        configurations={
+            ModuleTarget(profile_id=P1): {"deviceSettings": {}},
+            ModuleTarget(profile_id=P2): {
+                "deviceSettings": {"segments": {GUEST[1]: {"vpn": vpn}}}
+            },
+        },
+    )
+    (refused,) = refusals(planned.plan.findings)
+    assert refused.rule == "cycle"
+    assert refused.unit == Path((FieldStep(f"edges[{HUB_A.name}]"),))
+    waits: Any = refused.data["waits_on"]
+    assert {
+        "referred_by": {
+            "unit": f"configurations[{P2}].deviceSettings",
+            "path": f"segments[{GUEST[1]}].vpn.hub_edges.vpn_hubs[{HUB_A.logical_id}]",
+        }
+    } in waits
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
+    assert HUB_A.id in client.store.edges

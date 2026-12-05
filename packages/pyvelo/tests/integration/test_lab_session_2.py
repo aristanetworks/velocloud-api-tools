@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -24,6 +25,8 @@ from pydantic import MISSING
 from pyvelo.client import VcoClient, VcoError, VcoOperationError
 from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
+from pyvelo.client.enums.enterprise import EnterpriseServiceType
+from pyvelo.client.hub_reads import EDGE_HUB_REF, rows_named
 from pyvelo.client.object_reads import read_objects
 from pyvelo.client.plan_send import ModuleTarget, SavePlan, SaveResult, send_save
 from pyvelo.client.schemas.configuration import DeleteConfiguration
@@ -37,7 +40,9 @@ from pyvelo.client.schemas.enterprise import (
     DeleteEnterpriseNetworkSegment,
     DeleteEnterpriseService,
     DeleteObjectGroup,
+    EdgeHubService,
     GetEnterpriseEdges,
+    GetEnterpriseServices,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.resolver import ResolverContext
@@ -956,4 +961,170 @@ async def test_two_edges_created_in_the_save_each_take_a_hub_role_of_the_other_p
     finally:
         left += await _remove_made(lab)
         remaining = await _cleaned_up(lab, capsys, left)
+    _left_as_found(left, remaining)
+
+
+async def _profile_names(lab: Lab) -> dict[object, str]:
+    request = GetEnterpriseConfigurations()
+    if lab.enterprise_id is not None:
+        request.enterprise_id = lab.enterprise_id
+    return {
+        p.id_: str(p.name)
+        for p in await lab.client.get_enterprise_configurations(request)
+    }
+
+
+async def _home_model(lab: Lab, profile_id: int) -> str:
+    known = sorted((await _models(lab, profile_id)) & {m.value for m in ModelNumber})
+    check(
+        bool(known),
+        "the first marked profile has no edge model section; nothing was written",
+    )
+    virtual = ModelNumber.VIRTUAL.value
+    return virtual if virtual in known else known[0]
+
+
+async def _logical_id(lab: Lab, edge_id: int) -> str:
+    request = GetEnterpriseEdges()
+    if lab.enterprise_id is not None:
+        request.enterprise_id = lab.enterprise_id
+    found = [
+        e for e in await lab.client.get_enterprise_edges(request) if e.id_ == edge_id
+    ]
+    check(
+        len(found) == 1 and found[0].logical_id is not None,
+        "the created edge has no logical ID",
+    )
+    return str(found[0].logical_id)
+
+
+async def _names_edge(lab: Lab, profile_id: int, logical_id: str) -> tuple[bool, bool]:
+    settings = find_module(
+        await read_profile(lab.client, profile_id, lab.enterprise_id),
+        Name.DEVICE_SETTINGS,
+    )
+    check(settings is not None, "the marked profile has no device settings module")
+    assert settings is not None
+    named = [
+        row
+        for row in rows_named(settings.raw_refs, EDGE_HUB_REF)
+        if is_dict(held := row.get("data")) and held.get("logicalId") == logical_id
+    ]
+    return logical_id in json.dumps(settings.raw_data, default=str), bool(named)
+
+
+async def _hub_services(lab: Lab, logical_id: str) -> int:
+    request = GetEnterpriseServices(type_=EnterpriseServiceType.EDGE_HUB)
+    if lab.enterprise_id is not None:
+        request.enterprise_id = lab.enterprise_id
+    services = await lab.client.get_enterprise_services(request)
+    return sum(
+        1
+        for s in services
+        if isinstance(s, EdgeHubService) and str(s.data.logical_id) == logical_id
+    )
+
+
+async def _save_refuses_the_delete(lab: Lab, edge: str, profile_id: int) -> str:
+    planned = await _plan(lab, creates={"edges": {edge: {"_op": "delete"}}})
+    result = await send_save(lab.client, planned)
+    found = refusals(result.findings)
+    users = [
+        u
+        for f in found
+        if is_dict(f.data) and is_list(held := f.data.get("users"))
+        for u in held
+    ]
+    check(
+        not result.ok
+        and not result.sent
+        and [f.rule for f in found] == ["edge_used_as_hub"]
+        and any(is_dict(u) and u.get("id") == profile_id for u in users),
+        f"the save did not refuse the delete naming the profile: "
+        f"{', '.join(f.rule for f in found) or 'no refusal'}",
+    )
+    return found[0].rule
+
+
+async def _delete_alone(
+    lab: Lab, edge_id: int, profile_id: int, logical_id: str
+) -> tuple[str, str]:
+    try:
+        _ = await lab.client.delete_edge(
+            DeleteEdge(id_=edge_id, enterprise_id=_enterprise(lab))
+        )
+    except VcoError as exc:
+        return f"refused: {_why(exc)}", "not read"
+    in_data, in_refs = await _names_edge(lab, profile_id, logical_id)
+    services = await _hub_services(lab, logical_id)
+    return "accepted", (
+        f"data names it: {in_data}, refs name it: {in_refs}, "
+        f"hub services for it: {services}"
+    )
+
+
+@pytest.mark.live_write
+async def test_a_save_refuses_deleting_an_edge_another_profile_names_as_hub_and_the_vco_leaves_it_named(  # noqa: E501 (a test's name)
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    targets = await _targets(lab)
+    guest = await _guest(lab, targets)
+    license_sku = _license()
+    names = await _profile_names(lab)
+    model = await _home_model(lab, targets.first)
+    edge = synthetic_name()
+    creates: Json = {
+        "edges": {edge: _new_edge(names[targets.first], license_sku, model)}
+    }
+    first, second = targets.target(targets.first), targets.target(targets.second)
+    documents: Documents = {
+        first: {"deviceSettings": {}},
+        second: _guest_hub(guest, edge, edge, add=True),
+    }
+    run = run_of(lab.client)
+    answer = "not asked"
+    after = "not read"
+    logical_id = ""
+    left: list[str] = []
+    try:
+        async with AsyncExitStack() as stack:
+            for profile_id in (targets.first, targets.second):
+                site = lab.profile_site(profile_id, Name.DEVICE_SETTINGS)
+                _ = await stack.enter_async_context(restoring(site))
+            try:
+                planned = await _plan(lab, creates=creates, configurations=documents)
+                check(
+                    _shape(planned)
+                    == [["edge create"], ["enable"], ["deviceSettings"]],
+                    f"the rounds are {_shape(planned)}",
+                )
+                _ = await _save(lab, planned)
+                check(len(run.edges) == 1, "the save did not create one edge")
+                made = next(iter(run.edges))
+                logical_id = await _logical_id(lab, made)
+                record(
+                    capsys,
+                    f"EDGE_HUB_SERVICES_BEFORE={await _hub_services(lab, logical_id)}",
+                )
+                in_data, in_refs = await _names_edge(lab, targets.second, logical_id)
+                check(
+                    in_data and in_refs,
+                    "the second profile does not name the edge as hub",
+                )
+                refused = await _save_refuses_the_delete(lab, edge, targets.second)
+                record(capsys, f"EDGE_HUB_SAVE_DELETE=refused: {refused}")
+                answer, after = await _delete_alone(
+                    lab, made, targets.second, logical_id
+                )
+            finally:
+                pairs = [(targets.second, e) for e in sorted(run.edges)]
+                left = await _disable_all(lab, pairs, guest)
+    finally:
+        left += await _remove_made(lab)
+        remaining = await _cleaned_up(lab, capsys, left)
+    record(capsys, f"EDGE_HUB_DELETE={answer}")
+    if logical_id:
+        services = await _hub_services(lab, logical_id)
+        record(capsys, f"EDGE_HUB_SERVICES_AFTER_CLEANUP={services}")
+    record(capsys, f"EDGE_HUB_DELETE_SECOND_PROFILE_AFTER={after}")
     _left_as_found(left, remaining)

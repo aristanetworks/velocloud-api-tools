@@ -90,3 +90,31 @@ async def object_usage(
             if row.get("id") == object_id and isinstance(count, int) and count:
                 return ({"id": object_id, "profileCount": count},)
     return ()
+
+
+async def edge_hub_users(
+    client: VcoClientProtocol, enterprise_id: int | None, logical_ids: Collection[str]
+) -> Mapping[str, tuple[Json, ...]]:
+    """The configurations naming each Edge of *logical_ids* in a hub role."""
+    wanted = {held.lower() for held in logical_ids}
+    if not wanted:
+        return {}
+    request = GetEnterpriseServices(
+        type_=EnterpriseServiceType.EDGE_HUB,
+        with_=[
+            EnterpriseServicesParamsWith.CONFIGURATION,
+            EnterpriseServicesParamsWith.EDGE_USAGE,
+        ],
+        enterprise_id=_enterprise(enterprise_id),
+    )
+    found: dict[str, list[Json]] = {}
+    for row in await client.get_enterprise_service_rows(request):
+        data = row.get("data")
+        held = data.get("logicalId") if isinstance(data, dict) else None
+        if isinstance(held, str) and held.lower() in wanted:
+            users = cast(
+                "list[Json]",
+                [*(row.get("configuration") or []), *(row.get("edgeUsage") or [])],
+            )
+            found.setdefault(held.lower(), []).extend(users)
+    return {held: tuple(users) for held, users in found.items()}

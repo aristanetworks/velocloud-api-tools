@@ -959,6 +959,12 @@ class ModuleStore:
             if len(kept) != len(pairs):
                 _set_refs(module, kept)
 
+    def delete_edge_hubs(self, logical_id: str) -> None:
+        """Delete the hub services of Edge *logical_id* and the ref rows naming them."""
+        for obj in list(self.objects.values()):
+            if obj["type"] == _EDGE_HUB and obj["data"].get("logicalId") == logical_id:
+                self._delete_object(obj["id"])
+
     def _delete_dropped_edge_hubs(
         self, old: dict[str, Any], new: dict[str, Any]
     ) -> None:
