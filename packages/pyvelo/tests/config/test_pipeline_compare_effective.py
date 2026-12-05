@@ -3,6 +3,10 @@ from typing import Any, Final
 
 import pytest
 from engine_save_support import EDGE_CONFIG, EDGE_ID, world
+from pyvelo.client.schemas.edge import (
+    CompositeDeviceSettingsModule,
+    EdgeConfigurationModulesResult,
+)
 from pyvelo.config import build_default_pipeline
 from pyvelo.engine.diff import Add, Remove
 from pyvelo.engine.effective import compare_effective, effective
@@ -114,6 +118,24 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
 async def test_compare_effective_without_composed_settings_is_refused() -> None:
     client = stocked()
     client.store.composed[EDGE_ID] = {"deviceSettings": None}
+    with pytest.raises(
+        LookupError, match=f"no composed device settings for edge {EDGE_ID}"
+    ):
+        _ = await build_default_pipeline(client).compare_effective(EDGE_ID)
+
+
+async def test_compare_effective_with_a_composed_module_lacking_data_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = stocked()
+    answer = EdgeConfigurationModulesResult.model_construct(
+        device_settings=CompositeDeviceSettingsModule.model_construct()
+    )
+
+    async def modules(_request: object) -> EdgeConfigurationModulesResult:
+        return answer
+
+    monkeypatch.setattr(client, "get_edge_configuration_modules", modules)
     with pytest.raises(
         LookupError, match=f"no composed device settings for edge {EDGE_ID}"
     ):
