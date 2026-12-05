@@ -946,9 +946,13 @@ async def test_a_hub_on_an_edge_created_on_a_profile_outside_the_save_without_th
         creates=_NEW_EDGE_ON_FIRST,
         configurations=_second_profile_hubs("E1"),
     )
-    assert [f.rule for f in refusals(planned.plan.findings)] == [
-        "hub_segment_unassigned"
-    ]
+    (refused,) = refusals(planned.plan.findings)
+    about = (
+        refused.data["name"],
+        refused.data["hub_profile"],
+        refused.data["segment_id"],
+    )
+    assert (refused.rule, *about) == ("hub_segment_unassigned", "E1", P1, GUEST[0])
     assert planned.plan.rounds == ()
     assert _writes(client) == []
 

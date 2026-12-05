@@ -63,7 +63,7 @@ from pyvelo.engine.schema import (
     fields_reaching,
     reaches,
 )
-from pyvelo.engine.segments import SEGMENTS, segment_id
+from pyvelo.engine.segments import SEGMENTS, segment_id, segment_numbers
 from pyvelo.engine.text import KeyValue
 from pyvelo.engine.validate import located
 
@@ -428,15 +428,6 @@ def named(template: Template, bindings: Bindings, facts: Facts) -> Fact | str | 
     return _part_text(template.parts[-1])
 
 
-def _segments_of(data: Json) -> frozenset[int]:
-    held = data.get(SEGMENTS) if is_dict(data) else None
-    if not is_list(held):
-        return frozenset()
-    return frozenset(
-        number for entry in held if (number := whole(segment_id(entry))) is not None
-    )
-
-
 type StoredRows = Mapping[str, Sequence[Json]]
 
 
@@ -478,7 +469,7 @@ class Exists:
         if not is_dict(unit):
             return None
         if self.segments is None:
-            self.segments = _segments_of(unit.get("data"))
+            self.segments = segment_numbers(unit.get("data"))
         return self.segments
 
     def own_listed(self) -> frozenset[RoleKey]:
