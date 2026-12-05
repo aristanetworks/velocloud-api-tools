@@ -75,10 +75,11 @@ def test_a_selector_object_with_its_flag_true_is_the_edges() -> None:
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["lan"] == {"networks": [], "visibility": {"mode": "IP"}}
-    assert seen.value["zscaler"] == {
-        "config": {"enabled": True, "cloud": "edge.example"}
+    assert seen.value["lan"] == {
+        "networks": [],
+        "visibility": {"override": True, "mode": "IP"},
     }
+    assert seen.value["zscaler"] == {"config": ZSCALER_EDGE}
     assert seen.origin(at("lan", "visibility")) == "edge"
     assert seen.origin(at("zscaler", "config", "cloud")) == "edge"
 
@@ -96,8 +97,11 @@ def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["lan"] == {"networks": [], "visibility": {"mode": "MAC"}}
-    assert seen.value["zscaler"] == {"config": {"enabled": False, "cloud": "profile"}}
+    assert seen.value["lan"] == {
+        "networks": [],
+        "visibility": {"override": True, "mode": "MAC"},
+    }
+    assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
     assert seen.origin(at("lan", "visibility", "mode")) == "profile"
     assert seen.origin(at("lan", "networks")) == "edge"
     assert seen.origin(at("zscaler", "config")) == "profile"
@@ -112,6 +116,7 @@ def test_a_selector_flag_false_with_no_profile_section_runs_the_default() -> Non
     zscaler = seen.value["zscaler"]
     assert isinstance(zscaler, dict)
     assert zscaler["config"] == {
+        "override": True,
         "enabled": False,
         "vendor": "zscaler",
         "cloud": "",
@@ -120,6 +125,27 @@ def test_a_selector_flag_false_with_no_profile_section_runs_the_default() -> Non
         "subLocations": [],
     }
     assert seen.origin(at("zscaler", "config")) == "default"
+
+
+def test_a_selector_flag_false_with_no_profile_parent_runs_the_default() -> None:
+    edge = _edge(
+        lan={"networks": [], "visibility": {"override": False, "mode": "IP"}},
+        zscaler={"config": {**ZSCALER_EDGE, "override": False}},
+    )
+    profile: dict[str, Json] = {"segments": []}
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["lan"] == {"networks": []}
+    zscaler = seen.value["zscaler"]
+    assert isinstance(zscaler, dict)
+    config = zscaler["config"]
+    assert isinstance(config, dict)
+    assert config["override"] is True
+    assert config["cloud"] == ""
+    assert seen.origin(at("zscaler", "config")) == "default"
+    assert seen.origin(at("lan", "networks")) == "edge"
 
 
 def test_a_root_section_only_one_layer_holds_is_that_layers() -> None:

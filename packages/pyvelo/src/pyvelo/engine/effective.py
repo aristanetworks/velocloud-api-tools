@@ -36,7 +36,7 @@ def _descends(field: Field) -> bool:
 
 
 def _inherited(field: Field, edge: Value, profile: Value) -> tuple[Value, Origin]:
-    runs = layers.runs_with(field, edge, profile, _SCOPE)
+    runs = layers.runs_source(field, edge, profile, _SCOPE)
     if layers.runs_local(field, edge):
         return runs, "edge"
     return runs, "profile" if not isinstance(profile, Absent) else "default"
@@ -64,8 +64,9 @@ def _walk(
             if not isinstance(runs, Absent):
                 out[key] = runs
                 origins[here] = origin
-        elif _descends(field) and is_dict(mine) and is_dict(theirs):
-            out[key] = _walk(field.node, mine, theirs, here, origins)
+        elif _descends(field) and is_dict(mine):
+            held = theirs if is_dict(theirs) else {}
+            out[key] = _walk(field.node, mine, held, here, origins)
         else:
             out[key], origins[here] = _either(mine, theirs)
     for key in dict.fromkeys((*edge, *profile)):
