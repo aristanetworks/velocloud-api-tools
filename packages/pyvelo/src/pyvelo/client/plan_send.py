@@ -483,10 +483,7 @@ class _RefChange:
 
 
 def _possible_ref(a: WriteRefKey, b: WriteRefKey) -> bool:
-    return all(
-        left == right or left is None or right is None or type(left) is not type(right)
-        for left, right in zip(a, b, strict=True)
-    )
+    return all(left.could_match(right) for left, right in zip(a, b, strict=True))
 
 
 def _ref_changes(

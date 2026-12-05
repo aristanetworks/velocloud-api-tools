@@ -336,6 +336,46 @@ async def test_a_lost_dns_reference_holds_back_the_service_delete(
     assert result.redo == {}
 
 
+async def test_removing_one_of_two_scoped_references_keeps_the_other() -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    both: Json = {
+        "segments": {
+            GLOBAL[1]: {"dns": {"primary_provider": {"service": "Corp"}}},
+            GUEST[1]: {
+                "_op": "add",
+                "dns": {
+                    "primary_provider": {"service": "Corp"},
+                    "backup_provider": {},
+                    "private_providers": {},
+                },
+            },
+        }
+    }
+    target = ModuleTarget(profile_id=P1)
+    planned = await _plan(client, configurations={target: {"deviceSettings": both}})
+    assert (await send_save(client, planned)).ok
+    references = client.store.rows[P1 + 10]["refs"][PRIMARY]
+    guest = next(row for row in references if row["segmentLogicalId"] == GUEST[2])
+    del guest["segmentObjectId"]
+    planned = await _plan(client, configurations={target: provider_document(None)})
+
+    client.store.requests.clear()
+
+    def keep_guest_logical_id(row: dict[str, Any], _old: object) -> None:
+        row["refs"][PRIMARY] = guest
+
+    client.store.on_store.append(keep_guest_logical_id)
+    result = await send_save(client, planned)
+
+    assert result.ok
+    assert result.reference_losses == {}
+    ((_, params),) = _writes(client)
+    (sent,) = params["_update"]["refs"][PRIMARY]
+    assert sent["segmentLogicalId"] == GUEST[2]
+    assert client.store.rows[P1 + 10]["refs"][PRIMARY] == guest
+
+
 async def test_reference_loss_holds_a_module_in_the_next_round() -> None:
     client = enterprise_client((P1, "P1"), (P2, "P2"))
     _ = await insert_dns(client, "Corp")
