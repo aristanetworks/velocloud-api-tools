@@ -1,0 +1,73 @@
+import copy
+from typing import Any, Final
+
+import pytest
+from engine_save_support import EDGE_CONFIG, EDGE_ID, world
+from pyvelo.config import build_default_pipeline
+from pyvelo.engine.effective import compare_effective
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.testing import MockVcoClient, make_module_json
+
+STACK: Final = "edge/getEdgeConfigurationStack"
+EDGE_DS_ID: Final = 77
+COMPOSED: Final = "edge/getEdgeConfigurationModules"
+EDGE_NAME: Final = "Branch One"
+SETTINGS: Final[dict[str, Any]] = {
+    "segments": [
+        {
+            "segment": {"segmentId": 0, "name": "Global Segment"},
+            "routes": {"static": [], "staticV6": []},
+        }
+    ],
+    "routedInterfaces": [{"name": "GE3", "segmentId": -1}],
+    "lan": {"interfaces": [], "networks": []},
+}
+
+
+def stocked() -> MockVcoClient:
+    client = world()
+    client.store.rows[EDGE_DS_ID] = make_module_json(
+        "deviceSettings",
+        copy.deepcopy(SETTINGS),
+        module_id=EDGE_DS_ID,
+        configuration_id=EDGE_CONFIG,
+    )
+    client.store.add_edge(
+        EDGE_ID,
+        logical_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        name=EDGE_NAME,
+        model_number="edge520",
+    )
+    client.store.composed[EDGE_ID] = {"deviceSettings": copy.deepcopy(SETTINGS)}
+    return client
+
+
+def count(client: MockVcoClient, method: str) -> int:
+    return sum(1 for each, _ in client.store.requests if each == method)
+
+
+async def test_compare_effective_reads_the_stack_and_the_composed_once() -> None:
+    client = stocked()
+    pipeline = build_default_pipeline(client)
+    state = await pipeline.load(EDGE_ID)
+    client.store.requests.clear()
+    edits = await pipeline.compare_effective(EDGE_ID)
+    assert (count(client, STACK), count(client, COMPOSED)) == (1, 1)
+    held = state.loaded.units["deviceSettings"].raw
+    inherited = state.loaded.profile_units
+    assert inherited is not None
+    expected = compare_effective(
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        held,
+        inherited["deviceSettings"].raw,
+        copy.deepcopy(SETTINGS),
+        "edge520",
+    )
+    assert isinstance(edits, tuple)
+    assert edits == expected
+
+
+async def test_compare_effective_of_an_unknown_edge_is_refused_naming_it() -> None:
+    pipeline = build_default_pipeline(stocked())
+    with pytest.raises(LookupError, match="No Such Edge"):
+        _ = await pipeline.compare_effective("No Such Edge")
