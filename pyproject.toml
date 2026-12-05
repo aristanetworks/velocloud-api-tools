@@ -138,8 +138,6 @@ exclude = [
     "**/node_modules",
     "**/__pycache__",
     "**/.*",
-    # Old test support, kept until the switch ports or deletes it.
-    "packages/pyvelo/tests/support/hub_state.py",
 ]
 extraPaths = ["packages/pyvelo/tests/support"]
 defineConstant = { DEBUG = true }
