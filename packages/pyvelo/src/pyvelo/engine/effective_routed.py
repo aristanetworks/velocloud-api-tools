@@ -1,9 +1,8 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Literal, Self
 
 from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine import layers
+from pyvelo.engine.effective_base import Here, item_object, selected, without
 from pyvelo.engine.inventory import MODELS
 from pyvelo.engine.json import (
     ABSENT,
@@ -15,11 +14,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
-from pyvelo.engine.places import Place, variant
 from pyvelo.engine.schema import Keyed, List, Node, Object, node_objects
-
-type Origin = Literal["edge", "profile", "default"]
 
 _OVERRIDE = "override"
 _ADDRESSING = "addressing"
@@ -32,77 +27,6 @@ _V4_SLOTS = ("cidrPrefix", "cidrIp", "netmask", "gateway", "username", "password
 _V4_STATIC = ("netmask", "cidrIp", "cidrPrefix", "gateway")
 _V6_SLOTS = ("cidrPrefix", "cidrIp", "netmask", "gateway")
 _PPPOE = ("username", "password")
-
-
-@dataclass(frozen=True, slots=True)
-class Here:
-    path: Path
-    origins: dict[Path, Origin]
-
-    def child(self, step: Step | str | int) -> Self:
-        match step:
-            case str():
-                step = FieldStep(step)
-            case int():
-                step = AtStep(step)
-            case _:
-                pass
-        return type(self)(self.path.child(step), self.origins)
-
-    def below(self, wires: tuple[str, ...]) -> Self:
-        steps = (*self.path.steps, *(FieldStep(w) for w in wires))
-        return type(self)(Path(steps), self.origins)
-
-    def mark(self, origin: Origin) -> None:
-        self.origins[self.path] = origin
-
-    def take(self, value: Value, origin: Origin) -> Value:
-        if isinstance(value, Absent):
-            return ABSENT
-        self.mark(origin)
-        return copy_json(value)
-
-    def either(self, mine: Value, theirs: Value) -> Value:
-        if not isinstance(mine, Absent):
-            return self.take(mine, "edge")
-        return self.take(theirs, "profile")
-
-    def pick(self, mine: Value, theirs: Value, default: Json) -> Json:
-        found = self.either(mine, theirs)
-        if isinstance(found, Absent):
-            self.mark("default")
-            return copy_json(default)
-        return found
-
-    def forget(self) -> None:
-        size = len(self.path.steps)
-        for path in [p for p in self.origins if p.steps[:size] == self.path.steps]:
-            del self.origins[path]
-
-
-def put(out: dict[str, Json], key: str, value: Value) -> None:
-    if not isinstance(value, Absent):
-        out[key] = value
-
-
-def text(value: Value) -> str:
-    match value:
-        case Absent():
-            return "undefined"
-        case None:
-            return "null"
-        case bool():
-            return "true" if value else "false"
-        case str():
-            return value
-        case _:
-            return str(value)
-
-
-def item_object(node: List, item: Json) -> Object | None:
-    chosen = variant(Place(Path(), node.item, None), item)
-    found = None if chosen is None else chosen.node
-    return found if isinstance(found, Object) else None
 
 
 def _key_wire(node: List) -> str | None:
@@ -122,19 +46,6 @@ def _first(pool: list[Json], key: str, item: dict[str, Json]) -> Value:
         (p for p in pool if is_dict(p) and same_json(p.get(key, ABSENT), wanted)),
         ABSENT,
     )
-
-
-def selected(value: Value) -> bool:
-    """The VCO's reading of a selector flag: true, 1, "1" or any-case "true"."""
-    match value:
-        case bool():
-            return value
-        case int() | float():
-            return value == 1
-        case str():
-            return value == "1" or value.lower() == "true"
-        case _:
-            return False
 
 
 def _address(
@@ -243,10 +154,6 @@ def routed(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
         elif is_dict(paired := _first(pool, key, item)):
             out.append(_parent(node, item, paired, here))
     return out
-
-
-def without(value: dict[str, Json], *keys: str) -> dict[str, Json]:
-    return {k: copy_json(v) for k, v in value.items() if k not in keys}
 
 
 def matched_block(profile: dict[str, Json], model: str | None) -> Value:
