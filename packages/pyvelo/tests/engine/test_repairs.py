@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import cast
 
 import pytest
 from pyvelo.core.identity import NetworkServiceIdentity
@@ -8,11 +9,13 @@ from pyvelo.engine.document import DocumentError, nest
 from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
+from pyvelo.engine.schema import Object
 
 from .backhaul_support import GW, NSD_NAMES, VE, context
-from .document_support import QOS, RULES, qos
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos
 from .test_backhaul import auto_rule, other_rule
 from .test_nsd import SCOPES, in_layout, stored_nsd, via_edge_layout
+from .test_templates import SEGMENT
 
 type Rule = Callable[[Scope], dict[str, Json]]
 
@@ -114,9 +117,8 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
 
 
 def test_every_declared_kind_is_covered() -> None:
-    (row,) = repairs.TABLE
-    declared = {found.kind for found in repairs.loaded(row.file)}
-    assert declared == {kind for _, kind, _, _ in KINDS}
+    declared = {k.kind for row in repairs.TABLE for k in repairs.loaded(row.file)}
+    assert declared == {kind for _, kind, _, _ in KINDS} | {"family_addresses"}
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -134,3 +136,81 @@ def test_an_nsd_in_its_own_kinds_layout_needs_no_repair(
 ) -> None:
     held = qos(stored_nsd(scope, nsd), other_rule(scope))
     assert stored_repairs(QOS, held, scope, NSD_NAMES) == ()
+
+
+FAMILY_SCOPES = [(QOS, EDGE_QOS), (FIREWALL, EDGE_FW)]
+V4 = {"sip": "any", "dip": "any"}
+V6 = {"sipV6": "any", "dipV6": "any"}
+
+
+def stored_rule(root: Object, match: dict[str, Json]) -> Json:
+    if root is FIREWALL:
+        held: Json = {"name": "r", "match": match, "action": {"allow_or_deny": "allow"}}
+        return {"segments": [{"segment": {**SEGMENT}, "outbound": [held]}]}
+    return qos({"name": "r", "match": match, "action": {"routeType": "edge2Any"}})
+
+
+FAMILY_CASES: list[tuple[dict[str, Json], Json]] = [
+    (
+        {"ipVersion": "IPv4", **V4, "sipV6": "any"},
+        {"family": "IPv4", "other_family": ["match.sipV6"]},
+    ),
+    (
+        {"ipVersion": "IPv4", **V4, **V6},
+        {"family": "IPv4", "other_family": ["match.sipV6", "match.dipV6"]},
+    ),
+    (
+        {"ipVersion": "IPv6", **V6, "dip": "10.0.0.1"},
+        {"family": "IPv6", "other_family": ["match.dip"]},
+    ),
+    (
+        {"ipVersion": "IPv4v6", **V4, "sipV6": "any"},
+        {"family": "IPv4v6", "missing": ["match.dipV6"]},
+    ),
+    (
+        {"ipVersion": "IPv4v6", "dip": "10.0.0.1"},
+        {"family": "IPv4v6", "missing": ["match.sip", "match.sipV6", "match.dipV6"]},
+    ),
+]
+
+
+@pytest.mark.parametrize(("root", "scope"), FAMILY_SCOPES)
+@pytest.mark.parametrize(("match", "reason"), FAMILY_CASES)
+def test_addresses_of_the_wrong_family_are_reported_with_no_fix(
+    root: Object, scope: Scope, match: dict[str, Json], reason: Json
+) -> None:
+    held = stored_rule(root, match)
+    (repair,) = stored_repairs(root, held, scope)
+    assert (repair.kind, repair.reason) == ("family_addresses", reason)
+    assert repair.fix is None
+    assert repair_document(root, [repair]) == {}
+
+
+@pytest.mark.parametrize(("root", "scope"), FAMILY_SCOPES)
+@pytest.mark.parametrize(
+    "match",
+    [
+        {"ipVersion": "IPv4", "sip": "10.0.0.1", "dip": "any"},
+        {"ipVersion": "IPv6", "sipV6": "2001:db8::1", "dipV6": "any"},
+        {"ipVersion": "IPv4v6", **V4, **V6},
+    ],
+)
+def test_addresses_of_the_rules_family_need_no_repair(
+    root: Object, scope: Scope, match: dict[str, Json]
+) -> None:
+    assert stored_repairs(root, stored_rule(root, match), scope) == ()
+
+
+@pytest.mark.parametrize(
+    ("root", "scope", "match"),
+    [
+        (QOS, EDGE_QOS, {"sipV6": "any", "dipV6": "any"}),
+        (FIREWALL, EDGE_FW, {"sip": "any", "sipV6": "any", "dip": "any"}),
+    ],
+)
+def test_a_rule_with_no_family_takes_the_templates(
+    root: Object, scope: Scope, match: dict[str, Json]
+) -> None:
+    (repair,) = stored_repairs(root, stored_rule(root, match), scope)
+    family = "IPv4v6" if root is QOS else "IPv4"
+    assert cast("dict[str, Json]", repair.reason)["family"] == family

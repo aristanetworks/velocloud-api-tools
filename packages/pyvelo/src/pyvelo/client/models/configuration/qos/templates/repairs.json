@@ -32,6 +32,27 @@
       "names": {"held": "nsd", "kind": "other"},
       "reason": "nsd",
       "fix": {"match": {"nsd": "{name}"}}
+    },
+    {
+      "kind": "family_addresses",
+      "family": "IPv4",
+      "names": {"present": ["match.sipV6", "match.dipV6"]},
+      "reason": "other_family",
+      "fix": null
+    },
+    {
+      "kind": "family_addresses",
+      "family": "IPv6",
+      "names": {"present": ["match.sip", "match.dip"]},
+      "reason": "other_family",
+      "fix": null
+    },
+    {
+      "kind": "family_addresses",
+      "family": "IPv4v6",
+      "names": {"absent": ["match.sip", "match.sipV6", "match.dip", "match.dipV6"]},
+      "reason": "missing",
+      "fix": null
     }
   ]
 }

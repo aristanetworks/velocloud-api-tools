@@ -32,7 +32,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
-from pyvelo.engine.views import items, segment_entry
+from pyvelo.engine.views import items
 
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -40,7 +40,6 @@ from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelative
 )
 
 from .document_support import (
-    EDGE_QOS,
     FIREWALL,
     PROFILE_FW,
     PROFILE_QOS,
@@ -54,7 +53,6 @@ from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivat
 from .test_draft_layers import c6_holds, reads_back
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
-from .test_target_lists import rule
 from .test_three_way import _three_way, _unheld_and_unnamed  # pyright: ignore[reportPrivateUsage]
 
 if TYPE_CHECKING:
@@ -517,21 +515,6 @@ def test_a_list_of_plain_values_with_repeats_applies_three_way() -> None:
     _ = three_way(root, before, after, now, ctx=ctx)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a rule moved to one address family that keeps an address of the "
-    "other, which the VCO refuses: the reading drops the address the document "
-    "does not state",
-)
-def test_a_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
-    s = qos(rule("a", match={"sipV6": ""}))
-    t = copy_json(s)
-    cast("Any", t)["segments"][0]["rules"][0]["match"]["ipVersion"] = "IPv4"
-    doc = document(QOS, diff(QOS, s, t, EDGE_QOS), s, EDGE_QOS)
-    assert diff(QOS, t, target(QOS, doc, s, ctx=Context(EDGE_QOS)), EDGE_QOS) == ()
-
-
 def _refused(stored: Json, ends: Json) -> set[tuple[str, str]]:
     found = judge_save("edge", {"deviceSettings": stored}, {"deviceSettings": ends})
     return {(render(f.path, DS, "wire"), f.rule) for f in refusals(found)}
@@ -917,20 +900,6 @@ def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> N
         ge3.addressing.type_ = "PPPOE"
         del ge3.addressing.type_
     reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a rule moved to one address family that keeps an address of the "
-    "other, set in a draft: the draft drops the address as the reading does, and "
-    "its document states that removal as the default, which the reading keeps",
-)
-def test_a_drafted_rule_moved_to_ipv4_keeping_an_ipv6_address_reads_back() -> None:
-    raw = qos(rule("a", match={"sipV6": "2001:db8::1"}))
-    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (q, d):
-        items(segment_entry(q, "Global Segment").rules)["a"].match.ip_version = "IPv4"
-    reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, {})
 
 
 @pytest.mark.xfail(
