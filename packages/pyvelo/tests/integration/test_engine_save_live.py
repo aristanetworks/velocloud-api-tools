@@ -62,7 +62,7 @@ from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
 from pyvelo.engine.document import named
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.paths import ItemStep
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import schema_of
@@ -1511,7 +1511,10 @@ async def export_outcome(
     except DocumentError as error:
         return f"{what} refused as {error.rule}", Counter()
     state = "unchanged" if settled(planned) else "changes something"
-    return f"{what} {state}", finding_rules(planned)
+    qos = Path((FieldStep("QOS"),))
+    found = Counter(note.rule for note in planned.plan.findings if note.unit == qos)
+    found.update(repair.kind for repair in planned.repairs.get("QOS", ()))
+    return f"{what} {state}", found
 
 
 def count_rules(
