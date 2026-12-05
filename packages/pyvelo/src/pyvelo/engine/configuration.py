@@ -1,6 +1,6 @@
 """One configuration's plan: each module's document read, judged and scheduled."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
@@ -224,8 +224,7 @@ class _Planning:
         shared, found = shared_segments(payloads, stored, Scope(self.kind))
         self.findings.extend(found)
         extra: dict[str, list[Edit]] = {m: list(e) for m, e in shared.items()}
-        lists = self.network_lists(payloads.get(DEVICE_SETTINGS, ABSENT))
-        lists.extend(self.slave_flags(payloads.get(DEVICE_SETTINGS, ABSENT)))
+        lists = self.derive(payloads.get(DEVICE_SETTINGS, ABSENT))
         if lists:
             extra.setdefault(DEVICE_SETTINGS, []).extend(lists)
         if self.kind != "edge":
@@ -253,43 +252,28 @@ class _Planning:
                 extra.setdefault(module, []).extend((*start, *added))
         return extra
 
-    def ports_run(self, payload: Json) -> Json:
-        """The LAN whose ports this configuration runs, an edge's as it composes."""
+    def runs(self, payload: dict[str, Json]) -> Json:
+        """The device settings this configuration runs, an edge's as it composes."""
         if self.kind != "edge":
-            return payload.get(LAN) if is_dict(payload) else None
+            return payload
         held = self.profile.get(DEVICE_SETTINGS) if self.loaded else None
         model = self.facts.models.get(self.configuration_id)
-        ran = effective(_root(DEVICE_SETTINGS), payload, held, model).value
-        return ran.get(LAN) if is_dict(ran) else None
+        return effective(_root(DEVICE_SETTINGS), payload, held, model).value
 
-    def network_lists(self, payload: Value) -> list[Edit]:
-        """Each written network's interface list as the VCO rebuilds it."""
+    def derive(self, payload: Value) -> list[Edit]:
+        """The written device settings' fields the VCO derives from the rest."""
         unit = self.units.get(DEVICE_SETTINGS)
-        if unit is None or isinstance(payload, Absent) or not is_dict(payload):
+        if unit is None or not is_dict(payload):
             return []
         if payload == self.bases.get(DEVICE_SETTINGS, unit.raw):
             return []
-        lan = payload.get(LAN)
-        networks = lan.get(_NETWORKS) if is_dict(lan) else None
-        ran = self.ports_run(payload)
-        ports = ran.get(_INTERFACES) if is_dict(ran) else None
-        if not is_list(networks) or not is_list(ports) or not ports:
-            return []
-        wanted = network_interfaces(ran)
+        ran = self.runs(payload)
         places: StatedPlaces | None = None
         edits: list[Edit] = []
-        for network in networks:
-            if not is_dict(network) or network.get("disabled") is True:
-                continue
-            vlan = network.get("vlanId")
-            if type(vlan) is not int:
-                continue
-            want: list[Json] = list(wanted.get(vlan, []))
-            have = network.get(_INTERFACES, ABSENT)
-            if have == want:
-                continue
-            item = Path((FieldStep(LAN), FieldStep(_NETWORKS), ItemStep(vlan)))
-            path = item.child(FieldStep(_INTERFACES))
+        for item, path, have, want, refusal in (
+            *_network_lists(payload, ran),
+            *_slave_flags(payload, ran),
+        ):
             if places is None:
                 places = stated(
                     _root(DEVICE_SETTINGS),
@@ -300,47 +284,7 @@ class _Planning:
             if path in places.places or (
                 item in places.new_items and not isinstance(have, Absent)
             ):
-                self.findings.append(_list_stated(path, vlan, want, have))
-            else:
-                edits.append(Set(path, have, want))
-        return edits
-
-    def slave_flags(self, payload: Value) -> list[Edit]:
-        """Each written port's ``slave`` flag as the LAG members set it."""
-        unit = self.units.get(DEVICE_SETTINGS)
-        if unit is None or isinstance(payload, Absent) or not is_dict(payload):
-            return []
-        if payload == self.bases.get(DEVICE_SETTINGS, unit.raw):
-            return []
-        rows = payload.get(ROUTED)
-        if not is_list(rows):
-            return []
-        members = lag_slaves(payload)
-        places: StatedPlaces | None = None
-        edits: list[Edit] = []
-        for row in rows:
-            name = row.get("name") if is_dict(row) else None
-            if not is_dict(row) or not isinstance(name, str):
-                continue
-            have = row.get(_SLAVE, ABSENT)
-            want: Value = True if name in members else have
-            if have is True and name not in members:
-                want = False
-            if have == want:
-                continue
-            item = Path((FieldStep(ROUTED), ItemStep(name)))
-            path = item.child(FieldStep(_SLAVE))
-            if places is None:
-                places = stated(
-                    _root(DEVICE_SETTINGS),
-                    self.documents.get(DEVICE_SETTINGS, {}),
-                    unit.raw,
-                    Scope(self.kind, DEVICE_SETTINGS),
-                )
-            if path in places.places or (
-                item in places.new_items and not isinstance(have, Absent)
-            ):
-                self.findings.append(_slave_stated(path, name, members.get(name)))
+                self.findings.append(refusal)
             else:
                 edits.append(Set(path, have, want))
         return edits
@@ -366,7 +310,7 @@ class _Planning:
         """A stored unknown reference its document states, declared so, is refused."""
         if (
             found.severity != "warning"
-            or found.rule not in ("reference_unknown", "lag_member_named")
+            or found.rule != "reference_unknown"
             or not found.refused_if_stated
         ):
             return found
@@ -410,6 +354,52 @@ class _Planning:
         fix = repair_document(root, found)
         reading = read_document(root, fix, payload, ctx=ctx)
         return list(plan_edits(root, payload, reading, ctx.scope))
+
+
+type _Derived = tuple[Path, Path, Value, Value, Finding]
+
+
+def _network_lists(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
+    """Each written network's interface list as the VCO rebuilds it."""
+    lan = payload.get(LAN)
+    networks = lan.get(_NETWORKS) if is_dict(lan) else None
+    ports = ran.get(LAN) if is_dict(ran) else None
+    held = ports.get(_INTERFACES) if is_dict(ports) else None
+    if not is_list(networks) or not is_list(held) or not held:
+        return
+    wanted = network_interfaces(ports)
+    for network in networks:
+        if not is_dict(network) or network.get("disabled") is True:
+            continue
+        vlan = network.get("vlanId")
+        if type(vlan) is not int:
+            continue
+        want: list[Json] = list(wanted.get(vlan, []))
+        have = network.get(_INTERFACES, ABSENT)
+        if have != want:
+            item = Path((FieldStep(LAN), FieldStep(_NETWORKS), ItemStep(vlan)))
+            path = item.child(FieldStep(_INTERFACES))
+            yield item, path, have, want, _list_stated(path, vlan, want, have)
+
+
+def _slave_flags(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
+    """Each written port's ``slave`` flag as the LAGs it runs set it."""
+    rows = payload.get(ROUTED)
+    if not is_list(rows):
+        return
+    members = lag_slaves(ran)
+    for row in rows:
+        name = row.get("name") if is_dict(row) else None
+        if not is_dict(row) or not isinstance(name, str):
+            continue
+        have = row.get(_SLAVE, ABSENT)
+        want: Value = True if name in members else have
+        if have is True and name not in members:
+            want = False
+        if have != want:
+            item = Path((FieldStep(ROUTED), ItemStep(name)))
+            path = item.child(FieldStep(_SLAVE))
+            yield item, path, have, want, _slave_stated(path, name, members.get(name))
 
 
 def _list_stated(path: Path, vlan: int, ports: list[Json], stated: Value) -> Finding:

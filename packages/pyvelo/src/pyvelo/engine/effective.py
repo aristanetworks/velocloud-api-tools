@@ -37,7 +37,9 @@ from pyvelo.engine.validate import Located, Member, SetKey, Sets, located, provi
 
 _SCOPE = Scope("edge", "deviceSettings")
 _PROFILE = Scope("profile", "deviceSettings")
-VIEWED: Final = frozenset({"interface", "source_interface", "vlan", "loopback"})
+VIEWED: Final = frozenset(
+    {"interface", "source_interface", "vlan", "loopback", "lag_member"}
+)
 _VPN = "vpn"
 _SEGMENTS = "segments"
 _SEGMENT = "segment"

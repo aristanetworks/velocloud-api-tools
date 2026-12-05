@@ -1,13 +1,17 @@
 from dataclasses import replace
 from typing import Any, Final
 
+import pytest
 from pyvelo.engine.configuration import Unit, plan_configuration, profile_sets
+from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.effective import edge_sets
 from pyvelo.engine.facts import Facts, SegmentFact
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.inventory import block_view, port_members
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
+from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import (
     Violation,
@@ -17,7 +21,7 @@ from pyvelo.engine.validate import (
     provided,
     violations,
 )
-from segment_helpers import GLOBAL, ds_entry
+from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 QOS: Final = schema_of(MODULE_ROOTS["QOS"])
@@ -346,22 +350,132 @@ def test_an_empty_lag_is_not_an_interface_a_rule_can_name() -> None:
     assert unknown == ["LAG1"]
 
 
-def test_a_selector_naming_a_lag_member_is_refused_naming_its_lag() -> None:
-    raw = _lag_ds(_ge("GE5"), _lag("LAG1", "GE5"), ha="GE5")
-    found = [
-        v
-        for v in violations(DS, raw, EDGE, stored=ABSENT, whole=True)
-        if v.rule == "lag_member_named"
+LAG_FACTS: Final = Facts(
+    segments={GLOBAL[0]: SegmentFact(GLOBAL[3], GLOBAL[1], GLOBAL[2])},
+    models={100: "edge6X0"},
+)
+LAG_ROWS: Final[list[Json]] = [_ge("GE5"), _ge("GE6"), _lag("LAG1")]
+
+
+def _matching(port: str) -> dict[str, Json]:
+    action: Json = {"allow_or_deny": "allow"}
+    return {"name": "Match", "match": {"sInterface": port}, "action": action}
+
+
+def _lag_edge(rows: list[Json], named: str | None = None) -> dict[str, Json]:
+    rules = firewall_entry(GLOBAL)
+    if named is not None:
+        rules["outbound"] = [_matching(named), *rules["outbound"]]
+    settings: Json = {
+        "segments": [{"segment": descriptor(GLOBAL)}],
+        "routedInterfaces": rows,
+        "lan": {"interfaces": [], "networks": []},
+    }
+    return {"deviceSettings": settings, "firewall": {"segments": [rules]}}
+
+
+def _lag_profile(block: list[Json] | None) -> dict[str, Json]:
+    settings: dict[str, Json] = {"segments": [ds_entry(GLOBAL)]}
+    if block is not None:
+        settings["models"] = {
+            "edge6X0": {"routedInterfaces": block, "lan": {"interfaces": []}}
+        }
+    return {"deviceSettings": settings}
+
+
+def _lag_plan(
+    stored: dict[str, Json], documents: dict[str, Any], block: list[Json] | None
+) -> Plan:
+    ids = {"deviceSettings": 10, "firewall": 12}
+    units = {m: Unit(m, ids[m], 5, data, {}) for m, data in stored.items()}
+    return plan_configuration(
+        "edge",
+        100,
+        units,
+        documents,
+        LAG_FACTS,
+        Context(route_services=LAG_FACTS),
+        profile=_lag_profile(block),
+    )
+
+
+def _add_matching(port: str) -> dict[str, Any]:
+    rule: Json = {"_op": "add", **_matching(port)}
+    return {"firewall": {"segments": {GLOBAL[1]: {"outbound": {"Match": rule}}}}}
+
+
+def _overridden(*rows: dict[str, Json]) -> list[Json]:
+    return [{**row, "override": True} for row in rows]
+
+
+MEMBER_ROWS: Final[list[Json]] = [_ge("GE5"), _ge("GE6"), _lag("LAG1", "GE5")]
+EDGE_ROWS: Final[dict[str, tuple[list[Json] | None, list[Json]]]] = {
+    "own": (None, MEMBER_ROWS),
+    "overridden": (LAG_ROWS, _overridden(_ge("GE5"), _ge("GE6"), _lag("LAG1", "GE5"))),
+}
+
+
+@pytest.mark.parametrize("held", EDGE_ROWS)
+def test_a_selector_naming_a_lag_member_is_refused_naming_its_lag(held: str) -> None:
+    block, rows = EDGE_ROWS[held]
+    plan = _lag_plan(_lag_edge(rows), _add_matching("GE5"), block)
+    assert plan.rounds == ()
+    (refused,) = refusals(plan.findings)
+    assert refused.rule == "lag_member_named"
+    assert (refused.data["value"], refused.data["lag"]) == ("GE5", "LAG1")
+    assert "name LAG1 instead" in str(refused.data["why"])
+    accepted = _lag_plan(_lag_edge(rows), _add_matching("LAG1"), block)
+    assert refusals(accepted.findings) == ()
+
+
+def test_an_inherited_lag_row_runs_the_profiles_members_for_rules_and_flags() -> None:
+    rows = MEMBER_ROWS
+    sets = edge_sets(
+        DS,
+        _lag_edge(rows)["deviceSettings"],
+        _lag_profile(LAG_ROWS)["deviceSettings"],
+        "edge6X0",
+    )
+    assert {"ge5", "ge6"} <= sets[("interface", None)]
+    assert "lag1" not in sets[("interface", None)]
+    assert not sets.get(("lag_member", None))
+    documents: dict[str, Any] = {
+        **_add_matching("GE5"),
+        "deviceSettings": {"routedInterfaces": {"GE6": {"advertise": True}}},
+    }
+    plan = _lag_plan(_lag_edge(rows), documents, LAG_ROWS)
+    assert refusals(plan.findings) == ()
+    found: list[Any] = [
+        s.data
+        for each in plan.rounds
+        for s in each
+        if isinstance(s, ModuleStep) and s.module == "deviceSettings"
     ]
-    (named,) = found
-    assert named.data["value"] == "GE5"
-    assert named.data["lag"] == "LAG1"
-    assert "name LAG1 instead" in str(named.data["why"])
-    assert not [
-        v
-        for v in violations(DS, raw, EDGE, stored=ABSENT, whole=True)
-        if v.rule == "reference_unknown"
+    (written,) = found
+    assert [r.get("slave") for r in written["routedInterfaces"]] == [None] * 3
+
+
+def test_a_stored_rule_naming_a_lag_member_the_document_restates_is_a_warning() -> None:
+    stored = _lag_edge([*LAG_ROWS[:2], _lag("LAG1", "GE5")], named="GE5")
+    restated: Json = {"match": {"sInterface": "GE5"}}
+    documents = {
+        "firewall": {"segments": {GLOBAL[1]: {"outbound": {"Match": restated}}}}
+    }
+    plan = _lag_plan(stored, documents, None)
+    assert refusals(plan.findings) == ()
+    assert [f.rule for f in plan.findings if f.severity == "warning"] == [
+        "lag_member_named"
     ]
+
+
+def test_a_save_moving_a_port_into_a_lag_a_stored_rule_names_is_refused() -> None:
+    stored = _lag_edge(list(LAG_ROWS), named="GE5")
+    moved: Json = {"slaveInterfaces": [{"name": "GE5"}]}
+    documents = {"deviceSettings": {"routedInterfaces": {"LAG1": moved}}}
+    plan = _lag_plan(stored, documents, None)
+    assert plan.rounds == ()
+    (refused,) = refusals(plan.findings)
+    assert (refused.rule, refused.data["lag"]) == ("lag_member_named", "LAG1")
 
 
 def test_a_lag_row_is_still_an_interface_a_member_list_can_name() -> None:
