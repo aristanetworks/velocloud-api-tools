@@ -2,8 +2,8 @@
 
 import contextlib
 import copy
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import AsyncGenerator, Iterable, Mapping
+from dataclasses import dataclass, replace
 from typing import Final, Literal, cast, final
 
 from pydantic import MISSING
@@ -28,8 +28,6 @@ from pyvelo.client.operations.edge import stack_with_levels
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
-    SaveResult,
-    send_plan,
 )
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
@@ -40,7 +38,6 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import EdgeHubService
-from pyvelo.config.refusals import error_of
 from pyvelo.config.registry import (
     IDENTITIES,
     PRELOADED,
@@ -50,30 +47,23 @@ from pyvelo.config.registry import (
     registry_for,
 )
 from pyvelo.config.resolver import ResolverRegistry
-from pyvelo.core.identity import (
-    NetworkServiceIdentity,
-    SegmentIdentity,
-)
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.configuration import (
-    ALWAYS_SEND_REFS,
     Unit,
     edge_profile,
     plan_configuration,
 )
-from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
-from pyvelo.engine.diff import Edit
+from pyvelo.engine.contracts import RowPlan, plan_row
 from pyvelo.engine.draft import Draft, UnitKey, edit
 from pyvelo.engine.facts import (
     EdgeFact,
     Facts,
 )
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, whole
+from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, whole
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
-from pyvelo.engine.repairs import Repair
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
 from pyvelo.engine.secrets import DecryptRefused, SecretProvider, SecretRun
@@ -81,29 +71,6 @@ from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
-
-
-@dataclass(frozen=True, slots=True)
-class SlicePlan:
-    """A planned save of a document: the row plan and the module it is read against."""
-
-    row: RowPlan
-    module: AnyStoredModule = field(repr=False)
-
-    @property
-    def findings(self) -> tuple[Finding, ...]:
-        """The reading's notes, the rows that disagree, and what the rows found."""
-        return self.row.findings
-
-    @property
-    def repairs(self) -> tuple[Repair, ...]:
-        """The stored items to repair, each with the document that fixes it."""
-        return self.row.repairs
-
-    @property
-    def drift(self) -> tuple[Edit, ...]:
-        """What the VCO changed where the document applied before stated it."""
-        return () if self.row.change is None else self.row.change.drift
 
 
 async def _read(
@@ -142,33 +109,6 @@ def _refs_read(stored: AnyStoredModule) -> dict[str, Json]:
     return {str(name): copy.deepcopy(rows) for name, rows in held.items()}
 
 
-@dataclass(frozen=True, slots=True)
-class _Basis:
-    registry: ResolverRegistry
-    stored: AnyStoredModule
-    refs: Mapping[str, Json]
-    hubs: HubServiceTable
-
-    def facts(self) -> Facts:
-        return facts_of(self.registry, self.hubs)
-
-
-async def _basis(
-    registry: ResolverRegistry, stored: AnyStoredModule, profile: _Configuration
-) -> _Basis:
-    await load_identity(registry, SegmentIdentity)
-    settings = _module(profile, "deviceSettings")
-    hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
-    return _Basis(registry, stored, _refs_read(stored), hubs)
-
-
-def _ids(stored: AnyStoredModule) -> RowIds:
-    return RowIds(
-        stored.configuration_id,
-        None if stored.is_new else stored.id_,
-    )
-
-
 async def _loaded_for(
     registry: ResolverRegistry, loaded: set[type], rule: str, data: Mapping[str, Json]
 ) -> bool:
@@ -179,130 +119,6 @@ async def _loaded_for(
     loaded.add(identity)
     await load_identity(registry, identity)
     return True
-
-
-async def _row(  # noqa: PLR0913 (the document, what it is read against, how it is read)
-    basis: _Basis,
-    module: str,
-    document: Json,
-    ctx: Context,
-    before: Json | None,
-    *,
-    how: tuple[Owns, bool] = ((), True),
-) -> RowPlan:
-    loaded: set[type] = {SegmentIdentity}
-    raw = cast("Json", basis.stored.raw_data)
-    send = not basis.stored.is_new and module in ALWAYS_SEND_REFS
-    while True:
-        try:
-            return plan_row(
-                module,
-                raw,
-                document,
-                ctx,
-                refs=cast("Json", basis.refs),
-                before=before,
-                facts=basis.facts(),
-                send_refs=send,
-                ids=_ids(basis.stored),
-                resets=how[0],
-                enforce=how[1],
-            )
-        except DocumentError as error:
-            if not await _loaded_for(basis.registry, loaded, error.rule, error.data):
-                raise
-
-
-def _wants_services(row: RowPlan) -> bool:
-    return any(
-        f.rule in {"unknown_referent", "wrong_service_type"}
-        and not isinstance(f.data.get("value"), int)
-        for f in refusals(row.findings)
-    )
-
-
-async def _checked_rows(
-    basis: _Basis,
-    row: RowPlan,
-    again: Callable[[], Awaitable[RowPlan]],
-) -> RowPlan:
-    planned = row.rows
-    if not (planned.added or planned.removed):
-        return row
-    if _wants_services(row) and not basis.registry.identities(NetworkServiceIdentity):
-        await load_identity(basis.registry, NetworkServiceIdentity)
-        row = await again()
-    refused = refusals(row.findings)
-    if refused:
-        raise error_of(refused[0], row.payload)
-    return row
-
-
-async def _plan_module_document(  # noqa: PLR0913 (each argument is an option of the plan)  # pyright: ignore[reportUnusedFunction] (module-level tests call it)
-    client: VcoClientProtocol,
-    target: ModuleTarget,
-    module: str,
-    document: Json,
-    *,
-    before: Json | None = None,
-    resets: Owns = (),
-    enforce: bool = True,
-    secrets: SecretProvider | None = None,
-) -> SlicePlan:
-    """Read, plan the document against what is stored and plan the module write."""
-    run = None if secrets is None else secret_run(client, target.enterprise_id, secrets)
-    own, profile = await _read(client, target)
-    stored = _module(own, module)
-    if stored is None:
-        raise LookupError(f"the configuration has no {module} module to write")
-    edge = target.edge_id is not None
-    inherited = _module(profile, module) if edge else None
-    held: Value = ABSENT if inherited is None else cast("Json", inherited.raw_data)
-    if edge and module == "deviceSettings":
-        held = edge_profile(module, held, await _model(client, target))
-    registry = registry_for(client, target, _configuration_id(own))
-    layer = "edge" if edge else "profile"
-    basis = await _basis(registry, stored, profile)
-    ctx = Context(
-        scope=Scope(layer, module),
-        profile=held,
-        names=registry,
-        route_services=basis.facts(),
-        secrets=run,
-    )
-    how = (resets, enforce)
-    row = await _row(basis, module, document, ctx, before, how=how)
-    while run is not None and await run.resolve():
-        row = await _row(basis, module, document, ctx, before, how=how)
-    row = await _checked_rows(
-        basis, row, lambda: _row(basis, module, document, ctx, before, how=how)
-    )
-    return SlicePlan(row, stored)
-
-
-async def _save_module_document(  # noqa: PLR0913 (each argument is an option of the save)  # pyright: ignore[reportUnusedFunction] (module-level tests call it)
-    client: VcoClientProtocol,
-    target: ModuleTarget,
-    module: str,
-    document: Json,
-    *,
-    before: Json | None = None,
-    resets: Owns = (),
-    enforce: bool = True,
-) -> SaveResult:
-    """Plan the document as its configuration's save and send it."""
-
-    async def plan() -> ConfigurationPlan:
-        return await plan_configuration_document(
-            client,
-            target,
-            {module: document},
-            before=None if before is None else {module: before},
-            resets={module: resets},
-            enforce=enforce,
-        )
-
-    return await send_plan(client, target, await plan(), replan=plan)
 
 
 def _raw(stored: AnyStoredModule) -> Json | None:
