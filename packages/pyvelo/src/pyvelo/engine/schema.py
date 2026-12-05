@@ -476,7 +476,7 @@ ENGINE_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType
 )
 
 
-ENGINE_UNSENT_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
+ENGINE_OBJECT_REF_ROWS: Mapping[tuple[type[BaseModel], str], RefRow] = MappingProxyType(
     {
         (NetflowCollector, "logical_id"): RefRow(
             "deviceSettings:segment:netflowCollectors",
@@ -802,8 +802,8 @@ def _annotations(
         out.append(own)
     if (cls, attr) in ENGINE_REF_ROWS:
         out.append(ENGINE_REF_ROWS[cls, attr])
-    if (cls, attr) in ENGINE_UNSENT_REF_ROWS:
-        out.append(ENGINE_UNSENT_REF_ROWS[cls, attr])
+    if (cls, attr) in ENGINE_OBJECT_REF_ROWS:
+        out.append(ENGINE_OBJECT_REF_ROWS[cls, attr])
     if (cls, attr) in ENGINE_FIXED_ONCE_STORED:
         out.append(ENGINE_FIXED_ONCE_STORED[cls, attr])
     out.extend(ENGINE_SEGMENT_LISTS.get((cls, attr), ()))

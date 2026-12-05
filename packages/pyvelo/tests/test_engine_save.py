@@ -1713,3 +1713,49 @@ async def test_a_module_plan_restating_what_its_model_block_runs_changes_nothing
         client, TARGETS["edge"], "deviceSettings", document
     )
     assert planned.row.edits == ()
+
+
+NETFLOW_COLLECTOR: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc01"
+NETFLOW_FILTER: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc02"
+PREFIX_TAG: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc03"
+
+
+async def test_the_netflow_and_prefix_tag_rows_reach_the_payload() -> None:
+    client = _held_edge(_holding_port(world(), "GE3"), "edge510")
+    for object_id, logical_id, name, type_ in (
+        (801, NETFLOW_COLLECTOR, "Flows", "netflowCollector"),
+        (802, NETFLOW_FILTER, "Only web", "netflowFilter"),
+        (803, PREFIX_TAG, "Delegated", "prefixTag"),
+    ):
+        client.add_service(object_id, logical_id=logical_id, name=name, type_=type_)
+    flt: dict[str, Any] = {"name": "Only web", "type": "netflowFilter"}
+    collector: dict[str, Any] = {
+        "name": "Flows",
+        "type": "netflowCollector",
+        "filter_list": {NETFLOW_FILTER: flt},
+    }
+    netflow: dict[str, Any] = {
+        "enabled": True,
+        "collectors": {NETFLOW_COLLECTOR: collector},
+    }
+    tagged: dict[str, Any] = {
+        "addressing": {"type": "DHCP_PD", "tag_logical_id": PREFIX_TAG}
+    }
+    documents: Any = {
+        "deviceSettings": {
+            "segments": {GLOBAL_NAME: {"netflow": netflow}},
+            "routedInterfaces": {"GE3": {"v6_detail": tagged}},
+        }
+    }
+    planned = await plan_configuration_document(client, TARGETS["edge"], documents)
+    assert refusals(planned.plan.findings) == ()
+    (step,) = [s for each in planned.plan.rounds for s in each]
+    assert isinstance(step, ModuleStep)
+    sent: Any = step.refs
+    assert {
+        ref: [r["enterpriseObjectId"] for r in held] for ref, held in sent.items()
+    } == {
+        "deviceSettings:segment:netflowCollectors": [801],
+        "deviceSettings:segment:netflowFilters": [802],
+        "deviceSettings:interface:prefixTag": [803],
+    }

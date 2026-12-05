@@ -606,15 +606,6 @@ def test_removing_a_network_a_disabled_interface_lists_is_valid() -> None:
     assert _refused(stored, ends) == set()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a stored service whose ref names another kind of row: the rows planned "
-        "carry that ref, which the client does not read for device settings; the "
-        "VCO stores each service under its own kind"
-    ),
-)
 def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None:
     root = schema_of(DeviceSettingsData)
     service = "77777777-7777-4777-8777-777777777777"

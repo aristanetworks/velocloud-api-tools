@@ -1,6 +1,4 @@
 import copy
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
@@ -350,7 +348,7 @@ NETFLOW: Final = (
 )
 
 
-def test_the_three_new_rows_are_declared_and_the_wire_is_unchanged() -> None:
+def test_the_three_rows_are_declared_and_a_new_service_plans_its_row() -> None:
     collector = _ref_row((*NETFLOW, "logicalId"))
     filtered = _ref_row((*NETFLOW, "filterList", "logicalId"))
     tag = _ref_row(("routedInterfaces", "v6Detail", "addressing", "tagLogicalId"))
@@ -399,22 +397,11 @@ def test_the_three_new_rows_are_declared_and_the_wire_is_unchanged() -> None:
         send_refs=True,
         ids=RowIds(PROFILE, 10),
     )
-    sent: dict[str, Any] = {
-        "payload": planned.payload,
-        "refs": planned.refs,
-        "built": [[str(key), row] for key, row in planned.built],
-        "added": sorted(str(key) for key in planned.rows.added),
-        "findings": [[f.rule, dict(f.data)] for f in planned.findings],
+    assert planned.payload == document
+    assert {(key.ref, key.logical_id) for key in planned.rows.added} == {
+        ("deviceSettings:segment:netflowCollectors", FLOWS),
+        ("deviceSettings:segment:netflowFilters", FILTER),
     }
-    assert sent == {
-        "payload": document,
-        "refs": refs,
-        "built": [],
-        "added": [],
-        "findings": [],
+    assert {(f.rule, f.data["ref"]) for f in planned.findings} == {
+        ("unknown_referent", "deviceSettings:segment:netflowFilters")
     }
-    wire = json.dumps(sent, sort_keys=True).encode()
-    assert hashlib.sha256(wire).hexdigest() == WIRE_BEFORE
-
-
-WIRE_BEFORE: Final = "115b7551d798663eb5e6be4a4a9916b1809960019e4a323cc3a7a50b25d7ada4"

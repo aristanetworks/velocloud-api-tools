@@ -24,6 +24,12 @@ type Origin = Literal["edge", "profile", "default"]
 
 _SCOPE = Scope("edge", "deviceSettings")
 _VPN = "vpn"
+_SEGMENTS = "segments"
+_SEGMENT = "segment"
+_SEGMENT_ID = "segmentId"
+_OSPF = "ospf"
+_ENABLED = "enabled"
+_AGGREGATION = "aggregation"
 _BGP = "bgp"
 _BGP_OWNED = ("neighbors", "aggregation")
 _BGP_BY_ID = "filters"
@@ -429,7 +435,52 @@ def _bgp(_node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
     return _bgp_fields(mine if is_dict(mine) else {}, theirs, owner, at, top=True)
 
 
-_MERGES: Mapping[str, _Merge] = {LAN: _lan, ROUTED: _routed, _BGP: _bgp}
+def _kept(_node: Node | None, mine: Value, _theirs: Value, here: _Here) -> Value:
+    return here.take(mine, "edge")
+
+
+_SEGMENT_MERGES: Mapping[str, _Merge] = {_BGP: _bgp, _VPN: _kept, _SEGMENT: _kept}
+
+
+def _segment_id(item: Json) -> Value:
+    held = item.get(_SEGMENT, ABSENT) if is_dict(item) else ABSENT
+    return held.get(_SEGMENT_ID, ABSENT) if is_dict(held) else ABSENT
+
+
+def _unaggregated(ran: dict[str, Json]) -> dict[str, Json]:
+    ospf = ran.get(_OSPF)
+    if is_dict(ospf) and ospf.get(_ENABLED) is False and _AGGREGATION in ospf:
+        return {**ran, _OSPF: {**ospf, _AGGREGATION: []}}
+    return ran
+
+
+def _segments(node: Node | None, mine: Value, theirs: Value, at: _Here) -> Value:
+    if not is_list(mine) or not mine or not is_list(theirs) or not theirs:
+        return at.take(mine, "edge")
+    at.mark("edge")
+    out: list[Json] = []
+    for own in mine:
+        here = at.child(len(out))
+        paired = next(
+            (p for p in theirs if same_json(_segment_id(p), _segment_id(own))), ABSENT
+        )
+        obj = _item_object(node, own) if isinstance(node, List) else None
+        here.mark("edge")
+        if not is_dict(own):
+            out.append(copy_json(own))
+        elif not is_dict(paired) or obj is None:
+            out.append(_unaggregated(copy_json(own)))
+        else:
+            out.append(_unaggregated(_walk(obj, own, paired, here, _SEGMENT_MERGES)))
+    return out
+
+
+_MERGES: Mapping[str, _Merge] = {
+    LAN: _lan,
+    ROUTED: _routed,
+    _BGP: _bgp,
+    _SEGMENTS: _segments,
+}
 
 
 def _without(value: dict[str, Json], *keys: str) -> dict[str, Json]:
@@ -460,4 +511,5 @@ def effective(
         if not (is_dict(block) and ROUTED in block):
             seen[ROUTED] = []
     value = _walk(root, edge, seen, _Here(Path(), origins), _MERGES)
-    return Effective(value, origins)
+    clean = layers.without_markers(Place(Path(), root, None), value)
+    return Effective(clean, origins)

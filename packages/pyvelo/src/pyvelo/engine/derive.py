@@ -13,7 +13,6 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, 
 from pyvelo.engine.paths import Path
 from pyvelo.engine.records import Note
 from pyvelo.engine.schema import (
-    ENGINE_UNSENT_REF_ROWS,
     MODULE_ROOTS,
     Field,
     HubService,
@@ -38,9 +37,6 @@ SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
         "deviceSettings:authentication": "authentication",
         "deviceSettings:css:provider": "cloudSecurityService",
     }
-)
-UNSENT_REFS: Final = frozenset(
-    row.name for row in ENGINE_UNSENT_REF_ROWS.values() if row.name is not None
 )
 _OBJECT_TYPES: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -141,9 +137,7 @@ def client_refs(root: Object, layer: str | None = None) -> frozenset[str]:
     return frozenset(
         row.name
         for row in _rows_below(root)
-        if row.name is not None
-        and row.name not in UNSENT_REFS
-        and _at_level(row, layer)
+        if row.name is not None and _at_level(row, layer)
     )
 
 
@@ -309,9 +303,7 @@ def _key(site: _Site) -> RowKey | None:
 
 def derive(root: Object, value: Json, layer: str | None = None) -> frozenset[RowKey]:
     return frozenset(
-        key
-        for site in _sites(root, value, layer)
-        if site.row.name not in UNSENT_REFS and (key := _key(site)) is not None
+        key for site in _sites(root, value, layer) if (key := _key(site)) is not None
     )
 
 
