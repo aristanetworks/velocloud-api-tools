@@ -5,7 +5,7 @@ import pytest
 from engine_save_support import EDGE_CONFIG, EDGE_ID, world
 from pyvelo.config import build_default_pipeline
 from pyvelo.engine.diff import Add, Remove
-from pyvelo.engine.effective import compare_effective
+from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient, make_module_json
@@ -79,12 +79,26 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
     None
 ):
     client = stocked()
-    changed = copy.deepcopy(SETTINGS)
-    changed["routedInterfaces"][0]["name"] = "GE4"
+    pipeline = build_default_pipeline(client)
+    loaded = (await pipeline.load(EDGE_ID)).loaded
+    inherited = loaded.profile_units
+    assert inherited is not None
+    seen = effective(
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        loaded.units["deviceSettings"].raw,
+        inherited["deviceSettings"].raw,
+        "edge520",
+    ).value
+    changed = copy.deepcopy(seen)
+    assert isinstance(changed, dict)
+    interfaces = changed["routedInterfaces"]
+    assert isinstance(interfaces, list)
+    interface = interfaces[0]
+    assert isinstance(interface, dict)
+    interface["name"] = "GE4"
     client.store.composed[EDGE_ID] = {"deviceSettings": changed}
-    edits = await build_default_pipeline(client).compare_effective(EDGE_ID)
-    assert len(edits) == 4
-    assert edits[-2:] == (
+    edits = await pipeline.compare_effective(EDGE_ID)
+    assert edits == (
         Remove(
             Path((FieldStep("routedInterfaces"), ItemStep("GE3"))),
             {"name": "GE3", "segmentId": -1},
