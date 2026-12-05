@@ -82,7 +82,12 @@ from pyvelo.engine.schema import (
     node_objects,
     schema_of,
 )
-from pyvelo.engine.secrets import is_secret
+from pyvelo.engine.secrets import (
+    HeldSecrets,
+    is_mask,
+    is_secret,
+    reference,
+)
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
@@ -118,6 +123,7 @@ __all__ = [
     "OBJECT_LAW_KINDS",
     "OBJECT_LAW_SECRETS",
     "PROPERTY_SETTINGS",
+    "STORED_PLACEHOLDER",
     "ObjectCase",
     "cases_of_two",
     "choice_cases",
@@ -137,6 +143,7 @@ __all__ = [
     "paths",
     "raw_and_edits",
     "reachable",
+    "referenced_secrets",
     "stored_qos",
     "strip_extras",
     "strip_secrets",
@@ -364,6 +371,7 @@ def raw_and_edits(
 
 
 _PLACEHOLDER = "{ENCRYPTED}placeholder"
+STORED_PLACEHOLDER: Final = _PLACEHOLDER
 
 
 def _without_secrets(place: Place, value: Json) -> Json:
@@ -469,6 +477,21 @@ def _required(named: Field | None) -> bool:
 
 def strip_secrets(root: Object, value: Json) -> Json:
     return _without_secrets(root_place(root), value)
+
+
+def referenced_secrets(
+    document: Json, held: HeldSecrets, numbers: Iterator[int]
+) -> Json:
+    if is_mask(document):
+        return reference(held.put(f"SENTINEL-{next(numbers)}"))
+    if is_dict(document):
+        return {
+            key: referenced_secrets(item, held, numbers)
+            for key, item in document.items()
+        }
+    if is_list(document):
+        return [referenced_secrets(item, held, numbers) for item in document]
+    return document
 
 
 def _null_removes(named: Field | None, scope: Scope) -> bool:

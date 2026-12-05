@@ -1,10 +1,12 @@
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import count
 from typing import Any, Final, get_args
 
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pyvelo.client.engine_save import secret_run
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -20,16 +22,23 @@ from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.secrets import MASK
+from pyvelo.engine.secrets import MASK, HeldSecrets, SecretRun, as_provider
 from pyvelo.testing import MockVcoClient, make_module_json
 
 from .engine.laws import judged
-from .engine.strategies import PROPERTY_SETTINGS, raw_and_edits, strip_secrets
+from .engine.strategies import (
+    PROPERTY_SETTINGS,
+    STORED_PLACEHOLDER,
+    raw_and_edits,
+    referenced_secrets,
+    strip_secrets,
+)
 from .engine.test_names import LOOKUP
 
 CONFIG: Final = 100
-SAVED: Final = ("firewall", "QOS")
-IDS: Final = {"firewall": 11, "QOS": 12}
+SAVED: Final = ("firewall", "QOS", "WAN")
+EDGE_ONLY: Final = ("WAN",)
+IDS: Final = {"firewall": 11, "QOS": 12, "WAN": 13}
 
 
 @dataclass(frozen=True)
@@ -37,6 +46,7 @@ class Save:
     layer: Layer
     stored: Mapping[str, Json | None]
     documents: Mapping[str, Json]
+    held: HeldSecrets = field(default_factory=HeldSecrets, compare=False)
 
     @property
     def target(self) -> ModuleTarget:
@@ -50,15 +60,20 @@ def saves(draw: st.DrawFn) -> Save:
     layer = draw(st.sampled_from(get_args(Layer.__value__)))
     stored: dict[str, Json | None] = {}
     documents: dict[str, Json] = {}
+    held = HeldSecrets()
+    numbers = count()
     for module in SAVED:
+        if layer == "profile" and module in EDGE_ONLY:
+            continue
         root = schema_of(MODULE_ROOTS[module])
         raw, wanted = draw(raw_and_edits(root))
-        present = draw(st.booleans())
+        present = module == "WAN" or draw(st.booleans())
         stored[module] = strip_secrets(root, raw) if present else None
-        end = strip_secrets(root, wanted)
-        documents[module] = named(root, end, Scope(layer, module))
+        documents[module] = referenced_secrets(
+            named(root, wanted, Scope(layer, module)), held, numbers
+        )
         event(f"{module}: {'stored' if present else 'inserted'}")
-    return Save(layer, stored, documents)
+    return Save(layer, stored, documents, held)
 
 
 def store_for(save: Save) -> MockVcoClient:
@@ -75,6 +90,7 @@ def store_for(save: Save) -> MockVcoClient:
         for module, data in save.stored.items()
         if data is not None
     ]
+    client.store.object_store.ciphertexts[STORED_PLACEHOLDER] = "STORED-PLACEHOLDER"
     client.store.add_configuration({"id": CONFIG, "name": "C", "modules": modules})
     return client
 
@@ -89,27 +105,38 @@ def units_of(client: MockVcoClient) -> dict[str, Unit]:
     return found
 
 
+def run_of(client: MockVcoClient, save: Save) -> SecretRun:
+    return secret_run(client, None, as_provider(save.held))
+
+
+async def planned_with(client: MockVcoClient, save: Save) -> ConfigurationPlan:
+    run = run_of(client, save)
+    while True:
+        plan = plan_configuration(
+            save.layer,
+            CONFIG,
+            units_of(client),
+            save.documents,
+            Facts(),
+            Context(names=LOOKUP, secrets=run),
+        )
+        if not await run.resolve():
+            return ConfigurationPlan(plan, units_of(client), CONFIG, run)
+
+
 def plan_of(client: MockVcoClient, save: Save) -> ConfigurationPlan:
-    plan = plan_configuration(
-        save.layer,
-        CONFIG,
-        units_of(client),
-        save.documents,
-        Facts(),
-        Context(names=LOOKUP),
-    )
-    return ConfigurationPlan(plan, units_of(client), CONFIG)
+    return asyncio.run(planned_with(client, save))
 
 
-async def _saved(client: MockVcoClient, save: Save) -> SaveResult:
+async def saved_async(client: MockVcoClient, save: Save) -> SaveResult:
     async def replan() -> ConfigurationPlan:
-        return plan_of(client, save)
+        return await planned_with(client, save)
 
     return await send_plan(client, save.target, await replan(), replan=replan)
 
 
 def saved(client: MockVcoClient, save: Save) -> SaveResult:
-    return asyncio.run(_saved(client, save))
+    return asyncio.run(saved_async(client, save))
 
 
 def first_plan(save: Save) -> ConfigurationPlan:
