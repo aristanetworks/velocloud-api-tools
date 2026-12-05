@@ -8,6 +8,7 @@ import httpx
 from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
 from pyvelo.client.object_reads import edge_hub_users, object_usage, read_objects
 from pyvelo.client.protocol import VcoClientProtocol
@@ -57,10 +58,17 @@ from pyvelo.client.schemas.profiles import CreateProfile
 from pyvelo.core import ConfigContext, VcoModel
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.check import Checked, check, redo
+from pyvelo.engine.check import Checked, ReferenceLoss, check, redo
 from pyvelo.engine.configuration import Unit
-from pyvelo.engine.contracts import CallStep, CreateStep, ModuleStep, ObjectStep
+from pyvelo.engine.contracts import (
+    APPEND_ONLY_REF_NAMES,
+    CallStep,
+    CreateStep,
+    ModuleStep,
+    ObjectStep,
+)
 from pyvelo.engine.creates import CreatePlan
+from pyvelo.engine.derive import WriteRefKey, write_ref_keys
 from pyvelo.engine.diff import Add, Edit, diff
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.findings import Finding, refusals
@@ -235,9 +243,9 @@ class SaveResult:
         )
 
     @property
-    def lost(self) -> Mapping[str, tuple[Edit, ...]]:
-        """The edits the VCO did not store, by unit as ``stale`` names it."""
-        return self._by_unit(lambda checked: checked.lost)
+    def lost(self) -> Mapping[str, tuple[Edit | ReferenceLoss, ...]]:
+        """The changes the VCO did not store, by unit as ``stale`` names it."""
+        return self._by_unit(lambda checked: (*checked.lost, *checked.reference_losses))
 
     @property
     def server_changes(self) -> Mapping[str, tuple[Edit, ...]]:
@@ -246,9 +254,9 @@ class SaveResult:
 
     @property
     def redo(self) -> Mapping[str, Json]:
-        """For each module unit with lost edits, the document that makes them again."""
+        """For each module with lost data edits, the document that makes them again."""
         found: dict[str, Json] = {}
-        for unit, lost in self.lost.items():
+        for unit, lost in self._by_unit(lambda checked: checked.lost).items():
             done = next(
                 (
                     s
@@ -272,10 +280,10 @@ class SaveResult:
             found[unit] = redo(_root(step.module), lost, data, scope)
         return found
 
-    def _by_unit(
-        self, part: Callable[[Checked], tuple[Edit, ...]]
-    ) -> Mapping[str, tuple[Edit, ...]]:
-        found: dict[str, tuple[Edit, ...]] = {}
+    def _by_unit[T](
+        self, part: Callable[[Checked], tuple[T, ...]]
+    ) -> Mapping[str, tuple[T, ...]]:
+        found: dict[str, tuple[T, ...]] = {}
         for sent in self.sent:
             unit = _unit_key(sent.step, qualified=self.qualified)
             if unit is not None and sent.checked is not None:
@@ -454,6 +462,47 @@ def _row(module: AnyStoredModule) -> Json:
 
 
 @dataclass(frozen=True, slots=True)
+class _RefChange:
+    added: frozenset[WriteRefKey]
+    removed: frozenset[WriteRefKey]
+
+
+def _ref_changes(
+    before: Mapping[str, Json], sent: Json, layer: str
+) -> dict[str, _RefChange]:
+    if not is_dict(sent):
+        return {}
+    found: dict[str, _RefChange] = {}
+    for name in sorted(before.keys() | sent.keys()):
+        old = write_ref_keys(name, before.get(name), layer)
+        new = write_ref_keys(name, sent.get(name), layer)
+        added = new - old
+        removed = frozenset() if name in APPEND_ONLY_REF_NAMES else old - new
+        if added or removed:
+            found[name] = _RefChange(added, removed)
+    return found
+
+
+def _refs_in(row: Json) -> dict[str, Json]:
+    refs = row.get("refs") if is_dict(row) else None
+    return refs if is_dict(refs) else {}
+
+
+def _ref_losses(
+    changes: Mapping[str, _RefChange], stored: Mapping[str, Json], layer: str
+) -> tuple[ReferenceLoss, ...]:
+    found: list[ReferenceLoss] = []
+    for name, change in changes.items():
+        held = write_ref_keys(name, stored.get(name), layer)
+        path = Path((FieldStep("refs"), FieldStep(name)))
+        if change.added - held:
+            found.append(ReferenceLoss(path, "add"))
+        if change.removed & held:
+            found.append(ReferenceLoss(path, "remove"))
+    return tuple(found)
+
+
+@dataclass(frozen=True, slots=True)
 class _Part:
     target: ModuleTarget
     configuration_id: int
@@ -510,6 +559,9 @@ class _Sender:
     rows: dict[int, Json] = field(default_factory=dict[int, Json])
     data: dict[tuple[int, str], Json] = field(
         default_factory=dict[tuple[int, str], Json]
+    )
+    refs: dict[tuple[int, str], Mapping[str, Json]] = field(
+        default_factory=dict[tuple[int, str], Mapping[str, Json]]
     )
     versions: dict[int, Json] = field(default_factory=dict[int, Json])
     sent: dict[int, Sent] = field(default_factory=dict[int, Sent])
@@ -630,6 +682,13 @@ class _Sender:
             )
         else:
             row = await self.update(part, step, data, (module_id, version), refs)
+        key = (part.configuration_id, step.module)
+        before_refs = self.refs.get(key, part.units[step.module].refs)
+        ref_changes = _ref_changes(before_refs, refs, part.layer)
+        read_refs = bool(ref_changes.keys() - _refs_in(row).keys())
+        if read_refs:
+            stored_id = row.get("id") if is_dict(row) else module_id
+            row = await self.read_back_refs(part, step.module, stored_id)
         sent_version = version
         version = row.get("version") if is_dict(row) else None
         held = self.read.get(part.configuration_id)
@@ -641,7 +700,6 @@ class _Sender:
         if is_dict(row) and "data" in row and self.secrets is not None:
             stored = await confirmed_held(root, stored, wanted, scope, self.secrets)
             row = {**row, "data": stored}
-        key = (part.configuration_id, step.module)
         before = self.data.get(key, part.units[step.module].raw)
         edits = diff(root, before, wanted, scope)
         checked = check(root, edits, wanted, stored, scope)
@@ -656,6 +714,11 @@ class _Sender:
                 sent_version if isinstance(sent_version, str) else "",
                 "the VCO answered with the module unchanged",
             )
+        stored_refs = _refs_in(row)
+        checked = replace(
+            checked, reference_losses=_ref_losses(ref_changes, stored_refs, part.layer)
+        )
+        self.refs[key] = stored_refs if read_refs else {**before_refs, **stored_refs}
         self.data[key] = stored
         self.versions[number] = version
         return Sent(step, row, checked)
@@ -744,6 +807,18 @@ class _Sender:
         for row in rows:
             if row.id_ == module_id and row.name == module:
                 return _row(row)
+        raise LookupError(f"the {module} module {module_id} was not read back")
+
+    async def read_back_refs(self, part: _Part, module: str, module_id: Json) -> Json:
+        request = GetConfiguration(
+            id_=part.configuration_id,
+            enterprise_id=part.enterprise_id,
+            with_=[GetConfigurationWith.MODULES],
+        )
+        rows = await self.client.get_configuration_rows(request)
+        for row in rows:
+            if row.get("id") == module_id and row.get("name") == module:
+                return cast("Json", row)
         raise LookupError(f"the {module} module {module_id} was not read back")
 
     async def write_object(self, step: ObjectStep) -> Sent:
@@ -1002,6 +1077,7 @@ async def _send_rounds(
     held_back: set[str] = set()
     waiting: set[str] = set()
     unsent_rounds: set[int] = set()
+    ref_loss_round: int | None = None
     for number, step in enumerate(steps):
         unit = sender.unit_of(step)
         if unit is not None and unit in held_back and unit not in stale:
@@ -1010,6 +1086,7 @@ async def _send_rounds(
             failed is not None
             or unit in held_back
             or unit in waiting
+            or (ref_loss_round is not None and ref_loss_round < round_of[number])
             or (
                 not isinstance(step, ModuleStep)
                 and any(r < round_of[number] for r in unsent_rounds)
@@ -1031,10 +1108,13 @@ async def _send_rounds(
             continue
         sender.sent[number] = done
         checked = done.checked
+        if checked is not None and checked.reference_losses:
+            # Later rounds may rely on this reference change being stored.
+            ref_loss_round = round_of[number]
         if (
             unit is not None
             and checked is not None
-            and (checked.lost or checked.server)
+            and (not checked.ok or checked.server)
         ):
             held_back.add(unit)
             unsent_rounds.add(round_of[number])

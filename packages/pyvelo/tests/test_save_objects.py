@@ -32,12 +32,15 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateEnterpriseService,
 )
+from pyvelo.engine.check import check
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.places import Scope
 from pyvelo.engine.save import ConfigurationPart
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, GUEST
 
@@ -268,6 +271,123 @@ async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() 
     assert row["enterpriseObjectId"] == branch
     assert delete == ("enterprise/deleteEnterpriseService", {"id": corp})
     assert "Corp" not in _dns_rows(client)
+
+
+@pytest.mark.parametrize("replacement", ["Branch", None])
+async def test_a_lost_dns_reference_holds_back_the_service_delete(
+    replacement: str | None,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    _ = await insert_dns(client, "Branch")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp": {"_op": "delete"}}}},
+        configurations={ModuleTarget(profile_id=P1): provider_document(replacement)},
+    )
+    raw = client.store.rows[P1 + 10]["data"]
+    step = planned.plan.rounds[0][0]
+    assert isinstance(step, ModuleStep)
+    assert raw == step.data
+    assert check(
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        (),
+        step.data,
+        raw,
+        Scope("profile", "deviceSettings"),
+    ).ok
+
+    def keep_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        row["refs"][PRIMARY] = old["refs"][PRIMARY]
+
+    client.store.on_store.append(keep_dns)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert result.failed is None
+    assert [method for method, _ in _writes(client)] == [
+        "configuration/updateConfigurationModule"
+    ]
+    assert "Corp" in _dns_rows(client)
+    assert len(result.not_sent) == 1
+    assert PRIMARY in repr(result.lost[f"configurations[{P1}].deviceSettings"])
+    assert result.redo == {}
+
+
+async def test_reference_loss_holds_a_module_in_the_next_round() -> None:
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    _ = await insert_dns(client, "Corp")
+    _ = await insert_dns(client, "Branch")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        configurations={
+            ModuleTarget(profile_id=P1): provider_document("Branch"),
+            ModuleTarget(profile_id=P2): provider_document("Corp"),
+        },
+    )
+    ((first, second),) = planned.plan.rounds
+    planned = replace(planned, plan=replace(planned.plan, rounds=((first,), (second,))))
+
+    def keep_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        if row["configurationId"] == P1:
+            row["refs"][PRIMARY] = old["refs"][PRIMARY]
+
+    client.store.on_store.append(keep_dns)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.not_sent == (second,)
+    assert [params["id"] for _, params in _writes(client)] == [P1 + 10]
+
+
+async def test_a_sent_append_only_reference_addition_is_confirmed() -> None:
+    client = enterprise_client((P1, "P1"))
+    branch = await insert_dns(client, "Branch")
+    planned = await _plan(
+        client,
+        configurations={ModuleTarget(profile_id=P1): provider_document("Branch")},
+    )
+    ((step,),) = planned.plan.rounds
+    assert isinstance(step, ModuleStep)
+    assert step.refs is not None
+    append_only = "objectGroup:addressGroup"
+    row: Json = {
+        "configurationId": P1,
+        "moduleId": P1 + 10,
+        "enterpriseObjectId": branch,
+        "ref": append_only,
+    }
+    added = replace(step, refs={**step.refs, append_only: row})
+    planned = replace(planned, plan=replace(planned.plan, rounds=((added,),)))
+
+    def drop_append_only(stored: dict[str, Any], _old: object) -> None:
+        del stored["refs"][append_only]
+
+    client.store.on_store.append(drop_append_only)
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is None
+    assert append_only in repr(result.lost["deviceSettings"])
+
+
+async def test_removing_a_dns_reference_confirms_the_absent_row() -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        configurations={ModuleTarget(profile_id=P1): provider_document(None)},
+    )
+    result = await send_save(client, planned)
+
+    assert result.ok
+    assert PRIMARY not in client.store.rows[P1 + 10]["refs"]
 
 
 async def test_a_dns_update_of_its_servers_reads_back_with_derived_keys_and_plans_nothing() -> (  # noqa: E501 (a test's name)

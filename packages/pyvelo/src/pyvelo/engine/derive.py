@@ -343,6 +343,39 @@ def _rows(held: Json | None) -> list[Json]:
     return list(held) if is_list(held) else [held]
 
 
+type WriteRefKey = tuple[str | int, str | int | None]
+
+
+def write_ref_keys(name: str, held: Json, layer: str) -> frozenset[WriteRefKey]:
+    """Keys of ref rows as sent or read, ignoring server-populated row metadata."""
+    declared = declaration(name)
+    if name in UNSENT_REFS or not _at_level(declared, layer):
+        return frozenset()
+    found: set[WriteRefKey] = set()
+    for row in _rows(held):
+        if not is_dict(row):
+            continue
+        # Writes identify the referent by object ID, including IDs bound to an
+        # earlier step's answer. Stored rows can also carry the declared key.
+        target = row.get("enterpriseObjectId")
+        if type(target) is not int:
+            identity = _text(_at(row, declared.row or "logicalId"))
+            if identity is None:
+                continue
+            text, number = identity
+            target = text if number is None else number
+        segment: str | int | None = None
+        if _scoped(declared):
+            number = row.get("segmentObjectId")
+            logical = row.get("segmentLogicalId")
+            if type(number) is int:
+                segment = number
+            elif isinstance(logical, str):
+                segment = logical.lower()
+        found.add((target, segment))
+    return frozenset(found)
+
+
 def _row_only_sites(root: Object, value: Json, layer: str | None) -> list[_Site]:
     if not any(row.row_only for row in _rows_below(root)):
         return []

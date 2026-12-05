@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Any, Final
 
 import httpx
@@ -16,6 +17,13 @@ from engine_save_support import (
     qos_rule,
     stored_data,
     world,
+)
+from enterprise_helpers import (
+    P1,
+    PRIMARY,
+    enterprise_client,
+    insert_dns,
+    provider_document,
 )
 from pyvelo.client.exceptions import ConfigConflictError
 from pyvelo.client.plan_send import PlanChanged
@@ -104,6 +112,72 @@ async def test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_not
     fresh = await pipeline.apply(await pipeline.load(EDGE_ID), added, at="firewall")
     assert fresh.units["firewall"].raw == stored_data(client, "edge", "firewall")
     assert (await pipeline.plan(fresh)).plan.rounds == ()
+
+
+@pytest.mark.parametrize("stored_swap", [True, False])
+async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
+    stored_swap: bool,  # noqa: FBT001 (a parameter)
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    branch = await insert_dns(client, "Branch")
+    protected = "protected-content-in-reference-data"
+    pipeline = ConfigPipeline(client)
+    old = await pipeline.apply(
+        await pipeline.load_profile(P1),
+        provider_document("Corp")["deviceSettings"],
+        at="deviceSettings",
+    )
+    assert (await pipeline.save(old)).ok
+    state = await pipeline.apply(
+        await pipeline.load_profile(P1),
+        provider_document("Branch")["deviceSettings"],
+        at="deviceSettings",
+    )
+
+    def store_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        if not stored_swap:
+            row["refs"][PRIMARY] = old["refs"][PRIMARY]
+        row["refs"][PRIMARY]["data"]["community"] = protected
+
+    client.store.on_store.append(store_dns)
+    update = client.update_configuration_module
+
+    async def without_dns_ref(request: Any, **kwargs: Any) -> Any:
+        answer = await update(request, **kwargs)
+        assert answer is not None
+        row = dict(client.store.rows[P1 + 10])
+        row["refs"] = {
+            name: rows for name, rows in row["refs"].items() if name != PRIMARY
+        }
+        return type(answer).model_validate_json(json.dumps(row))
+
+    client.update_configuration_module = without_dns_ref  # pyright: ignore[reportAttributeAccessIssue] (a partial VCO answer)
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+
+    assert result.ok is stored_swap
+    assert result.server_changes == {}
+    assert protected not in repr(result)
+    assert protected not in repr(result.lost)
+    if not stored_swap:
+        assert PRIMARY in repr(result.lost["deviceSettings"])
+        assert result.redo == {}
+    [(method, params), *later] = client.store.requests[
+        next(
+            i for i, (method, _) in enumerate(client.store.requests) if method == UPDATE
+        ) :
+    ]
+    assert method == UPDATE
+    assert params["id"] == P1 + 10
+    assert [(m, p.get("id")) for m, p in later] == [
+        ("configuration/getConfiguration", P1)
+    ]
+    if stored_swap:
+        assert (
+            client.store.rows[P1 + 10]["refs"][PRIMARY]["enterpriseObjectId"] == branch
+        )
 
 
 async def test_a_failed_write_is_the_failed_step_and_the_later_modules_are_not_sent() -> (  # noqa: E501 (a long test name)

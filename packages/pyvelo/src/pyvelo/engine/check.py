@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import final, override
+from typing import Literal, final, override
 
 from pyvelo.engine.diff import (
     Add,
@@ -29,23 +29,33 @@ def _shown(edits: tuple[Edit, ...]) -> str:
     return repr(tuple(f"{type(edit).__name__} {edit.path}" for edit in edits))
 
 
+@dataclass(frozen=True, slots=True)
+class ReferenceLoss:
+    """A reference change to retry from the original module document."""
+
+    path: Path
+    action: Literal["add", "remove"]
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Checked:
     held: tuple[Edit, ...]
     left_out: tuple[Edit, ...]
     lost: tuple[Edit, ...]
     server: tuple[Edit, ...]
+    reference_losses: tuple[ReferenceLoss, ...] = field(default=(), kw_only=True)
     added_item_returned: bool = field(default=False, compare=False, kw_only=True)
 
     @property
     def ok(self) -> bool:
-        return not self.lost
+        return not (self.lost or self.reference_losses)
 
     @override
     def __repr__(self) -> str:
         return (
             f"Checked(held={_shown(self.held)}, left_out={_shown(self.left_out)},"
-            f" lost={_shown(self.lost)}, server={_shown(self.server)})"
+            f" lost={_shown(self.lost)}, server={_shown(self.server)},"
+            f" reference_losses={self.reference_losses})"
         )
 
 
