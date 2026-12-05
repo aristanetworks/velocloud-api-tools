@@ -116,6 +116,7 @@ __all__ = [
     "LAW_MODULES",
     "MUTATIONS",
     "OBJECT_LAW_KINDS",
+    "OBJECT_LAW_SECRETS",
     "PROPERTY_SETTINGS",
     "ObjectCase",
     "cases_of_two",
@@ -1614,8 +1615,11 @@ def three_way_cases(
 OBJECT_LAW_KINDS: Final = (
     "services.dns",
     "services.prefixTag",
+    "services.radius",
+    "services.tacacs",
     "object_groups.address",
 )
+OBJECT_LAW_SECRETS: Final = {"a": "s3cret-a", "b": "s3cret-b"}
 _OBJECT_NAMES: Final = ("Corp", "Branch", "Lab", "Guest DNS", "corp")
 _ADDRESSES: Final = ("10.0.0.1", "10.0.0.2", "192.168.1.1", "172.16.0.9")
 
@@ -1640,6 +1644,27 @@ def _object_data(kind: str) -> st.SearchStrategy[Json]:
         return dns
     if kind == "services.prefixTag":
         return st.just({})
+    secret = st.sampled_from(sorted(OBJECT_LAW_SECRETS)).map(lambda k: {"_secret": k})
+    server = st.sampled_from(_ADDRESSES)
+    if kind == "services.radius":
+        primary = st.fixed_dictionaries(
+            {"server": server, "port": st.just(1812), "secret": secret}
+        )
+        radius: st.SearchStrategy[Any] = st.fixed_dictionaries(
+            {"type": st.just("Radius"), "primary": primary}
+        )
+        return radius
+    if kind == "services.tacacs":
+        servers = st.lists(
+            st.fixed_dictionaries({"server": server, "port": st.just(49)}),
+            min_size=1,
+            max_size=2,
+            unique_by=lambda s: s["server"],
+        )
+        tacacs: st.SearchStrategy[Any] = st.fixed_dictionaries(
+            {"type": st.just("Tacacs"), "sharedSecret": secret, "servers": servers}
+        )
+        return tacacs
     entry = st.fixed_dictionaries(
         {
             "ip": st.sampled_from(_ADDRESSES),

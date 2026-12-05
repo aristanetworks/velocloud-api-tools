@@ -13,9 +13,11 @@ from pyvelo.engine.json import Json
 from pyvelo.engine.minted import REFERENT_KEYS, is_minted
 from pyvelo.engine.objects import OBJECT_KINDS
 from pyvelo.testing import MockVcoClient
+from secret_support import provider_of
 
 from .engine.laws import judged
 from .engine.strategies import (
+    OBJECT_LAW_SECRETS,
     PROPERTY_SETTINGS,
     ObjectCase,
     object_cases,
@@ -27,13 +29,23 @@ _INSERTS: Final = {
 }
 
 
+def _plain(value: Any) -> Any:
+    if isinstance(value, dict) and "_secret" in value:
+        return OBJECT_LAW_SECRETS[value["_secret"]]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
 def _client(case: ObjectCase) -> MockVcoClient:
     client = enterprise_client((P1, "P1"))
     handlers = client.store.object_store.handlers()
     for kind, rows in case.stored.items():
         held = OBJECT_KINDS[kind]
         for row in rows:
-            handlers[_INSERTS[held.family]]({"type": held.type_text, **row})
+            handlers[_INSERTS[held.family]]({"type": held.type_text, **_plain(row)})
     return client
 
 
@@ -45,7 +57,11 @@ def _configurations(case: ObjectCase) -> dict[ModuleTarget, dict[str, Json]]:
 
 async def _plan(client: MockVcoClient, case: ObjectCase) -> SavePlan:
     return await plan_enterprise_save(
-        client, None, objects=case.document, configurations=_configurations(case)
+        client,
+        None,
+        objects=case.document,
+        configurations=_configurations(case),
+        secrets=provider_of(OBJECT_LAW_SECRETS),
     )
 
 

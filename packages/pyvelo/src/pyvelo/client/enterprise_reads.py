@@ -263,11 +263,11 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         licenses=creates is not None and _edges_named(creates),
     )
     ctx = Context(names=registry, route_services=facts, secrets=run)
-    if objects is None:
-        object_plan = ObjectPlan(MappingProxyType({}), ())
-    else:
-        rows = await read_objects(client, enterprise_id, OBJECT_KINDS)
-        object_plan = plan_objects(stored_objects(rows), objects, ctx, before=before)
+    stored = (
+        None
+        if objects is None
+        else stored_objects(await read_objects(client, enterprise_id, OBJECT_KINDS))
+    )
     create_plan = None
     if creates is not None:
         create_plan, held = await _plan_creates(client, enterprise_id, creates, ctx)
@@ -287,6 +287,11 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         for read, documents in zip(reads, configurations.values(), strict=True)
     )
     while True:
+        object_plan = (
+            ObjectPlan(MappingProxyType({}), ())
+            if objects is None
+            else plan_objects(stored, objects, ctx, before=before)
+        )
         plan = plan_save(
             parts,
             object_plan,

@@ -747,7 +747,7 @@ class _Sender:
             stored = await self.insert_object(step.kind, sending)
         else:
             stored = await self.update_object(step.kind, cast("int", step.id), sending)
-        return Sent(step, stored, self.check_object(step, fields, stored))
+        return Sent(step, stored, await self.check_object(step, fields, stored))
 
     def unsent_row(self, kind: str, row: Json) -> list[Path]:
         if OBJECT_KINDS[kind].family != "service":
@@ -905,7 +905,7 @@ class _Sender:
             None,
         )
 
-    def check_object(
+    async def check_object(
         self, step: ObjectStep, row: dict[str, Json], stored: Json
     ) -> Checked | None:
         unit = self.objects.get(step.unit)
@@ -930,6 +930,8 @@ class _Sender:
         self.rows[object_id] = stored
         sent = stored_objects({step.kind: [made]})
         now = stored_objects({step.kind: [stored]})
+        if self.secrets is not None:
+            now = await confirmed_held(OBJECTS, now, sent, Scope(), self.secrets)
         return check(OBJECTS, edits, sent, now, Scope())
 
     async def create(self, step: CreateStep) -> Sent:

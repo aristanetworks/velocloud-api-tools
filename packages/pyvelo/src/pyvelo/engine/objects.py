@@ -54,6 +54,12 @@ OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
         "services.netflowFilter": ObjectKind(
             "services.netflowFilter", "netflowFilter", "service", usage=True
         ),
+        "services.radius": ObjectKind(
+            "services.radius", "authentication", "service", usage=True
+        ),
+        "services.tacacs": ObjectKind(
+            "services.tacacs", "tacacs", "service", usage=True
+        ),
         "object_groups.address": ObjectKind(
             "object_groups.address", "address_group", "object_group", usage=False
         ),
