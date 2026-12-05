@@ -1,5 +1,7 @@
+import hmac
 import secrets
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Final, Protocol, final, override
 
 from pyvelo.engine.annotations import Secret
@@ -123,6 +125,152 @@ class ChainProvider:
             if answer is not None:
                 return answer
         return None
+
+
+@final
+class Token:
+    """A keyed digest of a secret, comparable but not reversible."""
+
+    __slots__ = ("_digest",)
+
+    def __init__(self, digest: bytes) -> None:
+        self._digest = digest
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Token) and hmac.compare_digest(
+            self._digest, other._digest
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._digest)
+
+    @override
+    def __repr__(self) -> str:
+        return "Token(\u2026)"
+
+
+@dataclass(frozen=True, slots=True)
+class SecretCounts:
+    asks: int
+    decrypts: int
+
+
+@final
+class SecretRun:
+    """Compares provider secrets with stored ones, asking and decrypting each once."""
+
+    __slots__ = (
+        "_asks",
+        "_decrypt",
+        "_decrypts",
+        "_missing",
+        "_pending_ciphertexts",
+        "_pending_keys",
+        "_provider",
+        "_run_key",
+        "_tokens",
+        "_unreadable",
+        "_values",
+    )
+
+    def __init__(self, provider: SecretProvider, decrypt: Decrypt | None) -> None:
+        self._provider = provider
+        self._decrypt = decrypt
+        self._run_key = secrets.token_bytes(32)
+        self._values: dict[str, str] = {}
+        self._tokens: dict[str, Token] = {}
+        self._missing: set[str] = set()
+        self._unreadable: set[str] = set()
+        self._pending_keys: set[str] = set()
+        self._pending_ciphertexts: set[str] = set()
+        self._asks = 0
+        self._decrypts = 0
+
+    @override
+    def __repr__(self) -> str:
+        return f"SecretRun({self._asks} asks, {self._decrypts} decrypts)"
+
+    @property
+    def counts(self) -> SecretCounts:
+        """How many provider asks and decrypts this run made."""
+        return SecretCounts(asks=self._asks, decrypts=self._decrypts)
+
+    def _token(self, plain: str) -> Token:
+        return Token(hmac.new(self._run_key, plain.encode(), "sha256").digest())
+
+    def _asked(self, key: str) -> bool:
+        return key in self._values or key in self._missing
+
+    def same(self, key: str, stored: Value) -> bool:
+        """Whether the provider's secret for *key* equals *stored*."""
+        if stored is None or stored == "" or isinstance(stored, Absent):
+            return False
+        text = stored if isinstance(stored, str) else str(stored)
+        cipher = is_encrypted(stored)
+        waiting = False
+        if not self._asked(key):
+            self._pending_keys.add(key)
+            waiting = True
+        if cipher and text not in self._tokens and text not in self._unreadable:
+            self._pending_ciphertexts.add(text)
+            waiting = True
+        if waiting or key in self._missing or text in self._unreadable:
+            return False
+        theirs = self._tokens[text] if cipher else self._token(text)
+        return self._token(self._values[key]) == theirs
+
+    def missing(self, key: str) -> bool:
+        """Whether the provider gave no answer for *key*."""
+        return key in self._missing
+
+    def unreadable(self, key: str, stored: Value) -> bool:
+        """Whether the VCO would not decrypt *stored*."""
+        del key
+        return isinstance(stored, str) and stored in self._unreadable
+
+    def value(self, key: str) -> str:
+        """The provider's answer for *key*; KeyError when not resolved."""
+        return self._values[key]
+
+    async def _decrypted(self, ciphertext: str) -> Token | None:
+        if self._decrypt is None:
+            return None
+        self._decrypts += 1
+        try:
+            return self._token(await self._decrypt(ciphertext))
+        except DecryptRefused:
+            return None
+
+    async def resolve(self) -> bool:
+        """Answer what same() noted; whether anything new was learned."""
+        keys, ciphertexts = self._pending_keys, self._pending_ciphertexts
+        self._pending_keys, self._pending_ciphertexts = set(), set()
+        for key in sorted(keys):
+            self._asks += 1
+            try:
+                answer = await self._provider.value(key)
+            except ProviderFailed:
+                answer = None
+            if answer is None:
+                self._missing.add(key)
+            else:
+                self._values[key] = answer
+        for ciphertext in sorted(ciphertexts):
+            token = await self._decrypted(ciphertext)
+            if token is None:
+                self._unreadable.add(ciphertext)
+            else:
+                self._tokens[ciphertext] = token
+        return bool(keys or ciphertexts)
+
+    async def confirmed(self, key: str, stored: Value) -> bool:
+        """Decrypt *stored* afresh and compare it with the secret for *key*."""
+        if not isinstance(stored, str) or key not in self._values:
+            return False
+        token = await self._decrypted(stored)
+        return token is not None and token == self._token(self._values[key])
 
 
 def reference(key: str) -> Json:
