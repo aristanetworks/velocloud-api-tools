@@ -2,7 +2,7 @@ from typing import Annotated
 
 import pytest
 from pydantic import Field as ModelField
-from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
 from pyvelo.engine.check import Checked, check, redo
@@ -29,6 +29,8 @@ from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 DS = schema_of(DeviceSettingsData)
 PROFILE_DS = Scope("profile", "deviceSettings")
 EDGE_DS = Scope("edge", "deviceSettings")
+WAN = schema_of(WanData)
+EDGE_WAN = Scope("edge", "WAN")
 
 
 def _web() -> dict[str, Json]:
@@ -256,3 +258,45 @@ def test_a_secret_place_is_masked_in_the_redo_document() -> None:
     assert "hunter2" not in repr(document)
     assert MASK in repr(document)
     assert not same_json(document, sent)
+
+
+def _wan(*classes: Json) -> Json:
+    link: Json = {
+        "internalId": "00000000-0000-0000-0000-000000000043",
+        "addressingVersion": "IPv4",
+        "type": "WIRED",
+        "name": "w",
+        "classesOfService": {"classId": "c", "classesOfService": list(classes)},
+    }
+    return {"links": [link]}
+
+
+def _class(pct: int, tags: list[Json], item_id: str) -> dict[str, Json]:
+    return {"bandwidthPct": pct, "dscpTags": tags, "id": item_id}
+
+
+def _inserted_before_an_edited_class() -> tuple[tuple[Edit, ...], Json]:
+    first: Json = {"bandwidthPct": 1, "dscpTags": []}
+    old = "00000000-0000-0000-0000-00000000000f"
+    new = "00000000-0000-0000-0000-00000000000e"
+    before = _wan(first, _class(2, [], old))
+    after = _wan(first, _class(5, [], new), _class(2, ["b"], old))
+    edits = diff(WAN, before, after, EDGE_WAN)
+    assert any(isinstance(edit, Add) and edit.item == "b" for edit in edits)
+    return edits, apply(WAN, edits, before, EDGE_WAN)
+
+
+def test_an_add_inside_a_positional_item_after_an_insert_is_held() -> None:
+    edits, sent = _inserted_before_an_edited_class()
+    found = check(WAN, edits, sent, copy_json(sent), EDGE_WAN)
+    assert found.lost == ()
+    assert found.ok
+
+
+def test_an_add_inside_a_positional_item_the_vco_dropped_is_lost() -> None:
+    edits, sent = _inserted_before_an_edited_class()
+    stored = copy_json(sent)
+    held = _at(stored, "links", 0, "classesOfService", "classesOfService", 2)
+    assert is_dict(held)
+    held["dscpTags"] = []
+    assert not check(WAN, edits, sent, stored, EDGE_WAN).ok

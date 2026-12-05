@@ -243,3 +243,49 @@ def test_s4_no_placeholder_mask_or_secret_token_is_sent(save: Save) -> None:
         clients.append(client)
     for client in clients:
         assert not any(leftovers(params) for params in requests_of(client))
+
+
+def _wan(classes: list[Json], *, wire: bool) -> Json:
+    if wire:
+        return {
+            "links": [
+                {
+                    "internalId": "00000000-0000-0000-0000-000000000043",
+                    "addressingVersion": "IPv4",
+                    "type": "WIRED",
+                    "name": "w",
+                    "classesOfService": {"classId": "c", "classesOfService": classes},
+                }
+            ]
+        }
+    return {
+        "links": [
+            {
+                "internal_id": "00000000-0000-0000-0000-000000000043",
+                "addressing_version": "IPv4",
+                "type_": "WIRED",
+                "name": "w",
+                "classes_of_service": {"class_id": "c", "classes_of_service": classes},
+            }
+        ]
+    }
+
+
+def test_a_class_inserted_before_an_edited_class_saves_ok() -> None:
+    old = "00000000-0000-0000-0000-00000000000f"
+    new = "00000000-0000-0000-0000-00000000000e"
+    stored: list[Json] = [
+        {"bandwidthPct": 1, "dscpTags": []},
+        {"bandwidthPct": 2, "dscpTags": [], "id": old},
+    ]
+    wanted: list[Json] = [
+        {"bandwidth_percent": 1, "dscp_tags": []},
+        {"bandwidth_percent": 5, "dscp_tags": [], "id": new},
+        {"bandwidth_percent": 2, "dscp_tags": ["b"], "id": old},
+    ]
+    save = Save(
+        "edge", {"WAN": _wan(stored, wire=True)}, {"WAN": _wan(wanted, wire=False)}
+    )
+    result = saved(store_for(save), save)
+    assert result.failed is None
+    assert result.ok

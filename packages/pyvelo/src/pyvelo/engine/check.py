@@ -221,8 +221,6 @@ def _settled(places: _Places, changes: Sequence[Edit]) -> list[Edit]:
 
 
 def _shifted(edit: Edit, groups: set[Path]) -> Path | None:
-    if not isinstance(edit, Set | Replace):
-        return None
     return next(
         (
             group
