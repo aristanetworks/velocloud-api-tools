@@ -9,6 +9,7 @@ from engine_save_support import (
     EDGE_ID,
     GLOBAL_NAME,
     MODULE_IDS,
+    firewall_rule,
     firewall_services,
     global_rules,
     in_global,
@@ -373,7 +374,10 @@ async def test_a_lost_rule_placement_makes_the_save_fail(change: str) -> None:
         }
         order = ["a", "c", "b"]
     else:
-        edit = {"b": {"_position": "first"}}
+        edit = {
+            "b": {"_position": "first", "match": {"dscp": 5}},
+            "a": {"action": {"allow_or_deny": "deny"}},
+        }
         order = ["b", "a"]
 
     def lose_placement(row: dict[str, Any], _old: object) -> None:
@@ -393,7 +397,7 @@ async def test_a_lost_rule_placement_makes_the_save_fail(change: str) -> None:
     result = await pipeline.save(state)
     assert not result.ok
     assert result.failed is None
-    assert len(result.lost["firewall"]) == 1
+    assert len(result.lost["firewall"]) == (1 if change == "add" else 2)
     client.store.on_store.clear()
     retry = await pipeline.apply(
         await pipeline.load_profile(CONFIG), result.redo["firewall"], at="firewall"
@@ -401,6 +405,9 @@ async def test_a_lost_rule_placement_makes_the_save_fail(change: str) -> None:
     assert (await pipeline.save(retry)).ok
     rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
     assert [rule["name"] for rule in rules] == order
+    if change == "move":
+        assert rules[0]["match"]["dscp"] == 5
+        assert rules[1]["action"]["allow_or_deny"] == "deny"
 
 
 async def test_an_unchanged_update_answer_still_reports_a_conflict() -> None:
@@ -410,6 +417,72 @@ async def test_an_unchanged_update_answer_still_reports_a_conflict() -> None:
         await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
     )
     client.store.on_store.append(drop_deny)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.redo == {}
+
+
+@pytest.mark.parametrize("concurrent_change", ["delete", "rename"])
+async def test_a_missing_move_in_a_stale_answer_is_a_conflict(
+    concurrent_change: str,
+) -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG),
+        in_global("outbound", {"b": {"_position": "first"}}),
+        at="firewall",
+    )
+    update = client.update_configuration_module
+
+    def change_b(row: dict[str, Any]) -> None:
+        rules = global_rules(row["data"], "outbound")
+        if concurrent_change == "delete":
+            del rules[1]
+        else:
+            rules[1]["name"] = "renamed"
+
+    async def after_another_writer(request: Any, **kwargs: Any) -> Any:
+        client.store.other_writer(MODULE_IDS["profile", "firewall"], change_b)
+        return await update(request, **kwargs)
+
+    client.update_configuration_module = after_another_writer  # pyright: ignore[reportAttributeAccessIssue] (another writer just before the update)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.redo == {}
+    rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
+    assert [rule["name"] for rule in rules] == (
+        ["a"] if concurrent_change == "delete" else ["a", "renamed"]
+    )
+
+
+@pytest.mark.parametrize("reply", ["missing_list", "different_order"])
+async def test_a_direct_answer_with_no_evidence_of_the_move_is_a_conflict(
+    reply: str,
+) -> None:
+    client = world()
+    profile = client.store.rows[MODULE_IDS["profile", "firewall"]]["data"]
+    global_rules(profile, "outbound").append(firewall_rule("c", "e"))
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG),
+        in_global("outbound", {"b": {"_position": "first"}}),
+        at="firewall",
+    )
+
+    def lose_move(row: dict[str, Any], _old: object) -> None:
+        rules = global_rules(row["data"], "outbound")
+        assert [rule["name"] for rule in rules] == ["b", "a", "c"]
+        if reply == "missing_list":
+            del row["data"]["segments"][0]["outbound"]
+        else:
+            rules.append(rules.pop(0))
+
+    client.store.on_store.append(lose_move)
     result = await pipeline.save(state)
     assert not result.ok
     assert result.failed is not None

@@ -393,3 +393,28 @@ def test_a_keyed_add_is_lost_if_its_requested_anchor_is_missing() -> None:
     found = check(QOS, edits, sent, stored, PROFILE_QOS)
     assert found.lost == edits
     assert redo(QOS, found.lost, stored, PROFILE_QOS) == {}
+
+
+def test_redo_rebuilds_an_edited_missing_move_and_keeps_unrelated_edits() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    edited_b = built_rule({"name": "B", "match": {"appid": 5}})
+    edited_c = built_rule({"name": "C", "match": {"appid": 9}})
+    before, sent, stored = qos(a, b, c), qos(edited_b, a, edited_c), qos(a, c)
+    edits = diff(QOS, before, sent, PROFILE_QOS)
+    assert edits[-1] == Move(RULES.child(ItemStep("B")), None)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    retry = redo(QOS, found.lost, stored, PROFILE_QOS)
+    restored = target(QOS, retry, stored, ctx=Context(PROFILE_QOS))
+    assert diff(QOS, sent, restored, PROFILE_QOS) == ()
+
+
+def test_redo_can_restore_a_move_when_the_item_is_still_present() -> None:
+    a, b, c = (built_rule({"name": name}) for name in ("A", "B", "C"))
+    sent, stored = qos(b, a, c), qos(a, c, b)
+    edits = (Move(RULES.child(ItemStep("B")), None),)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    retry = redo(QOS, found.lost, stored, PROFILE_QOS)
+    restored = target(QOS, retry, stored, ctx=Context(PROFILE_QOS))
+    assert diff(QOS, sent, restored, PROFILE_QOS) == ()

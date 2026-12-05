@@ -35,7 +35,7 @@ class Checked:
     left_out: tuple[Edit, ...]
     lost: tuple[Edit, ...]
     server: tuple[Edit, ...]
-    placement_changed: bool = field(default=False, compare=False, kw_only=True)
+    added_item_returned: bool = field(default=False, compare=False, kw_only=True)
 
     @property
     def ok(self) -> bool:
@@ -160,10 +160,9 @@ class _Places:
             return False
         listing = Path(edit.path.steps[:-1])
         place, items = self.locator.place_at(listing), self.locator.value_at(listing)
-        if place is None:
-            return True
         return (
-            isinstance(place.node, List)
+            place is not None
+            and isinstance(place.node, List)
             and is_list(items)
             and not self.locator.keys(place, items).holding(items, step.key)
         )
@@ -369,7 +368,7 @@ def check(
     answer = _Places(root, stored, scope)
     moves = {i for i, edit in enumerate(edits) if isinstance(edit, Move)}
     judged = judge_each(root, edits, stored, scope, unplaced | moves)
-    placement_changed = False
+    added_item_returned = False
     for edit, verdict, listing in zip(edits, judged, lists, strict=True):
         if listing is not None:
             stands = not any(_overlap(listing, path) for path in reached)
@@ -381,14 +380,13 @@ def check(
                 answer.locator, edit, placement
             )
             if isinstance(edit, Add) and verdict and not stands:
-                placement_changed = True
+                parent, step = placement
+                if not isinstance(answer.locator.value_at(parent.child(step)), Absent):
+                    added_item_returned = True
         else:
             stands = verdict
         if not stands:
-            missing = _lost_edit(places, answer, edit) if listing is None else edit
-            lost.append(missing)
-            if isinstance(missing, Move) and not isinstance(missing.item, Absent):
-                placement_changed = True
+            lost.append(_lost_edit(places, answer, edit) if listing is None else edit)
         elif _owns(places, root, stored, edit):
             left_out.append(edit)
         else:
@@ -409,7 +407,7 @@ def check(
         tuple(left_out),
         tuple(places.shown(edit) for edit in lost),
         tuple(places.shown(change) for change in server),
-        placement_changed=placement_changed,
+        added_item_returned=added_item_returned,
     )
 
 
@@ -422,8 +420,23 @@ def _lost_edit(sent: _Places, stored: _Places, edit: Edit) -> Edit:
 def redo(root: Object, lost: Sequence[Edit], stored: Json, scope: Scope) -> Json:
     places = _Places(root, copy_json(stored), scope)
     work = places.locator
+    missing_moves = {
+        edit.path
+        for edit in lost
+        if isinstance(edit, Move) and isinstance(work.value_at(edit.path), Absent)
+    }
+    # A rebuilt item already contains the intended values of its descendant edits.
+    remaining = (
+        edit
+        for edit in lost
+        if not any(
+            _prefix(path, edit.path)
+            and (path != edit.path or not isinstance(edit, Move))
+            for path in missing_moves
+        )
+    )
     edits: list[Edit] = []
-    for lost_edit in lost:
+    for lost_edit in remaining:
         edit = lost_edit
         if isinstance(edit, Add):
             path = places.concerns(edit)

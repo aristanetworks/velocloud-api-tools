@@ -649,7 +649,7 @@ class _Sender:
             not self.was_read
             and checked.lost
             and not checked.held
-            and not checked.placement_changed
+            and not checked.added_item_returned
         ):
             raise ConfigConflictError(
                 cast("int", module_id),
