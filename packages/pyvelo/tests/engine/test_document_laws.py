@@ -206,11 +206,9 @@ def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
         ):
             found.append(place.path)
         elif isinstance(node, Object) and layers.inherits_item(node, value):
+            assert chosen is not None
             assert is_dict(value)
-            found.extend(
-                Path((*place.path.steps, *(FieldStep(w) for w in wires)))
-                for wires in layers.taken_from_profile(node, value)
-            )
+            found.extend(layers.taken_from_profile(chosen, value, scope))
     return found
 
 
@@ -465,17 +463,16 @@ def _taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
     chosen = variant(place, value)
     if (
         scope.layer != "edge"
-        or place.field is not None
         or chosen is None
         or not isinstance(chosen.node, Object)
         or not is_dict(value)
-        or not layers.inherits_item(chosen.node, value)
     ):
         return frozenset()
-    return frozenset(
-        Path((*place.path.steps, *(FieldStep(wire) for wire in steps)))
-        for steps in layers.taken_from_profile(chosen.node, value)
-    )
+    if chosen.field is not None:
+        return export.taken_section_paths(chosen, value, scope)
+    if not layers.inherits_item(chosen.node, value):
+        return frozenset()
+    return frozenset(layers.taken_from_profile(chosen, value, scope))
 
 
 _NONE_TAKEN: frozenset[Path] = frozenset()
@@ -587,6 +584,77 @@ def test_c3_every_stateable_leaf_is_under_a_place_the_export_states(
     exported = named(root, s, ctx.scope)
     judged()
     assert unstated_leaves(root, ctx.scope, s, exported) == []
+
+
+def test_c3_completeness_finds_an_export_that_drops_a_kept_site_field() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope("edge", "deviceSettings")
+    service = "a0000000-0000-4000-8000-00000000000a"
+    site = "c0000000-0000-4000-8000-00000000000c"
+    link = "d0000000-0000-4000-8000-00000000000d"
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"name": "S0"},
+                "edgeDirect": {
+                    "enabled": True,
+                    "override": False,
+                    "providers": [
+                        {
+                            "logicalId": service,
+                            "config": {"enabled": True},
+                            "sites": [
+                                {
+                                    "logicalId": site,
+                                    "data": {
+                                        "enabled": False,
+                                        "linkInternalLogicalId": link,
+                                    },
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    doc = export.named(root, stored, scope)
+    assert unstated_leaves(root, scope, stored, doc) == []
+
+    assert is_dict(doc)
+    segments = doc["segments"]
+    assert isinstance(segments, list)
+    segment = segments[0]
+    assert is_dict(segment)
+    direct = segment["edge_direct"]
+    assert is_dict(direct)
+    providers = direct["providers"]
+    assert isinstance(providers, list)
+    provider = providers[0]
+    assert is_dict(provider)
+    sites = provider["sites"]
+    assert isinstance(sites, list)
+    row = sites[0]
+    assert is_dict(row)
+    data = row["data"]
+    assert is_dict(data)
+    del data["enabled"]
+
+    assert unstated_leaves(root, scope, stored, doc) == [
+        Path(
+            (
+                FieldStep("segments"),
+                ItemStep("S0"),
+                FieldStep("edgeDirect"),
+                FieldStep("providers"),
+                ItemStep(service),
+                FieldStep("sites"),
+                ItemStep(site),
+                FieldStep("data"),
+                FieldStep("enabled"),
+            )
+        )
+    ]
 
 
 def test_c3_completeness_fails_for_an_export_that_leaves_out_a_leaf(
