@@ -1,16 +1,20 @@
+import copy
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from engine_save_support import (
     MODULE_IDS,
     TARGETS,
-    in_global,
+    firewall_rule,
     plan_module,
     save_module,
     stored_data,
+    updates,
     world,
 )
-from pyvelo.engine.document import Context, named, plan_edits, read_document
+from pyvelo.engine.document import named
+from pyvelo.engine.findings import refusals
+from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient
@@ -38,9 +42,13 @@ def _firewall() -> dict[str, Any]:
             {
                 "segment": descriptor(GLOBAL),
                 "inbound": [
-                    _rule("global-https", "192.0.2.10"),
+                    {
+                        **_rule("global-https", "192.0.2.10"),
+                        "opaque": {"value": [1, None]},
+                    },
                     _rule("global-http", "192.0.2.10", port=80),
                 ],
+                "outbound": [firewall_rule("Allow", "a")],
             },
             {
                 "segment": descriptor(GUEST),
@@ -62,66 +70,96 @@ def _firewall() -> dict[str, Any]:
     }
 
 
-def _world(layer: Layer) -> MockVcoClient:
+def _world(layer: Layer, stored: dict[str, Any]) -> MockVcoClient:
     client = world()
-    client.store.rows[MODULE_IDS[layer, FIREWALL]]["data"] = _firewall()
+    client.store.rows[MODULE_IDS[layer, FIREWALL]]["data"] = stored
     return client
 
 
 @pytest.mark.parametrize("layer", ["profile", "edge"])
-def test_firewall_segment_inbound_rules_read_and_write_unchanged(layer: Layer) -> None:
+async def test_editable_export_omits_nested_inbound_and_replays_without_writes(
+    layer: Layer,
+) -> None:
     stored = _firewall()
-    scope = Scope(layer, FIREWALL)
-    document: Any = named(ROOT, stored, scope)
-    assert document["segments"][0]["inbound"] == [
-        {
-            "name": "Publish",
-            "match": {
-                "destination_ip": "192.0.2.10",
-                "destination_port_low": port,
-                "destination_port_high": port,
-            },
-            "action": {"type_": "port_forwarding", "nat": {"lan_ip": "10.0.0.2"}},
+    document: Any = named(ROOT, stored, Scope(layer, FIREWALL))
+    assert len(document["segments"]) == len(stored["segments"])
+    assert all("inbound" not in segment for segment in document["segments"])
+    assert document["inbound"][0]["match"]["destination_ip"] == "192.0.2.30"
+    assert document["inbound_v6"][0]["match"]["destination_ip_v6"] == "2001:db8::10"
+    planned = await plan_module(
+        _world(layer, stored), TARGETS[layer], FIREWALL, document
+    )
+    assert not refusals(planned.plan.findings)
+    assert planned.plan.rounds == ()
+
+
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+@pytest.mark.parametrize("empty", [False, True])
+async def test_explicit_nested_inbound_is_refused_before_any_write(
+    layer: Layer,
+    *,
+    empty: bool,
+) -> None:
+    stored = _firewall()
+    client = _world(layer, stored)
+    segment: dict[str, Json] = (
+        {"inbound": []}
+        if empty
+        else {
+            "inbound": {"global-https": {"logging_enabled": True}},
+            "firewall_logging_enabled": True,
         }
-        for port in (443, 80)
-    ]
-    reading = read_document(ROOT, document, stored, ctx=Context(scope))
-    assert plan_edits(ROOT, stored, reading, scope) == ()
-
-
-@pytest.mark.parametrize("layer", ["profile", "edge"])
-async def test_an_unrelated_firewall_edit_keeps_the_legacy_and_root_rules(
-    layer: Layer,
-) -> None:
-    client = _world(layer)
-    result = await save_module(
-        client, TARGETS[layer], FIREWALL, {"syslog_forwarding": True}
     )
-    assert result.ok
-    assert stored_data(client, layer, FIREWALL) == {
-        **_firewall(),
-        "syslog_forwarding": True,
-    }
-
-
-@pytest.mark.parametrize("layer", ["profile", "edge"])
-async def test_a_segment_and_rule_selector_edit_only_the_selected_inbound_rule(
-    layer: Layer,
-) -> None:
-    client = _world(layer)
-    change: Json = in_global(
-        "inbound",
-        {
-            "global-https": {
-                "action": {"nat": {"lan_ip": "10.0.0.9"}},
-            }
-        },
-    )
+    change: Json = {"segments": {GLOBAL[1]: segment}}
     result = await save_module(client, TARGETS[layer], FIREWALL, change)
-    assert result.ok
+    assert not result.ok
+    (finding,) = refusals(result.findings)
+    assert finding.rule == "unknown_key"
+    assert finding.path.steps == (
+        FieldStep("segments"),
+        ItemStep(GLOBAL[1]),
+        FieldStep("inbound"),
+    )
+    assert updates(client) == []
+
+
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+async def test_edit_on_same_segment_preserves_unknown_inbound_and_absent_root_lists(
+    layer: Layer,
+) -> None:
     expected = _firewall()
-    expected["segments"][0]["inbound"][0]["action"]["nat"]["lan_ip"] = "10.0.0.9"
+    del expected["inbound"], expected["inboundV6"]
+    client = _world(layer, copy.deepcopy(expected))
+    result = await save_module(
+        client,
+        TARGETS[layer],
+        FIREWALL,
+        {"segments": {GLOBAL[1]: {"firewall_logging_enabled": True}}},
+    )
+    assert result.ok, result.findings
+    expected["segments"][0]["firewall_logging_enabled"] = True
+    (update,) = updates(client)
+    assert update["_update"]["data"] == expected
     assert stored_data(client, layer, FIREWALL) == expected
-    assert (
-        await plan_module(client, TARGETS[layer], FIREWALL, change)
-    ).plan.rounds == ()
+
+
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+async def test_root_rule_edits_by_logical_id_preserve_segment_rules(
+    layer: Layer,
+) -> None:
+    expected = _firewall()
+    client = _world(layer, _firewall())
+    change: Json = {
+        "inbound": {"root-https": {"action": {"nat": {"lan_ip": "10.0.0.9"}}}},
+        "inboundV6": {"root-v6-https": {"action": {"nat": {"lan_ip": "2001:db8::99"}}}},
+    }
+    result = await save_module(client, TARGETS[layer], FIREWALL, change)
+    assert result.ok, result.findings
+    expected["inbound"][0]["action"]["nat"]["lan_ip"] = "10.0.0.9"
+    expected["inboundV6"][0]["action"]["nat"]["lan_ip"] = "2001:db8::99"
+    (update,) = updates(client)
+    assert update["_update"]["data"] == expected
+    assert stored_data(client, layer, FIREWALL) == expected
+    planned = await plan_module(client, TARGETS[layer], FIREWALL, change)
+    assert not refusals(planned.plan.findings)
+    assert planned.plan.rounds == ()

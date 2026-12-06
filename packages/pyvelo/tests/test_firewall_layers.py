@@ -47,7 +47,6 @@ SEGMENT_TABLE: dict[str, Kind] = {
     "segment": STRUCTURAL,
     "firewall_logging_enabled": UNCONVERTED,
     "outbound": Kind.ADDITIVE,
-    "inbound": STRUCTURAL,
 }
 
 
