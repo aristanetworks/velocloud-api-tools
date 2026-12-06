@@ -7,12 +7,14 @@ from pyvelo.engine.diff import (
     Add,
     Clash,
     Edit,
+    Locator,
     Move,
     Remove,
     Set,
     apply,
     apply_checked,
     diff,
+    diff_at,
     place_at,
 )
 from pyvelo.engine.document import plan_edits, read_document
@@ -26,7 +28,7 @@ from pyvelo.engine.owned import (
     under,
 )
 from pyvelo.engine.pairing import ListKeys, key_fields, key_of
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Place,
     Scope,
@@ -38,7 +40,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.reading import NO_CONTEXT
 from pyvelo.engine.records import Context, DocumentError, Note
-from pyvelo.engine.schema import Keyed, List, Map, Object
+from pyvelo.engine.schema import Keyed, List, Map, Object, Positional
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
 
@@ -199,6 +201,64 @@ def _key_sets(
     return tuple(sets)
 
 
+def _release_appended_lists(  # noqa: PLR0913 (the three-way values and their existing edits)
+    root: Object,
+    base: Json,
+    now: Json,
+    goal: Json,
+    *,
+    held: StatedPlaces,
+    stating: StatedPlaces,
+    intent: tuple[Edit, ...],
+    drift: tuple[Edit, ...],
+) -> tuple[Edit, ...]:
+    """Release an omitted positional list against its stored items."""
+    candidates = dict.fromkeys(
+        edit.path
+        for edit in drift
+        if isinstance(edit, Add) and edit.path in held.list_values
+    )
+    if not candidates:
+        return intent
+    prior = Locator(root, base, held.scope)
+    current, wanted = Locator(root, now, held.scope), Locator(root, goal, held.scope)
+    released: dict[Path, tuple[Remove, ...]] = {}
+    for path in candidates:
+        if stating.says(path) or any(_at_or_under(p, path) for p in stating.lists):
+            continue
+        place = current.place_at(path)
+        if (
+            place is None
+            or not isinstance(place.node, List)
+            or not isinstance(place.node.identity, Positional)
+        ):
+            continue
+        before = prior.value_at(path)
+        old, new = current.value_at(path), wanted.value_at(path)
+        if not is_list(before) or not is_list(old) or not is_list(new):
+            continue
+        end = len(before)
+        if not 0 < end < len(old):
+            continue
+        if diff_at(place, before, old[:end], held.scope):
+            continue
+        if diff_at(place, old[end:], new, held.scope):
+            continue
+        released[path] = tuple(
+            Remove(path.child(AtStep(i)), before[i]) for i in reversed(range(end))
+        )
+    if not released:
+        return intent
+    return (
+        *(
+            edit
+            for edit in intent
+            if not any(_at_or_under(edit.path, path) for path in released)
+        ),
+        *(edit for edits in released.values() for edit in edits),
+    )
+
+
 def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context)
     root: Object,
     before: Json | None,
@@ -237,6 +297,16 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     if keys:
         intent = (*keys, *plan_edits(root, apply(root, keys, base, scope), goal, scope))
     drift = diff(root, base, now, scope)
+    intent = _release_appended_lists(
+        root,
+        base,
+        now,
+        goal.value,
+        held=held,
+        stating=stating,
+        intent=intent,
+        drift=drift,
+    )
     patterns = tuple(o for o in owns if isinstance(o, OwnedPattern))
     exact = _exact(patterns, stating.list_values, intent)
     partial, clashes = apply_checked(

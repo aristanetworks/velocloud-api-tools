@@ -796,17 +796,6 @@ def _dual_rule(inside: str) -> dict[str, Json]:
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a positional diff fault, atypical: after a document that stated the NAT "
-        "dual rules (an ordered positional list) and the VCO appended one, a "
-        "document leaving them out sends the VCO's rule alone, which is right, but "
-        "the edits it sends write that rule over the first, remove the second and "
-        "move one, and nothing stated holds the move; the law leaves this shape out"
-    ),
-)
 def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> None:
     descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
 
@@ -821,7 +810,36 @@ def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> Non
     change = _three_way(case)
     assert change.clashes == ()
     left, _ = _unheld_and_unnamed(case, change.payload)
+    payload = cast("dict[str, Any]", change.payload)
+    assert payload["segments"][0]["nat"]["dualRules"] == [_dual_rule("10.2.0.0")]
     assert left == []
+
+
+@pytest.mark.parametrize(
+    "stored_rules",
+    [("10.2.0.0", "10.0.0.0", "10.1.0.0"), ("10.0.0.0", "10.3.0.0", "10.2.0.0")],
+)
+def test_releasing_nat_dual_rules_does_not_clear_concurrent_changes(
+    stored_rules: tuple[str, ...],
+) -> None:
+    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+    def settings(*addresses: str) -> Json:
+        return {
+            "segments": [
+                {
+                    "segment": descriptor,
+                    "nat": {"dualRules": [_dual_rule(ip) for ip in addresses]},
+                }
+            ]
+        }
+
+    before = settings("10.0.0.0", "10.1.0.0")
+    stored = settings(*stored_rules)
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    change = _three_way((DS, ctx, before, {}, stored, True))
+    assert change.clashes
+    assert change.payload == stored
 
 
 @pytest.mark.xfail(
