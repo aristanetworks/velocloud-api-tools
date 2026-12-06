@@ -578,7 +578,7 @@ class _Reachable:
                 return a
             return self.value(child, a, b)
         if layers.is_local(named, a):
-            return layers.inherit(named, a)
+            return layers.inherit(named, a, ABSENT)
         return a
 
     def runs_as(self, child: Place, named: Field, a: Value, b: Json) -> bool:

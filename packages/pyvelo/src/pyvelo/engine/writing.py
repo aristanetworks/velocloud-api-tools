@@ -96,6 +96,7 @@ from pyvelo.engine.schema import (
     Union,
     Whole,
     node_objects,
+    section_flag,
 )
 from pyvelo.engine.text import key_text
 
@@ -406,25 +407,40 @@ class _Writer:
         if not self.changed(place, was, {key: after}, exact=exact):
             return ABSENT
         local = layers.is_local(named, before)
-        if local and not layers.is_local(named, after):
-            return Null(child.path, layers.null_reads_as(named, self.scope))
+        if not layers.is_local(named, after):
+            declaration = section_flag(named)
+            back = (
+                layers.inherit(named, before, after)
+                if local and declaration is not None and declaration.keep
+                else before
+            )
+            if is_dict(back):
+                found = self.kept_change(child, back, after, exact=exact)
+                if not isinstance(found, Absent):
+                    return found
+            if local:
+                return Null(child.path, layers.null_reads_as(named, self.scope))
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
-        if is_dict(before) and not layers.is_local(named, after):
-            flag_key = layers.flag_key(named)
-            kept = layers.kept_into(child, before, after)
-            if (
-                flag_key is not None
-                and is_dict(kept)
-                and layers.holds_as(child, kept, after, self.scope)
-            ):
-                return self.inheriting_kept(child, before, kept, flag_key, exact=exact)
         base = layers.localize_base(child, before, ABSENT, self.scope)
         if is_dict(base) and is_dict(after):
             found = self.value(child, base, after, exact=exact)
             if not isinstance(found, Absent):
                 return found
         return self.whole(child, after)
+
+    def kept_change(
+        self, place: Place, before: dict[str, Json], after: Json, *, exact: bool
+    ) -> Statement | Absent:
+        key = None if place.field is None else layers.flag_key(place.field)
+        kept = layers.kept_into(place, before, after)
+        if (
+            key is None
+            or not is_dict(kept)
+            or not layers.holds_as(place, kept, after, self.scope)
+        ):
+            return ABSENT
+        return self.inheriting_kept(place, before, kept, key, exact=exact)
 
     def inheriting_kept(
         self, place: Place, before: Json, after: Json, key: str, *, exact: bool

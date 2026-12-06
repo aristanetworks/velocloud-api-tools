@@ -53,6 +53,7 @@ from pyvelo.engine.schema import (
     Union,
     node_variants,
     schema_of,
+    section_flag,
 )
 from pyvelo.engine.text import key_text
 
@@ -445,6 +446,10 @@ def normal_default(place: Place, scope: Scope) -> Value:
 
 
 def is_normal_default(place: Place, normal: Json, scope: Scope) -> bool:
+    if scope.layer == "edge" and normal == {} and place.field is not None:
+        declaration = section_flag(place.field)
+        if declaration is not None and declaration.drop_without is not None:
+            return True
     default = normal_default(place, scope)
     return not isinstance(default, Absent) and same_json(
         _held_at(place, normal, scope), default

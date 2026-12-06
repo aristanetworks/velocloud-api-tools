@@ -96,7 +96,7 @@ def test_local_and_inherited_values_read_by_the_encoding(
     local = make_local(field, {"marker": "edge"})
     assert not is_local(field, ABSENT)
     assert is_local(field, local)
-    assert not is_local(field, inherit(field, local))
+    assert not is_local(field, inherit(field, local, ABSENT))
 
 
 @pytest.mark.parametrize(("root", "encoding", "scope"), ENCODINGS)
@@ -108,7 +108,8 @@ def test_runs_with_the_profile_when_inherited_and_the_edge_when_local(
     profile: Json = {"marker": "profile"}
     assert same_json(runs_with(field, local, profile, scope), {"marker": "edge"})
     assert same_json(
-        runs_with(field, inherit(field, local), profile, scope), {"marker": "profile"}
+        runs_with(field, inherit(field, local, profile), profile, scope),
+        {"marker": "profile"},
     )
 
 
@@ -171,7 +172,7 @@ def test_a_flag_off_object_on_a_presence_wins_field_is_run_with_and_kept() -> No
         "lsInputType": "bandwidth"
     }
     assert localize_base(place, stored, {"lsInputType": "weight"}, EDGE_QOS) == stored
-    assert inherit(field, stored) is ABSENT
+    assert inherit(field, stored, ABSENT) is ABSENT
 
 
 def test_make_local_turns_the_flag_on() -> None:
@@ -193,7 +194,7 @@ def test_inherit_as_is_what_an_inherit_writes() -> None:
         nullable=False,
         annotations=(Layering("inheritable", Flag("override", inherit_as=reset)),),
     )
-    assert inherit(field, {"override": True}) == reset
+    assert inherit(field, {"override": True}, ABSENT) == reset
 
 
 def test_a_presence_null_is_not_local() -> None:
@@ -346,6 +347,6 @@ def test_the_layer_readers_do_not_change_their_inputs() -> None:
     field = _field(_cos_place())
     stored: dict[str, Json] = {"lsInputType": "weight", "override": True}
     _ = make_local(field, stored)
-    _ = inherit(field, stored)
+    _ = inherit(field, stored, ABSENT)
     _ = runs_with(field, stored, ABSENT, EDGE_QOS)
     assert stored == {"lsInputType": "weight", "override": True}

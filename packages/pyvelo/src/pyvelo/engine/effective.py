@@ -93,13 +93,16 @@ def _descends(field: Field) -> bool:
 
 
 def _inherited(field: Field, edge: Value, profile: Value, here: Here) -> Value:
-    runs = layers.runs_source(field, edge, profile, _SCOPE)
+    kept: list[Path] = []
+    runs = layers.runs_source(field, edge, profile, _SCOPE, kept=kept)
     if isinstance(runs, Absent):
         return ABSENT
     if layers.runs_local(field, edge):
         here.mark("edge")
     else:
         here.mark("profile" if not isinstance(profile, Absent) else "default")
+        for path in kept:
+            here.origins[Path((*here.path.steps, *path.steps))] = "edge"
     return runs
 
 

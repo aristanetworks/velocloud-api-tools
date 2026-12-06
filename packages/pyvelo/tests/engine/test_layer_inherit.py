@@ -8,20 +8,34 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceGe,
     RoutedSubInterface,
 )
-from pyvelo.client.models.configuration.device_settings.segment import DeviceSegment
+from pyvelo.client.models.configuration.device_settings.segment import (
+    DeviceSegment,
+    SegmentEdgeDirect,
+)
 from pyvelo.engine import layers
+from pyvelo.engine.check import check
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep, RowRead
-from pyvelo.engine.diff import Edit, Set, apply
-from pyvelo.engine.document import Context, document, plan_edits, read_document
+from pyvelo.engine.diff import Edit, Set, apply, diff
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    document,
+    plan_edits,
+    read_document,
+)
+from pyvelo.engine.draft import UnitKey, edit_one
+from pyvelo.engine.effective import _inherited  # pyright: ignore[reportPrivateUsage]
+from pyvelo.engine.effective_base import Here, Origin
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
-from pyvelo.engine.json import ABSENT, Json, is_dict
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine.owned import Owns, parse_owned
-from pyvelo.engine.paths import FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
+from pyvelo.engine.views import effective_of, segment_entry
 from segment_helpers import GLOBAL, ds_entry
 
 from .strategies import fills_its_layer_defaults
@@ -649,6 +663,187 @@ def test_a_provider_configuration_or_membership_edit_takes_over(
     assert isinstance(rows := sent["providers"], list)
     assert is_dict(first := rows[0])
     assert first["sites"] == [SITE]
+
+
+NSD_C: Final = "e0000000-0000-4000-8000-00000000000e"
+EDGE_DS: Final = UnitKey("deviceSettings", "edge")
+
+
+def test_the_typed_section_inherits_when_its_override_is_absent() -> None:
+    absent = SegmentEdgeDirect.model_validate({})
+    assert not absent.override
+    assert absent.model_dump(exclude_unset=True) == {}
+    assert SegmentEdgeDirect.model_validate({"override": True}).override
+
+
+def _return_setup() -> tuple[dict[str, Json], dict[str, Json]]:
+    another: Json = {
+        "logicalId": "f0000000-0000-4000-8000-00000000000f",
+        "data": {
+            "enabled": True,
+            "linkInternalLogicalId": "f0000000-0000-4000-8000-00000000000a",
+        },
+    }
+    stored = _inheriting_edge_direct(
+        _nsd(NSD_A, sites=[SITE]), _nsd(NSD_C, sites=[another])
+    )
+    direct = _segment(stored)["edgeDirect"]
+    assert is_dict(direct)
+    direct.update(override=True, routeMapsVersion="4")
+    profile = _inheriting_edge_direct(_nsd(NSD_B), _nsd(NSD_A))
+    return stored, profile
+
+
+@pytest.mark.parametrize("toggle", [None, {"override": False}, {"_exact": {}}])
+def test_override_off_writes_shared_sites_with_their_ids(toggle: Json) -> None:
+    stored, profile = _return_setup()
+
+    sent = _site_write(stored, {"segments": {"S0": {"edgeDirect": toggle}}}, profile)
+
+    assert sent["override"] is False
+    assert sent["providers"] == [_nsd(NSD_A, sites=[SITE])]
+    assert sent["routeMapsVersion"] == "4"
+
+
+@pytest.mark.parametrize("toggle", [None, {"override": False}])
+@pytest.mark.parametrize(
+    "profile_section", [ABSENT, None, {}, {"providers": None}, {"providers": []}]
+)
+def test_override_off_removes_the_section_when_the_profile_has_no_providers(
+    toggle: Json, profile_section: Value
+) -> None:
+    stored, _ = _return_setup()
+    profile = (
+        _ds()
+        if isinstance(profile_section, Absent)
+        else _ds(segments=[_seg(edgeDirect=profile_section)])
+    )
+    doc: Json = {"segments": {"S0": {"edgeDirect": toggle}}}
+
+    edits, sent = _read(stored, doc, profile)
+
+    assert "edgeDirect" not in _segment(sent)
+    returned = _ds(segments=[_seg(edgeDirect={"routeMapsVersion": "4"})])
+    assert not diff(DS, sent, returned, EDGE)
+    assert check(DS, edits, sent, returned, EDGE).ok
+    assert not check(DS, edits, sent, stored, EDGE).ok
+
+
+def test_override_off_can_edit_a_shared_site() -> None:
+    stored, profile = _return_setup()
+    patch: Json = {
+        "override": False,
+        "providers": {NSD_A: {"sites": {SITE_ID: {"data": {"enabled": False}}}}},
+    }
+
+    sent = _site_write(stored, {"segments": {"S0": {"edgeDirect": patch}}}, profile)
+
+    data = cast("dict[str, Json]", cast("dict[str, Json]", SITE)["data"])
+    assert sent["providers"] == [
+        _nsd(NSD_A, sites=[{"logicalId": SITE_ID, "data": {**data, "enabled": False}}])
+    ]
+    assert sent["override"] is False
+
+
+def test_override_off_can_add_a_site_under_a_shared_provider() -> None:
+    stored, profile = _return_setup()
+    added: dict[str, Json] = {
+        "data": {
+            "enabled": True,
+            "linkInternalLogicalId": "f0000000-0000-4000-8000-00000000000b",
+        },
+    }
+    patch: Json = {
+        "override": False,
+        "providers": {NSD_A: {"sites": {"+site": {"_op": "add", **added}}}},
+    }
+
+    sent = _site_write(stored, {"segments": {"S0": {"edgeDirect": patch}}}, profile)
+
+    assert sent["override"] is False
+    assert sent["providers"] == [_nsd(NSD_A, sites=[SITE, added])]
+
+
+def test_handing_back_an_owned_section_keeps_sites_when_adding_one() -> None:
+    stored, profile = _return_setup()
+    added: dict[str, Json] = {
+        "data": {"linkInternalLogicalId": "f0000000-0000-4000-8000-00000000000b"}
+    }
+    patch: Json = {
+        "override": False,
+        "providers": {NSD_A: {"sites": {"+site": {"_op": "add", **added}}}},
+    }
+    doc: Json = {"segments": {"S0": {"edgeDirect": patch}}}
+    owns = (parse_owned("segments[*].edgeDirect", DS, "edge"),)
+
+    read = read_document(DS, doc, stored, owns=owns, ctx=Context(EDGE, profile=profile))
+
+    sent = _segment(read.value)["edgeDirect"]
+    assert is_dict(sent)
+    assert sent["override"] is False
+    assert sent["providers"] == [_nsd(NSD_A, sites=[SITE, added])]
+
+
+def test_override_off_refuses_a_site_edit_for_a_profile_only_provider() -> None:
+    stored, profile = _return_setup()
+    patch: Json = {
+        "override": False,
+        "providers": {NSD_B: {"sites": [SITE]}},
+    }
+    doc: Json = {"segments": {"S0": {"edgeDirect": patch}}}
+
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(DS, doc, stored, ctx=Context(EDGE, profile=profile))
+    assert raised.value.rule == "flag_contradicts"
+    assert "read the inherited configuration" in str(raised.value.data["why"])
+
+
+def test_draft_can_return_to_the_profile_and_edit_a_shared_site() -> None:
+    stored, profile = _return_setup()
+    with edit_one(DeviceSettingsData, stored, layer="edge", profile=profile) as (
+        edge,
+        draft,
+    ):
+        direct = cast("Any", segment_entry(edge, "S0")).edge_direct
+        direct.inherit()
+        assert not direct.is_local
+        assert len(direct.stored.providers) == 1
+        direct.stored.providers[0].sites[0].data.enabled = False
+
+    doc = draft.as_document(EDGE_DS)
+    _, saved = _read(stored, doc, profile)
+    assert saved == draft.working(EDGE_DS)
+    assert _site_write(stored, doc, profile) == _segment(saved)["edgeDirect"]
+
+
+def test_an_absent_or_version_only_section_has_no_effective_value() -> None:
+    stored = _ds(segments=[_seg(edgeDirect={"routeMapsVersion": "4"})])
+    for value in (stored, _ds()):
+        with edit_one(DeviceSettingsData, value, layer="edge") as (edge, _):
+            direct = cast("Any", segment_entry(edge, "S0")).edge_direct
+            assert effective_of(direct) is None
+
+
+def test_the_effective_origin_of_paired_site_data_is_the_edge() -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]))
+    profile = _inheriting_edge_direct(_nsd(NSD_B), _nsd(NSD_A))
+    field = schema_of(DeviceSegment).field("edge_direct")
+    here = Path((FieldStep("edgeDirect"),))
+    origins: dict[Path, Origin] = {}
+
+    runs = _inherited(
+        field,
+        _segment(stored)["edgeDirect"],
+        _segment(profile)["edgeDirect"],
+        Here(here, origins),
+    )
+
+    assert is_dict(runs)
+    assert runs["providers"] == [_nsd(NSD_B), _nsd(NSD_A, sites=[SITE])]
+    sites = (
+        here.child(FieldStep("providers")).child(AtStep(1)).child(FieldStep("sites"))
+    )
+    assert origins == {here: "profile", sites: "edge"}
 
 
 def test_a_lan_visibility_equal_to_a_stale_stored_copy_takes_it_over() -> None:
