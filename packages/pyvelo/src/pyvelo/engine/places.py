@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -73,20 +74,6 @@ def _fits(node: Node, value: Json) -> bool:
             return not is_dict(value) and not is_list(value)
 
 
-def _known_keys(obj: Object, value: dict[str, Json]) -> int:
-    return sum(1 for key in value if key in obj.by_wire_or_key)
-
-
-def _best_object(candidates: list[Object], value: dict[str, Json]) -> Object:
-    best = candidates[0]
-    best_score = _known_keys(best, value)
-    for candidate in candidates[1:]:
-        score = _known_keys(candidate, value)
-        if score > best_score:
-            best, best_score = candidate, score
-    return best
-
-
 def _score(node: Node, value: Json) -> int:
     match node:
         case Object() if is_dict(value):
@@ -105,7 +92,7 @@ def _score(node: Node, value: Json) -> int:
             return 0
 
 
-def _best_list(candidates: list[Node], value: list[Json]) -> Node:
+def _best(candidates: Sequence[Node], value: Json) -> Node:
     return max(candidates, key=lambda node: _score(node, value))
 
 
@@ -125,9 +112,9 @@ def _pick(node: Union, value: Json) -> Node | None:
         return None
     first = fitting[0]
     if isinstance(first, Object) and is_dict(value):
-        return _best_object([v for v in fitting if isinstance(v, Object)], value)
+        return _best([v for v in fitting if isinstance(v, Object)], value)
     if isinstance(first, List) and is_list(value):
-        return _best_list([v for v in fitting if isinstance(v, List)], value)
+        return _best([v for v in fitting if isinstance(v, List)], value)
     return first
 
 
@@ -196,18 +183,43 @@ def _shared(held: Object, other: Object, old: dict[str, Json]) -> dict[str, Json
     }
 
 
+def _holds(node: Node, value: Json) -> bool:
+    match node:
+        case Object() if is_dict(value):
+            return all(
+                key.startswith("_")
+                or (
+                    (field := node.by_key(key)) is not None and _holds(field.node, item)
+                )
+                for key, item in value.items()
+            )
+        case List() if is_list(value):
+            return all(_holds(node.item, item) for item in value)
+        case Map() if is_dict(value):
+            return all(
+                key.startswith("_") or _holds(node.value, item)
+                for key, item in value.items()
+            )
+        case Union():
+            return any(_holds(v, value) for v in node.variants)
+        case _:
+            return True
+
+
 def _other_kind(
     node: Union, held: Object, value: dict[str, Json], old: dict[str, Json]
 ) -> Object | None:
     objects = node_objects(node)
-    known = [key for key in value if any(v.by_key(key) for v in objects)]
-    if all(held.by_key(key) is not None for key in known):
+    known = {
+        key: item for key, item in value.items() if any(v.by_key(key) for v in objects)
+    }
+    if _holds(held, known):
         return None
     found = [
         v
         for v in objects
         if v != held
-        and all(v.by_key(key) is not None for key in known)
+        and _holds(v, known)
         and (
             node.tag is None
             or node.tag.read({**_shared(held, v, old), **_wired(node, value)})

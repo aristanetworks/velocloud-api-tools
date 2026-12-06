@@ -31,15 +31,10 @@ from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
 
-from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
-    blank_new_ids,
-)
-
 from .document_support import (
     PROFILE_QOS,
     QOS,
     built_rule,
-    css_config,
     qos,
 )
 from .test_compose import c8c_outside, c8d_outside
@@ -203,41 +198,6 @@ def test_a_delete_by_key_then_by_label_reads_twice_alike() -> None:
     ctx = Context(scope)
     once = target(DS, doc, held, ctx=ctx)
     assert diff(DS, once, target(DS, doc, once, ctx=ctx), scope) == ()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a variant fault, atypical: an IPsec cloud security config that holds no "
-        "key of the generic kind alone is read as the Zscaler kind, so the document "
-        "of an edit that states a generic-only IKE key is refused as unknown"
-    ),
-)
-def test_a_generic_ike_key_added_to_an_ipsec_config_reads_back() -> None:
-    scope = Scope("edge", "deviceSettings")
-    s = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
-    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
-    doc = document(DS, diff(DS, s, t, scope), s, scope)
-    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a variant fault, atypical: a cloud security config an edit builds with a "
-        "generic-only IKE key and no tunneling protocol is read as the Zscaler kind, "
-        "so its document is refused as unknown; the laws excuse this refusal"
-    ),
-)
-def test_a_built_css_config_with_a_generic_ike_key_reads_back() -> None:
-    scope = Scope("profile", "deviceSettings")
-    s = _ds(_seg(0, css={"override": False}))
-    config = {"encryptionAlgorithm": "none", "IKEPROP": {"DHGroup": 2}}
-    t = _ds(_seg(0, css={"override": False, "config": config}))
-    doc = document(DS, diff(DS, s, t, scope), s, scope)
-    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
 
 
 @pytest.mark.xfail(

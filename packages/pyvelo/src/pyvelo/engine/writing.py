@@ -83,6 +83,7 @@ from pyvelo.engine.places import (
     entry_place,
     field_place,
     item_place,
+    kind_change,
     object_children,
     root_place,
 )
@@ -264,9 +265,13 @@ class _Writer:
         if not is_dict(a) or not is_dict(b):
             return self.whole(now, b)
         if was.node != now.node:
-            out = None if node.tag is None else self.rebuilt(was, now, a, b)
-            picked = None if out is None else place_variant(place, {**a, **out})
-            if out is None or picked is None or picked.node != now.node:
+            out = self.rebuilt(was, now, a, b)
+            picked = (
+                kind_change(place, out, a)
+                if node.tag is None
+                else place_variant(place, {**a, **out})
+            )
+            if picked is None or picked.node != now.node:
                 raise _refused(
                     place.path, "a_change_of_variant_the_stored_keys_do_not_state"
                 )

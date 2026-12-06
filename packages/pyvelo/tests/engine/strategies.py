@@ -7,9 +7,6 @@ from typing import Any, Final, Literal, cast, get_args
 from hypothesis import event, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
-from pyvelo.client.models.configuration.device_settings.segment import (
-    CssConfigZscalerIpsec,
-)
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Add,
@@ -54,7 +51,6 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.objects import stored_objects
 from pyvelo.engine.pairing import (
-    index_of,
     item_step,
     key_fields,
     pair_items,
@@ -754,68 +750,6 @@ def _newly_deprecated(steps: tuple[Step, ...], s: Json, t: Json) -> bool:
     )
 
 
-def _ike_key_of(variant: Node, key: str) -> bool:
-    if not isinstance(variant, Object) or (ike := variant.by_key("IKEPROP")) is None:
-        return False
-    return isinstance(ike.node, Object) and ike.node.by_key(key) is not None
-
-
-def _stored_at(
-    root: Object, steps: tuple[Step, ...], s: Json, scope: Scope
-) -> tuple[Place, Json] | None:
-    here, value = root_place(root), s
-    for step in steps:
-        if isinstance(here.node, Union):
-            picked = place_variant(here, value)
-            if picked is None:
-                return None
-            here = picked
-        if isinstance(step, FieldStep) and isinstance(here.node, Object):
-            field = here.node.by_key(step.wire)
-            if field is None or not is_dict(value) or step.wire not in value:
-                return None
-            here, value = field_place(here, field), value[step.wire]
-        elif isinstance(step, ItemStep | AtStep) and is_list(value):
-            index = (
-                step.index
-                if isinstance(step, AtStep)
-                else index_of(here, value, step.key, scope)
-            )
-            if index is None or not 0 <= index < len(value):
-                return None
-            here, value = item_place(here, step), value[index]
-        else:
-            return None
-    return here, value
-
-
-def _generic_ike_key_read_as_zscaler(
-    root: Object, steps: tuple[Step, ...], s: Json, t: Json, scope: Scope
-) -> bool:
-    if len(steps) < 3 or not all(isinstance(x, FieldStep) for x in steps[-3:]):
-        return False
-    config, ike, key = cast("tuple[FieldStep, FieldStep, FieldStep]", steps[-3:])
-    if (config.wire, ike.wire) != ("config", "IKEPROP"):
-        return False
-    found = _stored_at(root, steps[:-2], s, scope) or _stored_at(
-        root, steps[:-2], t, scope
-    )
-    if found is None:
-        return False
-    place, stored = found
-    union = place.node
-    if not isinstance(union, Union):
-        return False
-    picked = place_variant(place, stored) if is_dict(stored) else None
-    return (
-        picked is not None
-        and isinstance(picked.node, Object)
-        and picked.node.cls is CssConfigZscalerIpsec
-        and not _ike_key_of(picked.node, key.wire)
-        and any(_ike_key_of(v, key.wire) for v in union.variants)
-    )
-
-
 def _without_default_refs(
     node: Node, value: Json, scope: Scope, *, filled: bool = False
 ) -> Json:
@@ -880,10 +814,6 @@ def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
-    if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
-        root, error.path.steps, s, t, scope
-    ):
-        return True
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
     if error.rule == "deprecated":

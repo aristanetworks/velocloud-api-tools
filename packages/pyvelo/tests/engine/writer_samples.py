@@ -14,7 +14,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 from .document_support import PROFILE_QOS, QOS, qos
-from .test_document_of_edits import HOPS, LOOSE
+from .test_document_of_edits import AMBIGUOUS, HOPS, LOOSE
 from .test_target_lists import rule
 
 type Sample = tuple[str, Object, Json, Json, Scope]
@@ -230,8 +230,8 @@ SAMPLES: tuple[Sample, ...] = (
         UNSCOPED,
     ),
     (
-        "a change of variant at an untagged union",
-        LOOSE,
+        "a change to an untagged variant its keys do not tell",
+        AMBIGUOUS,
         {"choice": {"gamma": 1}},
         {"choice": {"delta": 2}},
         UNSCOPED,
