@@ -823,8 +823,8 @@ class _Walk:
                 "segment": number,
                 "interface_segments": list[Json](sorted(segments)),
                 "why": (
-                    f"{pending.value} does not serve segment {number}; "
-                    "choose an interface that serves it."
+                    f"{pending.value} does not serve segment {number}. "
+                    "Choose an interface that serves it."
                 ),
             }
             found.append(

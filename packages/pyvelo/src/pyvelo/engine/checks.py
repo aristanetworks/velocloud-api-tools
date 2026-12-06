@@ -438,7 +438,7 @@ def ha_on_switched_access_port(settings: Json) -> Broken:
         )
     ):
         return ()
-    why = f"HA cannot use {name}; choose an enabled switched access port outside a LAG."
+    why = f"HA cannot use {name}. Choose an enabled switched access port outside a LAG."
     return (("ha_on_switched_access_port", {"interface": name, "why": why}),)
 
 
@@ -447,7 +447,7 @@ def segment_edge_needs_wan_overlay(settings: Json) -> Broken:
         _wan_overlay(row) for row in _rows(settings, "routedInterfaces")
     ):
         return ()
-    why = "The edge has no operational WAN overlay; enable it on a routed interface."
+    why = "The edge has no operational WAN overlay. Enable it on a routed interface."
     return (("segment_edge_needs_wan_overlay", {"why": why}),)
 
 
@@ -468,7 +468,7 @@ def one_to_one_nat_needs_wan_overlay(settings: Json, firewall: Json) -> Broken:
                 continue
             label = rule.get("name")
             why = (
-                f"One-to-one NAT rule {label!r} cannot use {name}; choose a routed "
+                f"One-to-one NAT rule {label!r} cannot use {name}. Choose a routed "
                 "interface with WAN overlay enabled or enable its WAN overlay."
             )
             found.append(
@@ -694,8 +694,8 @@ def ospf_area_known(settings: Json, profile: Json) -> Broken:
             ):
                 continue
             why = (
-                f"Interface {name} uses an unknown OSPF area in segment {number}; "
-                "choose an area defined in the profile for that segment."
+                f"Interface {name} uses an unknown OSPF area in segment {number}. "
+                "Choose an area defined in the profile for that segment."
             )
             found.append(
                 (
