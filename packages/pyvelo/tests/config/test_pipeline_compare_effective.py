@@ -1,5 +1,5 @@
 import copy
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from engine_save_support import EDGE_CONFIG, EDGE_ID, world
@@ -8,11 +8,14 @@ from pyvelo.client.schemas.edge import (
     EdgeConfigurationModulesResult,
 )
 from pyvelo.config import build_default_pipeline
-from pyvelo.engine.diff import Add, Remove
+from pyvelo.engine.diff import Add, Remove, Set
 from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient, make_module_json
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 STACK: Final = "edge/getEdgeConfigurationStack"
 EDGE_DS_ID: Final = 77
@@ -44,7 +47,9 @@ def stocked() -> MockVcoClient:
         name=EDGE_NAME,
         model_number="edge520",
     )
-    client.store.composed[EDGE_ID] = {"deviceSettings": copy.deepcopy(SETTINGS)}
+    composed = copy.deepcopy(SETTINGS)
+    composed["segments"][0]["segment"]["serviceVlan"] = None
+    client.store.composed[EDGE_ID] = {"deviceSettings": composed}
     return client
 
 
@@ -66,8 +71,10 @@ async def test_compare_effective_reads_the_stack_and_the_composed_once() -> None
         schema_of(MODULE_ROOTS["deviceSettings"]),
         held,
         inherited["deviceSettings"].raw,
-        copy.deepcopy(SETTINGS),
+        cast("Json", client.store.composed[EDGE_ID]["deviceSettings"]),
         "edge520",
+        edge_refs=state.loaded.units["deviceSettings"].refs,
+        profile_refs=inherited["deviceSettings"].refs,
     )
     assert isinstance(edits, tuple)
     assert edits == expected
@@ -95,6 +102,13 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
     ).value
     changed = copy.deepcopy(seen)
     assert isinstance(changed, dict)
+    segments = changed["segments"]
+    assert isinstance(segments, list)
+    first = segments[0]
+    assert isinstance(first, dict)
+    segment = first["segment"]
+    assert isinstance(segment, dict)
+    segment["serviceVlan"] = None
     interfaces = changed["routedInterfaces"]
     assert isinstance(interfaces, list)
     interface = interfaces[0]
@@ -140,3 +154,30 @@ async def test_compare_effective_with_a_composed_module_lacking_data_is_refused(
         LookupError, match=f"no composed device settings for edge {EDGE_ID}"
     ):
         _ = await build_default_pipeline(client).compare_effective(EDGE_ID)
+
+
+async def test_compare_effective_uses_raw_reference_rows_without_writes() -> None:
+    client = stocked()
+    client.store.rows[EDGE_DS_ID]["refs"] = {
+        "deviceSettings:segment": {
+            "data": {"segmentId": 0, "serviceVlan": 42},
+            "id": 12,
+            "configurationId": EDGE_CONFIG,
+            "moduleId": EDGE_DS_ID,
+            "logicalId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+            "enterpriseObjectId": 123,
+        },
+    }
+    pipeline = build_default_pipeline(client)
+    edits = await pipeline.compare_effective(EDGE_ID)
+    path = Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Global Segment"),
+            FieldStep("segment"),
+            FieldStep("serviceVlan"),
+        )
+    )
+    assert Set(path, before=42, after=None) in edits
+    assert (count(client, STACK), count(client, COMPOSED)) == (1, 1)
+    assert all("update" not in method.lower() for method, _ in client.store.requests)
