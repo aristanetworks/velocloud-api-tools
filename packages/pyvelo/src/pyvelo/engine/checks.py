@@ -210,6 +210,20 @@ def radius_needs_global_authentication(root: Json) -> Broken:
     return (("radius_needs_global_authentication", {"users": users}),) if users else ()
 
 
+def invalid_bgp_neighbor_ip(value: Json) -> Broken:
+    if _ip(value) is not None:
+        return ()
+    return (
+        (
+            "invalid_bgp_neighbor_ip",
+            {
+                "value": value,
+                "expected": "a bare IPv4 or IPv6 address without a prefix",
+            },
+        ),
+    )
+
+
 def invalid_bgp_max_hop(value: Json) -> Broken:
     if _whole(value) is not None:
         return ()
@@ -265,6 +279,19 @@ def netflow_enabled_needs_collector(netflow: Json) -> Broken:
     if _held(netflow, "enabled") is not True or (is_list(collectors) and collectors):
         return ()
     return (("netflow_enabled_needs_collector", {}),)
+
+
+def css_enabled_needs_provider(css: Json) -> Broken:
+    provider = _held(css, "provider")
+    logical = (
+        provider.get("logicalId", provider.get("logical_id"))
+        if is_dict(provider)
+        else None
+    )
+    if _held(css, "enabled") is not True or (isinstance(logical, str) and logical):
+        return ()
+    why = "Select a provider before enabling cloud security service."
+    return (("css_enabled_needs_provider", {"why": why}),)
 
 
 def interconnect_needs_hub_and_no_dynamic(segment: Json) -> Broken:
@@ -514,6 +541,18 @@ def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return ipaddress.ip_address(value)
     except ValueError:
         return None
+
+
+def lan_management_needs_ipv4(management: Json) -> Broken:
+    address = (
+        management.get("cidrIp", management.get("cidr_ip"))
+        if is_dict(management)
+        else None
+    )
+    if isinstance(_ip(address), ipaddress.IPv4Address):
+        return ()
+    why = "Enter a valid IPv4 address for LAN management."
+    return (("lan_management_needs_ipv4", {"address": address, "why": why}),)
 
 
 def _addressing(row: dict[str, Json], *, v6: bool) -> dict[str, Json]:

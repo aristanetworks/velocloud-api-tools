@@ -344,11 +344,34 @@ class _Pairing:
             if queue:
                 self.pair(i, queue.pop(0))
 
-    def in_order(self) -> None:
-        bare_a = [i for i in self.rest_a if self.ids_a[i].alt is None]
-        bare_b = [j for j in self.rest_b if self.ids_b[j].alt is None]
+    def in_order(self, open_b: Sequence[int] | None = None) -> None:
+        bare_a = [i for i in self.rest_a if self._bare(self.ids_a[i])]
+        bare_b = [
+            j
+            for j in (self.rest_b if open_b is None else open_b)
+            if self._bare(self.ids_b[j])
+        ]
         for i, j in zip(bare_a, bare_b, strict=False):
             self.pair(i, j)
+
+    def _bare(self, identity: _Id) -> bool:
+        return identity.alt is None and (not self.keyed or identity.key is None)
+
+    def by_document_alt(self) -> set[int]:
+        by_alt: dict[Hashable, list[int]] = {}
+        for i in self.rest_a:
+            if (alt := self.ids_a[i].alt) is not None:
+                by_alt.setdefault(alt, []).append(i)
+        unknown: set[int] = set()
+        for j in list(self.rest_b):
+            alt = self.ids_b[j].alt
+            if alt is None:
+                continue
+            if queue := by_alt.get(alt):
+                self.pair(queue.pop(0), j)
+            else:
+                unknown.add(j)
+        return unknown
 
     def by_value(self) -> None:
         waiting: dict[Hashable, list[int]] = {}
@@ -412,7 +435,7 @@ def pair_items(
         normal_b = {j: _normal(place, ys[j], scope) for j in run.rest_b}
         run.unique(normal_a.__getitem__, normal_b.__getitem__)
         run.alike(normal_a.__getitem__, normal_b.__getitem__)
-    if isinstance(identity, Positional):
+    if isinstance(identity, Positional) or (keyed and identity.positional_fallback):
         run.in_order()
     elif isinstance(identity, ByValue):
         run.by_value()
@@ -438,23 +461,13 @@ def pair_document(
         list(range(len(given))),
         [],
     )
-    by_alt: dict[Hashable, list[int]] = {}
-    for i in run.rest_a:
-        if (alt := ids_a[i].alt) is not None:
-            by_alt.setdefault(alt, []).append(i)
-    unknown: set[int] = set()
-    for j in list(run.rest_b):
-        alt = ids_b[j].alt
-        if alt is None:
-            continue
-        if queue := by_alt.get(alt):
-            run.pair(queue.pop(0), j)
-        else:
-            unknown.add(j)
+    unknown = run.by_document_alt()
     open_b = [j for j in run.rest_b if j not in unknown]
     if isinstance(identity, Keyed):
         _pair_by(run, open_b, lambda i: ids_a[i].key, lambda j: ids_b[j].key)
         _pair_named(run, _NamedBy(place, stored, scope), given, open_b)
+        if identity.positional_fallback:
+            run.in_order([j for j in run.rest_b if j not in unknown])
     elif isinstance(identity, Positional):
         for i, j in zip(list(run.rest_a), open_b, strict=False):
             run.pair(i, j)
@@ -1033,7 +1046,9 @@ def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:
 def selects_record(place: Place) -> bool:
     """Whether a list's items only select a record, by keys fixed once stored."""
     chains = key_fields(place)
-    return bool(chains) and all(fixed_record(chain[-1]) is not None for chain in chains)
+    return bool(chains) and all(
+        fixed_record(chain[-1], selector_only=True) is not None for chain in chains
+    )
 
 
 def selector_fields(place: Place) -> tuple[tuple[Field, ...], ...]:

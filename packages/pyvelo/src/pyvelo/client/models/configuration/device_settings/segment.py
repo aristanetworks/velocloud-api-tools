@@ -52,6 +52,7 @@ from pyvelo.core.fields import (
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine import annotations as rules
 from pyvelo.engine.annotations import Default, LayerFlag, Layering, Readded
+from pyvelo.engine.checks import invalid_bgp_neighbor_ip
 
 from .common import (
     ON_EDGE,
@@ -416,7 +417,9 @@ _SOURCE_INTERFACE = rules.RefersTo("source_interface", none=("",))
 
 
 class BgpNeighbor(VcoModel):
-    neighbor_ip: str
+    neighbor_ip: Annotated[
+        str, rules.Check("invalid_bgp_neighbor_ip", invalid_bgp_neighbor_ip)
+    ]
     neighbor_as: Annotated[str, Alias("neighborAS")]
     inbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
     outbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
@@ -695,7 +698,10 @@ NSD_KEY = KeyField(
     "cidr_prefix",
     optional=("gateway_logical_id", "gateway"),
 )
-NSD_FIXED = rules.FixedList(editable=("cost", "preferred", "advertise"))
+NSD_FIXED = rules.FixedList(
+    editable=("cost", "preferred", "advertise"),
+    derived_from="routes configured on the attached NSD",
+)
 
 
 class SegmentRoutes(VcoModel):
@@ -879,13 +885,6 @@ class DnsProvider(VcoModel):
 
 
 class DnsPrimaryProvider(DnsProvider):
-    """The primary DNS provider of a segment.
-
-    ``service`` is the network service of the ``deviceSettings:dns:primaryProvider``
-    row of the segment (a ``RefOnly`` field, not part of the data on the wire).
-    The row's name is the stub's ``ref`` when it has one.
-    """
-
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:dns:primaryProvider"),
@@ -894,17 +893,41 @@ class DnsPrimaryProvider(DnsProvider):
 
 
 class DnsBackupProvider(DnsProvider):
-    """The backup DNS provider of a segment.
-
-    ``service`` is the network service of the ``deviceSettings:dns:backupProvider``
-    row of the segment (a ``RefOnly`` field, not part of the data on the wire).
-    The row's name is the stub's ``ref`` when it has one.
-    """
-
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:dns:backupProvider"),
         Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+    ] = MISSING
+
+
+class DnsProviderItem(DnsProvider):
+    name: str | None | MISSING = MISSING
+
+
+class DnsPrimaryProviderItem(DnsProviderItem):
+    service: Annotated[
+        uuid.UUID | MISSING,
+        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+        RefOnly(default="deviceSettings:dns:primaryProvider", match_item=True),
+        rules.FixedOnceStored("dns service", selects_record=False),
+    ] = MISSING
+
+
+class DnsBackupProviderItem(DnsProviderItem):
+    service: Annotated[
+        uuid.UUID | MISSING,
+        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+        RefOnly(default="deviceSettings:dns:backupProvider", match_item=True),
+        rules.FixedOnceStored("dns service", selects_record=False),
+    ] = MISSING
+
+
+class DnsPrivateProviderItem(DnsProviderItem):
+    service: Annotated[
+        uuid.UUID | MISSING,
+        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+        RefOnly(default="deviceSettings:dns:privateProviders", match_item=True),
+        rules.FixedOnceStored("dns service", selects_record=False),
     ] = MISSING
 
 
@@ -915,15 +938,24 @@ class LocalDomainItem(VcoModel):
 
 
 class SegmentDns(VcoModel):
-    """A segment's DNS settings.
-
-    A primary or backup provider given as an object owns the ref row of its
-    segment (``service``); one given as a list owns none.
-    """
-
-    primary_provider: DnsPrimaryProvider | list[DnsProvider]
-    backup_provider: DnsBackupProvider | list[DnsProvider]
-    private_providers: DnsProvider | list[DnsProvider]
+    primary_provider: Annotated[
+        DnsPrimaryProvider | list[DnsPrimaryProviderItem],
+        KeyField("service", label="name"),
+        rules.PairedBy(("name",)),
+        Positional(),
+    ]
+    backup_provider: Annotated[
+        DnsBackupProvider | list[DnsBackupProviderItem],
+        KeyField("service", label="name"),
+        rules.PairedBy(("name",)),
+        Positional(),
+    ]
+    private_providers: Annotated[
+        DnsProvider | list[DnsPrivateProviderItem],
+        KeyField("service", label="name"),
+        rules.PairedBy(("name",)),
+        Positional(),
+    ]
     source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     override: Annotated[bool, OverrideFlag, MARKER] = True
     local_dns: Annotated[list[LocalDomainItem], Alias("localDNS"), KeyField("fqdn")] = (
@@ -1058,7 +1090,13 @@ def _css_site_kind(v: Any) -> str:
     return "gre" if isinstance(data, CssGreSiteData) else "ipsec"
 
 
-_GRE_SITE_KEYS = {"linkinternallogicalid", "primaryaddressing", "secondaryaddressing"}
+_GRE_SITE_KEYS = {
+    "usecustomsourceip",
+    "customsourceip",
+    "linkinternallogicalid",
+    "primaryaddressing",
+    "secondaryaddressing",
+}
 
 CssSite = Annotated[
     Annotated[CssIpsecSite, Tag("ipsec")] | Annotated[CssGreSite, Tag("gre")],
@@ -1073,7 +1111,6 @@ class SegmentCss(VcoModel):
     config: CssConfig | MISSING = MISSING
     sites: Annotated[
         list[SerializeAsAny[CssSite]],
-        EdgeOnly,
         rules.Default([], ON_EDGE),
         KeyField("logical_id"),
     ] = Field(default_factory=list)

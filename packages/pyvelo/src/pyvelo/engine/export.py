@@ -1,6 +1,7 @@
 from typing import cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.derive import with_row_values
 from pyvelo.engine.json import (
     Json,
     copy_json,
@@ -208,7 +209,7 @@ def _named(
 def named(root: Object, value: Json, scope: Scope) -> Json:
     return _named(
         root_place(root),
-        masked(root, value, scope),
+        masked(root, with_row_values(root, value, {}, None, scope.layer), scope),
         scope,
         (frozenset(), frozenset()),
     )

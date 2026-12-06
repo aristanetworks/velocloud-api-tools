@@ -1,13 +1,13 @@
 from collections import Counter
 from collections.abc import Iterator
-from typing import get_args
+from typing import get_args, get_origin
 
 from pyvelo.client.models.configuration.control_plane.root import ControlPlaneData
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.wan.root import WanData
-from pyvelo.core import KeySpec, VcoModel
+from pyvelo.core import KeySpec, VcoModel, field_kind, union_members, unwrap_annotated
 from pyvelo.core.base import ListKind, list_kind
 from pyvelo.core.fields import get_key_spec
 from pyvelo.core.layers import Edge
@@ -57,12 +57,7 @@ def walk(roots: tuple[type[VcoModel], ...]) -> dict[str, ListKind]:
 def keyed_fields(
     roots: tuple[type[VcoModel], ...],
 ) -> Iterator[tuple[str, KeySpec, type[VcoModel]]]:
-    """Each keyed field reachable from *roots*.
-
-    Its name, its ``KeySpec`` and an item class.
-
-    A list of a union of models yields once per variant.
-    """
+    """Yield each keyed field name and specification for every list item class."""
     seen: set[type[VcoModel]] = set()
     todo = list(roots)
     while todo:
@@ -72,8 +67,17 @@ def keyed_fields(
         seen.add(cls)
         for name, fi in cls.model_fields.items():
             if (spec := get_key_spec(fi)) is not None:
-                for item in dict.fromkeys(_models_in(fi.annotation)):
-                    yield f"{cls.__name__}.{name}", spec, item
+                field_name = f"{cls.__name__}.{name}"
+                held = unwrap_annotated(field_kind(fi).inner_type)
+                items = dict.fromkeys(
+                    item
+                    for arm in union_members(held)
+                    if get_origin(unwrap_annotated(arm)) is list
+                    for item in _models_in(arm)
+                )
+                assert items, field_name
+                for item in items:
+                    yield field_name, spec, item
             todo.extend(_models_in(fi.annotation))
 
 
@@ -110,10 +114,9 @@ def test_every_key_path_names_a_field() -> None:
 
 def test_list_counts() -> None:
     assert Counter(walk(ROOTS).values()) == {
-        "keyed": 75,
+        "keyed": 79,
         "value": 25,
         "positional": 12,
-        "undeclared": 3,
         "untyped": 3,
         "map": 2,
     }

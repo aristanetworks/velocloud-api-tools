@@ -1,5 +1,7 @@
 import functools
+import ipaddress
 import json
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -12,6 +14,7 @@ from pyvelo.engine.json import (
     ABSENT,
     Absent,
     Json,
+    Value,
     copy_json,
     is_dict,
     is_list,
@@ -19,7 +22,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.names import NameLookup, service_named
 from pyvelo.engine.owned import PatternStep, nest
-from pyvelo.engine.pairing import ListKeys
+from pyvelo.engine.pairing import ListKeys, place_at, read_attr
 from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.places import variant as place_variant
@@ -37,6 +40,7 @@ from pyvelo.engine.templates import (
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
     Sets,
+    Violation,
     fixed_repeats,
     violations,
 )
@@ -451,6 +455,40 @@ def _missing_items(
     return found
 
 
+def _bare_address(value: Json) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(ipaddress.ip_interface(value)).partition("/")[0]
+    except ValueError:
+        return None
+
+
+def _neighbor_addresses(held: tuple[Place, Value] | None) -> Counter[str]:
+    if held is None:
+        return Counter()
+    place, items = held
+    if not (isinstance(place.node, List) and is_list(items)):
+        return Counter()
+    at = item_place(place, AtStep(0))
+    return Counter(
+        bare
+        for item in items
+        if (field := read_attr(at, item, "neighbor_ip")) is not None
+        if (bare := _bare_address(field[1])) is not None
+    )
+
+
+def _neighbor_fix(broken: Violation, addresses: Callable[[Path], Counter[str]]) -> Json:
+    value = broken.data.get("value")
+    if not isinstance(value, str) or "/" not in value:
+        return None
+    bare = _bare_address(value)
+    if bare is None or addresses(Path(broken.path.steps[:-2]))[bare] != 1:
+        return None
+    return nest(broken.path, bare)
+
+
 def _broken_rules(
     root: Object, stored: Json, scope: Scope, sets: Sets | None
 ) -> list[Repair]:
@@ -467,6 +505,9 @@ def _broken_rules(
         complete=edge and sets is not None,
     )
     unread = edge and sets is None
+    addresses = functools.cache(
+        lambda path: _neighbor_addresses(place_at(root, stored, path, scope=scope))
+    )
     for broken in (*held_now, *fixed_repeats(root, stored, scope)):
         if unread and broken.rule == "reference_unknown":
             continue
@@ -482,7 +523,12 @@ def _broken_rules(
                 for key, value in broken.data.items()
             }
             reason = {"rule": broken.rule, **data}
-            found.append(Repair(broken.path, "rule_broken", reason, None))
+            fix = (
+                _neighbor_fix(broken, addresses)
+                if broken.rule == "invalid_bgp_neighbor_ip"
+                else None
+            )
+            found.append(Repair(broken.path, "rule_broken", reason, fix))
     return found
 
 

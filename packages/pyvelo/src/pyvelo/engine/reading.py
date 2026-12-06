@@ -6,7 +6,7 @@ from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated
-from pyvelo.engine.derive import row_type
+from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
 )
@@ -421,6 +421,8 @@ def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, boo
     node = here.node
     if not isinstance(node, Union):
         return here, False
+    if isinstance(stmt, Items):
+        return Place(here.path, stmt.node, here.field), False
     value = cast("dict[str, Json]", unparse(stmt))
     stored = place_variant(here, old) if is_dict(old) else None
     if stored is None or not isinstance(stored.node, Object) or not is_dict(old):
@@ -667,7 +669,16 @@ class Reader:
                 continue
             value = self.unstated(within, named, path, stated)
             if not isinstance(value, Absent):
-                result[named.wire] = (named, parse_at(there, value, self.scope))
+                held = named.held_value(within.held)
+                variant = (
+                    place_variant(there, held)
+                    if is_dict(value) and is_list(held)
+                    else None
+                )
+                result[named.wire] = (
+                    named,
+                    parse_at(variant or there, value, self.scope),
+                )
         return result
 
     def left_out(
@@ -1888,6 +1899,12 @@ class _Items:
         found = self.find(self.stored, statement.selector)
         if statement.op == "add" and found.by == "label":
             found = Selection(())
+        if not found.positions and (statement.op != "add" or self.reader.applied):
+            key = named_ref_key(
+                self.here, statement.selector.key, self.reader.ctx.names
+            )
+            if key is not None:
+                found = Selection(self.index.holding(self.stored, key), "key")
         if found.positions or statement.op == "add" or statement.body is None:
             pass
         elif ids := by_lasting_id(
@@ -2327,7 +2344,11 @@ def _collected(here: Place, choice: Choice, old: Value) -> Statement:
 
 
 def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
-    return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
+    return (
+        isinstance(node.identity, Keyed)
+        and not node.identity.positional_fallback
+        and key_of(here, item, scope) is None
+    )
 
 
 def _states_flag(named: Field, stmt: Statement, key: str, *, true: bool) -> bool:

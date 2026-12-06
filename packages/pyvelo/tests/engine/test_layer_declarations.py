@@ -518,7 +518,6 @@ def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
 
 
 NOT_KEPT_ANY_MORE = {
-    ("device_settings.lan.LanManagement", "cidr_ip"),
     *(
         (f"device_settings.routed_interface.{name}", "description")
         for name in (*ROUTED_PARENTS, "RoutedSubInterface")

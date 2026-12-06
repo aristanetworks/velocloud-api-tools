@@ -627,18 +627,10 @@ class KeySpec:
 
 @dataclass(frozen=True, slots=True)
 class FixedList:
-    """Annotated marker: the entries of a keyed list of models are fixed.
-
-    They are fixed but for some fields.
-
-    Usage: ``defaults: Annotated[list[Rule], KeyField("name"),
-    FixedList(editable=("action",))]``. Put it beside a ``KeyField``.
-
-    The entries, their keys and their order stay as they are; only the fields
-    in *editable* (python names) of an entry change.
-    """
+    """A keyed list whose entries are fixed except for the named editable fields."""
 
     editable: tuple[str, ...]
+    derived_from: str | None = None
 
 
 class OverrideFlag:
@@ -1006,9 +998,11 @@ class RefOnly:
     """Annotated marker: this field stands for a ref row and is never in the wire data.
 
     A dump leaves it out, validation leaves it ``MISSING``; *default* is a ref name.
+    *match_item* uses a list item's logical ID or a unique name to find its row.
     """
 
     default: str | None = None
+    match_item: bool = False
 
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler

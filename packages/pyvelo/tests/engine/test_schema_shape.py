@@ -23,7 +23,6 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
-    SegmentDns,
     SegmentMulticast,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
@@ -79,6 +78,7 @@ class _Shapes(VcoModel):
     users: dict[str, list[UserId]]
     plain: Plain
     plain_map: dict[str, Plain]
+    ordered: list[_A]
     models: dict[str, list[_A]]
     values: dict[str, list[str]]
     others: dict[str, list[float]]
@@ -115,9 +115,9 @@ def test_wan_links_are_keyed_by_two_fields_with_a_label() -> None:
 
 
 def test_an_undeclared_list_of_models_is_positional_not_declared() -> None:
-    providers = schema_of(SegmentDns).field("private_providers")
-    listed = cast("Union", providers.node).variants[1]
-    assert cast("List", listed).identity == Positional(declared=False)
+    listed = schema_of(_Shapes).field("ordered").node
+    assert isinstance(listed, List)
+    assert listed.identity == Positional(declared=False)
 
 
 def test_a_field_is_read_under_every_key() -> None:

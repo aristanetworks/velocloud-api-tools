@@ -215,23 +215,8 @@ def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
             ],
         }
     }
-    p: Json = {
-        "ha": {
-            "nodes": [
-                {"instanceId": 1, "serialNumber": None},
-                {"instanceId": 2, "serialNumber": ""},
-            ]
-        }
-    }
-    q: Json = {
-        "ha": {
-            "enabled": True,
-            "nodes": [
-                {"serial_number": "", "instance_id": 1},
-                {"instance_id": 2},
-            ],
-        }
-    }
+    p: Json = {"ha": {"nodes": [{"instanceId": 1}, {"instanceId": 2}]}}
+    q: Json = {"ha": {"enabled": True, "nodes": [{"instance_id": 1}]}}
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
     earlier = read_document(DS, p, t, ctx=ctx)
     assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
@@ -610,15 +595,6 @@ def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a CSS sites list holding a Zscaler GRE site beside a site with empty "
-        "data: the site's IPsec defaults are offered for the GRE site, and "
-        "pinning one is refused; the VCO never stores such a list"
-    ),
-)
 def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
     addressing = dict.fromkeys(

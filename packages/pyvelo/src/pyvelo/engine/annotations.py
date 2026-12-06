@@ -65,6 +65,7 @@ class DerivedFrom:
 @dataclass(frozen=True, slots=True)
 class FixedOnceStored:
     record: str
+    selects_record: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,7 @@ class Resolve:
 @dataclass(frozen=True, slots=True)
 class FixedList:
     editable: tuple[str, ...]
+    derived_from: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +196,7 @@ class Check:
     )
     holder: bool = False
     layer: LayerName | None = None
+    refused_if_stated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +238,7 @@ class RefRow:
     scope: str | None = None
     level: str | None = None
     types: tuple[str, ...] | None = None
+    match_item: bool = False
 
 
 @dataclass(frozen=True, slots=True)

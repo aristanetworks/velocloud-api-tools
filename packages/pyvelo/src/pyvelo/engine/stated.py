@@ -3,6 +3,7 @@ from dataclasses import dataclass, field, replace
 from typing import cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.derive import named_ref_key
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
 from pyvelo.engine.grammar import (
     entry_step,
@@ -10,6 +11,7 @@ from pyvelo.engine.grammar import (
     keyed,
     parse,
     selector_step,
+    selects_items,
     unparse,
     wire_json,
 )
@@ -23,6 +25,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.names import NameLookup
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -44,6 +47,7 @@ from pyvelo.engine.parsed import (
     Items,
     ItemStatement,
     Refused,
+    Selector,
     Stated,
     Statement,
 )
@@ -408,11 +412,21 @@ def _created(statement: Statement, held: Value) -> bool:
 
 
 def _kind(place: Place, statement: Statement, held: Value) -> Node | None:
-    if not isinstance(place.node, Union) or not is_dict(held):
+    if not isinstance(place.node, Union):
         return None
     value = unparse(statement)
-    moved = kind_change(place, value, held) if is_dict(value) else None
-    found = variant(place, held) if moved is None else moved
+    if is_list(held) and is_dict(value):
+        picked = variant(place, value)
+        if picked is None or not isinstance(picked.node, Object):
+            return None
+        found = (
+            variant(place, held) if selects_items(place.node, picked, value) else picked
+        )
+    elif is_dict(held):
+        moved = kind_change(place, value, held) if is_dict(value) else None
+        found = variant(place, held) if moved is None else moved
+    else:
+        return None
     return None if found is None else found.node
 
 
@@ -477,6 +491,7 @@ def _diffed_alike(
 class _Walk:
     scope: Scope
     following: bool = True
+    names: NameLookup | None = None
     places: set[Path] = field(default_factory=set[Path])
     items: set[Path] = field(default_factory=set[Path])
     lists: set[Path] = field(default_factory=set[Path])
@@ -549,8 +564,15 @@ class _Walk:
     def step(self, at: Place, stored: list[Json], index: int) -> ItemStep | AtStep:
         return self.index(at, stored).step(stored, index)
 
-    def select(self, at: Place, stored: list[Json], text: str) -> tuple[int, ...]:
-        return self.index(at, stored).selection(stored, text).positions
+    def select(
+        self, at: Place, stored: list[Json], selector: Selector
+    ) -> tuple[int, ...]:
+        index = self.index(at, stored)
+        found = index.selection(stored, selector.text).positions
+        if found:
+            return found
+        key = named_ref_key(at, selector.key, self.names)
+        return () if key is None else index.holding(stored, key)
 
     def statement(self, place: Place, statement: Statement, held: Value) -> None:
         if _rekinded(place, statement, held):
@@ -680,7 +702,7 @@ class _Walk:
             self.places.add(here.path)
         body = entry.body
         if entry.selector.key is not None and not self.select(
-            at, stored, entry.selector.text
+            at, stored, entry.selector
         ):
             parts = key_parts(entry.selector.key)
             body = keyed(at, body, parts, None, entry.path)
@@ -690,7 +712,7 @@ class _Walk:
     def paired(
         self, at: Place, stored: list[Json], entry: ItemStatement
     ) -> tuple[int, ...]:
-        found = self.select(at, stored, entry.selector.text)
+        found = self.select(at, stored, entry.selector)
         if found or entry.op in {"add", "delete"} or entry.body is None:
             return found
         ids = by_lasting_id(at, stored, wire_json(entry.body), self.scope)
@@ -707,6 +729,7 @@ class _Walk:
             self.unplaced.add(at.path)
         body = {} if entry.body is None else unparse(entry.body)
         key = key_of(at, body, self.scope) or entry.selector.key
+        key = named_ref_key(at, key, self.names) or key
         step = selector_step(entry.selector.text) if key is None else ItemStep(key)
         path = at.path.child(step)
         self.places.add(path)
@@ -770,9 +793,16 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
     return found
 
 
-def stated(root: Object, document: Json, held: Json, scope: Scope) -> StatedPlaces:
+def stated(
+    root: Object,
+    document: Json,
+    held: Json,
+    scope: Scope,
+    *,
+    names: NameLookup | None = None,
+) -> StatedPlaces:
     """The places a document states over what is held, in the held data's terms."""
-    walk = _Walk(scope)
+    walk = _Walk(scope, names=names)
     walk.fields(root_place(root), parse(root, document, None).body, held)
     return walk.found()
 

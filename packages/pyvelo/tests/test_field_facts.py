@@ -16,7 +16,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     CssGreSite,
     CssIpsecSite,
     DnsPrimaryProvider,
-    DnsProvider,
+    DnsPrimaryProviderItem,
     SegmentCss,
     SegmentDns,
 )
@@ -59,4 +59,7 @@ def test_field_models_are_the_classes_a_field_can_hold() -> None:
         RoutedInterfaceUsb,
     )
     assert models(SegmentCss, "sites") == (CssIpsecSite, CssGreSite)
-    assert models(SegmentDns, "primary_provider") == (DnsPrimaryProvider, DnsProvider)
+    assert models(SegmentDns, "primary_provider") == (
+        DnsPrimaryProvider,
+        DnsPrimaryProviderItem,
+    )
