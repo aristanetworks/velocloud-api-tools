@@ -455,9 +455,9 @@ def _canonical_ref_ids(
 def write_ref_keys(
     name: str, layer: str | None, before: Json, sent: Json, stored: Json
 ) -> tuple[frozenset[WriteRefKey], ...]:
-    """Identity keys for each snapshot, sharing aliases for this reference name."""
+    """Identify each snapshot's bindings, including all replayed rows for layer None."""
     declared = declaration(name)
-    if name in UNSENT_REFS or (layer is not None and not _at_level(declared, layer)):
+    if layer is not None and (name in UNSENT_REFS or not _at_level(declared, layer)):
         return frozenset(), frozenset(), frozenset()
     rows = [
         [_write_ref_ids(row, declared) for row in _rows(held)]

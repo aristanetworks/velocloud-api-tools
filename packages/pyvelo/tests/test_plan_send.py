@@ -718,6 +718,7 @@ async def test_staged_ha_writes_preserve_the_edge_segment_association() -> None:
 
 HA_TUNNELS = ("primaryTunnel", "backupTunnel")
 HA_TUNNEL_PATH = "segments[].edgeDirect.providers[].sites[].data"
+PREFIX_TAG_REF = "deviceSettings:interface:prefixTag"
 
 
 def _ike_auth(module: Json, tunnel: str) -> dict[str, Any]:
@@ -778,10 +779,13 @@ def _alter_ha_stack(module: AnyStoredModule, case: str) -> None:
         cast("dict[str, Any]", module.raw_data).clear()
     elif case == "lost-ref":
         cast("dict[str, Any]", module.raw_refs).clear()
-    elif case == "extra-ref":
-        cast("dict[str, Any]", module.raw_refs)[PRIMARY] = service_row(
-            PRIMARY, DNS_A, 701, SEG0_OBJECT, SEG0
+    elif case in ("extra-ref", "extra-prefix-tag"):
+        name = PRIMARY if case == "extra-ref" else PREFIX_TAG_REF
+        cast("dict[str, Any]", module.raw_refs)[name] = service_row(
+            name, DNS_A, 701, SEG0_OBJECT, SEG0
         )
+    elif case == "lost-prefix-tag":
+        del cast("dict[str, Any]", module.raw_refs)[PREFIX_TAG_REF]
     elif case == "unknown-refs":
         module._raw_refs = None  # pyright: ignore[reportPrivateUsage]
 
@@ -838,6 +842,8 @@ def _different_ha_answer(
         "read-error",
         "lost-ref",
         "extra-ref",
+        "lost-prefix-tag",
+        "extra-prefix-tag",
         "unknown-refs",
     ],
 )
@@ -847,6 +853,10 @@ async def test_ha_uses_exact_edge_stack_readback_when_update_hides_psks(
     client = _active_ha_client()
     if case == "unknown-refs":
         client.store.rows[EDGE_CONFIG + 10]["refs"].clear()
+    elif case == "lost-prefix-tag":
+        client.store.rows[EDGE_CONFIG + 10]["refs"][PREFIX_TAG_REF] = service_row(
+            PREFIX_TAG_REF, DNS_A, 701, SEG0_OBJECT, SEG0
+        )
     before = {tunnel: f"{{ENCRYPTED}}mock-original-{tunnel}" for tunnel in HA_TUNNELS}
     after = {tunnel: f"{{ENCRYPTED}}mock-readback-{tunnel}" for tunnel in HA_TUNNELS}
     _hold_tunnel_psks(client, before)
