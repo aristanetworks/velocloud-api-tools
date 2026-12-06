@@ -22,10 +22,12 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
 )
 from pyvelo.client.protocol import Exchange, VcoClientProtocol
+from pyvelo.client.schemas.edge import EnableEdgeHub
 from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceFields,
     UpdateEnterpriseService,
 )
+from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxyProperty
 from pyvelo.core import PaginatedVcoModel, VcoModel
 
 from ._type_support import parse_json_object
@@ -107,8 +109,12 @@ async def test_retry_after_and_limiter_waits_match_actual_attempts() -> None:
     assert record.rpc_method == "test/get"
 
 
-async def test_exhaustion_records_all_attempts_with_no_extra_retry() -> None:
+@pytest.mark.parametrize("variant", ["portal", "list", "paginated"])
+async def test_exhaustion_records_all_attempts_with_no_extra_retry(
+    variant: Literal["portal", "list", "paginated"],
+) -> None:
     records: list[RequestObservation] = []
+    exchanges: list[Exchange] = []
 
     async def sleep(_seconds: float) -> None:
         pass
@@ -119,12 +125,26 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry() -> None:
             records.append,
             max_retries=2,
         ) as client:
+            client.on_exchange(exchanges.append)
+            attempt: Awaitable[object]
+            match variant:
+                case "portal":
+                    attempt = client.portal("test/get", Request(), Result)
+                case "list":
+                    attempt = client.portal_list("test/list", Request(), Result)
+                case "paginated":
+                    attempt = client.portal_paginated_list(
+                        "test/page", PageRequest(), Result
+                    )
             with pytest.raises(VcoRateLimitError) as error:
-                _ = await client.portal("test/get", Request(), Result)
+                _ = await attempt
     record = records[0]
     assert error.value.attempts == record.http_attempts == record.http_429_count == 3
     assert len(record.retry_delays) == 2
     assert record.outcome == "retries_exhausted"
+    assert [exchange.index for exchange in exchanges] == [0, 1, 2]
+    assert [exchange.response.status_code for exchange in exchanges] == [429, 429, 429]
+    assert [exchange.result_type for exchange in exchanges] == [None, None, Result]
 
 
 async def test_timeout_is_one_attempt_and_does_not_trigger_retries() -> None:
@@ -369,3 +389,38 @@ async def test_file_dumps_protect_sensitive_exchanges(tmp_path: Path) -> None:
         if os.name == "posix":
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert '"value": 3' in paths[-1].read_text(encoding="utf-8")
+
+
+async def test_file_dumps_protect_edge_drafts_and_proxy_properties(
+    tmp_path: Path,
+) -> None:
+    canary = "synthetic-wrapper-canary"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if parse_json_object(request.content)["method"] == "edge/enableEdgeForEdgeHub":
+            result = {
+                "id": 1,
+                "logicalId": "00000000-0000-0000-0000-000000000001",
+                "name": "hub",
+                "created": "2026-01-01T00:00:00Z",
+                "draftData": canary,
+            }
+        else:
+            result = {"id": 1, "name": "property", "value": canary}
+        return httpx.Response(200, json={"result": result})
+
+    async with observed_client(handle, lambda _: None) as client:
+        client.enable_dump(tmp_path)
+        service = await client.enable_edge_hub(
+            EnableEdgeHub(id_=1, configuration_id=2, module_id=3, segment_object_id=4)
+        )
+        assert service.draft_data == canary
+        prop = await client.get_enterprise_proxy_property(
+            GetEnterpriseProxyProperty(name="property")
+        )
+        assert prop.value == canary
+
+    paths = sorted(tmp_path.glob("*_resp.json"))
+    assert len(paths) == 2
+    for path in paths:
+        assert canary not in path.read_text(encoding="utf-8")

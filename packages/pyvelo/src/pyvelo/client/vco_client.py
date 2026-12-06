@@ -192,15 +192,20 @@ class VcoClient(VcoClientProtocol):
                         return response
 
                     rate_limited += 1
-                    self._notify_exchange(content, response)
                     if attempt == self._max_retries:
                         outcome = "retries_exhausted"
+                        self._notify_exchange(
+                            content,
+                            response,
+                            result_type=self._portal_result_type.get(),
+                        )
                         logger.error(
                             "429 retries exhausted after %d attempts",
                             attempt + 1,
                         )
                         raise VcoRateLimitError(attempts=attempt + 1)
 
+                    self._notify_exchange(content, response)
                     retry_after = response.headers.get("Retry-After")
                     retry_after_delay: float | None = None
                     if retry_after is not None:

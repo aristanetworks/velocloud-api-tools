@@ -13,10 +13,11 @@ import re
 import tempfile
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import aclosing, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self, cast
+from typing import Any, ClassVar, Literal, Protocol, Self, cast
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -92,7 +93,11 @@ _SENSITIVE_METHOD = re.compile(
     r"|enterprise/(?:.*Configuration.*|.*Enterprise(?:Network)?Service.*"
     r"|.*EnterpriseProperty|decodeEnterpriseKey|getApiTokens|getSecurityObjects)"
     r"|edge/(?:getEdgeConfigurationStack|getEdgeConfigurationModules"
-    r"|getEdgeCertificates|edgeProvision)"
+    r"|getEdgeCertificates|edgeProvision"
+    r"|(?:enable|disable)EdgeFor.*)"
+    r"|enterprise/(?:enable|disable)ClusterFor.*"
+    r"|enterpriseProxy/getEnterpriseProxy(?:Property|EnterprisesWithProperty"
+    r"|Configurations|Services|OperatorProfiles)"
     r"|network/(?:getApiTokens|getNetworkConfigurations)"
     r"|pki/.*",
     re.IGNORECASE,
@@ -100,7 +105,7 @@ _SENSITIVE_METHOD = re.compile(
 _SENSITIVE_FIELD = re.compile(
     r".*(?:password|passphrase|secret|credential|token|privatekey|authorization).*"
     r"|(?:key|psk|presharedkey|accesskey|ispkey|activationkey|simpin|community"
-    r"|communitylist|cookie|setcookie|nextpagelink)",
+    r"|communitylist|cookie|setcookie|nextpagelink|draftdata)",
 )
 _REDACTED = "[REDACTED]"
 
@@ -228,6 +233,9 @@ class VcoClientProtocol(
     _timeout: float = 60.0
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
+    _portal_result_type: ClassVar[ContextVar[type | None]] = ContextVar(
+        "portal_result_type", default=None
+    )
     _ws_cache: Any = None
     _ws_cleanup_tasks: set[asyncio.Task[None]]
 
@@ -368,6 +376,17 @@ class VcoClientProtocol(
             raise ValueError(f"Unsupported HTTP method: {method}")
         return response
 
+    async def _send_portal_request(
+        self, content: str, result_type: type
+    ) -> httpx.Response:
+        # Carry the expected type through the existing transport override. It is
+        # only needed there if a retry exhausts before validation can run.
+        token = self._portal_result_type.set(result_type)
+        try:
+            return await self._send_request("POST", "/portal/", content=content)
+        finally:
+            self._portal_result_type.reset(token)
+
     # -- Portal methods -----------------------------------------------------
 
     async def portal_paginated[T: BaseModel](
@@ -400,11 +419,7 @@ class VcoClientProtocol(
                 visited.add(cursor)
             rpc_request = JsonRpcRequest(method=method, params=page_request)
             content = rpc_request.model_dump_json(by_alias=True)
-            response = await self._send_request(
-                "POST",
-                "/portal/",
-                content=content,
-            )
+            response = await self._send_portal_request(content, item_type)
 
             self._check_http_status(response, content, item_type)
             try:
@@ -448,11 +463,7 @@ class VcoClientProtocol(
         """
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
-        response = await self._send_request(
-            "POST",
-            "/portal/",
-            content=content,
-        )
+        response = await self._send_portal_request(content, result_type)
 
         self._check_http_status(response, content, result_type)
         response_type = JsonRpcResponse[result_type]
@@ -485,11 +496,7 @@ class VcoClientProtocol(
         """
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
-        response = await self._send_request(
-            "POST",
-            "/portal/",
-            content=content,
-        )
+        response = await self._send_portal_request(content, item_type)
 
         self._check_http_status(response, content, item_type)
 
