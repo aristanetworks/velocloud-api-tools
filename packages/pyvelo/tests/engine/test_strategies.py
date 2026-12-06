@@ -41,7 +41,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
-from .document_support import EDGE_QOS, FIREWALL, css_config, qos
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, css_config, qos
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
@@ -59,6 +59,7 @@ from .strategies import (
     values,
 )
 from .test_target_lists import rule
+from .test_templates import outbound_of
 
 ROOT_SCHEMAS = [schema_of(cls) for cls in WRITTEN_ROOTS.values()]
 LAW_SCHEMAS = [schema_of(MODULE_ROOTS[module]) for module in LAW_MODULES]
@@ -441,6 +442,65 @@ def test_a_completed_rule_moved_to_one_family_holds_no_address_of_the_other(
     ]
     assert dropped not in match
     assert match["ipVersion"] == family
+
+
+V6_FULL_MASK = "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+
+
+def _firewall(match: dict[str, Json]) -> Json:
+    item: Json = {"name": "a", "match": match, "action": {"allow_or_deny": "allow"}}
+    return {
+        "segments": [
+            {"segment": {"segmentId": 0, "name": "Global Segment"}, "outbound": [item]}
+        ]
+    }
+
+
+def _match_of(value: Json) -> dict[str, Json]:
+    (item,) = outbound_of(value)
+    return cast("dict[str, Json]", cast("Any", item)["match"])
+
+
+@pytest.mark.parametrize(
+    ("held", "changed", "key", "expected"),
+    [
+        (
+            {"ipVersion": "IPv4", "dsm": ""},
+            {"ipVersion": "IPv6", "dsm": ""},
+            "dsm",
+            V6_FULL_MASK,
+        ),
+        (
+            {"ipVersion": "IPv4", "dsm": "any"},
+            {"ipVersion": "IPv6", "dsm": "any"},
+            "dsm",
+            V6_FULL_MASK,
+        ),
+        ({"ipVersion": "IPv6", "dipV6": ""}, {"dipV6": ""}, "dipV6", ABSENT),
+        (
+            {"ipVersion": "IPv6", "dipV6": "fd00::1"},
+            {"dipV6": "fd00::1"},
+            "dipV6",
+            ABSENT,
+        ),
+    ],
+)
+def test_a_completed_family_change_resets_what_the_edit_left_as_held(
+    held: dict[str, Json], changed: dict[str, Json], key: str, expected: Value
+) -> None:
+    s = _firewall(held)
+    t = completed(FIREWALL, _firewall(changed), EDGE_FW, s)
+    assert _match_of(t).get(key, ABSENT) == expected
+    doc = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
+    read = target(FIREWALL, doc, s, ctx=Context(EDGE_FW))
+    assert diff(FIREWALL, t, read, EDGE_FW) == ()
+
+
+def test_a_completed_family_change_keeps_a_mask_the_edit_states() -> None:
+    s = _firewall({"ipVersion": "IPv4", "dsm": "any"})
+    changed: dict[str, Json] = {"ipVersion": "IPv6", "dsm": "ffff:ffff:ffff:ffff::"}
+    t = completed(FIREWALL, _firewall(changed), EDGE_FW, s)
+    assert _match_of(t)["dsm"] == "ffff:ffff:ffff:ffff::"
 
 
 def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:

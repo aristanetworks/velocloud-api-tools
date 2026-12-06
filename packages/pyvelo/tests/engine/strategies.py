@@ -104,6 +104,7 @@ from pyvelo.engine.secrets import (
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
+    Steps,
     declaration,
     family_changed,
     held_at,
@@ -477,24 +478,24 @@ def _one_family(
     if row is None or not isinstance(place.node, Object):
         return value
     node = place.node
-    template = loaded(row.file)
-    family = held_at(node, value, template.switch)
-    change = template.family_change
-    if (
-        change is None
-        or not isinstance(family, str)
-        or same_json(family, held_at(node, held, template.switch))
-    ):
+    change = loaded(row.file).family_change
+    family, was = held_family(place, scope, value), held_family(place, scope, held)
+    if change is None or family is None or family == was:
         return value
     dropped = change.drop.get(family, ())
+
+    def changed(steps: Steps) -> bool:
+        now = held_at(node, value, steps)
+        return not isinstance(now, Absent) and not same_json(
+            now, held_at(node, held, steps)
+        )
+
     result, _ = family_changed(
         place,
         scope,
         value,
-        (held_family(place, scope, held), family),
-        lambda steps: (
-            steps not in dropped and not isinstance(held_at(node, value, steps), Absent)
-        ),
+        (was, family),
+        lambda steps: steps not in dropped and changed(steps),
     )
     return result
 
