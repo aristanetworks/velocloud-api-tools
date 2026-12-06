@@ -195,16 +195,43 @@ def test_no_job_is_sent_before_a_pending_job_that_needs_what_it_deletes(
                 assert at[needer] < sent_at
 
 
+def _pointer_predecessors(case: Case, index: int) -> set[int]:
+    job = case.jobs[index]
+    initially_pointing = _start_state(case).pointing
+    deleted = {fact for other in case.jobs for fact in other.deletes}
+    dropping = job.stops_pointing.difference(job.starts_pointing)
+    return {
+        start
+        for start, other in enumerate(case.jobs)
+        if start != index
+        for pointing in other.starts_pointing
+        if pointing not in initially_pointing
+        and pointing[0] in deleted
+        and (pointing in dropping or pointing[0] in job.deletes)
+        and any(
+            pointing in drop.stops_pointing and pointing not in drop.starts_pointing
+            for drop in case.jobs
+        )
+    }
+
+
 def _waited_in(
     case: Case, rounds: Sequence[Sequence[int]], r: int, target: str
 ) -> set[int]:
     sent_by = {i for sent in rounds[: r + 1] for i in sent}
     later = [w for i, w in enumerate(case.jobs) if i not in sent_by]
+    pointer_waits = {
+        start
+        for j in range(len(case.jobs))
+        if j not in sent_by
+        for start in _pointer_predecessors(case, j)
+    }
     here = [i for i in rounds[r] if case.jobs[i].target == target]
     waited = {
         i
         for i in here
-        if any(
+        if i in pointer_waits
+        or any(
             case.jobs[i].creates & {*w.needs_before, *w.needs_at_write}
             or any(f in w.deletes for f, _ in case.jobs[i].stops_pointing)
             or set(case.jobs[i].needs_before) & set(w.deletes)
@@ -267,6 +294,8 @@ def _blocked_on_its_own(
     case: Case, state: State, pending: set[int], index: int
 ) -> bool:
     job = case.jobs[index]
+    if _pointer_predecessors(case, index) & pending:
+        return True
     if any(f not in state.exists for f in job.needs_before):
         return True
     if any(
