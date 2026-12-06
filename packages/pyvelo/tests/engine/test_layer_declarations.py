@@ -27,7 +27,7 @@ from pyvelo.engine.annotations import (
     NoDefault,
     Presence,
 )
-from pyvelo.engine.schema import ROOTS, Field, List, Object, schema_of
+from pyvelo.engine.schema import ROOTS, Field, Keyed, List, Object, schema_of
 
 from .schema_support import reachable_classes
 
@@ -314,7 +314,9 @@ INHERITING_SEGMENT = (
 def _segment(table: Table) -> None:
     for name in SEGMENT_MARKERS:
         table[f"segment.{name}", "override"] = _marker()
-    table["segment.SegmentEdgeDirect", "override"] = _selector()
+    table["segment.SegmentEdgeDirect", "override"] = _selector(
+        keep=("providers[].sites",)
+    )
     table["segment.SegmentCss", "sites"] = [_default([], ON_EDGE)]
     table["segment.SegmentBgp", "is_edge"] = [NoDefault()]
     table["segment.BgpFilter", "is_locked_by_profile"] = [
@@ -447,13 +449,25 @@ def test_no_field_outside_the_tables_declares_a_layer_rule() -> None:
     assert declared - listed == set()
 
 
+def _step(current: Object, part: str, path: str) -> Field:
+    field = current.by_key(part.removesuffix("[]"))
+    assert field is not None, f"{current.cls.__name__}: no {part} in {path}"
+    if part.endswith("[]"):
+        assert isinstance(field.node, List), path
+        assert isinstance(field.node.identity, Keyed), path
+        assert isinstance(field.node.item, Object), path
+    return field
+
+
 def _resolve(obj: Object, path: str) -> Field:
+    parts = path.split(".")
+    assert sum(p.endswith("[]") for p in parts) <= 1, path
+    assert not parts[-1].endswith("[]"), path
     field: Field | None = None
     current: Object | None = obj
-    for part in path.split("."):
+    for part in parts:
         assert current is not None, path
-        field = current.by_key(part)
-        assert field is not None, f"{obj.cls.__name__}: no {part} in {path}"
+        field = _step(current, part, path)
         current = _object_under(field)
     assert field is not None
     return field
@@ -531,7 +545,7 @@ def _owner(obj: Object, path: str) -> Object:
     current = obj
     parts = path.split(".")
     for part in parts[:-1]:
-        field = current.by_key(part)
+        field = current.by_key(part.removesuffix("[]"))
         assert field is not None
         nxt = _object_under(field)
         assert nxt is not None

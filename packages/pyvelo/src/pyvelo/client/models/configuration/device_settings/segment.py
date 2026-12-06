@@ -34,6 +34,7 @@ from pyvelo.core import (
     Positional,
     RefOnly,
     Secret,
+    ServerOwned,
     VcoModel,
 )
 from pyvelo.core.fields import (
@@ -100,20 +101,61 @@ class SegmentEdgeDirectProviderConfig(VcoModel):
     use_all_public_wan_links: bool = True
 
 
+class EdgeDirectKeepalive(VcoModel):
+    destination_ip: str = ""
+    interval_seconds: int = 5
+    payload_size: int = 0
+    source_ip: str = ""
+
+
+class EdgeDirectIkeAuth(VcoModel):
+    ike_id: str = ""
+    ike_id_type: str = "IPv4"
+    psk: Annotated[str | MISSING, Secret()] = MISSING
+    psk_type: Literal["alpha"] = "alpha"
+
+
+class EdgeDirectTunnel(VcoModel):
+    nvs_public_ip: str = ""
+    local_link_ip: str = ""
+    peer_link_ip: str = ""
+    keepalive: EdgeDirectKeepalive = Field(default_factory=EdgeDirectKeepalive)
+    ike_auth: EdgeDirectIkeAuth = Field(default_factory=EdgeDirectIkeAuth)
+
+
+class EdgeDirectSiteData(VcoModel):
+    enabled: bool = True
+    link_internal_logical_id: uuid.UUID
+    primary_tunnel: EdgeDirectTunnel = Field(default_factory=EdgeDirectTunnel)
+    backup_tunnel: EdgeDirectTunnel | MISSING = MISSING
+
+
+class EdgeDirectSite(VcoModel):
+    logical_id: uuid.UUID | MISSING = MISSING
+    data: EdgeDirectSiteData
+
+
 class SegmentEdgeDirectProvider(VcoModel):
     config: SegmentEdgeDirectProviderConfig
     logical_id: uuid.UUID
+    sites: Annotated[list[EdgeDirectSite], KeyField("logical_id")] = Field(
+        default_factory=list
+    )
 
 
 class SegmentEdgeDirect(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag, SELECTOR] = True
+    # VCO: an edge write deletes every stored site it does not submit
+    override: Annotated[
+        bool, OverrideFlag, LayerFlag(shown=True, keep=("providers[].sites",))
+    ] = True
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )
     providers: Annotated[list[SegmentEdgeDirectProvider], KeyField("logical_id")] = (
         Field(default_factory=list)
     )
+    route_maps_version: Annotated[str | MISSING, ServerOwned()] = MISSING
 
 
 class SegmentHubInterconnect(VcoModel):
