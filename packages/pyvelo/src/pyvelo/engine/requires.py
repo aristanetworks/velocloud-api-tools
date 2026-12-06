@@ -13,7 +13,6 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.jobs import (
     EditJob,
     Ends,
-    Folded,
     Footprint,
     Pointer,
     Unplaced,
@@ -956,65 +955,6 @@ def _start(
     return Start(exists, pointers, frozenset({ROLE_UNIT}))
 
 
-def _holders(path: Path) -> list[Folded]:
-    """The items holding *path*, innermost first, out to the first holding fields."""
-    steps = path.steps
-    found: list[Folded] = []
-    for at in reversed(range(len(steps))):
-        if isinstance(steps[at], ItemStep | EntryStep | AtStep):
-            found.append(fold(Path(steps[: at + 1])))
-            if at + 1 < len(steps):
-                break
-    return found
-
-
-def _given_to(job: Job[Fact, Pointer], found: Unplaced[Fact]) -> Job[Fact, Pointer]:
-    pointer = (found.fact, Pointer(found.module, fold(found.path), found.path))
-    match found.change:
-        case "creates":
-            return replace(job, creates=job.creates | {found.fact})
-        case "deletes":
-            return replace(
-                job, deletes=tuple(dict.fromkeys((*job.deletes, found.fact)))
-            )
-        case "stops_pointing":
-            return replace(job, stops_pointing=job.stops_pointing | {pointer})
-        case "starts_pointing":
-            starts = (*job.starts_pointing, pointer)
-            return replace(job, starts_pointing=tuple(dict.fromkeys(starts)))
-        case "needs_before":
-            needs = (*job.needs_before, found.fact)
-            return replace(job, needs_before=tuple(dict.fromkeys(needs)))
-        case _:
-            needs = (*job.needs_at_write, found.fact)
-            return replace(job, needs_at_write=tuple(dict.fromkeys(needs)))
-
-
-def _placed_in_items(
-    jobs: tuple[EditJob[Edit, Fact], ...], unplaced: tuple[Unplaced[Fact], ...]
-) -> tuple[tuple[EditJob[Edit, Fact], ...], tuple[Unplaced[Fact], ...]]:
-    """Each change no edit covers, given to the edits in the nearest item holding it."""
-    given = list(jobs)
-    left: list[Unplaced[Fact]] = []
-    for found in unplaced:
-        inside: list[int] = []
-        for holder in _holders(found.path):
-            inside = [
-                at
-                for at, each in enumerate(given)
-                if each.job.target == found.module
-                and fold(each.path)[: len(holder)] == holder
-            ]
-            if inside:
-                break
-        if not inside:
-            left.append(found)
-        for at in inside:
-            each = given[at]
-            given[at] = EditJob(each.edit, each.path, _given_to(each.job, found))
-    return tuple(given), tuple(left)
-
-
 def start_of(
     state: Simulated, config: int | None, *, objects: StoredRows | None = None
 ) -> Start[Fact, Pointer]:
@@ -1170,8 +1110,7 @@ def jobs_of(
     every: list[EditJob[Edit | RoleEdit, Fact]] = [
         EditJob(call.edit, call.path, call.job) for call in calls
     ]
-    placed, unplaced = _placed_in_items(edited.jobs, edited.unplaced)
-    every.extend(EditJob(job.edit, job.path, job.job) for job in placed)
+    every.extend(EditJob(job.edit, job.path, job.job) for job in edited.jobs)
     if state.layer == "edge" and DEVICE_SETTINGS in ends:
         _ha_change(every, ends[DEVICE_SETTINGS], config)
     made = Jobs(
@@ -1180,7 +1119,7 @@ def jobs_of(
         ends,
         config,
         _unbound(ends, read),
-        unplaced,
+        edited.unplaced,
         lambda units: pointers_of(units, footprint),
         state.layer,
         _unassigned(ends, config, state.facts, found),
