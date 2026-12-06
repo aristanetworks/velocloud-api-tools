@@ -6,7 +6,7 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.engine.change import three_way
 from pyvelo.engine.configuration import judge_save
-from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
+from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
