@@ -19,7 +19,7 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.json import Json, same_json
 from pyvelo.engine.pairing import key_of
-from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 
@@ -49,12 +49,26 @@ def _list_of(edit: Edit) -> Path | None:
     return None
 
 
+def _item_of(locator: Locator, edit: Edit, scope: Scope) -> Path | None:
+    listing = _list_of(edit)
+    if listing is None or not isinstance(edit, Add | Remove):
+        return None
+    place = locator.place_at(listing)
+    if place is None or not isinstance(place.node, List):
+        return None
+    key = key_of(place, edit.item, scope)
+    return None if key is None else listing.child(ItemStep(key))
+
+
 def _judged_whole(
     root: Object, edits: Sequence[Edit], sent: Json, scope: Scope
 ) -> set[Path]:
     locator = Locator(root, sent, scope)
-    added = {edit.path for edit in edits if isinstance(edit, Add)}
-    whole: set[Path] = set()
+    added = {_item_of(locator, edit, scope) for edit in edits if isinstance(edit, Add)}
+    removed = {
+        _item_of(locator, edit, scope) for edit in edits if isinstance(edit, Remove)
+    }
+    whole = {item for item in added & removed if item is not None}
     for edit in edits:
         listing = _list_of(edit)
         if listing is None:
@@ -62,7 +76,6 @@ def _judged_whole(
         place = locator.place_at(listing)
         if (
             isinstance(edit, Move)
-            or (isinstance(edit, Remove) and listing in added)
             or isinstance(edit.path.steps[-1], AtStep)
             or (isinstance(edit, Add) and isinstance(edit.after, AtStep))
             or (
@@ -74,6 +87,11 @@ def _judged_whole(
         ):
             whole.add(listing)
     return whole
+
+
+def _reach(locator: Locator, edit: Edit, scope: Scope) -> Path:
+    item = _item_of(locator, edit, scope) if isinstance(edit, Add) else None
+    return edit.path if item is None else item
 
 
 def _within(listing: Path, path: Path) -> bool:
@@ -141,16 +159,20 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     dropped = followed(root, edits, sent, stored, scope)[index]
     lost = [(type(e), e.path) for e in found.lost]
     assert (type(dropped), dropped.path) in lost
+    locator = Locator(root, sent, scope)
     whole = [
         listing
         for listing in _judged_whole(root, edits, sent, scope)
-        if _within(listing, dropped.path)
+        if _within(listing, _reach(locator, dropped, scope))
     ]
     others = [
         e for e in found.lost if (type(e), e.path) != (type(dropped), dropped.path)
     ]
     if others:
         event("a list without item identity, reordered or given new IDs, judged whole")
-    assert all(any(_within(listing, e.path) for listing in whole) for e in others)
+    assert all(
+        any(_within(listing, _reach(locator, e, scope)) for listing in whole)
+        for e in others
+    )
     assert not found.ok
     event(f"edits: {min(len(edits), 3)}")
