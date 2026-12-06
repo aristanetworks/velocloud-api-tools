@@ -189,6 +189,7 @@ class Check:
         compare=False
     )
     holder: bool = False
+    layer: LayerName | None = None
 
 
 @dataclass(frozen=True, slots=True)

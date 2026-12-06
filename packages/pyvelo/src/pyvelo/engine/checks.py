@@ -215,6 +215,15 @@ def invalid_bgp_max_hop(value: Json) -> Broken:
     return (("invalid_bgp_max_hop", {"value": value}),)
 
 
+def edge_direct_off_with_providers(edge_direct: Json) -> Broken:
+    providers = _held(edge_direct, "providers")
+    if _held(edge_direct, "enabled") is not False or not (
+        is_list(providers) and providers
+    ):
+        return ()
+    return (("edge_direct_off_with_providers", {}),)
+
+
 def multihop_with_local_ip(neighbour: Json) -> Broken:
     hops = _whole(_held(neighbour, "maxHop"))
     if not _held(neighbour, "localIP") or hops is None or hops >= _MULTIHOP_LEAST:

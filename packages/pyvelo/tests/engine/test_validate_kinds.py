@@ -460,3 +460,51 @@ def test_a_document_changing_a_profiles_default_form_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         _ = read_document(DS, document, stored, ctx=Context(PROFILE))
     assert raised.value.rule == "layer"
+
+
+def _direct(*providers: str, enabled: bool = True) -> dict[str, Any]:
+    return {
+        "enabled": enabled,
+        "providers": [{"logicalId": p, "config": {"enabled": True}} for p in providers],
+    }
+
+
+def _direct_rules(
+    stored: dict[str, Any], ends: dict[str, Any], kind: str = "profile"
+) -> list[tuple[str, str]]:
+    found = judge_save(kind, {"deviceSettings": stored}, {"deviceSettings": ends})  # pyright: ignore[reportArgumentType]
+    return [(f.rule, f.severity) for f in found if f.rule.startswith("edge_direct")]
+
+
+def _with_direct(direct: dict[str, Any]) -> dict[str, Any]:
+    return {"segments": [_segment(0, edgeDirect=direct)]}
+
+
+def test_a_profile_turning_nsd_off_with_providers_listed_is_refused() -> None:
+    stored = _with_direct(_direct("a"))
+    ends = _with_direct(_direct("a", enabled=False))
+    assert _direct_rules(stored, ends) == [
+        ("edge_direct_off_with_providers", "refusal")
+    ]
+
+
+def test_a_profile_turning_nsd_off_with_providers_emptied_is_allowed() -> None:
+    stored = _with_direct(_direct("a"))
+    ends = _with_direct(_direct(enabled=False))
+    assert _direct_rules(stored, ends) == []
+
+
+def test_a_stored_off_with_providers_section_the_save_leaves_alone_is_a_warning() -> (
+    None
+):
+    stored = _with_direct(_direct("a", enabled=False))
+    assert _direct_rules(stored, stored) == [
+        ("edge_direct_off_with_providers", "warning")
+    ]
+
+
+def test_an_edge_is_never_refused_or_warned_for_nsd_via_edge() -> None:
+    stored = _with_direct(_direct("a"))
+    ends = _with_direct(_direct("a", enabled=False))
+    assert _direct_rules(stored, ends, "edge") == []
+    assert _direct_rules(stored, _with_direct(_direct()), "edge") == []
