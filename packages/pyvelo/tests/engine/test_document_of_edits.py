@@ -316,6 +316,52 @@ _GRE_SITE: Json = {
 }
 
 
+_SUB: Json = {"subinterfaceId": 1, "subinterfaceType": "SECONDARY_IP"}
+
+
+def _routed(item: Json) -> Json:
+    return {"models": {"virtual": {"routedInterfaces": [item]}}}
+
+
+@pytest.mark.parametrize("value", [False, True])
+@pytest.mark.parametrize(
+    ("stored", "held"),
+    [
+        ({"name": "LAG3"}, {"name": "LAG3", "segmentId": 52}),
+        (
+            {"name": "GE4", "subinterfaces": [_SUB]},
+            {"name": "GE4", "subinterfaces": [_SUB]},
+        ),
+    ],
+    ids=["parent", "subinterface"],
+)
+def test_a_profile_routed_interface_override_is_refused_as_edge_only(
+    stored: Json, held: Json, value: Json
+) -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    t = copy_json(held)
+    assert is_dict(t)
+    subs = t.get("subinterfaces")
+    flagged = subs[0] if isinstance(subs, list) and is_dict(subs[0]) else t
+    flagged["override"] = value
+    s = _routed(stored)
+    doc = document(root, diff(root, s, _routed(t), PROFILE_DS), s, PROFILE_DS)
+    with pytest.raises(DocumentError) as raised:
+        _ = target(root, doc, s, ctx=Context(PROFILE_DS))
+    assert raised.value.rule == "layer"
+    assert raised.value.path.steps[-1] == FieldStep("override")
+
+
+def test_a_profile_routed_interface_keeps_and_may_drop_a_stored_override() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    s = _routed({"name": "LAG3", "override": False})
+    kept = _routed({"name": "LAG3", "override": False, "segmentId": 52})
+    assert written(root, s, kept, PROFILE_DS) == {
+        "models": {"virtual": {"routedInterfaces": {"LAG3": {"segmentId": 52}}}}
+    }
+    _ = written(root, s, _routed({"name": "LAG3"}), PROFILE_DS)
+
+
 def _sites(sites: list[Json]) -> Json:
     css: Json = {"override": True, "sites": sites}
     return {"segments": [{"segment": {"name": "a"}, "css": css}]}

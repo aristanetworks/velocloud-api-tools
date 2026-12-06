@@ -195,6 +195,8 @@ LAN_MARKERS = (
 
 type Table = dict[tuple[str, str], list[Annotation]]
 
+EDGE_ONLY = Layering("edge_only")
+
 
 def _selector(
     *, keep: tuple[str, ...] = (), inherits: tuple[str, ...] | None = None
@@ -222,13 +224,16 @@ def _table() -> Table:
 
 def _routed(table: Table) -> None:
     for name in ROUTED_PARENTS:
-        table[f"routed_interface.{name}", "override"] = _selector(keep=PARENT_KEEP)
+        table[f"routed_interface.{name}", "override"] = [
+            EDGE_ONLY,
+            *_selector(keep=PARENT_KEEP),
+        ]
         table[f"routed_interface.{name}", "dhcp_server"] = [NoDefault()]
         table[f"routed_interface.{name}", "description"] = [NoDefault()]
     for name in PORTS:
         table[f"routed_interface.{name}", "slave"] = [NoDefault()]
     sub = "routed_interface.RoutedSubInterface"
-    table[sub, "override"] = _selector(inherits=SUBINTERFACE_INHERITS)
+    table[sub, "override"] = [EDGE_ONLY, *_selector(inherits=SUBINTERFACE_INHERITS)]
     table[sub, "dhcp_server"] = [NoDefault()]
     table[sub, "description"] = [NoDefault()]
     v6 = "routed_interface.RoutedInterfaceDhcpServerV6"

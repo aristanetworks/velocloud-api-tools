@@ -540,6 +540,14 @@ RULES: Final = (
         "profile",
     ),
     RuleCase(
+        "profile_routed_interface_override",
+        _profile(),
+        _edit_row("GE4", *_BLOCK, override=True),
+        f"models.{MODEL}.routedInterfaces[GE4].override",
+        "wrong_layer",
+        "profile",
+    ),
+    RuleCase(
         "port_routed_and_switched",
         _edge(),
         _append(_wired("GE3"), "lan", "interfaces"),
