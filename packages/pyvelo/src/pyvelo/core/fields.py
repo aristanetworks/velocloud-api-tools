@@ -627,18 +627,10 @@ class KeySpec:
 
 @dataclass(frozen=True, slots=True)
 class FixedList:
-    """Annotated marker: the entries of a keyed list of models are fixed.
-
-    They are fixed but for some fields.
-
-    Usage: ``defaults: Annotated[list[Rule], KeyField("name"),
-    FixedList(editable=("action",))]``. Put it beside a ``KeyField``.
-
-    The entries, their keys and their order stay as they are; only the fields
-    in *editable* (python names) of an entry change.
-    """
+    """A keyed list whose entries are fixed except for the named editable fields."""
 
     editable: tuple[str, ...]
+    derived_from: str | None = None
 
 
 class OverrideFlag:

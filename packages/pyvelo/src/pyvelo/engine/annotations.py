@@ -156,6 +156,7 @@ class Resolve:
 @dataclass(frozen=True, slots=True)
 class FixedList:
     editable: tuple[str, ...]
+    derived_from: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -380,19 +380,30 @@ def _judged(refers: RefersTo, layer: Layer | None, given: Sets) -> bool:
     return judged(refers.set, layer, given)
 
 
+type _SegmentKey = int | Step
+type _FixedKey = tuple[_SegmentKey | None, Path]
+
+
+@dataclass(frozen=True, slots=True)
+class _Fixed:
+    rule: FixedList
+    place: Place
+    path: Path
+    items: list[Json] | None
+
+
 @final
 class _Walk:
     def __init__(
         self,
         scope: Scope,
-        stored: Mapping[Path, list[Json] | None] | None = None,
         *,
         inactive: bool = False,
     ) -> None:
         self.scope: Scope = scope
         self.inactive: bool = inactive
-        self.stored: Mapping[Path, list[Json] | None] | None = stored
-        self.lists: dict[Path, list[Json] | None] = {}
+        self.lists: dict[_FixedKey, _Fixed] = {}
+        self.segment_keys: set[_SegmentKey] = set()
         self.sets: dict[SetKey, set[Member]] = {}
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
@@ -569,7 +580,9 @@ class _Walk:
         for index, item in enumerate(items):
             step = functools.partial(keyed.step, index)
             at = item_place(chosen, AtStep(index))
-            self.value(at, item, (*trail, step), _Within(_segment_number(item)))
+            number = _segment_number(item)
+            self.segment_keys.add(step() if number is None else number)
+            self.value(at, item, (*trail, step), _Within(number))
 
     def annotation(
         self,
@@ -585,7 +598,7 @@ class _Walk:
             case Provides() if not isinstance(held, Absent):
                 self.provides(annotation, place, held, (trail, within))
             case FixedList():
-                self.fixed(annotation, place, held, trail)
+                self.fixed(annotation, place, held, (trail, within))
             case Check() if not isinstance(held, Absent) and annotation.layer in (
                 None,
                 self.scope.layer,
@@ -762,43 +775,82 @@ class _Walk:
         return _segment_at(provides.segment_at, _Within(within.segment, holders))
 
     def fixed(
-        self, fixed: FixedList, place: Place, held: Json | Absent, trail: _Trail
+        self,
+        fixed: FixedList,
+        place: Place,
+        held: Json | Absent,
+        at: tuple[_Trail, _Within],
     ) -> None:
+        trail, within = at
         path = _path(trail)
-        self.lists[path] = held if is_list(held) else None
+        key: _FixedKey = (None, path)
+        segment_fields = path.steps[2:]
+        if (
+            fixed.derived_from is not None
+            and segment_fields
+            and path.steps[0] == FieldStep(SEGMENTS)
+        ):
+            segment = path.steps[1] if within.segment is None else within.segment
+            key = (segment, Path(segment_fields))
+        self.lists[key] = _Fixed(fixed, place, path, held if is_list(held) else None)
         if is_list(held):
             self.repeats.extend(
                 Violation(path, "fixed_list_item_repeated", {"key": _key_json(key)})
                 for key in dict.fromkeys(_keyed(place, held, self.scope)[1])
             )
-        if self.stored is None or path not in self.stored:
-            return
-        before = self.stored[path]
-        if before is None:
-            if not is_list(held) or place.field is None:
-                return
-            before = list(_template_items(self.scope.module, place.field.wire))
-        after = held if is_list(held) else []
-        old, stored_repeats = _keyed(place, before, self.scope)
-        new, repeated = _keyed(place, after, self.scope)
+
+    def compare_fixed(self, stored: Mapping[_FixedKey, _Fixed]) -> None:
+        for key, listing in {**stored, **self.lists}.items():
+            segment, _ = key
+            if segment is not None and segment not in self.segment_keys:
+                continue
+            old, new = stored.get(key), self.lists.get(key)
+            before = None if old is None else old.items
+            after = None if new is None else new.items
+            if listing.rule.derived_from is None:
+                if old is None or new is None:
+                    continue
+                if before is None:
+                    if after is None or listing.place.field is None:
+                        continue
+                    before = list(
+                        _template_items(self.scope.module, listing.place.field.wire)
+                    )
+            self.fixed_changes(listing, (before or [], after or []))
+
+    def fixed_changes(
+        self, listing: _Fixed, items: tuple[list[Json], list[Json]]
+    ) -> None:
+        fixed, place, path = listing.rule, listing.place, listing.path
+        old, stored_repeats = _keyed(place, items[0], self.scope)
+        new, repeated = _keyed(place, items[1], self.scope)
         extra = Counter(repeated) - Counter(stored_repeats)
         added = [key for key in new if key not in old] + list(extra.elements())
+        why: dict[str, Json] = {}
+        if fixed.derived_from is not None:
+            why["why"] = (
+                f"Change the {fixed.derived_from} to update this generated list."
+            )
         self.found.extend(
-            Violation(path, "fixed_list_item_added", {"key": _key_json(key)})
+            Violation(path, "fixed_list_item_added", {**why, "key": _key_json(key)})
             for key in added
         )
         self.found.extend(
-            Violation(path, "fixed_list_item_removed", {"key": _key_json(key)})
+            Violation(path, "fixed_list_item_removed", {**why, "key": _key_json(key)})
             for key in old
             if key not in new
         )
         if [k for k in new if k in old] != [k for k in old if k in new]:
-            self.found.append(Violation(path, "fixed_list_order"))
+            self.found.append(Violation(path, "fixed_list_order", why))
         for key, (index, item) in new.items():
             if key in old:
                 changed = _changed(fixed, place, index, (old[key][1], item))
                 if changed is not None:
-                    data: dict[str, Json] = {"key": _key_json(key), "field": changed}
+                    data: dict[str, Json] = {
+                        **why,
+                        "key": _key_json(key),
+                        "field": changed,
+                    }
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
 
     def segment_references(self, sets: Sets) -> tuple[Violation, ...]:
@@ -879,11 +931,10 @@ def _walked(
     root: Object,
     data: Json,
     scope: Scope,
-    stored: Mapping[Path, list[Json] | None] | None = None,
     *,
     inactive: bool = False,
 ) -> _Walk:
-    walk = _Walk(scope, stored, inactive=inactive)
+    walk = _Walk(scope, inactive=inactive)
     walk.value(root_place(root), data, (), _Within(None))
     return walk
 
@@ -990,8 +1041,9 @@ def violations(  # noqa: PLR0913 (whether every provider is loaded decides refer
 
     A set nothing loaded holds is judged only if *whole*.
     """
-    lists = None if isinstance(stored, Absent) else _walked(root, stored, scope).lists
-    walk = _walked(root, data, scope, lists)
+    walk = _walked(root, data, scope)
+    if not isinstance(stored, Absent):
+        walk.compare_fixed(_walked(root, stored, scope).lists)
     every = scope.layer == "profile" if whole is None else whole
     held = sets if complete else _joined(walk.sets, sets)
     walk.references(held, sets, whole=every)

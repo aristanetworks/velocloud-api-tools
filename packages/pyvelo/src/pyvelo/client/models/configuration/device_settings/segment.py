@@ -698,7 +698,10 @@ NSD_KEY = KeyField(
     "cidr_prefix",
     optional=("gateway_logical_id", "gateway"),
 )
-NSD_FIXED = rules.FixedList(editable=("cost", "preferred", "advertise"))
+NSD_FIXED = rules.FixedList(
+    editable=("cost", "preferred", "advertise"),
+    derived_from="routes configured on the attached NSD",
+)
 
 
 class SegmentRoutes(VcoModel):

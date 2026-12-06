@@ -751,7 +751,7 @@ _MARKER_READERS: tuple[_Reader, ...] = (
     _flag(markers.is_server_owned, ServerOwned()),
     _flag(markers.is_new_item_id, NewItemId()),
     _flag(markers.is_secret, Secret()),
-    _marker(markers.get_fixed_list, lambda m: FixedList(m.editable)),
+    _marker(markers.get_fixed_list, lambda m: FixedList(m.editable, m.derived_from)),
     _marker(
         markers.get_refers_to,
         lambda m: RefersTo(
