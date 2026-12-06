@@ -142,6 +142,8 @@ class _Run[F: Hashable, P: Hashable]:
     creators: dict[F, dict[int, None]] = field(default_factory=dict)
     needers: dict[F, dict[int, None]] = field(default_factory=dict)
     droppers: dict[tuple[F, P], dict[int, None]] = field(default_factory=dict)
+    starters: dict[tuple[F, P], dict[int, None]] = field(default_factory=dict)
+    starting_facts: dict[F, dict[int, None]] = field(default_factory=dict)
     targets: dict[str, dict[int, None]] = field(default_factory=dict)
     waits: dict[int, list[Wait[F, P]]] = field(default_factory=dict)
 
@@ -156,6 +158,20 @@ class _Run[F: Hashable, P: Hashable]:
                 _index(self.needers, fact, index)
             for pointer in job.stops_pointing:
                 _index(self.droppers, pointer, index)
+        deleted = {fact for job in self.jobs for fact in job.deletes}
+        for index, job in enumerate(self.jobs):
+            for fact, pointer in job.starts_pointing:
+                key = fact, pointer
+                if (
+                    fact in deleted
+                    and pointer not in self.pointers.get(fact, ())
+                    and any(
+                        key not in self.jobs[drop].starts_pointing
+                        for drop in self.droppers.get(key, ())
+                    )
+                ):
+                    _index(self.starters, key, index)
+                    _index(self.starting_facts, fact, index)
 
     def run(self) -> Rounds | Stuck[F, P]:
         rounds: list[tuple[int, ...]] = []
@@ -187,7 +203,18 @@ class _Run[F: Hashable, P: Hashable]:
             for f in job.needs_at_write
             if f not in job.needs_before and not self.exists(f)
         )
+        for pointing in job.stops_pointing.difference(job.starts_pointing):
+            found.extend(
+                StillNeeded(pointing[0], starter)
+                for starter in self.starters.get(pointing, ())
+                if starter != index
+            )
         for fact in job.deletes:
+            found.extend(
+                StillNeeded(fact, starter)
+                for starter in self.starting_facts.get(fact, ())
+                if starter != index
+            )
             found.extend(
                 StillPointedAt(fact, p)
                 for p in self.pointers.get(fact, ())
@@ -312,6 +339,11 @@ class _Run[F: Hashable, P: Hashable]:
             del self.needers[fact][index]
         for pointer in job.stops_pointing:
             del self.droppers[pointer][index]
+        for fact, pointer in job.starts_pointing:
+            starters = self.starters.get((fact, pointer))
+            if starters is not None and index in starters:
+                del starters[index]
+                _ = self.starting_facts[fact].pop(index, None)
 
 
 def order[F: Hashable, P: Hashable](

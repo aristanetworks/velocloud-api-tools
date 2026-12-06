@@ -310,15 +310,6 @@ def test_a_needer_in_a_module_target_not_wholly_ready_goes_before_the_delete() -
     assert order(jobs, start) == Rounds(((0,), (1,)))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "nothing orders a job that starts a pointer against one that drops it: "
-        "sent in one round, the drop applies first and the pointer stays, so a "
-        "later delete of its fact is stuck"
-    ),
-)
 def test_a_pointer_started_and_dropped_in_one_round_does_not_block_a_delete() -> None:
     jobs: list[Job[Fact, str]] = [
         Job("a", starts_pointing=((F, "h"),)),
@@ -326,7 +317,9 @@ def test_a_pointer_started_and_dropped_in_one_round_does_not_block_a_delete() ->
         Job("c", needs_before=(Y,), deletes=(F,)),
         Job("a", creates=frozenset({Y})),
     ]
-    assert isinstance(order(jobs, _existing(F)), Rounds)
+    assert order(jobs, _existing(F)) == Rounds(((0, 3), (1,), (2,)))
+    blocked = order(jobs, Start(lambda fact: fact == F, {F: ("other",)}))
+    assert blocked == Stuck(((0, 3), (1,)), {2: (StillPointedAt(F, "other"),)})
 
 
 def test_a_long_chain_of_dropped_pointers_settles_in_linear_time() -> None:
@@ -366,3 +359,13 @@ def test_reachable_follows_edges_until_closed() -> None:
     edges = {0: [1], 1: [2], 2: [0, 3], 3: []}
     assert reachable({1}, edges.__getitem__) == {0, 1, 2, 3}
     assert reachable({3}, edges.__getitem__) == {3}
+
+
+def test_jobs_that_restart_their_pointer_can_finish_before_its_terminal_drop() -> None:
+    restart: Job[Fact, str] = Job(
+        "module", starts_pointing=((F, "h"),), stops_pointing=frozenset({(F, "h")})
+    )
+    drop: Job[Fact, str] = Job("other", stops_pointing=frozenset({(F, "h")}))
+    assert order(
+        [restart, restart, drop, Job("delete", deletes=(F,))], _existing(F)
+    ) == (Rounds(((0, 1), (2,), (3,))))
