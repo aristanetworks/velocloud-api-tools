@@ -912,6 +912,7 @@ class _Sender:
         except Exception:  # noqa: BLE001 (unproven equivalence retains the guard)
             return done
         answer, edits = readback
+        self.site_data[part.configuration_id] = answer["data"]
         if answer is not done.answer:
             key = (part.configuration_id, step.module)
             self.data[key] = answer["data"]
@@ -951,7 +952,9 @@ class _Sender:
         version = await self.filled_version(part, step)
         refs = None if step.refs is None else self.filled(cast("Json", step.refs))
         root, scope = _root(step.module), Scope(part.layer, step.module)
-        wanted = self.with_carried_psks(number, root, scope, self.module_data(part, step))
+        wanted = self.with_carried_psks(
+            number, root, scope, self.module_data(part, step)
+        )
         found = [
             *_unsent(wanted, root, scope, self.secrets),
             *(_unsent(refs) if refs is not None else []),
@@ -1070,7 +1073,8 @@ class _Sender:
         root, scope = _root(step.module), Scope(part.layer, step.module)
         edits = diff(root, before, wanted, scope)
         edge = _site_edge(part, step)
-        if edge is None:
+        if edge is None or step.ha_disable:
+            # The HA handoff verifies site ciphertexts from the unmodified answer.
             return check(root, edits, wanted, stored, scope), False, ()
         sites = SiteWrite.of(self.site_data.get(config, before), wanted)
         site_edits = sites.changes_sites()

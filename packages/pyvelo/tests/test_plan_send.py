@@ -1025,7 +1025,7 @@ async def test_ha_stage_holds_back_unless_unedited_psks_compare_equal(
         assert len(writes) == len(result.sent) == 1
         assert bool(result.not_sent) is (case != "ordinary")
         assert bool(decoded) is (case in ("different", "refused", "decoder-error"))
-        assert result.server_changes
+        assert bool(result.server_changes) is (case != "ordinary")
 
 
 async def test_a_new_segment_with_a_hub_is_sent_in_three_rounds_with_the_versions_answered(  # noqa: E501 (a long test name)
