@@ -544,7 +544,11 @@ def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
 
 
 def lan_management_needs_ipv4(management: Json) -> Broken:
-    address = _held(management, "cidrIp")
+    address = (
+        management.get("cidrIp", management.get("cidr_ip"))
+        if is_dict(management)
+        else None
+    )
     if isinstance(_ip(address), ipaddress.IPv4Address):
         return ()
     why = "Enter a valid IPv4 address for LAN management."

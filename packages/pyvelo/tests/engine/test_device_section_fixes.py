@@ -129,13 +129,16 @@ def test_a_prefix_only_management_edit_requires_a_stored_ipv4(stored_lan: Json) 
     assert "IPv4" in str(refused.data["why"])
 
 
-def test_a_prefix_only_management_edit_keeps_the_valid_edge_ipv4() -> None:
+@pytest.mark.parametrize("address_key", ["cidrIp", "cidr_ip"])
+def test_a_prefix_only_management_edit_keeps_the_valid_edge_ipv4(
+    address_key: str,
+) -> None:
     profile: Json = {"lan": {"management": {"cidrIp": "192.0.2.1", "cidrPrefix": 32}}}
-    stored: Json = {"lan": {"management": {"cidrIp": "192.0.2.7", "cidrPrefix": 32}}}
+    stored: Json = {"lan": {"management": {address_key: "192.0.2.7", "cidrPrefix": 32}}}
     document: Json = {"lan": {"management": {"cidr_prefix": 24}}}
     after = _payload(_plan("edge", stored, document, profile=profile))
     assert effective(DS, after, profile, None).value == {
-        "lan": {"management": {"cidrIp": "192.0.2.7", "cidrPrefix": 24}}
+        "lan": {"management": {address_key: "192.0.2.7", "cidrPrefix": 24}}
     }
 
 

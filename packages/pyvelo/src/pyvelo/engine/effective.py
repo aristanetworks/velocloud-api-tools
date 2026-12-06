@@ -172,7 +172,7 @@ def _ipv4(value: Value) -> bool:
 
 
 def _management(mine: Value, theirs: Value, here: Here) -> Value:
-    if is_dict(mine) and _ipv4(mine.get("cidrIp", ABSENT)):
+    if is_dict(mine) and _ipv4(mine.get("cidrIp", mine.get("cidr_ip", ABSENT))):
         return here.take(mine, "edge")
     return ABSENT if theirs is None else here.take(theirs, "profile")
 
