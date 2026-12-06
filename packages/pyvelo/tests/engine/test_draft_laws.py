@@ -29,7 +29,6 @@ from .strategies import (
     PROPERTY_SETTINGS,
     documents,
     raw_and_edits,
-    strip_extras,
     strip_secrets,
 )
 from .test_draft_layers import c6_holds
@@ -59,11 +58,9 @@ def test_c6_a_drafts_document_reads_back_to_its_edits(
 ) -> None:
     cls = MODULE_ROOTS[module][Edge if layer == "edge" else Profile]  # pyright: ignore[reportIndexIssue] (the QoS and firewall roots are generic over the layer)
     root, scope, key = schema_of(cls), Scope(layer, module), UnitKey(module, layer)
-    raw = distinct_segment_ids(strip_extras(data.draw(raw_and_edits(root))[0]))
+    raw = distinct_segment_ids(data.draw(raw_and_edits(root))[0])
     profile = (
-        strip_extras(strip_secrets(root, data.draw(documents(root))))
-        if layer == "edge"
-        else None
+        strip_secrets(root, data.draw(documents(root))) if layer == "edge" else None
     )
     d = run(root, raw, scope, data.draw(scripts(root, raw, scope)), profile)
     judged()

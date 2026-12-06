@@ -4,9 +4,7 @@ import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
-    QosData,
 )
-from pyvelo.core.layers import Edge
 from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
@@ -20,7 +18,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.draft import UnitKey, edit_one
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Absent, Json, copy_json
 from pyvelo.engine.pairing import key_of, selector_of, value_at
@@ -38,7 +35,6 @@ from .document_support import (
 )
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
-from .test_draft_layers import reads_back
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
 from .test_three_way import _three_way  # pyright: ignore[reportPrivateUsage]
@@ -470,37 +466,6 @@ def test_a_vpn_section_built_by_a_later_document_changes_only_what_is_stated() -
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
     between = target(DS, p, stored, ctx=ctx)
     assert c8d_outside(DS, scope, (p, q), (stored, between, t)) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason="a stored key the model does not know: a pin of the stored object "
-    "carries it into the draft's document, where reading refuses it",
-)
-def test_a_pinned_qos_object_holding_an_unknown_key_reads_back() -> None:
-    raw: Json = {
-        "serviceRateLimit": {"inputType": "percent"},
-        "qoe": {"video": {"latency": {"yellow": 0, "red": 0}, "__extra_0": None}},
-    }
-    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
-    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
-        _ = qos.qoe.localize()
-    reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, profile)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason="a stored key the model does not know: a pin of the stored object "
-    "carries it into the draft's document, where reading refuses it",
-)
-def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
-    raw: Json = {"services": {"localUi": {"enabled": False, "__extra_0": None}}}
-    profile: Json = {"services": {}}
-    with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile) as (fw, d):
-        _ = fw.services.localize()
-    reads_back(d, UnitKey("firewall", "edge"), FirewallData[Edge], raw, profile)
 
 
 @pytest.mark.xfail(

@@ -408,9 +408,21 @@ def _refuse_markers(place: Place, given: _Given) -> None:
             )
 
 
-def _given(place: Place, fields: Fields) -> _Given:
+def _as_stored(entry: Refused, stored: Value) -> bool:
+    """Whether a pin restates a key the model does not know as *stored* holds it."""
+    key = entry.key
+    return (
+        entry.rule in ("unknown_key", "directive")
+        and isinstance(key, str)
+        and is_dict(stored)
+        and key in stored
+        and same_json(stored[key], entry.source)
+    )
+
+
+def _given(place: Place, fields: Fields, stored: Value = ABSENT) -> _Given:
     for entry in fields.stated:
-        if isinstance(entry, Refused):
+        if isinstance(entry, Refused) and not _as_stored(entry, stored):
             here = place.path.child(FieldStep(cast("str", entry.key)))
             raise DocumentError(here, entry.rule, dict(entry.data))
     return {
@@ -668,6 +680,7 @@ class Reader:
     owns: Owns = ()
     applied: bool = False
     pins: list[Path] = field(default_factory=list[Path])
+    pinning: int = 0
     notes: list[Note] = field(default_factory=list[Note])
     segments: list[int | None] = field(default_factory=list[int | None])
     building: int = 0
@@ -839,7 +852,7 @@ class Reader:
         original = stored
         stored = self.cleared(place, obj, fields, stored if runs is None else runs)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
-        given = _given(place, fields)
+        given = _given(place, fields, original if self.pinning else ABSENT)
         _refuse_markers(place, given)
         if not is_dict(original):
             self.rebuilding_below(place, obj)
@@ -1110,7 +1123,8 @@ class Reader:
     ) -> _Outcome:
         slot = self.slot(within, named)
         pinned, stmt = _without_pin(slot.here.path, stmt)
-        outcome = self.value(slot, stmt, pinned=pinned, whole=self.whole(within, named))
+        whole = self.whole(within, named)
+        outcome = self.pin_value(slot, stmt, pinned=pinned, whole=whole)
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
         _refuse_too_many(slot, outcome)
@@ -1129,6 +1143,21 @@ class Reader:
         if pinned:
             self.pins.append(slot.here.path)
         return outcome
+
+    def pin_value(
+        self,
+        slot: _Slot,
+        stmt: Statement,
+        *,
+        pinned: bool,
+        whole: bool,
+        local: bool = False,
+    ) -> _Outcome:
+        self.pinning += pinned
+        try:
+            return self.value(slot, stmt, pinned=pinned or local, whole=whole)
+        finally:
+            self.pinning -= pinned
 
     def same(self, place: Place, slot: _Slot, new: _Outcome) -> bool:
         if isinstance(new, _Keep) or new is slot.old:
@@ -1880,7 +1909,7 @@ class Reader:
         pinned, stmt = _without_pin(slot.here.path, stmt)
         if pinned:
             self.pins.append(slot.here.path)
-        out = self.value(slot, stmt, pinned=True, whole=whole)
+        out = self.pin_value(slot, stmt, pinned=pinned, whole=whole, local=True)
         equal = not pinned and (
             isinstance(out, _Keep)
             or (not isinstance(out, Absent) and self.runs_as(slot, out))
