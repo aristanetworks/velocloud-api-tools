@@ -115,8 +115,8 @@ def test_every_key_path_names_a_field() -> None:
 def test_list_counts() -> None:
     assert Counter(walk(ROOTS).values()) == {
         "keyed": 79,
-        "value": 25,
-        "positional": 12,
-        "untyped": 3,
+        "value": 26,
+        "positional": 13,
+        "untyped": 4,
         "map": 2,
     }
