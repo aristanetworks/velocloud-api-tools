@@ -753,6 +753,38 @@ def test_a_list_inside_an_added_item_takes_only_adds(entry: Json) -> None:
     assert target(root, {"rules": adds}, {"rules": []}) == expected
 
 
+@pytest.mark.parametrize(
+    ("entry", "tags"),
+    [({}, ["t"]), ({"_position": "first"}, ["t"]), ({"_op": "delete"}, [])],
+)
+def test_a_list_inside_an_item_a_list_value_builds_takes_operations(
+    entry: Json, tags: list[str]
+) -> None:
+    root = schema_of(_TaggedRules)
+    document = {"rules": [{"name": "z", "tags": {"t": entry}}]}
+    assert target(root, document, {"rules": []}) == {
+        "rules": [{"name": "z", "tags": tags}]
+    }
+
+
+class _TaggedThings(VcoModel):
+    things: dict[str, _TagHolder] = ModelField(default_factory=dict)
+
+
+@pytest.mark.parametrize(
+    ("entry", "tags"),
+    [({}, ["t"]), ({"_position": "first"}, ["t"]), ({"_op": "delete"}, [])],
+)
+def test_a_list_inside_a_map_entry_a_merge_builds_takes_operations(
+    entry: Json, tags: list[str]
+) -> None:
+    root = schema_of(_TaggedThings)
+    merged: Json = {"things": {"k": {"tags": {"t": entry}}}}
+    assert target(root, merged, {"things": {}}) == {"things": {"k": {"tags": tags}}}
+    added: Json = {"things": {"k": {"_op": "add", "tags": {"t": entry}}}}
+    assert refused(root, added, {"things": {}}).rule == "directive"
+
+
 class _Vlan(VcoModel):
     vlan_id: int = 1
     name: str = ""

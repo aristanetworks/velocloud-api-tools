@@ -3,7 +3,7 @@ import json
 import os
 import uuid
 from collections.abc import Callable, Iterator
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import pytest
 from hypothesis import event, given, reject
@@ -258,6 +258,59 @@ def test_a_base_level_deleting_a_rule_and_a_site_stating_it_give_its_rule() -> N
 
 DS = schema_of(DeviceSettingsData)
 SEGMENTS = Path((FieldStep("segments"),))
+
+
+_HUB = "00000000-0000-0000-0000-000000000000"
+_HELD_HUB = "00000000-0000-0000-0000-000000000001"
+
+
+def _hub(logical_id: str) -> dict[str, Json]:
+    return {"name": "", "type": "edgeHub", "logicalId": logical_id}
+
+
+_HELD_ONE: Json = {
+    "segment": {"name": "1"},
+    "vpn": {"edgeToEdgeHub": {"vpnHubs": [_hub(_HELD_HUB)]}},
+}
+
+
+_GONE: Json = {"vpn_hubs": {"Gone": {"_op": "delete"}}}
+_DROP_HELD: Json = {"vpnHubs": {_HELD_HUB: {"_op": "delete"}}}
+_PLACE: Json = {"vpnHubs": {_HUB: {**_hub(_HUB), "_position": "first"}}}
+
+
+@pytest.mark.parametrize(
+    ("hubs", "held", "expected"),
+    [
+        (_GONE, [], []),
+        (_DROP_HELD, [], []),
+        (_PLACE, [], [_HUB]),
+        (_GONE, [_HELD_ONE], [_HELD_HUB]),
+        (_DROP_HELD, [_HELD_ONE], []),
+        (_PLACE, [_HELD_ONE], [_HUB, _HELD_HUB]),
+    ],
+    ids=[
+        "built-delete",
+        "built-delete_held",
+        "built-placed",
+        "held-delete",
+        "held-delete_held",
+        "held-placed",
+    ],
+)
+def test_an_item_operation_inside_an_item_a_list_value_states_composes(
+    hubs: Json, held: list[Json], expected: list[str]
+) -> None:
+    s: Json = {"segments": [{"segment": {"name": "a"}}, *held]}
+    p: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
+    q: Json = {"segments": {'"1"': {"vpn": {"edgeToEdgeHub": hubs}}}}
+    scope = Scope("profile", "deviceSettings")
+    want = _sequential(DS, scope, s, p, q)
+    found = _sequential(DS, scope, s, compose(DS, p, q))
+    assert diff(DS, want, found, scope) == ()
+    segment = cast("dict[str, Any]", found)["segments"][1]
+    hub_list = segment["vpn"]["edgeToEdgeHub"]["vpnHubs"]
+    assert [hub["logicalId"] for hub in hub_list] == expected
 
 
 def test_a_list_value_over_an_item_the_first_may_create_below_a_flag() -> None:

@@ -1598,7 +1598,10 @@ class Reader:
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
                 self.refuse_named(here, at.path, stored, given[index], paired)
-                build = functools.partial(self.built, at, item, prof, step_text(step))
+                # With other stored data this merges, so its lists take operations.
+                build = functools.partial(
+                    self.built, at, item, prof, step_text(step), whole=False
+                )
                 was_base = rebuilt.get(index)
                 result.append(
                     build()
@@ -1764,7 +1767,8 @@ class Reader:
                 else:
                     result[key] = self.item(at, _body(entry), stored[key], prof)
             else:
-                result[key] = self.built(at, _body(entry), prof, key)
+                whole = entry.op == "add"
+                result[key] = self.built(at, _body(entry), prof, key, whole=whole)
         if result.keys() == stored.keys() and all(
             result[k] is v for k, v in stored.items()
         ):

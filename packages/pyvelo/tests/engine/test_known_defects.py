@@ -179,42 +179,6 @@ def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
 
 
-_HUB = "00000000-0000-0000-0000-000000000000"
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a composer fault: an item operation of the second document is folded into "
-        "an item the first document's list value builds, where reading refuses any "
-        "operation but an add as a directive, though each document reads"
-    ),
-)
-@pytest.mark.parametrize(
-    "hubs",
-    [
-        {"vpn_hubs": {"Gone": {"_op": "delete"}}},
-        {
-            "vpnHubs": {
-                _HUB: {
-                    "name": "",
-                    "type": "edgeHub",
-                    "logicalId": _HUB,
-                    "_position": "first",
-                }
-            }
-        },
-    ],
-    ids=["delete", "placed"],
-)
-def test_an_item_operation_inside_a_built_item_composes(hubs: Json) -> None:
-    stored: Json = {"segments": [{"segment": {"name": "a"}}]}
-    first: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
-    second: Json = {"segments": {'"1"': {"vpn": {"edgeToEdgeHub": hubs}}}}
-    _later_level_holds(Scope("profile", "deviceSettings"), stored, first, second)
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
