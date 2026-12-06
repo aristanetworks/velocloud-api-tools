@@ -31,6 +31,7 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     VersionRequiredError,
 )
+from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -40,8 +41,13 @@ from pyvelo.client.plan_send import (
     send_plan,
     send_save,
 )
-from pyvelo.client.schemas.edge import DeleteEdge
+from pyvelo.client.schemas.configuration import (
+    AnyStoredModule,
+    UpdateConfigurationModule,
+)
+from pyvelo.client.schemas.edge import DeleteEdge, GetEdgeConfigurationStack
 from pyvelo.config import ConfigPipeline
+from pyvelo.core import ConfigContext
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
@@ -49,7 +55,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.secrets import HeldSecrets, SecretProvider, as_provider, reference
 from pyvelo.testing import MockVcoClient, answers, make_module_json
-from refs_helpers import CONFIG, DS_ID
+from refs_helpers import CONFIG, DNS_A, DS_ID, PRIMARY, SEG0, SEG0_OBJECT, service_row
 from segment_helpers import GLOBAL, GUEST, descriptor
 
 UPDATE: Final = "configuration/updateConfigurationModule"
@@ -759,6 +765,142 @@ def _ha_successor(planned: ConfigurationPlan, case: str) -> ConfigurationPlan:
     else:
         last = replace(last, version="unlinked-version")
     return with_rounds(planned, (first,), (last,))
+
+
+def _alter_ha_stack(module: AnyStoredModule, case: str) -> None:
+    if case == "stale":
+        module.version = "other-version"
+    elif case == "wrong-config":
+        module.configuration_id = EDGE_CONFIG + 1
+    elif case == "drift":
+        cast("dict[str, Any]", module.raw_data)["ha"]["interface"] = "GE9"
+    elif case == "missing-data":
+        cast("dict[str, Any]", module.raw_data).clear()
+    elif case == "lost-ref":
+        cast("dict[str, Any]", module.raw_refs).clear()
+    elif case == "extra-ref":
+        cast("dict[str, Any]", module.raw_refs)[PRIMARY] = service_row(
+            PRIMARY, DNS_A, 701, SEG0_OBJECT, SEG0
+        )
+    elif case == "unknown-refs":
+        module._raw_refs = None  # pyright: ignore[reportPrivateUsage]
+
+
+def _different_ha_answer(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> list[GetEdgeConfigurationStack]:
+    update = MockVcoClient.update_configuration_module
+    stack = MockVcoClient.get_edge_configuration_stack
+    reads: list[GetEdgeConfigurationStack] = []
+
+    async def rendered(
+        client: MockVcoClient,
+        request: UpdateConfigurationModule,
+        *,
+        level: ConfigContext | None = None,
+    ) -> AnyStoredModule | None:
+        answer = await update(client, request, level=level)
+        if answer is not None and request.update.data["ha"]["enabled"] is False:
+            for tunnel in HA_TUNNELS:
+                rendered_value = "mock-decoded-answer" if case == "decoded" else "***"
+                _ike_auth(cast("Json", answer.raw_data), tunnel)["psk"] = rendered_value
+        return answer
+
+    async def read(
+        client: MockVcoClient, request: GetEdgeConfigurationStack
+    ) -> GetEdgeConfigurationStackResult:
+        edge, profile = await stack(client, request)
+        if client.store.rows[EDGE_CONFIG + 10]["data"]["ha"]["enabled"]:
+            return edge, profile
+        reads.append(request)
+        if case == "read-error":
+            raise RuntimeError("synthetic stack read failed")
+        assert isinstance(edge.modules, list)
+        (module,) = edge.modules
+        _alter_ha_stack(module, case)
+        return edge, profile
+
+    monkeypatch.setattr(MockVcoClient, "update_configuration_module", rendered)
+    monkeypatch.setattr(MockVcoClient, "get_edge_configuration_stack", read)
+    return reads
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "decoded",
+        "masked",
+        "same",
+        "stale",
+        "wrong-config",
+        "drift",
+        "missing-data",
+        "read-error",
+        "lost-ref",
+        "extra-ref",
+        "unknown-refs",
+    ],
+)
+async def test_ha_uses_exact_edge_stack_readback_when_update_hides_psks(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    client = _active_ha_client()
+    if case == "unknown-refs":
+        client.store.rows[EDGE_CONFIG + 10]["refs"].clear()
+    before = {tunnel: f"{{ENCRYPTED}}mock-original-{tunnel}" for tunnel in HA_TUNNELS}
+    after = {tunnel: f"{{ENCRYPTED}}mock-readback-{tunnel}" for tunnel in HA_TUNNELS}
+    _hold_tunnel_psks(client, before)
+    rereads = _different_ha_answer(monkeypatch, case)
+    if case != "same":
+        rewrites = tuple(
+            answers.Rewrite(
+                "deviceSettings",
+                "edge",
+                f"{HA_TUNNEL_PATH}.{tunnel}.ikeAuth.psk",
+                before[tunnel],
+                after[tunnel],
+                "synthetic",
+                "update",
+            )
+            for tunnel in HA_TUNNELS
+        )
+        monkeypatch.setattr(answers, "ANSWERS", (*answers.ANSWERS, *rewrites))
+
+    async def decode(_client: MockVcoClient, enterprise_id: object, cipher: str) -> str:
+        assert enterprise_id == 9
+        assert cipher in (*before.values(), *after.values())
+        return "synthetic same secret"
+
+    monkeypatch.setattr(MockVcoClient, "decode_enterprise_key", decode)
+    target = ModuleTarget(edge_id=EDGE, enterprise_id=9)
+    planned = await plan_configuration_document(
+        client, target, {"deviceSettings": {"ha": {"interface": "GE2"}}}
+    )
+
+    result = await send_plan(client, target, planned)
+
+    assert result.failed is None
+    assert len(rereads) == 1
+    assert (rereads[0].edge_id, rereads[0].enterprise_id) == (EDGE, 9)
+    writes = [params for method, params in sends(client) if method == UPDATE]
+    if case in ("decoded", "masked", "same"):
+        assert result.ok
+        assert not result.server_changes
+        first, _ = result.sent
+        authoritative = cast("dict[str, Json]", first.answer)
+        assert writes[1]["version"] == authoritative["version"]
+        expected = before if case == "same" else after
+        for tunnel in HA_TUNNELS:
+            assert _ike_auth(authoritative["data"], tunnel)["psk"] == expected[tunnel]
+            assert (
+                _ike_auth(writes[1]["_update"]["data"], tunnel)["psk"]
+                == expected[tunnel]
+            )
+        assert result.secrets.decrypts == (0 if case == "same" else 4)
+    else:
+        assert len(result.sent) == len(result.not_sent) == 1
+        assert result.server_changes
+        assert result.secrets.decrypts == 0
 
 
 @pytest.mark.parametrize(

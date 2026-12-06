@@ -542,7 +542,10 @@ def _possible_ref(a: WriteRefKey, b: WriteRefKey) -> bool:
 
 
 def _ref_changes(
-    before: Mapping[str, Json], sent: Json, stored: Mapping[str, Json], layer: str
+    before: Mapping[str, Json],
+    sent: Json,
+    stored: Mapping[str, Json],
+    layer: str | None,
 ) -> dict[str, _RefChange]:
     if not is_dict(sent):
         return {}
@@ -562,6 +565,15 @@ def _refs_in(row: Json) -> dict[str, Json] | None:
     # A scoped row can omit an empty refs map. A present non-object is unknown.
     refs = row.get("refs", {}) if is_dict(row) else None
     return refs if is_dict(refs) else None
+
+
+def _same_ordinary_refs(sent: Json, stored: Json) -> bool:
+    if not is_dict(sent) or not is_dict(stored):
+        return False
+    ordinary = {k: v for k, v in sent.items() if k not in APPEND_ONLY_REF_NAMES}
+    held = {k: v for k, v in stored.items() if k not in APPEND_ONLY_REF_NAMES}
+    # The stage also resends the Edge's stored rows for profile-declared bindings.
+    return not _ref_changes(ordinary, held, held, None)
 
 
 def _ref_losses(
@@ -647,13 +659,13 @@ def _edge_direct_psk(path: Path) -> bool:
 
 def _staged_psks(
     root: Object, scope: Scope, changes: tuple[Edit, ...], data: tuple[Json, Json, Json]
-) -> tuple[Set, ...]:
+) -> tuple[Set, ...] | None:
     sent, stored, pending = (Locator(root, item, scope) for item in data)
     found: list[Set] = []
     for change in changes:
         path = change.path
         if not isinstance(change, Set) or not _edge_direct_psk(path):
-            return ()
+            return None
         place = sent.place_at(path)
         previous, current = sent.value_at(path), stored.value_at(path)
         if (
@@ -661,10 +673,10 @@ def _staged_psks(
             or not is_secret(place.field)
             or not isinstance(previous, str)
             or not isinstance(current, str)
-            or not (is_encrypted(previous) and is_encrypted(current))
+            or not is_encrypted(previous)
             or not same_json(pending.value_at(path), previous)
         ):
-            return ()
+            return None
         found.append(Set(path, previous, current))
     return tuple(found)
 
@@ -777,6 +789,88 @@ class _Sender:
             return await self.version(part, step.module, held[1:])
         return step.version
 
+    async def ha_stack_row(
+        self, part: _Part, step: ModuleStep, answer: Mapping[str, Json]
+    ) -> dict[str, Json] | None:
+        edge_id = part.target.edge_id
+        module_id, version = self.filled(step.id), answer.get("version")
+        if (
+            edge_id is None
+            or not isinstance(module_id, int)
+            or module_id <= 0
+            or module_id != answer.get("id")
+            or step.module != answer.get("name")
+            or not isinstance(version, str)
+            or not version
+        ):
+            return None
+        edge, _ = await self.client.get_edge_configuration_stack(
+            GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=part.enterprise_id)
+        )
+        if edge.id_ != part.configuration_id or not isinstance(edge.modules, list):
+            return None
+        matching = [
+            module
+            for module in edge.modules
+            if module.id_ == module_id and module.name == step.module
+        ]
+        if (
+            len(matching) != 1
+            or matching[0].version != version
+            or matching[0].configuration_id not in (None, part.configuration_id)
+        ):
+            return None
+        row = _row(matching[0])
+        if not is_dict(row) or not is_dict(row.get("data")):
+            return None
+        if not _same_ordinary_refs(self.filled(step.refs), row.get("refs")):
+            return None
+        return row
+
+    async def ha_readback(
+        self,
+        part: _Part,
+        step: ModuleStep,
+        pending: ModuleStep,
+        answer: dict[str, Json],
+        changes: tuple[Edit, ...],
+    ) -> tuple[dict[str, Json], tuple[Set, ...]] | None:
+        root, scope = _root(step.module), Scope(part.layer, step.module)
+        edits = _staged_psks(
+            root, scope, changes, (step.data, answer.get("data"), pending.data)
+        )
+        if not edits:
+            return None
+        if all(is_encrypted(edit.after) for edit in edits):
+            return answer, edits
+        row = await self.ha_stack_row(part, step, answer)
+        if row is None:
+            return None
+        stored = row["data"]
+        edits = _staged_psks(
+            root,
+            scope,
+            diff(root, step.data, stored, scope, rules="exact"),
+            (step.data, stored, pending.data),
+        )
+        if edits is None or not all(is_encrypted(edit.after) for edit in edits):
+            return None
+        return row, edits
+
+    async def ha_psks_equivalent(self, part: _Part, edits: tuple[Set, ...]) -> bool:
+        if not edits:
+            return True
+        run = self.ha_runs.get(part.configuration_id)
+        if run is None:
+            run = secret_run(self.client, part.enterprise_id, ChainProvider())
+            self.ha_runs[part.configuration_id] = run
+        for edit in edits:
+            if not await run.equivalent_ciphertexts(
+                cast("str", edit.before), cast("str", edit.after)
+            ):
+                return False
+        return True
+
     async def checked_ha_stage(
         self, done: Sent, number: int, remaining: Sequence[SaveStep]
     ) -> Sent:
@@ -806,29 +900,23 @@ class _Sender:
         if pending is None or pending[1].version != placeholder("version", number):
             return done
         successor, later = pending
-        edits = _staged_psks(
-            _root(step.module),
-            Scope(part.layer, step.module),
-            checked.server,
-            (step.data, done.answer.get("data"), later.data),
-        )
-        if not edits:
-            return done
-        run = self.ha_runs.get(part.configuration_id)
-        if run is None:
-            run = secret_run(self.client, part.enterprise_id, ChainProvider())
-            self.ha_runs[part.configuration_id] = run
         try:
-            for edit in edits:
-                if not await run.equivalent_ciphertexts(
-                    cast("str", edit.before), cast("str", edit.after)
-                ):
-                    return done
+            readback = await self.ha_readback(
+                part, step, later, done.answer, checked.server
+            )
+            if readback is None or not await self.ha_psks_equivalent(part, readback[1]):
+                return done
         except Exception:  # noqa: BLE001 (unproven equivalence retains the guard)
             return done
+        answer, edits = readback
+        if answer is not done.answer:
+            key = (part.configuration_id, step.module)
+            self.data[key] = answer["data"]
+            if (stored_refs := _refs_in(answer)) is not None:
+                self.refs[key] = stored_refs
         # Only the version-linked successor may reuse the VCO's opaque values.
         self.carried_psks[successor] = edits
-        return replace(done, checked=replace(checked, server=()))
+        return replace(done, answer=answer, checked=replace(checked, server=()))
 
     def with_carried_psks(
         self, number: int, root: Object, scope: Scope, wanted: Json
