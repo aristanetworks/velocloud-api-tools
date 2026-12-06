@@ -13,7 +13,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Add, Edit, Move, diff
+from pyvelo.engine.diff import Add, Edit, Locator, Move, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -65,10 +65,10 @@ from .strategies import (
     expected_refusal,
     fills_a_default_ref,
     fills_its_layer_defaults,
+    follows_section_transition,
     patches,
     reachable_edits,
     strip_secrets,
-    takes_over_what_the_edge_ran_with,
 )
 from .test_target_lists import body, names_of, rule
 
@@ -1140,10 +1140,14 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     if built:
         event("a built object given the defaults its layer fills")
     left = [e for e in left if e not in built]
-    taken = [e for e in left if takes_over_what_the_edge_ran_with(root, held, e, ctx)]
-    if taken:
-        event("an edge take-over filled with what the edge ran with")
-    left = [e for e in left if e not in taken]
+    before = Locator(root, s, ctx.scope)
+    after = Locator(root, t, ctx.scope)
+    remaining = [
+        e for e in left if not follows_section_transition(held, e, before, after, ctx)
+    ]
+    if len(remaining) < len(left):
+        event("a declared transition between edge settings and the profile")
+    left = remaining
     assert left == []
 
 
@@ -1246,6 +1250,7 @@ def renamed_back(later: StatedPlaces, earlier: StatedPlaces) -> StatedPlaces:
                 for path in _moved(frozenset({stored}), new, old)
             },
             emptied=_moved(later.emptied, new, old),
+            false_flags=_moved(later.false_flags, new, old),
         )
     return found
 

@@ -34,6 +34,14 @@ def test_a_list_value_states_its_items_by_pairing_not_all_beneath_them() -> None
     assert found.holds(Remove(_at(ItemStep("Mail")), rule("Mail")))
 
 
+def test_a_fill_holds_the_exact_json_type_of_its_value() -> None:
+    path = Path((FieldStep("enabled"),))
+    found = StatedPlaces(fills={path: False})
+
+    assert found.holds(Set(path, ABSENT, after=False))
+    assert not found.holds(Set(path, ABSENT, 0))
+
+
 def test_a_field_whose_wire_is_an_item_key_text_is_not_that_item() -> None:
     s = qos(rule("Web"))
     found = stated(QOS, nest(RULES, {"Web": {"match": {"dscp": 5}}}), s, PROFILE_QOS)

@@ -1,5 +1,6 @@
 import random
 from collections.abc import Iterator
+from uuid import UUID
 
 import pytest
 from document_selectors import document_path
@@ -10,7 +11,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import Add, Edit, Locator, Set, apply, diff_at, place_at
+from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -30,7 +31,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of, is_owned, new_item_id_field
-from pyvelo.engine.pairing import index_of, item_step, value_at
+from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -70,9 +71,9 @@ from .strategies import (
     fields_at,
     fills_a_default_ref,
     fills_its_layer_defaults,
+    follows_section_transition,
     patches,
     strip_secrets,
-    takes_over_what_the_edge_ran_with,
 )
 from .test_names import LOOKUP
 from .test_target_lists import rule
@@ -348,40 +349,6 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     ] == []
 
 
-def _takes_over_flagged_section(
-    before: Locator, after: Locator, edit: Edit, ctx: Context
-) -> bool:
-    scope = ctx.scope
-    if scope.layer != "edge":
-        return False
-    for end in range(len(edit.path.steps), 0, -1):
-        path = Path(edit.path.steps[:end])
-        here = after.place_at(path)
-        if here is None or (field := here.field) is None:
-            continue
-        if not layers.inherits_here(field, scope) or layers.flag_key(field) is None:
-            continue
-        old, new = before.value_at(path), after.value_at(path)
-        if layers.is_local(field, old) or not layers.is_local(field, new):
-            continue
-        profile = (
-            ABSENT
-            if isinstance(ctx.profile, Absent)
-            else value_at(
-                before.root, ctx.profile, path, scope=Scope("profile", scope.module)
-            )
-        )
-        base = layers.localize_base(here, old, profile, scope)
-        if isinstance(base, Absent):
-            continue
-        local = layers.make_local(field, base)
-        if isinstance(old, Absent):
-            return edit == Set(path, old, local)
-        if edit in diff_at(here, old, local, scope):
-            return True
-    return False
-
-
 def _inheriting_without_a_profile() -> Case:
     root = schema_of(MODULE_ROOTS["deviceSettings"])
     scope = Scope("edge", "deviceSettings")
@@ -409,8 +376,86 @@ def _inheriting_without_a_profile() -> Case:
     )
 
 
+def _new_zscaler_config() -> Case:
+    return (
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        Context(Scope("edge", "deviceSettings")),
+        {"lan": {}, "segments": []},
+        {"lan": {}, "segments": [], "zscaler": {"config_": {"cloud": "1"}}},
+    )
+
+
+def _new_snmp_config() -> Case:
+    return (
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        Context(Scope("edge", "deviceSettings")),
+        {"lan": {}, "segments": []},
+        {"snmp": {"v2c": {"enabled": True}}},
+    )
+
+
+def _returns_with_a_site_edit() -> Case:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope("edge", "deviceSettings")
+    provider, removed, profile_only, site, link = (
+        str(UUID(int=i)) for i in range(1, 6)
+    )
+    shared: dict[str, Json] = {"logicalId": provider, "config": {"enabled": True}}
+    profile: Json = {
+        "segments": [
+            {
+                "segment": {"name": "S0"},
+                "edgeDirect": {
+                    "providers": [shared, {"logicalId": profile_only, "config": {}}]
+                },
+            }
+        ]
+    }
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"name": "S0"},
+                "edgeDirect": {
+                    "override": True,
+                    "providers": [
+                        {
+                            **shared,
+                            "sites": [
+                                {
+                                    "logicalId": site,
+                                    "data": {
+                                        "enabled": True,
+                                        "linkInternalLogicalId": link,
+                                    },
+                                }
+                            ],
+                        },
+                        {"logicalId": removed, "config": {}},
+                    ],
+                },
+            }
+        ]
+    }
+    doc: Json = {
+        "segments": {
+            "S0": {
+                "edgeDirect": {
+                    "override": False,
+                    "providers": {
+                        provider: {"sites": {site: {"data": {"enabled": False}}}}
+                    },
+                }
+            }
+        }
+    }
+    return root, Context(scope, profile=profile), stored, doc
+
+
 @PROPERTY_SETTINGS
 @example(_inheriting_without_a_profile())
+@example(_new_zscaler_config())
+@example(_new_snmp_config())
+@example(_returns_with_a_site_edit())
 @given(cases_with_patch())
 def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
@@ -431,19 +476,112 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     left = [e for e in left if e not in built]
     before = Locator(root, s, ctx.scope)
     after = Locator(root, reading.value, ctx.scope)
-    taken = [
-        e
-        for e in left
-        if takes_over_what_the_edge_ran_with(root, found, e, ctx)
-        or _takes_over_flagged_section(before, after, e, ctx)
+    remaining = [
+        e for e in left if not follows_section_transition(found, e, before, after, ctx)
     ]
-    if taken:
-        event("an edge take-over filled with what the edge ran with")
-    left = [e for e in left if e not in taken]
+    if len(remaining) < len(left):
+        event("a declared transition between edge settings and the profile")
+    left = remaining
     routes = [e for e in left if _adds_a_v6_route_with_its_netmask(e)]
     if routes:
         event("an IPv6 static route added with its netmask (a pinned defect)")
     assert [e for e in left if e not in routes] == []
+
+
+def test_nested_config_fills_require_the_expected_values() -> None:
+    root, ctx, stored, doc = _new_zscaler_config()
+    reading = read_document(root, doc, stored, ctx=ctx)
+    held = stated(root, doc, stored, ctx.scope)
+    (built,) = plan_edits(root, stored, reading, ctx.scope)
+    assert isinstance(built, Set)
+    assert is_dict(built.after)
+    config = built.after["config"]
+    assert is_dict(config)
+    before = Locator(root, stored, ctx.scope)
+    assert follows_section_transition(
+        held, built, before, Locator(root, reading.value, ctx.scope), ctx
+    )
+
+    changed: Json = {"config": {**config, "enabled": 0}}
+    false_default = Set(built.path, ABSENT, changed)
+    corrupted: Json = {"lan": {}, "segments": [], "zscaler": changed}
+    assert not follows_section_transition(
+        held, false_default, before, Locator(root, corrupted, ctx.scope), ctx
+    )
+
+    only_override: Json = {"zscaler": {"config_": {"override": True}}}
+    unstated_cloud = stated(root, only_override, stored, ctx.scope)
+    assert not follows_section_transition(
+        unstated_cloud, built, before, Locator(root, reading.value, ctx.scope), ctx
+    )
+
+
+def test_a_whole_localized_section_matches_default_values_exactly() -> None:
+    root, context, _, _ = _new_zscaler_config()
+    stored: Json = {"lan": {}, "segments": [], "zscaler": {}}
+    profile: Json = {"zscaler": {"config": {"cloud": "example", "enabled": False}}}
+    ctx = Context(context.scope, profile=profile)
+    doc: Json = {"zscaler": {"config_": {"override": True}}}
+    reading = read_document(root, doc, stored, ctx=ctx)
+    held = stated(root, doc, stored, ctx.scope)
+    (built,) = plan_edits(root, stored, reading, ctx.scope)
+    assert isinstance(built, Set)
+    assert built.path == Path((FieldStep("zscaler"), FieldStep("config")))
+    assert is_dict(built.after)
+    before = Locator(root, stored, ctx.scope)
+    assert follows_section_transition(
+        held, built, before, Locator(root, reading.value, ctx.scope), ctx
+    )
+
+    changed = Set(built.path, ABSENT, {**built.after, "enabled": 0})
+    after = Locator(root, apply(root, [changed], stored, ctx.scope), ctx.scope)
+    assert not follows_section_transition(held, changed, before, after, ctx)
+
+
+def test_explicit_takeover_cannot_account_for_a_return_to_profile() -> None:
+    root, ctx, stored, doc = _returns_with_a_site_edit()
+    reading = read_document(root, doc, stored, ctx=ctx)
+    (removed,) = (
+        edit
+        for edit in plan_edits(root, stored, reading, ctx.scope)
+        if isinstance(edit, Remove)
+    )
+    returning = stated(root, doc, stored, ctx.scope)
+    takeover: Json = {"segments": {"S0": {"edgeDirect": {"override": True}}}}
+    staying_local = stated(root, takeover, stored, ctx.scope)
+    before = Locator(root, stored, ctx.scope)
+    after = Locator(root, reading.value, ctx.scope)
+
+    assert not follows_section_transition(staying_local, removed, before, after, ctx)
+    assert not follows_section_transition(
+        returning | staying_local, removed, before, after, ctx
+    )
+    assert follows_section_transition(
+        staying_local | returning, removed, before, after, ctx
+    )
+
+
+def test_return_to_profile_holds_only_the_profile_membership_removal() -> None:
+    root, ctx, stored, doc = _returns_with_a_site_edit()
+    reading = read_document(root, doc, stored, ctx=ctx)
+    held = stated(root, doc, stored, ctx.scope)
+    edits = plan_edits(root, stored, reading, ctx.scope)
+    (removed,) = (edit for edit in edits if isinstance(edit, Remove))
+    (site,) = (edit for edit in edits if edit.path.steps[-1] == FieldStep("enabled"))
+    assert held.unheld(edits) == [removed]
+    before = Locator(root, stored, ctx.scope)
+    after = Locator(root, reading.value, ctx.scope)
+    assert follows_section_transition(held, removed, before, after, ctx)
+    assert not follows_section_transition(held, site, before, after, ctx)
+
+    shared = Path((*removed.path.steps[:-1], ItemStep(str(UUID(int=1)))))
+    shared_data = before.value_at(shared)
+    assert not isinstance(shared_data, Absent)
+    extra = Remove(shared, shared_data)
+    bad = apply(root, [extra], reading.value, ctx.scope)
+    assert not follows_section_transition(
+        held, extra, before, Locator(root, bad, ctx.scope), ctx
+    )
 
 
 def _replaced_in(d: Json, path: Path) -> bool:

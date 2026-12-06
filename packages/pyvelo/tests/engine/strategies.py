@@ -11,7 +11,19 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigZscalerIpsec,
 )
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Edit, EditError, Locator, Set, apply, diff, diff_at
+from pyvelo.engine.diff import (
+    Add,
+    Edit,
+    EditError,
+    Locator,
+    Move,
+    Remove,
+    Replace,
+    Set,
+    apply,
+    diff,
+    diff_at,
+)
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -1799,38 +1811,133 @@ def object_cases(draw: st.DrawFn) -> ObjectCase:
     return ObjectCase(stored, cast("Json", document), provider)
 
 
-def takes_over_what_the_edge_ran_with(
-    root: Object, held: StatedPlaces, edit: Edit, ctx: Context
-) -> bool:
-    scope = ctx.scope
-    if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
-        return False
-    after = edit.after
-    if scope.layer != "edge" or not is_dict(after):
-        return False
-    profile = (
-        ABSENT
-        if isinstance(ctx.profile, Absent)
-        else value_at(
-            root, ctx.profile, edit.path, scope=Scope("profile", scope.module)
+def _section_profile_at(
+    where: Path, before: Locator, after: Locator, ctx: Context
+) -> Value:
+    profile = ctx.profile
+    parent = root_place(before.root)
+    path = parent.path
+    for step in where.steps:
+        path = path.child(step)
+        item = before.value_at(path)
+        if isinstance(item, Absent):
+            item = after.value_at(path)
+        profile = layers.counterpart(
+            parent, profile, step, None if isinstance(item, Absent) else item, ctx.scope
         )
-    )
-    for field in fields_at(root, edit.path):
-        if not layers.inherits_here(field, scope) or layers.flag_key(field) is not None:
-            continue
-        ran = layers.runs_with(field, ABSENT, profile, scope)
-        if not is_dict(ran):
-            continue
-        rest = {
-            key: value
-            for key, value in after.items()
-            if key not in ran or not same_json(ran[key], value)
-        }
-        if len(rest) < len(after) and not held.unheld(
-            [Set(edit.path, edit.before, rest)]
+        if isinstance(profile, Absent) or path == where:
+            return profile
+        chosen = before.place_at(path) or after.place_at(path)
+        if chosen is None:
+            return ABSENT
+        parent = chosen
+    return profile
+
+
+def _section_effect(
+    held: StatedPlaces, here: Place, locators: tuple[Locator, Locator], ctx: Context
+) -> tuple[Value, Value] | None:
+    before, after = locators
+    field, path = here.field, here.path
+    if field is None or not layers.inherits_here(field, ctx.scope):
+        return None
+    old, new = before.value_at(path), after.value_at(path)
+    was_local = layers.is_local(field, old)
+    if was_local == layers.is_local(field, new):
+        return None
+    key = layers.flag_key(field)
+    if key is None:
+        stated = isinstance(old, Absent) and path in held.created
+    else:
+        flag = path.child(FieldStep(key))
+        stated = flag in held.false_flags if was_local else held.says(flag)
+    if not stated:
+        return None
+    profile = _section_profile_at(path, before, after, ctx)
+    if was_local and key is not None:
+        expected = layers.inherit(field, old, profile)
+        if (isinstance(expected, Absent) and not isinstance(new, Absent)) or (
+            is_dict(expected) and not (is_dict(new) and new.get(key) is False)
         ):
+            return None
+        return old, expected
+    base = layers.localize_base(here, old, profile, ctx.scope)
+    return None if isinstance(base, Absent) else (old, layers.make_local(field, base))
+
+
+def _exact_fills(
+    path: Path, default: Json, actual: Value
+) -> Iterator[tuple[Path, Json]]:
+    if is_dict(default) and default and is_dict(actual):
+        for key, value in default.items():
+            yield from _exact_fills(
+                path.child(FieldStep(key)), value, actual.get(key, ABSENT)
+            )
+    elif same_json(default, actual):
+        yield path, default
+
+
+def _same_section_edit(edit: Edit, expected: Edit) -> bool:
+    if edit.path != expected.path:
+        return False
+    match edit, expected:
+        case (Set(before=old, after=new), Set(before=held, after=wanted)) | (
+            Replace(before=old, after=new),
+            Replace(before=held, after=wanted),
+        ):
+            return same_json(old, held) and same_json(new, wanted)
+        case Add(item=item, after=anchor), Add(item=wanted, after=expected_anchor):
+            return anchor == expected_anchor and same_json(item, wanted)
+        case Remove(item=item), Remove(item=wanted):
+            return same_json(item, wanted)
+        case Move(after=anchor), Move(after=expected_anchor):
+            return anchor == expected_anchor
+        case _:
+            return False
+
+
+def follows_section_transition(
+    held: StatedPlaces, edit: Edit, before: Locator, after: Locator, ctx: Context
+) -> bool:
+    if ctx.scope.layer != "edge":
+        return False
+    steps = edit.path.steps
+    places = {Path(steps[:end]) for end in range(1, len(steps) + 1)}
+    built = (
+        isinstance(edit, Set)
+        and isinstance(edit.before, Absent)
+        and is_dict(edit.after)
+    )
+    if built:
+        places.update(
+            path for path in held.created if path.steps[: len(steps)] == steps
+        )
+        places.update(
+            Path(path.steps[:-1])
+            for path in held.places | held.consequences
+            if len(path.steps) > len(steps) + 1 and path.steps[: len(steps)] == steps
+        )
+    fills: dict[Path, Json] = {}
+    for path in places:
+        here = after.place_at(path) or before.place_at(path)
+        effect = (
+            None if here is None else _section_effect(held, here, (before, after), ctx)
+        )
+        if here is None or effect is None:
+            continue
+        old, expected = effect
+        consequences = (
+            (Set(path, old, expected),)
+            if isinstance(old, Absent) or isinstance(expected, Absent)
+            else diff_at(here, old, expected, ctx.scope)
+        )
+        if any(_same_section_edit(edit, baseline) for baseline in consequences):
             return True
-    return False
+        if built and isinstance(old, Absent) and not isinstance(expected, Absent):
+            fills.update(_exact_fills(path, expected, after.value_at(path)))
+    return bool(fills) and dataclasses.replace(
+        held, fills={**held.fills, **fills}
+    ).holds(edit)
 
 
 @dataclasses.dataclass(frozen=True)
