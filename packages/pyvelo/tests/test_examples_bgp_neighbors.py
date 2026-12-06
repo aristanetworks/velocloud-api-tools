@@ -1,15 +1,22 @@
 import csv
 import io
 import json
+import sys
 
 import pytest
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
 from pyvelo.testing import MockVcoClient, make_module_json
 from pyvelo_examples import get_bgp_neighbors as example
 
 
-@pytest.fixture
-def bgp_client() -> MockVcoClient:
-    client = MockVcoClient()
+def _bgp_client(*, model_network: bool = False) -> MockVcoClient:
+    client = MockVcoClient(
+        edges=[
+            GetEnterpriseEdgesItem.model_validate(
+                {"id": 10, "name": "edge", "modelNumber": "edge500"}
+            )
+        ]
+    )
     global_segment = {"segmentId": 0, "name": "Global Segment"}
     guest_segment = {"segmentId": 1, "name": "Guest"}
     edge_segments = [
@@ -63,7 +70,15 @@ def bgp_client() -> MockVcoClient:
             {"name": "Guest", "vlanId": 1, "segmentId": 1, "interfaces": ["GE1"]}
         ]
     }
-    for config_id, segments in ((100, edge_segments), (200, profile_segments)):
+    edge_data = {"lan": lan, "segments": edge_segments}
+    profile_data: dict[str, object] = {"lan": lan, "segments": profile_segments}
+    if model_network:
+        edge_data["lan"] = {}
+        profile_data["lan"] = {}
+        profile_data["models"] = {
+            "edge500": {"routedInterfaces": [], "lan": {"interfaces": [], **lan}}
+        }
+    for config_id, data in ((100, edge_data), (200, profile_data)):
         client.store.add_configuration(
             {
                 "id": config_id,
@@ -71,7 +86,7 @@ def bgp_client() -> MockVcoClient:
                 "modules": [
                     make_module_json(
                         "deviceSettings",
-                        {"lan": lan, "segments": segments},
+                        data,
                         module_id=config_id + 1,
                         configuration_id=config_id,
                     )
@@ -84,10 +99,8 @@ def bgp_client() -> MockVcoClient:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("segment", [None, "Global Segment"])
-async def test_collects_effective_neighbors(
-    bgp_client: MockVcoClient, segment: str | None
-) -> None:
-    async with bgp_client:
+async def test_collects_effective_neighbors(segment: str | None) -> None:
+    async with _bgp_client() as bgp_client:
         rows = await example.collect_bgp_neighbors(bgp_client, 10, "edge", 20, segment)
 
     expected = [
@@ -129,6 +142,50 @@ async def test_collects_effective_neighbors(
             )
         )
     assert rows == expected
+
+
+@pytest.mark.asyncio
+async def test_cli_uses_the_edge_model_to_include_its_active_segments(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bgp_client = _bgp_client(model_network=True)
+    monkeypatch.setattr(example, "VcoClient", lambda *_args, **_kwargs: bgp_client)
+    monkeypatch.setattr(
+        example, "get_vco_credentials", lambda _env: ("vco.example.test", "test-token")
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "get_bgp_neighbors",
+            "--enterprise-id",
+            "20",
+            "--segment",
+            "Guest",
+            "--format",
+            "json",
+        ],
+    )
+
+    await example.main()
+
+    output = capsys.readouterr().out
+    assert output
+    rows: object = json.loads(output)
+    assert rows == [
+        {
+            "edge_name": "edge",
+            "edge_id": 10,
+            "segment": "Guest",
+            "neighbor_ip": "192.0.2.3",
+            "neighbor_as": 65003,
+            "local_ip": "",
+            "bfd": False,
+            "uplink": False,
+            "max_hop": 1,
+        }
+    ]
 
 
 def test_renderers_print_ipv6_neighbors(

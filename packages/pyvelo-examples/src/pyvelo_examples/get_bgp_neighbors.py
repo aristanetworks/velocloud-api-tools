@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.13"
 # dependencies = [
-#     "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git@75d3ab4d916355e29f687b33acc96808e199df7f#subdirectory=packages/pyvelo",
 #     "pydantic>=2.14.1",
 #     "rich>=13.7",
 # ]
@@ -130,12 +130,14 @@ def _integer_or_default(value: str, default: int = 0) -> int:
         return default
 
 
-async def collect_bgp_neighbors(
+async def collect_bgp_neighbors(  # noqa: PLR0913 (keep the existing arguments and add an optional hardware model)
     client: VcoClient,
     edge_id: int,
     edge_name: str,
     enterprise_id: int,
     segment_filter: str | None,
+    *,
+    model: str | None = None,
 ) -> list[BgpNeighborRow]:
     """Extract effective IPv4 and IPv6 BGP neighbors from an edge."""
     rows: list[BgpNeighborRow] = []
@@ -159,7 +161,7 @@ async def collect_bgp_neighbors(
             None
             if profile_settings is None
             else cast("Json", profile_settings.raw_data),
-            None,
+            model,
         )
         data = view(DeviceSettingsData, projected.value)
 
@@ -327,8 +329,14 @@ async def main() -> None:
                 if not isinstance(edge_name, str) or not edge_name:
                     edge_name = f"edge-{edge_id}"
                 logger.debug("Processing edge %d/%d: %s...", idx, len(edges), edge_name)
+                model = edge.model_number
                 return await collect_bgp_neighbors(
-                    client, edge_id, edge_name, args.enterprise_id, args.segment
+                    client,
+                    edge_id,
+                    edge_name,
+                    args.enterprise_id,
+                    args.segment,
+                    model=model if isinstance(model, str) else None,
                 )
 
         tasks = [process_edge(edge) for edge in edges]
