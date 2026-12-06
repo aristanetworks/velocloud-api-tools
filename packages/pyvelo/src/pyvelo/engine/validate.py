@@ -260,6 +260,8 @@ def _fixed(node: Node) -> bool:
 
 
 def _dotted(item: Json, dotted: str) -> Json | Absent:
+    if not dotted:
+        return item
     held: Json | Absent = item
     for key in dotted.split("."):
         held = held.get(key, ABSENT) if is_dict(held) else ABSENT

@@ -1150,18 +1150,6 @@ def test_t1_a_place_the_before_stated_and_the_after_leaves_out_is_owned(
     _assert_left_out(case, change.payload)
 
 
-def _adds_a_held_value(
-    root: Object, now: Json, edits: tuple[Edit, ...], scope: Scope
-) -> bool:
-    for edit in edits:
-        if isinstance(edit, Add):
-            held = value_at(root, now, edit.path, scope=scope)
-            if isinstance(held, list) and edit.item in held:
-                event("an add of a value the list holds")
-                return True
-    return False
-
-
 def _renamed(edit: Set | Replace) -> Set | Replace:
     steps, after = edit.path.steps, edit.after
     if len(steps) < 2 or not isinstance(steps[-2], ItemStep):
@@ -1307,7 +1295,6 @@ def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
     change = _three_way(case)
     exact = _exact(case, change)
     scope = ctx.scope
-    assume(not _adds_a_held_value(root, now, change.intent, scope))
     unplaced = frozenset(names_of(root, case[3], now, scope).unplaced)
     result, clashes = apply_checked(
         root,

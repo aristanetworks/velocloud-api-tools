@@ -1,14 +1,13 @@
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
-    FirewallData,
 )
 from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
-from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
+from pyvelo.engine.diff import apply, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -168,26 +167,6 @@ def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a checked apply fault, atypical: an add of a second copy of a value a "
-        "by-value list already holds once is read as already done, so the checked "
-        "apply keeps one copy where the plain apply makes two"
-    ),
-)
-def test_a_checked_add_of_a_held_value_adds_a_second_copy() -> None:
-    root = schema_of(FirewallData)
-    scope = Scope("edge", "firewall")
-    held: Json = {"services": {"ssh": {"allowSelectedIp": ["70", "", ""]}}}
-    at = Path((FieldStep("services"), FieldStep("ssh"), FieldStep("allowSelectedIp")))
-    edits = (Add(at, "70", ItemStep("70")),)
-    checked, clashes = apply_checked(root, edits, held, scope)
-    assert clashes == ()
-    assert diff(root, apply(root, edits, held, scope), checked, scope) == ()
-
-
 def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     root = schema_of(DeviceSettingsData)
     ctx = Context(Scope("edge", "deviceSettings"))
@@ -206,23 +185,6 @@ def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     except DocumentError as error:
         refused = (error.rule, error.path)
     assert refused != ("invalid", at)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=EditError,
-    reason="a list of plain values with repeats: a move pairs a repeated value "
-    "with itself",
-)
-def test_a_list_of_plain_values_with_repeats_applies_three_way() -> None:
-    root, ctx = schema_of(FirewallData), Context(Scope("edge", "firewall"))
-    before: Json = {"services": {"snmp": {"allowSelectedIpV6": ["1", "", "b", "a"]}}}
-    after: Json = {
-        "services": {"snmp": {"allowSelectedIpV6": ["1", "1", "b", "", "b"]}}
-    }
-    now = target(root, before, {}, ctx=ctx)
-    cast("Any", now)["services"]["snmp"]["allowSelectedIpV6"] = ["", "b", "a"]
-    _ = three_way(root, before, after, now, ctx=ctx)
 
 
 def _refused(stored: Json, ends: Json) -> set[tuple[str, str]]:

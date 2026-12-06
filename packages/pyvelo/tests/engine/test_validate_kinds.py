@@ -5,10 +5,12 @@ from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceOspf,
 )
+from pyvelo.client.models.configuration.firewall import FirewallData
 from pyvelo.core.base import VcoModel
 from pyvelo.engine.annotations import Related, UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.document import Context, read_document
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.layers import misplaced
 from pyvelo.engine.paths import FieldStep, Path
@@ -20,6 +22,8 @@ from pyvelo.engine.validate import Violation, judge, provided, too_many, violati
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 PROFILE: Final = Scope(layer="profile", module="deviceSettings")
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
+FW: Final = schema_of(FirewallData)
+FW_EDGE: Final = Scope(layer="edge", module="firewall")
 UNIT: Final = Path((FieldStep("deviceSettings"),))
 DNS_STUBS: Final[dict[str, Any]] = {
     "primaryProvider": {"ref": "deviceSettings:dns:primaryProvider"},
@@ -533,3 +537,36 @@ def test_adding_or_keeping_nsds_warns_of_nothing() -> None:
         )
         == []
     )
+
+
+def _allow_list(*held: str) -> Json:
+    return {"services": {"ssh": {"enabled": True, "allowSelectedIp": list(held)}}}
+
+
+def test_an_allow_list_naming_one_address_twice_is_not_unique() -> None:
+    raw = _allow_list("10.0.0.1", "10.0.0.2", "10.0.0.1")
+    found = violations(FW, raw, FW_EDGE, stored=ABSENT)
+    assert _rules(found) == ["not_unique"]
+    assert found[0].data == {"value": "10.0.0.1"}
+
+
+def test_an_allow_list_with_blank_placeholders_and_distinct_addresses_is_unique() -> (
+    None
+):
+    raw = _allow_list("10.0.0.1", "", "", "10.0.0.2")
+    assert violations(FW, raw, FW_EDGE, stored=ABSENT) == ()
+
+
+def test_an_ipv6_allow_list_naming_one_address_twice_is_not_unique() -> None:
+    raw: Json = {
+        "services": {"snmp": {"enabled": True, "allowSelectedIpV6": ["b", "b"]}}
+    }
+    found = violations(FW, raw, FW_EDGE, stored=ABSENT)
+    assert _rules(found) == ["not_unique"]
+
+
+def test_a_save_stating_an_allow_list_address_twice_is_refused_before_sending() -> None:
+    stored: Json = {"services": {"ssh": {"enabled": True, "allowSelectedIp": ["a"]}}}
+    ends = _allow_list("a", "b", "a")
+    found = judge_save("edge", {"firewall": stored}, {"firewall": ends})
+    assert [(f.rule) for f in refusals(found)] == ["not_unique"]
