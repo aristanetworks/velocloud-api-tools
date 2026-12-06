@@ -909,7 +909,7 @@ class DnsPrimaryProviderItem(DnsProviderItem):
         uuid.UUID | MISSING,
         Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
         RefOnly(default="deviceSettings:dns:primaryProvider", match_item=True),
-        rules.FixedOnceStored("dns service"),
+        rules.FixedOnceStored("dns service", selects_record=False),
     ] = MISSING
 
 
@@ -918,7 +918,7 @@ class DnsBackupProviderItem(DnsProviderItem):
         uuid.UUID | MISSING,
         Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
         RefOnly(default="deviceSettings:dns:backupProvider", match_item=True),
-        rules.FixedOnceStored("dns service"),
+        rules.FixedOnceStored("dns service", selects_record=False),
     ] = MISSING
 
 
@@ -927,7 +927,7 @@ class DnsPrivateProviderItem(DnsProviderItem):
         uuid.UUID | MISSING,
         Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
         RefOnly(default="deviceSettings:dns:privateProviders", match_item=True),
-        rules.FixedOnceStored("dns service"),
+        rules.FixedOnceStored("dns service", selects_record=False),
     ] = MISSING
 
 

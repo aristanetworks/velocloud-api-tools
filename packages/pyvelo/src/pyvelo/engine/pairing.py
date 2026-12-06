@@ -1046,7 +1046,9 @@ def key_fields(place: Place) -> tuple[tuple[Field, ...], ...] | None:
 def selects_record(place: Place) -> bool:
     """Whether a list's items only select a record, by keys fixed once stored."""
     chains = key_fields(place)
-    return bool(chains) and all(fixed_record(chain[-1]) is not None for chain in chains)
+    return bool(chains) and all(
+        fixed_record(chain[-1], selector_only=True) is not None for chain in chains
+    )
 
 
 def selector_fields(place: Place) -> tuple[tuple[Field, ...], ...]:

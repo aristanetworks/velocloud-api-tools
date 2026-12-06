@@ -421,6 +421,8 @@ def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, boo
     node = here.node
     if not isinstance(node, Union):
         return here, False
+    if isinstance(stmt, Items):
+        return Place(here.path, stmt.node, here.field), False
     value = cast("dict[str, Json]", unparse(stmt))
     stored = place_variant(here, old) if is_dict(old) else None
     if stored is None or not isinstance(stored.node, Object) or not is_dict(old):
@@ -667,7 +669,16 @@ class Reader:
                 continue
             value = self.unstated(within, named, path, stated)
             if not isinstance(value, Absent):
-                result[named.wire] = (named, parse_at(there, value, self.scope))
+                held = named.held_value(within.held)
+                variant = (
+                    place_variant(there, held)
+                    if is_dict(value) and is_list(held)
+                    else None
+                )
+                result[named.wire] = (
+                    named,
+                    parse_at(variant or there, value, self.scope),
+                )
         return result
 
     def left_out(

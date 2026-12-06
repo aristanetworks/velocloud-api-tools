@@ -56,7 +56,9 @@ def _stored(arm: str, providers: Json) -> Json:
     }
 
 
-def _plan_document(arm: str, raw: Json, doc: Json, rows: list[Json]) -> RowPlan:
+def _plan_document(
+    arm: str, raw: Json, doc: Json, rows: list[Json], *, before: Json = None
+) -> RowPlan:
     return plan_row(
         "deviceSettings",
         raw,
@@ -66,6 +68,7 @@ def _plan_document(arm: str, raw: Json, doc: Json, rows: list[Json]) -> RowPlan:
         facts=FACTS,
         send_refs=True,
         ids=IDS,
+        before=before,
     )
 
 
@@ -262,3 +265,24 @@ def test_editing_a_provider_label_keeps_both_associations_readable() -> None:
     replay = _plan("privateProviders", sent, {FIRST: {"_op": "delete"}}, rows)
     assert replay.rows.removed == {RowKey(PRIVATE, FIRST, 0)}
     assert replay.refs == {PRIVATE: [rows[1]]}
+
+
+def test_omitting_dns_removes_a_stated_list_provider_and_its_association() -> None:
+    primary = "deviceSettings:dns:primaryProvider"
+    stored = _stored(
+        "primaryProvider",
+        [{"ref": primary, "logicalId": FIRST}, {"ref": primary, "logicalId": SECOND}],
+    )
+    before: Json = {
+        "segments": {"Global": {"dns": {"primaryProvider": [{"service": FIRST}]}}}
+    }
+    rows: list[Json] = [
+        _row(primary, FIRST, 41, "First"),
+        _row(primary, SECOND, 42, "Second"),
+    ]
+    result = _plan_document("primaryProvider", stored, {}, rows, before=before)
+    assert result.rows.removed == {RowKey(primary, FIRST, 0)}
+    assert result.refs == {primary: [rows[1]]}
+    assert result.payload == _stored(
+        "primaryProvider", [{"ref": primary, "logicalId": SECOND}]
+    )

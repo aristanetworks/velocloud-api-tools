@@ -65,6 +65,7 @@ class DerivedFrom:
 @dataclass(frozen=True, slots=True)
 class FixedOnceStored:
     record: str
+    selects_record: bool = True
 
 
 @dataclass(frozen=True, slots=True)
