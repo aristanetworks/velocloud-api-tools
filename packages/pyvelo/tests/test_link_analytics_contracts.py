@@ -260,7 +260,7 @@ class TestLinkAnalyticsRequests:
 
         monkeypatch.setattr(SdwanEdgePeerPathLink, "model_dump", unexpected_dump)
         generated: list[tuple[float, float, int]] = []
-        timestamps = _series._timestamps
+        timestamps = _series._timestamps  # pyright: ignore[reportPrivateUsage] (spy on grid construction)
 
         def record_timestamps(grid: tuple[float, float, int]) -> list[datetime]:
             generated.append(grid)
