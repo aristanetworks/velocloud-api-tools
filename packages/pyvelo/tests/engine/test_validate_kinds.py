@@ -491,7 +491,7 @@ def test_a_profile_turning_nsd_off_with_providers_listed_is_refused() -> None:
 def test_a_profile_turning_nsd_off_with_providers_emptied_is_allowed() -> None:
     stored = _with_direct(_direct("a"))
     ends = _with_direct(_direct(enabled=False))
-    assert _direct_rules(stored, ends) == []
+    assert _direct_rules(stored, ends) == [("edge_direct_provider_removed", "warning")]
 
 
 def test_a_stored_off_with_providers_section_the_save_leaves_alone_is_a_warning() -> (
@@ -508,3 +508,28 @@ def test_an_edge_is_never_refused_or_warned_for_nsd_via_edge() -> None:
     ends = _with_direct(_direct("a", enabled=False))
     assert _direct_rules(stored, ends, "edge") == []
     assert _direct_rules(stored, _with_direct(_direct()), "edge") == []
+
+
+def test_removing_one_nsd_from_an_enabled_profile_warns_with_its_id() -> None:
+    stored = _with_direct(_direct("a", "b"))
+    found = judge_save(
+        "profile",
+        {"deviceSettings": stored},
+        {"deviceSettings": _with_direct(_direct("a"))},
+    )
+    warned = [f for f in found if f.rule == "edge_direct_provider_removed"]
+    assert [(f.severity, dict(f.data)) for f in warned] == [
+        ("warning", {"provider": "b", "segment": "S0"})
+    ]
+
+
+def test_adding_or_keeping_nsds_warns_of_nothing() -> None:
+    stored = _with_direct(_direct("a"))
+    assert _direct_rules(stored, stored) == []
+    assert _direct_rules(stored, _with_direct(_direct("a", "b"))) == []
+    assert (
+        _direct_rules(
+            _with_direct(_direct("a", enabled=False)), _with_direct(_direct())
+        )
+        == []
+    )

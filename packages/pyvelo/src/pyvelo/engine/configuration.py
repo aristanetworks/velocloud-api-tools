@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
+from pyvelo.engine.checks import edge_direct_removed
 from pyvelo.engine.contracts import (
     APPEND_ONLY_REF_NAMES,
     RowIds,
@@ -143,6 +144,17 @@ def judge_save(  # noqa: PLR0913 (the edge's profile and model decide what it ru
             root, ends[module], scope, now, stored=held, whole=whole, complete=edge
         )
         found.extend(judged(_unit_path(module), before, after))
+        if not edge and module == DEVICE_SETTINGS:
+            found.extend(
+                Finding(
+                    _unit_path(module),
+                    Path((FieldStep("segments"),)),
+                    "edge_direct_provider_removed",
+                    "warning",
+                    {"provider": logical, "segment": name},
+                )
+                for _, name, logical in edge_direct_removed(raw, ends[module])
+            )
     return tuple(found)
 
 
