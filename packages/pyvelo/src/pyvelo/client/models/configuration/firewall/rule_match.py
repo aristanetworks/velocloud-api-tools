@@ -22,7 +22,7 @@ from pyvelo.core.identity import (
 from pyvelo.engine import annotations as rules
 
 _VLAN = rules.RefersTo("vlan", none=(-1,))
-_INTERFACE = rules.RefersTo("interface", none=("",))
+_INTERFACE = rules.RefersTo("interface", none=("",), per_segment=True)
 
 
 def _subnet_mask_normalizer(v: Any) -> Any:

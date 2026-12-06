@@ -23,7 +23,7 @@ def composed_sample(value: Json) -> Broken:
     return ()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def sample_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(schema, "COMPOSED_EDGE_CHECKS", (composed_sample,))
 
@@ -36,6 +36,7 @@ def _lan() -> Json:
     return {"lan": {"networks": [{"name": "north", "vlanId": 41}]}}
 
 
+@pytest.mark.usefixtures("sample_check")
 def test_a_composed_check_sees_the_profiles_inherited_rows() -> None:
     found = plan_configuration(
         "edge", EDGE, _units({}), {}, Facts(), Context(), profile={DS: _lan()}
@@ -45,6 +46,7 @@ def test_a_composed_check_sees_the_profiles_inherited_rows() -> None:
     ]
 
 
+@pytest.mark.usefixtures("sample_check")
 def test_a_profile_save_breaking_a_composed_rule_is_refused_naming_the_edge() -> None:
     profile = ConfigurationPart(
         "profile",
@@ -63,6 +65,7 @@ def test_a_profile_save_breaking_a_composed_rule_is_refused_naming_the_edge() ->
     assert result.rounds == ()
 
 
+@pytest.mark.usefixtures("sample_check")
 def test_a_stored_composed_break_the_document_leaves_alone_is_a_warning() -> None:
     found = plan_configuration(
         "edge", EDGE, _units(_lan()), {DS: {}}, Facts(), Context()
@@ -70,3 +73,219 @@ def test_a_stored_composed_break_the_document_leaves_alone_is_a_warning() -> Non
     assert [(f.rule, f.severity) for f in found.findings] == [
         ("composed_sample", "warning")
     ]
+
+
+def _routed(*, overlay: str = "DISABLED", **extra: Json) -> Json:
+    return {"name": "GE1", "wanOverlay": overlay, "disabled": False, **extra}
+
+
+def _segment() -> Json:
+    return {"segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}}
+
+
+def test_ha_on_a_routed_port_is_refused_naming_the_port() -> None:
+    plan = plan_configuration(
+        "edge",
+        EDGE,
+        _units({"routedInterfaces": [_routed()]}),
+        {DS: {"ha": {"enabled": True, "interface": "GE1"}}},
+        Facts(),
+        Context(),
+    )
+    (found,) = refusals(plan.findings)
+    assert found.rule == "ha_on_switched_access_port"
+    assert found.data["interface"] == "GE1"
+
+
+@pytest.mark.parametrize(
+    ("port", "broken"),
+    [
+        ({"name": "GE1", "type": "wired", "portMode": "access"}, False),
+        (
+            {"name": "GE1", "type": "wired", "portMode": "access", "disabled": True},
+            True,
+        ),
+        ({"name": "GE1", "type": "wired", "portMode": "access", "slave": True}, True),
+        ({"name": "GE1", "type": "wired", "portMode": "trunk"}, True),
+    ],
+)
+def test_ha_on_an_effective_switched_port(port: Json, *, broken: bool) -> None:
+    settings: Json = {
+        "lan": {"interfaces": [port]},
+        "ha": {"enabled": True, "interface": "GE1"},
+    }
+    plan = plan_configuration("edge", EDGE, _units(settings), {}, Facts(), Context())
+    assert any(f.rule == "ha_on_switched_access_port" for f in plan.findings) is broken
+
+
+def test_disabling_the_last_wan_overlay_on_a_segment_based_edge_is_refused() -> None:
+    settings: Json = {
+        "segments": [_segment()],
+        "routedInterfaces": [_routed(overlay="AUTO_DISCOVERED")],
+    }
+    plan = plan_configuration(
+        "edge",
+        EDGE,
+        _units(settings),
+        {DS: {"routed_interfaces": {"GE1": {"wan_overlay": "DISABLED"}}}},
+        Facts(),
+        Context(),
+    )
+    assert "segment_edge_needs_wan_overlay" in {f.rule for f in refusals(plan.findings)}
+
+
+def test_an_inherited_wan_overlay_counts() -> None:
+    settings: Json = {"segments": [_segment()], "routedInterfaces": [_routed()]}
+    profile: Json = {
+        "segments": [_segment()],
+        "routedInterfaces": [_routed(overlay="AUTO_DISCOVERED")],
+    }
+    plan = plan_configuration(
+        "edge", EDGE, _units(settings), {}, Facts(), Context(), profile={DS: profile}
+    )
+    assert "segment_edge_needs_wan_overlay" not in {f.rule for f in plan.findings}
+
+
+@pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "DISABLED"])
+def test_one_to_one_nat_is_judged_against_the_wan_overlay(overlay: str) -> None:
+    firewall: Json = {
+        "inbound": [
+            {
+                "name": "publish",
+                "action": {
+                    "type": "one_to_one_nat",
+                    "interface": "GE1",
+                },
+            }
+        ]
+    }
+    units = {
+        **_units({"routedInterfaces": [_routed(overlay=overlay)]}),
+        "firewall": Unit("firewall", 2, 1, firewall, {}),
+    }
+    plan = plan_configuration("edge", EDGE, units, {}, Facts(), Context())
+    assert ("one_to_one_nat_needs_wan_overlay" in {f.rule for f in plan.findings}) is (
+        overlay == "DISABLED"
+    )
+
+
+def _composed_findings(settings: Json) -> set[str]:
+    plan = plan_configuration("edge", EDGE, _units(settings), {}, Facts(), Context())
+    return {found.rule for found in plan.findings}
+
+
+@pytest.mark.parametrize(
+    ("local", "multihop", "broken"),
+    [
+        ("192.0.2.6", False, False),
+        ("192.0.2.7", False, True),
+        ("192.0.2.7", True, False),
+    ],
+)
+def test_bfd_single_hop_requires_a_local_address(
+    local: str, *, multihop: bool, broken: bool
+) -> None:
+    settings: Json = {
+        "routedInterfaces": [
+            _routed(segmentId=0, addressing={"cidrIp": "192.0.2.6", "cidrPrefix": 24}),
+            {"name": "GE2", "segmentId": 1, "addressing": {"cidrIp": "192.0.2.7"}},
+        ],
+        "segments": [
+            {
+                "segment": {"segmentId": 0},
+                "bfd": {
+                    "enabled": True,
+                    "rules": [
+                        {
+                            "localAddress": local,
+                            "peerAddress": "192.0.2.8",
+                            "multiHop": multihop,
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    assert ("bfd_local_address_owned" in _composed_findings(settings)) is broken
+
+
+@pytest.mark.parametrize(
+    ("gateway", "broken"), [("192.0.2.7", False), ("198.51.100.1", True)]
+)
+def test_a_static_route_can_omit_its_interface_for_a_gateway_on_the_segment(
+    gateway: str, *, broken: bool
+) -> None:
+    settings: Json = {
+        "lan": {
+            "networks": [
+                {
+                    "name": "north",
+                    "vlanId": 41,
+                    "segmentId": 0,
+                    "cidrIp": "192.0.2.6",
+                    "cidrPrefix": 24,
+                    "interfaces": ["GE2"],
+                },
+                {
+                    "name": "south",
+                    "vlanId": 42,
+                    "segmentId": 1,
+                    "cidrIp": "198.51.100.6",
+                    "cidrPrefix": 24,
+                    "interfaces": ["GE3"],
+                },
+            ]
+        },
+        "segments": [
+            {
+                "segment": {"segmentId": 0},
+                "routes": {
+                    "static": [{"destination": "203.0.113.0", "gateway": gateway}]
+                },
+            }
+        ],
+    }
+    assert ("static_route_interface_needed" in _composed_findings(settings)) is broken
+
+
+@pytest.mark.parametrize(("area", "broken"), [(1, False), (2, True)])
+def test_an_interface_ospf_area_must_be_in_its_segment(
+    area: int, *, broken: bool
+) -> None:
+    settings: Json = {
+        "routedInterfaces": [
+            _routed(segmentId=0, ospf={"enabled": True, "area": [area]})
+        ],
+        "segments": [{"segment": {"segmentId": 0}, "ospf": {"areas": [{"id": 1}]}}],
+    }
+    assert ("ospf_area_known" in _composed_findings(settings)) is broken
+
+
+@pytest.mark.parametrize(("area", "broken"), [(1, False), (2, True)])
+def test_an_ipv6_ospf_area_is_read_from_the_profiles_v6_detail(
+    area: int, *, broken: bool
+) -> None:
+    metadata: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    profile: Json = {
+        "segments": [
+            {
+                "segment": metadata,
+                "ospf": {"enabled": True, "v6Detail": {"areas": [{"id": 1}]}},
+            }
+        ]
+    }
+    settings: Json = {
+        "segments": [{"segment": metadata, "ospf": {"enabled": True}}],
+        "routedInterfaces": [
+            _routed(
+                override=True,
+                segmentId=0,
+                disableV6=False,
+                v6Detail={"ospf": {"enabled": True, "area": [area]}},
+            )
+        ],
+    }
+    plan = plan_configuration(
+        "edge", EDGE, _units(settings), {}, Facts(), Context(), profile={DS: profile}
+    )
+    assert ("ospf_area_known" in {f.rule for f in plan.findings}) is broken

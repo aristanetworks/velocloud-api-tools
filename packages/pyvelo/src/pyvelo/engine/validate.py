@@ -617,7 +617,9 @@ class _Walk:
         within: _Within,
     ) -> None:
         segment = within.segment
-        if refers.scope == "segment" and refers.segment_at is not None:
+        if (
+            refers.scope == "segment" or refers.per_segment
+        ) and refers.segment_at is not None:
             segment = _segment_at(refers.segment_at, within)
             if segment is None:
                 return
@@ -798,6 +800,37 @@ class _Walk:
                 if changed is not None:
                     data: dict[str, Json] = {"key": _key_json(key), "field": changed}
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
+
+    def segment_references(self, sets: Sets) -> tuple[Violation, ...]:
+        membership: dict[tuple[str, Member], set[int]] = {}
+        for (key, segment), members in sets.items():
+            if segment is not None:
+                for member in members:
+                    membership.setdefault((key, member), set()).add(segment)
+        found: list[Violation] = []
+        for pending in self.pending:
+            number = pending.segment
+            refers = pending.refers
+            member = _member(pending.value)
+            if not refers.per_segment or number is None or member is None:
+                continue
+            segments = membership.get((refers.set, member))
+            if not segments or number in segments:
+                continue
+            data: dict[str, Json] = {
+                "set": refers.set,
+                "value": pending.value,
+                "segment": number,
+                "interface_segments": list[Json](sorted(segments)),
+                "why": (
+                    f"{pending.value} does not serve segment {number}; "
+                    "choose an interface that serves it."
+                ),
+            }
+            found.append(
+                Violation(_path(pending.trail), "reference_wrong_segment", data)
+            )
+        return tuple(found)
 
     def references(self, sets: Sets, given: Sets, *, whole: bool) -> None:
         named = {name for (name, _), members in sets.items() if members}
@@ -997,11 +1030,29 @@ def judge(
     )
 
 
-def composed_violations(value: Json) -> tuple[Violation, ...]:
+def composed_violations(
+    value: Json, *, profile: Json = None, firewall: Json = None
+) -> tuple[Violation, ...]:
     """The declared rules broken by the effective device settings."""
+    if firewall is None:
+        broken = (
+            *(check(value) for check in schema.COMPOSED_EDGE_CHECKS),
+            *(check(value, profile) for check in schema.COMPOSED_PROFILE_CHECKS),
+        )
+    else:
+        broken = tuple(
+            check(value, firewall) for check in schema.COMPOSED_FIREWALL_CHECKS
+        )
     found = {
         (rule, _data_text(data)): Violation(Path(), rule, data)
-        for check in schema.COMPOSED_EDGE_CHECKS
-        for rule, data in check(value)
+        for results in broken
+        for rule, data in results
     }
     return tuple(found[key] for key in sorted(found))
+
+
+def segment_reference_violations(
+    root: Object, value: Json, scope: Scope, sets: Sets
+) -> tuple[Violation, ...]:
+    """The references an inherited rule places on a different segment."""
+    return _walked(root, value, scope).segment_references(sets)

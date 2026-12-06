@@ -5,7 +5,6 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pyvelo.engine import schema
 from pyvelo.engine.checks import edge_direct_removed
 from pyvelo.engine.contracts import (
     APPEND_ONLY_REF_NAMES,
@@ -54,7 +53,13 @@ from pyvelo.engine.segments import (
     shared_segments,
 )
 from pyvelo.engine.stated import StatedPlaces, stated
-from pyvelo.engine.validate import Sets, composed_violations, provided, violations
+from pyvelo.engine.validate import (
+    Sets,
+    composed_violations,
+    provided,
+    segment_reference_violations,
+    violations,
+)
 from pyvelo.engine.validate import judge as judged
 
 DEVICE_SETTINGS: Final = "deviceSettings"
@@ -169,20 +174,79 @@ def judge_save(  # noqa: PLR0913 (the edge's profile and model decide what it ru
     return tuple(found)
 
 
-def judge_composed(
-    stored: Json, end: Json, profile: Json, profile_end: Json, model: str | None
+def _judge_segment_selectors(
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    layer: Literal["edge", "profile"],
+    before: Sets,
+    after: Sets,
 ) -> tuple[Finding, ...]:
-    """Judge the final effective settings against the stored effective settings."""
-    if not schema.COMPOSED_EDGE_CHECKS:
-        return ()
+    found: list[Finding] = []
+    for module, value in stored.items():
+        root, scope = _root(module), Scope(layer, module)
+        old = segment_reference_violations(root, value, scope, before)
+        new = segment_reference_violations(root, ends.get(module, value), scope, after)
+        found.extend(judged(_unit_path(module), old, new))
+    return tuple(found)
+
+
+def judge_composed(
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    profile: Mapping[str, Json] | None,
+    profile_end: Mapping[str, Json] | None,
+    model: str | None,
+) -> tuple[Finding, ...]:
+    """Judge the effective settings and both layers' segment selectors."""
     root = _root(DEVICE_SETTINGS)
-    before = effective(root, stored, profile, model).value
-    after = effective(root, end, profile_end, model).value
-    broken = composed_violations(before)
-    return judged(
+    held = stored[DEVICE_SETTINGS]
+    inherited = (profile or {}).get(DEVICE_SETTINGS)
+    inherited_end = (profile_end or {}).get(DEVICE_SETTINGS)
+    before = effective(root, held, inherited, model).value
+    end = ends.get(DEVICE_SETTINGS, held)
+    unchanged = (held, inherited) == (end, inherited_end)
+    after = before if unchanged else effective(root, end, inherited_end, model).value
+    was = running_sets(stored, profile, model)
+    now = was if unchanged else running_sets({**stored, **ends}, profile_end, model)
+    return (
+        *_judge_segment_selectors(stored, ends, "edge", was, now),
+        *_judge_segment_selectors(
+            profile or {}, profile_end or {}, "profile", was, now
+        ),
+        *_judge_composed_rules(stored, ends, before, after, (inherited, inherited_end)),
+    )
+
+
+def _judge_composed_rules(
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    before: Json,
+    after: Json,
+    profiles: tuple[Json, Json],
+) -> tuple[Finding, ...]:
+    inherited, inherited_end = profiles
+    broken = composed_violations(before, profile=inherited)
+    found = judged(
         _unit_path(DEVICE_SETTINGS),
         broken,
-        broken if before == after else composed_violations(after),
+        broken
+        if (before, inherited) == (after, inherited_end)
+        else composed_violations(after, profile=inherited_end),
+    )
+    firewall = stored.get("firewall")
+    firewall_end = ends.get("firewall", firewall)
+    if not is_dict(firewall_end):
+        return found
+    broken = composed_violations(before, firewall=firewall) if is_dict(firewall) else ()
+    return (
+        *found,
+        *judged(
+            _unit_path("firewall"),
+            broken,
+            broken
+            if (before, firewall) == (after, firewall_end)
+            else composed_violations(after, firewall=firewall_end),
+        ),
     )
 
 
@@ -242,7 +306,12 @@ class _Planning:
         shared, found = shared_segments(payloads, stored, Scope(self.kind))
         self.findings.extend(found)
         extra: dict[str, list[Edit]] = {m: list(e) for m, e in shared.items()}
-        lists = self.derive(payloads.get(DEVICE_SETTINGS, ABSENT))
+        settings = payloads.get(DEVICE_SETTINGS, ABSENT)
+        lists = self.derive(settings)
+        if is_dict(settings):
+            lists.extend(
+                _netflow_disabled(stored.get(DEVICE_SETTINGS), settings, self.kind)
+            )
         if lists:
             extra.setdefault(DEVICE_SETTINGS, []).extend(lists)
         if self.kind != "edge":
@@ -474,6 +543,48 @@ def _bases(
         if added:
             found[module] = apply(_root(module), added, empty, Scope("edge", module))
     return found
+
+
+def _netflow_disabled(
+    stored: Json, settings: dict[str, Json], kind: Literal["edge", "profile"]
+) -> tuple[Edit, ...]:
+    before = _segment_netflow(stored)
+    segments = settings.get(SEGMENTS)
+    if not before or not is_list(segments):
+        return ()
+    after: list[Json] = []
+    for entry in segments:
+        netflow = entry.get("netflow") if is_dict(entry) else None
+        if (
+            is_dict(entry)
+            and is_dict(netflow)
+            and netflow.get("enabled") is True
+            and not netflow.get("collectors")
+            and segment_id(entry) in before
+        ):
+            after.append({**entry, "netflow": {**netflow, "enabled": False}})
+        else:
+            after.append(entry)
+    return diff(
+        _root(DEVICE_SETTINGS),
+        settings,
+        {**settings, SEGMENTS: after},
+        Scope(kind, DEVICE_SETTINGS),
+    )
+
+
+def _segment_netflow(settings: Json) -> frozenset[int | None]:
+    segments = settings.get(SEGMENTS) if is_dict(settings) else None
+    if not is_list(segments):
+        return frozenset()
+    return frozenset(
+        number
+        for entry in segments
+        if is_dict(entry)
+        and isinstance(number := segment_id(entry), int)
+        and is_dict(netflow := entry.get("netflow"))
+        and netflow.get("collectors")
+    )
 
 
 def _conditional_backhaul(settings: Json) -> dict[int, bool]:
@@ -791,11 +902,9 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     if isinstance(prepared, Plan):
         return prepared
     if kind == "edge" and DEVICE_SETTINGS in units:
-        stored = units[DEVICE_SETTINGS].raw
-        held = (profile or {}).get(DEVICE_SETTINGS)
-        end = prepared.ends.get(DEVICE_SETTINGS, stored)
+        stored = {module: unit.raw for module, unit in units.items()}
         findings = judge_composed(
-            stored, end, held, held, facts.models.get(configuration_id)
+            stored, prepared.ends, profile, profile, facts.models.get(configuration_id)
         )
         prepared = replace(prepared, findings=(*prepared.findings, *findings))
         if refusals(findings):

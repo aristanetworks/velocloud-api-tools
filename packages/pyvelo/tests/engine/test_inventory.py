@@ -7,7 +7,7 @@ from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.effective import edge_sets
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.inventory import block_view, port_members
+from pyvelo.engine.inventory import block_view, interface_segments, port_members
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
@@ -310,7 +310,11 @@ def test_an_edge_with_no_profile_provides_its_own_sets() -> None:
         loopbackInterfaces={"LO1": {"segmentId": 0, "cidrIp": "10.0.0.1"}},
         lan={"interfaces": [{"name": "LAN2"}], "networks": [_net(40)]},
     )
-    assert edge_sets(DS, edge, None, "edge510") == provided(DS, edge, EDGE)
+    found = edge_sets(DS, edge, None, "edge510")
+    assert found == {
+        **provided(DS, edge, EDGE),
+        ("interface", 0): frozenset({"ge3", "ge3:10"}),
+    }
 
 
 def test_a_set_the_view_drops_keeps_its_stored_members() -> None:
@@ -463,9 +467,8 @@ def test_a_stored_rule_naming_a_lag_member_the_document_restates_is_a_warning() 
     }
     plan = _lag_plan(stored, documents, None)
     assert refusals(plan.findings) == ()
-    assert [f.rule for f in plan.findings if f.severity == "warning"] == [
-        "lag_member_named"
-    ]
+    (finding,) = (f for f in plan.findings if f.rule == "lag_member_named")
+    assert finding.severity == "warning"
 
 
 def test_a_save_moving_a_port_into_a_lag_a_stored_rule_names_is_refused() -> None:
@@ -481,3 +484,41 @@ def test_a_save_moving_a_port_into_a_lag_a_stored_rule_names_is_refused() -> Non
 def test_a_lag_row_is_still_an_interface_a_member_list_can_name() -> None:
     raw = _lag_ds(_ge("GE5"), _lag("LAG1", "GE5"))
     assert violations(DS, raw, EDGE, stored=ABSENT, whole=True) == ()
+
+
+def test_a_routed_row_belongs_to_its_segment() -> None:
+    settings: Json = {"routedInterfaces": [{"name": "GE2", "segmentId": 2}]}
+    assert interface_segments(settings) == {"ge2": frozenset({2})}
+
+
+def test_a_subinterface_belongs_to_its_own_segment() -> None:
+    settings: Json = {
+        "routedInterfaces": [
+            {
+                "name": "GE2",
+                "segmentId": 2,
+                "subinterfaces": [{"subinterfaceId": 5, "segmentId": 3}],
+            }
+        ]
+    }
+    assert interface_segments(settings) == {
+        "ge2": frozenset({2}),
+        "ge2:5": frozenset({3}),
+    }
+
+
+def test_a_lan_port_belongs_to_every_segment_of_its_vlans() -> None:
+    settings: Json = {
+        "lan": {
+            "interfaces": [{"name": "GE3", "vlanIds": [41, 42]}],
+            "networks": [
+                {"vlanId": 41, "segmentId": 1},
+                {"vlanId": 42, "segmentId": 2},
+            ],
+        },
+        "loopbackInterfaces": {"LO1": {"segmentId": 2}},
+    }
+    assert interface_segments(settings) == {
+        "ge3": frozenset({1, 2}),
+        "lo1": frozenset({2}),
+    }

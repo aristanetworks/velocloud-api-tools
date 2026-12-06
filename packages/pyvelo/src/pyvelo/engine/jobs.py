@@ -35,6 +35,7 @@ class EditJob[E, F: Hashable]:
     edit: E
     path: Path
     job: Job[F, Pointer]
+    extra: tuple[Edit, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

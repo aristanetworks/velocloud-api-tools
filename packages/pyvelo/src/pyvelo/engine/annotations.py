@@ -170,6 +170,7 @@ class RefersTo:
     at: str | None = None
     if_loaded: bool = False
     refused_if_stated: bool = False
+    per_segment: bool = False
 
 
 @dataclass(frozen=True, slots=True)

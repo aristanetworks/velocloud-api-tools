@@ -528,7 +528,18 @@ ENGINE_SEGMENT_LISTS: Mapping[tuple[type[BaseModel], str], tuple[Annotation, ...
 )
 
 
-COMPOSED_EDGE_CHECKS: tuple[Callable[[Json], checks.Broken], ...] = ()
+COMPOSED_EDGE_CHECKS: tuple[Callable[[Json], checks.Broken], ...] = (
+    checks.ha_on_switched_access_port,
+    checks.segment_edge_needs_wan_overlay,
+    checks.bfd_local_address_owned,
+    checks.static_route_interface_needed,
+)
+COMPOSED_PROFILE_CHECKS: tuple[Callable[[Json, Json], checks.Broken], ...] = (
+    checks.ospf_area_known,
+)
+COMPOSED_FIREWALL_CHECKS: tuple[Callable[[Json, Json], checks.Broken], ...] = (
+    checks.one_to_one_nat_needs_wan_overlay,
+)
 
 
 ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (

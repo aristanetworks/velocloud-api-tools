@@ -138,7 +138,7 @@ def _shifted(
     if not job.job.after:
         return job
     after = frozenset(at + offset for at in job.job.after)
-    return EditJob(job.edit, job.path, replace(job.job, after=after))
+    return replace(job, job=replace(job.job, after=after))
 
 
 @dataclass(slots=True)
@@ -202,9 +202,9 @@ def _composed(
     address: Callable[[int], str | None],
 ) -> list[Finding]:
     profiles = {
-        part.configuration_id: ready.ends[DEVICE_SETTINGS]
+        part.configuration_id: (part, ready)
         for part, ready in prepared
-        if part.kind == "profile" and DEVICE_SETTINGS in ready.ends
+        if part.kind == "profile"
     }
     findings: list[Finding] = []
     for part, ready in prepared:
@@ -213,16 +213,22 @@ def _composed(
             continue
         config = part.configuration_id
         owner = facts.edge_profiles.get(config)
-        profile = (part.profile or {}).get(DEVICE_SETTINGS)
-        profile_end = profiles.get(owner, profile) if owner is not None else profile
-        at = address(owner if owner is not None and profile_end != profile else config)
-        broken = judge_composed(
-            settings.raw,
-            ready.ends.get(DEVICE_SETTINGS, settings.raw),
-            profile,
-            profile_end,
-            facts.models.get(config),
+        profile = part.profile
+        stored = {module: unit.raw for module, unit in part.units.items()}
+        model = facts.models.get(config)
+        profile_end = profile
+        profile_plan = profiles.get(owner) if owner is not None else None
+        if profile_plan is not None:
+            profile_part, profile_ready = profile_plan
+            profile = {
+                **(profile or {}),
+                **{m: u.raw for m, u in profile_part.units.items()},
+            }
+            profile_end = {**profile, **profile_ready.ends}
+        at = address(
+            config if profile_plan is None else profile_plan[0].configuration_id
         )
+        broken = judge_composed(stored, ready.ends, profile, profile_end, model)
         findings.extend(
             _addressed(
                 replace(found, data={**found.data, "edge": part.name or config}), at
@@ -371,7 +377,7 @@ def _before_renames(
     if not facts:
         return job
     needs = (*job.job.needs_before, *facts)
-    return EditJob(job.edit, job.path, replace(job.job, needs_before=needs))
+    return replace(job, job=replace(job.job, needs_before=needs))
 
 
 def _after_rename(
