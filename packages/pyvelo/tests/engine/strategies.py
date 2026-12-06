@@ -750,15 +750,13 @@ def _newly_deprecated(steps: tuple[Step, ...], s: Json, t: Json) -> bool:
     )
 
 
-def _without_default_refs(
-    node: Node, value: Json, scope: Scope, *, filled: bool = False
-) -> Json:
+def _without_layer_fills(node: Node, value: Json, scope: Scope) -> Json:
     nodes = list(flat([node]))
     if is_list(value):
         items = [n.item for n in nodes if isinstance(n, List)]
         if not items:
             return value
-        return [_without_default_refs(items[0], v, scope, filled=filled) for v in value]
+        return [_without_layer_fills(items[0], v, scope) for v in value]
     if not is_dict(value):
         return value
     objects = [o for n in nodes for o in node_objects(n)]
@@ -767,22 +765,20 @@ def _without_default_refs(
         field = next((f for o in objects if (f := o.by_key(key)) is not None), None)
         if field is None:
             kept[key] = held
-        elif not _is_default(field, key, held, scope, filled=filled):
-            kept[key] = _without_default_refs(field.node, held, scope, filled=filled)
+        elif not _is_layer_fill(field, key, held, scope):
+            kept[key] = _without_layer_fills(field.node, held, scope)
     return kept
 
 
-def _is_default(
-    field: Field, key: str, held: Json, scope: Scope, *, filled: bool
-) -> bool:
+def _is_layer_fill(field: Field, key: str, held: Json, scope: Scope) -> bool:
     if key == "ref":
         return default_of(field, scope) == held
     layered = layer_default(field, scope)
-    return filled and not isinstance(layered, Absent) and same_json(layered, held)
+    return not isinstance(layered, Absent) and same_json(layered, held)
 
 
-def _fills_defaults(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope, *, filled: bool
+def fills_its_layer_defaults(
+    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
 ) -> bool:
     if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
         return False
@@ -790,24 +786,12 @@ def _fills_defaults(
     if not is_dict(after):
         return False
     for found in fields_at(root, edit.path):
-        rest = _without_default_refs(found.node, after, scope, filled=filled)
+        rest = _without_layer_fills(found.node, after, scope)
         if not same_json(rest, after) and not held.unheld(
             [Set(edit.path, edit.before, rest)]
         ):
             return True
     return False
-
-
-def fills_a_default_ref(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
-) -> bool:
-    return _fills_defaults(root, held, edit, scope, filled=False)
-
-
-def fills_its_layer_defaults(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
-) -> bool:
-    return _fills_defaults(root, held, edit, scope, filled=True)
 
 
 def expected_refusal(

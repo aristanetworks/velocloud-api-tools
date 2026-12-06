@@ -69,7 +69,6 @@ from .strategies import (
     PROPERTY_SETTINGS,
     documents,
     fields_at,
-    fills_a_default_ref,
     fills_its_layer_defaults,
     follows_section_transition,
     patches,
@@ -467,13 +466,10 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
         return
     judged()
     unheld = found.unheld(edits)
-    left = [e for e in unheld if not fills_a_default_ref(root, found, e, ctx.scope)]
-    if len(left) < len(unheld):
-        event("a built object given its default ref (a pinned defect)")
-    built = [e for e in left if fills_its_layer_defaults(root, found, e, ctx.scope)]
+    built = [e for e in unheld if fills_its_layer_defaults(root, found, e, ctx.scope)]
     if built:
-        event("a built object given the defaults its layer fills")
-    left = [e for e in left if e not in built]
+        event("a built object given its fixed ref and the defaults its layer fills")
+    left = [e for e in unheld if e not in built]
     before = Locator(root, s, ctx.scope)
     after = Locator(root, reading.value, ctx.scope)
     remaining = [

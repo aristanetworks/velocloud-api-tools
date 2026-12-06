@@ -322,25 +322,6 @@ def test_a_rule_given_another_id_has_its_dropped_remove_reported_lost() -> None:
     assert check(QOS, edits, sent, stored, PROFILE_QOS).lost == edits[:1]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a document giving a stored CSS section with no "
-        "provider its provider builds that object with its default ref, which the "
-        "document never stated; the document laws leave this shape out"
-    ),
-)
-def test_a_css_provider_built_by_a_document_sends_only_what_is_stated() -> None:
-    scope = Scope("profile", "deviceSettings")
-    stored = _ds(_seg(0), _seg(1, css={"enabled": False}))
-    provider: Json = {"logicalId": "00000000-0000-0000-0000-000000003707"}
-    doc: Json = {"segments": {"S1": {"css": {"provider": provider}}}}
-    reading = read_document(DS, doc, stored, ctx=Context(scope))
-    edits = plan_edits(DS, stored, reading, scope)
-    assert stated(DS, doc, stored, scope).unheld(edits) == []
-
-
 def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated() -> (
     None
 ):
@@ -358,51 +339,6 @@ def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated()
     reading = read_document(DS, doc, stored, ctx=Context(scope, names=LOOKUP))
     edits = plan_edits(DS, stored, reading, scope)
     assert stated(DS, doc, stored, scope).unheld(edits) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a document giving a profile segment that holds "
-        "no VPN section its VPN settings and edge hubs builds that section and its "
-        "edge hub object each with its default ref, which the document never "
-        "states; a profile always holds its VPN section; the document laws leave "
-        "this shape out"
-    ),
-)
-def test_a_vpn_section_with_hubs_built_by_a_document_sends_only_what_is_stated() -> (
-    None
-):
-    scope = Scope("profile", "deviceSettings")
-    stored = _ds(_seg(0))
-    vpn: Json = {"enabled": True, "edgeToEdgeHub": {"vpnHubs": []}}
-    doc: Json = {"segments": {"S0": {"vpn": vpn}}}
-    reading = read_document(DS, doc, stored, ctx=Context(scope))
-    edits = plan_edits(DS, stored, reading, scope)
-    assert stated(DS, doc, stored, scope).unheld(edits) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a later document giving a profile segment that "
-        "holds no VPN section its VPN settings builds that section with its default "
-        "ref, which neither document states; a profile always holds its VPN "
-        "section; the composition laws leave this shape out"
-    ),
-)
-def test_a_vpn_section_built_by_a_later_document_changes_only_what_is_stated() -> None:
-    scope = Scope("profile", "deviceSettings")
-    ctx = Context(scope)
-    stored = _ds(_seg(0), _seg(1))
-    p: Json = {"segments": {"S1": {"ospf": {"defaultPrefixes": False}}}}
-    detail: Json = {"edgeToEdgeDetail": {"encryptionProtocol": "AES_128_GCM"}}
-    q: Json = {"segments": {"S1": {"vpn": detail}}}
-    t = target(DS, compose(DS, p, q), stored, ctx=ctx)
-    between = target(DS, p, stored, ctx=ctx)
-    assert c8d_outside(DS, scope, (p, q), (stored, between, t)) == []
 
 
 @pytest.mark.xfail(

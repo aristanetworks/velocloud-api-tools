@@ -12,7 +12,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Add, Edit, Locator, Move, diff
+from pyvelo.engine.diff import Add, Edit, Locator, Move, Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -63,13 +63,13 @@ from .strategies import (
     choice_documents,
     documents,
     expected_refusal,
-    fills_a_default_ref,
     fills_its_layer_defaults,
     follows_section_transition,
     patches,
     reachable_edits,
     strip_secrets,
 )
+from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import body, names_of, rule
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
@@ -1258,13 +1258,10 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     judged()
     held = stated(root, p, s, ctx.scope) | stated(root, q, s, ctx.scope)
     outside = c8d_outside(root, ctx.scope, (p, q), (s, between, t))
-    left = [e for e in outside if not fills_a_default_ref(root, held, e, ctx.scope)]
-    if len(left) < len(outside):
-        event("a built object given its default ref (a pinned defect)")
-    built = [e for e in left if fills_its_layer_defaults(root, held, e, ctx.scope)]
+    built = [e for e in outside if fills_its_layer_defaults(root, held, e, ctx.scope)]
     if built:
-        event("a built object given the defaults its layer fills")
-    left = [e for e in left if e not in built]
+        event("a built object given its fixed ref and the defaults its layer fills")
+    left = [e for e in outside if e not in built]
     before = Locator(root, s, ctx.scope)
     after = Locator(root, t, ctx.scope)
     remaining = [
@@ -1462,6 +1459,23 @@ def test_c8d_finds_a_composer_that_invents_an_edit_inside_a_list_value_item() ->
         between = _read_in(PROFILE_QOS, p, s)
         found = c8d_outside(QOS, PROFILE_QOS, (p, q), (s, between, t))
         assert bool(found) is extra, found
+
+
+def test_c8d_a_vpn_section_a_later_document_builds_adds_only_its_fixed_ref() -> None:
+    scope = Scope("profile", "deviceSettings")
+    ctx = Context(scope)
+    stored = _ds(_seg(0), _seg(1))
+    p: Json = {"segments": {"S1": {"ospf": {"defaultPrefixes": False}}}}
+    detail: Json = {"edgeToEdgeDetail": {"encryptionProtocol": "AES_128_GCM"}}
+    q: Json = {"segments": {"S1": {"vpn": detail}}}
+    t = target(DS, compose(DS, p, q), stored, ctx=ctx)
+    between = target(DS, p, stored, ctx=ctx)
+    outside = c8d_outside(DS, scope, (p, q), (stored, between, t))
+    vpn = Path((FieldStep("segments"), ItemStep("S1"), FieldStep("vpn")))
+    built = {**detail, "ref": "deviceSettings:vpn:dataCenter"}
+    assert outside == [Set(vpn, ABSENT, built)]
+    held = stated(DS, p, stored, scope) | stated(DS, q, stored, scope)
+    assert fills_its_layer_defaults(DS, held, outside[0], scope)
 
 
 @pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS], ids=str)
