@@ -132,7 +132,7 @@ async def get_edge_firewall_series(
         metrics=list(FirewallIdpsMetric),
     )
     result = await client.get_edge_firewall_idps_series(request)
-    return denormalize_timeseries(list(result), "name")
+    return denormalize_timeseries(result, "name")
 
 
 async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it when it next changes)

@@ -1404,9 +1404,19 @@ class GetEdgeFirewallIdpsSeries(VcoModel):
     metrics: list[FirewallIdpsMetric] | MISSING = MISSING
 
 
+class FirewallIdpsTimeSeries(VcoModel):
+    data: list[float | None]
+    metric: FirewallIdpsMetric
+    start_time: VcoTimestamp
+    tick_interval: float
+    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
+    total: float | None | MISSING = MISSING
+
+
 class FirewallIdpsSeriesItem(VcoModel):
     name: str | MISSING = MISSING
-    series: list[Any] | MISSING = MISSING
+    series: list[FirewallIdpsTimeSeries] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1693,6 +1703,7 @@ __all__ = [
     "FirewallEdgeSummaryMetricsItem",
     "FirewallIdpsMetricsItem",
     "FirewallIdpsSeriesItem",
+    "FirewallIdpsTimeSeries",
     "FirewallMaliciousIpMetricsItem",
     "FirewallUrlCategoryMetricsItem",
     "FirewallUrlReputationMetricsItem",
