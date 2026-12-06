@@ -284,7 +284,7 @@ def test_a_new_segment_with_a_hub_takes_three_rounds() -> None:
     assert qos_first.version == placeholder("version", 0)
     assert fw_first.version == placeholder("version", 0)
     assert ds_first.data == segments(
-        ds_with_vpn(GLOBAL), ds_with_vpn(GUEST, hub_list_enabled=True)
+        ds_with_vpn(GLOBAL), ds_with_vpn(GUEST, hub_list_enabled=False)
     )
     assert ds_first.refs == {EDGE_HUB_REF: []}
     assert second == (
