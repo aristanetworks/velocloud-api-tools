@@ -418,6 +418,64 @@ def test_an_edge_direct_change_equal_to_a_stale_stored_copy_takes_it_over() -> N
     assert edge_direct["override"] is True
 
 
+NSD_A: Final = "a0000000-0000-4000-8000-00000000000a"
+NSD_B: Final = "b0000000-0000-4000-8000-00000000000b"
+SITE: Final[Json] = {
+    "logicalId": "c0000000-0000-4000-8000-00000000000c",
+    "data": {
+        "enabled": True,
+        "linkInternalLogicalId": "d0000000-0000-4000-8000-00000000000d",
+    },
+}
+
+
+def _nsd(logical_id: str, **more: Json) -> dict[str, Json]:
+    return {
+        "logicalId": logical_id,
+        "config": {"enabled": True, "useAllPublicWanLinks": True},
+        **more,
+    }
+
+
+def _inheriting_edge_direct(*providers: Json) -> dict[str, Json]:
+    return _ds(
+        segments=[
+            _seg(
+                edgeDirect={
+                    "enabled": True,
+                    "override": False,
+                    "provider": {"ref": "deviceSettings:edgeDirectNvs:provider"},
+                    "providers": list(providers),
+                }
+            )
+        ]
+    )
+
+
+def test_a_site_without_a_logical_id_is_added_beside_the_stored_ones() -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]))
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    added: Json = {
+        "data": {
+            "enabled": True,
+            "linkInternalLogicalId": "e0000000-0000-4000-8000-00000000000e",
+        }
+    }
+    doc: Json = {
+        "segments": {
+            "S0": {
+                "edgeDirect": {
+                    "override": True,
+                    "providers": {NSD_A: {"sites": [SITE, added]}},
+                }
+            }
+        }
+    }
+    _, saved = _read(stored, doc, profile)
+    edge_direct = cast("dict[str, Json]", _segment(saved)["edgeDirect"])
+    assert edge_direct["providers"] == [_nsd(NSD_A, sites=[SITE, added])]
+
+
 def test_a_lan_visibility_equal_to_a_stale_stored_copy_takes_it_over() -> None:
     stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
     doc: Json = {"lan": {"visibility": {"mode": "MAC"}}}

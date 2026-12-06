@@ -131,7 +131,7 @@ class EdgeDirectSiteData(VcoModel):
 
 
 class EdgeDirectSite(VcoModel):
-    logical_id: uuid.UUID
+    logical_id: uuid.UUID | MISSING = MISSING
     data: EdgeDirectSiteData
 
 
