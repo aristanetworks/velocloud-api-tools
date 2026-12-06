@@ -16,7 +16,7 @@ repository.
 | `analytics_coverage.py` | Show which analytics queries return data for an enterprise, which come back empty, and which fail. Run it before building a report on VCO analytics. |
 | `analytics_overview.py` | Print flow, health, link, and firewall analytics for connected edges as tables. |
 | `analytics_report.py` | Write a self-contained HTML report with analytics charts. |
-| `get_bgp_neighbors.py` | Print the BGP neighbors configured on every edge as a table, CSV, or JSON. |
+| `get_bgp_neighbors.py` | Print each edge’s effective IPv4 and IPv6 BGP neighbors as a table, CSV, or JSON. |
 | `interface_status_csv.py` | Write each edge's interfaces, addressing (DHCP or static), IP and netmask to a CSV, from the INTERFACE_STATUS diagnostic. |
 | `run_arp_dump.py` | Run the ARP diagnostic on connected edges and print each edge's ARP table. |
 
@@ -50,8 +50,12 @@ uv run interface_status_csv.py --env lab.env --output interfaces.csv
 
 The header at the top of each script lists the Python version and packages it
 needs ([PEP 723](https://peps.python.org/pep-0723/) inline script metadata).
-On first run uv installs them, including `pyvelo` from this repository's `main`
-branch, into a cached environment, fetching Python 3.13 if it is not installed.
+On first run uv installs them into a cached environment and fetches Python 3.13
+if needed. Most scripts install `pyvelo` from this repository's `main` branch.
+`get_bgp_neighbors.py` requires the `core` SDK for effective configuration.
+Its header pins a compatible revision for standalone runs. If you run the
+script with Python or use the installed examples package, install `pyvelo`
+from the revision in that header or a compatible `core` revision.
 
 Each script is executable, so `./interface_status_csv.py --env lab.env` works
 too. Run with `python3`, a script re-runs itself under uv when `pyvelo` is not
