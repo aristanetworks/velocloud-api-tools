@@ -218,7 +218,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
         read = read_document(
             root, was, now, ctx=replace(ctx, new_id=ids.record), applied=True
         )
-        held = stated(root, was, now, scope)
+        held = stated(root, was, now, scope, names=ctx.names)
     except DocumentError as error:
         data = {**error.data, "document": "before"}
         raise DocumentError(error.path, error.rule, data) from error
@@ -232,7 +232,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
         root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
     )
     intent = plan_edits(root, base, goal, scope)
-    stating = stated(root, after, now, scope)
+    stating = stated(root, after, now, scope, names=ctx.names)
     keys = _key_sets(root, base, intent, stating)
     if keys:
         intent = (*keys, *plan_edits(root, apply(root, keys, base, scope), goal, scope))

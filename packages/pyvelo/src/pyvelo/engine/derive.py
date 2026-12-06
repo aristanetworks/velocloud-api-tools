@@ -11,7 +11,10 @@ from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.facts import Answer, Facts, answer_of
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
+from pyvelo.engine.names import NameLookup, is_name, resolve_text
+from pyvelo.engine.pairing import key_fields
 from pyvelo.engine.paths import Path
+from pyvelo.engine.places import Place
 from pyvelo.engine.records import Note
 from pyvelo.engine.schema import (
     ENGINE_UNSENT_REF_ROWS,
@@ -27,6 +30,7 @@ from pyvelo.engine.schema import (
     Union,
     schema_of,
 )
+from pyvelo.engine.text import KeyValue
 
 SEGMENTS = "segments"
 SEGMENT_ID_AT = "segment.segmentId"
@@ -74,6 +78,26 @@ def row_type(field: Field) -> str | None:
 def row_kind(field: Field) -> str | None:
     """The enterprise service kind whose logical ID the field's ref row names."""
     return _SERVICE_KINDS.get(row_type(field) or "")
+
+
+def named_ref_key(
+    place: Place, key: KeyValue | None, names: NameLookup | None
+) -> str | None:
+    """Resolve a list selector by its declared service row and loaded names."""
+    if names is None or not isinstance(key, str):
+        return None
+    chains = key_fields(place)
+    if chains is None or len(chains) != 1:
+        return None
+    field = chains[0][-1]
+    service = row_type(field)
+    if service is None or not is_name(field, key):
+        return None
+    try:
+        resolved = resolve_text(field, key, names, (service,))
+    except LookupError:
+        return None
+    return resolved if isinstance(resolved, str) else None
 
 
 @dataclass(frozen=True, slots=True, order=True)

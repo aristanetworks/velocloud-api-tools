@@ -3,6 +3,7 @@ from dataclasses import dataclass, field, replace
 from typing import cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.derive import named_ref_key
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
 from pyvelo.engine.grammar import (
     entry_step,
@@ -24,6 +25,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.names import NameLookup
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -488,6 +490,7 @@ def _diffed_alike(
 class _Walk:
     scope: Scope
     following: bool = True
+    names: NameLookup | None = None
     places: set[Path] = field(default_factory=set[Path])
     items: set[Path] = field(default_factory=set[Path])
     lists: set[Path] = field(default_factory=set[Path])
@@ -718,6 +721,7 @@ class _Walk:
             self.unplaced.add(at.path)
         body = {} if entry.body is None else unparse(entry.body)
         key = key_of(at, body, self.scope) or entry.selector.key
+        key = named_ref_key(at, key, self.names) or key
         step = selector_step(entry.selector.text) if key is None else ItemStep(key)
         path = at.path.child(step)
         self.places.add(path)
@@ -781,9 +785,16 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
     return found
 
 
-def stated(root: Object, document: Json, held: Json, scope: Scope) -> StatedPlaces:
+def stated(
+    root: Object,
+    document: Json,
+    held: Json,
+    scope: Scope,
+    *,
+    names: NameLookup | None = None,
+) -> StatedPlaces:
     """The places a document states over what is held, in the held data's terms."""
-    walk = _Walk(scope)
+    walk = _Walk(scope, names=names)
     walk.fields(root_place(root), parse(root, document, None).body, held)
     return walk.found()
 

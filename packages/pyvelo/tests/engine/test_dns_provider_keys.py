@@ -1,6 +1,8 @@
+import uuid
 from typing import Any, Final, cast
 
 import pytest
+from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Move
@@ -12,6 +14,8 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
+from .test_names import StubLookup, StubTable
+
 FIRST: Final = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SECOND: Final = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 SEGMENT: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -19,6 +23,13 @@ PRIVATE: Final = "deviceSettings:dns:privateProviders"
 BACKUP: Final = "deviceSettings:dns:backupProvider"
 IDS: Final = RowIds(10, 20)
 SCOPE: Final = Scope("edge", "deviceSettings")
+CTX: Final = Context(
+    scope=SCOPE,
+    names=StubLookup(
+        NetworkServiceIdentity("First", uuid.UUID(FIRST), 41, "dns"),
+        tables={NetworkServiceIdentity: StubTable(), SegmentIdentity: StubTable()},
+    ),
+)
 FACTS: Final = Facts(
     segments={0: SegmentFact(30, "Global", SEGMENT)},
     services={FIRST: ServiceFact(41, "dns"), SECOND: ServiceFact(42, "dns")},
@@ -57,13 +68,18 @@ def _stored(arm: str, providers: Json) -> Json:
 
 
 def _plan_document(
-    arm: str, raw: Json, doc: Json, rows: list[Json], *, before: Json = None
+    arm: str,
+    raw: Json,
+    doc: Json,
+    rows: list[Json],
+    *,
+    before: Json = None,
 ) -> RowPlan:
     return plan_row(
         "deviceSettings",
         raw,
         doc,
-        Context(scope=SCOPE),
+        CTX,
         refs={f"deviceSettings:dns:{arm}": rows},
         facts=FACTS,
         send_refs=True,
@@ -315,3 +331,38 @@ def test_an_explicit_legacy_provider_object_replaces_a_stored_list() -> None:
     assert result.rows.removed == {RowKey(BACKUP, SECOND, 0)}
     assert result.refs == {BACKUP: [rows[0]]}
     assert _arm(result, "backupProvider") == {"ref": BACKUP}
+
+
+@pytest.mark.parametrize(
+    "arm", ["primaryProvider", "backupProvider", "privateProviders"]
+)
+@pytest.mark.parametrize("label", [{}, {"name": "First"}], ids=["no-label", "label"])
+def test_replaying_a_named_provider_add_owns_the_saved_id(
+    arm: str, label: dict[str, Json]
+) -> None:
+    ref = f"deviceSettings:dns:{arm}"
+    doc: Json = {
+        "segments": {"Global": {"dns": {arm: {"First": {"_op": "add", **label}}}}}
+    }
+    first = _plan_document(arm, _stored(arm, []), doc, [])
+    assert first.rows.added == {RowKey(ref, FIRST, 0)}
+    assert _arm(first, arm) == [{"ref": ref, "logicalId": FIRST, **label}]
+    rows: list[Json] = [_row(ref, FIRST, 41, "First")]
+    replay = _plan_document(arm, first.payload, {}, rows, before=doc)
+    assert replay.rows.removed == {RowKey(ref, FIRST, 0)}
+    assert _arm(replay, arm) == []
+
+
+def test_a_named_provider_add_refuses_a_direct_duplicate() -> None:
+    doc: Json = {
+        "segments": {"Global": {"dns": {"privateProviders": {"First": {"_op": "add"}}}}}
+    }
+    stored = _stored("privateProviders", [{"ref": PRIVATE, "logicalId": FIRST}])
+    with pytest.raises(DocumentError) as raised:
+        _ = _plan_document(
+            "privateProviders",
+            stored,
+            doc,
+            [_row(PRIVATE, FIRST, 41, "First")],
+        )
+    assert raised.value.rule == "exists"

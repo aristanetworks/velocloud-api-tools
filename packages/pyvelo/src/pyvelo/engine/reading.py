@@ -6,7 +6,7 @@ from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated
-from pyvelo.engine.derive import row_type
+from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
 )
@@ -1899,6 +1899,12 @@ class _Items:
         found = self.find(self.stored, statement.selector)
         if statement.op == "add" and found.by == "label":
             found = Selection(())
+        if self.reader.applied and statement.op == "add" and not found.positions:
+            key = named_ref_key(
+                self.here, statement.selector.key, self.reader.ctx.names
+            )
+            if key is not None:
+                return Selection(self.index.holding(self.stored, key), "key")
         if found.positions or statement.op == "add" or statement.body is None:
             pass
         elif ids := by_lasting_id(
