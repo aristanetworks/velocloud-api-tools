@@ -165,7 +165,9 @@ type Node = Scalar | Opaque | List | Tuple | Map | Union | Object
 
 @dataclass(frozen=True, kw_only=True)
 class _Item:
-    item_annotation: object = dataclasses.field(default=None, compare=False, repr=False)
+    item_annotation: object | None = dataclasses.field(
+        default=None, compare=False, repr=False
+    )
 
     # Item annotations can differ even when their nodes have the same shape.
     # Cache on the individual node to keep those validators independent.
@@ -967,21 +969,25 @@ def _split(tp: object, where: str) -> _Split:
     return _Split(others, nullable, missing)
 
 
+def _contains_model(tp: object) -> bool:
+    if isinstance(tp, type):
+        return issubclass(tp, BaseModel)
+    if isinstance(tp, TypeAliasType):
+        return _contains_model(tp.__value__)
+    if isinstance(tp, NewType):
+        return _contains_model(tp.__supertype__)
+    if get_origin(tp) is Annotated:
+        return _contains_model(get_args(tp)[0])
+    return any(_contains_model(arg) for arg in get_args(tp))
+
+
 def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
     found = _read_shape(tp, where, identity)
-    annotation = tp
-    while isinstance(annotation, TypeAliasType):
-        annotation = annotation.__value__
-    if isinstance(found.node, Scalar | List | Map | Tuple) and (
-        get_origin(annotation) is Annotated
-        or (
-            isinstance(found.node, Scalar)
-            and any(get_origin(arm) is Annotated for arm in union_members(annotation))
-        )
-    ):
-        return found._replace(
-            node=dataclasses.replace(found.node, item_annotation=annotation)
-        )
+    # A model-free item can use its declared type intact, including named
+    # aliases and each branch of a nullable or heterogeneous union. Object
+    # items keep the engine's existing model/dict API.
+    if not isinstance(found.node, Object | Opaque) and not _contains_model(tp):
+        return found._replace(node=dataclasses.replace(found.node, item_annotation=tp))
     return found
 
 
@@ -1002,7 +1008,7 @@ def _read_shape(tp: object, where: str, identity: Identity | None) -> _Read:
     if all(_is_scalar(s) for s in stripped):
         return _Read(Scalar(tuple(stripped)), nullable, missing)
     keyed = identity if isinstance(identity, Keyed) else None
-    variants = tuple(_read_one(other, where, keyed) for other in others)
+    variants = tuple(_read(other, where, keyed).node for other in others)
     return _Read(Union(variants, _tag_of(tp, variants)), nullable, missing)
 
 
@@ -1337,18 +1343,9 @@ def read_item(node: Node, value: Json) -> object:
     return held.value if isinstance(held, Enum) else held
 
 
-def _node_type(node: Node) -> object:
-    source = node.item_annotation
-    if source is None:
-        return _node_shape_type(node)
-    if isinstance(node, Scalar):
-        return source
-    # The collection retains its own constraints. Reconstruct its contents
-    # from nodes so object items keep the engine's existing model/dict API.
-    return Annotated[_node_shape_type(node), *get_args(source)[1:]]
-
-
-def _node_shape_type(node: Node) -> object:
+def _node_type(node: Node) -> object:  # noqa: PLR0911 (one result per node shape)
+    if node.item_annotation is not None:
+        return node.item_annotation
     match node:
         case Scalar(types=types):
             return functools.reduce(operator.or_, types)

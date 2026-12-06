@@ -136,3 +136,38 @@ def test_item_adapters_keep_each_items_constraints_and_skip_stored_conversions()
     with pytest.raises(FieldValueError) as empty:
         item_json(groups.item, [])
     assert empty.value.errors == (((), "too_short"),)
+
+
+type _Nonempty = Annotated[list[int], Field(min_length=1)]
+type _Positive = Annotated[int, Field(gt=0)]
+
+
+class _AliasedItems(VcoModel):
+    nullable: list[_Nonempty | None]
+    mixed: list[_Nonempty | int]
+    scalar: list[_Positive | str]
+
+
+@pytest.mark.parametrize(
+    ("name", "bad"),
+    [("nullable", []), ("mixed", []), ("scalar", -1)],
+)
+def test_item_errors_match_the_model_for_named_types_in_unions(
+    name: str,
+    bad: "Json",
+) -> None:
+    root = schema_of(_AliasedItems)
+    node = root.field(name).node
+    assert isinstance(node, List)
+    raw: dict[str, Json] = {
+        k: [bad] if k == name else [] for k in ("nullable", "mixed", "scalar")
+    }
+    expected = tuple(
+        (location[2:], error) for location, error in check_value(root, raw, None)
+    )
+    assert expected
+    with pytest.raises(FieldValueError) as read:
+        read_item(node.item, bad)
+    with pytest.raises(FieldValueError) as written:
+        item_json(node.item, bad)
+    assert read.value.errors == written.value.errors == expected
