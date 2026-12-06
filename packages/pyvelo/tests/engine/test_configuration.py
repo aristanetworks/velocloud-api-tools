@@ -18,6 +18,8 @@ from pyvelo.core.base import VcoModel
 from pyvelo.engine.annotations import RefersTo
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import document
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json
@@ -112,6 +114,29 @@ def test_an_edge_plan_writes_each_changed_module_once() -> None:
     assert isinstance(data, dict)
     rule = data["segments"][0]["outbound"][0]
     assert rule["loggingEnabled"] is True
+
+
+def test_written_ntp_takeover_sends_the_explicit_false_from_the_original_plan() -> None:
+    module = "deviceSettings"
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope("edge", module)
+    edge: Json = {"vendorExtension": {"revision": 1}}
+    servers: list[Json] = [{"server": "profile.example"}]
+    profile: dict[str, Json] = {
+        module: {"ntp": {"override": True, "enabled": True, "servers": servers}}
+    }
+    expected: Json = {
+        **edge,
+        "ntp": {"override": True, "enabled": False, "servers": servers},
+    }
+    stored: dict[str, Json] = {module: edge}
+    intent: Json = {"ntp": {"enabled": False}}
+    written = document(root, diff(root, edge, expected, scope), edge, scope)
+    for statement in [intent, written]:
+        found = plan(stored, {module: statement}, kind="edge", profile=profile)
+        assert not refusals(found.findings)
+        assert modules_of(found) == [module]
+        (step,) = flat(found)
+        assert step.data == expected
 
 
 def test_a_profile_plan_adds_the_segment_to_all_three_modules() -> None:
