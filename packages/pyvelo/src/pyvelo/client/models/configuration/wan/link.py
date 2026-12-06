@@ -44,6 +44,7 @@ class WanLinkCos(VcoModel):
         list[WanLinkCosEntry],
         KeyField("name", alt="id", renames=True),
         rules.Provides("link_class", key="id"),
+        rules.Provides("link_class", key="id", under="internalId"),
     ] = Field(default_factory=list)
 
 
