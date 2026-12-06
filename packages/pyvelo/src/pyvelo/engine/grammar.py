@@ -87,7 +87,7 @@ def selects_items(node: Union, picked: Place | None, value: dict[str, Json]) -> 
         picked is not None
         and isinstance(picked.node, Object)
         and any(isinstance(v, List) for v in node.variants)
-        and any(picked.node.by_key(key) is None for key in value)
+        and (not value or any(picked.node.by_key(key) is None for key in value))
     )
 
 

@@ -10,6 +10,7 @@ from pyvelo.engine.grammar import (
     keyed,
     parse,
     selector_step,
+    selects_items,
     unparse,
     wire_json,
 )
@@ -408,11 +409,21 @@ def _created(statement: Statement, held: Value) -> bool:
 
 
 def _kind(place: Place, statement: Statement, held: Value) -> Node | None:
-    if not isinstance(place.node, Union) or not is_dict(held):
+    if not isinstance(place.node, Union):
         return None
     value = unparse(statement)
-    moved = kind_change(place, value, held) if is_dict(value) else None
-    found = variant(place, held) if moved is None else moved
+    if is_list(held) and is_dict(value):
+        picked = variant(place, value)
+        if picked is None or not isinstance(picked.node, Object):
+            return None
+        found = (
+            variant(place, held) if selects_items(place.node, picked, value) else picked
+        )
+    elif is_dict(held):
+        moved = kind_change(place, value, held) if is_dict(value) else None
+        found = variant(place, held) if moved is None else moved
+    else:
+        return None
     return None if found is None else found.node
 
 

@@ -267,22 +267,51 @@ def test_editing_a_provider_label_keeps_both_associations_readable() -> None:
     assert replay.refs == {PRIVATE: [rows[1]]}
 
 
-def test_omitting_dns_removes_a_stated_list_provider_and_its_association() -> None:
-    primary = "deviceSettings:dns:primaryProvider"
+@pytest.mark.parametrize(
+    "arm", ["primaryProvider", "backupProvider", "privateProviders"]
+)
+@pytest.mark.parametrize("after_provider", [None, {}], ids=["omitted", "empty"])
+@pytest.mark.parametrize(
+    "provider_statement",
+    [[{"service": FIRST}], {FIRST: {}}, {"First": {}}],
+    ids=["list", "logical-id-selector", "name-selector"],
+)
+def test_omitting_dns_removes_a_stated_list_provider_and_its_association(
+    arm: str, provider_statement: Json, after_provider: Json
+) -> None:
+    ref = f"deviceSettings:dns:{arm}"
     stored = _stored(
-        "primaryProvider",
-        [{"ref": primary, "logicalId": FIRST}, {"ref": primary, "logicalId": SECOND}],
+        arm,
+        [
+            {"ref": ref, "name": "First", "logicalId": FIRST},
+            {"ref": ref, "name": "Second", "logicalId": SECOND},
+        ],
     )
-    before: Json = {
-        "segments": {"Global": {"dns": {"primaryProvider": [{"service": FIRST}]}}}
-    }
-    rows: list[Json] = [
-        _row(primary, FIRST, 41, "First"),
-        _row(primary, SECOND, 42, "Second"),
-    ]
-    result = _plan_document("primaryProvider", stored, {}, rows, before=before)
-    assert result.rows.removed == {RowKey(primary, FIRST, 0)}
-    assert result.refs == {primary: [rows[1]]}
+    before: Json = {"segments": {"Global": {"dns": {arm: provider_statement}}}}
+    rows: list[Json] = [_row(ref, FIRST, 41, "First"), _row(ref, SECOND, 42, "Second")]
+    after: Json = (
+        {}
+        if after_provider is None
+        else {"segments": {"Global": {"dns": {arm: after_provider}}}}
+    )
+    result = _plan_document(arm, stored, after, rows, before=before)
+    assert result.rows.removed == {RowKey(ref, FIRST, 0)}
+    assert result.refs == {ref: [rows[1]]}
     assert result.payload == _stored(
-        "primaryProvider", [{"ref": primary, "logicalId": SECOND}]
+        arm, [{"ref": ref, "name": "Second", "logicalId": SECOND}]
     )
+
+
+def test_an_explicit_legacy_provider_object_replaces_a_stored_list() -> None:
+    rows: list[Json] = [
+        _row(BACKUP, FIRST, 41, "First"),
+        _row(BACKUP, SECOND, 42, "Second"),
+    ]
+    stored: Json = [
+        {"ref": BACKUP, "logicalId": FIRST},
+        {"ref": BACKUP, "logicalId": SECOND},
+    ]
+    result = _plan("backupProvider", stored, {"service": FIRST}, rows)
+    assert result.rows.removed == {RowKey(BACKUP, SECOND, 0)}
+    assert result.refs == {BACKUP: [rows[0]]}
+    assert _arm(result, "backupProvider") == {"ref": BACKUP}
