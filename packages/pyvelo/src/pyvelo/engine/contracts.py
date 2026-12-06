@@ -213,6 +213,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         sent = _sent_rows(rows, rows_read, keyed, facts, ids, send=send)
     findings = (
         *(of_note(UNIT, note) for note in (*reading.notes, *rows.findings)),
+        *rows.refused,
         *(_repeated(key) for key in repeated),
         *sent.refused,
     )

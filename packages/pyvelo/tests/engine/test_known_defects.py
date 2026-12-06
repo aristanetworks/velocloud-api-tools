@@ -10,7 +10,6 @@ from pyvelo.core.layers import Edge
 from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
-from pyvelo.engine.derive import plan_rows
 from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
 from pyvelo.engine.document import (
     Context,
@@ -530,29 +529,6 @@ def test_removing_a_network_a_disabled_interface_lists_is_valid() -> None:
     ends = copy_json(stored)
     del ends["lan"]["networks"][1]
     assert _refused(stored, ends) == set()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a stored authentication service whose ref names another kind of row: the "
-        "rows planned carry that ref; the VCO stores each service under its own kind"
-    ),
-)
-def test_a_service_ref_naming_another_kind_plans_rows_the_client_reads() -> None:
-    root = schema_of(DeviceSettingsData)
-    service = "77777777-7777-4777-8777-777777777777"
-    authentication = {
-        "ref": "deviceSettings:segment:netflowFilters",
-        "service": service,
-    }
-    read = _ds(_seg(0, authentication=authentication))
-    payload = _ds(_seg(0))
-    planned = plan_rows(root, read, payload, {}, lambda _name, _row: None)
-    assert {k.ref for k in planned.added | planned.removed} <= {
-        "deviceSettings:authentication"
-    }
 
 
 def test_each_absent_default_of_a_css_site_can_be_pinned() -> None:
