@@ -306,6 +306,22 @@ def _children(node: Node) -> tuple[Node, ...]:
             return ()
 
 
+def any_below(node: Node, hit: Callable[[Node], bool]) -> bool:
+    """Whether *hit* matches *node* or any node below it."""
+
+    def visit(current: Node, active: frozenset[type[BaseModel]]) -> bool:
+        if not isinstance(current, Object):
+            return hit(current) or any(
+                visit(child, active) for child in _children(current)
+            )
+        if current.cls in active:
+            return False
+        inner = active | {current.cls}
+        return hit(current) or any(visit(field.node, inner) for field in current.fields)
+
+    return visit(node, frozenset())
+
+
 def _carries(found: Field, kinds: tuple[type, ...]) -> bool:
     return any(isinstance(a, kinds) for a in found.annotations)
 
@@ -329,23 +345,18 @@ def fields_reaching(node: Object, kinds: tuple[type, ...]) -> tuple[Field, ...]:
     return tuple(f for f in node.fields if _carries(f, kinds) or reaches(f.node, kinds))
 
 
-def _required_items(node: Node, seen: frozenset[type]) -> bool:
-    if isinstance(node, List) and isinstance(node.identity, Positional):
-        objects = node_objects(node.item)
-        if any(f.required for obj in objects for f in obj.fields):
-            return True
-    if not isinstance(node, Object):
-        return any(_required_items(n, seen) for n in _children(node))
-    if node.cls in seen:
-        return False
-    inner = seen | {node.cls}
-    return any(_required_items(f.node, inner) for f in node.fields)
+def _has_required_items(node: Node) -> bool:
+    return (
+        isinstance(node, List)
+        and isinstance(node.identity, Positional)
+        and any(f.required for obj in node_objects(node.item) for f in obj.fields)
+    )
 
 
 @functools.cache
 def required_items_below(node: Node) -> bool:
     """Whether a positional list of items with required fields is at or below *node*."""
-    return _required_items(node, frozenset())
+    return any_below(node, _has_required_items)
 
 
 @functools.cache

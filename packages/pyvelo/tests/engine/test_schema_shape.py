@@ -44,6 +44,7 @@ from pyvelo.engine.schema import (
     Tuple,
     Union,
     Whole,
+    any_below,
     schema_of,
 )
 
@@ -88,6 +89,23 @@ class _Shapes(VcoModel):
 
 class _Bad(VcoModel):
     bad: Generic[int]
+
+
+class _Recursive(VcoModel):
+    child: "_Recursive | None" = None
+
+
+def test_any_below_stops_at_a_cycle() -> None:
+    assert not any_below(schema_of(_Recursive), lambda _: False)
+
+
+def test_any_below_finds_a_node_below_container_variants() -> None:
+    target = Scalar((Literal["a"],))
+    variants = Union((schema_of(_Recursive), schema_of(_A)), tag=None)
+    root = Tuple((List(Map(Scalar((str,)), variants), Whole()),))
+
+    assert any_below(root, lambda node: node is root)
+    assert any_below(root, lambda node: node == target)
 
 
 def test_layers_share_one_schema() -> None:
