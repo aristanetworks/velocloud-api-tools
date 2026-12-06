@@ -32,7 +32,7 @@ from .common import (
 from .scheduler import QosSettings
 
 _VLAN = rules.RefersTo("vlan", none=(-1,))
-_INTERFACE = rules.RefersTo("interface", none=("",))
+_INTERFACE = rules.RefersTo("interface", none=("",), per_segment=True)
 
 
 def _subnet_mask_normalizer(v: Any) -> Any:
@@ -180,7 +180,9 @@ class RouteConfig(VcoModel):
 class RouteAction(VcoModel):
     interface: Annotated[
         str,
-        rules.RefersTo("interface", none=("auto", ""), beside="subinterfaceId"),
+        rules.RefersTo(
+            "interface", none=("auto", ""), beside="subinterfaceId", per_segment=True
+        ),
     ] = "auto"
     subinterface_id: int = -1
     link_internal_logical_id: uuid.UUID | Literal["auto"] = "auto"

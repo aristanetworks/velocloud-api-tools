@@ -1,6 +1,6 @@
 """One configuration's plan: each module's document read, judged and scheduled."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
@@ -16,11 +16,18 @@ from pyvelo.engine.contracts import (
 from pyvelo.engine.derive import RowKey, key_of_facts, with_row_values
 from pyvelo.engine.diff import Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
-from pyvelo.engine.effective import edge_sets
+from pyvelo.engine.effective import edge_sets, effective
 from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
-from pyvelo.engine.inventory import block_view, port_members
+from pyvelo.engine.inventory import (
+    LAN,
+    ROUTED,
+    block_view,
+    lag_slaves,
+    network_interfaces,
+    port_members,
+)
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -45,11 +52,20 @@ from pyvelo.engine.segments import (
     segment_id,
     shared_segments,
 )
-from pyvelo.engine.stated import stated
-from pyvelo.engine.validate import Sets, provided, violations
+from pyvelo.engine.stated import StatedPlaces, stated
+from pyvelo.engine.validate import (
+    Sets,
+    composed_violations,
+    provided,
+    segment_reference_violations,
+    violations,
+)
 from pyvelo.engine.validate import judge as judged
 
 DEVICE_SETTINGS: Final = "deviceSettings"
+_NETWORKS: Final = "networks"
+_INTERFACES: Final = "interfaces"
+_SLAVE: Final = "slave"
 ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
@@ -158,6 +174,82 @@ def judge_save(  # noqa: PLR0913 (the edge's profile and model decide what it ru
     return tuple(found)
 
 
+def _judge_segment_selectors(
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    layer: Literal["edge", "profile"],
+    before: Sets,
+    after: Sets,
+) -> tuple[Finding, ...]:
+    found: list[Finding] = []
+    for module, value in stored.items():
+        root, scope = _root(module), Scope(layer, module)
+        old = segment_reference_violations(root, value, scope, before)
+        new = segment_reference_violations(root, ends.get(module, value), scope, after)
+        found.extend(judged(_unit_path(module), old, new))
+    return tuple(found)
+
+
+def judge_composed(
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    profile: Mapping[str, Json] | None,
+    profile_end: Mapping[str, Json] | None,
+    model: str | None,
+) -> tuple[Finding, ...]:
+    """Judge the effective settings and both layers' segment selectors."""
+    root = _root(DEVICE_SETTINGS)
+    held = stored[DEVICE_SETTINGS]
+    inherited = (profile or {}).get(DEVICE_SETTINGS)
+    inherited_end = (profile_end or {}).get(DEVICE_SETTINGS)
+    before = effective(root, held, inherited, model).value
+    end = ends.get(DEVICE_SETTINGS, held)
+    unchanged = (held, inherited) == (end, inherited_end)
+    after = before if unchanged else effective(root, end, inherited_end, model).value
+    was = running_sets(stored, profile, model)
+    now = was if unchanged else running_sets({**stored, **ends}, profile_end, model)
+    return (
+        *_judge_segment_selectors(stored, ends, "edge", was, now),
+        *_judge_segment_selectors(
+            profile or {}, profile_end or {}, "profile", was, now
+        ),
+        *_judge_composed_rules(stored, ends, before, after, (inherited, inherited_end)),
+    )
+
+
+def _judge_composed_rules(
+    stored: Mapping[str, Json],
+    ends: Mapping[str, Json],
+    before: Json,
+    after: Json,
+    profiles: tuple[Json, Json],
+) -> tuple[Finding, ...]:
+    inherited, inherited_end = profiles
+    broken = composed_violations(before, profile=inherited)
+    found = judged(
+        _unit_path(DEVICE_SETTINGS),
+        broken,
+        broken
+        if (before, inherited) == (after, inherited_end)
+        else composed_violations(after, profile=inherited_end),
+    )
+    firewall = stored.get("firewall")
+    firewall_end = ends.get("firewall", firewall)
+    if not is_dict(firewall_end):
+        return found
+    broken = composed_violations(before, firewall=firewall) if is_dict(firewall) else ()
+    return (
+        *found,
+        *judged(
+            _unit_path("firewall"),
+            broken,
+            broken
+            if (before, firewall) == (after, firewall_end)
+            else composed_violations(after, firewall=firewall_end),
+        ),
+    )
+
+
 @dataclass(slots=True)
 class _Planning:
     kind: Literal["edge", "profile"]
@@ -214,6 +306,14 @@ class _Planning:
         shared, found = shared_segments(payloads, stored, Scope(self.kind))
         self.findings.extend(found)
         extra: dict[str, list[Edit]] = {m: list(e) for m, e in shared.items()}
+        settings = payloads.get(DEVICE_SETTINGS, ABSENT)
+        lists = self.derive(settings)
+        if is_dict(settings):
+            lists.extend(
+                _netflow_disabled(stored.get(DEVICE_SETTINGS), settings, self.kind)
+            )
+        if lists:
+            extra.setdefault(DEVICE_SETTINGS, []).extend(lists)
         if self.kind != "edge":
             return extra
         for module, payload in payloads.items():
@@ -238,6 +338,43 @@ class _Planning:
                 )
                 extra.setdefault(module, []).extend((*start, *added))
         return extra
+
+    def runs(self, payload: dict[str, Json]) -> Json:
+        """The device settings this configuration runs, an edge's as it composes."""
+        if self.kind != "edge":
+            return payload
+        held = self.profile.get(DEVICE_SETTINGS) if self.loaded else None
+        model = self.facts.models.get(self.configuration_id)
+        return effective(_root(DEVICE_SETTINGS), payload, held, model).value
+
+    def derive(self, payload: Value) -> list[Edit]:
+        """The written device settings' fields the VCO derives from the rest."""
+        unit = self.units.get(DEVICE_SETTINGS)
+        if unit is None or not is_dict(payload):
+            return []
+        if payload == self.bases.get(DEVICE_SETTINGS, unit.raw):
+            return []
+        ran = self.runs(payload)
+        places: StatedPlaces | None = None
+        edits: list[Edit] = []
+        for item, path, have, want, refusal in (
+            *_network_lists(payload, ran),
+            *_slave_flags(payload, ran),
+        ):
+            if places is None:
+                places = stated(
+                    _root(DEVICE_SETTINGS),
+                    self.documents.get(DEVICE_SETTINGS, {}),
+                    unit.raw,
+                    Scope(self.kind, DEVICE_SETTINGS),
+                )
+            if path in places.places or (
+                item in places.new_items and not isinstance(have, Absent)
+            ):
+                self.findings.append(refusal)
+            else:
+                edits.append(Set(path, have, want))
+        return edits
 
     def judge(self, payloads: Mapping[str, Json]) -> None:
         stored = {m: u.raw for m, u in self.units.items()}
@@ -306,6 +443,91 @@ class _Planning:
         return list(plan_edits(root, payload, reading, ctx.scope))
 
 
+type _Derived = tuple[Path, Path, Value, Value, Finding]
+
+
+def _network_lists(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
+    """Each written network's interface list as the VCO rebuilds it."""
+    lan = payload.get(LAN)
+    networks = lan.get(_NETWORKS) if is_dict(lan) else None
+    ports = ran.get(LAN) if is_dict(ran) else None
+    held = ports.get(_INTERFACES) if is_dict(ports) else None
+    if not is_list(networks) or not is_list(held) or not held:
+        return
+    wanted = network_interfaces(ports)
+    for network in networks:
+        if not is_dict(network) or network.get("disabled") is True:
+            continue
+        vlan = network.get("vlanId")
+        if type(vlan) is not int:
+            continue
+        want: list[Json] = list(wanted.get(vlan, []))
+        have = network.get(_INTERFACES, ABSENT)
+        if have != want:
+            item = Path((FieldStep(LAN), FieldStep(_NETWORKS), ItemStep(vlan)))
+            path = item.child(FieldStep(_INTERFACES))
+            yield item, path, have, want, _list_stated(path, vlan, want, have)
+
+
+def _slave_flags(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
+    """Each written port's ``slave`` flag as the LAGs it runs set it."""
+    rows = payload.get(ROUTED)
+    if not is_list(rows):
+        return
+    members = lag_slaves(ran)
+    for row in rows:
+        name = row.get("name") if is_dict(row) else None
+        if not is_dict(row) or not isinstance(name, str):
+            continue
+        have = row.get(_SLAVE, ABSENT)
+        want: Value = True if name in members else have
+        if have is True and name not in members:
+            want = False
+        if have != want:
+            item = Path((FieldStep(ROUTED), ItemStep(name)))
+            path = item.child(FieldStep(_SLAVE))
+            yield item, path, have, want, _slave_stated(path, name, members.get(name))
+
+
+def _list_stated(path: Path, vlan: int, ports: list[Json], stated: Value) -> Finding:
+    given = list(stated) if is_list(stated) else []
+    extra = ", ".join(str(p) for p in given if p not in ports) or "none"
+    missing = ", ".join(str(p) for p in ports if p not in given) or "none"
+    why = (
+        "the VCO rebuilds a network's interface list from its ports' VLANs on every "
+        f"write, so a stated list that differs is overwritten without notice; on "
+        f"VLAN {vlan} the stated ports not on it are {extra} and the ports missing "
+        f"from the list are {missing}; leave the list out, or change the VLANs "
+        "of the ports instead"
+    )
+    data: dict[str, Json] = {"ports": ports, "why": why}
+    return Finding(
+        _unit_path(DEVICE_SETTINGS),
+        path,
+        "network_interfaces_follow_ports",
+        "refusal",
+        data,
+    )
+
+
+def _slave_stated(path: Path, port: str, lag: str | None) -> Finding:
+    held = f"a member of {lag}" if lag else "not in any LAG"
+    why = (
+        "the VCO sets a port's slave flag from the LAGs' slaveInterfaces on every "
+        f"write, so a stated flag that differs is overwritten without notice; "
+        f"{port} is {held}; leave the flag out, or add or remove {port} in a LAG's "
+        "slaveInterfaces instead"
+    )
+    data: dict[str, Json] = {"port": port, "why": why}
+    return Finding(
+        _unit_path(DEVICE_SETTINGS),
+        path,
+        "slave_follows_lag_members",
+        "refusal",
+        data,
+    )
+
+
 def _bases(
     kind: str, units: Mapping[str, Unit], profile: Mapping[str, Json]
 ) -> dict[str, Json]:
@@ -321,6 +543,48 @@ def _bases(
         if added:
             found[module] = apply(_root(module), added, empty, Scope("edge", module))
     return found
+
+
+def _netflow_disabled(
+    stored: Json, settings: dict[str, Json], kind: Literal["edge", "profile"]
+) -> tuple[Edit, ...]:
+    before = _segment_netflow(stored)
+    segments = settings.get(SEGMENTS)
+    if not before or not is_list(segments):
+        return ()
+    after: list[Json] = []
+    for entry in segments:
+        netflow = entry.get("netflow") if is_dict(entry) else None
+        if (
+            is_dict(entry)
+            and is_dict(netflow)
+            and netflow.get("enabled") is True
+            and not netflow.get("collectors")
+            and segment_id(entry) in before
+        ):
+            after.append({**entry, "netflow": {**netflow, "enabled": False}})
+        else:
+            after.append(entry)
+    return diff(
+        _root(DEVICE_SETTINGS),
+        settings,
+        {**settings, SEGMENTS: after},
+        Scope(kind, DEVICE_SETTINGS),
+    )
+
+
+def _segment_netflow(settings: Json) -> frozenset[int | None]:
+    segments = settings.get(SEGMENTS) if is_dict(settings) else None
+    if not is_list(segments):
+        return frozenset()
+    return frozenset(
+        number
+        for entry in segments
+        if is_dict(entry)
+        and isinstance(number := segment_id(entry), int)
+        and is_dict(netflow := entry.get("netflow"))
+        and netflow.get("collectors")
+    )
 
 
 def _conditional_backhaul(settings: Json) -> dict[int, bool]:
@@ -547,6 +811,7 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     reads: Mapping[str, RowRead] | None = None,
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
+    defer_composed: bool = False,
 ) -> Prepared | Plan:
     """What *units* need to reach their *documents*, or the plan that refuses them."""
     stored_sets: Sets | None = None
@@ -589,6 +854,14 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     roles = _roles(planning, payloads, stored_roles, in_use)
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings), ends=payloads)
+    if kind == "edge" and not defer_composed and DEVICE_SETTINGS in units:
+        stored = {module: unit.raw for module, unit in units.items()}
+        findings = judge_composed(
+            stored, payloads, profile, profile, facts.models.get(configuration_id)
+        )
+        planning.findings.extend(findings)
+        if refusals(findings):
+            return Plan((), tuple(planning.findings), ends=payloads)
     pending, records = _records(planning, rows, roles, stored_roles)
     return Prepared(
         pending,

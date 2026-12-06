@@ -7,7 +7,7 @@ from typing import Final, Protocol, cast
 from pyvelo.engine.annotations import Requires, SegmentBinding
 from pyvelo.engine.contracts import role_call
 from pyvelo.engine.derive import ROW_ANNOTATIONS, row_kind
-from pyvelo.engine.diff import Edit
+from pyvelo.engine.diff import Edit, Set
 from pyvelo.engine.effective import VIEWED, running_providers
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.jobs import (
@@ -67,6 +67,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.segments import SEGMENTS, segment_id, segment_numbers
 from pyvelo.engine.text import KeyValue
 from pyvelo.engine.validate import Located, located
+from pyvelo.engine.writing import within
 
 BINDINGS: Final = frozenset({"$item", "$value", "$segment", "$config"})
 DEVICE_SETTINGS: Final = "deviceSettings"
@@ -258,6 +259,11 @@ class SegmentNamed:
     segment: int
 
 
+@dataclass(frozen=True, slots=True)
+class HaOff:
+    configuration: int | None
+
+
 type Fact = (
     SetMember
     | SegmentOn
@@ -269,6 +275,7 @@ type Fact = (
     | NameFree
     | ProfileKnown
     | SegmentNamed
+    | HaOff
 )
 
 
@@ -323,6 +330,8 @@ def shown(fact: Fact) -> str:  # noqa: PLR0911 (one case per fact kind)
             return f"edges[{fact.name}]"
         case Unbound():
             return fact.template
+        case HaOff(configuration=config):
+            return f"configurations[{config}].deviceSettings.ha disabled"
         case ObjectKnown() | NameFree() | ProfileKnown() | SegmentNamed():
             return _enterprise_shown(fact)
 
@@ -348,6 +357,8 @@ def fact_order(fact: Fact) -> tuple[int, str]:  # noqa: PLR0911 (one case per fa
             return (4, repr(held))
         case Unbound():
             return (5, repr((fact.template, fact.binding, fact.path)))
+        case HaOff(configuration=config):
+            return (10, repr((config,)))
         case ObjectKnown() | NameFree() | ProfileKnown() | SegmentNamed():
             return _enterprise_order(fact)
 
@@ -1074,6 +1085,58 @@ def _unassigned(
     return tuple(found)
 
 
+_HA_ENABLED = Path((FieldStep("ha"), FieldStep("enabled")))
+_HA_INTERFACE = Path((FieldStep("ha"), FieldStep("interface")))
+
+
+def _ha(value: Json) -> dict[str, Json]:
+    held = value.get("ha") if is_dict(value) else None
+    return held if is_dict(held) else {}
+
+
+def _ha_change(
+    jobs: list[EditJob[Edit | RoleEdit, Fact]], settings: Ends, config: int | None
+) -> None:
+    old, new = _ha(settings.start), _ha(settings.end)
+    target = DEVICE_SETTINGS
+    if (
+        old.get("enabled") is not True
+        or old.get("interface", "GE1") == new.get("interface", "GE1")
+        or not new
+    ):
+        return
+    interface = next(
+        (
+            at
+            for at, job in enumerate(jobs)
+            if job.job.target == target and within(_HA_INTERFACE, job.path)
+        ),
+        None,
+    )
+    if interface is None:
+        return
+    gate = HaOff(config)
+    for at, job in enumerate(jobs):
+        if job.job.target != target:
+            continue
+        requirements = (*job.job.needs_before, gate)
+        extra = (
+            (Set(_HA_ENABLED, before=False, after=True),)
+            if at == interface and new.get("enabled") is True
+            else ()
+        )
+        jobs[at] = replace(
+            job, job=replace(job.job, needs_before=requirements), extra=extra
+        )
+    jobs.append(
+        EditJob(
+            Set(_HA_ENABLED, before=True, after=False),
+            _HA_ENABLED,
+            Job(target, creates=frozenset({gate})),
+        )
+    )
+
+
 def jobs_of(
     pending: Mapping[str, tuple[Edit, ...]],
     roles: Sequence[RoleEdit],
@@ -1109,6 +1172,8 @@ def jobs_of(
     ]
     placed, unplaced = _placed_in_items(edited.jobs, edited.unplaced)
     every.extend(EditJob(job.edit, job.path, job.job) for job in placed)
+    if state.layer == "edge" and DEVICE_SETTINGS in ends:
+        _ha_change(every, ends[DEVICE_SETTINGS], config)
     made = Jobs(
         tuple(every),
         start,
@@ -1180,7 +1245,7 @@ class _Addressed:
     def jobs(self, made: Jobs) -> Jobs:
         start = made.start
         return Jobs(
-            tuple(EditJob(j.edit, j.path, self.job(j.job)) for j in made.jobs),
+            tuple(replace(j, job=self.job(j.job)) for j in made.jobs),
             Start(start.exists, self.pointers(start.pointers), start.call_targets),
             {self.target(m): ends for m, ends in made.ends.items()},
             made.config,

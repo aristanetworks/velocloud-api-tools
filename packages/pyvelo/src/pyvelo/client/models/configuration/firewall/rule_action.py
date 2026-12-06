@@ -24,7 +24,13 @@ class InboundRuleAction(VcoModel):
     type_: Annotated[FirewallInboundRuleActionType, Alias("type")]
     nat: InboundNatSettings | MISSING = MISSING
     interface: Annotated[
-        str | MISSING, rules.RefersTo("interface", beside="subinterfaceId")
+        str | MISSING,
+        rules.RefersTo(
+            "interface",
+            beside="subinterfaceId",
+            segment_at="segmentId",
+            per_segment=True,
+        ),
     ] = MISSING
     segment_id: Annotated[int | MISSING, rules.RefersTo("segment")] = MISSING
     subinterface_id: int | MISSING = MISSING

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
 
-from pyvelo.engine import layers
+from pyvelo.engine import layers, schema
 from pyvelo.engine.annotations import (
     Check,
     FixedList,
@@ -70,6 +70,7 @@ type Sets = Mapping[SetKey, frozenset[Member]]
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
 PORT: Final = "port"
+LAG_MEMBER: Final = "lag_member"
 RULE_REPAIRS: Final = ("deviceSettings",)
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
 _MARKS: Final = (
@@ -616,7 +617,9 @@ class _Walk:
         within: _Within,
     ) -> None:
         segment = within.segment
-        if refers.scope == "segment" and refers.segment_at is not None:
+        if (
+            refers.scope == "segment" or refers.per_segment
+        ) and refers.segment_at is not None:
             segment = _segment_at(refers.segment_at, within)
             if segment is None:
                 return
@@ -735,6 +738,10 @@ class _Walk:
         if provides.under is not None and parent is None:
             return
         for here, item, step in items:
+            if provides.skip is not None and provides.skip(
+                item, held, self.scope.layer
+            ):
+                continue
             segment = self.provided_segment(provides, item, within)
             if provides.scope == "segment" and segment is None:
                 continue
@@ -794,6 +801,37 @@ class _Walk:
                     data: dict[str, Json] = {"key": _key_json(key), "field": changed}
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
 
+    def segment_references(self, sets: Sets) -> tuple[Violation, ...]:
+        membership: dict[tuple[str, Member], set[int]] = {}
+        for (key, segment), members in sets.items():
+            if segment is not None:
+                for member in members:
+                    membership.setdefault((key, member), set()).add(segment)
+        found: list[Violation] = []
+        for pending in self.pending:
+            number = pending.segment
+            refers = pending.refers
+            member = _member(pending.value)
+            if not refers.per_segment or number is None or member is None:
+                continue
+            segments = membership.get((refers.set, member))
+            if not segments or number in segments:
+                continue
+            data: dict[str, Json] = {
+                "set": refers.set,
+                "value": pending.value,
+                "segment": number,
+                "interface_segments": list[Json](sorted(segments)),
+                "why": (
+                    f"{pending.value} does not serve segment {number}. "
+                    "Choose an interface that serves it."
+                ),
+            }
+            found.append(
+                Violation(_path(pending.trail), "reference_wrong_segment", data)
+            )
+        return tuple(found)
+
     def references(self, sets: Sets, given: Sets, *, whole: bool) -> None:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
@@ -807,14 +845,34 @@ class _Walk:
             held = sets.get((refers.set, segment), frozenset())
             if member is None or member not in held:
                 data: dict[str, Json] = {"set": refers.set, "value": pending.value}
+                rule = "reference_unknown"
+                lag = _lag_of(sets, member) if refers.set == "interface" else None
+                if lag is not None:
+                    rule = "lag_member_named"
+                    data["lag"] = lag
+                    data["why"] = (
+                        f"{pending.value} is a member of {lag}, and the VCO does not "
+                        "match a rule naming a port inside a LAG; name "
+                        f"{lag} instead"
+                    )
                 self.found.append(
                     Violation(
                         _path(pending.trail),
-                        "reference_unknown",
+                        rule,
                         data,
                         refused_if_stated=refers.refused_if_stated,
                     )
                 )
+
+
+def _lag_of(sets: Sets, member: Member | None) -> str | None:
+    if not isinstance(member, str):
+        return None
+    for held in sets.get((LAG_MEMBER, None), frozenset()):
+        lag, _, port = str(held).partition(":")
+        if port == member:
+            return lag.upper()
+    return None
 
 
 def _walked(
@@ -970,3 +1028,31 @@ def judge(
         )
         for v in after
     )
+
+
+def composed_violations(
+    value: Json, *, profile: Json = None, firewall: Json = None
+) -> tuple[Violation, ...]:
+    """The declared rules broken by the effective device settings."""
+    if firewall is None:
+        broken = (
+            *(check(value) for check in schema.COMPOSED_EDGE_CHECKS),
+            *(check(value, profile) for check in schema.COMPOSED_PROFILE_CHECKS),
+        )
+    else:
+        broken = tuple(
+            check(value, firewall) for check in schema.COMPOSED_FIREWALL_CHECKS
+        )
+    found = {
+        (rule, _data_text(data)): Violation(Path(), rule, data)
+        for results in broken
+        for rule, data in results
+    }
+    return tuple(found[key] for key in sorted(found))
+
+
+def segment_reference_violations(
+    root: Object, value: Json, scope: Scope, sets: Sets
+) -> tuple[Violation, ...]:
+    """The references an inherited rule places on a different segment."""
+    return _walked(root, value, scope).segment_references(sets)

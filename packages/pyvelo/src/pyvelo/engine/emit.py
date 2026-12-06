@@ -41,6 +41,7 @@ from pyvelo.engine.places import Layer
 from pyvelo.engine.requires import (
     DEVICE_SETTINGS,
     Fact,
+    HaOff,
     HubListed,
     RoleEnabled,
     Unassigned,
@@ -230,6 +231,7 @@ class _Item:
     call: CallStep | None = None
     edits: tuple[Edit, ...] = ()
     object: ObjectStep | CreateStep | None = None
+    staging: bool = False
 
 
 def _sequence(ties: Sequence[_Tie], pairs: Collection[tuple[int, int]]) -> list[int]:
@@ -322,13 +324,21 @@ class _Emitter:
         if module in self.objects:
             return self.object_item(module, jobs)
         first, read, name = self.order[module]
-        edits = tuple(cast("Edit", self.jobs[i].edit) for i in jobs)
+        edits = tuple(
+            edit
+            for i in jobs
+            for edit in (cast("Edit", self.jobs[i].edit), *self.jobs[i].extra)
+        )
+        staging = any(
+            isinstance(fact, HaOff) for i in jobs for fact in self.jobs[i].job.creates
+        )
         return _Item(
             module,
             (1, first, read, name, 0, 0, ""),
             (module,),
             tuple(jobs),
             edits=edits,
+            staging=staging,
         )
 
     def send(self, sending: Sequence[int]) -> tuple[SaveStep, ...]:
@@ -414,7 +424,11 @@ class _Emitter:
                     if changed
                     else self.since.get(item.target)
                 )
-                step = self.bound(self.write(item.target, item.edits, waiting, since))
+                step = self.bound(
+                    self.write(
+                        item.target, item.edits, waiting, since, staging=item.staging
+                    )
+                )
                 fresh[item.target] = []
             for target in self.changes(item.target):
                 fresh.setdefault(target, []).append(place)
@@ -469,6 +483,8 @@ class _Emitter:
         edits: Sequence[Edit],
         waiting: frozenset[RoleKey],
         since: tuple[int, ...] | None,
+        *,
+        staging: bool = False,
     ) -> ModuleStep:
         record = record_of(self.units.get(module))
         target = self.target(module)
@@ -485,7 +501,7 @@ class _Emitter:
             if not since
             else placeholder("version", *since)
         )
-        refs = _refs(record.get("refs"), self.answered, waiting)
+        refs = None if staging else _refs(record.get("refs"), self.answered, waiting)
         self.units[module] = {**record, "data": data}
         self.written.add(module)
         if insert:

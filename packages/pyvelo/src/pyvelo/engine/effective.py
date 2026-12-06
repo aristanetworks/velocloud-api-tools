@@ -19,7 +19,7 @@ from pyvelo.engine.effective_base import (
 )
 from pyvelo.engine.effective_bgp import AGGREGATION, BGP, bgp, route_maps
 from pyvelo.engine.effective_routed import SUBS, matched_block, routed
-from pyvelo.engine.inventory import LAN, MODELS, ROUTED, block_view
+from pyvelo.engine.inventory import LAN, MODELS, ROUTED, block_view, interface_segments
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -37,7 +37,9 @@ from pyvelo.engine.validate import Located, Member, SetKey, Sets, located, provi
 
 _SCOPE = Scope("edge", "deviceSettings")
 _PROFILE = Scope("profile", "deviceSettings")
-VIEWED: Final = frozenset({"interface", "source_interface", "vlan", "loopback"})
+VIEWED: Final = frozenset(
+    {"interface", "source_interface", "vlan", "loopback", "lag_member"}
+)
 _VPN = "vpn"
 _SEGMENTS = "segments"
 _SEGMENT = "segment"
@@ -415,7 +417,8 @@ def edge_sets(
     root: Object, edge: Json, profile: Json | None, model: str | None
 ) -> Sets:
     """The sets an edge of *model* runs; interfaces and networks from its view."""
-    seen = provided(root, effective(root, edge, profile, model).value, _SCOPE)
+    view = effective(root, edge, profile, model).value
+    seen = provided(root, view, _SCOPE)
     stored = provided(root, edge, _SCOPE)
     if profile is not None:
         stored = _union(stored, provided(root, block_view(profile, model), _PROFILE))
@@ -426,7 +429,17 @@ def edge_sets(
     ):
         seen = _union(seen, provided(root, {MODELS: held}, _PROFILE))
     kept = {k: v for k, v in stored.items() if k[0] not in VIEWED}
-    return {**kept, **{k: v for k, v in seen.items() if k[0] in VIEWED}}
+    by_segment: dict[SetKey, set[Member]] = {}
+    interfaces = seen.get(("interface", None), frozenset())
+    for name, segments in interface_segments(view).items():
+        if name in interfaces:
+            for segment in segments:
+                by_segment.setdefault(("interface", segment), set()).add(name)
+    return {
+        **kept,
+        **{k: v for k, v in seen.items() if k[0] in VIEWED},
+        **{k: frozenset(v) for k, v in by_segment.items()},
+    }
 
 
 def running_providers(

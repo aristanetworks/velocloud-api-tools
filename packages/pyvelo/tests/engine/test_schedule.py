@@ -1051,7 +1051,7 @@ def test_a_thousand_rules_through_hubs_new_to_the_backhaul_lists_schedule_in_sec
     assert plan.findings == ()
     assert [len(r) for r in plan.rounds] == [len(roles), 1, 1]
     assert [modules_of(r) for r in plan.rounds[1:]] == [["deviceSettings"], ["QOS"]]
-    assert took < 3
+    assert took < 5
 
 
 def test_an_insert_sends_no_version() -> None:

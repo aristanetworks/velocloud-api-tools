@@ -565,7 +565,10 @@ class StaticRoute(VcoModel):
     description: str | None = None
     cidr_prefix: Annotated[str, BeforeValidator(_whole_number_to_text)]
     wan_interface: Annotated[
-        str, rules.RefersTo("interface", none=("",), beside="subinterfaceId")
+        str,
+        rules.RefersTo(
+            "interface", none=("",), beside="subinterfaceId", per_segment=True
+        ),
     ] = ""
     icmp_probe_logical_id: Annotated[
         uuid.UUID | None,
@@ -829,14 +832,6 @@ class SegmentNetflow(VcoModel):
         list[NetflowCollector], KeyField("logical_id", label="name")
     ] = Field(default_factory=list)
     intervals: SegmentNetflowIntervals = Field(default_factory=SegmentNetflowIntervals)
-
-    @model_validator(mode="after")
-    def _validate_collectors(self) -> Self:
-        if self.enabled and not self.collectors:
-            raise ValueError(
-                "At least one collector is required when netflow is enabled"
-            )
-        return self
 
 
 SyslogSeverity = Literal[

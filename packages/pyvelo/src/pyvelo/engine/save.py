@@ -5,7 +5,13 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Literal
 
-from pyvelo.engine.configuration import Prepared, Unit, prepare_configuration
+from pyvelo.engine.configuration import (
+    DEVICE_SETTINGS,
+    Prepared,
+    Unit,
+    judge_composed,
+    prepare_configuration,
+)
 from pyvelo.engine.creates import (
     GLOBAL_SEGMENT,
     NO_CREATES,
@@ -132,7 +138,7 @@ def _shifted(
     if not job.job.after:
         return job
     after = frozenset(at + offset for at in job.job.after)
-    return EditJob(job.edit, job.path, replace(job.job, after=after))
+    return replace(job, job=replace(job.job, after=after))
 
 
 @dataclass(slots=True)
@@ -182,12 +188,55 @@ def _prepared(
             before=part.before,
             stored_roles=part.stored_roles,
             in_use=in_use,
+            defer_composed=True,
         )
         at = address(part.configuration_id)
         findings.extend(_addressed(f, at) for f in made.findings)
         if not isinstance(made, Plan):
             found.append((part, made))
     return found, findings
+
+
+def _composed(
+    prepared: Sequence[tuple[ConfigurationPart, Prepared]],
+    facts: Facts,
+    address: Callable[[int], str | None],
+) -> list[Finding]:
+    profiles = {
+        part.configuration_id: (part, ready)
+        for part, ready in prepared
+        if part.kind == "profile"
+    }
+    findings: list[Finding] = []
+    for part, ready in prepared:
+        settings = part.units.get(DEVICE_SETTINGS)
+        if part.kind != "edge" or settings is None:
+            continue
+        config = part.configuration_id
+        owner = facts.edge_profiles.get(config)
+        profile = part.profile
+        stored = {module: unit.raw for module, unit in part.units.items()}
+        model = facts.models.get(config)
+        profile_end = profile
+        profile_plan = profiles.get(owner) if owner is not None else None
+        if profile_plan is not None:
+            profile_part, profile_ready = profile_plan
+            profile = {
+                **(profile or {}),
+                **{m: u.raw for m, u in profile_part.units.items()},
+            }
+            profile_end = {**profile, **profile_ready.ends}
+        at = address(
+            config if profile_plan is None else profile_plan[0].configuration_id
+        )
+        broken = judge_composed(stored, ready.ends, profile, profile_end, model)
+        findings.extend(
+            _addressed(
+                replace(found, data={**found.data, "edge": part.name or config}), at
+            )
+            for found in broken
+        )
+    return findings
 
 
 def _segments_created(
@@ -329,7 +378,7 @@ def _before_renames(
     if not facts:
         return job
     needs = (*job.job.needs_before, *facts)
-    return EditJob(job.edit, job.path, replace(job.job, needs_before=needs))
+    return replace(job, job=replace(job.job, needs_before=needs))
 
 
 def _after_rename(
@@ -460,6 +509,9 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     facts, ctx = _minted_context(minted, facts, ctx)
     prepared, findings = _prepared(parts, facts, ctx, in_use, address)
     findings = [*objects.findings, *early, *findings]
+    if refusals(findings):
+        return Plan((), tuple(findings))
+    findings.extend(_composed(prepared, facts, address))
     if refusals(findings):
         return Plan((), tuple(findings))
     rows = stored_rows(objects)

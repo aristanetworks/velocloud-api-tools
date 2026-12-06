@@ -44,7 +44,7 @@ from .common import (
     SnmpV3EncryptionAlgorithm,
 )
 from .lan import LanInterface, LanSettings
-from .routed_interface import RoutedInterface
+from .routed_interface import RoutedInterface, inside_a_lag
 from .segment import DeviceSegment
 
 
@@ -354,7 +354,8 @@ class ModelInterfaces(VcoModel):
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]],
         KeyField("name"),
-        rules.Provides("interface", key="name"),
+        rules.Provides("interface", key="name", skip=inside_a_lag),
+        rules.Provides("routed_row", key="name"),
         rules.Provides("source_interface", key="name"),
         rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ]
@@ -469,7 +470,8 @@ class DeviceSettingsData(VcoModel):
         EdgeOnly,
         rules.Default([], ON_EDGE),
         KeyField("name"),
-        rules.Provides("interface", key="name"),
+        rules.Provides("interface", key="name", skip=inside_a_lag),
+        rules.Provides("routed_row", key="name"),
         rules.Provides("source_interface", key="name"),
         rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = Field(default_factory=list)
