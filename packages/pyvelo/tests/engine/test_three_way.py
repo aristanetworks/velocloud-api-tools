@@ -178,6 +178,78 @@ def test_omitting_a_fully_stated_presence_section_inherits_again(
     assert not repeated.changed
 
 
+def test_omitting_netflow_after_saving_an_empty_collector_list_hands_it_back() -> None:
+    raw: Json = {"lan": {}, "segments": [GLOBAL]}
+    profile_netflow: Json = {
+        "collectors": [
+            {
+                "logicalId": NETFLOW_COLLECTOR,
+                "name": "Branch",
+                "type": "netflowCollector",
+            }
+        ]
+    }
+    profile: Json = {"lan": {}, "segments": [{**GLOBAL, "netflow": profile_netflow}]}
+    ctx = Context(Scope("edge", "deviceSettings"), profile=profile)
+    before = _segment_feature("netflow", {"collectors": []})
+
+    first = plan_row("deviceSettings", raw, before, ctx)
+    assert first.payload == {
+        "lan": {},
+        "segments": [{**GLOBAL, "netflow": {"collectors": [], "override": True}}],
+    }
+
+    second = plan_row("deviceSettings", first.payload, {}, ctx, before=before)
+
+    assert second.payload == raw
+    assert effective(DEVICE, second.payload, profile, "edge840").value == profile
+
+
+@pytest.mark.parametrize("empty", [{}, []], ids=["objects", "lists"])
+def test_omitting_dns_after_stating_empty_providers_hands_it_back(empty: Json) -> None:
+    providers: dict[str, Json] = {
+        "primaryProvider": empty,
+        "backupProvider": empty,
+        "privateProviders": empty,
+    }
+    raw: Json = {"segments": [GLOBAL]}
+    ctx = Context(Scope("edge", "deviceSettings"))
+    before = _segment_feature("dns", providers)
+
+    first = plan_row("deviceSettings", raw, before, ctx)
+    second = plan_row("deviceSettings", first.payload, {}, ctx, before=before)
+
+    assert first.payload == {
+        "segments": [{**GLOBAL, "dns": {**providers, "override": True}}]
+    }
+    assert second.payload == raw
+
+
+@pytest.mark.parametrize(
+    ("body", "held"),
+    [
+        ({}, {"override": True}),
+        ({"collectors": {}}, {"collectors": [], "override": True}),
+        (
+            {"collectors": []},
+            {"collectors": [], "override": True, "futureSetting": {"on": True}},
+        ),
+    ],
+)
+def test_omitting_netflow_preserves_a_section_the_before_did_not_own(
+    body: Json, held: Json
+) -> None:
+    raw: Json = {"segments": [{**GLOBAL, "netflow": held}]}
+    ctx = Context(Scope("edge", "deviceSettings"))
+
+    plan = plan_row(
+        "deviceSettings", raw, {}, ctx, before=_segment_feature("netflow", body)
+    )
+
+    assert plan.payload == raw
+    assert not plan.changed
+
+
 def test_omitting_partially_stated_netflow_preserves_an_unowned_collector() -> None:
     collector: Json = {
         "logicalId": NETFLOW_COLLECTOR,

@@ -618,7 +618,11 @@ class _Walk:
             and field is not None
             and layers.inherits_on_owned_omission(field)
             and is_dict(held)
-            and any(_under(place.path, path) for path in self.places | self.items)
+            # An empty section merge names no setting. A stated empty child does.
+            and any(
+                path != place.path and _under(place.path, path)
+                for path in self.places | self.items | self.list_values | self.merged
+            )
             and self.covers_section(place, held)
         ):
             self.whole_sections.add(place.path)
@@ -639,8 +643,10 @@ class _Walk:
         if here is None:
             return False
         if held in ({}, []):
-            return place.path in self.merged or (
-                field is not None and held == default_of(field, self.scope)
+            return (
+                place.path in self.merged
+                or place.path in self.list_values
+                or (field is not None and held == default_of(field, self.scope))
             )
         if isinstance(here.node, Object) and is_dict(held):
             return all(
