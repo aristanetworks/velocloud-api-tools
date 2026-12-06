@@ -554,7 +554,7 @@ def test_a_chain_of_sub_location_renames_the_vco_dropped_is_all_lost() -> None:
 
 
 @pytest.mark.parametrize("dropped", [0, 1])
-def test_a_rule_given_another_id_is_judged_with_its_whole_list(dropped: int) -> None:
+def test_a_rule_given_another_id_is_lost_whole_when_either_half_is_dropped(dropped: int) -> None:
     held = qos(built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}))
     wanted = qos(
         built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"})
