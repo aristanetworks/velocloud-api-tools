@@ -1443,7 +1443,11 @@ class Reader:
         filled = self.filled(here, chosen.node, defaulted, text)
         id_field = new_item_id_field(chosen.node)
         if id_field is not None and id_field.held_key(filled) is None:
-            filled[id_field.wire] = self.ctx.new_id(here.path)
+            base = self.rebuilds.get(here.path, ABSENT)
+            held = id_field.held_value(base) if is_dict(base) else ABSENT
+            filled[id_field.wire] = (
+                self.ctx.new_id(here.path) if isinstance(held, Absent) else held
+            )
         return filled
 
     def rebuilding_below(self, place: Place, obj: Object) -> None:
@@ -1938,6 +1942,7 @@ class _Items:
     shown: CloseNames | None = None
     fresh_values: list[Json] = field(default_factory=list[Json])
     fresh_keys: ListKeys | None = None
+    replaced_keys: ListKeys | None = None
 
     @property
     def scope(self) -> Scope:
@@ -2172,7 +2177,13 @@ class _Items:
         )
         if node_objects(at.node):
             whole = statement.op == "add"
-            value = self.reader.built(at, given, prof, text, whole=whole)
+            build = functools.partial(
+                self.reader.built, at, given, prof, text, whole=whole
+            )
+            base = self.replaced_item(given)
+            value = (
+                build() if base is None else self.reader.rebuilt_from(at, base, build)
+            )
             refuse_generated(at, value)
         elif _is_mapping(given):
             raise DocumentError(where, "directive")
@@ -2192,6 +2203,18 @@ class _Items:
         if self.fresh_keys is not None:
             self.fresh_keys.insert(self.fresh_values, len(self.fresh_values) - 1)
         self.entries.append(Entry(where, statement, slot, new=True, key=key))
+
+    def replaced_item(self, given: Statement) -> Json:
+        base = self.reader.rebuilds.get(self.here.path)
+        if not is_list(base):
+            return None
+        key = key_of(self.here, wire_json(given), self.scope)
+        if key is None:
+            return None
+        if self.replaced_keys is None:
+            self.replaced_keys = ListKeys(self.here, base, self.scope)
+        matched = self.replaced_keys.holding(base, key)
+        return base[matched[0]] if len(matched) == 1 else None
 
     def added_values(self) -> list[Json]:
         return self.fresh_values
