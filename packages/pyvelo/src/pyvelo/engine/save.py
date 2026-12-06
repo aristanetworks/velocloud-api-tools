@@ -188,6 +188,7 @@ def _prepared(
             before=part.before,
             stored_roles=part.stored_roles,
             in_use=in_use,
+            defer_composed=True,
         )
         at = address(part.configuration_id)
         findings.extend(_addressed(f, at) for f in made.findings)

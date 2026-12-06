@@ -1,15 +1,22 @@
+from collections.abc import Callable
 from typing import Final
 
 import pytest
 from pyvelo.engine import schema
 from pyvelo.engine.checks import Broken
-from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.configuration import (
+    Prepared,
+    Unit,
+    plan_configuration,
+    prepare_configuration,
+)
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.objects import ObjectPlan
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
+from pyvelo.engine.schedule import Plan
 
 DS: Final = "deviceSettings"
 PROFILE: Final = 10
@@ -83,8 +90,11 @@ def _segment() -> Json:
     return {"segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}}
 
 
-def test_ha_on_a_routed_port_is_refused_naming_the_port() -> None:
-    plan = plan_configuration(
+@pytest.mark.parametrize("planner", [plan_configuration, prepare_configuration])
+def test_ha_on_a_routed_port_is_refused_naming_the_port(
+    planner: Callable[..., Plan | Prepared],
+) -> None:
+    plan = planner(
         "edge",
         EDGE,
         _units({"routedInterfaces": [_routed()]}),

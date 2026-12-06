@@ -811,6 +811,7 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     reads: Mapping[str, RowRead] | None = None,
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
+    defer_composed: bool = False,
 ) -> Prepared | Plan:
     """What *units* need to reach their *documents*, or the plan that refuses them."""
     stored_sets: Sets | None = None
@@ -853,6 +854,14 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     roles = _roles(planning, payloads, stored_roles, in_use)
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings), ends=payloads)
+    if kind == "edge" and not defer_composed and DEVICE_SETTINGS in units:
+        stored = {module: unit.raw for module, unit in units.items()}
+        findings = judge_composed(
+            stored, payloads, profile, profile, facts.models.get(configuration_id)
+        )
+        planning.findings.extend(findings)
+        if refusals(findings):
+            return Plan((), tuple(planning.findings), ends=payloads)
     pending, records = _records(planning, rows, roles, stored_roles)
     return Prepared(
         pending,
@@ -901,14 +910,6 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     )
     if isinstance(prepared, Plan):
         return prepared
-    if kind == "edge" and DEVICE_SETTINGS in units:
-        stored = {module: unit.raw for module, unit in units.items()}
-        findings = judge_composed(
-            stored, prepared.ends, profile, profile, facts.models.get(configuration_id)
-        )
-        prepared = replace(prepared, findings=(*prepared.findings, *findings))
-        if refusals(findings):
-            return Plan((), prepared.findings, ends=prepared.ends)
     return scheduled(prepared, kind, enterprise_id)
 
 
