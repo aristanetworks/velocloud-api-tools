@@ -6,6 +6,7 @@ from typing import Any, Final, Literal, cast, get_args
 
 from hypothesis import event, reject, settings
 from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigZscalerIpsec,
 )
@@ -112,7 +113,13 @@ from .document_support import (
     qos,
     qos_rule_place,
 )
-from .ds_typical import kept_addresses, own_layer, typical_document, typical_parts
+from .ds_typical import (
+    kept_addresses,
+    own_layer,
+    segment_descriptors,
+    typical_document,
+    typical_parts,
+)
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
@@ -124,12 +131,14 @@ __all__ = [
     "OBJECT_LAW_SECRETS",
     "PROPERTY_SETTINGS",
     "STORED_PLACEHOLDER",
+    "ComposedEdge",
     "ObjectCase",
     "cases_of_two",
     "choice_cases",
     "choice_documents",
     "completed",
     "completed_at",
+    "composed_edges",
     "conforms",
     "documents",
     "documents_and_edits",
@@ -1804,3 +1813,156 @@ def takes_over_what_the_edge_ran_with(
         ):
             return True
     return False
+
+
+@dataclasses.dataclass(frozen=True)
+class ComposedEdge:
+    model: str
+    profile: dict[str, Any]
+    edge: dict[str, Any]
+    firewall: dict[str, Any]
+    document: dict[str, Any]
+    wanted_ntp: dict[str, Any]
+
+
+@st.composite
+def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> ComposedEdge:
+    model = draw(st.sampled_from(("edge540", "edge610")))
+    family = block_key(model)
+    inventory = ports(family)
+    wan, guest_port = draw(
+        st.permutations(
+            [
+                p.name
+                for p in inventory
+                if p.name.startswith("GE") and p.mode == "ROUTED"
+            ]
+        )
+    )[:2]
+    access = draw(
+        st.sampled_from(
+            [p.name for p in inventory if p.type == "wired" and p.mode == "SWITCHED"]
+        )
+    )
+    global_segment, guest = segment_descriptors(draw(st.randoms()), 1)
+    vlan = draw(st.integers(2, 4094))
+    area = draw(st.integers(1, 255))
+    local = f"192.0.2.{draw(st.integers(2, 200))}"
+    network = {
+        "name": "branch",
+        "vlanId": vlan,
+        "segmentId": 0,
+        "cidrIp": local,
+        "cidrPrefix": 24,
+        "interfaces": [access],
+    }
+    block = {
+        "routedInterfaces": [
+            {
+                "name": wan,
+                "segmentId": 0,
+                "wanOverlay": "AUTO_DISCOVERED",
+                "ospf": {"enabled": True, "area": [area]},
+            },
+            {
+                "name": guest_port,
+                "segmentId": guest["segmentId"],
+                "wanOverlay": "DISABLED",
+            },
+        ],
+        "lan": {
+            "interfaces": [
+                {
+                    "name": access,
+                    "type": "wired",
+                    "portMode": "access",
+                    "vlanIds": [vlan],
+                }
+            ]
+        },
+    }
+    profile: dict[str, Any] = {
+        "models": {family: block},
+        "lan": {
+            "networks": [
+                network,
+                {"name": "profile-only", "vlanId": 1, "segmentId": 0, "interfaces": []},
+            ]
+        },
+        "segments": [
+            {
+                "segment": global_segment,
+                "ospf": {"enabled": True, "areas": [{"id": area}]},
+            },
+            {"segment": guest},
+        ],
+        "ntp": {
+            "enabled": True,
+            "override": True,
+            "servers": [{"server": "profile.example"}],
+        },
+    }
+    edge: dict[str, Any] = {
+        "lan": {"interfaces": []},
+        "routedInterfaces": [
+            {"name": wan, "override": False},
+            {"name": guest_port, "override": False},
+        ],
+        "ha": {"enabled": True, "interface": access, "vmacoverride": False},
+        "segments": [
+            {
+                "segment": global_segment,
+                "bfd": {
+                    "enabled": True,
+                    "rules": [
+                        {
+                            "localAddress": local,
+                            "peerAddress": "192.0.2.201",
+                            "multiHop": False,
+                        }
+                    ],
+                },
+                "routes": {
+                    "static": [
+                        {
+                            "destination": "198.51.100.0",
+                            "cidrPrefix": "24",
+                            "netmask": "255.255.255.0",
+                            "gateway": "192.0.2.1",
+                            "wanInterface": "",
+                        }
+                    ]
+                },
+            },
+            {"segment": guest},
+        ],
+    }
+    if local_ntp is None:
+        local_ntp = draw(st.booleans())
+    if local_ntp:
+        edge["ntp"] = {**profile["ntp"], "servers": [{"server": "edge.example"}]}
+        edge["lan"]["networks"] = [{**network, "name": "branch-local"}]
+    rule = {
+        "name": "guest",
+        "match": {"sInterface": guest_port},
+        "action": {"allow_or_deny": "allow"},
+    }
+    firewall = {
+        "inbound": [
+            {"name": "publish", "action": {"type": "one_to_one_nat", "interface": wan}}
+        ],
+        "segments": [
+            {"segment": global_segment, "outbound": []},
+            {"segment": guest, "outbound": [rule]},
+        ],
+    }
+    ntp_edit: dict[str, Any] = {"enabled": False}
+    if draw(st.booleans()):
+        ntp_edit["servers"] = [
+            {"server": f"time-{number}.example"}
+            for number in draw(
+                st.lists(st.integers(1, 99), min_size=1, max_size=3, unique=True)
+            )
+        ]
+    wanted = {**edge.get("ntp", profile["ntp"]), **ntp_edit}
+    return ComposedEdge(model, profile, edge, firewall, {"ntp": ntp_edit}, wanted)
