@@ -527,9 +527,9 @@ def _inheriting_item_takes(
     if not all(layers.inherits_item(node, side) for side in sides):
         return False
     taken = {
-        f.wire
-        for f, kept, only in layers.judged_fields(node)
-        if not kept and only is None
+        judged.field.wire
+        for judged in layers.judged_fields(node)
+        if not judged.kept and judged.only is None
     }
     return rest[0].wire in taken | {f.wire for f in shown}
 

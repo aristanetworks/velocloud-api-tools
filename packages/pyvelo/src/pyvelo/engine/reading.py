@@ -77,6 +77,7 @@ from pyvelo.engine.pairing import (
     lasting,
     named_by,
     pair_document,
+    pair_items,
     position_of,
     read_attr,
     selection,
@@ -186,9 +187,11 @@ def _judged_changed(
     after: dict[str, Json],
     scope: Scope,
 ) -> bool:
-    field, kept, only = judged
+    field, kept, only, items = judged
     old = before.get(field.wire, ABSENT)
     new = after.get(field.wire, ABSENT)
+    if items and is_list(old) and is_list(new):
+        return _judged_items_changed(field_place(place, field), judged, old, new, scope)
     narrowed = bool(kept) or only is not None
     if (is_dict(old) or narrowed) and (is_dict(new) or narrowed):
         was = _object_variant(place, field, old) if is_dict(old) else None
@@ -204,6 +207,35 @@ def _judged_changed(
     was_held = {} if isinstance(old, Absent) else {field.wire: old}
     now_held = {} if isinstance(new, Absent) else {field.wire: new}
     return differs(place, was_held, now_held, scope)
+
+
+def _judged_items_changed(
+    place: Place, judged: layers.Judged, old: list[Json], new: list[Json], scope: Scope
+) -> bool:
+    if same_json(old, new):
+        return False
+    paired = pair_items(place, old, new, scope)
+    if paired.whole or paired.only_a or paired.only_b:
+        return True
+    for i, j in paired.pairs:
+        was, now = old[i], new[j]
+        at = item_place(place, AtStep(i))
+        a, b = place_variant(at, was), place_variant(at, now)
+        if (
+            a is not None
+            and a == b
+            and isinstance(a.node, Object)
+            and is_dict(was)
+            and is_dict(now)
+        ):
+            if any(
+                _judged_changed(a, below, was, now, scope)
+                for below in layers.judged_below(a.node, judged.kept, judged.only)
+            ):
+                return True
+        elif differs(at, was, now, scope):
+            return True
+    return False
 
 
 def changed(
@@ -1189,8 +1221,9 @@ class Reader:
                 raise DocumentError(slot.here.path, "null_refused")
 
     def base(self, slot: _Slot, *, whole: bool) -> Value:
-        edge = ABSENT if whole else slot.old
-        return layers.localize_base(slot.here, edge, slot.profile, self.scope)
+        return layers.localize_base(
+            slot.here, slot.old, slot.profile, self.scope, whole=whole
+        )
 
     def returned(
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
@@ -1225,13 +1258,21 @@ class Reader:
         states_false = key is not None and _states_false(slot.named, stmt, key)
         if not pinned and not local and states_false and self.restates(slot, stmt):
             return _KEEP
-        if _is_mapping(stmt):
-            base = self.base(slot, whole=whole)
-            new = self.plain(slot.here, stmt, base, slot.profile)
-        else:
-            new = self.plain(slot.here, stmt, ABSENT, slot.profile)
-        if not pinned and not _takes_over(slot.named, stmt) and self.runs_as(slot, new):
-            return _KEEP
+        base = self.base(slot, whole=whole) if _is_mapping(stmt) else ABSENT
+        new = self.plain(slot.here, stmt, base, slot.profile)
+        if not pinned and not _takes_over(slot.named, stmt):
+            if self.runs_as(slot, new):
+                return _KEEP
+            if not local and is_dict(new):
+                kept = layers.kept_into(slot.here, slot.old, new)
+                chosen = place_variant(slot.here, new)
+                if (
+                    not isinstance(kept, Absent)
+                    and chosen is not None
+                    and isinstance(chosen.node, Object)
+                    and not changed(chosen.node, base, new, self.scope, place=chosen)
+                ):
+                    return kept
         if key is not None and states_false:
             raise DocumentError(
                 slot.here.path.child(FieldStep(key)),
