@@ -1,6 +1,6 @@
 """Send a configuration's planned rounds, check each write, and report the save."""
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
@@ -95,6 +95,7 @@ from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.minted import REFERENT_KEYS, Minted, is_minted
+from pyvelo.engine.new_ids import new_id_tokens, tokened
 from pyvelo.engine.objects import (
     OBJECT_KINDS,
     ObjectPlan,
@@ -1613,28 +1614,44 @@ def _writable_object_fields(kind: str, row: dict[str, Json]) -> dict[str, Json]:
     return fields
 
 
-def _summary(
+def _made_tokens(
+    written: Iterable[tuple[str, ModuleStep, Json, Scope]],
+) -> dict[str, str]:
+    tokens: dict[str, str] = {}
+    for at, step, stored, scope in written:
+        root = _root(step.module)
+        tokens.update(new_id_tokens(root, at, stored, step.data, scope))
+    return tokens
+
+
+def plan_summary(
     planned: ConfigurationPlan, layer: Literal["edge", "profile"]
 ) -> list[tuple[str, object]]:
+    """Each step as it is reviewed and compared, new item IDs shown as tokens."""
     data = {name: unit.raw for name, unit in planned.units.items()}
+    tokens = _made_tokens(
+        (step.module, step, data.get(step.module, {}), Scope(layer, step.module))
+        for step in _steps(planned)
+        if isinstance(step, ModuleStep)
+    )
     found: list[tuple[str, object]] = []
     for step in _steps(planned):
         if isinstance(step, CallStep):
             found.append((ROLE_UNIT, (step.method, step.params, step.key, step.enable)))
             continue
         scope = Scope(layer, step.module)
-        edits = _module_summary(
-            step.module, data.get(step.module, {}), step.data, scope
-        )
-        data[step.module] = step.data
-        found.append((step.module, (step.insert, edits, step.refs)))
+        now = tokened(step.data, tokens)
+        edits = _module_summary(step.module, data.get(step.module, {}), now, scope)
+        data[step.module] = now
+        refs = tokened(step.refs, tokens)
+        found.append((step.module, (step.insert, edits, refs)))
     return found
 
 
 def _differences(
     fresh: ConfigurationPlan, held: ConfigurationPlan, layer: Literal["edge", "profile"]
 ) -> tuple[Finding, ...]:
-    now, then = _summary(fresh, layer), _summary(held, layer)
+    now, then = plan_summary(fresh, layer), plan_summary(held, layer)
     units = dict.fromkeys(unit for unit, _ in (*then, *now))
     return tuple(
         _changed(unit)
@@ -1767,7 +1784,16 @@ def _stored_create_records(planned: SavePlan) -> Json:
     return planned.creates.stored if planned.creates is not None else None
 
 
-def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
+def _part_scope(
+    parts: Mapping[int, _Part], step: ModuleStep, first: int
+) -> tuple[int, Scope]:
+    config = _configuration_of(step, first)
+    part = parts.get(config)
+    return config, Scope("profile" if part is None else part.layer, step.module)
+
+
+def save_plan_summary(planned: SavePlan) -> list[tuple[str, object]]:
+    """Each step as it is reviewed and compared, new item IDs shown as tokens."""
     parts = _save_parts(planned)
     first = next(iter(parts), 0)
     data = {
@@ -1775,6 +1801,12 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
         for config, part in parts.items()
         for name, unit in part.units.items()
     }
+    written = [s for s in _save_steps(planned) if isinstance(s, ModuleStep)]
+    scoped = [(step, *_part_scope(parts, step, first)) for step in written]
+    tokens = _made_tokens(
+        (_unit_name(step), step, data.get((config, step.module), {}), scope)
+        for step, config, scope in scoped
+    )
     found: list[tuple[str, object]] = []
     for step in _save_steps(planned):
         match step:
@@ -1795,21 +1827,18 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 )
                 found.append((step.unit, (step.op, step.params, candidate)))
             case ModuleStep():
-                config = _configuration_of(step, first)
-                part = parts.get(config)
-                layer = "profile" if part is None else part.layer
-                scope = Scope(layer, step.module)
+                config, scope = _part_scope(parts, step, first)
                 key = (config, step.module)
-                edits = _module_summary(
-                    step.module, data.get(key, {}), step.data, scope
-                )
-                data[key] = step.data
-                found.append((_unit_name(step), (step.insert, edits, step.refs)))
+                now = tokened(step.data, tokens)
+                edits = _module_summary(step.module, data.get(key, {}), now, scope)
+                data[key] = now
+                refs = tokened(step.refs, tokens)
+                found.append((_unit_name(step), (step.insert, edits, refs)))
     return found
 
 
 def _save_differences(fresh: SavePlan, held: SavePlan) -> tuple[Finding, ...]:
-    now, then = _save_summary(fresh), _save_summary(held)
+    now, then = save_plan_summary(fresh), save_plan_summary(held)
     units = dict.fromkeys(unit for unit, _ in (*then, *now))
     return tuple(
         _changed(unit)
