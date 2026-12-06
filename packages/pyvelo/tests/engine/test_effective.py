@@ -1313,12 +1313,19 @@ def test_compare_effective_expands_dns_and_retains_drift() -> None:
             }
         ]
     )
-    inputs: dict[str, dict[str, Json]] = {
-        "edge_refs": {selector: [row]},
-        "profile_refs": {private: row},
-    }
+    edge_refs: dict[str, Json] = {selector: [row]}
+    profile_refs: dict[str, Json] = {private: row}
     assert (
-        compare_effective(DS, settings, settings, composed, "edge620", **inputs) == ()
+        compare_effective(
+            DS,
+            settings,
+            settings,
+            composed,
+            "edge620",
+            edge_refs=edge_refs,
+            profile_refs=profile_refs,
+        )
+        == ()
     )
     wrong = _edge(
         segments=[
@@ -1331,7 +1338,15 @@ def test_compare_effective_expands_dns_and_retains_drift() -> None:
             }
         ]
     )
-    assert compare_effective(DS, settings, settings, wrong, "edge620", **inputs)
+    assert compare_effective(
+        DS,
+        settings,
+        settings,
+        wrong,
+        "edge620",
+        edge_refs=edge_refs,
+        profile_refs=profile_refs,
+    )
     assert compare_effective(DS, settings, settings, composed, "edge620")
 
 
