@@ -1,8 +1,9 @@
+import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
 
 DS = schema_of(DeviceSettingsData)
@@ -409,6 +410,45 @@ def test_an_inherited_parent_takes_the_profiles_override() -> None:
 
     assert isinstance(seen.value, dict)
     assert seen.value["routedInterfaces"] == [_ge("GE3", override=True)]
+
+
+@pytest.mark.parametrize(
+    ("profile_fields", "expected_fields"),
+    [
+        pytest.param({}, {}, id="absent"),
+        pytest.param({"addressing": None}, {"addressing": None}, id="null"),
+        pytest.param(
+            {"addressing": {}},
+            {
+                "addressing": {
+                    "cidrPrefix": None,
+                    "cidrIp": None,
+                    "netmask": None,
+                    "gateway": None,
+                    "username": None,
+                    "password": None,
+                }
+            },
+            id="empty",
+        ),
+    ],
+)
+def test_an_inherited_parent_distinguishes_ipv4_addressing_shapes(
+    profile_fields: dict[str, Json], expected_fields: dict[str, Json]
+) -> None:
+    edge = _edge(
+        routedInterfaces=[_ge("GE3", segmentId=0, addressing={"type": "DHCP"})]
+    )
+    profile = _edge(
+        **_block(routedInterfaces=[_ge("GE3", segmentId=0, **profile_fields)])
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [
+        _ge("GE3", segmentId=0, **expected_fields)
+    ]
 
 
 def test_an_inherited_parent_keeps_edge_addresses_only_by_the_profiles_type() -> None:
@@ -1172,7 +1212,335 @@ def test_a_value_composed_differently_is_one_edit_at_its_path() -> None:
     assert edits == (Set(at("ntp", "enabled"), before=True, after=False),)
 
 
-def test_an_edge_with_no_profile_compares_as_stored() -> None:
-    edge = _edge(ntp=NTP_EDGE)
+def test_comparison_omits_hidden_markers_and_preserves_other_differences() -> None:
+    edge = _edge(
+        lan={
+            "networks": [
+                {
+                    "vlanId": 12,
+                    "name": "Branch network",
+                    "v6Detail": {"ospf": {"enabled": True, "override": True}},
+                    "extension": {"override": True},
+                }
+            ],
+            "visibility": {"mode": "IP", "override": True},
+        },
+        routedInterfaces=[],
+    )
+    profile = _block(lan={"networks": [], "visibility": {"mode": "MAC"}})
+    composed = _edge(
+        lan={
+            "networks": [
+                {
+                    "vlanId": 12,
+                    "name": "Branch network",
+                    "v6Detail": {"ospf": {"enabled": False, "override": False}},
+                    "extension": {"override": False},
+                }
+            ],
+            "visibility": {"mode": "IP", "override": False},
+        },
+        routedInterfaces=[],
+    )
 
-    assert compare_effective(DS, edge, None, edge, "edge840") == ()
+    edits = compare_effective(DS, edge, profile, composed, "edge840")
+
+    network = at("lan", "networks").child(ItemStep(12))
+    ospf = network.child(FieldStep("v6Detail")).child(FieldStep("ospf"))
+    assert edits == (
+        Set(ospf.child(FieldStep("enabled")), before=True, after=False),
+        Set(
+            network.child(FieldStep("extension")),
+            {"override": True},
+            {"override": False},
+        ),
+        Set(at("lan", "visibility", "override"), before=True, after=False),
+    )
+
+
+def test_an_edge_with_no_profile_compares_without_hidden_markers() -> None:
+    edge = _edge(ntp=NTP_EDGE)
+    composed = _edge(ntp=NTP_EDGE_RUN)
+
+    assert compare_effective(DS, edge, None, composed, "edge840") == ()
+
+
+def test_compare_effective_normalizes_inherited_radios() -> None:
+    low: dict[str, Json] = {
+        "band": "2.4",
+        "mode": "n",
+        "isEnabled": False,
+        "channel": "6",
+    }
+    high: dict[str, Json] = {"band": "5", "mode": "ac", "isEnabled": True}
+    profile = _edge(radioSettings={"radios": [high, low]})
+    normalized = {**low, "band": "5", "mode": "ac", "isEnabled": True}
+    composed = _edge(radioSettings={"radios": [normalized]})
+    assert (
+        compare_effective(DS, _edge(), profile, composed, "edge620", country="US") == ()
+    )
+    wrong = _edge(radioSettings={"radios": [{**normalized, "channel": "9"}]})
+    assert compare_effective(DS, _edge(), profile, wrong, "edge620", country="US")
+    assert compare_effective(DS, profile, _edge(), profile, "edge620") == ()
+    assert compare_effective(DS, _edge(), profile, profile, None) == ()
+    assert compare_effective(DS, _edge(), profile, composed, "edge620")
+    assert compare_effective(DS, _edge(), profile, composed, "edge620", country="ZZ")
+
+
+def test_compare_effective_expands_dns_and_retains_drift() -> None:
+    selector = "deviceSettings:dns:primaryProvider"
+    private = "deviceSettings:dns:privateProviders"
+    settings = _edge(
+        segments=[
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "dns": {
+                    "primaryProvider": {"ref": selector},
+                    "privateProviders": {"ref": private},
+                },
+            }
+        ]
+    )
+    row: dict[str, Json] = {"data": {"primary": "192.0.2.1"}, "name": "Example"}
+    composed = _edge(
+        segments=[
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "dns": {
+                    "primaryProvider": [{"primary": "192.0.2.1", "name": "Example"}],
+                    "privateProviders": {},
+                },
+            }
+        ]
+    )
+    edge_refs: dict[str, Json] = {selector: [row]}
+    profile_refs: dict[str, Json] = {private: row}
+    assert (
+        compare_effective(
+            DS,
+            settings,
+            settings,
+            composed,
+            "edge620",
+            edge_refs=edge_refs,
+            profile_refs=profile_refs,
+        )
+        == ()
+    )
+    wrong = _edge(
+        segments=[
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "dns": {
+                    "primaryProvider": [{"primary": "192.0.2.2", "name": "Example"}],
+                    "privateProviders": {},
+                },
+            }
+        ]
+    )
+    assert compare_effective(
+        DS,
+        settings,
+        settings,
+        wrong,
+        "edge620",
+        edge_refs=edge_refs,
+        profile_refs=profile_refs,
+    )
+    assert compare_effective(DS, settings, settings, composed, "edge620")
+
+
+def test_compare_effective_uses_segment_associations() -> None:
+    selector = "deviceSettings:authentication"
+    segment: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
+    edge = _edge(segments=[{"segment": segment}])
+    profile = _edge(
+        segments=[{"segment": segment, "authentication": {"ref": selector}}]
+    )
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": {
+            "data": {"segmentId": 0, "serviceVlan": 42},
+            "enterpriseObjectId": 13,
+            "logicalId": "global",
+        }
+    }
+    composed = _edge(
+        segments=[
+            {
+                "segment": {**segment, "serviceVlan": 42},
+                "authentication": {},
+            }
+        ]
+    )
+    assert (
+        compare_effective(DS, edge, profile, composed, "edge620", edge_refs=refs) == ()
+    )
+    wrong = _edge(
+        segments=[{"segment": {**segment, "serviceVlan": 43}, "authentication": {}}]
+    )
+    assert compare_effective(DS, edge, profile, wrong, "edge620", edge_refs=refs)
+    auth: dict[str, Json] = {
+        "segmentObjectId": 13,
+        "segmentLogicalId": "global",
+        "name": "Example",
+        "data": {"server": "192.0.2.1"},
+    }
+    expanded = _edge(
+        segments=[
+            {
+                "segment": {**segment, "serviceVlan": 42},
+                "authentication": {"server": "192.0.2.1", "name": "Example"},
+            }
+        ]
+    )
+    assert (
+        compare_effective(
+            DS,
+            edge,
+            profile,
+            expanded,
+            "edge620",
+            edge_refs=refs,
+            profile_refs={selector: auth},
+        )
+        == ()
+    )
+    assert compare_effective(
+        DS,
+        edge,
+        profile,
+        composed,
+        "edge620",
+        edge_refs=refs,
+        profile_refs={selector: auth},
+    )
+
+
+def test_compare_effective_derives_vnf_missing_security_diagnostic() -> None:
+    profile = _edge(vnfs={})
+    composed = _edge(vnfs={"info": {"msg": ["deviceSettings security VNF not found"]}})
+    assert compare_effective(DS, _edge(), profile, composed, "edge620") == ()
+    assert compare_effective(
+        DS, _edge(), profile, _edge(vnfs={"info": {"msg": []}}), "edge620"
+    )
+    configured = _edge(vnfs={"securityVnf": {"vms": []}})
+    generated = _edge(
+        vnfs={
+            "securityVnf": {"vms": []},
+            "info": {"msg": ["Unmodeled diagnostic"]},
+        }
+    )
+    assert compare_effective(DS, _edge(), configured, generated, "edge620")
+
+
+def test_compare_effective_a_null_dns_row_only_shadows_its_category() -> None:
+    primary = "deviceSettings:dns:primaryProvider"
+    private = "deviceSettings:dns:privateProviders"
+    edge = _edge(
+        segments=[
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "dns": {
+                    "primaryProvider": {"ref": primary},
+                    "privateProviders": {"ref": private},
+                },
+            }
+        ]
+    )
+    observed = _edge(
+        segments=[
+            {
+                "segment": {"segmentId": 0, "name": "Global Segment"},
+                "dns": {
+                    "primaryProvider": {},
+                    "privateProviders": {"primary": "192.0.2.1"},
+                },
+            }
+        ]
+    )
+    assert (
+        compare_effective(
+            DS,
+            edge,
+            edge,
+            observed,
+            "edge620",
+            edge_refs={primary: None},
+            profile_refs={
+                primary: {"data": {"primary": "192.0.2.2"}},
+                private: {"data": {"primary": "192.0.2.1"}},
+            },
+        )
+        == ()
+    )
+
+
+def test_compare_effective_prepares_owned_root_authentication() -> None:
+    selector = "deviceSettings:authentication"
+    edge: dict[str, Json] = {"authentication": {"ref": selector}}
+    observed: dict[str, Json] = {"authentication": {}}
+    profile_refs: dict[str, Json] = {selector: {"data": {"server": "192.0.2.1"}}}
+    assert (
+        compare_effective(
+            DS,
+            edge,
+            {},
+            observed,
+            "edge620",
+            edge_refs={},
+            profile_refs=profile_refs,
+        )
+        == ()
+    )
+    assert compare_effective(DS, edge, None, observed, "edge620", edge_refs={}) == ()
+
+
+def test_compare_effective_keeps_first_segment_binding_for_authentication() -> None:
+    selector = "deviceSettings:authentication"
+    bindings = "deviceSettings:segment"
+    global_segment: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
+    branch: dict[str, Json] = {"segmentId": 1, "name": "Branch"}
+    routed: list[Json] = [{"name": "GE3", "segmentId": 1}]
+    edge = _edge(
+        segments=[{"segment": branch}, {"segment": global_segment}],
+        routedInterfaces=routed,
+    )
+    profile = _edge(
+        segments=[
+            {"segment": global_segment, "authentication": {"ref": selector}},
+            {"segment": branch, "authentication": {"ref": selector}},
+        ]
+    )
+    observed = _edge(
+        segments=[
+            {
+                "segment": {**global_segment, "serviceVlan": 42},
+                "authentication": {"server": "192.0.2.1"},
+            },
+            {"segment": {**branch, "serviceVlan": None}, "authentication": {}},
+        ],
+        routedInterfaces=routed,
+    )
+    assert (
+        compare_effective(
+            DS,
+            edge,
+            profile,
+            observed,
+            "edge620",
+            edge_refs={
+                bindings: {
+                    "enterpriseObjectId": 13,
+                    "data": {"segmentId": 0, "serviceVlan": 42},
+                }
+            },
+            profile_refs={
+                bindings: {
+                    "enterpriseObjectId": 13,
+                    "data": {"segmentId": 1, "serviceVlan": 43},
+                },
+                selector: {"segmentObjectId": 13, "data": {"server": "192.0.2.1"}},
+            },
+        )
+        == ()
+    )

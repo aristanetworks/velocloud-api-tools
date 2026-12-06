@@ -2,6 +2,7 @@ from typing import Any, Final
 
 import pytest
 from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.document import Context
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
@@ -195,6 +196,35 @@ def test_a_lag_member_is_written_as_a_slave_and_a_removed_member_is_not() -> Non
     plan = _plan(stored, doc)
     assert refusals(plan.findings) == ()
     assert _slaves(plan) == {"GE5": True, "GE6": False, "LAG1": None}
+
+
+@pytest.mark.parametrize(
+    ("override", "flags"),
+    [
+        pytest.param(False, {"GE5": True, "GE6": False, "LAG1": None}, id="inherited"),
+        pytest.param(True, {"GE5": None, "GE6": True, "LAG1": None}, id="overridden"),
+    ],
+)
+def test_slave_flags_follow_effective_lag_membership(
+    *, override: bool, flags: dict[str, Json]
+) -> None:
+    profile = _lag_settings()
+    profile["models"] = {
+        MODEL: {
+            "routedInterfaces": [_routed("GE5"), _routed("GE6"), _routed("LAG1", "GE5")]
+        }
+    }
+    stored = _lag_settings(
+        _routed("GE5"),
+        _routed("GE6", slave=True),
+        _routed("LAG1", "GE6", override=override),
+    )
+    doc = {"routedInterfaces": {"GE5": {"advertise": True}}}
+    plan = _plan(stored, doc, profile, MODEL)
+    assert refusals(plan.findings) == ()
+    assert _slaves(plan) == flags
+    (step,) = (s for batch in plan.rounds for s in batch if isinstance(s, ModuleStep))
+    assert step.data == _ends(plan)
 
 
 def test_a_stated_slave_flag_that_differs_from_the_lag_members_is_refused() -> None:

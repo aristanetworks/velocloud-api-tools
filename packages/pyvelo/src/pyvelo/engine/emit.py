@@ -53,6 +53,7 @@ from pyvelo.engine.requires import (
 )
 from pyvelo.engine.roles import ROLE_UNIT, ROLES, RoleEdit, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS
+from pyvelo.engine.segments import segment_id, segment_numbers
 
 type Step = ModuleStep | CallStep
 type SaveStep = ModuleStep | CallStep | ObjectStep | CreateStep
@@ -156,6 +157,17 @@ def _listed(ends: Ends | None, config: int | None, *, end: bool) -> dict[RoleKey
     data = ends.end if end else ends.start
     found = role_places(root_of(DEVICE_SETTINGS), data, config)
     return {key: index for index, key in enumerate(found)}
+
+
+def _stage_hub_list(entry: Json, waiting: set[int]) -> Json:
+    number = whole(segment_id(entry))
+    if number not in waiting or not is_dict(entry):
+        return entry
+    vpn = entry.get("vpn")
+    hubs = vpn.get("edgeToEdgeHub") if is_dict(vpn) else None
+    if not is_dict(vpn) or not is_dict(hubs) or hubs.get("vpnHubs"):
+        return entry
+    return {**entry, "vpn": {**vpn, "edgeToEdgeHub": {**hubs, "enabled": False}}}
 
 
 def _where(module: str, path: Path, fact: Fact) -> str:
@@ -501,7 +513,9 @@ class _Emitter:
             if not since
             else placeholder("version", *since)
         )
-        refs = None if staging else _refs(record.get("refs"), self.answered, waiting)
+        refs = _refs(
+            record.get("initialRefs" if staging else "refs"), self.answered, waiting
+        )
         self.units[module] = {**record, "data": data}
         self.written.add(module)
         if insert:
@@ -511,8 +525,35 @@ class _Emitter:
             if module in self.targets
             else data
         )
+        if (
+            target.module == DEVICE_SETTINGS
+            and target.layer == "profile"
+            and is_dict(sent)
+        ):
+            segments = sent.get("segments")
+            config = target.configuration_id
+            if config is None:
+                config = whole(record.get("configurationId"))
+            pending = {
+                key.segment_id
+                for key in waiting
+                if key.configuration_id == config and key.role == "hub"
+            } - segment_numbers(self.starts.get(module))
+            if pending and is_list(segments):
+                staged = dict(sent)
+                staged["segments"] = [
+                    _stage_hub_list(entry, pending) for entry in segments
+                ]
+                sent = staged
         return ModuleStep(
-            target.module, known, version, sent, refs, insert, target.configuration_id
+            target.module,
+            known,
+            version,
+            sent,
+            refs,
+            insert,
+            target.configuration_id,
+            ha_disable=staging,
         )
 
     def unit_id(self, module: str) -> Json:

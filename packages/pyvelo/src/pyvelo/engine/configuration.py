@@ -79,6 +79,13 @@ class Unit:
     raw: Json = field(repr=False)
     refs: Mapping[str, Json] = field(repr=False)
 
+    def ordinary_refs(self) -> dict[str, Json]:
+        return {
+            name: rows
+            for name, rows in self.refs.items()
+            if name not in APPEND_ONLY_REF_NAMES
+        }
+
 
 def _root(module: str) -> Object:
     return schema_of(MODULE_ROOTS[module])
@@ -690,13 +697,23 @@ def _in_use(
     return found
 
 
-def _record(unit: Unit, configuration_id: int, refs: Json, data: Json) -> Json:
+def _record(planning: _Planning, unit: Unit, refs: Json, data: Json) -> Json:
     record: dict[str, Json] = {
         "id": unit.id,
         "version": unit.version,
-        "configurationId": configuration_id,
+        "configurationId": planning.configuration_id,
         "data": data,
     }
+    segments = data.get(SEGMENTS) if is_dict(data) else None
+    if (
+        planning.kind == "edge"
+        and unit.module == DEVICE_SETTINGS
+        and unit.id is not None
+        and is_list(segments)
+        and segments
+    ):
+        # The HA disable write precedes every device settings edit in this save.
+        record["initialRefs"] = unit.ordinary_refs()
     if refs is not None:
         record["refs"] = refs
     return record
@@ -754,8 +771,9 @@ def _roles(
 def _filled(planning: _Planning, unit: Unit, row: RowPlan | None) -> tuple[Json, Json]:
     """The unit's data and its end with each row-only value in place."""
     root, layer = _root(unit.module), planning.kind
-    refs = {k: v for k, v in unit.refs.items() if k not in APPEND_ONLY_REF_NAMES}
-    start = with_row_values(root, unit.raw, refs, key_of_facts(planning.facts), layer)
+    start = with_row_values(
+        root, unit.raw, unit.ordinary_refs(), key_of_facts(planning.facts), layer
+    )
     return start, start if row is None else row.filled
 
 
@@ -776,7 +794,7 @@ def _records(
             pending[module] = found
         if module == DEVICE_SETTINGS and is_dict(refs) and planning.kind == "profile":
             refs = _hub_refs(dict(refs), roles, unit, planning.facts, stored_roles)
-        records[module] = _record(unit, planning.configuration_id, refs, start)
+        records[module] = _record(planning, unit, refs, start)
     return pending, records
 
 

@@ -67,6 +67,9 @@ from .common import (
 MARKER = LayerFlag(shown=False)
 SELECTOR = LayerFlag(shown=True)
 _INHERITS = Layering("inheritable", rules.Presence())
+_INHERITS_WHEN_OMITTED = Layering(
+    "inheritable", rules.Presence(inherit_on_owned_omission=True)
+)
 
 
 class BfdRuleBase(VcoModel):
@@ -1258,9 +1261,9 @@ class DeviceSegment(VcoModel):
         SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
     ] = MISSING
     nat: Annotated[SegmentNat | MISSING, _INHERITS] = MISSING
-    netflow: Annotated[SegmentNetflow | MISSING, _INHERITS] = MISSING
+    netflow: Annotated[SegmentNetflow | MISSING, _INHERITS_WHEN_OMITTED] = MISSING
     syslog: Annotated[SegmentSyslog | MISSING, _INHERITS] = MISSING
-    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS] = (
-        MISSING
-    )
+    dns: Annotated[
+        SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS_WHEN_OMITTED
+    ] = MISSING
     css: Annotated[SegmentCss | MISSING, _INHERITS] = MISSING
