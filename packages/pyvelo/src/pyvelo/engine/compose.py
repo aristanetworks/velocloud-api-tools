@@ -442,6 +442,13 @@ def _found_in(
     return found, gone or new is not None or len(found) > 1
 
 
+def _renamed_apart(at: Place, p: ItemStatement, q: ItemStatement) -> bool:
+    """*q* replaces or deletes what *p* names by former names, or replaces a rename."""
+    if p.was and q.op in {"replace", "delete"}:
+        return True
+    return q.op == "replace" and p.op != "add" and _new_name(at, p) is not None
+
+
 def _op_after(first: ItemOp, then: ItemOp) -> ItemOp:
     if first == "add":
         return "add"
@@ -760,7 +767,7 @@ class _Composer:
         q: ItemStatement,
     ) -> tuple[str, ItemStatement] | None:
         mine, first = item
-        if p.was and q.op in {"replace", "delete"}:
+        if _renamed_apart(at, p, q):
             raise self.refuse(q.path, first)
         if p.op == "delete":
             if q.op == "delete":

@@ -33,7 +33,6 @@ from pyvelo.engine.text import key_text
 
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
-    lasting_ids,
 )
 
 from .document_support import (
@@ -239,37 +238,6 @@ def test_a_built_css_config_with_a_generic_ike_key_reads_back() -> None:
     t = _ds(_seg(0, css={"override": False, "config": config}))
     doc = document(DS, diff(DS, s, t, scope), s, scope)
     assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
-
-
-_PF: Json = {"type": "port_forwarding"}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a composer fault, atypical: a rename of a stored rule to a name, a delete "
-        "of that name and a re-add of it read with the rule's ID kept in one "
-        "bracketing and not in the other"
-    ),
-)
-def test_a_rename_then_delete_then_add_keeps_ids_alike_in_both_bracketings() -> None:
-    root, ctx = schema_of(FirewallData), Context(Scope("profile", "firewall"))
-    stored: Json = {
-        "inboundV6": [
-            {"name": "b", "match": {}, "action": _PF, "ruleLogicalId": ""},
-            {"name": "a1", "match": {}, "action": _PF},
-        ]
-    }
-    p: Json = {"inboundV6": {"b": {"name": "a"}}}
-    q: Json = {"inboundV6": {"a": {"_op": "delete"}}}
-    added: Json = {"name": "a", "match": {}, "action": _PF, "_position": "first"}
-    r: Json = {"inboundV6": {"a1": {"_op": "delete"}, "a": added}}
-    left = target(root, compose(root, compose(root, p, q), r), stored, ctx=ctx)
-    right = target(root, compose(root, p, compose(root, q, r)), stored, ctx=ctx)
-    assert lasting_ids(root, stored, blank_new_ids(root, stored, left)) == lasting_ids(
-        root, stored, blank_new_ids(root, stored, right)
-    )
 
 
 @pytest.mark.xfail(

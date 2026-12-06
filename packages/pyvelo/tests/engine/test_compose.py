@@ -1,5 +1,4 @@
 import itertools
-import json
 import os
 import uuid
 from collections.abc import Callable, Iterator
@@ -50,6 +49,7 @@ from .document_support import (
     EDGE_FW,
     EDGE_QOS,
     FIREWALL,
+    PROFILE_FW,
     PROFILE_QOS,
     QOS,
     RULES,
@@ -254,6 +254,48 @@ def test_a_base_level_deleting_a_rule_and_a_site_stating_it_give_its_rule() -> N
     (want,) = rules_of(built)
     assert isinstance(want, dict)
     assert rules_of(found) == [rule("Mail"), {**want, "ruleLogicalId": "a"}]
+
+
+_PF: Json = {"type": "port_forwarding"}
+_V6 = Path((FieldStep("inboundV6"),))
+
+
+def test_a_rename_then_a_delete_then_a_re_add_reads_as_saving_in_turn() -> None:
+    stored: Json = {
+        "inboundV6": [
+            {"name": "b", "match": {}, "action": _PF, "ruleLogicalId": ""},
+            {"name": "a1", "match": {}, "action": _PF},
+        ]
+    }
+    p: Json = {"inboundV6": {"b": {"name": "a"}}}
+    q: Json = {"inboundV6": {"a": {"_op": "delete"}}}
+    added: Json = {"name": "a", "match": {}, "action": _PF, "_position": "first"}
+    r: Json = {"inboundV6": {"a1": {"_op": "delete"}, "a": added}}
+    left = compose(FIREWALL, compose(FIREWALL, p, q), r)
+    found = target(FIREWALL, left, stored, ctx=Context(PROFILE_FW))
+    in_turn = _sequential(FIREWALL, PROFILE_FW, stored, p, q, r)
+    assert (
+        diff(FIREWALL, in_turn, blank_new_ids(FIREWALL, stored, found), PROFILE_FW)
+        == ()
+    )
+    assert lasting_ids(FIREWALL, stored, found) == {}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, p, compose(FIREWALL, q, r))
+    assert (raised.value.rule, raised.value.path) == (
+        "compose",
+        _V6.child(ItemStep("a")),
+    )
+
+
+def test_a_replace_of_a_renamed_rule_is_a_composition_refusal() -> None:
+    p: Json = {"inboundV6": {"b": {"name": "a"}}}
+    q: Json = {"inboundV6": {"a": {"_op": "replace", "match": {}, "action": _PF}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, p, q)
+    assert (raised.value.rule, raised.value.path) == (
+        "compose",
+        _V6.child(ItemStep("a")),
+    )
 
 
 DS = schema_of(DeviceSettingsData)
@@ -1097,9 +1139,6 @@ def _alike(root: Object, ctx: Context, s: Json, one: Json, other: Json) -> None:
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
     root, ctx, s, (p, q, r) = case
-    if _renamed_deleted_readded(p, q, r):
-        event("a rename, a delete and a re-add of one key (a pinned defect)")
-        return
     left = _bracketed(lambda: compose(root, compose(root, p, q), r))
     right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
     if isinstance(left, DocumentError) and isinstance(right, DocumentError):
@@ -1115,29 +1154,6 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
         return
     _bracketings(ctx.scope, "both answered")
     _alike(root, ctx, s, left, right)
-
-
-def _renamed_deleted_readded(p: Json, q: Json, r: Json) -> bool:
-    if not (is_dict(p) and is_dict(q) and is_dict(r)):
-        return False
-    for key, value in q.items():
-        if is_dict(value) and value.get("_op") == "delete":
-            added = r.get(key)
-            if is_dict(added) and added.get("_op") != "delete" and _renames_to(p, key):
-                return True
-        elif _renamed_deleted_readded(p.get(key), value, r.get(key)):
-            return True
-    return False
-
-
-def _renames_to(doc: dict[str, Json], key: str) -> bool:
-    return any(
-        is_dict(entry)
-        and any(
-            isinstance(v, str) and key in {v, json.dumps(v)} for v in entry.values()
-        )
-        for entry in doc.values()
-    )
 
 
 def _bracketings(scope: Scope, outcome: str) -> None:
@@ -1487,28 +1503,21 @@ def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
     assert refused
 
 
-def test_a_rename_then_an_empty_replace_then_an_anchor_on_the_name_reads_alike() -> (
-    None
-):
+def test_a_rename_then_an_empty_replace_then_an_anchor_refuse_alike() -> None:
     root = schema_of(FirewallData)
-    held: Json = {"segments": [{"segment": {"segmentId": 0, "name": "A"}}]}
     p: Json = {"segments": {"A": {"segment": {"name": "a"}}}}
     q: Json = {"segments": {"a": {"_op": "replace"}}}
     r: Json = {
         "segments": {"b": {"segment": {"name": "b"}, "_position": {"after": "a"}}}
     }
-    ctx = Context(Scope("profile", "firewall"))
-
-    def outcome(doc: Json) -> str:
-        try:
-            _ = read_document(root, doc, held, ctx=ctx)
-        except DocumentError as error:
-            return error.rule
-        return "read"
-
-    left = outcome(compose(root, compose(root, p, q), r))
-    right = outcome(compose(root, p, compose(root, q, r)))
-    assert left == right
+    at = Path((FieldStep("segments"), ItemStep("a")))
+    for composing in (
+        lambda: compose(root, compose(root, p, q), r),
+        lambda: compose(root, p, compose(root, q, r)),
+    ):
+        with pytest.raises(DocumentError) as raised:
+            _ = composing()
+        assert (raised.value.rule, raised.value.path) == ("compose", at)
 
 
 def test_a_later_item_of_another_untagged_kind_is_a_composition_refusal() -> None:
