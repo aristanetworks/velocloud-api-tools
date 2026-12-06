@@ -1238,10 +1238,19 @@ def _row_summary(kind: str, row: Json) -> tuple[Json, tuple[str, ...]]:
     return masked(row_schema(kind), row, Scope()), reference_keys(row)
 
 
-def _masked_data(kind: str, row: dict[str, Json]) -> Json:
-    """The data of a stored *row* with its secrets masked."""
+def _writable_object_fields(kind: str, row: dict[str, Json]) -> dict[str, Json]:
+    """Project the fields copied by the object updater, masking secret data."""
     shown = masked(row_schema(kind), row, Scope())
-    return shown.get("data") if is_dict(shown) else None
+    fields = {
+        "name": row.get("name"),
+        "data": shown.get("data") if is_dict(shown) else None,
+    }
+    description = _description(row)
+    if description is not MISSING:
+        fields["description"] = description
+    if OBJECT_KINDS[kind].family == "segment":
+        fields["type"] = row.get("type")
+    return fields
 
 
 def _summary(
@@ -1468,7 +1477,8 @@ async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list
                 or found is None
                 or found.get("version") != held.get("version")
                 or not same_json(
-                    _masked_data(step.kind, found), _masked_data(step.kind, held)
+                    _writable_object_fields(step.kind, found),
+                    _writable_object_fields(step.kind, held),
                 )
             ):
                 changed.append(step.unit)
