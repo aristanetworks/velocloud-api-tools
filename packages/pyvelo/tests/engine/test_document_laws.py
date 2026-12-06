@@ -3,14 +3,14 @@ from collections.abc import Iterator
 
 import pytest
 from document_selectors import document_path
-from hypothesis import assume, event, given, reject
+from hypothesis import assume, event, example, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import (
     BgpNeighbor,
     SegmentBgp,
 )
 from pyvelo.engine import export, layers
-from pyvelo.engine.diff import Add, Edit, Set, apply, place_at
+from pyvelo.engine.diff import Add, Edit, Locator, Set, apply, diff_at, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -30,7 +30,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of, is_owned, new_item_id_field
-from pyvelo.engine.pairing import index_of, item_step
+from pyvelo.engine.pairing import index_of, item_step, value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -105,8 +105,9 @@ def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
 @st.composite
 def cases_of_one(draw: st.DrawFn) -> OneCase:
     root, scope = draw(_root_and_scope())
-    s = strip_secrets(root, draw(documents(root, scope.layer)))
-    return root, draw(_context(root, scope)), s
+    ctx = draw(_context(root, scope))
+    s = strip_secrets(root, draw(documents(root, scope.layer, profile=ctx.profile)))
+    return root, ctx, s
 
 
 @st.composite
@@ -347,7 +348,69 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     ] == []
 
 
+def _takes_over_flagged_section(
+    before: Locator, after: Locator, edit: Edit, ctx: Context
+) -> bool:
+    scope = ctx.scope
+    if scope.layer != "edge":
+        return False
+    for end in range(len(edit.path.steps), 0, -1):
+        path = Path(edit.path.steps[:end])
+        here = after.place_at(path)
+        if here is None or (field := here.field) is None:
+            continue
+        if not layers.inherits_here(field, scope) or layers.flag_key(field) is None:
+            continue
+        old, new = before.value_at(path), after.value_at(path)
+        if layers.is_local(field, old) or not layers.is_local(field, new):
+            continue
+        profile = (
+            ABSENT
+            if isinstance(ctx.profile, Absent)
+            else value_at(
+                before.root, ctx.profile, path, scope=Scope("profile", scope.module)
+            )
+        )
+        base = layers.localize_base(here, old, profile, scope)
+        if isinstance(base, Absent):
+            continue
+        local = layers.make_local(field, base)
+        if isinstance(old, Absent):
+            return edit == Set(path, old, local)
+        if edit in diff_at(here, old, local, scope):
+            return True
+    return False
+
+
+def _inheriting_without_a_profile() -> Case:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope("edge", "deviceSettings")
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"name": "S0"},
+                "edgeDirect": {
+                    "override": False,
+                    "providers": [
+                        {
+                            "logicalId": "00000000-0000-0000-0000-000000000001",
+                            "config": {},
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    return (
+        root,
+        Context(scope),
+        stored,
+        {"segments": {"S0": {"edgeDirect": {"override": True}}}},
+    )
+
+
 @PROPERTY_SETTINGS
+@example(_inheriting_without_a_profile())
 @given(cases_with_patch())
 def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
@@ -366,7 +429,14 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     if built:
         event("a built object given the defaults its layer fills")
     left = [e for e in left if e not in built]
-    taken = [e for e in left if takes_over_what_the_edge_ran_with(root, found, e, ctx)]
+    before = Locator(root, s, ctx.scope)
+    after = Locator(root, reading.value, ctx.scope)
+    taken = [
+        e
+        for e in left
+        if takes_over_what_the_edge_ran_with(root, found, e, ctx)
+        or _takes_over_flagged_section(before, after, e, ctx)
+    ]
     if taken:
         event("an edge take-over filled with what the edge ran with")
     left = [e for e in left if e not in taken]

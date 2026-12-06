@@ -1,7 +1,10 @@
 from dataclasses import replace
 from typing import Any, Final, cast
+from uuid import UUID
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.root import EdgeZscaler
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
@@ -38,7 +41,8 @@ from pyvelo.engine.stated import stated
 from pyvelo.engine.views import effective_of, segment_entry
 from segment_helpers import GLOBAL, ds_entry
 
-from .strategies import fills_its_layer_defaults
+from .laws import judged
+from .strategies import PROPERTY_SETTINGS, fills_its_layer_defaults
 
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
 DS: Final = schema_of(DeviceSettingsData)
@@ -844,6 +848,110 @@ def test_the_effective_origin_of_paired_site_data_is_the_edge() -> None:
         here.child(FieldStep("providers")).child(AtStep(1)).child(FieldStep("sites"))
     )
     assert origins == {here: "profile", sites: "edge"}
+
+
+def _drawn_site(number: int, *, enabled: bool) -> dict[str, Json]:
+    return {
+        "logicalId": str(UUID(int=100 + number)),
+        "data": {
+            "enabled": enabled,
+            "linkInternalLogicalId": str(UUID(int=200 + number)),
+        },
+    }
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.lists(st.lists(st.booleans(), min_size=1, max_size=4), min_size=1, max_size=4),
+    st.data(),
+)
+def test_k1_a_site_only_edit_writes_kept_sites_and_stays_inheriting(
+    enabled: list[list[bool]], data: st.DataObject
+) -> None:
+    profile_rows = [_nsd(str(UUID(int=i + 1))) for i in range(len(enabled))]
+    site_rows = [
+        [_drawn_site(4 * i + j, enabled=active) for j, active in enumerate(sites)]
+        for i, sites in enumerate(enabled)
+    ]
+    edge_rows = [
+        {**row, "sites": cast("Json", sites)}
+        for row, sites in zip(profile_rows, site_rows, strict=True)
+    ]
+    i = data.draw(st.integers(0, len(edge_rows) - 1))
+    j = data.draw(st.integers(0, len(site_rows[i]) - 1))
+    active = not enabled[i][j]
+    site = site_rows[i][j]
+    provider_id = cast("str", edge_rows[i]["logicalId"])
+    site_id = cast("str", site["logicalId"])
+    stored = _inheriting_edge_direct(*edge_rows)
+    profile = _inheriting_edge_direct(*profile_rows)
+    doc: Json = {
+        "segments": {
+            "S0": {
+                "edgeDirect": {
+                    "providers": {
+                        provider_id: {"sites": {site_id: {"data": {"enabled": active}}}}
+                    }
+                }
+            }
+        }
+    }
+
+    sent = _site_write(stored, doc, profile)
+
+    site_rows[i][j] = _drawn_site(4 * i + j, enabled=active)
+    judged()
+    assert sent["override"] is False
+    assert sent["providers"] == edge_rows
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.lists(st.lists(st.booleans(), min_size=1, max_size=4), min_size=1, max_size=4),
+    st.integers(0, 3),
+    st.integers(0, 3),
+)
+def test_k2_inherit_then_take_over_retains_sites_for_shared_providers(
+    shared: list[list[bool]], edge_only: int, profile_only: int
+) -> None:
+    profile_rows = [
+        _nsd(
+            str(UUID(int=i + 1)),
+            config={"enabled": False, "useAllPublicWanLinks": False},
+        )
+        for i in range(len(shared) + profile_only)
+    ]
+    site_rows = [
+        [_drawn_site(4 * i + j, enabled=active) for j, active in enumerate(sites)]
+        for i, sites in enumerate([*shared, *([[True]] * edge_only)])
+    ]
+    edge_rows = [
+        _nsd(str(UUID(int=key)), sites=cast("Json", sites))
+        for key, sites in zip(
+            [*range(1, len(shared) + 1), *range(10, 10 + edge_only)],
+            site_rows,
+            strict=True,
+        )
+    ]
+    stored = _inheriting_edge_direct(*edge_rows)
+    direct = _segment(stored)["edgeDirect"]
+    assert is_dict(direct)
+    direct["override"] = True
+    profile = _inheriting_edge_direct(*profile_rows)
+
+    _, inheriting = _read(stored, {"segments": {"S0": {"edgeDirect": None}}}, profile)
+    _, localized = _read(
+        inheriting, {"segments": {"S0": {"edgeDirect": {"override": True}}}}, profile
+    )
+
+    direct = _segment(localized)["edgeDirect"]
+    assert is_dict(direct)
+    judged()
+    assert direct["override"] is True
+    assert direct["providers"] == [
+        {**provider, "sites": site_rows[i]} if i < len(shared) else provider
+        for i, provider in enumerate(profile_rows)
+    ]
 
 
 def test_a_lan_visibility_equal_to_a_stale_stored_copy_takes_it_over() -> None:
