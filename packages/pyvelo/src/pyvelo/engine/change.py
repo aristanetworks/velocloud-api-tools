@@ -40,7 +40,7 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import Context, DocumentError, Note
+from pyvelo.engine.records import PROFILE_NEEDED, Context, DocumentError, Note
 from pyvelo.engine.schema import Keyed, List, Map, Object, Positional
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
@@ -77,12 +77,11 @@ def _at_or_under(path: Path, above: Path) -> bool:
 
 
 def _inheriting_above(
-    root: Object, path: Path, now: Json, goal: Json, scope: Scope
+    path: Path, stored: Locator, wanted: Locator, scope: Scope
 ) -> Path | None:
-    stored, wanted = Locator(root, now, scope), Locator(root, goal, scope)
     for size in range(1, len(path.steps)):
         above = Path(path.steps[:size])
-        place = place_at(root, now, above, scope)
+        place = stored.place_at(above)
         if place is None or place.field is None:
             continue
         field_ = place.field
@@ -108,10 +107,11 @@ def _check_profile_given(
     scope = ctx.scope
     if scope.layer != "edge" or not isinstance(ctx.profile, Absent):
         return
+    stored, wanted = Locator(root, now, scope), Locator(root, goal, scope)
     for path in left_out:
-        section = _inheriting_above(root, path, now, goal, scope)
+        section = _inheriting_above(path, stored, wanted, scope)
         if section is not None:
-            raise DocumentError(section, "profile_needed")
+            raise DocumentError(section, "profile_needed", {"why": PROFILE_NEEDED})
 
 
 def _exact(

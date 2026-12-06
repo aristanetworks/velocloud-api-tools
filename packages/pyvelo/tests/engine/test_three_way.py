@@ -51,6 +51,7 @@ from pyvelo.engine.owned import OwnedPlace, parse_reset
 from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
+from pyvelo.engine.records import PROFILE_NEEDED
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
 
@@ -240,6 +241,7 @@ def test_leaving_out_an_inheriting_edge_section_with_no_profile_is_refused() -> 
             ctx=ctx,
         )
     assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED}
     assert raised.value.path == Path(
         (FieldStep("segments"), ItemStep("Global Segment"), FieldStep("edgeDirect"))
     )
@@ -256,6 +258,19 @@ def test_leaving_out_an_inheriting_edge_section_keeps_what_the_profile_runs() ->
         **_EDGE_DIRECT_STORED,
         "lan": {"networks": [], "interfaces": []},
     }
+
+
+def test_leaving_out_an_inheriting_edge_section_the_profile_lacks_keeps_it() -> None:
+    profile: Json = {"segments": [{**GLOBAL, "edgeDirect": {"providers": []}}]}
+    ctx = Context(Scope("edge", "deviceSettings"), profile=profile, names=LOOKUP)
+    change = three_way(
+        DEVICE, _EDGE_DIRECT_BEFORE, _EDGE_DIRECT_AFTER, _EDGE_DIRECT_STORED, ctx=ctx
+    )
+    assert change.payload == {
+        **_EDGE_DIRECT_STORED,
+        "lan": {"networks": [], "interfaces": []},
+    }
+    assert all(edit.path.steps[0] == FieldStep("lan") for edit in change.intent)
 
 
 @pytest.mark.parametrize("empty", [{}, []], ids=["objects", "lists"])
