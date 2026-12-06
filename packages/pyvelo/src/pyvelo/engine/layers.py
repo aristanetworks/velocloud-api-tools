@@ -1,6 +1,6 @@
 import functools
 from collections.abc import Iterator
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
 
 from pyvelo.engine.annotations import (
     Flag,
@@ -103,7 +103,11 @@ def _below(paths: tuple[str, ...], wire: str) -> tuple[str, ...]:
     return tuple(p.removeprefix(f"{wire}.") for p in paths if p.startswith(f"{wire}."))
 
 
-type Judged = tuple[Field, tuple[str, ...], tuple[str, ...] | None]
+class Judged(NamedTuple):
+    field: Field
+    kept: tuple[str, ...]
+    only: tuple[str, ...] | None
+    items: bool = False
 
 
 def judged_below(
@@ -122,7 +126,8 @@ def judged_below(
             continue
         inner = None if only is None or f.wire in only else _below(only, f.wire)
         if inner != ():
-            found.append((f, _below(kept, f.wire), inner))
+            tails = _below(kept, f"{f.wire}[]")
+            found.append(Judged(f, tails or _below(kept, f.wire), inner, bool(tails)))
     return tuple(found)
 
 
@@ -131,7 +136,7 @@ def judged_fields(obj: Object) -> tuple[Judged, ...]:
     found = judged_below(obj, kept_paths(obj), inherited_paths(obj))
     if not any(flag.shown for _, flag in _layer_flags(obj)):
         return found
-    return tuple(j for j in found if kind(j[0]) != "edge_only")
+    return tuple(j for j in found if kind(j.field) != "edge_only")
 
 
 def _encoding(field: Field) -> Presence | Flag:
@@ -331,7 +336,7 @@ def _laid(
     under: dict[str, Json], over: dict[str, Json], judged: tuple[Judged, ...]
 ) -> dict[str, Json]:
     out = copy_json(under)
-    for field, kept, only in judged:
+    for field, kept, only, _ in judged:
         mine, theirs = field.held_value(under), field.held_value(over)
         if (kept or only is not None) and (is_dict(mine) or is_dict(theirs)):
             own = mine if is_dict(mine) else {}
@@ -356,7 +361,7 @@ def _laid(
 def _taken(
     value: dict[str, Json], judged: tuple[Judged, ...], at: tuple[str, ...]
 ) -> Iterator[tuple[str, ...]]:
-    for field, kept, only in judged:
+    for field, kept, only, _ in judged:
         mine = field.held_value(value)
         if isinstance(mine, Absent):
             continue
@@ -428,9 +433,25 @@ def _with_kept(place: Place, edge: Value, profile: Value) -> Value:
     return out
 
 
-def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:
+def kept_into(place: Place, stored: Value, new: Json) -> Value:
+    """The stored inheriting section with its kept data updated."""
     field = place.field
-    if field is not None and is_dict(edge) and _kept(field, edge):
+    key = None if field is None else flag_key(field)
+    chosen = variant(place, stored) if is_dict(stored) else None
+    if key is None or chosen is None or not isinstance(chosen.node, Object):
+        return ABSENT
+    if not kept_paths(chosen.node):
+        return ABSENT
+    out = cast("dict[str, Json]", _with_kept(chosen, new, stored))
+    out[key] = False
+    return out
+
+
+def localize_base(
+    place: Place, edge: Value, profile: Value, scope: Scope, *, whole: bool = False
+) -> Value:
+    field = place.field
+    if not whole and field is not None and is_dict(edge) and _kept(field, edge):
         return copy_json(edge)
     if profile is None:
         return ABSENT

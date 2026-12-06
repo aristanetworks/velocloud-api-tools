@@ -60,6 +60,7 @@ from pyvelo.engine.parsed import (
     Entries,
     EntryStatement,
     Fields,
+    Given,
     Items,
     ItemStatement,
     Null,
@@ -409,12 +410,47 @@ class _Writer:
             return Null(child.path, layers.null_reads_as(named, self.scope))
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
+        if is_dict(before) and not layers.is_local(named, after):
+            flag_key = layers.flag_key(named)
+            kept = layers.kept_into(child, before, after)
+            if (
+                flag_key is not None
+                and is_dict(kept)
+                and layers.holds_as(child, kept, after, self.scope)
+            ):
+                return self.inheriting_kept(child, before, kept, flag_key, exact=exact)
         base = layers.localize_base(child, before, ABSENT, self.scope)
         if is_dict(base) and is_dict(after):
             found = self.value(child, base, after, exact=exact)
             if not isinstance(found, Absent):
                 return found
         return self.whole(child, after)
+
+    def inheriting_kept(
+        self, place: Place, before: Json, after: Json, key: str, *, exact: bool
+    ) -> Statement | Absent:
+        found = self.value(place, before, after, exact=exact)
+        chosen = place_variant(place, after)
+        if (
+            not isinstance(found, Fields)
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+        ):
+            return found
+        flag = chosen.node.by_key(key)
+        if flag is None:
+            return found
+        at = field_place(chosen, flag)
+        stated = tuple(
+            entry
+            for entry in found.stated
+            if not isinstance(entry, Stated) or entry.field != flag
+        )
+        return Fields(
+            found.path,
+            (Stated(key, flag, Given(at.path, value=False)), *stated),
+            found.exact,
+        )
 
     def in_list(
         self, place: Place, node: List, a: list[Json], b: list[Json]
