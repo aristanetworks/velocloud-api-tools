@@ -1,3 +1,4 @@
+import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
@@ -409,6 +410,45 @@ def test_an_inherited_parent_takes_the_profiles_override() -> None:
 
     assert isinstance(seen.value, dict)
     assert seen.value["routedInterfaces"] == [_ge("GE3", override=True)]
+
+
+@pytest.mark.parametrize(
+    ("profile_fields", "expected_fields"),
+    [
+        pytest.param({}, {}, id="absent"),
+        pytest.param({"addressing": None}, {"addressing": None}, id="null"),
+        pytest.param(
+            {"addressing": {}},
+            {
+                "addressing": {
+                    "cidrPrefix": None,
+                    "cidrIp": None,
+                    "netmask": None,
+                    "gateway": None,
+                    "username": None,
+                    "password": None,
+                }
+            },
+            id="empty",
+        ),
+    ],
+)
+def test_an_inherited_parent_distinguishes_ipv4_addressing_shapes(
+    profile_fields: dict[str, Json], expected_fields: dict[str, Json]
+) -> None:
+    edge = _edge(
+        routedInterfaces=[_ge("GE3", segmentId=0, addressing={"type": "DHCP"})]
+    )
+    profile = _edge(
+        **_block(routedInterfaces=[_ge("GE3", segmentId=0, **profile_fields)])
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [
+        _ge("GE3", segmentId=0, **expected_fields)
+    ]
 
 
 def test_an_inherited_parent_keeps_edge_addresses_only_by_the_profiles_type() -> None:
