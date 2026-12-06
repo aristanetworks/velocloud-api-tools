@@ -215,6 +215,43 @@ def invalid_bgp_max_hop(value: Json) -> Broken:
     return (("invalid_bgp_max_hop", {"value": value}),)
 
 
+def edge_direct_off_with_providers(edge_direct: Json) -> Broken:
+    providers = _held(edge_direct, "providers")
+    if _held(edge_direct, "enabled") is not False or not (
+        is_list(providers) and providers
+    ):
+        return ()
+    return (("edge_direct_off_with_providers", {}),)
+
+
+def edge_direct_removed(stored: Json, end: Json) -> tuple[tuple[int, str, str], ...]:
+    """Each NSD via edge a profile's *end* drops from a segment it ran in *stored*."""
+    ended = {_segment_key(s): s for s in _items(_held(end, "segments"))}
+    found: list[tuple[int, str, str]] = []
+    for was in _items(_held(stored, "segments")):
+        old = _held(was, "edgeDirect")
+        now = ended.get(_segment_key(was))
+        if _held(old, "enabled") is not True or now is None:
+            continue
+        kept = [
+            _held(p, "logicalId") for p in _items(_held(now, "edgeDirect", "providers"))
+        ]
+        found.extend(
+            (_segment_key(was), str(_held(now, "segment", "name")), str(logical))
+            for p in _items(_held(old, "providers"))
+            if (logical := _held(p, "logicalId")) not in kept
+        )
+    return tuple(found)
+
+
+def _items(value: Json | None) -> list[Json]:
+    return value if is_list(value) else []
+
+
+def _segment_key(segment: Json) -> int:
+    return _whole(_held(segment, "segment", "segmentId")) or 0
+
+
 def multihop_with_local_ip(neighbour: Json) -> Broken:
     hops = _whole(_held(neighbour, "maxHop"))
     if not _held(neighbour, "localIP") or hops is None or hops >= _MULTIHOP_LEAST:

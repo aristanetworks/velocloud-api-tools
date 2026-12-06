@@ -476,6 +476,7 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "invalid_bgp_max_hop": "uses the same integer parser as multihop",
     "multihop_with_local_ip": "a bound under a condition; one rule",
     "netflow_enabled_needs_collector": "non-empty condition",
+    "edge_direct_off_with_providers": "non-empty condition; one layer",
     "interconnect_needs_hub_and_no_dynamic": "three fields across two objects",
     "bgp_filter_family": (
         "a relation across a filter's rules and the neighbours naming it"

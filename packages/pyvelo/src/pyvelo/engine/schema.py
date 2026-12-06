@@ -60,6 +60,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     NsdEdgeRoute,
     NsdVcgRoute,
     SegmentBgp,
+    SegmentEdgeDirect,
     SegmentNetflow,
 )
 from pyvelo.client.models.configuration.qos import QosRuleAction
@@ -564,6 +565,14 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
             },
             (BgpNeighbor, "max_hop"): (
                 Check("invalid_bgp_max_hop", checks.invalid_bgp_max_hop),
+            ),
+            (SegmentEdgeDirect, "enabled"): (
+                Check(
+                    checks.edge_direct_off_with_providers.__name__,
+                    checks.edge_direct_off_with_providers,
+                    holder=True,
+                    layer="profile",
+                ),
             ),
             (DeviceSettingsData, "models"): tuple(
                 Check(fn.__name__, fn)

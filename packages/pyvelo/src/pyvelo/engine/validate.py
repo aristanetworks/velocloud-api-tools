@@ -585,7 +585,10 @@ class _Walk:
                 self.provides(annotation, place, held, (trail, within))
             case FixedList():
                 self.fixed(annotation, place, held, trail)
-            case Check() if not isinstance(held, Absent):
+            case Check() if not isinstance(held, Absent) and annotation.layer in (
+                None,
+                self.scope.layer,
+            ):
                 path = _path(trail)
                 judged = within.holders[-1] if annotation.holder else held
                 self.found.extend(
