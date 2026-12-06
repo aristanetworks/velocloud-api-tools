@@ -18,6 +18,8 @@ from pyvelo.client.engine_save import (
     with_documents,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName
+from pyvelo.client.enums.edge import GetEdgeWith
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -25,7 +27,7 @@ from pyvelo.client.plan_send import (
     send_plan,
 )
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
+from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationModules, Site
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.resolvers.profile import ProfileResolver
@@ -36,7 +38,8 @@ from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
 from pyvelo.engine.effective import compare_effective
 from pyvelo.engine.findings import PlanRefused, of_error, refusals
-from pyvelo.engine.json import Json
+from pyvelo.engine.inventory import block_view
+from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -152,12 +155,41 @@ class ConfigPipeline:
             )
         held = loaded.units.get("deviceSettings")
         inherited = (loaded.profile_units or {}).get("deviceSettings")
+        model = loaded.facts.models.get(loaded.configuration_id)
+        edge_data = {} if held is None else held.raw
+        profile_data = None if inherited is None else inherited.raw
+        country = None
+        if held is None:
+            edge_data, profile_data = profile_data, None
+        elif model is not None and model.lower() == "edge620":
+            block = block_view(profile_data, model)
+            if (
+                is_dict(edge_data)
+                and "radioSettings" not in edge_data
+                and is_dict(block)
+                and "radioSettings" in block
+            ):
+                with contextlib.suppress(VcoOperationError):
+                    found = await self._client.get_edge(
+                        GetEdge(
+                            id_=request.edge_id,
+                            enterprise_id=request.enterprise_id,
+                            with_=[GetEdgeWith.SITE],
+                        )
+                    )
+                    if isinstance(found.site, Site) and isinstance(
+                        found.site.country, str
+                    ):
+                        country = found.site.country
         return compare_effective(
             schema_of(MODULE_ROOTS["deviceSettings"]),
-            {} if held is None else held.raw,
-            None if inherited is None else inherited.raw,
+            edge_data,
+            profile_data,
             cast("Json", raw),
-            loaded.facts.models.get(loaded.configuration_id),
+            model,
+            country=country,
+            edge_refs=None if held is None else held.refs,
+            profile_refs=None if inherited is None else inherited.refs,
         )
 
     async def load_profile(

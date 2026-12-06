@@ -18,6 +18,7 @@ from pyvelo.engine.effective_base import (
     without,
 )
 from pyvelo.engine.effective_bgp import AGGREGATION, BGP, bgp, route_maps
+from pyvelo.engine.effective_comparison import project
 from pyvelo.engine.effective_routed import SUBS, matched_block, routed
 from pyvelo.engine.inventory import LAN, MODELS, ROUTED, block_view, interface_segments
 from pyvelo.engine.json import (
@@ -400,12 +401,29 @@ def effective(
     return Effective(clean, origins)
 
 
-def compare_effective(
-    root: Node, edge: Json, profile: Json | None, composed: Json, model: str | None
+def compare_effective(  # noqa: PLR0913 (optional reference context for each layer)
+    root: Node,
+    edge: Json,
+    profile: Json | None,
+    composed: Json,
+    model: str | None,
+    *,
+    edge_refs: Mapping[str, Json] | None = None,
+    profile_refs: Mapping[str, Json] | None = None,
+    country: str | None = None,
 ) -> tuple[Edit, ...]:
-    """Compare the effective and VCO-composed settings without hidden layer markers."""
+    """Compare locally composed settings with the VCO response."""
     place = Place(Path(), root, None)
     seen = effective(root, edge, profile, model).value
+    project(
+        seen,
+        edge,
+        model,
+        edge_refs,
+        profile_refs,
+        merged=is_dict(profile),
+        country=country,
+    )
     return diff_at(
         place,
         layers.without_markers(place, seen),
