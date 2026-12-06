@@ -50,6 +50,7 @@ from pyvelo.engine.owned import nest, step_name
 from pyvelo.engine.pairing import (
     ListKeys,
     held_key,
+    index_of,
     item_step,
     key_fields,
     key_of,
@@ -73,6 +74,7 @@ from pyvelo.engine.parsed import (
 )
 from pyvelo.engine.paths import (
     AtStep,
+    ItemStep,
     Path,
 )
 from pyvelo.engine.places import (
@@ -693,16 +695,26 @@ def written_value(
     return _Writer(scope).value(place, before, after)
 
 
-def _held_in(document: Json, path: Path) -> tuple[dict[str, Json], str] | None:
+def _pin_slot(
+    document: Json, pin: Path, index_of_item: Callable[[Path, ItemStep], int | None]
+) -> tuple[dict[str, Json], Path] | None:
     here = document
-    keys = [step_name(step) for step in path.steps]
-    for key in keys[:-1]:
-        if not is_dict(here) or key not in here:
+    for at, step in enumerate(pin.steps):
+        if is_dict(here):
+            key = step_name(step)
+            if at == len(pin.steps) - 1 or key not in here:
+                return here, Path(pin.steps[at:])
+            here = here[key]
+        elif is_list(here):
+            index = step.index if isinstance(step, AtStep) else None
+            if isinstance(step, ItemStep):
+                index = index_of_item(Path(pin.steps[:at]), step)
+            if index is None or not 0 <= index < len(here):
+                raise _refused(pin, "a_pin_the_document_cannot_state")
+            here = here[index]
+        else:
             return None
-        here = here[key]
-    if not is_dict(here) or keys[-1] not in here:
-        return None
-    return here, keys[-1]
+    return None
 
 
 def _pin_value(
@@ -724,8 +736,15 @@ def within(path: Path, outer: Path) -> bool:
     return path.steps[: len(outer.steps)] == outer.steps
 
 
-def _kept(pins: Sequence[Path], edits: Sequence[Edit]) -> list[Path]:
-    removed = [e.path for e in edits if isinstance(e, Remove)]
+def _kept(
+    pins: Sequence[Path], edits: Sequence[Edit], still_held: Callable[[Path], bool]
+) -> list[Path]:
+    removed = [
+        e.path
+        for e in edits
+        if isinstance(e, Remove)
+        and not (isinstance(e.path.steps[-1], ItemStep) and still_held(e.path))
+    ]
     return [
         pin
         for pin in dict.fromkeys(pins)
@@ -735,24 +754,34 @@ def _kept(pins: Sequence[Path], edits: Sequence[Edit]) -> list[Path]:
 
 
 def _pinned(
-    document: Json, pins: Sequence[Path], read: Callable[[Path], Json | Absent]
+    document: Json,
+    pins: Sequence[Path],
+    read: Callable[[Path], Json | Absent],
+    index_of_item: Callable[[Path, ItemStep], int | None],
 ) -> Json:
     for pin in sorted(pins, key=lambda p: -len(p.steps)):
         if not pin.steps:
             raise _refused(pin, "a_pin_at_the_root")
-        held = _held_in(document, pin)
-        if held is not None:
-            parent, key = held
-            parent[key] = pinned(parent[key])
-            continue
+        slot = _pin_slot(document, pin, index_of_item)
+        if slot is not None:
+            parent, tail = slot
+            key = step_name(tail.steps[0])
+            if len(tail.steps) == 1 and key in parent:
+                parent[key] = pinned(parent[key])
+                continue
         value = read(pin)
         if isinstance(value, Absent):
             raise _refused(pin, "a_pin_with_no_value")
-        document = _merged_json(document, nest(pin, pinned(copy_json(value))))
+        wrapper = pinned(copy_json(value))
+        if slot is None:
+            document = _merged_json(document, nest(pin, wrapper))
+        else:
+            parent, tail = slot
+            parent.update(_merged_json(parent, nest(tail, wrapper)))
     return document
 
 
-def _merged_json(base: Json, over: Json) -> Json:
+def _merged_json(base: Json, over: Json) -> dict[str, Json]:
     if not is_dict(base) or not is_dict(over):
         raise _refused(Path(), "a_pin_the_document_cannot_state")
     return _merged(base, over)
@@ -774,10 +803,22 @@ def document_parsed(
         raise _refused(Path(), "a_document_that_is_not_an_object")
     shown = unparse(written)
     if pins:
+
+        def index_of_item(path: Path, step: ItemStep) -> int | None:
+            held = place_at(root, after, path, scope=scope)
+            if held is None or not is_list(held[1]):
+                return None
+            return index_of(held[0], held[1], step.key, scope)
+
         shown = _pinned(
             shown,
-            _kept(pins, edits),
+            _kept(
+                pins,
+                edits,
+                lambda path: place_at(root, after, path, scope=scope) is not None,
+            ),
             lambda pin: _pin_value(root, base, after, pin, scope),
+            index_of_item,
         )
     return parse(root, shown, scope)
 
