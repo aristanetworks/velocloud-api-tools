@@ -150,7 +150,7 @@
       {
        "neighborIp": "10.0.0.2",
        "neighborAS": "a/b32",
-       "maxHop": "it's37",
+       "maxHop": "1",
        "allowAS": false,
        "keepalive": "30",
        "enableMd5": false,

@@ -491,6 +491,7 @@ class _Build:
         held.update(
             {
                 "neighborIp": ip,
+                "maxHop": "2" if held.get("localIP") else "1",
                 "keepalive": str(keepalive),
                 "holdtime": str(keepalive * self.rng.choice([1, 3])),
                 "inboundFilter": self.filter_ids(ids),
