@@ -452,6 +452,25 @@ def _inheriting_edge_direct(*providers: Json) -> dict[str, Json]:
     )
 
 
+def test_override_true_takes_edge_direct_over_with_the_edges_own_sites() -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]), _nsd(NSD_B))
+    profile = _inheriting_edge_direct(_nsd(NSD_A), _nsd(NSD_B))
+    doc: Json = {"segments": {"S0": {"edgeDirect": {"override": True}}}}
+    _, saved = _read(stored, doc, profile)
+    edge_direct = cast("dict[str, Json]", _segment(saved)["edgeDirect"])
+    assert edge_direct["override"] is True
+    assert edge_direct["providers"] == [_nsd(NSD_A, sites=[SITE]), _nsd(NSD_B)]
+
+
+def test_a_take_over_drops_sites_under_an_nsd_the_profile_no_longer_has() -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_B, sites=[SITE]))
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    doc: Json = {"segments": {"S0": {"edgeDirect": {"override": True}}}}
+    _, saved = _read(stored, doc, profile)
+    edge_direct = cast("dict[str, Json]", _segment(saved)["edgeDirect"])
+    assert edge_direct["providers"] == [_nsd(NSD_A)]
+
+
 def test_a_site_without_a_logical_id_is_added_beside_the_stored_ones() -> None:
     stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]))
     profile = _inheriting_edge_direct(_nsd(NSD_A))

@@ -145,7 +145,10 @@ class SegmentEdgeDirectProvider(VcoModel):
 
 class SegmentEdgeDirect(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag, SELECTOR] = True
+    # VCO: an edge write deletes every stored site it does not submit
+    override: Annotated[
+        bool, OverrideFlag, LayerFlag(shown=True, keep=("providers[].sites",))
+    ] = True
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )

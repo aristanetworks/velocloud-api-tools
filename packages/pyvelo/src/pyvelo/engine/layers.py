@@ -34,6 +34,7 @@ from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
+    field_place,
     item_place,
     object_children,
     variant,
@@ -272,7 +273,7 @@ def runs_source(field: Field, edge: Value, profile: Value, scope: Scope) -> Valu
     if runs_local(field, edge):
         return copy_json(edge)
     if not isinstance(profile, Absent):
-        return copy_json(profile)
+        return _with_kept(Place(Path(), field.node, field), edge, profile)
     return copy_json(_display_default(field, scope))
 
 
@@ -382,6 +383,51 @@ def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:
     return _laid(edge_item, profile_item, judged_fields(obj))
 
 
+def _lay_items(here: Place, mine: Value, theirs: Value, rest: tuple[str, ...]) -> None:
+    if not is_list(mine) or not is_list(theirs):
+        return
+    item_at = item_place(here, AtStep(0))
+    for item in mine:
+        paired = _paired(here, theirs, item)
+        if not isinstance(paired, Absent):
+            _lay_kept(item_at, item, paired, rest)
+
+
+def _lay_kept(place: Place, base: Value, edge: Value, steps: tuple[str, ...]) -> None:
+    chosen = variant(place, base) if is_dict(base) else None
+    obj = None if chosen is None else chosen.node
+    if not steps or not isinstance(obj, Object) or not is_dict(base):
+        return
+    head, rest = steps[0], steps[1:]
+    field = obj.by_key(head.removesuffix("[]"))
+    if field is None or not is_dict(edge):
+        return
+    here = field_place(cast("Place", chosen), field)
+    mine, theirs = field.held_value(base), field.held_value(edge)
+    if head.endswith("[]"):
+        _lay_items(here, mine, theirs, rest)
+    elif rest:
+        _lay_kept(here, mine, theirs, rest)
+    else:
+        key = field.held_key(base)
+        if key is not None:
+            del base[key]
+        if not isinstance(theirs, Absent):
+            base[field.wire] = copy_json(theirs)
+
+
+def _with_kept(place: Place, edge: Value, profile: Value) -> Value:
+    """The profile's copy with what the edge's flag keeps laid over it."""
+    out = copy_json(profile)
+    chosen = variant(place, out) if is_dict(out) else None
+    obj = None if chosen is None else chosen.node
+    if not isinstance(obj, Object) or not is_dict(edge):
+        return out
+    for path in kept_paths(obj):
+        _lay_kept(place, out, edge, tuple(path.split(".")))
+    return out
+
+
 def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:
     field = place.field
     if field is not None and is_dict(edge) and _kept(field, edge):
@@ -389,7 +435,7 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     if profile is None:
         return ABSENT
     if not isinstance(profile, Absent):
-        return strip_owned(place, profile, scope)
+        return _with_kept(place, edge, strip_owned(place, profile, scope))
     default = ABSENT if field is None else _display_default(field, scope)
     if not isinstance(default, Absent):
         return strip_owned(place, default, scope)
