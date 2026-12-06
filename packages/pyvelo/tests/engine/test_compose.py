@@ -326,6 +326,16 @@ def test_the_same_value_below_a_flag_composes() -> None:
     assert compose(DS, p, p) == p
 
 
+@pytest.mark.parametrize("position", [{}, {"_position": "first"}])
+def test_an_item_keyed_in_another_case_composed_with_itself_is_itself(
+    position: dict[str, Json],
+) -> None:
+    added: Json = {"macAddress": "A78", "lanIp": "10.0.0.7", **position}
+    fixed: Json = {"ab81": {"_op": "delete"}, "A78": added}
+    p: Json = {"lan": {"networks": {"922": {"fixedIp": fixed}}}}
+    assert compose(DS, p, p) == p
+
+
 def test_a_key_the_first_renames_away_is_refused() -> None:
     p = nest(RULES, {"Web": {"name": "Web2"}})
     q = nest(RULES, {"Web": {"_position": "first"}})

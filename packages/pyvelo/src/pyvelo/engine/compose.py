@@ -31,6 +31,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.pairing import (
     alt_of,
+    holding,
     key_fields,
     key_of,
     pair_document,
@@ -148,7 +149,7 @@ def _renamed(at: Place, selector: Selector, body: Json) -> str | None:
         at.path, body, chains, key_parts(written), fold=False, keep=True
     )
     new = key_of(at, filled, UNSCOPED)
-    if new is None or key_text(new) == key_text(written):
+    if new is None or holding(at, [filled], written, UNSCOPED, by_alt=False):
         return None
     return key_text(new)
 
