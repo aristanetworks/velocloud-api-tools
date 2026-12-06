@@ -52,6 +52,7 @@ from pyvelo.engine.schema import (
     SchemaError,
     Union,
     check_also_changes,
+    node_variants,
     schema_of,
 )
 
@@ -205,8 +206,13 @@ def test_every_marker_is_translated() -> None:
     for cls in reachable_classes(ROOTS):
         for name, fi in cls.model_fields.items():
             if get_key_spec(fi) is not None:
-                assert isinstance(
-                    cast("List", schema_of(cls).field(name).node).identity, Keyed
+                node = schema_of(cls).field(name).node
+                lists = [arm for arm in node_variants(node) if isinstance(arm, List)]
+                assert lists and all(
+                    isinstance(arm.identity, Keyed) for arm in lists
+                ), (
+                    cls,
+                    name,
                 )
             for reader, kind in MARKER_READERS:
                 if reader(fi):
