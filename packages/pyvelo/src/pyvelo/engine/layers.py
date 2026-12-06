@@ -51,6 +51,7 @@ from pyvelo.engine.schema import (
     Union,
     any_below,
     is_layered,
+    section_flag,
 )
 
 _PRESENCE = Presence()
@@ -257,12 +258,19 @@ def _display_default(field: Field, scope: Scope) -> Value:
     return default_of(field, Scope("profile", scope.module))
 
 
-def runs_source(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
+def runs_source(
+    field: Field,
+    edge: Value,
+    profile: Value,
+    scope: Scope,
+    *,
+    kept: list[Path] | None = None,
+) -> Value:
     """The value the field runs with, its flag kept."""
     if runs_local(field, edge):
         return copy_json(edge)
     if not isinstance(profile, Absent):
-        return _with_kept(Place(Path(), field.node, field), edge, profile)
+        return _with_kept(Place(Path(), field.node, field), edge, profile, kept=kept)
     return copy_json(_display_default(field, scope))
 
 
@@ -270,7 +278,7 @@ def runs_with(field: Field, edge: Value, profile: Value, scope: Scope) -> Value:
     return _without_flag(field, runs_source(field, edge, profile, scope))
 
 
-def inherit(field: Field, edge: Value) -> Value:
+def inherit(field: Field, edge: Value, profile: Value) -> Value:
     encoding = _encoding(field)
     if not isinstance(encoding, Flag):
         return ABSENT
@@ -279,7 +287,23 @@ def inherit(field: Field, edge: Value) -> Value:
     # VCO: a present object on a presence_wins field is run with whatever its flag says
     if encoding.presence_wins or not is_dict(edge):
         return ABSENT
-    return {**copy_json(edge), _flag_key(field, encoding): False}
+    declaration = section_flag(field)
+    place = Place(Path(), field.node, field)
+    if declaration is not None and declaration.drop_without is not None:
+        required = (
+            _field_value(place, profile, declaration.drop_without)
+            if is_dict(profile)
+            else ABSENT
+        )
+        if not is_list(required) or not required:
+            return ABSENT
+    out = {**copy_json(edge), _flag_key(field, encoding): False}
+    if declaration is not None:
+        for path in declaration.keep:
+            prefix, list_step, _ = path.partition("[]")
+            if list_step:
+                _filter_list(place, out, profile, tuple(prefix.split(".")))
+    return out
 
 
 def make_local(field: Field, value: Json) -> Json:
@@ -372,17 +396,50 @@ def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:
     return _laid(edge_item, profile_item, judged_fields(obj))
 
 
-def _lay_items(here: Place, mine: Value, theirs: Value, rest: tuple[str, ...]) -> None:
+def _filter_list(
+    place: Place, edge: Value, profile: Value, steps: tuple[str, ...]
+) -> None:
+    chosen = variant(place, edge) if is_dict(edge) else None
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(edge):
+        return
+    head, *tail = steps
+    field = chosen.node.by_key(head)
+    if field is None or (key := field.held_key(edge)) is None:
+        return
+    here = field_place(chosen, field)
+    mine = edge[key]
+    theirs = field.held_value(profile) if is_dict(profile) else ABSENT
+    if tail:
+        _filter_list(here, mine, theirs, tuple(tail))
+    elif is_list(mine):
+        rows = theirs if is_list(theirs) else []
+        edge[key] = [
+            item for item in mine if not isinstance(_paired(here, rows, item), Absent)
+        ]
+
+
+def _lay_items(
+    here: Place,
+    mine: Value,
+    theirs: Value,
+    rest: tuple[str, ...],
+    kept: list[Path] | None,
+) -> None:
     if not is_list(mine) or not is_list(theirs):
         return
-    item_at = item_place(here, AtStep(0))
-    for item in mine:
+    for index, item in enumerate(mine):
         paired = _paired(here, theirs, item)
         if not isinstance(paired, Absent):
-            _lay_kept(item_at, item, paired, rest)
+            _lay_kept(item_place(here, AtStep(index)), item, paired, rest, kept)
 
 
-def _lay_kept(place: Place, base: Value, edge: Value, steps: tuple[str, ...]) -> None:
+def _lay_kept(
+    place: Place,
+    base: Value,
+    edge: Value,
+    steps: tuple[str, ...],
+    kept: list[Path] | None,
+) -> None:
     chosen = variant(place, base) if is_dict(base) else None
     obj = None if chosen is None else chosen.node
     if not steps or not isinstance(obj, Object) or not is_dict(base):
@@ -394,18 +451,22 @@ def _lay_kept(place: Place, base: Value, edge: Value, steps: tuple[str, ...]) ->
     here = field_place(cast("Place", chosen), field)
     mine, theirs = field.held_value(base), field.held_value(edge)
     if head.endswith("[]"):
-        _lay_items(here, mine, theirs, rest)
+        _lay_items(here, mine, theirs, rest, kept)
     elif rest:
-        _lay_kept(here, mine, theirs, rest)
+        _lay_kept(here, mine, theirs, rest, kept)
     else:
         key = field.held_key(base)
         if key is not None:
             del base[key]
         if not isinstance(theirs, Absent):
             base[field.wire] = copy_json(theirs)
+            if kept is not None:
+                kept.append(here.path)
 
 
-def _with_kept(place: Place, edge: Value, profile: Value) -> Value:
+def _with_kept(
+    place: Place, edge: Value, profile: Value, *, kept: list[Path] | None = None
+) -> Value:
     """The profile's copy with what the edge's flag keeps laid over it."""
     out = copy_json(profile)
     chosen = variant(place, out) if is_dict(out) else None
@@ -413,7 +474,7 @@ def _with_kept(place: Place, edge: Value, profile: Value) -> Value:
     if not isinstance(obj, Object) or not is_dict(edge):
         return out
     for path in kept_paths(obj):
-        _lay_kept(place, out, edge, tuple(path.split(".")))
+        _lay_kept(place, out, edge, tuple(path.split(".")), kept)
     return out
 
 

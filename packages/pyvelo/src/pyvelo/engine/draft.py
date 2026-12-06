@@ -888,7 +888,9 @@ class _Unit:
         group, _, members = self.members(at)
         local = is_local if group is not None else runs_local
         changes: list[tuple[_Owned, Value]] = [
-            (m, inherit(m.field, m.old)) for m in members if local(m.field, m.old)
+            (m, inherit(m.field, m.old, m.profile))
+            for m in members
+            if local(m.field, m.old)
         ]
         self.owned_changes(changes, pinned=False)
         gone = {m.at.place.path for m in members}

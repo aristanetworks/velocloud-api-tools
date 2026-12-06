@@ -196,12 +196,14 @@ LAN_MARKERS = (
 type Table = dict[tuple[str, str], list[Annotation]]
 
 
-def _selector(**paths: tuple[str, ...]) -> list[Annotation]:
-    return [LayerFlag(shown=True, **paths)]
+def _selector(
+    *, keep: tuple[str, ...] = (), inherits: tuple[str, ...] | None = None
+) -> list[Annotation]:
+    return [LayerFlag(shown=True, keep=keep, inherits=inherits)]
 
 
-def _marker(**paths: tuple[str, ...]) -> list[Annotation]:
-    return [LayerFlag(shown=False, **paths)]
+def _marker(*, keep: tuple[str, ...] = ()) -> list[Annotation]:
+    return [LayerFlag(shown=False, keep=keep)]
 
 
 def _default(json: object, layers: tuple[LayerName, ...]) -> Default:
@@ -311,9 +313,9 @@ INHERITING_SEGMENT = (
 def _segment(table: Table) -> None:
     for name in SEGMENT_MARKERS:
         table[f"segment.{name}", "override"] = _marker()
-    table["segment.SegmentEdgeDirect", "override"] = _selector(
-        keep=("providers[].sites",)
-    )
+    table["segment.SegmentEdgeDirect", "override"] = [
+        LayerFlag(shown=True, keep=("providers[].sites",), drop_without="providers")
+    ]
     table["segment.SegmentCss", "sites"] = [_default([], ON_EDGE)]
     table["segment.SegmentBgp", "is_edge"] = [NoDefault()]
     table["segment.BgpFilter", "is_locked_by_profile"] = [
@@ -488,12 +490,19 @@ def _flag_fields() -> list[tuple[Object, Field, LayerFlag]]:
     return found
 
 
-def test_every_kept_and_inherited_path_names_a_field() -> None:
+def test_every_declared_flag_path_names_a_field() -> None:
     flags = _flag_fields()
     assert flags
     for obj, _field, flag in flags:
         for path in (*flag.keep, *(flag.inherits or ())):
             _ = _resolve(obj, path)
+        if flag.drop_without is not None:
+            target = obj.by_key(flag.drop_without)
+            assert target is not None
+            required = target.node
+            assert isinstance(required, List)
+            assert isinstance(required.identity, Keyed)
+            assert isinstance(required.item, Object)
 
 
 def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
