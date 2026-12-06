@@ -4,11 +4,13 @@ import pytest
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Move
+from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 FIRST: Final = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SECOND: Final = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -16,6 +18,7 @@ SEGMENT: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 PRIVATE: Final = "deviceSettings:dns:privateProviders"
 BACKUP: Final = "deviceSettings:dns:backupProvider"
 IDS: Final = RowIds(10, 20)
+SCOPE: Final = Scope("edge", "deviceSettings")
 FACTS: Final = Facts(
     segments={0: SegmentFact(30, "Global", SEGMENT)},
     services={FIRST: ServiceFact(41, "dns"), SECOND: ServiceFact(42, "dns")},
@@ -32,6 +35,40 @@ def _row(ref: str, logical_id: str, object_id: int, name: str) -> dict[str, Json
     }
 
 
+def _stored(arm: str, providers: Json) -> Json:
+    return {
+        "segments": [
+            {
+                "segment": {
+                    "segmentId": 0,
+                    "name": "Global",
+                    "segmentLogicalId": SEGMENT,
+                },
+                "dns": {
+                    "primaryProvider": {},
+                    "backupProvider": {},
+                    "privateProviders": {},
+                    "override": True,
+                    arm: providers,
+                },
+            }
+        ]
+    }
+
+
+def _plan_document(arm: str, raw: Json, doc: Json, rows: list[Json]) -> RowPlan:
+    return plan_row(
+        "deviceSettings",
+        raw,
+        doc,
+        Context(scope=SCOPE),
+        refs={f"deviceSettings:dns:{arm}": rows},
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+
+
 def _plan(
     arm: str,
     stored: Json,
@@ -44,33 +81,7 @@ def _plan(
     if source_interface:
         patch["sourceInterface"] = source_interface
     doc: Json = {"segments": {"Global": {"dns": patch}}}
-    return plan_row(
-        "deviceSettings",
-        {
-            "segments": [
-                {
-                    "segment": {
-                        "segmentId": 0,
-                        "name": "Global",
-                        "segmentLogicalId": SEGMENT,
-                    },
-                    "dns": {
-                        "primaryProvider": {},
-                        "backupProvider": {},
-                        "privateProviders": {},
-                        "override": True,
-                        arm: stored,
-                    },
-                }
-            ]
-        },
-        doc,
-        Context(scope=Scope("edge", "deviceSettings")),
-        refs={f"deviceSettings:dns:{arm}": rows},
-        facts=FACTS,
-        send_refs=True,
-        ids=IDS,
-    )
+    return _plan_document(arm, _stored(arm, stored), doc, rows)
 
 
 def _arm(plan: RowPlan, arm: str) -> Json:
@@ -133,7 +144,9 @@ def test_ambiguous_names_in_provider_list_do_not_bind_by_row_order() -> None:
         _row(PRIVATE, SECOND, 42, "Same"),
         _row(PRIVATE, FIRST, 41, "Same"),
     ]
-    found = _plan("privateProviders", old, None, rows)
+    raw = _stored("privateProviders", old)
+    doc = named(schema_of(MODULE_ROOTS["deviceSettings"]), raw, SCOPE)
+    found = _plan_document("privateProviders", raw, doc, rows)
     assert not found.changed
     assert found.findings == ()
     assert _arm(found, "privateProviders") == old
@@ -209,3 +222,43 @@ def test_replacing_values_in_a_legacy_list_preserves_unstated_payload_fields() -
     assert _arm(found, "backupProvider") == [
         {"ref": BACKUP, "name": "After", "ipv4Servers": ["192.0.2.3"]}
     ]
+
+
+@pytest.mark.parametrize("identity_field", ["logicalId", "name"])
+def test_exported_provider_list_replays_without_dropping_associations(
+    identity_field: str,
+) -> None:
+    providers: list[Json] = [
+        {
+            "ref": PRIVATE,
+            identity_field: logical_id if identity_field == "logicalId" else name,
+        }
+        for logical_id, name in [(FIRST, "First"), (SECOND, "Second")]
+    ]
+    raw = _stored("privateProviders", providers)
+    doc = named(schema_of(MODULE_ROOTS["deviceSettings"]), raw, SCOPE)
+    rows: list[Json] = [
+        _row(PRIVATE, SECOND, 42, "Second"),
+        _row(PRIVATE, FIRST, 41, "First"),
+    ]
+    replay = _plan_document("privateProviders", raw, doc, rows)
+    assert replay.rows.removed == frozenset()
+    assert replay.edits == ()
+    assert replay.payload == raw
+
+
+def test_editing_a_provider_label_keeps_both_associations_readable() -> None:
+    first: Json = {"ref": PRIVATE, "name": "First"}
+    second: Json = {"ref": PRIVATE, "name": "Second"}
+    rows: list[Json] = [
+        _row(PRIVATE, FIRST, 41, "First"),
+        _row(PRIVATE, SECOND, 42, "Second"),
+    ]
+    planned = _plan(
+        "privateProviders", [first, second], {SECOND: {"name": "First"}}, rows
+    )
+    assert planned.refs == {PRIVATE: rows}
+    sent = _arm(planned, "privateProviders")
+    replay = _plan("privateProviders", sent, {FIRST: {"_op": "delete"}}, rows)
+    assert replay.rows.removed == {RowKey(PRIVATE, FIRST, 0)}
+    assert replay.refs == {PRIVATE: [rows[1]]}

@@ -501,19 +501,26 @@ def with_row_values(
     root: Object,
     value: Json,
     rows_read: Mapping[str, Json],
-    key_of: KeyOf,
+    key_of: KeyOf | None,
     layer: str | None = None,
 ) -> Json:
-    """Fill row-only fields using their declared association."""
+    """Fill row-only fields using inline identity or the supplied association rows."""
     original = _row_only_sites(root, value, layer)
     if not original:
         return value
-    held, named = _row_values(original, rows_read, key_of)
-    counts = Counter(_named_site(site) for site in original if site.row.match_item)
+    held, named = (
+        ({}, {}) if key_of is None else _row_values(original, rows_read, key_of)
+    )
+    providers = [
+        (site, _provider_id(site.holder)) for site in original if site.row.match_item
+    ]
+    counts = Counter(
+        _named_site(site) for site, logical_id in providers if logical_id is None
+    )
     claimed = {
-        (*_site_group(site), service)
-        for site in original
-        if site.row.match_item and (service := _provider_id(site.holder)) is not None
+        (*_site_group(site), logical_id)
+        for site, logical_id in providers
+        if logical_id is not None
     }
     if not held and not claimed:
         return value

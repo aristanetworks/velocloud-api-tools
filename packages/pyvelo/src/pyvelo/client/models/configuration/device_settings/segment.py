@@ -941,16 +941,19 @@ class SegmentDns(VcoModel):
     primary_provider: Annotated[
         DnsPrimaryProvider | list[DnsPrimaryProviderItem],
         KeyField("service", label="name"),
+        rules.PairedBy(("name",)),
         Positional(),
     ]
     backup_provider: Annotated[
         DnsBackupProvider | list[DnsBackupProviderItem],
         KeyField("service", label="name"),
+        rules.PairedBy(("name",)),
         Positional(),
     ]
     private_providers: Annotated[
         DnsProvider | list[DnsPrivateProviderItem],
         KeyField("service", label="name"),
+        rules.PairedBy(("name",)),
         Positional(),
     ]
     source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
