@@ -15,21 +15,18 @@ from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.configuration.qos.segment import QosSegment
 from pyvelo.core import (
     Authority,
-    EdgeLocal,
     Inheritable,
     Layered,
     VcoModel,
     get_key_spec,
 )
 from pyvelo.core import Default as DisplayDefault
-from pyvelo.core.fields import ContextDefault, Normalizer, OverrideFlag
 from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
     AlsoChanges,
     Default,
     Equivalent,
     Flag,
-    Json,
     LayerFlag,
     Layering,
     Member,
@@ -193,15 +190,6 @@ def test_an_old_world_class_has_written_layering() -> None:
     }
 
 
-def test_an_old_worlds_markers_give_no_annotation_but_its_written_ones_do() -> None:
-    fields = schema_of(_OldWorld).fields
-    assert [f.attr for f in fields] == ["flag", "local", "folded", "levelled"]
-    assert fields[0].annotations == (LayerFlag(shown=True), NoDefault())
-    assert fields[1].annotations == (Default(0),)
-    assert fields[2].annotations == (Default(""), Equivalent("fold", _fold))
-    assert fields[3].annotations == (NoDefault(),)
-
-
 def test_every_marker_is_translated() -> None:
     for cls in reachable_classes(ROOTS):
         for name, fi in cls.model_fields.items():
@@ -222,21 +210,6 @@ def test_every_marker_is_translated() -> None:
                     )
 
 
-def _fold(value: Json) -> Json:
-    return value
-
-
-class _OldWorld(VcoModel):
-    flag: Annotated[bool, OverrideFlag(), LayerFlag(shown=True)] = False
-    local: Annotated[int, EdgeLocal()] = 0
-    folded: Annotated[str, Normalizer(_fold), Equivalent("fold", _fold)] = ""
-    levelled: Annotated[int, ContextDefault(edge=1, profile=2), NoDefault()] = 0
-
-
-class _LegacyOnLayered(Layered[Edge]):
-    value: Annotated[int, EdgeLocal()] = 0
-
-
 class _LayeredOnPlain(VcoModel):
     value: Annotated[bool, Authority(lambda _: True)] = False
 
@@ -247,11 +220,6 @@ class _UnknownCoreMarker(VcoModel):
 
 class _AnyInAUnion(VcoModel):
     value: int | Any
-
-
-def test_a_legacy_marker_on_a_layered_class_is_refused() -> None:
-    with pytest.raises(SchemaError, match=r"_LegacyOnLayered\.value: EdgeLocal"):
-        _ = schema_of(_LegacyOnLayered).fields
 
 
 def test_a_layered_marker_on_a_plain_class_is_refused() -> None:

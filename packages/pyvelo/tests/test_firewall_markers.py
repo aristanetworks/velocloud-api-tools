@@ -4,7 +4,6 @@ from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.core import ConfigContext
-from pyvelo.core.fields import has_override_flag
 from pyvelo.core.layers import Edge
 
 
@@ -19,16 +18,8 @@ def _make_segment(
     )
 
 
-class TestNoOverrideFlag:
+class TestFirewallSegment:
     """A firewall segment has no outbound override flag: the VCO has none."""
-
-    def test_firewall_segment_declares_no_override_flag(self) -> None:
-        flagged = [
-            name
-            for name, fi in FirewallSegment.model_fields.items()
-            if has_override_flag(fi)
-        ]
-        assert flagged == []
 
     def test_firewall_segment_has_no_outbound_override_field(self) -> None:
         assert "outbound_override" not in FirewallSegment.model_fields

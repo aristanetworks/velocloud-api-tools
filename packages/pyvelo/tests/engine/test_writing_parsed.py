@@ -1,21 +1,26 @@
 import json
-from typing import Any
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import MISSING
+from pydantic import Field as ModelField
+from pyvelo.core import Alias, NewItemId, VcoModel
+from pyvelo.core.fields import KeyField
 from pyvelo.engine import choices, normalize, pairing, writing
 from pyvelo.engine import diff as differ
 from pyvelo.engine.diff import apply, diff
-from pyvelo.engine.document import DocumentError
+from pyvelo.engine.document import Context, DocumentError, nest, read_document
 from pyvelo.engine.grammar import parse, refusals, unparse
 from pyvelo.engine.json import Json, same_json
-from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, WRITTEN_ROOTS, Object, schema_of
 from pyvelo.engine.writing import document, document_parsed
 
-from .document_support import PROFILE_QOS, QOS, qos
+from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
@@ -24,6 +29,8 @@ from .strategies import (
     edited,
     strip_secrets,
 )
+from .test_document_of_edits import HOPS
+from .test_target_lists import rule
 from .writer_samples import DOC, SAMPLES
 
 type Expected = Json | tuple[str, Path]
@@ -182,6 +189,156 @@ def test_an_unmodeled_stored_key_is_written_as_a_refusal_that_prints_as_stored()
     assert [(r.rule, r.key, r.source) for r in refusals(parsed)] == [
         ("directive", "_vendor", 2)
     ]
+
+
+@pytest.mark.parametrize("keyed", [False, True], ids=["whole-list", "keyed-merge"])
+def test_writer_output_for_a_stored_item_with_an_unknown_key_reads_back(
+    *, keyed: bool
+) -> None:
+    extension: Json = {"revision": 7, "data": [True, 1, 1.0, None]}
+    stored: Json
+    after: Json
+    if keyed:
+        root, scope = QOS, PROFILE_QOS
+        web = rule("Web", ruleLogicalId="a", vendorExtension=extension)
+        mail = rule("Mail", ruleLogicalId="b", vendorExtension={"revision": 8})
+        stored = qos(web, mail)
+        after = qos(mail, {**web, "name": "Web2"})
+    else:
+
+        class Hop(VcoModel):
+            id: Annotated[UUID | MISSING, NewItemId()] = MISSING
+            weight: int
+
+        class Hops(VcoModel):
+            hops: list[Hop] = ModelField(default_factory=list)
+
+        root, scope = schema_of(Hops), Scope()
+        first: dict[str, Json] = {
+            "id": "00000000-0000-4000-9000-000000000001",
+            "weight": 1,
+            "vendorExtension": extension,
+        }
+        second: dict[str, Json] = {
+            "id": "00000000-0000-4000-9000-000000000002",
+            "weight": 2,
+            "vendorExtension": {"revision": 8},
+        }
+        stored = {"hops": [first, second]}
+        after = {"hops": [second, {**first, "weight": 3}]}
+
+    printed = document(root, diff(root, stored, after, scope), stored, scope)
+    updated = read_document(root, printed, stored, ctx=Context(scope)).value
+    assert json.dumps(updated, sort_keys=True) == json.dumps(after, sort_keys=True)
+    assert "vendorExtension" not in json.dumps(printed)
+
+
+@pytest.mark.parametrize(
+    ("kind", "extension"),
+    [("wired", {"vendorExtension": {"revision": 7}}), ("radio", {})],
+)
+@pytest.mark.parametrize("form", ["list", "keyed"])
+def test_an_exact_item_rebuild_keeps_unknown_fields_of_the_same_kind(
+    kind: str, extension: dict[str, Json], form: str
+) -> None:
+    class Wired(VcoModel):
+        kind: Literal["wired"] = "wired"
+        name: str
+
+    class Radio(VcoModel):
+        kind: Literal["radio"] = "radio"
+        name: str
+
+    class Ports(VcoModel):
+        ports: Annotated[
+            list[Annotated[Wired | Radio, ModelField(discriminator="kind")]],
+            KeyField("name"),
+        ] = ModelField(default_factory=list)
+
+    class Config(VcoModel):
+        settings: Ports = ModelField(default_factory=Ports)
+
+    stored: Json = {
+        "settings": {
+            "ports": [
+                {"kind": "wired", "name": "a", "vendorExtension": {"revision": 7}}
+            ]
+        }
+    }
+    body: Json = {"kind": kind, "name": "a"}
+    ports: Json = [body] if form == "list" else {"a": body}
+    printed: Json = {"settings": {"_exact": {"ports": ports}}}
+
+    assert read_document(schema_of(Config), printed, stored).value == {
+        "settings": {"ports": [{"kind": kind, "name": "a", **extension}]}
+    }
+
+
+def test_an_exact_item_rebuild_does_not_change_its_untagged_kind() -> None:
+    class Wired(VcoModel):
+        name: str
+        address: str
+        speed: int | MISSING = MISSING
+
+    class Radio(VcoModel):
+        name: str
+        vendor_extension: Annotated[dict[str, int], Alias("vendorExtension")]
+
+    class Ports(VcoModel):
+        ports: Annotated[list[Radio | Wired], KeyField("name")] = ModelField(
+            default_factory=list
+        )
+
+    class Config(VcoModel):
+        settings: Ports = ModelField(default_factory=Ports)
+
+    stored: Json = {
+        "settings": {
+            "ports": [
+                {
+                    "name": "a",
+                    "address": "x",
+                    "speed": 10,
+                    "vendorExtension": {"revision": 7},
+                }
+            ]
+        }
+    }
+    printed: Json = {"settings": {"_exact": {"ports": [{"name": "a", "address": "y"}]}}}
+
+    assert read_document(schema_of(Config), printed, stored).value == {
+        "settings": {"ports": [{"name": "a", "address": "y"}]}
+    }
+
+
+@pytest.mark.parametrize("keyed", [False, True], ids=["whole-list", "keyed-merge"])
+@pytest.mark.parametrize(
+    ("key", "new"),
+    [("newVendorExtension", {}), ("vendorExtension", {"revision": 8})],
+)
+def test_a_hand_written_unknown_item_field_is_refused(
+    key: str, new: Json, *, keyed: bool
+) -> None:
+    extension: Json = {"revision": 7}
+    stored: Json
+    printed: Json
+    if keyed:
+        root, scope = QOS, PROFILE_QOS
+        stored = qos(rule("Web", vendorExtension=extension))
+        printed = nest(RULES, {"Web": {key: new}})
+        item = RULES.child(ItemStep("Web"))
+    else:
+        root, scope = HOPS, Scope()
+        stored = {"hops": [{"address": "a", "vendorExtension": extension}]}
+        printed = {"hops": [{"address": "a", key: new}]}
+        item = Path((FieldStep("hops"), AtStep(0)))
+
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(root, printed, stored, ctx=Context(scope))
+    assert (raised.value.rule, raised.value.path) == (
+        "unknown_key",
+        item.child(FieldStep(key)),
+    )
 
 
 def test_a_root_replaced_by_a_non_object_is_not_expressible() -> None:

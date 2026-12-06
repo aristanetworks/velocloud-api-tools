@@ -82,6 +82,17 @@ from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 PIN = "_pin"
 
 
+def list_object_arm(node: Node) -> Object | None:
+    """The unambiguous object arm of a union that also accepts list selectors."""
+    if isinstance(node, Union):
+        objects = node_objects(node)
+        if len(objects) == 1 and all(
+            isinstance(v, Object | List) for v in node.variants
+        ):
+            return objects[0]
+    return None
+
+
 def selects_items(node: Union, picked: Place | None, value: dict[str, Json]) -> bool:
     return (
         picked is not None
@@ -439,6 +450,9 @@ def shown(statement: Statement) -> Json:
 
 def _mapping(place: Place, document: dict[str, Json], scope: Scope | None) -> Statement:
     if len(document) == 1 and is_dict(inner := document.get(EXACT)):
+        obj = list_object_arm(place.node)
+        if obj is not None:
+            return replace(_fields(place, obj, inner, scope), exact=True)
         found = exactly(_mapping(place, inner, scope))
         return Refused("directive", document) if found is None else found
     readings = [

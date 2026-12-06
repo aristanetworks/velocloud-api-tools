@@ -1,6 +1,6 @@
 import functools
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from pyvelo.engine import choices, layers
@@ -18,6 +18,7 @@ from pyvelo.engine.grammar import (
     entry_step,
     exactly,
     is_exact,
+    list_object_arm,
     parse,
     parse_at,
     pinned,
@@ -169,6 +170,26 @@ def _merged(base: dict[str, Json], over: dict[str, Json]) -> dict[str, Json]:
     return result
 
 
+def _without_held_unknown(
+    place: Place, stored: Json, edited: Json, body: dict[str, Json]
+) -> dict[str, Json]:
+    was, now = place_variant(place, stored), place_variant(place, edited)
+    if (
+        not is_dict(stored)
+        or was is None
+        or now is None
+        or not isinstance(now.node, Object)
+        or was.node != now.node
+    ):
+        return body
+    return {
+        key: value
+        for key, value in body.items()
+        if now.node.by_key(key) is not None
+        or not same_json(stored.get(key, ABSENT), value)
+    }
+
+
 type _Keys = tuple[list[Json], Callable[[], ListKeys]]
 
 
@@ -224,7 +245,15 @@ class _Writer:
         if not (isinstance(was.node, Object) and isinstance(now.node, Object)):
             if was.node == now.node:
                 return self.within(now, a, b, exact=exact)
-            return self.whole(now, b)
+            written = self.whole(now, b)
+            if (
+                isinstance(was.node, List)
+                and now.node is list_object_arm(node)
+                and isinstance(written, Fields)
+                and not written.stated
+            ):
+                written = replace(written, exact=True)
+            return written
         if not is_dict(a) or not is_dict(b):
             return self.whole(now, b)
         if was.node != now.node:
@@ -409,7 +438,9 @@ class _Writer:
             return Null(child.path, layers.null_reads_as(named, self.scope))
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
-        base = layers.localize_base(child, before, ABSENT, self.scope)
+        # Only a retained edge copy gives the writer a known base for takeover.
+        # A matched profile may differ from every field of the display default.
+        base = layers.localize_base(child, before, None, self.scope)
         if is_dict(base) and is_dict(after):
             found = self.value(child, base, after, exact=exact)
             if not isinstance(found, Absent):
@@ -548,11 +579,12 @@ class _Writer:
             shown = {} if isinstance(inner, Absent) else unparse(inner)
             if not is_dict(shown):
                 continue
+            item_at = item_place(place, AtStep(j))
             held = bodies[j]
             if isinstance(node.identity, Positional) and is_dict(held):
+                held = _without_held_unknown(item_at, a[i], b[j], held)
                 bodies[j] = _merged(held, shown)
                 continue
-            item_at = item_place(place, AtStep(j))
             identity: dict[str, Json] = {}
             for attr in _identity_attrs(place, item_at, b[j]):
                 _put_attr(item_at, b[j], attr, identity)

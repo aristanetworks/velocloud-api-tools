@@ -142,6 +142,13 @@ class Layering:
     encoding: Encoding | None = None
 
 
+def declared_layer_kind(marker: object) -> Literal["flag"] | LayerKind | None:
+    """Read the layer declaration shared by the typed SDK and engine."""
+    if isinstance(marker, LayerFlag):
+        return "flag"
+    return marker.kind if isinstance(marker, Layering) else None
+
+
 @dataclass(frozen=True, slots=True)
 class Member:
     group: str

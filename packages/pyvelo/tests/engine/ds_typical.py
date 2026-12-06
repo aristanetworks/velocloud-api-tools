@@ -113,7 +113,7 @@ def _plan_of(profile: Raw) -> _Plan:
     return _Plan(descriptors, areas, areas_v6, vlans)
 
 
-def _descriptors(rng: Chooser, count: int) -> tuple[Raw, ...]:
+def segment_descriptors(rng: Chooser, count: int) -> tuple[Raw, ...]:
     numbers = _some(rng, list(range(1, 16)))[:count]
     while len(numbers) < count:
         numbers.append(max([0, *numbers]) + 1)
@@ -125,7 +125,7 @@ def _descriptors(rng: Chooser, count: int) -> tuple[Raw, ...]:
 
 
 def _new_plan(rng: Chooser, count: int) -> _Plan:
-    segments = _descriptors(rng, count)
+    segments = segment_descriptors(rng, count)
     areas: dict[int, list[int]] = {}
     areas_v6: dict[int, list[int]] = {}
     vlans: dict[int, int] = {}

@@ -48,8 +48,8 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
-    Tuple,
     Union,
+    any_below,
     is_layered,
 )
 
@@ -164,31 +164,15 @@ def misplaced(field: Field, layer: Layer) -> bool:
 _PLACED: tuple[LayerKind, ...] = ("edge_only", "profile_only")
 
 
-def _inner(node: Node) -> tuple[Node, ...]:
-    match node:
-        case List(item) | Map(_, item):
-            return (item,)
-        case Tuple(items):
-            return items
-        case Union(variants):
-            return variants
-        case _:
-            return ()
-
-
-def _placed_below(node: Node, seen: frozenset[type]) -> bool:
-    if not isinstance(node, Object):
-        return any(_placed_below(n, seen) for n in _inner(node))
-    if node.cls in seen:
-        return False
-    inner = seen | {node.cls}
-    return any(kind(f) in _PLACED or _placed_below(f.node, inner) for f in node.fields)
-
-
 @functools.cache
 def placed_below(node: Node) -> bool:
     """Whether a field of only one layer is at or below *node*."""
-    return _placed_below(node, frozenset())
+    return any_below(
+        node,
+        lambda found: (
+            isinstance(found, Object) and any(kind(f) in _PLACED for f in found.fields)
+        ),
+    )
 
 
 type PlaceRefusal = Literal["server_owned", "layer"]

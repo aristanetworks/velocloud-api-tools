@@ -137,3 +137,26 @@ def test_an_edge_local_routed_interface_gets_no_dhcp_section_it_does_not_hold(
     edits = plan_edits(root, stored, reading, scope)
     assert stated(root, doc, stored, scope).unheld(edits) == []
     assert all("dhcpServer" not in repr(e) for e in edits)
+
+
+def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
+    root = schema_of(DeviceSettingsData)
+    profile, edge = Scope("profile", "deviceSettings"), Scope("edge", "deviceSettings")
+    assert default_of(root.field("ntp"), edge) is ABSENT
+    assert default_of(root.field("ntp"), profile) == {
+        "override": True,
+        "enabled": False,
+        "servers": [],
+    }
+    assert default_of(root.field("models"), profile) == {}
+    for scope in (edge, profile):
+        assert default_of(root.field("radio_settings"), scope) is ABSENT
+    assert target(root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge)) == {
+        "ntp": {"override": True, "enabled": True, "servers": []}
+    }
+    assert target(
+        root,
+        {"radioSettings": {"country": "CA"}},
+        {"radioSettings": {"country": "US"}},
+        ctx=Context(edge),
+    ) == {"radioSettings": {"country": "CA"}}

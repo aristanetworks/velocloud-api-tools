@@ -8,15 +8,11 @@ from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRu
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import (
-    EdgeLocal,
     KeyField,
-    OverrideFlag,
     Resolvable,
     ServerOwned,
     get_key_spec,
     get_resolvable,
-    has_override_flag,
-    is_edge_local,
     is_server_owned,
 )
 from pyvelo.core.identity import SegmentIdentity
@@ -27,9 +23,7 @@ class Item(VcoModel):
 
 
 class MarkedModel(VcoModel):
-    override: Annotated[bool, OverrideFlag] = False
     items: Annotated[list[Item], KeyField("name")] = Field(default_factory=list)
-    cidr_ip: Annotated[str, EdgeLocal] = ""
     segment_id: Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)] = 0
     stamp: Annotated[str, ServerOwned()] = ""
     plain: str = ""
@@ -45,26 +39,6 @@ class TestGetKeySpec:
     def test_returns_none_for_non_keyfield(self) -> None:
         fi = MarkedModel.model_fields["plain"]
         assert get_key_spec(fi) is None
-
-
-class TestHasOverrideFlag:
-    def test_true_for_override_field(self) -> None:
-        fi = MarkedModel.model_fields["override"]
-        assert has_override_flag(fi) is True
-
-    def test_false_for_normal_field(self) -> None:
-        fi = MarkedModel.model_fields["plain"]
-        assert has_override_flag(fi) is False
-
-
-class TestIsEdgeLocal:
-    def test_true_for_edge_local_field(self) -> None:
-        fi = MarkedModel.model_fields["cidr_ip"]
-        assert is_edge_local(fi) is True
-
-    def test_false_for_normal_field(self) -> None:
-        fi = MarkedModel.model_fields["plain"]
-        assert is_edge_local(fi) is False
 
 
 class TestGetResolvable:

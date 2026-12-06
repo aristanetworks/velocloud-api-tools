@@ -5,12 +5,13 @@ import pytest
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
-from pyvelo.engine.diff import Move
+from pyvelo.engine.diff import Move, diff
+from pyvelo.engine.document import document
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
@@ -155,6 +156,60 @@ def test_deleting_a_list_provider_preserves_its_sibling_and_taken_row(arm: str) 
     read_back = _plan(arm, [second, legacy], None, [keep])
     assert not read_back.changed
     assert read_back.findings == ()
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+@pytest.mark.parametrize(
+    "arm", ["primaryProvider", "backupProvider", "privateProviders"]
+)
+def test_written_empty_provider_object_drops_only_its_service(
+    arm: str, layer: Layer
+) -> None:
+    sibling = "backupProvider" if arm == "privateProviders" else "privateProviders"
+    ref, other = f"deviceSettings:dns:{arm}", f"deviceSettings:dns:{sibling}"
+    stored = cast("dict[str, Any]", _stored(arm, [{"ref": ref, "logicalId": FIRST}]))
+    stored["segments"][0]["dns"][sibling] = [
+        {"ref": other, "logicalId": SECOND, "ipv4Servers": ["192.0.2.2"]}
+    ]
+    expected = copy_json(stored)
+    expected["segments"][0]["dns"][arm] = {}
+    dropped, kept = _row(ref, FIRST, 41, "First"), _row(other, SECOND, 42, "Second")
+    remaining: dict[str, Json] = {other: [kept]}
+    if layer == "profile":
+        segment_ref = "deviceSettings:segment"
+        remaining[segment_ref] = [
+            {"ref": segment_ref, "enterpriseObjectId": 30, "data": {"segmentId": 0}}
+        ]
+    scope = Scope(layer, "deviceSettings")
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    ctx = Context(scope, names=CTX.names)
+
+    def replay(statement: Json, before: Json = None) -> RowPlan:
+        return plan_row(
+            "deviceSettings",
+            stored,
+            statement,
+            ctx,
+            refs={ref: [dropped], **remaining},
+            facts=FACTS,
+            send_refs=True,
+            ids=IDS,
+            before=before,
+        )
+
+    blank = replay({"segments": {"Global": {"dns": {arm: {}}}}})
+    assert blank.payload == stored
+    assert not blank.changed
+    assert not blank.rows.removed
+
+    written = document(root, diff(root, stored, expected, scope), stored, scope)
+    for before in [None, {}]:
+        planned = replay(written, before)
+        assert planned.payload == expected
+        assert planned.findings == ()
+        assert planned.rows.removed == {RowKey(ref, FIRST, 0)}
+        assert planned.dropped == ((RowKey(ref, FIRST, 0), dropped),)
+        assert planned.refs == remaining
 
 
 def test_ambiguous_names_in_provider_list_do_not_bind_by_row_order() -> None:

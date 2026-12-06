@@ -12,9 +12,8 @@ from pyvelo.client.models.configuration.device_settings.families import (
     family_of,
     ports,
 )
-from pyvelo.client.models.configuration.device_settings.synthesis import (
-    synthesize_model_interfaces,
-)
+from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
+from pyvelo.core.fields import ConfigContext
 
 OLD: Final[dict[str, Any]] = json.loads(
     (Path(__file__).parent / "fixtures" / "old_device_families.json").read_text()
@@ -69,9 +68,26 @@ def test_v4_the_families_are_the_old_model_classes() -> None:
 
 
 @pytest.mark.parametrize("family", sorted(OLD["blocks"]))
-def test_v4_every_family_synthesizes_the_same_block(family: str) -> None:
-    block = synthesize_model_interfaces(family)
-    assert block is not None
+def test_v4_every_family_builds_the_same_profile_block(family: str) -> None:
+    routed: list[dict[str, str]] = []
+    switched: list[dict[str, object]] = []
+    for port in ports(family):
+        if port.mode == "ROUTED":
+            routed.append({"name": port.name})
+            continue
+        interface: dict[str, object] = {
+            "name": port.name,
+            "type": port.type,
+            "vlanIds": [1],
+        }
+        if port.ha_default:
+            interface["haDefault"] = True
+        switched.append(interface)
+
+    block = ModelInterfaces.model_validate(
+        {"routedInterfaces": routed, "lan": {"interfaces": switched}},
+        context={"config_level": ConfigContext.PROFILE},
+    )
     text = json.dumps(block.model_dump(mode="json"), sort_keys=True)
     assert hashlib.sha256(text.encode()).hexdigest() == OLD["blocks"][family]
 

@@ -16,7 +16,7 @@ from pyvelo.client.models.configuration.common import (
     ServiceGroupRef,
     VlanType,
 )
-from pyvelo.core import Alias, NameOf, Normalizer, ServerOwned, VcoModel
+from pyvelo.core import Alias, NameOf, ServerOwned, VcoModel
 from pyvelo.core.fields import KeyField, OwnsRef, RefersTo, Resolvable
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, HubService
 from pyvelo.engine import annotations as rules
@@ -86,7 +86,6 @@ class QosRuleMatch(VcoModel):
     source_subnet_mask: Annotated[
         str,
         Alias("ssm"),
-        Normalizer(_subnet_mask_normalizer),
         rules.Equivalent(
             "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
         ),
@@ -94,7 +93,6 @@ class QosRuleMatch(VcoModel):
     destination_subnet_mask: Annotated[
         str,
         Alias("dsm"),
-        Normalizer(_subnet_mask_normalizer),
         rules.Equivalent(
             "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
         ),

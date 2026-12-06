@@ -1,34 +1,24 @@
 """Tests for context-aware serialization and ContextView introspection."""
 
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import Annotated, cast
 
+import pytest
+from layered_models import Mod
 from pydantic import MISSING, Field
+from pyvelo.client.models.configuration import DeviceSettingsData, WanData
+from pyvelo.client.models.configuration.device_settings.routed_interface import (
+    RoutedInterfaceDhcpServer,
+)
 from pyvelo.core import (
     Alias,
     ConfigContext,
-    ContextDefault,
-    EdgeOnly,
-    ProfileOnly,
+    Edge,
     VcoModel,
 )
-from pyvelo.core import fields as core_fields
+from pyvelo.core.fields import WireOmit
+from pyvelo.engine.annotations import Default, LayerFlag
 
 from ._type_support import JsonObject
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from pydantic.fields import FieldInfo
-    from pyvelo.core.fields import ContextDefaults
-
-_get_context_defaults = cast(
-    "Callable[[FieldInfo], ContextDefaults | None]",
-    core_fields.get_context_defaults,
-)
-
-# ---------------------------------------------------------------------------
-# Test models
-# ---------------------------------------------------------------------------
 
 
 class Inner(VcoModel):
@@ -38,21 +28,10 @@ class Inner(VcoModel):
 
 class EdgeProfileModel(VcoModel):
     name: str = "default_name"
-    override: Annotated[bool | MISSING, EdgeOnly] = True
+    override: Annotated[bool | MISSING, WireOmit.PROFILE] = True
     enabled: bool = False
     tags: list[str] = Field(default_factory=list)
     inner: Inner = Field(default_factory=Inner)
-
-
-class BothMetadata(VcoModel):
-    """Model with context_defaults where default handles omission."""
-
-    port: Annotated[int, EdgeOnly] = -1
-
-
-class AliasedContextModel(VcoModel):
-    source_ip: Annotated[str, Alias("sip"), ContextDefault(profile=MISSING)] = "any"
-    label: str = "default"
 
 
 class NestedOuter(VcoModel):
@@ -101,74 +80,6 @@ class TestNoContext:
 
 
 # ---------------------------------------------------------------------------
-# ContextDefaults storage
-# ---------------------------------------------------------------------------
-
-
-class TestContextDefaultsStorage:
-    def test_edge_only_stores_context_defaults(self) -> None:
-        fi = EdgeProfileModel.model_fields["override"]
-        cd = _get_context_defaults(fi)
-        assert cd is not None
-        assert cd.profile is MISSING
-
-    def test_alias_ctx_default_stores_context_defaults(self) -> None:
-        fi = AliasedContextModel.model_fields["source_ip"]
-        cd = _get_context_defaults(fi)
-        assert cd is not None
-
-    def test_context_defaults_stored(self) -> None:
-        fi = BothMetadata.model_fields["port"]
-        cd = _get_context_defaults(fi)
-        assert cd is not None
-        assert cd.profile is MISSING
-
-
-# ---------------------------------------------------------------------------
-# Context omission: edge-only fields omitted at profile level
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Context-specific defaults
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Nested propagation
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# model_extra preservation
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# ContextView
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Round-trip with context
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Default + context interaction
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# for_context: instance-level config context
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# model_validate with context: automatic context propagation during validation
-# ---------------------------------------------------------------------------
-
-
 class TestModelValidateContext:
     def test_model_validate_sets_context(self) -> None:
         """model_validate with config_level sets _config_context on the root."""
@@ -215,19 +126,17 @@ class VcoFormatModel(VcoModel):
     """Model with edge-only, profile-only, shared, and aliased fields."""
 
     # Edge-only: omitted at profile level
-    edge_override: Annotated[bool, EdgeOnly] = True
+    edge_override: Annotated[bool, WireOmit.PROFILE] = True
     # Profile-only: omitted at edge level
-    profile_baseline: Annotated[str | MISSING, ProfileOnly] = MISSING
+    profile_baseline: Annotated[str | MISSING, WireOmit.EDGE] = MISSING
     # Present in both, different defaults per context
-    log_level: Annotated[int, ContextDefault(profile=0, edge=1)] = 0
+    log_level: Annotated[int, Default(0, ("profile",)), Default(1, ("edge",))] = 0
     # Shared field with no context_defaults (always present)
     description: str = "default"
     # Aliased field, edge-only
-    source_port: Annotated[int, Alias("sport"), ContextDefault(profile=MISSING)] = -1
+    source_port: Annotated[int, Alias("sport"), WireOmit.PROFILE] = -1
     # Aliased field, profile-only
-    default_action: Annotated[str, Alias("defAction"), ContextDefault(edge=MISSING)] = (
-        "allow"
-    )
+    default_action: Annotated[str, Alias("defAction"), WireOmit.EDGE] = "allow"
 
 
 def _vco_dump(model: VcoModel) -> JsonObject:
@@ -252,7 +161,7 @@ class TestVcoFormatSerialization:
         assert d["description"] == "test"
 
     def test_edge_omits_profile_only_fields(self) -> None:
-        """Profile-only fields (context_defaults edge=MISSING) are excluded."""
+        """Profile-only fields (declared edge omission) are excluded."""
         m = VcoFormatModel(edge_override=False, description="test").for_edge()
         d = _vco_dump(m)
         assert "profileBaseline" not in d
@@ -288,7 +197,7 @@ class TestVcoFormatSerialization:
         assert d["description"] == "test"
 
     def test_profile_omits_edge_only_fields(self) -> None:
-        """Edge-only fields (context_defaults profile=MISSING) are excluded."""
+        """Edge-only fields (declared profile omission) are excluded."""
         m = VcoFormatModel(profile_baseline="strict", description="test").for_profile()
         d = _vco_dump(m)
         assert "edgeOverride" not in d
@@ -355,3 +264,80 @@ class TestVcoFormatSerialization:
 
         assert edge_only_keys.isdisjoint(d_profile.keys())
         assert profile_only_keys.isdisjoint(d_edge.keys())
+
+
+def test_inheritable_edge_value_is_written_only_when_stored() -> None:
+    assert Mod[Edge].model_validate({}).model_dump(include={"enabled"}) == {}
+    assert Mod[Edge].model_validate({"enabled": True}).model_dump(
+        include={"enabled"}
+    ) == {"enabled": True}
+
+
+def test_a_typed_profile_does_not_instantiate_missing_sections() -> None:
+    settings = DeviceSettingsData.model_validate(
+        {"lan": {}, "segments": []}
+    ).for_profile()
+    assert settings.model_dump(
+        include={"ha", "ntp", "ntp_server", "radio_settings"}
+    ) == {"ha": {}}
+
+
+def test_an_explicit_dump_level_reaches_nested_and_default_children() -> None:
+    settings = DeviceSettingsData.model_validate(
+        {
+            "lan": {},
+            "segments": [],
+            "ntp": {"enabled": True},
+            "radioSettings": {"country": "US"},
+        }
+    ).for_edge()
+    selected = {"ha", "ntp", "radio_settings", "models"}
+    edge = settings.model_dump(include=selected)
+    assert set(edge) == {"ha"}
+    assert edge["ha"]["interface"] == "GE1"
+    assert settings.model_dump(
+        include=selected, context={"config_level": ConfigContext.PROFILE}
+    ) == {
+        "ha": {},
+        "ntp": {"enabled": True, "servers": []},
+        "radioSettings": {"country": "US", "radios": []},
+        "models": {},
+    }
+
+
+@pytest.mark.parametrize("by_alias", [False, True])
+def test_profile_omits_stated_dhcp_fields_with_either_key_spelling(
+    *, by_alias: bool
+) -> None:
+    wire = {"baseDhcpAddr": 22, "numDhcpAddr": 11, "enabled": False}
+    python_names = {"base_dhcp_address": 22, "dhcp_address_count": 11, "enabled": False}
+    dhcp = RoutedInterfaceDhcpServer.model_validate(wire)
+    stated = wire if by_alias else python_names
+    for level, expected in (
+        (None, stated),
+        (ConfigContext.EDGE, stated),
+        (ConfigContext.PROFILE, {}),
+    ):
+        assert (
+            dhcp.model_dump(
+                exclude_unset=True, by_alias=by_alias, context={"config_level": level}
+            )
+            == expected
+        )
+
+
+def test_a_typed_profile_keeps_stated_wan_lists() -> None:
+    wire = {"networks": [], "links": []}
+    assert (
+        WanData.model_validate(wire).for_profile().model_dump(exclude_unset=True)
+        == wire
+    )
+
+
+def test_a_declared_layer_flag_is_omitted_from_a_typed_profile() -> None:
+    class Flagged(VcoModel):
+        selected: Annotated[bool, Alias("isSelected"), LayerFlag(shown=False)] = True
+
+    model = Flagged(selected=False)
+    assert model.for_profile().model_dump() == {}
+    assert model.for_edge().model_dump() == {"isSelected": False}

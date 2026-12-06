@@ -6,8 +6,10 @@ from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, diff
 from pyvelo.engine.jobs import (
     EditJob,
+    Ends,
     Footprint,
     Pointer,
+    Unplaced,
     ends_of,
     fold,
     module_jobs,
@@ -112,6 +114,47 @@ def test_a_change_goes_to_the_edit_whose_path_covers_it() -> None:
     assert (added.job.deletes, added.job.creates) == ((), frozenset({"C"}))
 
 
+def test_module_jobs_attributes_uncovered_facts_to_edits_in_the_nearest_item() -> None:
+    first_rule = rule_path(GLOBAL, "First")
+    other_rule = rule_path(GLOBAL, "Other")
+    match = Replace(first_rule.child(FieldStep("match")), {}, {"protocol": 6})
+    action = Replace(
+        first_rule.child(FieldStep("action")), {}, {"routeType": "edge2Any"}
+    )
+    other = Replace(other_rule.child(FieldStep("match")), {}, {"protocol": 6})
+    shared = rule_path(GLOBAL, "first").child(FieldStep("ruleLogicalId"))
+    unmatched = rule_path(GLOBAL, "Untouched").child(FieldStep("ruleLogicalId"))
+
+    def changed(module: str, data: Json) -> Footprint[str]:
+        points = (("shared", shared), ("unmatched", unmatched))
+        return Footprint((), points if module == QOS and data is not None else (), ())
+
+    made = module_jobs(
+        {QOS: (match, action, other), "firewall": (match,)},
+        {QOS: Ends(None, {}), "firewall": Ends(None, {})},
+        marks=changed,
+        exists=lambda _: False,
+        ordered=lambda fact: (fact,),
+        others=(),
+        layer="profile",
+    )
+
+    assert [(job.job.target, job.path) for job in made.jobs] == [
+        (QOS, match.path),
+        (QOS, action.path),
+        (QOS, other.path),
+        ("firewall", match.path),
+    ]
+    assert [job.job.starts_pointing for job in made.jobs] == [
+        (("shared", pointer(shared)),),
+        (("shared", pointer(shared)),),
+        (),
+        (),
+    ]
+    assert made.jobs[0].job.starts_pointing[0][1].path == shared
+    assert made.unplaced == (Unplaced(QOS, "starts_pointing", "unmatched", unmatched),)
+
+
 def test_an_edit_stops_pointing_at_a_reference_it_drops_and_starts_pointing_at_one_it_adds() -> (  # noqa: E501 (a long test name)
     None
 ):
@@ -166,6 +209,48 @@ def test_an_add_whose_inner_item_needs_what_its_own_component_creates_is_split()
     assert inner.edit.after == ItemStep("A")
     assert (whole.job.creates, whole.job.needs_before) == (frozenset({"A", "C"}), ())
     assert (inner.job.creates, inner.job.needs_before) == (frozenset({"B"}), ("Z",))
+
+
+def test_an_item_fallback_does_not_create_a_component_that_carves_an_add() -> None:
+    existing = rule("Existing", 1)
+    changed = copy.deepcopy(existing)
+    changed["match"]["protocol"] = 6
+    guest_entry = qos_entry(GUEST, rules=[rule("Added", 2)])
+    stored = segments(qos_entry(GLOBAL, rules=[existing]))
+    added = segments(qos_entry(GLOBAL, rules=[existing]), guest_entry)
+    wanted = segments(qos_entry(GLOBAL, rules=[changed]), guest_entry)
+    inner = rule_path(GUEST, "Added")
+    guest = Path(inner.steps[:-2])
+    global_rule = rule_path(GLOBAL, "Existing")
+    direct = global_rule.child(FieldStep("match"))
+    sibling = global_rule.child(FieldStep("action"))
+    replace = Replace(direct, existing["match"], changed["match"])
+
+    def changed_facts(_module: str, data: Json) -> Footprint[str]:
+        if data != wanted:
+            return Footprint((), (), ())
+        return Footprint(
+            (("Y", guest), ("X", sibling)), (), (("X", inner), ("Y", direct))
+        )
+
+    made = module_jobs(
+        {QOS: (*edits(stored, added), replace)},
+        {QOS: Ends(stored, wanted)},
+        marks=changed_facts,
+        exists=lambda _: False,
+        ordered=lambda fact: (fact,),
+        others=(),
+        layer="profile",
+    )
+
+    assert made.unplaced == ()
+    assert [job.path for job in made.jobs] == [guest, direct]
+    adding, replacing = made.jobs
+    assert (adding.job.creates, adding.job.needs_before) == (frozenset({"Y"}), ("X",))
+    assert (replacing.job.creates, replacing.job.needs_before) == (
+        frozenset({"X"}),
+        ("Y",),
+    )
 
 
 ITEMS: Final = Path((FieldStep("items"),))

@@ -15,11 +15,8 @@ from pyvelo.client.models.configuration.common import (
 )
 from pyvelo.core import (
     Alias,
-    ContextDefault,
-    EdgeOnly,
     NoneIsFalse,
     NoneIsMissing,
-    ProfileOnly,
     Secret,
     ServerOwned,
     VcoModel,
@@ -27,10 +24,10 @@ from pyvelo.core import (
 from pyvelo.core.fields import (
     KeyField,
     Lenient,
-    OverrideFlag,
     Provides,
     RefersTo,
     Resolvable,
+    WireOmit,
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
@@ -63,11 +60,11 @@ _INHERITS_OR_NULL = rules.Layering("inheritable", rules.Presence(null_inherits=T
 # for profile, this is just an empty object - all fields missing
 class EdgeHaSettings(VcoModel):
     enabled: Annotated[
-        bool, EdgeOnly, _HA_EDGE, rules.Default(json=False, layers=ON_EDGE)
+        bool, WireOmit.OTHER_LAYER, _HA_EDGE, rules.Default(json=False, layers=ON_EDGE)
     ] = False
     interface: Annotated[
         str,
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         _HA_EDGE,
         rules.Default("GE1", ON_EDGE),
         rules.RefersTo("interface", none=("",)),
@@ -75,34 +72,34 @@ class EdgeHaSettings(VcoModel):
     unique_lan_macs: Annotated[
         bool,
         Alias("vmacoverride"),
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         _HA_EDGE,
         rules.Default(json=False, layers=ON_EDGE),
     ] = False
     unique_wan_macs: Annotated[
         bool,
         Alias("wanmacoverride"),
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         _HA_EDGE,
         rules.Default(json=False, layers=ON_EDGE),
     ] = False
     nodes: Annotated[
         list[EdgeHaNode] | MISSING,
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         _HA_EDGE,
         rules.NoDefault(),
         KeyField("instance_id"),
     ] = MISSING
     ha_graceful_switchover: Annotated[
-        bool, EdgeOnly, _HA_EDGE, rules.Default(json=False, layers=ON_EDGE)
+        bool, WireOmit.OTHER_LAYER, _HA_EDGE, rules.Default(json=False, layers=ON_EDGE)
     ] = False
     ha_failover_count: Annotated[
-        float, EdgeOnly, _HA_EDGE, rules.Default(7.0, ON_EDGE)
+        float, WireOmit.OTHER_LAYER, _HA_EDGE, rules.Default(7.0, ON_EDGE)
     ] = 7
     preempt_switchover: Annotated[
         bool,
         Alias("preEmptSwitchover"),
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         _HA_EDGE,
         rules.Default(json=False, layers=ON_EDGE),
     ] = False
@@ -170,7 +167,7 @@ class NtpServerEntry(VcoModel):
 
 
 class Ntp(VcoModel):
-    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
+    override: Annotated[bool, rules.LayerFlag(shown=False)] = True
     enabled: bool = False
     servers: Annotated[list[NtpServerEntry], KeyField("server")] = Field(
         default_factory=list
@@ -188,7 +185,7 @@ class Md5AuthKey(VcoModel):
 
 
 class NtpServer(VcoModel):
-    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
+    override: Annotated[bool, rules.LayerFlag(shown=False)] = True
     enabled: bool = False
     authentication: Literal["NONE", "MD5"] = "NONE"
     keys: Annotated[
@@ -308,9 +305,7 @@ class EdgeZscaler(VcoModel):
             include_all_lan_interfaces: bool | MISSING = MISSING
             other_sub_location: bool | MISSING = MISSING
 
-        override: Annotated[
-            bool | MISSING, OverrideFlag, rules.LayerFlag(shown=True)
-        ] = True
+        override: Annotated[bool | MISSING, rules.LayerFlag(shown=True)] = True
         enabled: bool = False
         vendor: Literal["zscaler"] = "zscaler"
         cloud: str = ""
@@ -380,7 +375,6 @@ class EdgeVnfs(VcoModel):
 class DeviceSettingsData(VcoModel):
     ha: Annotated[
         EdgeHaSettings,
-        ContextDefault(profile=EdgeHaSettings),
         rules.Default(
             {
                 "enabled": False,
@@ -398,7 +392,7 @@ class DeviceSettingsData(VcoModel):
     lan: LanSettings
     loopback_interfaces: Annotated[
         dict[str, LoopbackInterface],
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         rules.Layering("edge_only"),
         rules.Default({}, ON_EDGE),
         rules.Provides("loopback", key=None, scope="segment", segment_at="segmentId"),
@@ -409,13 +403,13 @@ class DeviceSettingsData(VcoModel):
     ntp: Annotated[
         Ntp | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=Ntp),
+        WireOmit.EDGE,
         rules.Default({"override": True, "enabled": False, "servers": []}, ON_PROFILE),
     ] = MISSING
     ntp_server: Annotated[
         NtpServer | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=NtpServer),
+        WireOmit.EDGE,
         rules.Default(
             {"override": True, "enabled": False, "authentication": "NONE", "keys": []},
             ON_PROFILE,
@@ -424,13 +418,13 @@ class DeviceSettingsData(VcoModel):
     radio_settings: Annotated[
         RadioSettings | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=RadioSettings),
+        WireOmit.EDGE,
         rules.NoDefault(),
     ] = MISSING
     l2_settings: Annotated[
         Layer2Settings | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=Layer2Settings),
+        WireOmit.EDGE,
         rules.Default(
             {
                 "overrideARPTimeout": False,
@@ -446,7 +440,7 @@ class DeviceSettingsData(VcoModel):
         GlobalIpv6Settings | MISSING,
         _INHERITS,
         Alias("globalIPv6Settings"),
-        ContextDefault(edge=MISSING, profile=GlobalIpv6Settings),
+        WireOmit.EDGE,
         rules.Default(
             {
                 "advancedConfiguration": {
@@ -468,7 +462,7 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None,
-        EdgeOnly,
+        WireOmit.PROFILE,
         rules.Default([], ON_EDGE),
         KeyField("name"),
         rules.Provides("interface", key="name", skip=inside_a_lag),
@@ -478,7 +472,7 @@ class DeviceSettingsData(VcoModel):
     ] = Field(default_factory=list)
     models: Annotated[
         dict[str, ModelInterfaces],
-        ProfileOnly,
+        WireOmit.OTHER_LAYER,
         rules.Layering("profile_only"),
         rules.Default({}, ON_PROFILE),
     ] = Field(default_factory=dict)
@@ -491,7 +485,7 @@ class DeviceSettingsData(VcoModel):
     snmp: Annotated[
         EdgeSnmp | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=EdgeSnmp),
+        WireOmit.EDGE,
         rules.Default(
             {
                 "port": 161,
@@ -511,26 +505,26 @@ class DeviceSettingsData(VcoModel):
     )
     auto_sim_switchover: Annotated[
         EdgeAutoSimSwitchover | MISSING,
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         rules.Layering("edge_only"),
         rules.NoDefault(),
     ] = MISSING
     cc_firewall: Annotated[
         EdgeCcFirewall | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=EdgeCcFirewall),
+        WireOmit.EDGE,
         rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     vnfs: Annotated[
         EdgeVnfs | MISSING,
         _INHERITS,
-        ContextDefault(edge=MISSING, profile=EdgeVnfs),
+        WireOmit.EDGE,
         rules.Default({}, ON_PROFILE),
     ] = MISSING
     wireless_link_management: Annotated[
         EdgeWirelessLinkManagement | MISSING,
         _INHERITS_OR_NULL,
-        ContextDefault(edge=MISSING, profile=EdgeWirelessLinkManagement),
+        WireOmit.EDGE,
         rules.Default({"limitControlTrafficFrequency": False}, ON_PROFILE),
     ] = MISSING
 

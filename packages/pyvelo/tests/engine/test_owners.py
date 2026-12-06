@@ -18,6 +18,8 @@ TEXT = f"{ENGINE}.text"
 JSON = f"{ENGINE}.json"
 ORDER = f"{ENGINE}.order"
 OWNER_OF = {cls.__name__: owner for cls, owner in OWNERS.items()}
+# The typed wire serializer is the sole consumer of the shared placement lookup.
+OWNER_OF["declared_layer_kind"] = "pyvelo.core.base"
 
 
 def _sources(package: str, root: Path) -> dict[str, str]:
@@ -87,6 +89,10 @@ def _reads(node: ast.AST, names: dict[str, str], modules: set[str]) -> list[str]
             return _marker(kind, names, modules)
         case ast.MatchClass(cls=kind):
             return _marker(kind, names, modules)
+        case ast.Call(func=callee):
+            return [
+                m for m in _marker(callee, names, modules) if m == "declared_layer_kind"
+            ]
         case _:
             return []
 
@@ -276,6 +282,8 @@ def test_no_marker_is_read_outside_its_owner_anywhere_in_src() -> None:
 @pytest.mark.parametrize(
     "source",
     [
+        "from pyvelo.engine.annotations import declared_layer_kind as kind\nkind(x)\n",
+        "from pyvelo.engine import annotations as a\na.declared_layer_kind(x)\n",
         "from pyvelo.engine.annotations import Layering\nisinstance(x, Layering)\n",
         "from pyvelo.engine.annotations import Member as M\nissubclass(x, (int, M))\n",
         "from pyvelo.engine import annotations as a\nf.annotation(a.Layering)\n",

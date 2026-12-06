@@ -1,7 +1,7 @@
 import functools
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Literal, cast
 
 from pyvelo.engine.diff import Add, Edit, Locator, Move, Remove, Set, apply
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
@@ -13,6 +13,14 @@ from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 from pyvelo.engine.text import KeyValue
 
 type Folded = tuple[tuple[str, object], ...]
+type _Change = Literal[
+    "creates",
+    "deletes",
+    "stops_pointing",
+    "starts_pointing",
+    "needs_before",
+    "needs_at_write",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +159,7 @@ class _Work[F: Hashable]:
     at_write: list[tuple[F, Path]] = field(default_factory=list)
     creates: set[F] = field(default_factory=set)
     deletes: set[F] = field(default_factory=set)
+    item_deletes: dict[F, None] = field(default_factory=dict)
     stops: set[tuple[F, Pointer]] = field(default_factory=set)
     starts: list[tuple[F, Pointer]] = field(default_factory=list)
     also: Path | None = None
@@ -158,6 +167,24 @@ class _Work[F: Hashable]:
     @property
     def folded(self) -> Folded:
         return fold(self.path)
+
+    def attribute(self, change: _Change, fact: F, path: Path, *, in_item: bool) -> None:
+        match change:
+            case "creates":
+                self.creates.add(fact)
+            case "deletes":
+                if in_item:
+                    self.item_deletes[fact] = None
+                else:
+                    self.deletes.add(fact)
+            case "stops_pointing":
+                self.stops.add((fact, Pointer(self.module, fold(path), path)))
+            case "starts_pointing":
+                self.starts.append((fact, Pointer(self.module, fold(path), path)))
+            case "needs_before":
+                self.needs.append((fact, path))
+            case "needs_at_write":
+                self.at_write.append((fact, path))
 
 
 def _overlaid(item: Json, rest: Sequence[Step], value: Json) -> Json:
@@ -173,9 +200,8 @@ type _Shifts[F: Hashable] = Mapping[Folded, list[tuple[int, _Work[F]]]]
 
 
 def _covering[F: Hashable](
-    index: Mapping[Folded, list[_Work[F]]], shifts: _Shifts[F], path: Path
+    index: Mapping[Folded, list[_Work[F]]], shifts: _Shifts[F], folded: Folded
 ) -> list[_Work[F]]:
-    folded = fold(path)
     for end in range(len(folded), -1, -1):
         found = index.get(folded[:end])
         if found:
@@ -200,6 +226,37 @@ def _shifted_from(edit: Edit) -> int | None:
             return min(last.index, edit.after.index + 1)
         return 0
     return None
+
+
+def _item_prefixes(path: Folded) -> Iterator[Folded]:
+    for end in range(len(path), 0, -1):
+        if path[end - 1][0] in {"i", "e", "a"}:
+            yield path[:end]
+
+
+@dataclass(slots=True)
+class _Coverage[F: Hashable]:
+    paths: dict[Folded, list[_Work[F]]] = field(default_factory=dict)
+    shifts: dict[Folded, list[tuple[int, _Work[F]]]] = field(default_factory=dict)
+    items: dict[Folded, list[_Work[F]]] = field(default_factory=dict)
+
+    def add(self, work: _Work[F]) -> None:
+        primary = work.folded
+        self.paths.setdefault(primary, []).append(work)
+        if work.also is not None:
+            self.paths.setdefault(fold(work.also), []).append(work)
+        if (low := _shifted_from(work.edit)) is not None:
+            self.shifts.setdefault(primary[:-1], []).append((low, work))
+        for holder in _item_prefixes(primary):
+            self.items.setdefault(holder, []).append(work)
+
+    def in_item(self, path: Folded) -> Sequence[_Work[F]]:
+        for holder in _item_prefixes(path):
+            if (inside := self.items.get(holder)) is not None:
+                return inside
+            if len(holder) < len(path):
+                break
+        return ()
 
 
 @dataclass(slots=True)
@@ -368,74 +425,62 @@ class _Analysis[F: Hashable]:
     others: Sequence[Job[F, Pointer]]
     works: list[_Work[F]] = field(default_factory=list)
     unplaced: list[Unplaced[F]] = field(default_factory=list)
+    in_items: list[tuple[Sequence[_Work[F]], _Change, F, Path]] = field(
+        default_factory=list
+    )
 
     def analyse(self) -> None:
         self.unplaced = []
+        self.in_items = []
         for work in self.works:
             work.needs, work.at_write = [], []
             work.creates, work.deletes = set(), set()
+            work.item_deletes = {}
             work.stops, work.starts = set(), []
         for name in self.modules:
-            index: dict[Folded, list[_Work[F]]] = {}
-            shifts: dict[Folded, list[tuple[int, _Work[F]]]] = {}
+            coverage: _Coverage[F] = _Coverage()
             for work in self.works:
                 if work.module == name:
-                    index.setdefault(work.folded, []).append(work)
-                    if work.also is not None:
-                        index.setdefault(fold(work.also), []).append(work)
-                    low = _shifted_from(work.edit)
-                    if low is not None:
-                        listed = work.folded[:-1]
-                        shifts.setdefault(listed, []).append((low, work))
-            self.attribute(name, index, shifts)
+                    coverage.add(work)
+            self.attribute(name, coverage)
 
     def covered(
         self,
         name: str,
-        index: Mapping[Folded, list[_Work[F]]],
-        shifts: _Shifts[F],
-        change: str,
+        coverage: _Coverage[F],
+        change: _Change,
         found: list[tuple[F, Path]],
     ) -> Iterator[tuple[_Work[F], F, Path]]:
         for fact, path in found:
-            covering = _covering(index, shifts, path)
-            if not covering:
+            folded = fold(path)
+            if covering := _covering(coverage.paths, coverage.shifts, folded):
+                for work in covering:
+                    yield work, fact, path
+            elif inside := coverage.in_item(folded):
+                self.in_items.append((inside, change, fact, path))
+            else:
                 self.unplaced.append(Unplaced(name, change, fact, path))
-            for work in covering:
-                yield work, fact, path
 
-    def attribute(
-        self, name: str, index: Mapping[Folded, list[_Work[F]]], shifts: _Shifts[F]
-    ) -> None:
+    def attribute(self, name: str, coverage: _Coverage[F]) -> None:
         before, after = self.footprints[name]
 
-        def each(
-            change: str, found: list[tuple[F, Path]]
-        ) -> Iterator[tuple[_Work[F], F, Path]]:
-            return self.covered(name, index, shifts, change, found)
+        def each(change: _Change, found: list[tuple[F, Path]]) -> None:
+            for work, fact, path in self.covered(name, coverage, change, found):
+                work.attribute(change, fact, path, in_item=False)
 
-        creates = added(after.creates, before.creates, by_place=False)
-        deletes = added(before.creates, after.creates, by_place=False)
-        for work, fact, _ in each("creates", creates):
-            work.creates.add(fact)
-        for work, fact, _ in each("deletes", deletes):
-            work.deletes.add(fact)
-        for work, fact, path in each(
-            "stops_pointing", added(before.points_at, after.points_at)
-        ):
-            work.stops.add((fact, Pointer(name, fold(path), path)))
-        for work, fact, path in each(
-            "starts_pointing", added(after.points_at, before.points_at)
-        ):
-            work.starts.append((fact, Pointer(name, fold(path), path)))
-        for work, fact, path in each(
-            "needs_before", added(after.needs_before, before.needs_before)
-        ):
-            work.needs.append((fact, path))
-        for work, fact, path in each(
-            "needs_at_write", added(after.needs_at_write, before.needs_at_write)
-        ):
-            work.at_write.append((fact, path))
+        each("creates", added(after.creates, before.creates, by_place=False))
+        each("deletes", added(before.creates, after.creates, by_place=False))
+        each("stops_pointing", added(before.points_at, after.points_at))
+        each("starts_pointing", added(after.points_at, before.points_at))
+        each("needs_before", added(after.needs_before, before.needs_before))
+        each("needs_at_write", added(after.needs_at_write, before.needs_at_write))
+
+    def attach_items(self) -> None:
+        # Carving and ownership of pointers use direct coverage. Jobs also get
+        # the item fallbacks resolved during the final coverage analysis.
+        for inside, change, fact, path in self.in_items:
+            for work in inside:
+                work.attribute(change, fact, path, in_item=True)
 
     def carve(self) -> bool:
         first = len(self.others)
@@ -541,6 +586,7 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
     while analysis.carve():
         analysis.analyse()
     analysis.own_pointers()
+    analysis.attach_items()
     anchors = analysis.anchors()
     works = sorted(analysis.works, key=lambda w: w.order)
     number = {id(work): at for at, work in enumerate(works, start=len(others))}
@@ -553,7 +599,10 @@ def module_jobs[F: Hashable](  # noqa: PLR0913 (the adapter's inputs, each from 
                 needs_before=tuple(dict.fromkeys(fact for fact, _ in work.needs)),
                 needs_at_write=tuple(dict.fromkeys(f for f, _ in work.at_write)),
                 creates=frozenset(work.creates),
-                deletes=tuple(sorted(work.deletes, key=ordered)),
+                deletes=(
+                    *sorted(work.deletes, key=ordered),
+                    *(fact for fact in work.item_deletes if fact not in work.deletes),
+                ),
                 stops_pointing=frozenset(work.stops),
                 starts_pointing=tuple(dict.fromkeys(work.starts)),
                 after=frozenset(

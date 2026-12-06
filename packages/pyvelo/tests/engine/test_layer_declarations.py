@@ -7,12 +7,9 @@ from pyvelo.client.models.configuration import (
     QosData,
     WanData,
 )
-from pyvelo.core import Layered
+from pyvelo.core import Layered, field_kind
 from pyvelo.core.fields import (
-    get_context_defaults,
-    get_normalizer,
-    has_override_flag,
-    is_edge_local,
+    WireOmit,
 )
 from pyvelo.engine.annotations import (
     IPV6_TEXT,
@@ -517,77 +514,15 @@ def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
     }
 
 
-NOT_KEPT_ANY_MORE = {
-    *(
-        (f"device_settings.routed_interface.{name}", "description")
-        for name in (*ROUTED_PARENTS, "RoutedSubInterface")
-    ),
-}
-
-
-def _kept_fields() -> set[tuple[str, str]]:
-    kept: set[tuple[str, str]] = set()
-    for obj, _field, flag in _flag_fields():
-        for path in flag.keep:
-            target = _resolve(obj, path)
-            owner = _owner(obj, path)
-            kept.add((_qualname(owner.cls), target.attr))
-            below = _object_under(target)
-            if below is not None:
-                kept.update(_all_fields(below))
-        if flag.inherits is not None:
-            kept.update(_all_fields(obj, skip=flag.inherits))
-    return kept
-
-
-def _owner(obj: Object, path: str) -> Object:
-    current = obj
-    parts = path.split(".")
-    for part in parts[:-1]:
-        field = current.by_key(part.removesuffix("[]"))
-        assert field is not None
-        nxt = _object_under(field)
-        assert nxt is not None
-        current = nxt
-    return current
-
-
-def _all_fields(
-    obj: Object, skip: tuple[str, ...] = (), prefix: str = ""
-) -> set[tuple[str, str]]:
-    found: set[tuple[str, str]] = set()
-    for field in obj.fields:
-        path = f"{prefix}{field.wire}"
-        if path in skip:
-            continue
-        found.add((_qualname(obj.cls), field.attr))
-        below = _object_under(field)
-        if below is not None and below.cls is not obj.cls:
-            found.update(_all_fields(below, skip, f"{path}."))
-    return found
-
-
-def test_every_old_marker_has_a_declaration() -> None:
-    kept = _kept_fields()
+def test_each_typed_omission_has_a_document_layer_declaration() -> None:
     for cls in reachable_classes(ROOTS):
         if issubclass(cls, Layered):
             continue
         for attr, info in cls.model_fields.items():
-            owner = _qualname(cls)
-            field = schema_of(cls).field(attr)
-            names = {a.__class__.__name__ for a in _declared(field)}
-            default_layers = any(
-                isinstance(a, Default) and a.layers is not None
-                for a in field.annotations
-            )
-            if has_override_flag(info):
-                assert "LayerFlag" in names, (owner, attr)
-            if get_context_defaults(info) is not None:
-                assert "LayerFlag" in names or "NoDefault" in names or default_layers, (
-                    owner,
-                    attr,
-                )
-            if get_normalizer(info) is not None:
-                assert "Equivalent" in names, (owner, attr)
-            if is_edge_local(info) and (owner, attr) not in NOT_KEPT_ANY_MORE:
-                assert (owner, attr) in kept or "Layering" in names, (owner, attr)
+            if any(isinstance(m, WireOmit) for m in field_kind(info).metadata):
+                field = schema_of(cls).field(attr)
+                assert any(
+                    isinstance(a, LayerFlag | NoDefault)
+                    or (isinstance(a, Default) and a.layers is not None)
+                    for a in field.annotations
+                ), (cls, attr)

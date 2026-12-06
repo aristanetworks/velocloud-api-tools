@@ -26,9 +26,10 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
+from pydantic._internal._config import ConfigWrapper
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
-from pydantic_core import PydanticUndefined
+from pydantic_core import CoreSchema, PydanticUndefined, SchemaValidator
 
 from pyvelo.client.enums.configuration import PYTHON_MODULE_NAMES
 from pyvelo.client.models import enterprise
@@ -162,30 +163,50 @@ type Identity = Keyed | Positional | ByValue | Whole
 type Node = Scalar | Opaque | List | Tuple | Map | Union | Object
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Item:
+    item_annotation: object | None = dataclasses.field(
+        default=None, compare=False, repr=False
+    )
+
+    # Item annotations can differ even when their nodes have the same shape.
+    # Cache on the individual node to keep those validators independent.
+    @functools.cached_property
+    def item_adapter(self) -> TypeAdapter[object]:
+        return TypeAdapter[object](_node_type(cast("Node", self)))  # pyright: ignore[reportArgumentType] (a type built at run time)
+
+    @functools.cached_property
+    def item_validator(self) -> SchemaValidator:
+        return SchemaValidator(
+            cast("CoreSchema", _document_schema(self.item_adapter.core_schema)),
+            _use_prebuilt=False,
+        )
+
+
 @dataclass(frozen=True, slots=True)
-class Scalar:
+class Scalar(_Item):
     types: tuple[object, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Opaque:
+class Opaque(_Item):
     pass
 
 
 @dataclass(frozen=True, slots=True)
-class List:
+class List(_Item):
     item: Node
     identity: Identity
     item_nullable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class Tuple:
+class Tuple(_Item):
     items: tuple[Node, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Map:
+class Map(_Item):
     key: Scalar
     value: Node
     value_nullable: bool = False
@@ -198,7 +219,7 @@ class Tag:
 
 
 @dataclass(frozen=True, slots=True)
-class Union:
+class Union(_Item):
     variants: tuple[Node, ...]
     tag: Tag | None
 
@@ -232,7 +253,7 @@ class Group:
 
 
 @dataclass(frozen=True)
-class Object:
+class Object(_Item):
     cls: type[BaseModel]
 
     @functools.cached_property
@@ -306,6 +327,22 @@ def _children(node: Node) -> tuple[Node, ...]:
             return ()
 
 
+def any_below(node: Node, hit: Callable[[Node], bool]) -> bool:
+    """Whether *hit* matches *node* or any node below it."""
+
+    def visit(current: Node, active: frozenset[type[BaseModel]]) -> bool:
+        if not isinstance(current, Object):
+            return hit(current) or any(
+                visit(child, active) for child in _children(current)
+            )
+        if current.cls in active:
+            return False
+        inner = active | {current.cls}
+        return hit(current) or any(visit(field.node, inner) for field in current.fields)
+
+    return visit(node, frozenset())
+
+
 def _carries(found: Field, kinds: tuple[type, ...]) -> bool:
     return any(isinstance(a, kinds) for a in found.annotations)
 
@@ -329,23 +366,18 @@ def fields_reaching(node: Object, kinds: tuple[type, ...]) -> tuple[Field, ...]:
     return tuple(f for f in node.fields if _carries(f, kinds) or reaches(f.node, kinds))
 
 
-def _required_items(node: Node, seen: frozenset[type]) -> bool:
-    if isinstance(node, List) and isinstance(node.identity, Positional):
-        objects = node_objects(node.item)
-        if any(f.required for obj in objects for f in obj.fields):
-            return True
-    if not isinstance(node, Object):
-        return any(_required_items(n, seen) for n in _children(node))
-    if node.cls in seen:
-        return False
-    inner = seen | {node.cls}
-    return any(_required_items(f.node, inner) for f in node.fields)
+def _has_required_items(node: Node) -> bool:
+    return (
+        isinstance(node, List)
+        and isinstance(node.identity, Positional)
+        and any(f.required for obj in node_objects(node.item) for f in obj.fields)
+    )
 
 
 @functools.cache
 def required_items_below(node: Node) -> bool:
     """Whether a positional list of items with required fields is at or below *node*."""
-    return _required_items(node, frozenset())
+    return any_below(node, _has_required_items)
 
 
 @functools.cache
@@ -398,15 +430,8 @@ _LAYERED_ONLY: tuple[type, ...] = (
     core_layers.Default,
     core_layers.Authority,
 )
-_LEGACY_ONLY: tuple[type, ...] = (
-    markers.EdgeOnly,
-    markers.ProfileOnly,
-    markers.OverrideFlag,
-    markers.EdgeLocal,
-    markers.Normalizer,
-    markers.ContextDefault,
-)
 _SHARED: tuple[type, ...] = (
+    markers.WireOmit,
     markers.Alias,
     markers.KeyField,
     markers.KeySpec,
@@ -430,13 +455,11 @@ def _check_markers(where: str, found: tuple[object, ...], *, layered: bool) -> N
         kind = marker if isinstance(marker, type) else type(marker)
         if not kind.__module__.startswith("pyvelo.core") or kind.__name__[0] == "_":
             continue
-        if layered and issubclass(kind, _LEGACY_ONLY):
-            raise SchemaError(f"{where}: {kind.__qualname__} on a layered class")
         if not layered and issubclass(kind, _LAYERED_ONLY):
             raise SchemaError(
                 f"{where}: {kind.__qualname__} on a class that is not layered"
             )
-        if not issubclass(kind, (*_LAYERED_ONLY, *_LEGACY_ONLY, *_SHARED)):
+        if not issubclass(kind, (*_LAYERED_ONLY, *_SHARED)):
             raise SchemaError(f"{where}: {kind.__qualname__} has no annotation")
 
 
@@ -946,7 +969,29 @@ def _split(tp: object, where: str) -> _Split:
     return _Split(others, nullable, missing)
 
 
+def _contains_model(tp: object) -> bool:
+    if isinstance(tp, type):
+        return issubclass(tp, BaseModel)
+    if isinstance(tp, TypeAliasType):
+        return _contains_model(tp.__value__)
+    if isinstance(tp, NewType):
+        return _contains_model(tp.__supertype__)
+    if get_origin(tp) is Annotated:
+        return _contains_model(get_args(tp)[0])
+    return any(_contains_model(arg) for arg in get_args(tp))
+
+
 def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
+    found = _read_shape(tp, where, identity)
+    # A model-free item can use its declared type intact, including named
+    # aliases and each branch of a nullable or heterogeneous union. Object
+    # items keep the engine's existing model/dict API.
+    if not isinstance(found.node, Object | Opaque) and not _contains_model(tp):
+        return found._replace(node=dataclasses.replace(found.node, item_annotation=tp))
+    return found
+
+
+def _read_shape(tp: object, where: str, identity: Identity | None) -> _Read:
     others, nullable, missing = _split(tp, where)
     if not others:
         if nullable:
@@ -963,7 +1008,7 @@ def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
     if all(_is_scalar(s) for s in stripped):
         return _Read(Scalar(tuple(stripped)), nullable, missing)
     keyed = identity if isinstance(identity, Keyed) else None
-    variants = tuple(_read_one(other, where, keyed) for other in others)
+    variants = tuple(_read(other, where, keyed).node for other in others)
     return _Read(Union(variants, _tag_of(tp, variants)), nullable, missing)
 
 
@@ -1183,11 +1228,55 @@ def class_layer(cls: type[BaseModel]) -> Literal["edge", "profile", "composed"] 
     )
 
 
+def _document_schema(part: Any) -> Any:
+    """Copy a core schema, unwrapping stored-input conversions at any depth."""
+    if isinstance(part, dict):
+        if part.get("type") == "function-before" and part.get("metadata", {}).get(
+            "pyvelo_stored_input"
+        ):
+            inner = _document_schema(part["schema"])
+            # A named type alias can put its definition on the outer validator.
+            return {**inner, "ref": part["ref"]} if "ref" in part else inner
+        if isinstance(part.get("type"), str):
+            # Defaults, metadata and literal values are application data. Walk
+            # only child schemas, including the maps of model fields and union tags.
+            return {
+                key: _document_schema(value)
+                if key.endswith("schema")
+                or key in {"fields", "choices", "definitions", "steps"}
+                else value
+                for key, value in part.items()
+            }
+        return {k: _document_schema(v) for k, v in part.items()}
+    if isinstance(part, list):
+        return [_document_schema(item) for item in part]
+    if isinstance(part, tuple):
+        return tuple(_document_schema(item) for item in part)
+    return part
+
+
+@functools.cache
+def _document_validator(
+    cls: type[BaseModel], attr: str | None = None
+) -> SchemaValidator:
+    if attr is None:
+        schema = cls.__pydantic_core_schema__
+    else:
+        schema = inner_adapter(cls, attr).core_schema
+    # Nested model classes already have typed wire validators. Rebuild from
+    # the document schema so their stored conversions cannot be reused.
+    return SchemaValidator(
+        cast("CoreSchema", _document_schema(schema)),
+        ConfigWrapper(cls.model_config).core_config(None),
+        _use_prebuilt=False,
+    )
+
+
 def check_value(
     root: Object, value: Json, layer: Literal["edge", "profile"] | None
 ) -> tuple[tuple[tuple[str | int, ...], str], ...]:
     try:
-        _ = _parser(root.cls, layer).model_validate(value, context={"patch": True})
+        _ = _document_validator(_parser(root.cls, layer)).validate_python(value)
     except ValidationError as error:
         return tuple((tuple(e["loc"]), e["type"]) for e in error.errors())
     return ()
@@ -1208,9 +1297,13 @@ def _refusals(error: ValidationError) -> FieldValueError:
     return FieldValueError(tuple((tuple(e["loc"]), e["type"]) for e in error.errors()))
 
 
-def _value_json(adapter: TypeAdapter[object], value: object) -> Json:
+def _value_json(
+    adapter: TypeAdapter[object],
+    value: object,
+    validator: SchemaValidator | None = None,
+) -> Json:
     try:
-        held = adapter.validate_python(value, context={"patch": True})
+        held = (validator or adapter).validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
     return cast(
@@ -1223,9 +1316,7 @@ def _value_json(adapter: TypeAdapter[object], value: object) -> Json:
 
 def read_field(owner: Object, field: Field, value: Json) -> object:
     try:
-        return inner_adapter(owner.cls, field.attr).validate_python(
-            value, context={"patch": True}
-        )
+        return _document_validator(owner.cls, field.attr).validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
 
@@ -1238,18 +1329,23 @@ def field_json(
 ) -> Json:
     if value is None and field.nullable:
         return None
-    return _value_json(inner_adapter(_parser(owner.cls, layer), field.attr), value)
+    cls = _parser(owner.cls, layer)
+    return _value_json(
+        inner_adapter(cls, field.attr), value, _document_validator(cls, field.attr)
+    )
 
 
 def read_item(node: Node, value: Json) -> object:
     try:
-        held = _item_adapter(node).validate_python(value, context={"patch": True})
+        held = node.item_validator.validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
     return held.value if isinstance(held, Enum) else held
 
 
-def _node_type(node: Node) -> object:
+def _node_type(node: Node) -> object:  # noqa: PLR0911 (one result per node shape)
+    if node.item_annotation is not None:
+        return node.item_annotation
     match node:
         case Scalar(types=types):
             return functools.reduce(operator.or_, types)
@@ -1265,9 +1361,7 @@ def _node_type(node: Node) -> object:
             return functools.reduce(operator.or_, (_node_type(v) for v in variants))
 
 
-@functools.cache
-def _item_adapter(node: Node) -> TypeAdapter[object]:
-    return TypeAdapter[object](_node_type(node))  # pyright: ignore[reportArgumentType] (a type built at run time)
+_OPAQUE_ITEM = Opaque()
 
 
 def item_json(node: Node, value: object) -> Json:
@@ -1275,10 +1369,10 @@ def item_json(node: Node, value: object) -> Json:
     if isinstance(value, BaseModel):
         if not any(isinstance(value, o.cls) for o in objects):
             raise FieldValueError((((), "model_type"),))
-        return _value_json(_item_adapter(Opaque()), value)
+        return _value_json(_OPAQUE_ITEM.item_adapter, value)
     if objects and len(objects) == len(node_variants(node)):
         raise FieldValueError((((), "model_type"),))
-    return _value_json(_item_adapter(node), value)
+    return _value_json(node.item_adapter, value, node.item_validator)
 
 
 def model_of(
