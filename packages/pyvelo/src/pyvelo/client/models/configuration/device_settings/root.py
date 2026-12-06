@@ -21,6 +21,7 @@ from pyvelo.core import (
     NoneIsMissing,
     ProfileOnly,
     Secret,
+    ServerOwned,
     VcoModel,
 )
 from pyvelo.core.fields import (
@@ -49,7 +50,7 @@ from .segment import DeviceSegment
 
 
 class EdgeHaNode(VcoModel):
-    serial_number: str | None = None
+    serial_number: Annotated[str | None, ServerOwned()] = None
     instance_id: Literal[1, 2]
 
 

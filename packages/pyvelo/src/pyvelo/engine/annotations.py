@@ -195,6 +195,7 @@ class Check:
     )
     holder: bool = False
     layer: LayerName | None = None
+    refused_if_stated: bool = False
 
 
 @dataclass(frozen=True, slots=True)

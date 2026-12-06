@@ -355,7 +355,7 @@ class LanNetwork(VcoModel):
 
 
 class LanManagement(VcoModel):
-    cidr_ip: Annotated[str | None, EdgeLocal] = "192.168.1.1"
+    cidr_ip: str | None = "192.168.1.1"
     cidr_prefix: int = 32
 
 

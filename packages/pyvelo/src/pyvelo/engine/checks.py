@@ -281,6 +281,14 @@ def netflow_enabled_needs_collector(netflow: Json) -> Broken:
     return (("netflow_enabled_needs_collector", {}),)
 
 
+def css_enabled_needs_provider(css: Json) -> Broken:
+    provider = _held(css, "provider", "logicalId")
+    if _held(css, "enabled") is not True or (isinstance(provider, str) and provider):
+        return ()
+    why = "Select a provider before enabling cloud security service."
+    return (("css_enabled_needs_provider", {"why": why}),)
+
+
 def interconnect_needs_hub_and_no_dynamic(segment: Json) -> Broken:
     if _held(segment, "hubInterconnect", "enabled") is not True:
         return ()
@@ -528,6 +536,13 @@ def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return ipaddress.ip_address(value)
     except ValueError:
         return None
+
+
+def lan_management_needs_ipv4(address: Json) -> Broken:
+    if isinstance(_ip(address), ipaddress.IPv4Address):
+        return ()
+    why = "Enter a valid IPv4 address for LAN management."
+    return (("lan_management_needs_ipv4", {"address": address, "why": why}),)
 
 
 def _addressing(row: dict[str, Json], *, v6: bool) -> dict[str, Json]:

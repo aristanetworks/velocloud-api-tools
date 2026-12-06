@@ -394,12 +394,8 @@ class _Planning:
     def entry_stated(
         self, found: Finding, named: dict[str, frozenset[Path]]
     ) -> Finding:
-        """A stored unknown reference its document states, declared so, is refused."""
-        if (
-            found.severity != "warning"
-            or found.rule != "reference_unknown"
-            or not found.refused_if_stated
-        ):
+        """Refuse a declared stored violation its document explicitly states."""
+        if found.severity != "warning" or not found.refused_if_stated:
             return found
         (step,) = found.unit.steps
         module = step.wire if isinstance(step, FieldStep) else ""

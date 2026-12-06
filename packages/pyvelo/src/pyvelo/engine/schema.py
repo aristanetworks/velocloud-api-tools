@@ -52,6 +52,7 @@ from pyvelo.client.models.configuration.device_settings import (
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
+    LanManagement,
     LanWiredInterface,
 )
 from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
@@ -60,6 +61,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     NsdEdgeRoute,
     NsdVcgRoute,
     SegmentBgp,
+    SegmentCss,
     SegmentEdgeDirect,
     SegmentNetflow,
 )
@@ -562,6 +564,7 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((NsdEdgeRoute, "advertise"), checks.zero_route_not_advertised),
                     ((NsdVcgRoute, "advertise"), checks.zero_route_not_advertised),
                     ((LanWiredInterface, "vlan_ids"), checks.access_port_one_vlan),
+                    ((SegmentCss, "enabled"), checks.css_enabled_needs_provider),
                     (
                         (DeviceSettingsData, "segments"),
                         checks.radius_needs_global_authentication,
@@ -578,6 +581,14 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((SegmentBgp, "filters"), checks.bgp_filter_family),
                 )
             },
+            (LanManagement, "cidr_ip"): (
+                Check(
+                    checks.lan_management_needs_ipv4.__name__,
+                    checks.lan_management_needs_ipv4,
+                    layer="edge",
+                    refused_if_stated=True,
+                ),
+            ),
             (BgpNeighbor, "max_hop"): (
                 Check("invalid_bgp_max_hop", checks.invalid_bgp_max_hop),
             ),

@@ -606,7 +606,12 @@ class _Walk:
                 path = _path(trail)
                 judged = within.holders[-1] if annotation.holder else held
                 self.found.extend(
-                    Violation(path, rule, dict(data))
+                    Violation(
+                        path,
+                        rule,
+                        dict(data),
+                        refused_if_stated=annotation.refused_if_stated,
+                    )
                     for rule, data in annotation.fn(judged)
                 )
             case MostItems() if is_list(held):

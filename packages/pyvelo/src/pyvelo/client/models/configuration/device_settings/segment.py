@@ -1087,7 +1087,13 @@ def _css_site_kind(v: Any) -> str:
     return "gre" if isinstance(data, CssGreSiteData) else "ipsec"
 
 
-_GRE_SITE_KEYS = {"linkinternallogicalid", "primaryaddressing", "secondaryaddressing"}
+_GRE_SITE_KEYS = {
+    "usecustomsourceip",
+    "customsourceip",
+    "linkinternallogicalid",
+    "primaryaddressing",
+    "secondaryaddressing",
+}
 
 CssSite = Annotated[
     Annotated[CssIpsecSite, Tag("ipsec")] | Annotated[CssGreSite, Tag("gre")],
@@ -1102,7 +1108,6 @@ class SegmentCss(VcoModel):
     config: CssConfig | MISSING = MISSING
     sites: Annotated[
         list[SerializeAsAny[CssSite]],
-        EdgeOnly,
         rules.Default([], ON_EDGE),
         KeyField("logical_id"),
     ] = Field(default_factory=list)
