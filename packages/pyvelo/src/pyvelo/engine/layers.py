@@ -27,7 +27,7 @@ from pyvelo.engine.normalize import (
     layer_default,
     strip_owned,
 )
-from pyvelo.engine.pairing import index_of, read_attr
+from pyvelo.engine.pairing import ListKeys, index_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
@@ -382,27 +382,60 @@ def _laid(
     return out
 
 
+def _taken_items(
+    place: Place, value: list[Json], judged: Judged, scope: Scope
+) -> Iterator[Path]:
+    node = place.node
+    if not isinstance(node, List) or not isinstance(node.identity, Keyed):
+        return
+    identity = node.identity
+    paths = identity.key if identity.alt is None else (*identity.key, identity.alt)
+    keys = ListKeys(place, value, scope)
+    for index, item in enumerate(value):
+        at = variant(item_place(place, keys.step(value, index)), item)
+        if at is None or not isinstance(at.node, Object) or not is_dict(item):
+            continue
+        depth = len(at.path.steps)
+        names = tuple(
+            ".".join(
+                step.wire
+                for step in hit[0].path.steps[depth:]
+                if isinstance(step, FieldStep)
+            )
+            for name in paths
+            if (hit := read_attr(at, item, name)) is not None
+        )
+        below = judged_below(at.node, (*judged.kept, *names), judged.only)
+        yield from _taken(at, item, below, scope)
+
+
 def _taken(
-    value: dict[str, Json], judged: tuple[Judged, ...], at: tuple[str, ...]
-) -> Iterator[tuple[str, ...]]:
-    for field, kept, only, _ in judged:
+    place: Place, value: dict[str, Json], judged: tuple[Judged, ...], scope: Scope
+) -> Iterator[Path]:
+    for part in judged:
+        field, kept, only, items = part
         mine = field.held_value(value)
         if isinstance(mine, Absent):
             continue
+        here = field_place(place, field)
+        if items and is_list(mine):
+            yield from _taken_items(here, mine, part, scope)
+            continue
         if (kept or only is not None) and is_dict(mine):
-            inner = _object_at(field, mine)
-            if inner is not None:
-                below = judged_below(inner, kept, only)
-                yield from _taken(mine, below, (*at, field.wire))
+            chosen = variant(here, mine)
+            if chosen is not None and isinstance(chosen.node, Object):
+                below = judged_below(chosen.node, kept, only)
+                yield from _taken(chosen, mine, below, scope)
                 continue
-        yield (*at, field.wire)
+        yield here.path
 
 
 def taken_from_profile(
-    obj: Object, item: dict[str, Json]
-) -> tuple[tuple[str, ...], ...]:
-    """The wire paths of *item* an inheriting edge item takes from its profile copy."""
-    return tuple(_taken(item, judged_fields(obj), ()))
+    place: Place, item: dict[str, Json], scope: Scope
+) -> tuple[Path, ...]:
+    """The paths an inheriting object takes from its profile copy."""
+    obj = cast("Object", place.node)
+    return tuple(_taken(place, item, judged_fields(obj), scope))
 
 
 def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:
