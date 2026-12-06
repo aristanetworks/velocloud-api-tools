@@ -163,30 +163,48 @@ type Identity = Keyed | Positional | ByValue | Whole
 type Node = Scalar | Opaque | List | Tuple | Map | Union | Object
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Item:
+    item_annotation: object = dataclasses.field(default=None, compare=False, repr=False)
+
+    # Item annotations can differ even when their nodes have the same shape.
+    # Cache on the individual node to keep those validators independent.
+    @functools.cached_property
+    def item_adapter(self) -> TypeAdapter[object]:
+        return TypeAdapter[object](_node_type(cast("Node", self)))  # pyright: ignore[reportArgumentType] (a type built at run time)
+
+    @functools.cached_property
+    def item_validator(self) -> SchemaValidator:
+        return SchemaValidator(
+            cast("CoreSchema", _document_schema(self.item_adapter.core_schema)),
+            _use_prebuilt=False,
+        )
+
+
 @dataclass(frozen=True, slots=True)
-class Scalar:
+class Scalar(_Item):
     types: tuple[object, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Opaque:
+class Opaque(_Item):
     pass
 
 
 @dataclass(frozen=True, slots=True)
-class List:
+class List(_Item):
     item: Node
     identity: Identity
     item_nullable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class Tuple:
+class Tuple(_Item):
     items: tuple[Node, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Map:
+class Map(_Item):
     key: Scalar
     value: Node
     value_nullable: bool = False
@@ -199,7 +217,7 @@ class Tag:
 
 
 @dataclass(frozen=True, slots=True)
-class Union:
+class Union(_Item):
     variants: tuple[Node, ...]
     tag: Tag | None
 
@@ -233,7 +251,7 @@ class Group:
 
 
 @dataclass(frozen=True)
-class Object:
+class Object(_Item):
     cls: type[BaseModel]
 
     @functools.cached_property
@@ -950,6 +968,24 @@ def _split(tp: object, where: str) -> _Split:
 
 
 def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
+    found = _read_shape(tp, where, identity)
+    annotation = tp
+    while isinstance(annotation, TypeAliasType):
+        annotation = annotation.__value__
+    if isinstance(found.node, Scalar | List | Map | Tuple) and (
+        get_origin(annotation) is Annotated
+        or (
+            isinstance(found.node, Scalar)
+            and any(get_origin(arm) is Annotated for arm in union_members(annotation))
+        )
+    ):
+        return found._replace(
+            node=dataclasses.replace(found.node, item_annotation=annotation)
+        )
+    return found
+
+
+def _read_shape(tp: object, where: str, identity: Identity | None) -> _Read:
     others, nullable, missing = _split(tp, where)
     if not others:
         if nullable:
@@ -1295,13 +1331,24 @@ def field_json(
 
 def read_item(node: Node, value: Json) -> object:
     try:
-        held = _item_adapter(node).validate_python(value)
+        held = node.item_validator.validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
     return held.value if isinstance(held, Enum) else held
 
 
 def _node_type(node: Node) -> object:
+    source = node.item_annotation
+    if source is None:
+        return _node_shape_type(node)
+    if isinstance(node, Scalar):
+        return source
+    # The collection retains its own constraints. Reconstruct its contents
+    # from nodes so object items keep the engine's existing model/dict API.
+    return Annotated[_node_shape_type(node), *get_args(source)[1:]]
+
+
+def _node_shape_type(node: Node) -> object:
     match node:
         case Scalar(types=types):
             return functools.reduce(operator.or_, types)
@@ -1317,9 +1364,7 @@ def _node_type(node: Node) -> object:
             return functools.reduce(operator.or_, (_node_type(v) for v in variants))
 
 
-@functools.cache
-def _item_adapter(node: Node) -> TypeAdapter[object]:
-    return TypeAdapter[object](_node_type(node))  # pyright: ignore[reportArgumentType] (a type built at run time)
+_OPAQUE_ITEM = Opaque()
 
 
 def item_json(node: Node, value: object) -> Json:
@@ -1327,10 +1372,10 @@ def item_json(node: Node, value: object) -> Json:
     if isinstance(value, BaseModel):
         if not any(isinstance(value, o.cls) for o in objects):
             raise FieldValueError((((), "model_type"),))
-        return _value_json(_item_adapter(Opaque()), value)
+        return _value_json(_OPAQUE_ITEM.item_adapter, value)
     if objects and len(objects) == len(node_variants(node)):
         raise FieldValueError((((), "model_type"),))
-    return _value_json(_item_adapter(node), value)
+    return _value_json(node.item_adapter, value, node.item_validator)
 
 
 def model_of(

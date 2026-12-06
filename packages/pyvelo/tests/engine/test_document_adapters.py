@@ -11,8 +11,10 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 from pyvelo.core import Alias, DefaultingModel, DefaultingScalar, NoneIsZero, VcoModel
 from pyvelo.engine.schema import (
     FieldValueError,
+    List,
     check_value,
     field_json,
+    item_json,
     read_field,
     read_item,
     schema_of,
@@ -101,3 +103,36 @@ def test_a_layered_alias_checks_the_inner_value(
     with pytest.raises(FieldValueError) as error:
         field_json(root, root.field("syslog_forwarding"), "unknown", layer)
     assert error.value.errors == (((), "bool_parsing"),)
+
+
+class _Metrics(VcoModel):
+    plain: list[int]
+    limited: list[Annotated[int, Field(gt=0), NoneIsZero]]
+    groups: list[
+        Annotated[list[Annotated[int, Field(gt=0), NoneIsZero]], Field(min_length=1)]
+    ]
+
+
+def test_item_adapters_keep_each_items_constraints_and_skip_stored_conversions() -> (
+    None
+):
+    root = schema_of(_Metrics)
+    plain = root.field("plain").node
+    limited = root.field("limited").node
+    groups = root.field("groups").node
+    assert isinstance(plain, List)
+    assert isinstance(limited, List)
+    assert isinstance(groups, List)
+    assert plain.item == limited.item
+    assert read_item(plain.item, 0) == 0
+    for value, error in [(0, "greater_than"), (None, "int_type")]:
+        with pytest.raises(FieldValueError) as refusal:
+            read_item(limited.item, value)
+        assert refusal.value.errors == (((), error),)
+    assert item_json(plain.item, 0) == 0
+    with pytest.raises(FieldValueError) as nested:
+        item_json(groups.item, [0])
+    assert nested.value.errors == (((0,), "greater_than"),)
+    with pytest.raises(FieldValueError) as empty:
+        item_json(groups.item, [])
+    assert empty.value.errors == (((), "too_short"),)

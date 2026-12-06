@@ -51,7 +51,7 @@ from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
 
 from pyvelo.engine import json as engine_json
-from pyvelo.engine.annotations import LayerFlag, Layering
+from pyvelo.engine.annotations import declared_layer_kind
 from pyvelo.engine.json import same_json as same_json  # noqa: PLC0414 (re-exported for the importers of core.base)
 
 from .fields import (
@@ -147,14 +147,15 @@ def _omitted_level(field_info: FieldInfo) -> ConfigContext | None:
     if field.kind in _OMITTED_AT:
         return _OMITTED_AT[field.kind]
     for mark in field.metadata:
-        if isinstance(mark, LayerFlag) or mark is WireOmit.PROFILE:
+        if declared_layer_kind(mark) == "flag" or mark is WireOmit.PROFILE:
             return ConfigContext.PROFILE
         if mark is WireOmit.EDGE:
             return ConfigContext.EDGE
         if mark is WireOmit.OTHER_LAYER:
             for rule in field.metadata:
-                if isinstance(rule, Layering) and rule.kind in _OMITTED_AT:
-                    return _OMITTED_AT[rule.kind]
+                kind = declared_layer_kind(rule)
+                if kind is not None and kind in _OMITTED_AT:
+                    return _OMITTED_AT[kind]
             raise ValueError(
                 "WireOmit.OTHER_LAYER needs an edge_only or profile_only Layering"
             )
