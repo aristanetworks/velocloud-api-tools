@@ -218,15 +218,19 @@ class _Places:
         return None
 
     def item_of(self, edit: Edit) -> Path | None:
-        """The keyed item an Add or a Remove reaches, by its key."""
+        """The item an Add or a Remove reaches by a unique key, else its list."""
         listing = _list_of(edit)
         if listing is None or not isinstance(edit, Add | Remove):
             return None
-        place = self.locator.place_at(listing)
-        if place is None or not isinstance(place.node, List):
+        place, items = self.locator.place_at(listing), self.locator.value_at(listing)
+        if place is None or not isinstance(place.node, List) or not is_list(items):
             return None
         key = key_of(place, edit.item, self.scope)
-        return None if key is None else listing.child(ItemStep(key))
+        if key is None:
+            return None
+        if self.locator.keys(place, items).find(items, key) is None:
+            return listing
+        return listing.child(ItemStep(key))
 
     def replaced(self, edits: Sequence[Edit]) -> set[Path]:
         """The items one write removes and adds again under the same key."""

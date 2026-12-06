@@ -616,3 +616,21 @@ def test_a_rule_given_another_id_leaves_a_vco_change_to_another_rule_reported() 
     assert [change.path.steps[-3:] for change in found.server] == [
         (ItemStep("Mail"), FieldStep("match"), FieldStep("appid"))
     ]
+
+
+def test_a_dropped_add_of_a_rule_given_another_id_beside_its_namesake_is_lost() -> None:
+    other = built_rule({"name": "Web", "match": {"appid": 7}, "ruleLogicalId": "w"})
+    held = qos(
+        built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}), other
+    )
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"}), other
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    removes = tuple(edit for edit in edits if isinstance(edit, Remove))
+    assert [type(edit) for edit in edits] == [Remove, Add]
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = apply(QOS, removes, held, PROFILE_QOS)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.held == ()
+    assert found.lost == edits
