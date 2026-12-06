@@ -45,8 +45,8 @@ class FirewallData(Layered[L]):
     The module-level values are ``Inheritable``: the edge may store its own, in
     three groups whose members change ownership together (``stateful``,
     ``network_protection`` and ``atp``). Each has a display default, read from
-    the packaged profile template, for a layer that stores nothing. ``inbound``
-    and ``inbound_v6`` are not declared yet.
+    the packaged profile template, for a layer that stores nothing. The IPv4 and
+    IPv6 inbound rule lists are declared at the module root.
     """
 
     firewall_enabled: Annotated[
