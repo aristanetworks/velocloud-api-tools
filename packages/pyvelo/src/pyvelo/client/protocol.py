@@ -105,7 +105,9 @@ _SENSITIVE_METHOD = re.compile(
 _SENSITIVE_FIELD = re.compile(
     r".*(?:password|passphrase|secret|credential|token|privatekey|authorization).*"
     r"|(?:key|psk|presharedkey|accesskey|ispkey|activationkey|simpin|community"
-    r"|communitylist|cookie|setcookie|nextpagelink|draftdata)",
+    r"|communitylist|cookie|setcookie|nextpagelink|draftdata"
+    # Expanded configuration and reference subtrees are opaque in edge inventory.
+    r"|configuration|configurations|configurationwithmodules|edgespecificdata|refs)",
 )
 _REDACTED = "[REDACTED]"
 

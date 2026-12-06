@@ -15,6 +15,11 @@ import httpx
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import RequestObservation, RequestObserver, VcoClient
+from pyvelo.client.enums.edge import (
+    GetEdgesWith,
+    GetEdgeWith,
+    GetEnterpriseEdgeListWith,
+)
 from pyvelo.client.exceptions import (
     VcoClientNotInitializedError,
     VcoHttpError,
@@ -22,9 +27,11 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
 )
 from pyvelo.client.protocol import Exchange, VcoClientProtocol
-from pyvelo.client.schemas.edge import EnableEdgeHub
+from pyvelo.client.schemas.edge import EnableEdgeHub, GetEdge
 from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceFields,
+    GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
     UpdateEnterpriseService,
 )
 from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxyProperty
@@ -424,3 +431,49 @@ async def test_file_dumps_protect_edge_drafts_and_proxy_properties(
     assert len(paths) == 2
     for path in paths:
         assert canary not in path.read_text(encoding="utf-8")
+
+
+async def test_edge_dumps_omit_configuration_and_keep_inventory(tmp_path: Path) -> None:
+    canary = "synthetic-edge-reference"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method = parse_json_object(request.content)["method"]
+        edge = {
+            "id": 7,
+            "name": "Branch Edge",
+            "configuration": {
+                "enterprise": {
+                    "id": 12,
+                    "modules": [
+                        {
+                            "name": "deviceSettings",
+                            "edgeSpecificData": {"opaque": canary},
+                        },
+                    ],
+                },
+            },
+        }
+        if method == "edge/getEdge":
+            return httpx.Response(200, json={"result": edge})
+        return httpx.Response(
+            200, json={"result": {"data": [edge], "metaData": {"more": False}}}
+        )
+
+    async with observed_client(handle, lambda _: None) as client:
+        client.enable_dump(tmp_path)
+        edge = await client.get_edge(
+            GetEdge(id_=7, with_=[GetEdgeWith.CONFIGURATION_WITH_MODULES])
+        )
+        edges = await client.get_enterprise_edges(
+            GetEnterpriseEdges(with_=[GetEdgesWith.CONFIGURATION])
+        )
+        edge_list = await client.get_enterprise_edge_list(
+            GetEnterpriseEdgeList(with_=[GetEnterpriseEdgeListWith.CONFIGURATION])
+        )
+    assert edge.name == edges[0].name == edge_list[0].name == "Branch Edge"
+    dumps = sorted(tmp_path.glob("*_resp.json"))
+    assert len(dumps) == 3
+    for dump in dumps:
+        content = dump.read_text(encoding="utf-8")
+        assert "Branch Edge" in content
+        assert canary not in content
