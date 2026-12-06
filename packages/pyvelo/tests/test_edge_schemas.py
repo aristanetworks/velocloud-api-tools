@@ -363,30 +363,24 @@ class TestEdgeConfigurationModulesResult:
         assert private_provider.ref is MISSING
 
     def test_effective_dns_accepts_resolved_provider_arrays(self) -> None:
+        providers = [
+            {"name": "Private DNS A", "ipv4Servers": ["10.0.0.10"]},
+            {"name": "Private DNS B", "ipv4Servers": ["10.0.0.11"]},
+        ]
         dns = SegmentDns.model_validate(
             {
                 "primaryProvider": {},
                 "backupProvider": {},
-                "privateProviders": [
-                    {"name": "Private DNS A", "ipv4Servers": ["10.0.0.10"]},
-                    {"name": "Private DNS B", "ipv4Servers": ["10.0.0.11"]},
-                ],
+                "privateProviders": providers,
             }
         )
 
         private_providers = require_present(dns.private_providers)
         assert isinstance(private_providers, list)
-        names: list[str] = []
-        for provider in private_providers:
-            assert provider.model_extra is not None
-            extra = cast("dict[str, object]", provider.model_extra)
-            name = extra["name"]
-            assert isinstance(name, str)
-            names.append(name)
-        assert names == [
-            "Private DNS A",
-            "Private DNS B",
-        ]
+        assert [
+            provider.model_dump(by_alias=True, exclude_unset=True)
+            for provider in private_providers
+        ] == providers
 
     def test_roundtrip_serialization(self) -> None:
         result = EdgeConfigurationModulesResult.model_validate(_COMPOSITE_RESPONSE)
