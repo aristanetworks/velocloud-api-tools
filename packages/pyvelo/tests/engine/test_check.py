@@ -435,3 +435,41 @@ def test_redo_can_restore_a_move_when_the_item_is_still_present() -> None:
     retry = redo(QOS, found.lost, stored, PROFILE_QOS)
     restored = target(QOS, retry, stored, ctx=Context(PROFILE_QOS))
     assert diff(QOS, sent, restored, PROFILE_QOS) == ()
+
+
+def _named_segment(name: str, *kinds: str) -> Json:
+    levels: Json = {"high": {"value": 0}, "normal": {"value": 0}, "low": {"value": 0}}
+    mapping: dict[str, Json] = {kind: copy_json(levels) for kind in kinds}
+    segment: dict[str, Json] = {"segmentId": 0, "name": name}
+    return {"segments": [{"segment": segment, "cosMapping": mapping}]}
+
+
+def test_a_segment_rename_the_vco_stored_is_held() -> None:
+    before = _named_segment("old", "transactional")
+    after = _named_segment("new", "transactional")
+    edits = diff(QOS, before, after, EDGE_QOS)
+    sent = apply(QOS, edits, before, EDGE_QOS)
+    found = check(QOS, edits, sent, sent, EDGE_QOS)
+    assert found.ok
+    assert len(found.held) == len(edits)
+
+
+def test_a_segment_rename_is_held_when_the_vco_drops_an_edit_inside_it() -> None:
+    before = _named_segment("old", "transactional")
+    after = _named_segment("new")
+    edits = diff(QOS, before, after, EDGE_QOS)
+    sent = apply(QOS, edits, before, EDGE_QOS)
+    rename = next(e for e in edits if isinstance(e, Set) and e.after == "new")
+    stored = apply(QOS, (rename,), before, EDGE_QOS)
+    found = check(QOS, edits, sent, stored, EDGE_QOS)
+    assert [e.path for e in found.lost] == [e.path for e in edits if e is not rename]
+
+
+def test_a_segment_renamed_in_a_firewall_document_is_held() -> None:
+    def segments(name: str) -> Json:
+        return {"segments": [{"segment": {"name": name, "segmentId": 0}}]}
+
+    edits = diff(FIREWALL, segments("2"), segments("b"), PROFILE_FW)
+    assert len(edits) == 1
+    sent = apply(FIREWALL, edits, segments("2"), PROFILE_FW)
+    assert check(FIREWALL, edits, sent, sent, PROFILE_FW).lost == ()

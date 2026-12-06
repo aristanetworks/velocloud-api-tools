@@ -20,7 +20,7 @@ from pyvelo.engine.normalize import (
     normalize_at,
     own_order,
 )
-from pyvelo.engine.pairing import ListKeys, key_of, pair_items
+from pyvelo.engine.pairing import ListKeys, key_fields, key_of, pair_items
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Place,
@@ -379,9 +379,6 @@ def place_at(root: Object, value: Json, path: Path, scope: Scope) -> Place | Non
     return Locator(root, value, scope).place_at(path)
 
 
-_ITEM_FIELD = 2
-
-
 @dataclass(frozen=True, slots=True)
 class Clash:
     path: Path
@@ -501,11 +498,26 @@ class _Checked:
 
     def renamed(self, work: Json, edit: Set | Replace) -> bool:
         steps, after = edit.path.steps, edit.after
-        if len(steps) < _ITEM_FIELD or not isinstance(steps[-2], ItemStep):
-            return False
         if not isinstance(after, str | int) or isinstance(after, bool):
             return False
-        found = self.reach(work, (*steps[:-2], ItemStep(after)), edit)
+        at = next(
+            (
+                i
+                for i in range(len(steps) - 1, -1, -1)
+                if not isinstance(steps[i], FieldStep)
+            ),
+            None,
+        )
+        if at is None or not isinstance(steps[at], ItemStep) or at == len(steps) - 1:
+            return False
+        listing = self.reach(work, steps[:at], edit)
+        chains = None if listing is None else key_fields(listing[0])
+        tail = tuple(cast("FieldStep", step).wire for step in steps[at + 1 :])
+        if chains is None or tail not in {tuple(f.wire for f in c) for c in chains}:
+            return False
+        found = self.reach(
+            work, (*steps[:at], ItemStep(after), *steps[at + 1 : -1]), edit
+        )
         if found is None:
             return False
         held = self.held(found[0], found[1], steps[-1], edit)
