@@ -88,6 +88,35 @@ def c6_holds(d: Draft, key: UnitKey, root: Object, raw: Json, profile: Json) -> 
     assert set(reading.pins) == set(d.pins().get(key, ()))
 
 
+def test_a_segment_id_changed_beside_two_segments_holding_one_id_is_refused() -> None:
+    allow: Json = {"allow_or_deny": "allow"}
+    raw: Json = {
+        "segments": [
+            {"segment": {"segmentId": 2, "name": "b"}},
+            {
+                "segment": {"segmentId": 0, "name": "1"},
+                "outbound": [{"name": "a", "match": {}, "action": allow}],
+            },
+            {
+                "segment": {"name": "a", "segmentId": 2},
+                "outbound": [{"name": "a", "match": {}, "action": allow}],
+            },
+        ]
+    }
+    with edit_one(FirewallData[Profile], raw, layer="profile") as (fw, d):
+        items(fw.segments)["1"].segment.segment_id = 1
+    root = schema_of(FirewallData[Profile])
+    scope = Scope("profile", "firewall")
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            root,
+            d.as_document(UnitKey("firewall", "profile")),
+            raw,
+            ctx=Context(scope, ABSENT),
+        )
+    assert raised.value.rule == "duplicate"
+
+
 def test_set_local_with_the_profile_value_pins_the_place() -> None:
     raw, profile = firewall(), firewall(syslog_forwarding=True)
     with fw_edge(raw, profile) as (fw, d):

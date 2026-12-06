@@ -6,7 +6,7 @@ from pyvelo.client.models.configuration import (
     FirewallData,
     QosData,
 )
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.layers import Edge
 from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
@@ -48,7 +48,7 @@ from .document_support import (
 )
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
-from .test_draft_layers import c6_holds, reads_back
+from .test_draft_layers import reads_back
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
 from .test_three_way import _three_way  # pyright: ignore[reportPrivateUsage]
@@ -793,34 +793,6 @@ def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> N
         ge3.addressing.type_ = "PPPOE"
         del ge3.addressing.type_
     reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason="two stored segments holding one segment ID, which the VCO does not "
-    "store: after another segment's ID changes in a draft, the reading of its "
-    "document refuses the repeated ID",
-)
-def test_a_segment_id_changed_beside_two_segments_holding_one_id_reads_back() -> None:
-    allow: Json = {"allow_or_deny": "allow"}
-    raw: Json = {
-        "segments": [
-            {"segment": {"segmentId": 2, "name": "b"}},
-            {
-                "segment": {"segmentId": 0, "name": "1"},
-                "outbound": [{"name": "a", "match": {}, "action": allow}],
-            },
-            {
-                "segment": {"name": "a", "segmentId": 2},
-                "outbound": [{"name": "a", "match": {}, "action": allow}],
-            },
-        ]
-    }
-    with edit_one(FirewallData[Profile], raw, layer="profile") as (fw, d):
-        items(fw.segments)["1"].segment.segment_id = 1
-    root = schema_of(FirewallData[Profile])
-    c6_holds(d, UnitKey("firewall", "profile"), root, raw, None)
 
 
 @pytest.mark.xfail(
