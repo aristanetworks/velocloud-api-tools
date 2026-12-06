@@ -962,7 +962,8 @@ def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
     stripped = [_strip(other, where) for other in others]
     if all(_is_scalar(s) for s in stripped):
         return _Read(Scalar(tuple(stripped)), nullable, missing)
-    variants = tuple(_read_one(other, where, identity) for other in others)
+    keyed = identity if isinstance(identity, Keyed) else None
+    variants = tuple(_read_one(other, where, keyed) for other in others)
     return _Read(Union(variants, _tag_of(tp, variants)), nullable, missing)
 
 
