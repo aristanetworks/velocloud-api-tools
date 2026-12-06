@@ -1,6 +1,6 @@
 import time
 import uuid
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData, QosData
@@ -645,6 +645,7 @@ def test_deleting_while_iterating_visits_each_item_once() -> None:
     assert names(d.edits()[FIREWALL]) == ["Remove"] * 4
 
 
+FILTER: Final = uuid.UUID("11111111-1111-4111-8111-111111111111")
 BGP_EDGE: Json = {
     "segments": [
         {
@@ -674,8 +675,8 @@ def test_a_field_read_from_a_default_object_then_deleted_raises() -> None:
     with edit_one(DeviceSettingsData, copy_json(BGP_EDGE), layer="edge") as (ds, _):
         neighbor = cast("Any", ds.segments[0]).bgp.neighbors[0]
         ids = neighbor.inbound_filter.ids
-        ids.append("f1")
-        assert list(ids) == ["f1"]
+        ids.append(FILTER)
+        assert list(ids) == [FILTER]
         del neighbor.inbound_filter.ids
         with pytest.raises(DocumentError) as read:
             _ = list(ids)
@@ -691,8 +692,8 @@ def test_a_node_under_a_default_whose_container_is_written_then_deleted_raises()
     with edit_one(DeviceSettingsData, copy_json(BGP_EDGE), layer="edge") as (ds, _):
         neighbor = cast("Any", ds.segments[0]).bgp.neighbors[0]
         ids = neighbor.inbound_filter.ids
-        neighbor.inbound_filter = cast("Any", {"ids": ["f1"]})
-        assert list(ids) == ["f1"]
+        neighbor.inbound_filter = cast("Any", {"ids": [FILTER]})
+        assert list(ids) == [FILTER]
         del neighbor.inbound_filter.ids
         with pytest.raises(DocumentError) as read:
             _ = len(ids)

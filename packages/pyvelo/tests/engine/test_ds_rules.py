@@ -894,6 +894,7 @@ def test_odd_stored_values_read_and_are_repairs() -> None:
         "rule": "reference_unknown",
         "set": "bgp_filter",
         "value": "",
+        "list": "segments[].bgp.filters",
     }
     assert render(repair.path, DS, "wire") == f"{NEIGHBOUR}.defaultRouteFilterIds"
     assert block.reason == {"rule": "models_block_known", "block": "edge9X9"}

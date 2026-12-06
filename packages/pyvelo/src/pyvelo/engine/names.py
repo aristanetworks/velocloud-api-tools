@@ -2,8 +2,9 @@ import enum
 import re
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from types import MappingProxyType
-from typing import ClassVar, Final, Literal, Protocol, get_args, get_origin
+from typing import ClassVar, Final, Literal, Protocol, cast, get_args, get_origin
 
 from pyvelo.engine.annotations import Names
 from pyvelo.engine.json import Json, copy_json, is_dict
@@ -415,3 +416,90 @@ def hub_entries(
             raise HubNotServed(str(entry["name"]))
         entries.append({**entry, "logicalId": logical_id})
     return entries
+
+
+@dataclass(frozen=True, slots=True)
+class Loaded:
+    """A name table with nothing left to load."""
+
+    requires_load: ClassVar[bool] = False
+    loaded: bool = True
+
+
+def logical_text(identity: object) -> str:
+    """The logical ID of *identity*, as lower-case text."""
+    return str(getattr(identity, "logical_id", "")).lower()
+
+
+class NameOverlay:
+    """*base* with *added* identities found first, and *moved* ones' old names gone."""
+
+    def __init__(
+        self,
+        base: NameLookup | None,
+        added: Mapping[type, tuple[object, ...]],
+        moved: frozenset[str],
+    ) -> None:
+        self._base: NameLookup | None = base
+        self._added: Mapping[type, tuple[object, ...]] = added
+        self._moved: frozenset[str] = moved
+
+    def _held(self) -> NameLookup:
+        if self._base is None:
+            raise LookupError("no names are loaded")
+        return self._base
+
+    def _kept[T](self, key: type[T], name: str, found: T) -> T:
+        if self._moved and logical_text(found) in self._moved:
+            raise NameNotFound(key, name)
+        return found
+
+    def resolver_for[T](self, identity_type: type[T], /) -> NameTable | None:
+        base = self._base
+        found = None if base is None else base.resolver_for(identity_type)
+        if found is None and identity_type in self._added:
+            return Loaded()
+        return found
+
+    def _added_named[T](self, key: type[T], same: Callable[[str], bool]) -> T | None:
+        for identity in self._added.get(key, ()):
+            held: object = getattr(identity, "name", None)
+            if isinstance(held, str) and same(held):
+                return cast("T", identity)
+        return None
+
+    def lookup[T](self, key: type[T], name: str, /) -> T:
+        exact = self._added_named(key, lambda held: held == name)
+        if exact is not None:
+            return exact
+        try:
+            found = self._kept(key, name, self._held().lookup(key, name))
+        except LookupError:
+            folded = self._added_named(
+                key, lambda held: held.casefold() == name.casefold()
+            )
+            if folded is None:
+                raise
+            return folded
+        if getattr(found, "name", None) == name:
+            return found
+        folded = self._added_named(key, lambda held: held.casefold() == name.casefold())
+        return found if folded is None else folded
+
+    def lookup_by[T](
+        self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
+    ) -> T:
+        for identity in self._added.get(identity_type, ()):
+            if accessor(cast("T", identity)) == value:
+                return cast("T", identity)
+        return self._held().lookup_by(identity_type, accessor, value)
+
+    def identities[T](self, identity_type: type[T], /) -> Collection[T]:
+        added = cast("tuple[T, ...]", self._added.get(identity_type, ()))
+        try:
+            held = list(self._held().identities(identity_type))
+        except LookupError:
+            if not added:
+                raise
+            held = []
+        return [*added, *(i for i in held if logical_text(i) not in self._moved)]

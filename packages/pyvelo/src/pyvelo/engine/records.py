@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -109,6 +109,27 @@ class RouteServices(Protocol):
     def hub_service(self, segment_id: int, hub_logical_id: str) -> str | None: ...
 
 
+type ItemKey = tuple[str, int | None, str | int | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ItemNames:
+    """The names of the items each named set's lists give, mapped to their IDs."""
+
+    named: Mapping[ItemKey, Mapping[str, str]] = field(
+        default_factory=dict[ItemKey, Mapping[str, str]]
+    )
+
+    def __or__(self, other: "ItemNames") -> "ItemNames":
+        merged = {key: dict(names) for key, names in self.named.items()}
+        for key, names in other.named.items():
+            merged.setdefault(key, {}).update(names)
+        return ItemNames(merged)
+
+
+NO_ITEMS: Final = ItemNames()
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     scope: Scope = UNSCOPED
@@ -117,6 +138,7 @@ class Context:
     route_services: RouteServices | None = None
     new_id: Callable[[Path], Json] = field(default=new_uuid, compare=False)
     secrets: SecretRun | None = field(default=None, compare=False)
+    items: ItemNames = field(default=NO_ITEMS, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

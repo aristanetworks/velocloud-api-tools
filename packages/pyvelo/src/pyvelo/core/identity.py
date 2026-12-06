@@ -496,6 +496,22 @@ class AddressGroupName(IdentityKey[AddressGroupIdentity]):
 
 
 @dataclass(frozen=True)
+class BgpFilterIdentity:
+    """A BGP filter of a segment, by its name and ``id``."""
+
+    name: str
+    id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class LinkClassIdentity:
+    """A class of service of a WAN link, by its name and ``id``."""
+
+    name: str
+    id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class ServiceGroupIdentity:
     """A service group (a ``port_group`` object group): name, ``id`` and logical ID."""
 

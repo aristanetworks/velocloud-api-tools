@@ -129,9 +129,11 @@ from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     FLAG_CONTRADICTS,
     MARKER_STATED,
+    NO_ITEMS,
     Context,
     DocumentError,
     DocumentRule,
+    ItemNames,
     Note,
     Reading,
     ReadingNote,
@@ -169,7 +171,14 @@ from pyvelo.engine.secrets import (
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, held_family, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
-from pyvelo.engine.validate import RULE_REPAIRS, missing_required, too_many
+from pyvelo.engine.validate import (
+    RULE_REPAIRS,
+    item_lookup,
+    item_names,
+    missing_required,
+    names_items,
+    too_many,
+)
 
 
 def _object_variant(
@@ -541,6 +550,15 @@ def _names_refused(
     return DocumentError(path, "names", data)
 
 
+def _holder(held: dict[str, Json], stated: "_Given") -> dict[str, Json]:
+    given = {
+        wire: stmt.value
+        for wire, (_, stmt) in stated.items()
+        if isinstance(stmt, Given)
+    }
+    return {**held, **given}
+
+
 def _stated_name(fields: Fields) -> str:
     for entry in fields.stated:
         if isinstance(entry, Stated) and entry.field.wire == "segment":
@@ -675,6 +693,10 @@ class Reader:
     exact_lists: set[Path] = field(default_factory=set[Path])
     left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
     rebuilds: dict[Path, Json] = field(default_factory=dict[Path, Json])
+    items: ItemNames = NO_ITEMS
+    holders: list[tuple[dict[str, Json], "_Given"]] = field(
+        default_factory=list[tuple[dict[str, Json], "_Given"]]
+    )
 
     @property
     def scope(self) -> Scope:
@@ -850,11 +872,19 @@ class Reader:
         if self.scope.layer == "edge":
             for group in obj.groups:
                 outcomes.update(self.group(within, group, stated))
-        for wire, (named, value) in stated.items():
-            if wire not in outcomes:
-                outcomes[wire] = self.field(
-                    within, named, value, built=not is_dict(stored)
-                )
+        read: dict[str, _Outcome] = {}
+        self.holders.append((within.held, stated))
+        try:
+            for wire, (named, value) in sorted(
+                stated.items(), key=lambda entry: not names_items(entry[1][0])
+            ):
+                if wire not in outcomes:
+                    read[wire] = self.field(
+                        within, named, value, built=not is_dict(stored)
+                    )
+        finally:
+            self.holders.pop()
+        outcomes.update((wire, read[wire]) for wire in stated if wire in read)
         result = self.assembled(place, obj, stored, outcomes)
         result = self.chosen(place, fields, stored, result)
         if result is None and runs is None:
@@ -1114,6 +1144,10 @@ class Reader:
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
         _refuse_too_many(slot, outcome)
+        if names_items(named) and not isinstance(outcome, _Keep | Absent):
+            segment = self.segments[-1] if self.segments else None
+            found = item_names(slot.here, outcome, self.scope, segment)
+            self.items = self.items | found
         if layers.kind(named) != "unconverted" and not layers.writable(
             named, self.scope.layer
         ):
@@ -1218,7 +1252,12 @@ class Reader:
     def resolved(self, slot: _Slot, text: str) -> Json:
         try:
             types = (wanted,) if (wanted := row_type(slot.named)) else ()
-            return resolve_text(slot.named, text, self.ctx.names, types)
+            at = (
+                self.segments[-1] if self.segments else None,
+                _holder(*self.holders[-1]) if self.holders else {},
+            )
+            names = item_lookup(slot.named, self.items, self.ctx.names, at)
+            return resolve_text(slot.named, text, names, types)
         except (NameNotFound, NamesNotLoaded) as error:
             raise _names_refused(slot.here.path, error, text) from None
 
@@ -2613,7 +2652,13 @@ def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes 
 ) -> Reading:
     if parsed.scope != ctx.scope:
         raise TypeError("a document is read under the scope it was parsed under")
-    reader = Reader(ctx, strict_names=strict_names, owns=owns, applied=applied)
+    reader = Reader(
+        ctx,
+        strict_names=strict_names,
+        owns=owns,
+        applied=applied,
+        items=item_names(root_place(parsed.root), stored, ctx.scope) | ctx.items,
+    )
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
     return Reading(
         value,

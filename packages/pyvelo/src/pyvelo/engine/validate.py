@@ -1,8 +1,9 @@
 import functools
 import json
 import re
+import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
@@ -29,7 +30,8 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, holds_default
+from pyvelo.engine.names import NameLookup, NameOverlay, names_of
+from pyvelo.engine.normalize import default_of, holds_default, new_item_id_field
 from pyvelo.engine.pairing import ListKeys, key_of, read_attr
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
@@ -44,6 +46,7 @@ from pyvelo.engine.places import (
     tuple_place,
     variant,
 )
+from pyvelo.engine.records import NO_ITEMS, ItemKey, ItemNames
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Field,
@@ -55,6 +58,7 @@ from pyvelo.engine.schema import (
     Scalar,
     Tuple,
     Union,
+    any_below,
     fields_reaching,
     reaches,
     required_items_below,
@@ -65,6 +69,9 @@ from pyvelo.engine.text import KeyValue, key_text
 
 type Member = str | int
 type SetKey = tuple[str, int | None]
+_UUID: Final = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
 type Sets = Mapping[SetKey, frozenset[Member]]
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
@@ -410,6 +417,7 @@ class _Walk:
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
         self.provided: list[Located] = []
+        self.named: dict[ItemKey, dict[str, str]] = {}
         self.repeats: list[Violation] = []
         self.unused: int = 0
 
@@ -773,6 +781,20 @@ class _Walk:
                 key = (provides.set, segment if provides.scope == "segment" else None)
                 self.sets.setdefault(key, set()).add(member)
                 self.provided.append(Located(_path((*trail, step)), key, member))
+                self.name(provides, (*key, parent), value, step)
+
+    def name(
+        self,
+        provides: Provides,
+        key: ItemKey,
+        value: Json,
+        step: Step | Callable[[], Step],
+    ) -> None:
+        if provides.set not in _identities() or not isinstance(value, str):
+            return
+        found = step() if callable(step) else step
+        if isinstance(found, ItemStep) and isinstance(found.key, str):
+            self.named.setdefault(key, {})[found.key] = value
 
     @staticmethod
     def provided_segment(provides: Provides, item: Json, within: _Within) -> int | None:
@@ -917,6 +939,8 @@ class _Walk:
             held = sets.get((refers.set, segment), frozenset())
             if member is None or member not in held:
                 data: dict[str, Json] = {"set": refers.set, "value": pending.value}
+                if refers.set in _identities():
+                    data["list"] = _provider_lists()[refers.set]
                 rule = "reference_unknown"
                 lag = _lag_of(sets, member) if refers.set == "interface" else None
                 if lag is not None:
@@ -966,6 +990,158 @@ def _frozen(sets: Mapping[SetKey, set[Member]]) -> dict[SetKey, frozenset[Member
 def provided(root: Object, data: Json, scope: Scope) -> Sets:
     """The members of each set that the ``Provides`` lists of *data* give."""
     return _frozen(_walked(root, data, scope).sets)
+
+
+def _names_of_sets(node: Node, seen: set[type]) -> Iterator[tuple[str, type]]:
+    for obj in _objects_below(node, seen):
+        for named in obj.fields:
+            found = names_of(named)
+            if found is None or found.attribute is None:
+                continue
+            for refers in named.annotations:
+                if isinstance(refers, RefersTo):
+                    yield refers.set, found.identity
+
+
+def _id_keyed(named: Field, provides: Provides) -> bool:
+    item = named.node.item if isinstance(named.node, List) else None
+    held = new_item_id_field(item) if isinstance(item, Object) else None
+    return held is not None and provides.key in (held.wire, *held.keys)
+
+
+def _made_sets(node: Node, seen: set[type]) -> Iterator[str]:
+    for obj in _objects_below(node, seen):
+        for named in obj.fields:
+            for provides in named.annotations:
+                if isinstance(provides, Provides) and _id_keyed(named, provides):
+                    yield provides.set
+
+
+@functools.cache
+def _identities() -> Mapping[str, type]:
+    """The sets whose items get engine-made IDs and are named, with their identity."""
+    roots = [schema_of(cls) for cls in MODULE_ROOTS.values()]
+    made_seen: set[type] = set()
+    made = {name for root in roots for name in _made_sets(root, made_seen)}
+    seen: set[type] = set()
+    return MappingProxyType(
+        {
+            name: identity
+            for root in roots
+            for name, identity in _names_of_sets(root, seen)
+            if name in made
+        }
+    )
+
+
+def names_items(named: Field) -> bool:
+    """Whether *named* or a list below it gives items a reference may name."""
+    return _names_here(named) or _names_below(named.node)
+
+
+@functools.cache
+def _names_below(node: Node) -> bool:
+    return any_below(node, _provides_named)
+
+
+def _names_here(named: Field) -> bool:
+    return any(
+        isinstance(a, Provides) and a.set in _identities() for a in named.annotations
+    )
+
+
+def _provides_named(node: Node) -> bool:
+    return isinstance(node, Object) and any(_names_here(f) for f in node.fields)
+
+
+def _provider_paths(
+    node: Node, at: str, seen: frozenset[type]
+) -> Iterator[tuple[str, str]]:
+    match node:
+        case Object() if node.cls not in seen:
+            for named in node.fields:
+                here = f"{at}.{named.wire}" if at else named.wire
+                for provides in named.annotations:
+                    if isinstance(provides, Provides):
+                        yield provides.set, here
+                yield from _provider_paths(named.node, here, seen | {node.cls})
+        case List(item):
+            yield from _provider_paths(item, f"{at}[]", seen)
+        case Map(_, item):
+            yield from _provider_paths(item, f"{at}{{}}", seen)
+        case Tuple(items) | Union(items):
+            for each in items:
+                yield from _provider_paths(each, at, seen)
+        case _:
+            pass
+
+
+@functools.cache
+def _provider_lists() -> Mapping[str, str]:
+    found: dict[str, list[str]] = {}
+    for module in sorted(MODULE_ROOTS):
+        root = schema_of(MODULE_ROOTS[module])
+        for name, at in _provider_paths(root, "", frozenset()):
+            held = found.setdefault(name, [])
+            if at not in held:
+                held.append(at)
+    return MappingProxyType({name: ", ".join(ats) for name, ats in found.items()})
+
+
+@functools.cache
+def provider_modules() -> frozenset[str]:
+    """The modules whose lists give items a reference may name."""
+    return frozenset(
+        module for module, cls in MODULE_ROOTS.items() if _names_below(schema_of(cls))
+    )
+
+
+def item_names(
+    place: Place, data: Json, scope: Scope, segment: int | None = None
+) -> ItemNames:
+    """The names of the items *data* at *place* gives, for each named set."""
+    here = () if place.field is None or not _names_here(place.field) else (place.field,)
+    if not here and not _names_below(place.node):
+        return NO_ITEMS
+    walk = _Walk(scope, inactive=True)
+    within = _Within(segment)
+    for named in here:
+        for provides in named.annotations:
+            if isinstance(provides, Provides):
+                walk.provides(provides, place, data, ((), within))
+    walk.value(place, data, (), within)
+    return ItemNames(walk.named) if walk.named else NO_ITEMS
+
+
+def item_lookup(
+    named: Field,
+    items: ItemNames,
+    base: NameLookup | None,
+    at: tuple[int | None, Mapping[str, Json]],
+) -> NameLookup | None:
+    """*base* with the items a reference at *named* may name, in its segment."""
+    found = names_of(named)
+    refers = next((a for a in named.annotations if isinstance(a, RefersTo)), None)
+    if found is None or refers is None or refers.set not in _identities():
+        return base
+    segment, holder = at
+    if refers.scope != "segment":
+        segment = None
+    beside = None if refers.beside is None else holder.get(refers.beside)
+    if beside in refers.beside_none:
+        beside = None
+    ids: dict[str, set[str]] = {}
+    for (name, held, parent), names in items.named.items():
+        if name == refers.set and held == segment and beside in (None, parent):
+            for given, made in names.items():
+                ids.setdefault(given, set()).add(made)
+    made_by: Callable[[str, uuid.UUID], object] = found.identity
+    added = tuple(
+        made_by(given, uuid.UUID(made))
+        for given, (made,) in ((g, m) for g, m in ids.items() if len(m) == 1)
+        if _UUID.fullmatch(made)
+    )
+    return NameOverlay(base, {found.identity: added}, frozenset())
 
 
 def missing_required(place: Place, item: Value, scope: Scope) -> tuple[str, ...]:
