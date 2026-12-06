@@ -2,9 +2,12 @@
 
 import asyncio
 import json
+import os
+import stat
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from pathlib import Path
 from typing import Literal, TypedDict, Unpack, cast
 from unittest.mock import patch
 
@@ -19,6 +22,10 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
 )
 from pyvelo.client.protocol import Exchange, VcoClientProtocol
+from pyvelo.client.schemas.enterprise import (
+    EnterpriseServiceFields,
+    UpdateEnterpriseService,
+)
 from pyvelo.core import PaginatedVcoModel, VcoModel
 
 from ._type_support import parse_json_object
@@ -311,3 +318,54 @@ async def test_exchange_hook_observes_retries_and_typed_terminal_response(
     assert exchanges[0].result_type is None
     assert exchanges[1].result_type is Result
     assert (exchanges[1].validation_error is not None) == (terminal == "validation")
+
+
+async def test_file_dumps_protect_sensitive_exchanges(tmp_path: Path) -> None:
+    wire_canary = "synthetic-wire-canary"
+    decode_canary = "synthetic-decode-canary"
+    opaque_canary = "synthetic-opaque-canary"
+    original = tmp_path / "0000_enterprise_updateEnterpriseService_req.json"
+    _ = original.write_text("previous contents", encoding="utf-8")
+    if os.name == "posix":
+        original.chmod(0o644)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method = parse_json_object(request.content)["method"]
+        if method == "enterprise/updateEnterpriseService":
+            return httpx.Response(
+                200, json={"result": {"rows": 1, "secret": wire_canary}}
+            )
+        if method == "enterprise/decodeEnterpriseKey":
+            return httpx.Response(200, json={"result": {"key": decode_canary}})
+        if method == "configuration/updateConfigurationModule":
+            return httpx.Response(503, text=opaque_canary)
+        return httpx.Response(
+            200, json={"result": {"value": 3, "metadata": {"api_token": wire_canary}}}
+        )
+
+    async with observed_client(handle, lambda _: None) as client:
+        client.enable_dump(tmp_path)
+        _ = await client.update_enterprise_service(
+            UpdateEnterpriseService(
+                id_=1,
+                update=EnterpriseServiceFields(data={"sharedSecret": wire_canary}),
+            )
+        )
+        assert await client.decode_enterprise_key(42, decode_canary) == decode_canary
+        with pytest.raises(VcoHttpError):
+            _ = await client.portal(
+                "configuration/updateConfigurationModule", Request(), Result
+            )
+        assert (await client.portal("test/benign", Request(), Result)).value == 3
+
+    paths = sorted(tmp_path.glob("*.json"))
+    assert len(paths) == 8
+    for path in paths:
+        contents = path.read_text(encoding="utf-8")
+        assert all(
+            canary not in contents
+            for canary in (wire_canary, decode_canary, opaque_canary)
+        )
+        if os.name == "posix":
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert '"value": 3' in paths[-1].read_text(encoding="utf-8")

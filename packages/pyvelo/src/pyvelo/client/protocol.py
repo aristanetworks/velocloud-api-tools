@@ -10,8 +10,9 @@ files.
 import asyncio
 import json
 import re
+import tempfile
 from collections.abc import AsyncGenerator, Callable, Sequence
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -84,35 +85,85 @@ ExchangeHook = Callable[[Exchange], None]
 _UNSAFE = re.compile(r"[^\w.-]+")
 
 
+# These operations carry credentials, configuration modules, service data, or
+# embedded reference data whose shape is not guaranteed at the wire boundary.
+_SENSITIVE_METHOD = re.compile(
+    r"configuration/(?:.*Configuration.*|cloneEnterpriseTemplate)"
+    r"|enterprise/(?:.*Configuration.*|.*Enterprise(?:Network)?Service.*"
+    r"|.*EnterpriseProperty|decodeEnterpriseKey|getApiTokens|getSecurityObjects)"
+    r"|edge/(?:getEdgeConfigurationStack|getEdgeConfigurationModules"
+    r"|getEdgeCertificates|edgeProvision)"
+    r"|network/(?:getApiTokens|getNetworkConfigurations)"
+    r"|pki/.*",
+    re.IGNORECASE,
+)
+_SENSITIVE_FIELD = re.compile(
+    r".*(?:password|passphrase|secret|credential|token|privatekey|authorization).*"
+    r"|(?:key|psk|presharedkey|accesskey|ispkey|activationkey|simpin|community"
+    r"|communitylist|cookie|setcookie|nextpagelink)",
+)
+_REDACTED = "[REDACTED]"
+
+
+def _redact_dump_fields(body: object) -> object:
+    if isinstance(body, dict):
+        return {
+            key: _REDACTED
+            if _SENSITIVE_FIELD.fullmatch(re.sub(r"[^a-z0-9]", "", key.lower()))
+            else _redact_dump_fields(value)
+            for key, value in body.items()
+        }
+    if isinstance(body, list):
+        return [_redact_dump_fields(item) for item in body]
+    return body
+
+
+def _write_private_dump(path: Path, body: object) -> None:
+    # Create with mode 0600 on POSIX and publish by replacement. Existing
+    # paths, including symlinks, cannot affect the new file's permissions.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(body, output, indent=2)
+        _ = temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def make_file_dump_hook(dump_dir: Path) -> ExchangeHook:
-    """Return an :data:`ExchangeHook` that writes JSON files to *dump_dir*.
+    """Write redacted JSON request and response files for each exchange.
 
-    Files are organized as ``<index>_<method>_req.json`` and
-    ``<index>_<method>_resp.json``.
+    Files are organized as <index>_<method>_req.json and
+    <index>_<method>_resp.json. Secret-bearing endpoints and opaque
+    payloads are recorded with metadata only. Files are owner-only on POSIX.
     """
-
-    def _write_request(path: Path, body: object) -> None:
-        if body is None:
-            return
-        if isinstance(body, (dict, list)):
-            _ = path.write_text(json.dumps(body, indent=2), encoding="utf-8")
-        elif isinstance(body, bytes):
-            _ = path.write_bytes(body)
-        else:
-            _ = path.write_text(str(body), encoding="utf-8")
-
-    def _write_response(path: Path, response: httpx.Response) -> None:
-        try:
-            body = cast("object", response.json())
-        except ValueError:
-            _ = path.write_bytes(response.content)
-        else:
-            _ = path.write_text(json.dumps(body, indent=2), encoding="utf-8")
 
     def _write(exchange: Exchange) -> None:
         stem = f"{exchange.index:04d}_{_UNSAFE.sub('_', exchange.method)}"
-        _write_request(dump_dir / f"{stem}_req.json", exchange.request_body)
-        _write_response(dump_dir / f"{stem}_resp.json", exchange.response)
+        sensitive = _SENSITIVE_METHOD.fullmatch(exchange.method) is not None
+        request = exchange.request_body
+        if request is not None:
+            request_dump = (
+                _redact_dump_fields(request)
+                if not sensitive and isinstance(request, (dict, list))
+                else {"method": exchange.method, "body": _REDACTED}
+            )
+            _write_private_dump(dump_dir / f"{stem}_req.json", request_dump)
+
+        response_dump: object = {
+            "status": exchange.response.status_code,
+            "body": _REDACTED,
+        }
+        if not sensitive:
+            with suppress(ValueError):
+                parsed = cast("object", exchange.response.json())
+                if isinstance(parsed, (dict, list)):
+                    response_dump = _redact_dump_fields(parsed)
+        _write_private_dump(dump_dir / f"{stem}_resp.json", response_dump)
 
     return _write
 
@@ -229,7 +280,7 @@ class VcoClientProtocol(
         ``<index>_<method>_resp.json``.
         """
         path = Path(dump_dir)
-        path.mkdir(parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.on_exchange(make_file_dump_hook(path))
 
     def _notify_exchange(
@@ -246,10 +297,8 @@ class VcoClientProtocol(
         method = "unknown"
         req_body: Any = content
         if content is not None:
-            try:
+            with suppress(json.JSONDecodeError):
                 req_body = json.loads(content)
-            except json.JSONDecodeError:
-                pass
             if isinstance(req_body, dict) and isinstance(req_body.get("method"), str):
                 method = req_body["method"]
 
