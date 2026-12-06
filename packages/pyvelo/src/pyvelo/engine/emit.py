@@ -501,7 +501,9 @@ class _Emitter:
             if not since
             else placeholder("version", *since)
         )
-        refs = None if staging else _refs(record.get("refs"), self.answered, waiting)
+        refs = _refs(
+            record.get("initialRefs" if staging else "refs"), self.answered, waiting
+        )
         self.units[module] = {**record, "data": data}
         self.written.add(module)
         if insert:

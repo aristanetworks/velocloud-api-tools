@@ -670,6 +670,36 @@ async def test_a_one_module_plan_is_sent_and_every_edit_held() -> None:
     assert rules[1]["action"]["allow_or_deny"] == "deny"
 
 
+async def test_staged_ha_writes_preserve_the_edge_segment_association() -> None:
+    client = enterprise_client((P1, "Profile"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    module_id = EDGE_CONFIG + 10
+    row = client.store.rows[module_id]
+    row["data"]["ha"] = {"enabled": True, "interface": "GE1"}
+    row["data"]["lan"]["interfaces"] = [
+        {"name": port, "type": "wired", "portMode": "access", "override": True}
+        for port in ("GE1", "GE2")
+    ]
+    client.store.processor_refs[module_id] = {}
+    target = ModuleTarget(edge_id=EDGE)
+    planned = await plan_configuration_document(
+        client, target, {"deviceSettings": {"ha": {"interface": "GE2"}}}
+    )
+    result = await send_plan(client, target, planned)
+
+    assert result.ok
+    first, last = result.sent
+    segment_ref = "deviceSettings:segment"
+    initial = row["refs"][segment_ref]["enterpriseObjectId"]
+    for sent in (first, last):
+        answer = cast("dict[str, Any]", sent.answer)
+        assert answer["refs"][segment_ref]["enterpriseObjectId"] == initial
+    writes = [params for method, params in sends(client) if method == UPDATE]
+    assert [w["_update"]["data"]["ha"]["enabled"] for w in writes] == [False, True]
+    assert isinstance(first.answer, dict)
+    assert writes[1]["version"] == first.answer["version"]
+
+
 async def test_a_new_segment_with_a_hub_is_sent_in_three_rounds_with_the_versions_answered(  # noqa: E501 (a long test name)
 ) -> None:
     client = await hub_world()
