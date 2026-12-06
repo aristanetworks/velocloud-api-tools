@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import polars as pl
 from pydantic import MISSING
 
-from pyvelo.analytics._helpers import get_field
+from pyvelo.analytics._helpers import get_field, is_other_bucket
 from pyvelo.analytics.frame import MetricFrame
 
 if TYPE_CHECKING:
@@ -29,6 +29,8 @@ def denormalize_timeseries(
     group_key: str,
     group_field: str = "name",
     timeseries_field: str = "series",
+    *,
+    drop_other_bucket: bool = True,
 ) -> MetricFrame:
     """Convert structured time-series responses into flat rows.
 
@@ -58,8 +60,9 @@ def denormalize_timeseries(
     def groups() -> Iterator[_SeriesGroup]:
         for item in items:
             name = get_field(item, group_field)
-            series = get_field(item, timeseries_field) or ()
-            yield (name,), _read_series(series)
+            if not drop_other_bucket or not is_other_bucket(name):
+                series = get_field(item, timeseries_field) or ()
+                yield (name,), _read_series(series)
 
     return _series_frame([group_key], groups())
 

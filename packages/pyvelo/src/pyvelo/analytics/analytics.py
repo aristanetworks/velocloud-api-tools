@@ -31,7 +31,6 @@ from pyvelo.analytics._flow import (
 from pyvelo.analytics._flow import (
     get_edge_flow_series as _flow_series,
 )
-from pyvelo.analytics._flow import is_grouped_flow_bucket
 from pyvelo.analytics._health import (
     get_edge_health_metrics as _health_metrics,
 )
@@ -255,9 +254,7 @@ class Analytics:
             result = await self._client.get_enterprise_flow_metrics(request)
         except VcoEmptyResultError:
             return MetricFrame(columns=cols, rows=[])
-        return items_to_frame(
-            [item for item in result if not is_grouped_flow_bucket(item)], cols
-        )
+        return items_to_frame(result, cols)
 
     # -----------------------------------------------------------------------
     # Group 3: Edge Link (keep separate)
@@ -298,6 +295,7 @@ class Analytics:
                 "packets_tx",
                 "total_packets",
             ],
+            drop_other_bucket=False,
         )
 
     async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -346,7 +344,7 @@ class Analytics:
                 ),
             }
             items.append(entry)
-        return denormalize_timeseries(items, "link_name")
+        return denormalize_timeseries(items, "link_name", drop_other_bucket=False)
 
     # -----------------------------------------------------------------------
     # Group 4: Aggregate Link (keep as-is)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -305,6 +306,33 @@ class TestMetricFrameExport:
             "total_rows": 0,
         }
 
+    def test_to_dict_handles_nonfinite_decimals_inside_object_columns(self) -> None:
+        positive_inf = Decimal("Infinity")
+        negative_inf = Decimal("-Infinity")
+        nan = Decimal("NaN")
+        finite = Decimal("123.4500")
+        native = pl.DataFrame(
+            {
+                "decimal": pl.Series([positive_inf, finite], dtype=pl.Object),
+                "details": pl.Series(
+                    [{"nested": [nan, (negative_inf, finite)]}, None],
+                    dtype=pl.Object,
+                ),
+            }
+        )
+        frame = MetricFrame.from_polars(native)
+
+        exported = json.loads(json.dumps(frame.to_dict(), allow_nan=False))
+
+        assert exported["rows"] == [
+            {"decimal": None, "details": {"nested": [None, [None, "123.4500"]]}},
+            {"decimal": "123.4500", "details": None},
+        ]
+        assert frame.rows[0]["decimal"] == positive_inf
+        assert frame.rows[0]["details"]["nested"][0].is_nan()
+        assert frame.rows[1]["decimal"] == finite
+        assert frame.to_polars() is native
+
     def test_to_dict_no_truncation(self) -> None:
         f = MetricFrame(columns=["a"], rows=[{"a": 1}])
         d = f.to_dict()
@@ -346,7 +374,7 @@ class TestOtherBucketFiltering:
         assert 1448 in names
         assert "other" not in names
 
-    def test_denormalize_timeseries_preserves_group_names(self) -> None:
+    def test_denormalize_timeseries_drops_other(self) -> None:
         items = [
             {
                 "name": "app1",
@@ -372,4 +400,4 @@ class TestOtherBucketFiltering:
             },
         ]
         frame = denormalize_timeseries(items, "name")
-        assert [row["name"] for row in frame] == ["app1", "app1", "other", "other"]
+        assert [row["name"] for row in frame] == ["app1", "app1"]

@@ -14,6 +14,7 @@ from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEventsResult,
 )
 from pyvelo.client.schemas.metrics import (
+    EdgeAppMetricsItem,
     EdgeAppSeriesItem,
     EdgeLinkMetricsItem,
     EdgeLinkSeriesItem,
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import (
+        GetEdgeAppMetrics,
         GetEdgeAppSeries,
         GetEdgeLinkMetrics,
         GetEdgeSdwanPeerPathSeries,
@@ -439,7 +441,15 @@ class TestNamedWanLinks:
         ]
 
 
-class AppSeriesTestClient:
+class AppFlowTestClient:
+    async def get_edge_app_metrics(
+        self, _request: GetEdgeAppMetrics
+    ) -> list[EdgeAppMetricsItem]:
+        return [
+            EdgeAppMetricsItem(name="example", application=42, bytes_rx=10),
+            EdgeAppMetricsItem(name="other", application=43, bytes_rx=20),
+        ]
+
     async def get_edge_app_series(
         self, _request: GetEdgeAppSeries
     ) -> list[EdgeAppSeriesItem]:
@@ -466,15 +476,24 @@ class AppSeriesTestClient:
 
 
 @pytest.mark.anyio
-async def test_app_series_filters_other_bucket_without_application_identity(
+async def test_app_series_filters_other_bucket_with_application_id(
     interval: ApiInterval,
 ) -> None:
     analytics = Analytics(
-        cast("VcoClientProtocol", cast("object", AppSeriesTestClient()))
+        cast("VcoClientProtocol", cast("object", AppFlowTestClient()))
     )
     frame = await analytics.get_edge_flow_series(2, interval, FlowGroupBy.APP)
 
-    assert [(row["name"], row["bytes_rx"]) for row in frame] == [
-        ("example", 10),
-        ("other", 20),
-    ]
+    assert [(row["name"], row["bytes_rx"]) for row in frame] == [("example", 10)]
+
+
+@pytest.mark.anyio
+async def test_app_metrics_filters_other_bucket_with_application_id(
+    interval: ApiInterval,
+) -> None:
+    analytics = Analytics(
+        cast("VcoClientProtocol", cast("object", AppFlowTestClient()))
+    )
+    frame = await analytics.get_edge_flow_metrics(2, interval, FlowGroupBy.APP)
+
+    assert [(row["name"], row["bytes_rx"]) for row in frame] == [("example", 10)]

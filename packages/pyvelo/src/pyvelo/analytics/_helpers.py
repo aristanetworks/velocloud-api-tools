@@ -28,6 +28,23 @@ def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
 def items_to_frame(
     items: Sequence[VcoModel] | Sequence[dict[str, Any]],
     fields: list[str],
+    *,
+    drop_other_bucket: bool = True,
 ) -> MetricFrame:
-    rows = [{field: get_field(item, field) for field in fields} for item in items]
+    if not items:
+        return MetricFrame(columns=fields, rows=[])
+
+    filter_by_name = drop_other_bucket and "name" in fields
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        if filter_by_name:
+            name = get_field(item, "name")
+            if is_other_bucket(name):
+                continue
+        row: dict[str, Any] = {}
+        for field in fields:
+            val = get_field(item, field)
+            row[field] = val
+        rows.append(row)
+
     return MetricFrame(columns=fields, rows=rows)
