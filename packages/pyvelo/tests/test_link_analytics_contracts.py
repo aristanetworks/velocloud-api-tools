@@ -6,6 +6,7 @@ from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
+from pyvelo.analytics import _series
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -258,6 +259,14 @@ class TestLinkAnalyticsRequests:
             pytest.fail("path series serialized an already validated endpoint")
 
         monkeypatch.setattr(SdwanEdgePeerPathLink, "model_dump", unexpected_dump)
+        generated: list[tuple[float, float, int]] = []
+        timestamps = _series._timestamps
+
+        def record_timestamps(grid: tuple[float, float, int]) -> list[datetime]:
+            generated.append(grid)
+            return timestamps(grid)
+
+        monkeypatch.setattr(_series, "_timestamps", record_timestamps)
         sources = [UUID(int=1), UUID(int=2)]
         destinations = [UUID(int=3), UUID(int=4)]
         pairs = [
@@ -290,9 +299,17 @@ class TestLinkAnalyticsRequests:
             for src, dst, value in zip(sources, destinations, [11, 22], strict=True)
         ]
 
-        frame = await self._analytics(self.FakePathClient(series)).get_edge_path_series(
+        analytics = self._analytics(self.FakePathClient(series))
+        frame = await analytics.get_edge_path_series(
             edge_id=2, interval=interval, peer_logical_id=UUID(int=6), paths=pairs
         )
+        assert generated == [(1767225600000.0, 1000.0, 1)]
+
+        again = await analytics.get_edge_path_series(
+            edge_id=2, interval=interval, peer_logical_id=UUID(int=6), paths=pairs
+        )
+        assert again.rows == frame.rows
+        assert generated == [(1767225600000.0, 1000.0, 1)] * 2
 
         first, second = frame.rows
         assert first["path"] == f"{sources[0]} -> {destinations[0]}"

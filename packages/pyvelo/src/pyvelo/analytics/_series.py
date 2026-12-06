@@ -11,7 +11,7 @@ from pyvelo.analytics._helpers import get_field, is_other_bucket
 from pyvelo.analytics.frame import MetricFrame
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from pyvelo.client.schemas.metrics import (
         SdwanEdgePeerPathLink,
@@ -133,11 +133,13 @@ def _timestamps(grid: _Grid) -> list[datetime]:
     ]
 
 
-def _align(metrics: _Metrics) -> tuple[list[datetime], dict[str, _Values]]:
+def _align(
+    metrics: _Metrics, timestamps_for: Callable[[_Grid], list[datetime]]
+) -> tuple[list[datetime], dict[str, _Values]]:
     grids: dict[_Grid, list[datetime]] = {}
     for grid, _ in metrics.values():
         if grid not in grids:
-            grids[grid] = _timestamps(grid)
+            grids[grid] = timestamps_for(grid)
 
     if len(grids) == 1:
         grid, times = next(iter(grids.items()))
@@ -161,11 +163,13 @@ def _align(metrics: _Metrics) -> tuple[list[datetime], dict[str, _Values]]:
 def _series_frame(
     group_columns: Sequence[str], groups: Iterable[_SeriesGroup]
 ) -> MetricFrame:
+    # Reuse common grids across groups without retaining every irregular grid.
+    timestamps_for = lru_cache(maxsize=8)(_timestamps)
     timestamps: list[datetime] = []
     metadata: dict[str, list[Any]] = {name: [] for name in group_columns}
     metric_columns: dict[str, _Values] = {}
     for group, metrics in groups:
-        times, aligned = _align(metrics)
+        times, aligned = _align(metrics, timestamps_for)
         previous = len(timestamps)
         count = len(times)
         timestamps.extend(times)
