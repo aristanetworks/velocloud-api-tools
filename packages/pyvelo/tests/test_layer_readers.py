@@ -34,11 +34,9 @@ from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import (
     Additive,
     ConfigContext,
-    ContextDefault,
     Default,
     Edge,
     EdgeLocal,
-    EdgeOnly,
     FixedList,
     HubRole,
     Inheritable,
@@ -50,7 +48,6 @@ from pyvelo.core import (
     OwnsRef,
     Positional,
     Profile,
-    ProfileOnly,
     Provides,
     RefersTo,
     RefOnly,
@@ -64,7 +61,7 @@ from pyvelo.core import (
     list_kind,
 )
 from pyvelo.core.fields import (
-    get_context_defaults,
+    WireOmit,
     get_fixed_list,
     get_hub_role,
     get_key_spec,
@@ -216,9 +213,7 @@ class _Marked(Layered[L]):
     """A marker inside the type argument of a kind, one field for each getter."""
 
     normalized: Unconverted[Annotated[str, Normalizer(str.lower)]] = kind_default("")
-    contextual: Unconverted[Annotated[int, ContextDefault(edge=1, profile=2)]] = (
-        kind_default(0)
-    )
+    contextual: Unconverted[Annotated[int, WireOmit.PROFILE]] = kind_default(0)
     fixed: Unconverted[
         Annotated[list[Rule], KeyField("name"), FixedList(editable=("action",))]
     ] = kind_default(factory=list)
@@ -260,7 +255,6 @@ class _Marked(Layered[L]):
     ("name", "found"),
     [
         ("normalized", get_normalizer),
-        ("contextual", get_context_defaults),
         ("fixed", get_fixed_list),
         ("local", is_edge_local),
         ("positional", is_positional),
@@ -282,6 +276,13 @@ def test_every_getter_of_a_marker_finds_one_inside_a_kind(
         # And only for the field that has it.
         others = [other for other in model_type.model_fields if other != name]
         assert not any(found(model_type.model_fields[other]) for other in others)
+
+
+def test_a_typed_omission_inside_a_carrier_applies_to_stated_values() -> None:
+    edge = _Marked[Edge].model_validate({"contextual": 3})
+    profile = _Marked[Profile].model_validate({"contextual": 3})
+    assert edge.model_dump(include={"contextual"}) == {"contextual": 3}
+    assert profile.model_dump(include={"contextual"}) == {}
 
 
 def test_a_key_field_inside_a_kind_is_found() -> None:
@@ -445,8 +446,8 @@ def test_every_module_of_an_edge_stack_has_its_config_level() -> None:
 
 
 class _LevelInner(VcoModel):
-    edge_note: Annotated[str, EdgeOnly] = ""
-    profile_note: Annotated[str, ProfileOnly] = ""
+    edge_note: Annotated[str, WireOmit.PROFILE] = ""
+    profile_note: Annotated[str, WireOmit.EDGE] = ""
 
 
 class _LevelOuter(VcoModel):

@@ -8,10 +8,10 @@ from typing import Annotated
 from pydantic import MISSING
 from pyvelo.core import (
     Alias,
-    EdgeOnly,
     NoneIsFalse,
     VcoModel,
 )
+from pyvelo.core.fields import WireOmit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -31,18 +31,18 @@ class AliasModel(VcoModel):
 
 
 class EdgeOnlyModel(VcoModel):
-    override: Annotated[bool, EdgeOnly] = True
-    enabled: Annotated[bool, EdgeOnly] = False
+    override: Annotated[bool, WireOmit.PROFILE] = True
+    enabled: Annotated[bool, WireOmit.PROFILE] = False
     name: str = "default"
 
 
 class ComposedModel(VcoModel):
-    override: Annotated[bool, NoneIsFalse, EdgeOnly] = True
-    enabled: Annotated[bool, EdgeOnly] = False
+    override: Annotated[bool, NoneIsFalse, WireOmit.PROFILE] = True
+    enabled: Annotated[bool, WireOmit.PROFILE] = False
 
 
 class AliasEdgeOnly(VcoModel):
-    base_dhcp_addr: Annotated[int, Alias("baseDhcpAddr"), EdgeOnly] = 13
+    base_dhcp_addr: Annotated[int, Alias("baseDhcpAddr"), WireOmit.PROFILE] = 13
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +133,7 @@ class TestComposition:
 
 class ParentModel(VcoModel):
     aliased: Annotated[str, Alias("aliasedKey")] = "parent"
-    edge: Annotated[bool, EdgeOnly] = True
+    edge: Annotated[bool, WireOmit.PROFILE] = True
 
 
 class ChildModel(ParentModel):

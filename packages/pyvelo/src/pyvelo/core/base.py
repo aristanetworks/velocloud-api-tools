@@ -51,14 +51,14 @@ from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
 
 from pyvelo.engine import json as engine_json
+from pyvelo.engine.annotations import LayerFlag, Layering
 from pyvelo.engine.json import same_json as same_json  # noqa: PLC0414 (re-exported for the importers of core.base)
 
 from .fields import (
-    CONTEXT_NOT_SET,
     Alias,
     ConfigContext,
+    WireOmit,
     apply_vco_markers,
-    get_context_defaults,
     get_key_spec,
     get_ref_only,
     is_positional,
@@ -132,31 +132,33 @@ def _field_alias(field_info: FieldInfo, python_name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Defaults at a config level
+# Typed wire placement
 # ---------------------------------------------------------------------------
 
 
-def _context_default_entry(
-    field_info: FieldInfo, level: ConfigContext | None
-) -> object:
-    """Get the field's raw ContextDefaults entry for *level*. Factories are not called.
-
-    Returns ``MISSING`` (absent at this level), a value or factory, or
-    ``CONTEXT_NOT_SET`` when there is no level, no marker, or no entry for it.
-    """
-    if level is None:
-        return CONTEXT_NOT_SET
-    ctx_defaults = get_context_defaults(field_info)
-    if ctx_defaults is None:
-        return CONTEXT_NOT_SET
-    return ctx_defaults.for_level(level)
+_OMITTED_AT = {"edge_only": ConfigContext.PROFILE, "profile_only": ConfigContext.EDGE}
 
 
-def _is_context_absent(
-    value: object, field_info: FieldInfo, level: ConfigContext | None
-) -> bool:
-    """True if the value is MISSING or the field does not exist at *level*."""
-    return value is MISSING or _context_default_entry(field_info, level) is MISSING
+def _omitted_level(field_info: FieldInfo) -> ConfigContext | None:
+    """The typed dump that leaves out this field, including a stated value."""
+    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+
+    field = field_kind(field_info)
+    if field.kind in _OMITTED_AT:
+        return _OMITTED_AT[field.kind]
+    for mark in field.metadata:
+        if isinstance(mark, LayerFlag) or mark is WireOmit.PROFILE:
+            return ConfigContext.PROFILE
+        if mark is WireOmit.EDGE:
+            return ConfigContext.EDGE
+        if mark is WireOmit.OTHER_LAYER:
+            for rule in field.metadata:
+                if isinstance(rule, Layering) and rule.kind in _OMITTED_AT:
+                    return _OMITTED_AT[rule.kind]
+            raise ValueError(
+                "WireOmit.OTHER_LAYER needs an edge_only or profile_only Layering"
+            )
+    return None
 
 
 def same_state(a: object, b: object) -> bool:
@@ -286,7 +288,10 @@ class VcoModel(BaseModel):
             return dumped
 
         for name, field_info in type(self).model_fields.items():
-            if _is_context_absent(unwrap(_field_value(self, name)), field_info, level):
+            if (
+                unwrap(_field_value(self, name)) is MISSING
+                or _omitted_level(field_info) is level
+            ):
                 key = _field_alias(field_info, name) if by_alias else name
                 _ = dumped.pop(key, None)
         return dumped

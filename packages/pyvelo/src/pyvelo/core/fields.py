@@ -21,7 +21,7 @@ import difflib
 import inspect
 from collections.abc import Callable
 from dataclasses import KW_ONLY, dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum
 from types import UnionType
 from typing import (
     TYPE_CHECKING,
@@ -65,6 +65,17 @@ class ConfigContext(StrEnum):
 
     EDGE = "edge"
     PROFILE = "profile"
+
+
+class WireOmit(Enum):
+    """Where the typed transport omits a field, even when it was explicitly set.
+
+    OTHER_LAYER uses the field's exclusive document placement for typed dumps too.
+    """
+
+    EDGE = "edge"
+    PROFILE = "profile"
+    OTHER_LAYER = "other_layer"
 
 
 type NormalizerFn = Callable[[object, ConfigContext | None], object]

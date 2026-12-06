@@ -25,7 +25,6 @@ from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import (
     Alias,
     ConfigContext,
-    EdgeOnly,
     GatewayLogicalId,
     NameOf,
     NewItemId,
@@ -45,9 +44,9 @@ from pyvelo.core.fields import (
     Lenient,
     NoneIsTrue,
     OverrideFlag,
-    ProfileOnly,
     Provides,
     Resolvable,
+    WireOmit,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine import annotations as rules
@@ -391,7 +390,7 @@ class BgpFilter(VcoModel):
     name: str
     is_locked_by_profile: Annotated[
         bool,
-        ProfileOnly,
+        WireOmit.OTHER_LAYER,
         Layering("profile_only"),
         Default(json=False, layers=ON_PROFILE),
     ] = False
@@ -511,7 +510,7 @@ class SegmentBgp(BgpBase):
     asn: Annotated[str | None, Alias("ASN")] = None
     router_id: str | None = None
     uplink_community: str | None = None
-    is_edge: Annotated[bool, EdgeOnly, rules.NoDefault()] = True
+    is_edge: Annotated[bool, WireOmit.PROFILE, rules.NoDefault()] = True
     keepalive: Annotated[str, DefaultingScalar(str, default="60")] = "60"
     holdtime: Annotated[
         str,
@@ -1159,7 +1158,7 @@ class DeviceSegment(VcoModel):
     vrrp: SegmentVrrp | MISSING = MISSING
     vpn: Annotated[
         SegmentVpn,
-        ProfileOnly,
+        WireOmit.OTHER_LAYER,
         rules.Layering("profile_only"),
         rules.Default(
             {

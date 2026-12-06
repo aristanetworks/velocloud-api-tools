@@ -7,8 +7,9 @@ from pyvelo.client.models.configuration import (
     QosData,
     WanData,
 )
-from pyvelo.core import Layered
+from pyvelo.core import Layered, field_kind
 from pyvelo.core.fields import (
+    WireOmit,
     get_context_defaults,
     get_normalizer,
     has_override_flag,
@@ -582,7 +583,9 @@ def test_every_old_marker_has_a_declaration() -> None:
             )
             if has_override_flag(info):
                 assert "LayerFlag" in names, (owner, attr)
-            if get_context_defaults(info) is not None:
+            if get_context_defaults(info) is not None or any(
+                isinstance(m, WireOmit) for m in field_kind(info).metadata
+            ):
                 assert "LayerFlag" in names or "NoDefault" in names or default_layers, (
                     owner,
                     attr,

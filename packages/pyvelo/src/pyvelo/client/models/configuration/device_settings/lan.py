@@ -11,9 +11,7 @@ from pydantic import MISSING, Discriminator, Field, SerializeAsAny, Tag
 
 from pyvelo.core import (
     Alias,
-    EdgeOnly,
     NoneIsFalse,
-    ProfileOnly,
     Secret,
     VcoModel,
 )
@@ -25,6 +23,7 @@ from pyvelo.core.fields import (
     OverrideFlag,
     RefersTo,
     Resolvable,
+    WireOmit,
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
@@ -45,7 +44,7 @@ class EdgeManagementTraffic(VcoModel):
     override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
     source_interface: Annotated[
         str,
-        EdgeOnly,
+        WireOmit.OTHER_LAYER,
         rules.Layering("edge_only"),
         rules.Default("", ON_EDGE),
         rules.RefersTo("source_interface", none=("",)),
@@ -347,7 +346,7 @@ class LanNetwork(VcoModel):
     secondary_ips: Annotated[
         list[LanSecondaryIP] | MISSING,
         Alias("secondaryIp"),
-        ProfileOnly,
+        WireOmit.EDGE,
         EdgeLocal,
         rules.NoDefault(),
         KeyField("addressing.cidr_ip", "addressing.cidr_prefix"),
@@ -370,7 +369,7 @@ class LanSettings(VcoModel):
     ] = MISSING
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],
-        EdgeOnly,
+        WireOmit.PROFILE,
         rules.Default([], ON_EDGE),
         KeyField("name"),
         rules.Provides("interface", key="name"),

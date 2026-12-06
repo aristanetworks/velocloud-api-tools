@@ -418,6 +418,7 @@ _LEGACY_ONLY: tuple[type, ...] = (
     markers.ContextDefault,
 )
 _SHARED: tuple[type, ...] = (
+    markers.WireOmit,
     markers.Alias,
     markers.KeyField,
     markers.KeySpec,
