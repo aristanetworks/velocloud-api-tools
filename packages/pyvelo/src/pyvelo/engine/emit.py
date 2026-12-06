@@ -514,7 +514,14 @@ class _Emitter:
             else data
         )
         return ModuleStep(
-            target.module, known, version, sent, refs, insert, target.configuration_id
+            target.module,
+            known,
+            version,
+            sent,
+            refs,
+            insert,
+            target.configuration_id,
+            ha_disable=staging,
         )
 
     def unit_id(self, module: str) -> Json:

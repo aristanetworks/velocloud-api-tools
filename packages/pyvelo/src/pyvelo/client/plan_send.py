@@ -86,10 +86,11 @@ from pyvelo.engine.contracts import (
     CreateStep,
     ModuleStep,
     ObjectStep,
+    placeholder,
 )
 from pyvelo.engine.creates import COLLECTIONS, CreatePlan
 from pyvelo.engine.derive import WriteRefKey, write_ref_keys
-from pyvelo.engine.diff import Add, Edit, diff
+from pyvelo.engine.diff import Add, Edit, Locator, Set, apply, diff
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
@@ -104,7 +105,7 @@ from pyvelo.engine.objects import (
     stored_rows,
 )
 from pyvelo.engine.objects import ROOT as OBJECTS
-from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair
 from pyvelo.engine.requires import changes
@@ -114,11 +115,16 @@ from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.engine.secrets import (
     MASK,
+    ChainProvider,
+    DecryptRefused,
     SecretCounts,
+    SecretProvider,
     SecretRun,
     confirmed_held,
     filled,
+    is_encrypted,
     is_mask,
+    is_secret,
     masked,
     reference_key,
     reference_keys,
@@ -137,6 +143,23 @@ class ModuleTarget:
         """Refuse a target that is both an edge and a profile, or neither."""
         if (self.edge_id is None) == (self.profile_id is None):
             raise ValueError("a target is an edge_id or a profile_id, one of them")
+
+
+def secret_run(
+    client: VcoClientProtocol,
+    enterprise_id: int | MISSING | None,
+    provider: SecretProvider,
+) -> SecretRun:
+    """A run that asks *provider* and decrypts through the enterprise's VCO."""
+    held = MISSING if enterprise_id is None else enterprise_id
+
+    async def decrypt(ciphertext: str) -> str:
+        try:
+            return await client.decode_enterprise_key(held, ciphertext)
+        except VcoOperationError:
+            raise DecryptRefused from None
+
+    return SecretRun(provider, decrypt)
 
 
 @dataclass(frozen=True, slots=True)
@@ -602,6 +625,50 @@ def _on_one_row(edit: Edit, depth: int) -> Edit:
     return replace(edit, path=Path((*steps[:depth], AtStep(0), *steps[depth + 1 :])))
 
 
+def _edge_direct_psk(path: Path) -> bool:
+    match path.steps:
+        case (
+            FieldStep("segments"),
+            ItemStep(),
+            FieldStep("edgeDirect"),
+            FieldStep("providers"),
+            ItemStep(),
+            FieldStep("sites"),
+            ItemStep(),
+            FieldStep("data"),
+            FieldStep("primaryTunnel" | "backupTunnel"),
+            FieldStep("ikeAuth"),
+            FieldStep("psk"),
+        ):
+            return True
+        case _:
+            return False
+
+
+def _staged_psks(
+    root: Object, scope: Scope, changes: tuple[Edit, ...], data: tuple[Json, Json, Json]
+) -> tuple[Set, ...]:
+    sent, stored, pending = (Locator(root, item, scope) for item in data)
+    found: list[Set] = []
+    for change in changes:
+        path = change.path
+        if not isinstance(change, Set) or not _edge_direct_psk(path):
+            return ()
+        place = sent.place_at(path)
+        previous, current = sent.value_at(path), stored.value_at(path)
+        if (
+            place is None
+            or not is_secret(place.field)
+            or not isinstance(previous, str)
+            or not isinstance(current, str)
+            or not (is_encrypted(previous) and is_encrypted(current))
+            or not same_json(pending.value_at(path), previous)
+        ):
+            return ()
+        found.append(Set(path, previous, current))
+    return tuple(found)
+
+
 @dataclass
 class _Sender:
     client: VcoClientProtocol
@@ -629,6 +696,15 @@ class _Sender:
     )
     was_read: bool = False
     secrets: SecretRun | None = None
+    ha_runs: dict[int, SecretRun] = field(default_factory=dict, repr=False)
+    carried_psks: dict[int, tuple[Set, ...]] = field(default_factory=dict, repr=False)
+
+    def secret_counts(self) -> SecretCounts:
+        counts = _counts(self.secrets)
+        return SecretCounts(
+            counts.asks,
+            counts.decrypts + sum(run.counts.decrypts for run in self.ha_runs.values()),
+        )
 
     @property
     def enterprise_id(self) -> int | MISSING:
@@ -701,6 +777,71 @@ class _Sender:
             return await self.version(part, step.module, held[1:])
         return step.version
 
+    async def checked_ha_stage(
+        self, done: Sent, number: int, remaining: Sequence[SaveStep]
+    ) -> Sent:
+        step, checked = done.step, done.checked
+        if (
+            not isinstance(step, ModuleStep)
+            or not step.ha_disable
+            or step.module != "deviceSettings"
+            or checked is None
+            or not checked.ok
+            or not checked.server
+            or not is_dict(done.answer)
+            or self.part(step).layer != "edge"
+        ):
+            return done
+        part = self.part(step)
+        pending = next(
+            (
+                (index, later)
+                for index, later in enumerate(remaining, number + 1)
+                if isinstance(later, ModuleStep)
+                and self.part(later) is part
+                and later.module == step.module
+            ),
+            None,
+        )
+        if pending is None or pending[1].version != placeholder("version", number):
+            return done
+        successor, later = pending
+        edits = _staged_psks(
+            _root(step.module),
+            Scope(part.layer, step.module),
+            checked.server,
+            (step.data, done.answer.get("data"), later.data),
+        )
+        if not edits:
+            return done
+        run = self.ha_runs.get(part.configuration_id)
+        if run is None:
+            run = secret_run(self.client, part.enterprise_id, ChainProvider())
+            self.ha_runs[part.configuration_id] = run
+        try:
+            for edit in edits:
+                if not await run.equivalent_ciphertexts(
+                    cast("str", edit.before), cast("str", edit.after)
+                ):
+                    return done
+        except Exception:  # noqa: BLE001 (unproven equivalence retains the guard)
+            return done
+        # Only the version-linked successor may reuse the VCO's opaque values.
+        self.carried_psks[successor] = edits
+        return replace(done, checked=replace(checked, server=()))
+
+    def with_carried_psks(
+        self, number: int, root: Object, scope: Scope, wanted: Json
+    ) -> Json:
+        held = self.carried_psks.pop(number, ())
+        if not held:
+            return wanted
+        path = Locator(root, wanted, scope)
+        keep = tuple(
+            edit for edit in held if same_json(path.value_at(edit.path), edit.before)
+        )
+        return apply(root, keep, wanted, scope)
+
     async def send(self, number: int, step: SaveStep) -> Sent:
         match step:
             case CallStep():
@@ -718,8 +859,8 @@ class _Sender:
         module_id = self.filled(step.id)
         version = await self.filled_version(part, step)
         refs = None if step.refs is None else self.filled(cast("Json", step.refs))
-        wanted = self.module_data(part, step)
         root, scope = _root(step.module), Scope(part.layer, step.module)
+        wanted = self.with_carried_psks(number, root, scope, self.module_data(part, step))
         found = [
             *_unsent(wanted, root, scope, self.secrets),
             *(_unsent(refs) if refs is not None else []),
@@ -1327,6 +1468,8 @@ async def _send_rounds(
         except Exception as error:  # noqa: BLE001 (any failure stops the save, and is reported)
             failed = (step, error)
             continue
+        if isinstance(step, ModuleStep) and step.ha_disable:
+            done = await sender.checked_ha_stage(done, number, steps[number + 1 :])
         sender.sent[number] = done
         checked = done.checked
         if checked is not None and checked.reference_losses:
@@ -1487,7 +1630,7 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
         *sender.unsent_findings,
     )
     return SaveResult(
-        sent, failed, not_sent, stale, findings, layer, secrets=_counts(run)
+        sent, failed, not_sent, stale, findings, layer, secrets=sender.secret_counts()
     )
 
 
@@ -1907,5 +2050,5 @@ async def send_save(
         layer,
         qualified=True,
         layers=layers,
-        secrets=_counts(run),
+        secrets=sender.secret_counts(),
     )
