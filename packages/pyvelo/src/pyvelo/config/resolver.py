@@ -333,23 +333,38 @@ class ResolverRegistry:
     def context(self, ctx: ResolverContext) -> Generator[ResolverContext]:
         """Scope the registry to a specific :class:`ResolverContext`.
 
-        Caches on each registered resolver that share state across contexts
-        (the BaseResolver ``_by_name``/``_reverse`` dicts) are cleared on
-        entry, and the previous context is restored on exit. Use this when a
-        single :class:`ResolverRegistry` instance is shared across multiple
-        resources whose resolution scope differs (e.g. a reconciler iterating
-        over edges or profiles).
+        Resolvers that provide a callable ``_clear()`` have their caches
+        cleared on entry and exit. Exit restores the previous context. Call
+        ``load()`` with the restored context before using its cached inventory
+        again. If a hook raises, the other hooks still run and the previous
+        context is restored. Use this when a single :class:`ResolverRegistry`
+        instance is shared across resources whose resolution scopes differ.
         """
         prev = self._context
         self._context = ctx
-        for r in self._resolvers.values():
-            clear = getattr(r, "_clear", None)
-            if callable(clear):
-                clear()
+        entered = False
         try:
+            self._clear_resolvers()
+            entered = True
             yield ctx
         finally:
             self._context = prev
+            if entered:
+                self._clear_resolvers()
+
+    def _clear_resolvers(self) -> None:
+        failures: list[BaseException] = []
+        for resolver in tuple(self._resolvers.values()):
+            try:
+                clear = getattr(resolver, "_clear", None)
+                if callable(clear):
+                    clear()
+            except BaseException as failure:  # noqa: BLE001 - reraised after cleanup
+                failures.append(failure)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise BaseExceptionGroup("Failed to clear resolver caches", failures)
 
     @property
     def current_context(self) -> ResolverContext | None:

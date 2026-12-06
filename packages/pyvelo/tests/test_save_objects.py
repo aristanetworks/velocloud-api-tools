@@ -20,6 +20,7 @@ from enterprise_helpers import (
 from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn
 from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.plan_send import (
     ModuleTarget,
     PlanChanged,
@@ -32,12 +33,15 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateEnterpriseService,
 )
+from pyvelo.engine.check import ReferenceLoss, check
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.places import Scope
 from pyvelo.engine.save import ConfigurationPart
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, GUEST
 
@@ -249,6 +253,92 @@ async def test_a_delete_of_a_service_a_profile_not_in_the_save_uses_is_refused_b
     assert object_id in {o["id"] for o in client.store.objects.values()}
 
 
+async def test_a_refused_object_delete_stops_later_deletes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    corp = await insert_dns(client, "Corp")
+    branch = await insert_dns(client, "Branch")
+    planned = await _plan(
+        client,
+        objects={
+            "services": {
+                "dns": {"Corp": {"_op": "delete"}, "Branch": {"_op": "delete"}}
+            }
+        },
+    )
+    delete = "enterprise/deleteEnterpriseService"
+    handle = client.store.handle
+
+    def refuse_first(method: str, params: dict[str, Any]) -> object:
+        if method == delete and params["id"] == branch:
+            return {"rows": 0, "error": "delete refused"}
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", refuse_first)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], VcoOperationError)
+    assert result.failed[1].error == "delete refused"
+    assert len(result.not_sent) == 1
+    assert _writes(client) == [(delete, {"id": branch})]
+    assert corp in client.store.objects
+    assert branch in client.store.objects
+
+
+@pytest.mark.parametrize("reply", ["zero", "missing", "timeout"])
+@pytest.mark.parametrize(
+    "identity", ["missing-subtype", "changed-subtype", "missing-id"]
+)
+async def test_an_ambiguous_service_delete_checks_the_raw_category_by_id(
+    monkeypatch: pytest.MonkeyPatch, reply: str, identity: str
+) -> None:
+    client = enterprise_client()
+    candidate = 2000
+    client.store.add_object(
+        candidate,
+        logical_id="00000000-0000-0000-0000-000000000001",
+        name="Corp",
+        type_="authentication",
+        object_="NETWORK_SERVICE",
+        data={"type": "Radius"},
+    )
+    planned = await _plan(
+        client, objects={"services": {"radius": {"Corp": {"_op": "delete"}}}}
+    )
+    handle = client.store.handle
+    deleted = False
+
+    def ambiguous(method: str, params: dict[str, Any]) -> object:
+        nonlocal deleted
+        if method == "enterprise/deleteEnterpriseService":
+            deleted = True
+            if reply == "timeout":
+                raise httpx.ReadTimeout("the delete answer was lost")
+            return {"rows": 0} if reply == "zero" else {}
+        if deleted and method == "enterprise/getEnterpriseServices":
+            row = dict(client.store.objects[candidate])
+            if identity == "missing-id":
+                del row["id"]
+            elif identity == "missing-subtype":
+                row["data"] = {}
+            else:
+                row["data"] = {"type": "Other"}
+            return [row]
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", ambiguous)
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is not None
+    assert result.sent == ()
+    assert candidate in client.store.objects
+
+
 async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() -> None:
     client = enterprise_client((P1, "P1"))
     corp = await insert_dns(client, "Corp")
@@ -268,6 +358,257 @@ async def test_a_delete_with_the_profile_dropping_it_writes_the_profile_first() 
     assert row["enterpriseObjectId"] == branch
     assert delete == ("enterprise/deleteEnterpriseService", {"id": corp})
     assert "Corp" not in _dns_rows(client)
+
+
+@pytest.mark.parametrize(
+    ("replacement", "segment_form"),
+    [("Branch", "object"), (None, "object"), (None, "logical"), (None, "unknown")],
+)
+async def test_a_lost_dns_reference_holds_back_the_service_delete(
+    replacement: str | None,
+    segment_form: str,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    _ = await insert_dns(client, "Branch")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp": {"_op": "delete"}}}},
+        configurations={ModuleTarget(profile_id=P1): provider_document(replacement)},
+    )
+    raw = client.store.rows[P1 + 10]["data"]
+    step = planned.plan.rounds[0][0]
+    assert isinstance(step, ModuleStep)
+    assert raw == step.data
+    assert check(
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        (),
+        step.data,
+        raw,
+        Scope("profile", "deviceSettings"),
+    ).ok
+
+    def keep_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        retained = old["refs"][PRIMARY]
+        if segment_form != "object":
+            del retained["segmentObjectId"]
+        if segment_form == "unknown":
+            retained["segmentLogicalId"] = "00000000-0000-0000-0000-000000000040"
+        row["refs"][PRIMARY] = retained
+
+    client.store.on_store.append(keep_dns)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert result.failed is None
+    assert [method for method, _ in _writes(client)] == [
+        "configuration/updateConfigurationModule"
+    ]
+    assert "Corp" in _dns_rows(client)
+    assert len(result.not_sent) == 1
+    after_write = False
+    reads = []
+    for method, params in client.store.requests:
+        if method == "configuration/updateConfigurationModule":
+            after_write = True
+        elif after_write and method == "configuration/getConfiguration":
+            reads.append(params["id"])
+    assert reads == ([P1] if segment_form == "unknown" else [])
+    assert result.lost == {}
+    assert PRIMARY in repr(
+        result.reference_losses[f"configurations[{P1}].deviceSettings"]
+    )
+    assert result.redo == {}
+
+
+@pytest.mark.parametrize(
+    ("write_refs", "read_refs"),
+    [
+        ("omitted", "malformed"),
+        ("omitted", "omitted"),
+        ("omitted", "empty"),
+        ("malformed", "empty"),
+    ],
+)
+async def test_a_dns_removal_requires_authoritative_refs(
+    monkeypatch: pytest.MonkeyPatch, write_refs: str, read_refs: str
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    corp = await insert_dns(client, "Corp DNS")
+    await _use(client, P1, "Corp DNS")
+    planned = await _plan(
+        client,
+        objects={"services": {"dns": {"Corp DNS": {"_op": "delete"}}}},
+        configurations={ModuleTarget(profile_id=P1): provider_document(None)},
+    )
+    retained = client.store.rows[P1 + 10]["refs"][PRIMARY]
+    malformed = [retained]
+    wrote = False
+    reads = []
+    handle = client.store.handle
+
+    def answer(method: str, params: dict[str, Any]) -> object:
+        nonlocal wrote
+        result = handle(method, params)
+        if method == "configuration/updateConfigurationModule":
+            assert isinstance(result, dict)
+            wrote = True
+            if read_refs == "malformed":
+                client.store.rows[P1 + 10]["refs"][PRIMARY] = retained
+            if write_refs == "omitted":
+                del result["refs"]
+            else:
+                result["refs"] = malformed
+        elif wrote and method == "configuration/getConfiguration":
+            assert isinstance(result, dict)
+            reads.append(params["id"])
+            module = next(row for row in result["modules"] if row["id"] == P1 + 10)
+            if read_refs == "omitted":
+                del module["refs"]
+            elif read_refs == "malformed":
+                module["refs"] = malformed
+            else:
+                module["refs"] = {}
+        return result
+
+    monkeypatch.setattr(client.store, "handle", answer)
+    client.store.requests.clear()
+
+    result = await send_save(client, planned)
+
+    assert result.failed is None
+    assert reads == [P1]
+    if read_refs == "malformed":
+        assert result.reference_losses == {
+            f"configurations[{P1}].deviceSettings": (
+                ReferenceLoss(Path((FieldStep("refs"), FieldStep(PRIMARY))), "remove"),
+            )
+        }
+        assert not result.ok
+        assert len(result.not_sent) == 1
+        assert [method for method, _ in _writes(client)] == [
+            "configuration/updateConfigurationModule"
+        ]
+        assert corp in client.store.objects
+    else:
+        assert result.ok
+        assert "Corp DNS" not in _dns_rows(client)
+
+
+async def test_removing_one_of_two_scoped_references_keeps_the_other() -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    both: Json = {
+        "segments": {
+            GLOBAL[1]: {"dns": {"primary_provider": {"service": "Corp"}}},
+            GUEST[1]: {
+                "_op": "add",
+                "dns": {
+                    "primary_provider": {"service": "Corp"},
+                    "backup_provider": {},
+                    "private_providers": {},
+                },
+            },
+        }
+    }
+    target = ModuleTarget(profile_id=P1)
+    planned = await _plan(client, configurations={target: {"deviceSettings": both}})
+    assert (await send_save(client, planned)).ok
+    references = client.store.rows[P1 + 10]["refs"][PRIMARY]
+    guest = next(row for row in references if row["segmentLogicalId"] == GUEST[2])
+    del guest["segmentObjectId"]
+    planned = await _plan(client, configurations={target: provider_document(None)})
+
+    client.store.requests.clear()
+
+    def keep_guest_logical_id(row: dict[str, Any], _old: object) -> None:
+        row["refs"][PRIMARY] = guest
+
+    client.store.on_store.append(keep_guest_logical_id)
+    result = await send_save(client, planned)
+
+    assert result.ok
+    assert result.reference_losses == {}
+    ((_, params),) = _writes(client)
+    (sent,) = params["_update"]["refs"][PRIMARY]
+    assert sent["segmentLogicalId"] == GUEST[2]
+    assert client.store.rows[P1 + 10]["refs"][PRIMARY] == guest
+
+
+async def test_reference_loss_holds_a_module_in_the_next_round() -> None:
+    client = enterprise_client((P1, "P1"), (P2, "P2"))
+    _ = await insert_dns(client, "Corp")
+    _ = await insert_dns(client, "Branch")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        configurations={
+            ModuleTarget(profile_id=P1): provider_document("Branch"),
+            ModuleTarget(profile_id=P2): provider_document("Corp"),
+        },
+    )
+    ((first, second),) = planned.plan.rounds
+    planned = replace(planned, plan=replace(planned.plan, rounds=((first,), (second,))))
+
+    def keep_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        if row["configurationId"] == P1:
+            row["refs"][PRIMARY] = old["refs"][PRIMARY]
+
+    client.store.on_store.append(keep_dns)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.not_sent == (second,)
+    assert [params["id"] for _, params in _writes(client)] == [P1 + 10]
+
+
+async def test_a_sent_append_only_reference_addition_is_confirmed() -> None:
+    client = enterprise_client((P1, "P1"))
+    branch = await insert_dns(client, "Branch")
+    planned = await _plan(
+        client,
+        configurations={ModuleTarget(profile_id=P1): provider_document("Branch")},
+    )
+    ((step,),) = planned.plan.rounds
+    assert isinstance(step, ModuleStep)
+    assert step.refs is not None
+    append_only = "objectGroup:addressGroup"
+    row: Json = {
+        "configurationId": P1,
+        "moduleId": P1 + 10,
+        "enterpriseObjectId": branch,
+        "ref": append_only,
+    }
+    added = replace(step, refs={**step.refs, append_only: row})
+    planned = replace(planned, plan=replace(planned.plan, rounds=((added,),)))
+
+    def drop_append_only(stored: dict[str, Any], _old: object) -> None:
+        del stored["refs"][append_only]
+
+    client.store.on_store.append(drop_append_only)
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is None
+    assert append_only in repr(result.reference_losses["deviceSettings"])
+
+
+async def test_removing_a_dns_reference_confirms_the_absent_row() -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    await _use(client, P1, "Corp")
+    planned = await _plan(
+        client,
+        configurations={ModuleTarget(profile_id=P1): provider_document(None)},
+    )
+    result = await send_save(client, planned)
+
+    assert result.ok
+    assert PRIMARY not in client.store.rows[P1 + 10]["refs"]
 
 
 async def test_a_dns_update_of_its_servers_reads_back_with_derived_keys_and_plans_nothing() -> (  # noqa: E501 (a test's name)
@@ -420,6 +761,74 @@ async def test_a_profile_and_an_edge_are_created_and_deleted() -> None:
     ]
     assert edge["id"] not in client.store.edges
     assert profile["id"] not in client.store.configurations
+
+
+@pytest.mark.parametrize(("collection", "name"), [("profiles", "P1"), ("edges", "Hub")])
+@pytest.mark.parametrize("missing", [False, True], ids=["renamed", "missing"])
+async def test_a_delete_with_a_changed_candidate_is_refused(
+    collection: str,
+    name: str,
+    *,
+    missing: bool,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    if collection == "edges":
+        add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+        records, candidate = client.store.edges, EDGE
+    else:
+        records, candidate = client.store.configurations, P1
+    planned = await _plan(client, creates={collection: {name: {"_op": "delete"}}})
+    if missing:
+        del records[candidate]
+    else:
+        records[candidate]["name"] = "Renamed"
+
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged) as raised:
+        _ = await send_save(client, planned)
+
+    assert raised.value.fresh is None
+    assert [finding.rule for finding in raised.value.findings] == ["plan_changed"]
+    assert _writes(client) == []
+
+
+@pytest.mark.parametrize("field", ["name", "description"])
+async def test_a_replan_with_the_same_profile_id_and_changed_fields_needs_review(
+    field: str,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await _plan(client, creates={"profiles": {"P1": {"_op": "delete"}}})
+    client.store.configurations[P1][field] = "Changed"
+
+    async def replan() -> SavePlan:
+        name = "Changed" if field == "name" else "P1"
+        return await _plan(client, creates={"profiles": {name: {"_op": "delete"}}})
+
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged) as raised:
+        _ = await send_save(client, planned, replan=replan)
+
+    assert isinstance(raised.value.fresh, SavePlan)
+    assert [finding.rule for finding in raised.value.findings] == (
+        ["plan_changed", "plan_changed"] if field == "name" else ["plan_changed"]
+    )
+    assert _writes(client) == []
+    assert client.store.configurations[P1][field] == "Changed"
+
+
+async def test_a_replan_returning_the_stale_deletion_is_refused() -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await _plan(client, creates={"profiles": {"P1": {"_op": "delete"}}})
+    client.store.configurations[P1]["name"] = "Renamed"
+
+    async def replan() -> SavePlan:
+        return planned
+
+    client.store.requests.clear()
+    with pytest.raises(PlanChanged):
+        _ = await send_save(client, planned, replan=replan)
+
+    assert _writes(client) == []
 
 
 def _with_syslog(document: dict[str, Json], code: str) -> dict[str, Json]:

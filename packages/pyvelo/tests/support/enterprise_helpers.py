@@ -121,6 +121,6 @@ async def insert_dns(client: MockVcoClient, name: str) -> int:
     return answer.id_
 
 
-def provider_document(name: str) -> dict[str, Json]:
+def provider_document(name: str | None) -> dict[str, Json]:
     provider: Json = {"dns": {"primary_provider": {"service": name}}}
     return {"deviceSettings": {"segments": {GLOBAL[1]: provider}}}

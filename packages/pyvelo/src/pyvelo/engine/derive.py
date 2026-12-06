@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 
 from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.facts import Answer, Facts, answer_of
@@ -341,6 +341,109 @@ def _rows(held: Json | None) -> list[Json]:
     if held is None:
         return []
     return list(held) if is_list(held) else [held]
+
+
+type _RefId = str | int | None
+type _RefIds = tuple[_RefId, _RefId]
+
+
+@dataclass(frozen=True, slots=True)
+class WriteRefIdentity:
+    key: _RefId
+    logical: _RefId = dataclasses.field(compare=False)
+
+    def could_match(self, other: Self) -> bool:
+        if self.key is None or other.key is None:
+            return True
+        if type(self.key) is type(other.key):
+            return self.key == other.key
+        # Only a logical identity known before the write can rule out an
+        # otherwise unresolved cross-representation match.
+        return (
+            self.logical is None
+            or other.logical is None
+            or self.logical == other.logical
+        )
+
+
+type WriteRefKey = tuple[WriteRefIdentity, WriteRefIdentity]
+
+
+def _ref_id(value: Value) -> _RefId:
+    found = _text(value)
+    if found is None:
+        return None
+    text, number = found
+    return text if number is None else number
+
+
+def _write_ref_ids(row: Json, declared: RefRow) -> tuple[_RefIds, _RefIds]:
+    if not is_dict(row):
+        return (None, None), (None, None)
+    target = _ref_id(row.get("enterpriseObjectId"))
+    logical = _ref_id(_at(row, declared.row or "logicalId"))
+    if not _scoped(declared):
+        return (target, logical), (None, None)
+    return (target, logical), (
+        _ref_id(row.get("segmentObjectId")),
+        _ref_id(row.get("segmentLogicalId")),
+    )
+
+
+def _canonical_ref_ids(
+    snapshots: list[list[_RefIds]],
+) -> list[list[WriteRefIdentity]]:
+    known = {
+        logical
+        for snapshot in snapshots[:-1]
+        for _, logical in snapshot
+        if logical is not None
+    }
+    by_logical: dict[_RefId, str | int] = {}
+    by_object: dict[_RefId, str | int] = {}
+    for snapshot in snapshots:
+        for object_id, logical in snapshot:
+            if object_id is not None and logical is not None:
+                _ = by_logical.setdefault(logical, object_id)
+                if logical in known:
+                    _ = by_object.setdefault(object_id, logical)
+    return [
+        [
+            WriteRefIdentity(
+                object_id
+                if object_id is not None
+                else by_logical.get(logical, logical),
+                by_object.get(object_id, logical)
+                if logical in known or object_id in by_object
+                else None,
+            )
+            for object_id, logical in snapshot
+        ]
+        for snapshot in snapshots
+    ]
+
+
+def write_ref_keys(
+    name: str, layer: str, before: Json, sent: Json, stored: Json
+) -> tuple[frozenset[WriteRefKey], ...]:
+    """Identity keys for each snapshot, sharing aliases for this reference name."""
+    declared = declaration(name)
+    if name in UNSENT_REFS or not _at_level(declared, layer):
+        return frozenset(), frozenset(), frozenset()
+    rows = [
+        [_write_ref_ids(row, declared) for row in _rows(held)]
+        for held in (before, sent, stored)
+    ]
+    referents = _canonical_ref_ids(
+        [[target for target, _ in rows_at] for rows_at in rows]
+    )
+    segments = _canonical_ref_ids(
+        [[segment for _, segment in rows_at] for rows_at in rows]
+    )
+    return tuple(
+        frozenset(zip(targets, scopes, strict=True))
+        for targets, scopes in zip(referents, segments, strict=True)
+    )
 
 
 def _row_only_sites(root: Object, value: Json, layer: str | None) -> list[_Site]:

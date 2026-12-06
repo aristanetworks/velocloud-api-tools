@@ -61,6 +61,8 @@ class Remove:
 class Move:
     path: Path
     after: ItemStep | AtStep | None
+    # Post-write recovery can recreate an item the server dropped.
+    item: Value = field(default=ABSENT, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +349,14 @@ class Locator:
     def keys(self, place: Place, items: list[Json]) -> ListKeys:
         return self.applier.keys(place, items)
 
+    def index(
+        self, place: Place, items: list[Json], step: ItemStep | AtStep
+    ) -> int | None:
+        try:
+            return self.applier.index(place, items, step, Move(place.path, None))
+        except EditError:
+            return None
+
     def change(self, edit: Edit) -> None:
         self.value = self.applier.run(
             root_place(self.root), self.value, edit.path.steps, edit
@@ -553,25 +563,6 @@ class _Checked:
         self.clash(at, ABSENT, edit.item, ABSENT)
         return None
 
-    def seated(self, work: Json, edit: Move) -> bool:
-        steps = edit.path.steps
-        found = self.reach(work, steps[:-1], edit)
-        if found is None:
-            return True
-        place, holder = found
-        if not is_list(holder):
-            return True
-        try:
-            source = self.applier.index(place, holder, steps[-1], edit)
-            at = (
-                -1
-                if edit.after is None
-                else self.applier.index(place, holder, edit.after, edit)
-            )
-        except EditError:
-            return False
-        return source == at + 1
-
     def standing(
         self,
         work: Json,
@@ -579,8 +570,6 @@ class _Checked:
         added: dict[Path, list[Add]],
         keys: dict[Path, set[KeyValue | None]],
     ) -> bool:
-        if isinstance(edit, Move):
-            return self.seated(work, edit)
         step = edit.path.steps[-1] if isinstance(edit, Remove) else None
         if not isinstance(step, ItemStep):
             return False

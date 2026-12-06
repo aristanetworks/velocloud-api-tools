@@ -115,7 +115,7 @@ asyncio_default_fixture_loop_scope = "function"
 # Two workers: the machine is shared, and one worker per vCPU starves it. Pass
 # `-n logical` for one per vCPU (`auto` counts physical cores with psutil).
 # worksteal hands an idle worker the tests a busy one has not reached. Pass -n0 to run in one process, as for a single file.
-# The live tests always run in one process (tests/conftest.py).
+# The root conftest.py sets the worker count to zero before xdist starts for live selections.
 addopts = [
     "-ra", "-q", "-m", "not integration and not slow", "--strict-markers", "--strict-config",
     "-n", "2", "--dist", "worksteal", "--durations=15",

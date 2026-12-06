@@ -5,11 +5,22 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
 import httpx
-from pydantic import MISSING
+from pydantic import MISSING, ValidationError
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
-from pyvelo.client.object_reads import edge_hub_users, object_usage, read_objects
+from pyvelo.client.enums.profiles import GetConfigurationWith
+from pyvelo.client.exceptions import (
+    ConfigConflictError,
+    VcoOperationError,
+    VersionRequiredError,
+)
+from pyvelo.client.object_reads import (
+    edge_hub_users,
+    object_usage,
+    read_create_records,
+    read_object_category,
+    read_objects,
+)
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -44,6 +55,7 @@ from pyvelo.client.schemas.enterprise import (
     EnableClusterHub,
     EnableClusterToEdgeBridge,
     EnterpriseServiceFields,
+    GetEnterpriseEdgeList,
     GetEnterpriseService,
     InsertEnterpriseNetworkSegment,
     InsertEnterpriseService,
@@ -53,14 +65,21 @@ from pyvelo.client.schemas.enterprise import (
     UpdateEnterpriseService,
     UpdateObjectGroup,
 )
-from pyvelo.client.schemas.profiles import CreateProfile
-from pyvelo.core import ConfigContext, VcoModel
+from pyvelo.client.schemas.profiles import CreateProfile, GetEnterpriseConfigurations
+from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.check import Checked, check, redo
+from pyvelo.engine.check import Checked, ReferenceLoss, check, redo
 from pyvelo.engine.configuration import Unit
-from pyvelo.engine.contracts import CallStep, CreateStep, ModuleStep, ObjectStep
-from pyvelo.engine.creates import CreatePlan
+from pyvelo.engine.contracts import (
+    APPEND_ONLY_REF_NAMES,
+    CallStep,
+    CreateStep,
+    ModuleStep,
+    ObjectStep,
+)
+from pyvelo.engine.creates import COLLECTIONS, CreatePlan
+from pyvelo.engine.derive import WriteRefKey, write_ref_keys
 from pyvelo.engine.diff import Add, Edit, diff
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.findings import Finding, refusals
@@ -125,6 +144,7 @@ class ConfigurationPlan:
     drift: Mapping[str, tuple[Edit, ...]] = field(
         default_factory=dict[str, tuple[Edit, ...]]
     )
+    target: ModuleTarget | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -230,13 +250,19 @@ class SaveResult:
             self.failed is None
             and not self.not_sent
             and not self.lost
+            and not self.reference_losses
             and not refusals(self.findings)
         )
 
     @property
     def lost(self) -> Mapping[str, tuple[Edit, ...]]:
-        """The edits the VCO did not store, by unit as ``stale`` names it."""
+        """The data edits the VCO did not store, by unit as ``stale`` names it."""
         return self._by_unit(lambda checked: checked.lost)
+
+    @property
+    def reference_losses(self) -> Mapping[str, tuple[ReferenceLoss, ...]]:
+        """Unconfirmed reference changes by unit. Retry using the original document."""
+        return self._by_unit(lambda checked: checked.reference_losses)
 
     @property
     def server_changes(self) -> Mapping[str, tuple[Edit, ...]]:
@@ -245,7 +271,7 @@ class SaveResult:
 
     @property
     def redo(self) -> Mapping[str, Json]:
-        """For each module unit with lost edits, the document that makes them again."""
+        """For each module with lost data edits, the document that makes them again."""
         found: dict[str, Json] = {}
         for unit, lost in self.lost.items():
             done = next(
@@ -271,10 +297,10 @@ class SaveResult:
             found[unit] = redo(_root(step.module), lost, data, scope)
         return found
 
-    def _by_unit(
-        self, part: Callable[[Checked], tuple[Edit, ...]]
-    ) -> Mapping[str, tuple[Edit, ...]]:
-        found: dict[str, tuple[Edit, ...]] = {}
+    def _by_unit[T](
+        self, part: Callable[[Checked], tuple[T, ...]]
+    ) -> Mapping[str, tuple[T, ...]]:
+        found: dict[str, tuple[T, ...]] = {}
         for sent in self.sent:
             unit = _unit_key(sent.step, qualified=self.qualified)
             if unit is not None and sent.checked is not None:
@@ -432,6 +458,12 @@ def _dumped(answer: object) -> Json:
     return cast("Json", answer)
 
 
+def _delete_confirmed(answer: RowsModifiedConfirmation, operation: str) -> bool:
+    if answer.error:
+        raise VcoOperationError(operation, answer.error)
+    return answer.rows is not None and answer.rows > 0
+
+
 def _same_key(key: str, held: Json, value: Json) -> bool:
     """Whether *held* is *value*; object names are compared without regard to case."""
     if key == "name" and isinstance(held, str) and isinstance(value, str):
@@ -450,6 +482,63 @@ def _row(module: AnyStoredModule) -> Json:
     if refs is not MISSING:
         row["refs"] = cast("Json", refs)
     return row
+
+
+@dataclass(frozen=True, slots=True)
+class _RefChange:
+    added: frozenset[WriteRefKey]
+    removed: frozenset[WriteRefKey]
+    held: frozenset[WriteRefKey]
+
+    @property
+    def ambiguous(self) -> bool:
+        return any(
+            _possible_ref(wanted, actual)
+            for wanted in (self.added | self.removed) - self.held
+            for actual in self.held
+        )
+
+
+def _possible_ref(a: WriteRefKey, b: WriteRefKey) -> bool:
+    return all(left.could_match(right) for left, right in zip(a, b, strict=True))
+
+
+def _ref_changes(
+    before: Mapping[str, Json], sent: Json, stored: Mapping[str, Json], layer: str
+) -> dict[str, _RefChange]:
+    if not is_dict(sent):
+        return {}
+    found: dict[str, _RefChange] = {}
+    for name in sorted(before.keys() | sent.keys()):
+        old, new, held = write_ref_keys(
+            name, layer, before.get(name), sent.get(name), stored.get(name)
+        )
+        added = new - old
+        removed = frozenset() if name in APPEND_ONLY_REF_NAMES else old - new
+        if added or removed:
+            found[name] = _RefChange(added, removed, held)
+    return found
+
+
+def _refs_in(row: Json) -> dict[str, Json] | None:
+    # A scoped row can omit an empty refs map. A present non-object is unknown.
+    refs = row.get("refs", {}) if is_dict(row) else None
+    return refs if is_dict(refs) else None
+
+
+def _ref_losses(
+    changes: Mapping[str, _RefChange], *, confirmed: bool
+) -> tuple[ReferenceLoss, ...]:
+    found: list[ReferenceLoss] = []
+    for name, change in changes.items():
+        path = Path((FieldStep("refs"), FieldStep(name)))
+        if change.added - change.held:
+            found.append(ReferenceLoss(path, "add"))
+        if (change.removed and not confirmed) or any(
+            _possible_ref(old, held) for old in change.removed for held in change.held
+        ):
+            found.append(ReferenceLoss(path, "remove"))
+    return tuple(found)
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,6 +598,9 @@ class _Sender:
     rows: dict[int, Json] = field(default_factory=dict[int, Json])
     data: dict[tuple[int, str], Json] = field(
         default_factory=dict[tuple[int, str], Json]
+    )
+    refs: dict[tuple[int, str], Mapping[str, Json]] = field(
+        default_factory=dict[tuple[int, str], Mapping[str, Json]]
     )
     versions: dict[int, Json] = field(default_factory=dict[int, Json])
     sent: dict[int, Sent] = field(default_factory=dict[int, Sent])
@@ -627,8 +719,24 @@ class _Sender:
             row = await self.insert(
                 part, step, data, cast("dict[str, Any] | None", refs)
             )
+            scoped_refs = False
         else:
-            row = await self.update(part, step, data, (module_id, version), refs)
+            row, scoped_refs = await self.update(
+                part, step, data, (module_id, version), refs
+            )
+        key = (part.configuration_id, step.module)
+        before_refs = self.refs.get(key, part.units[step.module].refs)
+        stored_refs = _refs_in(row)
+        ref_changes = _ref_changes(before_refs, refs, stored_refs or {}, part.layer)
+        if not scoped_refs and (
+            ref_changes.keys() - (stored_refs or {}).keys()
+            or any(change.ambiguous for change in ref_changes.values())
+        ):
+            stored_id = row.get("id") if step.insert and is_dict(row) else module_id
+            row = await self.read_back_refs(part, step.module, stored_id)
+            scoped_refs = True
+            stored_refs = _refs_in(row)
+            ref_changes = _ref_changes(before_refs, refs, stored_refs or {}, part.layer)
         sent_version = version
         version = row.get("version") if is_dict(row) else None
         held = self.read.get(part.configuration_id)
@@ -640,15 +748,29 @@ class _Sender:
         if is_dict(row) and "data" in row and self.secrets is not None:
             stored = await confirmed_held(root, stored, wanted, scope, self.secrets)
             row = {**row, "data": stored}
-        key = (part.configuration_id, step.module)
         before = self.data.get(key, part.units[step.module].raw)
         edits = diff(root, before, wanted, scope)
         checked = check(root, edits, wanted, stored, scope)
-        if not self.was_read and checked.lost and not checked.held:
+        if (
+            not self.was_read
+            and checked.lost
+            and not checked.held
+            and not checked.added_item_returned
+        ):
             raise ConfigConflictError(
                 cast("int", module_id),
                 sent_version if isinstance(sent_version, str) else "",
                 "the VCO answered with the module unchanged",
+            )
+        checked = replace(
+            checked,
+            reference_losses=_ref_losses(
+                ref_changes, confirmed=stored_refs is not None
+            ),
+        )
+        if stored_refs is not None:
+            self.refs[key] = (
+                stored_refs if scoped_refs else {**before_refs, **stored_refs}
             )
         self.data[key] = stored
         self.versions[number] = version
@@ -675,7 +797,7 @@ class _Sender:
         data: Json,
         held: tuple[Json, Json],
         refs: Json,
-    ) -> Json:
+    ) -> tuple[Json, bool]:
         module_id, version = held
         request = UpdateConfigurationModule(
             configuration_module_id=cast("int", module_id),
@@ -693,15 +815,27 @@ class _Sender:
             )
         except httpx.TimeoutException:
             answer = None
+        except ValidationError as error:
+            if not all(
+                detail["loc"][-3:] == ("module", step.module, "refs")
+                and detail["type"] in ("dict_type", "model_type")
+                for detail in error.errors(include_url=False, include_context=False)
+            ):
+                raise
+            return await self.read_back_refs(part, step.module, module_id), True
         row = None if answer is None else _row(answer)
+        if is_dict(row) and (
+            row.get("id") != module_id or row.get("name") != step.module
+        ):
+            return await self.read_back_refs(part, step.module, module_id), True
         if (
             not is_dict(row)
             or "data" not in row
             or not isinstance(row.get("version"), str)
             or row.get("version") == version
         ):
-            return await self.read_back(part, step.module, module_id)
-        return row
+            return await self.read_back(part, step.module, module_id), False
+        return row, False
 
     async def insert(
         self, part: _Part, step: ModuleStep, sent: Json, refs: dict[str, Any] | None
@@ -738,6 +872,19 @@ class _Sender:
         for row in rows:
             if row.id_ == module_id and row.name == module:
                 return _row(row)
+        raise LookupError(f"the {module} module {module_id} was not read back")
+
+    async def read_back_refs(self, part: _Part, module: str, module_id: Json) -> Json:
+        self.was_read = True
+        request = GetConfiguration(
+            id_=part.configuration_id,
+            enterprise_id=part.enterprise_id,
+            with_=[GetConfigurationWith.MODULES],
+        )
+        rows = await self.client.get_configuration_rows(request)
+        for row in rows:
+            if row.get("id") == module_id and row.get("name") == module:
+                return cast("Json", row)
         raise LookupError(f"the {module} module {module_id} was not read back")
 
     async def write_object(self, step: ObjectStep) -> Sent:
@@ -866,7 +1013,6 @@ class _Sender:
 
     async def delete_object(self, kind: str, object_id: int) -> Json:
         family = OBJECT_KINDS[kind].family
-        answer: object
         try:
             if family == "service":
                 answer = await self.client.delete_enterprise_service(
@@ -885,10 +1031,23 @@ class _Sender:
                     )
                 )
         except httpx.TimeoutException:
-            if await self.listed(kind, "id", object_id) is not None:
+            if not await self.object_absent(kind, object_id):
                 raise
             return None
+        operation = f"delete {kind} object {object_id}"
+        if not _delete_confirmed(answer, operation) and not await self.object_absent(
+            kind, object_id
+        ):
+            raise LookupError(f"could not confirm {operation}")
         return _dumped(answer)
+
+    async def object_absent(self, kind: str, object_id: int) -> bool:
+        # A service can still have this ID after its data subtype changes.
+        rows = await read_object_category(self.client, self.enterprise, kind)
+        ids = (row.get("id") if is_dict(row) else None for row in rows)
+        return all(
+            type(candidate) is int and candidate != object_id for candidate in ids
+        )
 
     async def object_row(self, kind: str, object_id: int) -> Json:
         if OBJECT_KINDS[kind].family == "service":
@@ -942,6 +1101,30 @@ class _Sender:
             now = await confirmed_held(OBJECTS, now, sent, Scope(), self.secrets)
         return check(OBJECTS, edits, sent, now, Scope())
 
+    async def delete_profile(self, request: DeleteConfiguration) -> Json:
+        answer = await self.client.delete_enterprise_profile(request)
+        operation = f"delete profile {request.id_}"
+        if not _delete_confirmed(answer, operation):
+            rows = await self.client.get_enterprise_configurations(
+                GetEnterpriseConfigurations(enterprise_id=request.enterprise_id)
+            )
+            if any(
+                not isinstance(row.id_, int) or row.id_ == request.id_ for row in rows
+            ):
+                raise LookupError(f"could not confirm {operation}")
+        return _dumped(answer)
+
+    async def delete_edge(self, request: DeleteEdge) -> None:
+        await self.client.delete_edge(request)
+        # The direct operation has no return value with which to confirm deletion.
+        rows = await self.client.get_enterprise_edge_list(
+            GetEnterpriseEdgeList(
+                enterprise_id=request.enterprise_id, edge_ids=[request.id_]
+            )
+        )
+        if any(not isinstance(row.id_, int) or row.id_ == request.id_ for row in rows):
+            raise LookupError(f"could not confirm deletion of edge {request.id_}")
+
     async def create(self, step: CreateStep) -> Sent:
         params = self.filled(step.params)
         found = _unsent(params)
@@ -949,18 +1132,14 @@ class _Sender:
             raise UnsentValues(found)
         held = cast("dict[str, Json]", params)
         if step.op == "delete":
+            deletion = self.with_enterprise(held)
             if step.kind == "profile":
-                answer: Json = _dumped(
-                    await self.client.delete_enterprise_profile(
-                        DeleteConfiguration.model_validate(self.with_enterprise(held))
-                    )
+                answer = await self.delete_profile(
+                    DeleteConfiguration.model_validate(deletion)
                 )
-            else:
-                await self.client.delete_edge(
-                    DeleteEdge.model_validate(self.with_enterprise(held))
-                )
-                answer = None
-            return Sent(step, answer, None)
+                return Sent(step, answer, None)
+            await self.delete_edge(DeleteEdge.model_validate(deletion))
+            return Sent(step, None, None)
         if step.kind == "profile":
             profile = CreateProfile.model_validate(self.with_enterprise(held))
             made = await self.client.create_enterprise_profile(profile)
@@ -996,6 +1175,7 @@ async def _send_rounds(
     held_back: set[str] = set()
     waiting: set[str] = set()
     unsent_rounds: set[int] = set()
+    ref_loss_round: int | None = None
     for number, step in enumerate(steps):
         unit = sender.unit_of(step)
         if unit is not None and unit in held_back and unit not in stale:
@@ -1004,6 +1184,7 @@ async def _send_rounds(
             failed is not None
             or unit in held_back
             or unit in waiting
+            or (ref_loss_round is not None and ref_loss_round < round_of[number])
             or (
                 not isinstance(step, ModuleStep)
                 and any(r < round_of[number] for r in unsent_rounds)
@@ -1025,10 +1206,13 @@ async def _send_rounds(
             continue
         sender.sent[number] = done
         checked = done.checked
+        if checked is not None and checked.reference_losses:
+            # Later rounds may rely on this reference change being stored.
+            ref_loss_round = round_of[number]
         if (
             unit is not None
             and checked is not None
-            and (checked.lost or checked.server)
+            and (not checked.ok or checked.server)
         ):
             held_back.add(unit)
             unsent_rounds.add(round_of[number])
@@ -1104,6 +1288,13 @@ async def _guarded(  # noqa: PLR0913 (the plan and how it is checked)
     changed_since: ChangedSince,
     replan: Callable[[], Awaitable[ConfigurationPlan]] | None,
 ) -> ConfigurationPlan:
+    if planned.target != target and (planned.target is not None or expect is not None):
+        raise PlanChanged((_changed("destination"),), None)
+    if expect is not None and (
+        expect.target != target or expect.configuration_id != planned.configuration_id
+    ):
+        raise PlanChanged((_changed("destination"),), None)
+
     layer = _layer(target)
     changed = await changed_since(client, target, planned)
     chosen = planned
@@ -1112,6 +1303,11 @@ async def _guarded(  # noqa: PLR0913 (the plan and how it is checked)
             units = sorted(_written(planned) if changed is None else changed)
             raise PlanChanged(tuple(_changed(unit) for unit in units), None)
         chosen = await replan()
+        if chosen.configuration_id != planned.configuration_id or (
+            chosen.target != target
+            and (planned.target is not None or chosen.target is not None)
+        ):
+            raise PlanChanged((_changed("destination"),), None)
     if chosen is not planned or expect is not None:
         found = _differences(chosen, expect or planned, layer)
         if found:
@@ -1185,6 +1381,19 @@ def _unit_name(step: ModuleStep) -> str:
     return step.module if held is None else f"configurations[{held}].{step.module}"
 
 
+def _deletion_candidate(records: Json, step: CreateStep) -> Json:
+    candidate_id = step.params.get("id") if is_dict(step.params) else None
+    rows = records.get(COLLECTIONS[step.kind]) if is_dict(records) else None
+    if not isinstance(candidate_id, int) or not is_list(rows):
+        return None
+    candidates = [row for row in rows if is_dict(row) and row.get("id") == candidate_id]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _stored_create_records(planned: SavePlan) -> Json:
+    return planned.creates.stored if planned.creates is not None else None
+
+
 def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
     parts = _save_parts(planned)
     first = next(iter(parts), 0)
@@ -1203,7 +1412,15 @@ def _save_summary(planned: SavePlan) -> list[tuple[str, object]]:
                 row = _row_summary(step.kind, step.row)
                 found.append((step.unit, (step.op, step.id, row)))
             case CreateStep():
-                found.append((step.unit, (step.op, step.params)))
+                candidate = (
+                    (
+                        planned.enterprise_id,
+                        _deletion_candidate(_stored_create_records(planned), step),
+                    )
+                    if step.op == "delete"
+                    else None
+                )
+                found.append((step.unit, (step.op, step.params, candidate)))
             case ModuleStep():
                 config = _configuration_of(step, first)
                 part = parts.get(config)
@@ -1266,6 +1483,28 @@ async def _objects_changed(client: VcoClientProtocol, planned: SavePlan) -> list
     return changed
 
 
+async def _deletion_candidates_changed(
+    client: VcoClientProtocol, planned: SavePlan
+) -> list[str]:
+    steps = [
+        step
+        for step in _save_steps(planned)
+        if isinstance(step, CreateStep) and step.op == "delete"
+    ]
+    if not steps:
+        return []
+    now = await read_create_records(
+        client, planned.enterprise_id, {step.kind for step in steps}
+    )
+    then = _stored_create_records(planned)
+    changed: list[str] = []
+    for step in steps:
+        held = _deletion_candidate(then, step)
+        if held is None or not same_json(_deletion_candidate(now, step), held):
+            changed.append(step.unit)
+    return changed
+
+
 async def _save_guarded(
     client: VcoClientProtocol,
     planned: SavePlan,
@@ -1284,7 +1523,9 @@ async def _save_guarded(
             for s in steps
             if isinstance(s, ModuleStep) and _configuration_of(s, first) == config
         )
-        plan = ConfigurationPlan(Plan((mine,), ()), part.units, config)
+        plan = ConfigurationPlan(
+            Plan((mine,), ()), part.units, config, target=part.target
+        )
         found = await changed_since(client, part.target, plan)
         written = _written(plan) if found is None else found & _written(plan)
         changed.extend(
@@ -1292,6 +1533,7 @@ async def _save_guarded(
             for module in sorted(written)
         )
     changed.extend(await _objects_changed(client, planned))
+    changed.extend(await _deletion_candidates_changed(client, planned))
     chosen = planned
     if changed:
         if replan is None:
@@ -1301,6 +1543,10 @@ async def _save_guarded(
         found_differences = _save_differences(chosen, expect or planned)
         if found_differences:
             raise PlanChanged(found_differences, chosen)
+    if changed:
+        stale_deletions = await _deletion_candidates_changed(client, chosen)
+        if stale_deletions:
+            raise PlanChanged(tuple(_changed(unit) for unit in stale_deletions), None)
     return chosen
 
 
@@ -1418,7 +1664,7 @@ async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding
 
 
 def _deleted_edges(planned: SavePlan) -> dict[str, str]:
-    stored = planned.creates.stored if planned.creates is not None else None
+    stored = _stored_create_records(planned)
     rows = stored.get("edges") if is_dict(stored) else None
     logical = {
         row.get("id"): row.get("logicalId")

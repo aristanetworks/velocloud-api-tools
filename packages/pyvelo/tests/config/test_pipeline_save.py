@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Any, Final
 
 import httpx
@@ -9,12 +10,20 @@ from engine_save_support import (
     EDGE_ID,
     GLOBAL_NAME,
     MODULE_IDS,
+    firewall_rule,
     firewall_services,
     global_rules,
     in_global,
     qos_rule,
     stored_data,
     world,
+)
+from enterprise_helpers import (
+    P1,
+    PRIMARY,
+    enterprise_client,
+    insert_dns,
+    provider_document,
 )
 from pyvelo.client.exceptions import ConfigConflictError
 from pyvelo.client.plan_send import PlanChanged
@@ -103,6 +112,91 @@ async def test_a_save_writes_only_the_changed_modules_and_a_fresh_load_plans_not
     fresh = await pipeline.apply(await pipeline.load(EDGE_ID), added, at="firewall")
     assert fresh.units["firewall"].raw == stored_data(client, "edge", "firewall")
     assert (await pipeline.plan(fresh)).plan.rounds == ()
+
+
+@pytest.mark.parametrize(
+    ("stored_swap", "wrong_id", "lost_data"),
+    [
+        (True, False, False),
+        (False, False, False),
+        (True, True, False),
+        (False, False, True),
+    ],
+)
+async def test_a_partial_dns_swap_answer_is_checked_against_the_profile(
+    stored_swap: bool,  # noqa: FBT001 (a parameter)
+    wrong_id: bool,  # noqa: FBT001 (a parameter)
+    lost_data: bool,  # noqa: FBT001 (a parameter)
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = await insert_dns(client, "Corp")
+    branch = await insert_dns(client, "Branch")
+    protected = "protected-content-in-reference-data"
+    pipeline = ConfigPipeline(client)
+    old = await pipeline.apply(
+        await pipeline.load_profile(P1),
+        provider_document("Corp")["deviceSettings"],
+        at="deviceSettings",
+    )
+    assert (await pipeline.save(old)).ok
+    document: Any = provider_document("Branch")["deviceSettings"]
+    if lost_data:
+        (segment,) = document["segments"].values()
+        segment["syslog"] = {"facility_code": "local1"}
+    state = await pipeline.apply(
+        await pipeline.load_profile(P1), document, at="deviceSettings"
+    )
+
+    def store_dns(row: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        if not stored_swap:
+            row["refs"][PRIMARY] = old["refs"][PRIMARY]
+        if lost_data:
+            row["data"] = old["data"]
+        row["refs"][PRIMARY]["data"]["community"] = protected
+
+    client.store.on_store.append(store_dns)
+    update = client.update_configuration_module
+
+    async def without_dns_ref(request: Any, **kwargs: Any) -> Any:
+        answer = await update(request, **kwargs)
+        assert answer is not None
+        row = dict(client.store.rows[P1 + 10])
+        if wrong_id:
+            row["id"] = P1 + 11
+        else:
+            row["refs"] = {
+                name: rows for name, rows in row["refs"].items() if name != PRIMARY
+            }
+        return type(answer).model_validate_json(json.dumps(row))
+
+    client.update_configuration_module = without_dns_ref  # pyright: ignore[reportAttributeAccessIssue] (a partial VCO answer)
+    client.store.requests.clear()
+    result = await pipeline.save(state)
+
+    assert result.ok is stored_swap
+    assert result.server_changes == {}
+    assert protected not in repr(result)
+    assert protected not in repr(result.reference_losses)
+    if not stored_swap:
+        assert result.failed is None
+        assert bool(result.lost) is lost_data
+        assert PRIMARY in repr(result.reference_losses["deviceSettings"])
+        assert bool(result.redo) is lost_data
+    [(method, params), *later] = client.store.requests[
+        next(
+            i for i, (method, _) in enumerate(client.store.requests) if method == UPDATE
+        ) :
+    ]
+    assert method == UPDATE
+    assert params["id"] == P1 + 10
+    assert [
+        (m, p.get("id")) for m, p in later if m == "configuration/getConfiguration"
+    ] == [("configuration/getConfiguration", P1)]
+    if stored_swap:
+        assert (
+            client.store.rows[P1 + 10]["refs"][PRIMARY]["enterpriseObjectId"] == branch
+        )
 
 
 async def test_a_failed_write_is_the_failed_step_and_the_later_modules_are_not_sent() -> (  # noqa: E501 (a long test name)
@@ -357,3 +451,133 @@ async def test_a_value_given_back_equal_to_what_is_stored_plans_nothing() -> Non
     assert result.ok
     assert result.sent == ()
     assert writes(client) == []
+
+
+@pytest.mark.parametrize("change", ["add", "move"])
+async def test_a_lost_rule_placement_makes_the_save_fail(change: str) -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    if change == "add":
+        edit = {
+            "c": {
+                "action": {"allow_or_deny": "deny"},
+                "match": {},
+                "_position": {"after": "a"},
+            }
+        }
+        order = ["a", "c", "b"]
+    else:
+        edit = {
+            "b": {"_position": "first", "match": {"dscp": 5}},
+            "a": {"action": {"allow_or_deny": "deny"}},
+        }
+        order = ["b", "a"]
+
+    def lose_placement(row: dict[str, Any], _old: object) -> None:
+        rules = global_rules(row["data"], "outbound")
+        assert [rule["name"] for rule in rules] == order
+        if change == "add":
+            rules.append(rules.pop(1))
+        else:
+            del rules[0]
+
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG),
+        in_global("outbound", edit),
+        at="firewall",
+    )
+    client.store.on_store.append(lose_placement)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is None
+    assert len(result.lost["firewall"]) == (1 if change == "add" else 2)
+    client.store.on_store.clear()
+    retry = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), result.redo["firewall"], at="firewall"
+    )
+    assert (await pipeline.save(retry)).ok
+    rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
+    assert [rule["name"] for rule in rules] == order
+    if change == "move":
+        assert rules[0]["match"]["dscp"] == 5
+        assert rules[1]["action"]["allow_or_deny"] == "deny"
+
+
+async def test_an_unchanged_update_answer_still_reports_a_conflict() -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), DENY_B, at="firewall"
+    )
+    client.store.on_store.append(drop_deny)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.redo == {}
+
+
+@pytest.mark.parametrize("concurrent_change", ["delete", "rename"])
+async def test_a_missing_move_in_a_stale_answer_is_a_conflict(
+    concurrent_change: str,
+) -> None:
+    client = world()
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG),
+        in_global("outbound", {"b": {"_position": "first"}}),
+        at="firewall",
+    )
+    update = client.update_configuration_module
+
+    def change_b(row: dict[str, Any]) -> None:
+        rules = global_rules(row["data"], "outbound")
+        if concurrent_change == "delete":
+            del rules[1]
+        else:
+            rules[1]["name"] = "renamed"
+
+    async def after_another_writer(request: Any, **kwargs: Any) -> Any:
+        client.store.other_writer(MODULE_IDS["profile", "firewall"], change_b)
+        return await update(request, **kwargs)
+
+    client.update_configuration_module = after_another_writer  # pyright: ignore[reportAttributeAccessIssue] (another writer just before the update)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.redo == {}
+    rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
+    assert [rule["name"] for rule in rules] == (
+        ["a"] if concurrent_change == "delete" else ["a", "renamed"]
+    )
+
+
+@pytest.mark.parametrize("reply", ["missing_list", "different_order"])
+async def test_a_direct_answer_with_no_evidence_of_the_move_is_a_conflict(
+    reply: str,
+) -> None:
+    client = world()
+    profile = client.store.rows[MODULE_IDS["profile", "firewall"]]["data"]
+    global_rules(profile, "outbound").append(firewall_rule("c", "e"))
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG),
+        in_global("outbound", {"b": {"_position": "first"}}),
+        at="firewall",
+    )
+
+    def lose_move(row: dict[str, Any], _old: object) -> None:
+        rules = global_rules(row["data"], "outbound")
+        assert [rule["name"] for rule in rules] == ["b", "a", "c"]
+        if reply == "missing_list":
+            del row["data"]["segments"][0]["outbound"]
+        else:
+            rules.append(rules.pop(0))
+
+    client.store.on_store.append(lose_move)
+    result = await pipeline.save(state)
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], ConfigConflictError)
+    assert result.redo == {}

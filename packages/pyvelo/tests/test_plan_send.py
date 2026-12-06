@@ -13,8 +13,16 @@ from engine_save_support import (
     stored_data,
     world,
 )
+from enterprise_helpers import (
+    EDGE,
+    EDGE_CONFIG,
+    P1,
+    add_edge_configuration,
+    enterprise_client,
+)
 from hub_helpers import HUB_A
 from pyvelo.client.engine_save import plan_configuration_document
+from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
@@ -23,7 +31,9 @@ from pyvelo.client.plan_send import (
     SaveResult,
     UnsentValues,
     send_plan,
+    send_save,
 )
+from pyvelo.client.schemas.edge import DeleteEdge
 from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
@@ -119,6 +129,115 @@ async def three_rounds(client: MockVcoClient) -> ConfigurationPlan:
     assert [len(r) for r in planned.plan.rounds] == [3, 1, 1]
     client.store.requests.clear()
     return planned
+
+
+@pytest.mark.parametrize("collection", ["profiles", "edges"])
+@pytest.mark.parametrize(
+    ("answer", "applied"),
+    [({"rows": 0}, False), ({}, False), ({}, True), ({"rows": 1}, True)],
+    ids=["zero", "missing-count", "confirmed-absent", "positive-count"],
+)
+async def test_create_record_deletes_require_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+    collection: str,
+    answer: dict[str, int],
+    *,
+    applied: bool,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    client.store.enterprise_id = 7
+    if collection == "edges":
+        add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+        name, candidate, records = "Hub", EDGE, client.store.edges
+        delete = "edge/deleteEdge"
+        listing = "enterprise/getEnterpriseEdgeList"
+    else:
+        name, candidate, records = "P1", P1, client.store.configurations
+        delete = "configuration/deleteConfiguration"
+        listing = "enterprise/getEnterpriseConfigurations"
+    planned = await plan_enterprise_save(
+        client, 7, creates={collection: {name: {"_op": "delete"}}}
+    )
+    handle = client.store.handle
+
+    def reply(method: str, params: dict[str, Any]) -> object:
+        if method == delete:
+            if applied:
+                _ = handle(method, params)
+            return answer
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", reply)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+
+    assert result.ok is applied
+    assert (candidate not in records) is applied
+    if not applied:
+        assert result.failed is not None
+        assert isinstance(result.failed[1], LookupError)
+    requests = client.store.requests
+    deleted_at = next(i for i, (method, _) in enumerate(requests) if method == delete)
+    after = requests[deleted_at + 1 :]
+    if collection == "profiles" and answer.get("rows") == 1:
+        assert not after
+    else:
+        assert len(after) == 1
+        [(method, params)] = after
+        assert method == listing
+        assert params["enterpriseId"] == 7
+        if collection == "edges":
+            assert params["edgeIds"] == [candidate]
+
+
+async def test_an_edge_delete_without_an_identifiable_readback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    planned = await plan_enterprise_save(
+        client, None, creates={"edges": {"Hub": {"_op": "delete"}}}
+    )
+    handle = client.store.handle
+
+    def ambiguous(method: str, params: dict[str, Any]) -> object:
+        if method == "edge/deleteEdge":
+            return {"rows": 0}
+        if method == "enterprise/getEnterpriseEdgeList" and params.get("edgeIds") == [
+            EDGE
+        ]:
+            return {"metaData": {"more": False}, "data": [{"name": "Hub"}]}
+        return handle(method, params)
+
+    monkeypatch.setattr(client.store, "handle", ambiguous)
+    result = await send_save(client, planned)
+
+    assert not result.ok
+    assert result.failed is not None
+    assert isinstance(result.failed[1], LookupError)
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["refused", "unconfirmed"])
+async def test_a_planned_edge_delete_dispatches_through_the_client_operation(
+    monkeypatch: pytest.MonkeyPatch, *, refused: bool
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    planned = await plan_enterprise_save(
+        client, None, creates={"edges": {"Hub": {"_op": "delete"}}}
+    )
+
+    async def delete_with_custom_policy(request: DeleteEdge) -> None:
+        assert request.id_ == EDGE
+        if refused:
+            raise PermissionError("custom deletion policy")
+
+    monkeypatch.setattr(client, "delete_edge", delete_with_custom_policy)
+    result = await send_save(client, planned)
+
+    assert result.failed is not None
+    assert isinstance(result.failed[1], PermissionError if refused else LookupError)
+    assert EDGE in client.store.edges
 
 
 async def test_a_one_module_plan_is_sent_and_every_edit_held() -> None:
@@ -564,3 +683,71 @@ async def test_a_replan_with_a_refusal_sends_nothing() -> None:
     assert result.findings == (refusal,)
     assert not result.ok
     assert [m for m, _ in sends(client) if m == UPDATE] == []
+
+
+@pytest.mark.parametrize(
+    "reviewed_target",
+    [ModuleTarget(profile_id=CONFIG, enterprise_id=7), ModuleTarget(edge_id=CONFIG)],
+    ids=["enterprise", "target-kind"],
+)
+async def test_send_refuses_approval_from_another_destination(
+    reviewed_target: ModuleTarget,
+) -> None:
+    client = world()
+    documents: Any = {"firewall": DENY_B}
+    planned = await plan_configuration_document(client, PROFILE, documents)
+    reviewed = await plan_configuration_document(client, reviewed_target, documents)
+    # Isolate target identity from the resolved ID and the contents of the edit.
+    reviewed = replace(
+        reviewed, plan=planned.plan, units=planned.units, configuration_id=CONFIG
+    )
+    client.store.requests.clear()
+
+    with pytest.raises(PlanChanged):
+        _ = await send_plan(client, PROFILE, planned, expect=reviewed)
+
+    assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]
+
+
+async def test_send_refuses_an_approval_without_a_target() -> None:
+    client = world()
+    planned = await plan_configuration_document(client, PROFILE, {"firewall": DENY_B})
+    reviewed = ConfigurationPlan(planned.plan, planned.units, planned.configuration_id)
+    client.store.requests.clear()
+
+    with pytest.raises(PlanChanged):
+        _ = await send_plan(client, PROFILE, planned, expect=reviewed)
+
+    assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]
+
+
+@pytest.mark.parametrize("replan_destination", [False, True], ids=["preview", "replan"])
+async def test_send_refuses_a_changed_configuration_id(
+    *, replan_destination: bool
+) -> None:
+    client = world()
+    planned = await plan_configuration_document(client, PROFILE, {"firewall": DENY_B})
+    other = replace(planned, configuration_id=909)
+    client.store.requests.clear()
+
+    async def changed(*_args: object) -> frozenset[str]:
+        return frozenset({"firewall"})
+
+    async def replan() -> ConfigurationPlan:
+        return other
+
+    if replan_destination:
+        with pytest.raises(PlanChanged):
+            _ = await send_plan(
+                client,
+                PROFILE,
+                planned,
+                expect=planned,
+                changed_since=changed,
+                replan=replan,
+            )
+    else:
+        with pytest.raises(PlanChanged):
+            _ = await send_plan(client, PROFILE, planned, expect=other)
+
+    assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]
