@@ -27,6 +27,7 @@ from pyvelo.client.exceptions import (
     VcoWebSocketValidationError,
     VersionRequiredError,
 )
+from pyvelo.client.websocket import _DuplicatePendingError  # pyright: ignore[reportPrivateUsage]
 from pyvelo.core.identity import (
     HubService,
     HubServiceNotFoundError,
@@ -91,6 +92,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoHttpError(502, "bad gateway"),
         VcoRateLimitError(3),
         VcoWebSocketError("closed"),
+        _DuplicatePendingError("duplicate diagnostic"),
         VcoWebSocketConnectionError("no handshake"),
         VcoWebSocketTimeoutError("slow", timeout=2.5),
         VcoWebSocketDisconnectedError("gone"),

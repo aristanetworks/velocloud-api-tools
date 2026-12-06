@@ -1389,3 +1389,62 @@ async def test_a_hub_on_an_existing_edge_of_a_profile_outside_the_save_that_hold
         "configuration/updateConfigurationModule",
     ]
     assert _hubs_of(client, P2) == [HUB_A.logical_id]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "refused"),
+    [
+        ("description", "Concurrent description", True),
+        ("name", "Concurrent name", True),
+        ("modified", "2026-01-01T00:00:00Z", False),
+    ],
+)
+async def test_object_guard_checks_writable_metadata(
+    field: str, value: str, *, refused: bool
+) -> None:
+    client = enterprise_client()
+    _ = await insert_dns(client, "Corp")
+    row = _dns_rows(client)["Corp"]
+    row["description"] = "Original"
+    objects: Json = {"services": {"dns": {"Corp": {"ipv4Servers": ["10.0.0.9"]}}}}
+    planned = await _plan(client, objects=objects)
+    row[field] = value
+    client.store.requests.clear()
+
+    if refused:
+        with pytest.raises(PlanChanged):
+            _ = await send_save(client, planned)
+        assert _writes(client) == []
+    else:
+        assert (await send_save(client, planned)).ok
+        assert len(_writes(client)) == 1
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+async def test_object_replan_must_use_fresh_metadata(*, fresh: bool) -> None:
+    client = enterprise_client()
+    _ = await insert_dns(client, "Corp")
+    row = _dns_rows(client)["Corp"]
+    row["description"] = "Original"
+    objects: Json = {
+        "services": {
+            "dns": {
+                "Corp": {"description": "Approved", "ipv4Servers": ["10.0.0.9"]},
+            },
+        },
+    }
+    planned = await _plan(client, objects=objects)
+    row["description"] = "Concurrent"
+    client.store.requests.clear()
+
+    async def replan() -> SavePlan:
+        return await _plan(client, objects=objects) if fresh else planned
+
+    if fresh:
+        assert (await send_save(client, planned, replan=replan)).ok
+        assert _dns_rows(client)["Corp"]["description"] == "Approved"
+        assert len(_writes(client)) == 1
+    else:
+        with pytest.raises(PlanChanged):
+            _ = await send_save(client, planned, replan=replan)
+        assert _writes(client) == []

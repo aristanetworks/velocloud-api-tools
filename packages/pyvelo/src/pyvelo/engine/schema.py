@@ -562,6 +562,9 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((SegmentBgp, "filters"), checks.bgp_filter_family),
                 )
             },
+            (BgpNeighbor, "max_hop"): (
+                Check("invalid_bgp_max_hop", checks.invalid_bgp_max_hop),
+            ),
             (DeviceSettingsData, "models"): tuple(
                 Check(fn.__name__, fn)
                 for fn in (checks.models_block_known, checks.models_block_ports)

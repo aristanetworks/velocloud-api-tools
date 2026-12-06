@@ -636,3 +636,66 @@ def test_an_edge_qos_document_deleting_stored_defaults_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         _ = read_document(QOS, document, _edge_defaults(), ctx=Context(EDGE_QOS))
     assert raised.value.rule == "layer"
+
+
+def _bgp_with_hop(hops: str, *, local_ip: str = "10.1.1.1") -> dict[str, Json]:
+    return {
+        "deviceSettings": segments_of(
+            {
+                "segment": descriptor(GLOBAL),
+                "bgp": {
+                    "neighbors": [
+                        {
+                            "neighborIp": "10.0.0.1",
+                            "neighborAS": "65001",
+                            "localIP": local_ip,
+                            "maxHop": hops,
+                        }
+                    ]
+                },
+            }
+        )
+    }
+
+
+@pytest.mark.parametrize("hops", ["--2", "²", "+2", "9" * 5000])
+def test_judge_save_reports_invalid_bgp_max_hop(hops: str) -> None:
+    findings = judge_save("profile", _bgp_with_hop("2"), _bgp_with_hop(hops))
+    assert [
+        (finding.severity, finding.path.steps[-1])
+        for finding in findings
+        if finding.rule == "invalid_bgp_max_hop"
+    ] == [("refusal", FieldStep("maxHop"))]
+
+
+def test_judge_save_warns_on_unchanged_invalid_bgp_max_hop() -> None:
+    findings = judge_save(
+        "profile",
+        _bgp_with_hop("--2"),
+        _bgp_with_hop("--2", local_ip="10.1.1.2"),
+    )
+    assert [
+        finding.severity
+        for finding in findings
+        if finding.rule == "invalid_bgp_max_hop"
+    ] == ["warning"]
+    assert all(finding.severity != "refusal" for finding in findings)
+
+
+@pytest.mark.parametrize(
+    ("hops", "expected"),
+    [
+        (" 02 ", ()),
+        ("٢", ()),
+        ("-2", ("multihop_with_local_ip",)),
+        ("1", ("multihop_with_local_ip",)),
+    ],
+)
+def test_judge_save_preserves_bgp_max_hop_bound(
+    hops: str, expected: tuple[str, ...]
+) -> None:
+    findings = judge_save("profile", _bgp_with_hop("2"), _bgp_with_hop(hops))
+    assert (
+        tuple(finding.rule for finding in findings if finding.severity == "refusal")
+        == expected
+    )

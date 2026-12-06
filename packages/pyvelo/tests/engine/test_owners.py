@@ -473,6 +473,7 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "zero_route_not_advertised": "two fields and a literal",
     "access_port_one_vlan": "bound depends on a tag; one rule",
     "radius_needs_global_authentication": "distant places of one unit",
+    "invalid_bgp_max_hop": "uses the same integer parser as multihop",
     "multihop_with_local_ip": "a bound under a condition; one rule",
     "netflow_enabled_needs_collector": "non-empty condition",
     "interconnect_needs_hub_and_no_dynamic": "three fields across two objects",

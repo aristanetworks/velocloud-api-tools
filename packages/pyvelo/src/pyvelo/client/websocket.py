@@ -50,6 +50,10 @@ _SEND_INTERVAL = 0.1  # minimum seconds between outgoing messages
 _Key = tuple[str] | tuple[str, uuid.UUID | str] | tuple[str, uuid.UUID | str, str]
 
 
+class _DuplicatePendingError(VcoWebSocketError):
+    """The correlation key already belongs to another request."""
+
+
 class PendingDiagnostic[T]:
     """Awaitable wrapper around a diagnostic request future.
 
@@ -72,15 +76,15 @@ class PendingDiagnostic[T]:
         context: T,
         timeout: float,
         max_retries: int,
-        _on_timeout: Callable[[], object],
+        _release: Callable[[asyncio.Future[dict[str, Any]]], None],
         _resubmit: (
             Callable[[], Coroutine[Any, Any, asyncio.Future[dict[str, Any]]]] | None
         ),
     ) -> None:
         """A wait of *timeout* seconds for *future*: *test*'s result on *logical_id*.
 
-        ``submit_diagnostic`` passes *_on_timeout*, which forgets the request after
-        a timeout, and *_resubmit*, which sends it again for each of the
+        ``submit_diagnostic`` passes *_release*, which forgets the request after
+        the wait ends, and *_resubmit*, which sends it again for each of the
         *max_retries*.
         """
         self._future: asyncio.Future[dict[str, Any]] = future
@@ -89,7 +93,7 @@ class PendingDiagnostic[T]:
         self.context: T = context
         self._timeout: float = timeout
         self._max_retries: int = max_retries
-        self._on_timeout: Callable[[], object] = _on_timeout
+        self._release: Callable[[asyncio.Future[dict[str, Any]]], None] = _release
         self._resubmit: (
             Callable[[], Coroutine[Any, Any, asyncio.Future[dict[str, Any]]]] | None
         ) = _resubmit
@@ -103,9 +107,11 @@ class PendingDiagnostic[T]:
         future = self._future
         for attempt in range(1 + self._max_retries):
             try:
-                return await asyncio.wait_for(future, timeout=self._timeout)
+                try:
+                    return await asyncio.wait_for(future, timeout=self._timeout)
+                finally:
+                    self._release(future)
             except TimeoutError:
-                self._on_timeout()
                 if attempt < self._max_retries and self._resubmit is not None:
                     logger.warning(
                         "Diagnostic %s on %s timed out (attempt %d), retrying",
@@ -120,7 +126,7 @@ class PendingDiagnostic[T]:
                     f"diagnostic {self.test} on {self.logical_id}",
                     timeout=self._timeout,
                 ) from None
-            except VcoWebSocketValidationError:
+            except (VcoWebSocketValidationError, _DuplicatePendingError):
                 raise
             except VcoWebSocketError as exc:
                 if attempt < self._max_retries and self._resubmit is not None:
@@ -383,11 +389,13 @@ class VcoWebSocket:
                     else VcoWebSocketError(f"VCO {code}: {detail}")
                 )
                 logger.error("VCO protocol error: %s", err)
-                for key in reversed(self._recent_sends):
+                for key in reversed(tuple(self._recent_sends)):
                     future = self._pending.pop(key, None)
-                    if future is not None and not future.done():
+                    if future is None:
+                        continue
+                    self._discard_send(key)
+                    if not future.done():
                         future.set_exception(err)
-                        self._discard_send(key)
                         return
                 logger.warning(
                     "Protocol error with no pending future to attribute: %s", err
@@ -429,10 +437,12 @@ class VcoWebSocket:
 
         for key in candidates:
             future = self._pending.pop(key, None)
-            if future is not None and not future.done():
+            if future is None:
+                continue
+            self._discard_send(key)
+            if not future.done():
                 logger.debug("Dispatched to future: key=%s", key)
                 future.set_result(data)
-                self._discard_send(key)
                 return
 
         logger.warning(
@@ -498,17 +508,13 @@ class VcoWebSocket:
         """Create a future, register it, send the message, and await."""
         logger.info("Request: action=%s key=%s timeout=%.1fs", action, key, timeout)
 
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[dict[str, Any]] = loop.create_future()
-        self._pending[key] = future
-        self._recent_sends.append(key)
-
         try:
-            await self._send(action, data, dest=dest)
-            result = await asyncio.wait_for(future, timeout=timeout)
+            future = await self._register_and_send(action, data, key, dest=dest)
+            try:
+                result = await asyncio.wait_for(future, timeout=timeout)
+            finally:
+                self._release_pending(key, future)
         except TimeoutError:
-            self._pending.pop(key, None)
-            self._discard_send(key)
             logger.error(  # noqa: TRY400 (the timeout is raised on below; its traceback adds nothing)
                 "Timeout after %.1fs waiting for %s (key=%s, pending=%s)",
                 timeout,
@@ -521,10 +527,6 @@ class VcoWebSocket:
                 f"(key={key})",
                 timeout=timeout,
             ) from None
-        except Exception:
-            self._pending.pop(key, None)
-            self._discard_send(key)
-            raise
         logger.info("Response received: action=%s key=%s", action, key)
         return result
 
@@ -601,7 +603,7 @@ class VcoWebSocket:
                     timeout=timeout,
                     dest=str(logical_id),
                 )
-            except VcoWebSocketValidationError:
+            except (VcoWebSocketValidationError, _DuplicatePendingError):
                 raise
             except VcoWebSocketError as exc:
                 if attempt >= max_retries:
@@ -660,14 +662,17 @@ class VcoWebSocket:
         """
         data = self._diagnostic_data(logical_id, test, parameters, resformat)
         key: _Key = ("runDiagnostics", logical_id, test)
-        future = await self._submit_send(key, data, dest=str(logical_id))
+        future = await self._register_and_send(
+            "runDiagnostics", data, key, dest=str(logical_id)
+        )
 
         async def resubmit() -> asyncio.Future[dict[str, Any]]:
-            return await self._submit_send(key, data, dest=str(logical_id))
+            return await self._register_and_send(
+                "runDiagnostics", data, key, dest=str(logical_id)
+            )
 
-        def on_timeout() -> None:
-            self._pending.pop(key, None)
-            self._discard_send(key)
+        def release(owned: asyncio.Future[dict[str, Any]]) -> None:
+            self._release_pending(key, owned)
 
         if context is None:
             return PendingDiagnostic(
@@ -677,7 +682,7 @@ class VcoWebSocket:
                 context=None,
                 timeout=timeout,
                 max_retries=max_retries,
-                _on_timeout=on_timeout,
+                _release=release,
                 _resubmit=resubmit if max_retries else None,
             )
 
@@ -688,7 +693,7 @@ class VcoWebSocket:
             context=context,
             timeout=timeout,
             max_retries=max_retries,
-            _on_timeout=on_timeout,
+            _release=release,
             _resubmit=resubmit if max_retries else None,
         )
 
@@ -722,20 +727,35 @@ class VcoWebSocket:
         )
         return [GwRouteTableEntry(**entry) for entry in response.get("result", [])]
 
-    async def _submit_send(
+    def _release_pending(
+        self, key: _Key, future: asyncio.Future[dict[str, Any]]
+    ) -> None:
+        if self._pending.get(key) is future:
+            del self._pending[key]
+            self._discard_send(key)
+            future.cancel()
+
+    async def _register_and_send(
         self,
-        key: _Key,
+        action: str,
         data: dict[str, Any],
+        key: _Key,
         *,
         dest: str,
     ) -> asyncio.Future[dict[str, Any]]:
         """Register a future for *key*, send the message, and return the future."""
-        existing = self._pending.get(key)
-        if existing is not None and not existing.done():
-            raise VcoWebSocketError(f"Diagnostic already pending for key {key}")
+        if key in self._pending:
+            raise _DuplicatePendingError(f"Diagnostic already pending for key {key}")
         loop = asyncio.get_running_loop()
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[key] = future
         self._recent_sends.append(key)
-        await self._send("runDiagnostics", data, dest=dest)
+        try:
+            await self._send(action, data, dest=dest)
+        except BaseException:
+            self._release_pending(key, future)
+            # The reader can fail the future while the transport send is pending.
+            if future.done() and not future.cancelled():
+                _ = future.exception()
+            raise
         return future

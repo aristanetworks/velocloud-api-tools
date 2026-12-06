@@ -322,15 +322,18 @@ async def test_a_replanned_save_of_changed_secrets_matches_the_held_plan(
     assert result.ok, (result.failed, result.lost)
 
 
-async def test_a_server_changed_behind_a_secret_save_is_a_changed_plan(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("field", ["servers", "description"])
+async def test_object_drift_during_secret_rotation_changes_the_plan(
+    monkeypatch: pytest.MonkeyPatch, field: str
 ) -> None:
     client = with_authentication_rows()
     fresh_ciphertext_on_each_read(client, monkeypatch)
     planned = await plan_new_secrets(client)
-    service_row(client, "tac-1")["data"]["servers"] = [
-        {"server": "10.0.0.7", "port": 49}
-    ]
+    row = service_row(client, "tac-1")
+    if field == "servers":
+        row["data"]["servers"] = [{"server": "10.0.0.7", "port": 49}]
+    else:
+        row["description"] = "Updated concurrently"
     with pytest.raises(PlanChanged) as raised:
         _ = await send_save(client, planned)
     assert [f.data["unit"] for f in raised.value.findings] == ["services.tacacs[tac-1]"]

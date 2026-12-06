@@ -134,8 +134,12 @@ def _whole(value: Json) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
-        return int(value)
+    if isinstance(value, str) and value.strip().removeprefix("-").isdecimal():
+        try:
+            return int(value)
+        except ValueError:
+            # Python can limit the number of digits accepted by int().
+            return None
     return None
 
 
@@ -203,6 +207,12 @@ def radius_needs_global_authentication(root: Json) -> Broken:
         return ()
     users = _radius_users(root)
     return (("radius_needs_global_authentication", {"users": users}),) if users else ()
+
+
+def invalid_bgp_max_hop(value: Json) -> Broken:
+    if _whole(value) is not None:
+        return ()
+    return (("invalid_bgp_max_hop", {"value": value}),)
 
 
 def multihop_with_local_ip(neighbour: Json) -> Broken:

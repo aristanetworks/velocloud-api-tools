@@ -10,12 +10,14 @@ files.
 import asyncio
 import json
 import re
+import tempfile
 from collections.abc import AsyncGenerator, Callable, Sequence
-from contextlib import aclosing
+from contextlib import aclosing, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self, cast
+from typing import Any, ClassVar, Literal, Protocol, Self, cast
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -84,35 +86,91 @@ ExchangeHook = Callable[[Exchange], None]
 _UNSAFE = re.compile(r"[^\w.-]+")
 
 
+# These operations carry credentials, configuration modules, service data, or
+# embedded reference data whose shape is not guaranteed at the wire boundary.
+_SENSITIVE_METHOD = re.compile(
+    r"configuration/(?:.*Configuration.*|cloneEnterpriseTemplate)"
+    r"|enterprise/(?:.*Configuration.*|.*Enterprise(?:Network)?Service.*"
+    r"|.*EnterpriseProperty|decodeEnterpriseKey|getApiTokens|getSecurityObjects)"
+    r"|edge/(?:getEdgeConfigurationStack|getEdgeConfigurationModules"
+    r"|getEdgeCertificates|edgeProvision"
+    r"|(?:enable|disable)EdgeFor.*)"
+    r"|enterprise/(?:enable|disable)ClusterFor.*"
+    r"|enterpriseProxy/getEnterpriseProxy(?:Property|EnterprisesWithProperty"
+    r"|Configurations|Services|OperatorProfiles)"
+    r"|network/(?:getApiTokens|getNetworkConfigurations)"
+    r"|pki/.*",
+    re.IGNORECASE,
+)
+_SENSITIVE_FIELD = re.compile(
+    r".*(?:password|passphrase|secret|credential|token|privatekey|authorization).*"
+    r"|(?:key|psk|presharedkey|accesskey|ispkey|activationkey|simpin|community"
+    r"|communitylist|cookie|setcookie|nextpagelink|draftdata"
+    # Expanded configuration and reference subtrees are opaque in edge inventory.
+    r"|configuration|configurations|configurationwithmodules|edgespecificdata|refs)",
+)
+_REDACTED = "[REDACTED]"
+
+
+def _redact_dump_fields(body: object) -> object:
+    if isinstance(body, dict):
+        return {
+            key: _REDACTED
+            if _SENSITIVE_FIELD.fullmatch(re.sub(r"[^a-z0-9]", "", key.lower()))
+            else _redact_dump_fields(value)
+            for key, value in body.items()
+        }
+    if isinstance(body, list):
+        return [_redact_dump_fields(item) for item in body]
+    return body
+
+
+def _write_private_dump(path: Path, body: object) -> None:
+    # Create with mode 0600 on POSIX and publish by replacement. Existing
+    # paths, including symlinks, cannot affect the new file's permissions.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(body, output, indent=2)
+        _ = temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def make_file_dump_hook(dump_dir: Path) -> ExchangeHook:
-    """Return an :data:`ExchangeHook` that writes JSON files to *dump_dir*.
+    """Write redacted JSON request and response files for each exchange.
 
-    Files are organized as ``<index>_<method>_req.json`` and
-    ``<index>_<method>_resp.json``.
+    Files are organized as <index>_<method>_req.json and
+    <index>_<method>_resp.json. Secret-bearing endpoints and opaque
+    payloads are recorded with metadata only. Files are owner-only on POSIX.
     """
-
-    def _write_request(path: Path, body: object) -> None:
-        if body is None:
-            return
-        if isinstance(body, (dict, list)):
-            _ = path.write_text(json.dumps(body, indent=2), encoding="utf-8")
-        elif isinstance(body, bytes):
-            _ = path.write_bytes(body)
-        else:
-            _ = path.write_text(str(body), encoding="utf-8")
-
-    def _write_response(path: Path, response: httpx.Response) -> None:
-        try:
-            body = cast("object", response.json())
-        except ValueError:
-            _ = path.write_bytes(response.content)
-        else:
-            _ = path.write_text(json.dumps(body, indent=2), encoding="utf-8")
 
     def _write(exchange: Exchange) -> None:
         stem = f"{exchange.index:04d}_{_UNSAFE.sub('_', exchange.method)}"
-        _write_request(dump_dir / f"{stem}_req.json", exchange.request_body)
-        _write_response(dump_dir / f"{stem}_resp.json", exchange.response)
+        sensitive = _SENSITIVE_METHOD.fullmatch(exchange.method) is not None
+        request = exchange.request_body
+        if request is not None:
+            request_dump = (
+                _redact_dump_fields(request)
+                if not sensitive and isinstance(request, (dict, list))
+                else {"method": exchange.method, "body": _REDACTED}
+            )
+            _write_private_dump(dump_dir / f"{stem}_req.json", request_dump)
+
+        response_dump: object = {
+            "status": exchange.response.status_code,
+            "body": _REDACTED,
+        }
+        if not sensitive:
+            with suppress(ValueError):
+                parsed = cast("object", exchange.response.json())
+                if isinstance(parsed, (dict, list)):
+                    response_dump = _redact_dump_fields(parsed)
+        _write_private_dump(dump_dir / f"{stem}_resp.json", response_dump)
 
     return _write
 
@@ -177,6 +235,9 @@ class VcoClientProtocol(
     _timeout: float = 60.0
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
+    _portal_result_type: ClassVar[ContextVar[type | None]] = ContextVar(
+        "portal_result_type", default=None
+    )
     _ws_cache: Any = None
     _ws_cleanup_tasks: set[asyncio.Task[None]]
 
@@ -229,12 +290,12 @@ class VcoClientProtocol(
         ``<index>_<method>_resp.json``.
         """
         path = Path(dump_dir)
-        path.mkdir(parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.on_exchange(make_file_dump_hook(path))
 
     def _notify_exchange(
         self,
-        content: str,
+        content: str | None,
         response: httpx.Response,
         *,
         result_type: type | None = None,
@@ -244,12 +305,12 @@ class VcoClientProtocol(
             return
 
         method = "unknown"
-        req_body: Any = None
-        try:
-            req_body = json.loads(content)
-            method = req_body.get("method", method)
-        except (json.JSONDecodeError, AttributeError):
-            req_body = content
+        req_body: Any = content
+        if content is not None:
+            with suppress(json.JSONDecodeError):
+                req_body = json.loads(content)
+            if isinstance(req_body, dict) and isinstance(req_body.get("method"), str):
+                method = req_body["method"]
 
         idx = self._request_index
         self._request_index += 1
@@ -257,8 +318,9 @@ class VcoClientProtocol(
             Exchange(idx, method, req_body, response, result_type, validation_error)
         )
 
-    @staticmethod
-    def _check_http_status(response: httpx.Response) -> None:
+    def _check_http_status(
+        self, response: httpx.Response, content: str, result_type: type
+    ) -> None:
         """Raise :class:`VcoHttpError` for non-2xx responses.
 
         Called by portal methods before JSON parsing so that HTML error
@@ -266,6 +328,7 @@ class VcoClientProtocol(
         Pydantic ``ValidationError``s.
         """
         if not response.is_success:
+            self._notify_exchange(content, response, result_type=result_type)
             raise VcoHttpError(response.status_code, response.text)
 
     def _check_rpc_result[T](self, method: str, response: JsonRpcResponse[T]) -> T:
@@ -315,6 +378,17 @@ class VcoClientProtocol(
             raise ValueError(f"Unsupported HTTP method: {method}")
         return response
 
+    async def _send_portal_request(
+        self, content: str, result_type: type
+    ) -> httpx.Response:
+        # Carry the expected type through the existing transport override. It is
+        # only needed there if a retry exhausts before validation can run.
+        token = self._portal_result_type.set(result_type)
+        try:
+            return await self._send_request("POST", "/portal/", content=content)
+        finally:
+            self._portal_result_type.reset(token)
+
     # -- Portal methods -----------------------------------------------------
 
     async def portal_paginated[T: BaseModel](
@@ -332,20 +406,24 @@ class VcoClientProtocol(
         more = True
         request.record_page_cursor(None)
         page_request = request.model_copy()
+        visited: set[str] = set()
 
         page_type = PaginatedResult[item_type]
         response_type = JsonRpcResponse[page_type]
 
         while more:
+            cursor = page_request.next_page_link
+            if isinstance(cursor, str):
+                if cursor in visited:
+                    raise VcoOperationError(
+                        method, "Response repeated continuation cursor"
+                    )
+                visited.add(cursor)
             rpc_request = JsonRpcRequest(method=method, params=page_request)
             content = rpc_request.model_dump_json(by_alias=True)
-            response = await self._send_request(
-                "POST",
-                "/portal/",
-                content=content,
-            )
+            response = await self._send_portal_request(content, item_type)
 
-            self._check_http_status(response)
+            self._check_http_status(response, content, item_type)
             try:
                 validated_response = response_type.model_validate_json(response.content)
             except ValidationError as exc:
@@ -387,13 +465,9 @@ class VcoClientProtocol(
         """
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
-        response = await self._send_request(
-            "POST",
-            "/portal/",
-            content=content,
-        )
+        response = await self._send_portal_request(content, result_type)
 
-        self._check_http_status(response)
+        self._check_http_status(response, content, result_type)
         response_type = JsonRpcResponse[result_type]
 
         try:
@@ -424,13 +498,9 @@ class VcoClientProtocol(
         """
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
-        response = await self._send_request(
-            "POST",
-            "/portal/",
-            content=content,
-        )
+        response = await self._send_portal_request(content, item_type)
 
-        self._check_http_status(response)
+        self._check_http_status(response, content, item_type)
 
         # Try bare list first, fall back to paginated envelope on structural mismatch.
         try:
