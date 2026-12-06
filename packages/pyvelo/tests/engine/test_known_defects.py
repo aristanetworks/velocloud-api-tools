@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import pytest
 from pyvelo.client.models.configuration import (
@@ -17,9 +17,8 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Absent, Json, copy_json
-from pyvelo.engine.pairing import value_at
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
+from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.paths import AtStep, FieldStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
@@ -28,10 +27,6 @@ from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
-from .test_three_way import _three_way  # pyright: ignore[reportPrivateUsage]
-
-if TYPE_CHECKING:
-    from .strategies import ThreeWayCase
 
 _RULE: Json = {
     "type": "source",
@@ -369,60 +364,3 @@ def test_a_static_route_with_a_text_prefix_added_by_its_key_changes_nothing_else
     held = target(DS, compose(DS, first, second), s, ctx=Context(scope))
     between = target(DS, first, s, ctx=Context(scope))
     assert c8d_outside(DS, scope, (first, second), (s, between, held)) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a three-way fault, atypical: on an edge with no profile, a stored "
-        "segments edgeDirect without an override key is read as inheriting, so a "
-        "three-way that leaves it out sends no removals of its providers; the "
-        "three-way law leaves this shape out"
-    ),
-)
-def test_a_three_way_leaving_out_an_inheriting_edge_direct_removes_its_providers() -> (
-    None
-):
-    scope = Scope("edge", "deviceSettings")
-    provider = "00000000-0000-0000-0000-0000000013a5"
-    segment = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-    now = cast(
-        "Json",
-        {
-            "segments": [
-                {
-                    "segment": segment,
-                    "edgeDirect": {
-                        "providers": [{"config": {}, "logicalId": provider}]
-                    },
-                }
-            ]
-        },
-    )
-    named = {"name": "Global Segment", "type_": "REGULAR", "segment_id": 0}
-    stated_provider = {"config": {}, "logical_id": provider}
-    before = cast(
-        "Json",
-        {
-            "segments": [
-                {
-                    "segment": named,
-                    "edge_direct": {"providers": [stated_provider], "override": False},
-                }
-            ]
-        },
-    )
-    after = cast("Json", {"lan": {"networks": []}})
-    case: ThreeWayCase = (DS, Context(scope, names=LOOKUP), before, after, now, False)
-    gone = Path(
-        (
-            FieldStep("segments"),
-            ItemStep("Global Segment"),
-            FieldStep("edgeDirect"),
-            FieldStep("providers"),
-            ItemStep(provider),
-        )
-    )
-    payload = _three_way(case).payload
-    assert isinstance(value_at(DS, payload, gone, scope=scope), Absent)

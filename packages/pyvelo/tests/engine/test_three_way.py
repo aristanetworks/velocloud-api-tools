@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 from hypothesis import assume, event, example, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine import layers, pairing
+from pyvelo.engine import pairing
 from pyvelo.engine.change import Change, three_way
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep, RowIds, plan_row
@@ -202,6 +202,60 @@ def test_omitting_netflow_after_saving_an_empty_collector_list_hands_it_back() -
 
     assert second.payload == raw
     assert effective(DEVICE, second.payload, profile, "edge840").value == profile
+
+
+_EDGE_DIRECT_PROVIDER = "00000000-0000-0000-0000-0000000013a5"
+_EDGE_DIRECT_STORED: dict[str, Json] = {
+    "segments": [
+        {
+            **GLOBAL,
+            "edgeDirect": {
+                "providers": [{"config": {}, "logicalId": _EDGE_DIRECT_PROVIDER}]
+            },
+        }
+    ]
+}
+_EDGE_DIRECT_BEFORE: Json = {
+    "segments": [
+        {
+            "segment": {"name": "Global Segment", "type_": "REGULAR", "segment_id": 0},
+            "edge_direct": {
+                "providers": [{"config": {}, "logical_id": _EDGE_DIRECT_PROVIDER}],
+                "override": False,
+            },
+        }
+    ]
+}
+_EDGE_DIRECT_AFTER: Json = {"lan": {"networks": []}}
+
+
+def test_leaving_out_an_inheriting_edge_section_with_no_profile_is_refused() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+    with pytest.raises(DocumentError) as raised:
+        _ = three_way(
+            DEVICE,
+            _EDGE_DIRECT_BEFORE,
+            _EDGE_DIRECT_AFTER,
+            _EDGE_DIRECT_STORED,
+            ctx=ctx,
+        )
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.path == Path(
+        (FieldStep("segments"), ItemStep("Global Segment"), FieldStep("edgeDirect"))
+    )
+
+
+def test_leaving_out_an_inheriting_edge_section_keeps_what_the_profile_runs() -> None:
+    ctx = Context(
+        Scope("edge", "deviceSettings"), profile=_EDGE_DIRECT_STORED, names=LOOKUP
+    )
+    change = three_way(
+        DEVICE, _EDGE_DIRECT_BEFORE, _EDGE_DIRECT_AFTER, _EDGE_DIRECT_STORED, ctx=ctx
+    )
+    assert change.payload == {
+        **_EDGE_DIRECT_STORED,
+        "lan": {"networks": [], "interfaces": []},
+    }
 
 
 @pytest.mark.parametrize("empty", [{}, []], ids=["objects", "lists"])
@@ -1071,34 +1125,10 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
     if kept:
         event("a segment entry the after leaves out")
     for path in removed:
-        if _under_an_inheriting_object(case, path):
-            event("an item under an inheriting object on an edge without a profile")
-            continue
         assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
     for path in kept:
         held = value_at(root, payload, path, scope=ctx.scope)
         assert not isinstance(held, Absent), path
-
-
-def _under_an_inheriting_object(case: ThreeWayCase, path: Path) -> bool:
-    root, ctx, _, _, now, _ = case
-    scope = ctx.scope
-    if scope.layer != "edge" or not isinstance(ctx.profile, Absent):
-        return False
-    for size in range(1, len(path.steps)):
-        above = Path(path.steps[:size])
-        place = place_at(root, now, above, scope)
-        if place is None or place.field is None:
-            continue
-        held = value_at(root, now, above, scope=scope)
-        if (
-            layers.flag_key(place.field) is not None
-            and layers.inherits_here(place.field, scope)
-            and is_dict(held)
-            and not layers.runs_local(place.field, held)
-        ):
-            return True
-    return False
 
 
 def _under(path: Path, above: Path) -> bool:
