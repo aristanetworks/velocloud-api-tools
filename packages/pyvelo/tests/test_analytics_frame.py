@@ -295,7 +295,7 @@ class TestOtherBucketFiltering:
         assert 1448 in names
         assert "other" not in names
 
-    def test_denormalize_timeseries_drops_other(self) -> None:
+    def test_denormalize_timeseries_preserves_group_names(self) -> None:
         items = [
             {
                 "name": "app1",
@@ -321,6 +321,4 @@ class TestOtherBucketFiltering:
             },
         ]
         frame = denormalize_timeseries(items, "name")
-        names = {r["name"] for r in frame}
-        assert "app1" in names
-        assert "other" not in names
+        assert [row["name"] for row in frame] == ["app1", "app1", "other", "other"]

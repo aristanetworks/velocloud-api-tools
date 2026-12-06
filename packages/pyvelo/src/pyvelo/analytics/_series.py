@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import polars as pl
 from pydantic import MISSING
 
-from pyvelo.analytics._helpers import get_field, is_other_bucket
+from pyvelo.analytics._helpers import get_field
 from pyvelo.analytics.frame import MetricFrame
 
 if TYPE_CHECKING:
@@ -58,9 +58,8 @@ def denormalize_timeseries(
     def groups() -> Iterator[_SeriesGroup]:
         for item in items:
             name = get_field(item, group_field)
-            if not is_other_bucket(name):
-                series = get_field(item, timeseries_field) or ()
-                yield (name,), _read_series(series)
+            series = get_field(item, timeseries_field) or ()
+            yield (name,), _read_series(series)
 
     return _series_frame([group_key], groups())
 

@@ -31,6 +31,7 @@ from pyvelo.analytics._flow import (
 from pyvelo.analytics._flow import (
     get_edge_flow_series as _flow_series,
 )
+from pyvelo.analytics._flow import is_grouped_flow_bucket
 from pyvelo.analytics._health import (
     get_edge_health_metrics as _health_metrics,
 )
@@ -254,7 +255,9 @@ class Analytics:
             result = await self._client.get_enterprise_flow_metrics(request)
         except VcoEmptyResultError:
             return MetricFrame(columns=cols, rows=[])
-        return items_to_frame(result, cols)
+        return items_to_frame(
+            [item for item in result if not is_grouped_flow_bucket(item)], cols
+        )
 
     # -----------------------------------------------------------------------
     # Group 3: Edge Link (keep separate)
