@@ -593,3 +593,24 @@ def test_a_dropped_move_of_a_segment_loses_the_edits_beneath_it() -> None:
     without_add = apply(DS, edits[1:], held, PROFILE_DS)
     found = check(DS, edits, sent, without_add, PROFILE_DS)
     assert (found.held, found.lost) == (edits[1:], edits[:1])
+
+
+def test_a_rule_given_another_id_leaves_a_vco_change_to_another_rule_reported() -> None:
+    mail = built_rule({"name": "Mail", "match": {"appid": 9}, "ruleLogicalId": "m"})
+    web: dict[str, Json] = {"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}
+    held = qos(built_rule(web), mail)
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"}), mail
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    assert [type(edit) for edit in edits] == [Remove, Add]
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = copy_json(sent)
+    match = _at(stored, "segments", 0, "rules", 1, "match")
+    assert is_dict(match)
+    match["appid"] = 10
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert (found.held, found.lost) == (edits, ())
+    assert [change.path.steps[-3:] for change in found.server] == [
+        (ItemStep("Mail"), FieldStep("match"), FieldStep("appid"))
+    ]

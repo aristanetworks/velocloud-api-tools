@@ -217,20 +217,22 @@ class _Places:
                 pass
         return None
 
+    def item_of(self, edit: Edit) -> Path | None:
+        """The keyed item an Add or a Remove reaches, by its key."""
+        listing = _list_of(edit)
+        if listing is None or not isinstance(edit, Add | Remove):
+            return None
+        place = self.locator.place_at(listing)
+        if place is None or not isinstance(place.node, List):
+            return None
+        key = key_of(place, edit.item, self.scope)
+        return None if key is None else listing.child(ItemStep(key))
+
     def replaced(self, edits: Sequence[Edit]) -> set[Path]:
-        """The lists where one item is removed and an item of its key added."""
-        adds = [edit for edit in edits if isinstance(edit, Add)]
-        found: set[Path] = set()
-        for edit in edits:
-            if not isinstance(edit, Remove):
-                continue
-            listing = Path(edit.path.steps[:-1])
-            if any(
-                add.path == listing and self.alike(listing, edit.item, add.item)
-                for add in adds
-            ):
-                found.add(listing)
-        return found
+        """The items one write removes and adds again under the same key."""
+        added = {self.item_of(edit) for edit in edits if isinstance(edit, Add)}
+        removed = {self.item_of(edit) for edit in edits if isinstance(edit, Remove)}
+        return {item for item in added & removed if item is not None}
 
     def concerns(self, change: Edit) -> Path:
         """The path a change reaches: a keyed item's own place for an Add."""
@@ -324,11 +326,9 @@ def _settled(places: _Places, changes: Sequence[Edit]) -> list[Edit]:
     return settled
 
 
-def _replacing(edit: Edit, replaced: set[Path]) -> Path | None:
-    listing = _list_of(edit)
-    if isinstance(edit, Add | Remove) and listing in replaced:
-        return listing
-    return None
+def _replacing(places: _Places, edit: Edit, replaced: set[Path]) -> Path | None:
+    item = places.item_of(edit)
+    return item if item in replaced else None
 
 
 def _shifted(edit: Edit, groups: set[Path]) -> Path | None:
@@ -417,7 +417,9 @@ def check(
     answer = _Places(root, stored, scope)
     restated = _followed(places, answer, edits)
     replaced = places.replaced(restated)
-    whole = [places.unkeyed(edit) or _replacing(edit, replaced) for edit in restated]
+    whole = [
+        places.unkeyed(edit) or _replacing(places, edit, replaced) for edit in restated
+    ]
     groups = {listing for listing in whole if listing is not None}
     lists = [
         listing if listing is not None else _shifted(edit, groups)
