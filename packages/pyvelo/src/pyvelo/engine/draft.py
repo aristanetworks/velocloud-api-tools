@@ -17,7 +17,7 @@ from pyvelo.engine.diff import (
     diff_at,
     differs,
 )
-from pyvelo.engine.grammar import check_written, selector_step
+from pyvelo.engine.grammar import check_written, is_exact, selector_step
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -744,8 +744,31 @@ class _Unit:
     def read_back(self, at: At, place: Place, after: Value) -> Value:
         """*after* at the field *place* as its document reads over the stored JSON."""
         step = FieldStep(cast("Field", place.field).wire)
+        exact = self.in_exact_object(at, place, after)
+        if exact is not None:
+            return exact[0]
         profile = profile_counterpart(at.place, at.profile(), step, None, at.scope)
         return self.stated(at.place, place, after, profile, pinned=False)
+
+    def in_exact_object(
+        self, at: At, place: Place, after: Value
+    ) -> tuple[Value] | None:
+        """*after* as the exact statement of the object holding the field reads it."""
+        parent = at.place
+        stored, working = self.stored_at(parent.path), self.json_at(parent.path)
+        if parent.field is None or not is_dict(stored) or not is_dict(working):
+            return None
+        wire = cast("Field", place.field).wire
+        if not any(k != wire and k not in working for k in stored):
+            return None
+        held = {k: v for k, v in working.items() if k != wire}
+        if not isinstance(after, Absent):
+            held[wire] = after
+        stated = written_value(parent, stored, held, self.unit.scope)
+        if isinstance(stated, Absent) or not is_exact(stated):
+            return None
+        read = read_field(parent, stated, stored, at.profile(), self.ctx)
+        return (read.get(wire, ABSENT) if is_dict(read) else ABSENT,)
 
     def stated(
         self, parent: Place, place: Place, after: Value, profile: Value, *, pinned: bool

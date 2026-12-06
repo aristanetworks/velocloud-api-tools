@@ -597,3 +597,34 @@ def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin(
     )
     assert len(other_pins) == int(bool(sibling_pin))
     c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, profile)
+
+
+def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> None:
+    routed: Json = {"name": "GE3", "addressing": {"type": "PPPOE", "username": "u"}}
+    raw: Json = {
+        "segments": [{"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}}],
+        "models": {"edge500": {"routedInterfaces": [routed]}},
+    }
+    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, d):
+        ge3 = items(ds.models["edge500"].routed_interfaces)["GE3"]
+        del ge3.addressing
+        ge3.addressing.type_ = "PPPOE"
+        del ge3.addressing.type_
+    reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)
+
+
+def test_a_removal_two_levels_inside_a_removed_object_reads_back_in_its_form() -> None:
+    multicast: Json = {"pim": {"enabled": True}, "pimHelloTimerSeconds": 5}
+    raw: Json = {
+        "segments": [{"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}}],
+        "models": {
+            "edge500": {"routedInterfaces": [{"name": "GE3", "multicast": multicast}]}
+        },
+    }
+    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, d):
+        ge3 = items(ds.models["edge500"].routed_interfaces)["GE3"]
+        del ge3.multicast
+        ge3.multicast.pim.enabled = True
+        ge3.multicast.pim.enabled = False
+        del ge3.multicast.pim.enabled
+    reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)

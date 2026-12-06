@@ -31,7 +31,6 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
-from pyvelo.engine.views import items
 
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
     blank_new_ids,
@@ -704,27 +703,6 @@ def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
     with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile) as (fw, d):
         _ = fw.services.localize()
     reads_back(d, UnitKey("firewall", "edge"), FirewallData[Edge], raw, profile)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="same configuration, another form: after an object is removed and the "
-    "writer states it exactly, a later removal inside it reads as absent where the "
-    "draft holds the default it reads as at its own place",
-)
-def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> None:
-    routed: Json = {"name": "GE3", "addressing": {"type": "PPPOE", "username": "u"}}
-    raw: Json = {
-        "segments": [_seg(0)],
-        "models": {"edge500": {"routedInterfaces": [routed]}},
-    }
-    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, d):
-        ge3 = items(ds.models["edge500"].routed_interfaces)["GE3"]
-        del ge3.addressing
-        ge3.addressing.type_ = "PPPOE"
-        del ge3.addressing.type_
-    reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)
 
 
 @pytest.mark.xfail(
