@@ -162,17 +162,28 @@ class EdgeDirectTunnel(VcoModel):
     ] = MISSING
 
 
+_NO_SITE_RESET = rules.ResetOnRemove(
+    replacement="state a replacement or delete the site"
+)
+
+
 class EdgeDirectSiteData(VcoModel):
-    enabled: bool = True
-    link_internal_logical_id: uuid.UUID
-    interface_logical_name: str | MISSING = MISSING
-    use_custom_source_ip: bool | MISSING = MISSING
-    custom_source_ip: str | MISSING = MISSING
-    inner_cidr_ip: str | MISSING = MISSING
-    inner_cidr_prefix: int | MISSING = MISSING
-    primary_tunnel: EdgeDirectTunnel = Field(default_factory=EdgeDirectTunnel)
-    backup_tunnel: EdgeDirectTunnel | MISSING = MISSING
-    max_tunnels_per_ike_identity: int | MISSING = MISSING
+    enabled: Annotated[bool, rules.ResetOnRemove(json=True)] = True
+    link_internal_logical_id: Annotated[uuid.UUID, _NO_SITE_RESET]
+    interface_logical_name: Annotated[str | MISSING, _NO_SITE_RESET] = MISSING
+    use_custom_source_ip: Annotated[bool | MISSING, rules.ResetOnRemove(json=False)] = (
+        MISSING
+    )
+    custom_source_ip: Annotated[str | MISSING, rules.ResetOnRemove("")] = MISSING
+    inner_cidr_ip: Annotated[str | MISSING, _NO_SITE_RESET] = MISSING
+    inner_cidr_prefix: Annotated[int | MISSING, _NO_SITE_RESET] = MISSING
+    primary_tunnel: Annotated[EdgeDirectTunnel, _NO_SITE_RESET] = Field(
+        default_factory=EdgeDirectTunnel
+    )
+    backup_tunnel: Annotated[EdgeDirectTunnel | MISSING, _NO_SITE_RESET] = MISSING
+    max_tunnels_per_ike_identity: Annotated[int | MISSING, rules.ResetOnRemove(1)] = (
+        MISSING
+    )
 
 
 class EdgeDirectSite(VcoModel):

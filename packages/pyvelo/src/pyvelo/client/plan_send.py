@@ -7,6 +7,15 @@ from typing import Any, Final, Literal, cast
 import httpx
 from pydantic import MISSING, ValidationError
 
+from pyvelo.client.edge_direct_sites import (
+    AssignedSite,
+    SiteWrite,
+    carry_site_ids,
+    is_site_edit,
+    module_without_sites,
+    retained_assignments,
+    verification_unavailable,
+)
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import (
@@ -208,6 +217,7 @@ class Sent:
     step: SaveStep
     answer: Json = field(repr=False)
     checked: Checked | None
+    verification: tuple[Finding, ...] = field(default=(), kw_only=True)
 
 
 def _unit_key(step: SaveStep, *, qualified: bool) -> str | None:
@@ -252,6 +262,7 @@ class SaveResult:
             and not self.lost
             and not self.reference_losses
             and not refusals(self.findings)
+            and not any(step.verification for step in self.sent)
         )
 
     @property
@@ -346,6 +357,10 @@ def _root(module: str) -> Object:
 
 def _layer(target: ModuleTarget) -> Literal["edge", "profile"]:
     return "edge" if target.edge_id is not None else "profile"
+
+
+def _site_edge(part: "_Part", step: ModuleStep) -> int | None:
+    return part.target.edge_id if step.module == "deviceSettings" else None
 
 
 def _steps(planned: ConfigurationPlan) -> tuple[Step, ...]:
@@ -599,6 +614,11 @@ class _Sender:
     data: dict[tuple[int, str], Json] = field(
         default_factory=dict[tuple[int, str], Json]
     )
+    site_data: dict[int, Json] = field(default_factory=dict[int, Json], repr=False)
+    assigned_sites: dict[int, tuple[AssignedSite, ...]] = field(
+        default_factory=dict[int, tuple[AssignedSite, ...]], repr=False
+    )
+    unsent_findings: list[Finding] = field(default_factory=list[Finding])
     refs: dict[tuple[int, str], Mapping[str, Json]] = field(
         default_factory=dict[tuple[int, str], Mapping[str, Json]]
     )
@@ -694,10 +714,11 @@ class _Sender:
 
     async def write(self, number: int, step: ModuleStep) -> Sent:
         part = self.part(step)
+        key = part.configuration_id, step.module
         module_id = self.filled(step.id)
         version = await self.filled_version(part, step)
         refs = None if step.refs is None else self.filled(cast("Json", step.refs))
-        wanted = self.filled(step.data)
+        wanted = self.module_data(part, step)
         root, scope = _root(step.module), Scope(part.layer, step.module)
         found = [
             *_unsent(wanted, root, scope, self.secrets),
@@ -724,7 +745,6 @@ class _Sender:
             row, scoped_refs = await self.update(
                 part, step, data, (module_id, version), refs
             )
-        key = (part.configuration_id, step.module)
         before_refs = self.refs.get(key, part.units[step.module].refs)
         stored_refs = _refs_in(row)
         ref_changes = _ref_changes(before_refs, refs, stored_refs or {}, part.layer)
@@ -746,16 +766,22 @@ class _Sender:
             _ = self.read.pop(part.configuration_id, None)
         stored = row.get("data") if is_dict(row) else None
         if is_dict(row) and "data" in row and self.secrets is not None:
-            stored = await confirmed_held(root, stored, wanted, scope, self.secrets)
+            ordinary = (
+                module_without_sites(wanted)
+                if _site_edge(part, step) is not None
+                else wanted
+            )
+            stored = await confirmed_held(root, stored, ordinary, scope, self.secrets)
             row = {**row, "data": stored}
-        before = self.data.get(key, part.units[step.module].raw)
-        edits = diff(root, before, wanted, scope)
-        checked = check(root, edits, wanted, stored, scope)
+        checked, sites_changed, verification = await self.check_module_data(
+            part, step, wanted, stored, row
+        )
         if (
             not self.was_read
             and checked.lost
             and not checked.held
             and not checked.added_item_returned
+            and not sites_changed
         ):
             raise ConfigConflictError(
                 cast("int", module_id),
@@ -774,7 +800,104 @@ class _Sender:
             )
         self.data[key] = stored
         self.versions[number] = version
-        return Sent(step, row, checked)
+        return Sent(step, row, checked, verification=verification)
+
+    def module_data(self, part: _Part, step: ModuleStep) -> Json:
+        wanted = self.filled(step.data)
+        if _site_edge(part, step) is None:
+            return wanted
+        wanted, ambiguous = carry_site_ids(
+            wanted, self.assigned_sites.get(part.configuration_id, ())
+        )
+        if ambiguous:
+            unit = Path((FieldStep(self.unit_of(step) or step.module),))
+            self.unsent_findings.extend(
+                Finding(
+                    unit,
+                    path,
+                    "edge_direct_site_assignment_ambiguous",
+                    "warning",
+                    {
+                        "why": (
+                            "sending this site without its ID could delete and "
+                            "recreate it. Read the configuration again and edit the "
+                            "site using its logical ID"
+                        )
+                    },
+                )
+                for path in ambiguous
+            )
+            raise _NotSendable
+        return wanted
+
+    async def check_module_data(
+        self, part: _Part, step: ModuleStep, wanted: Json, stored: Json, row: Json
+    ) -> tuple[Checked, bool, tuple[Finding, ...]]:
+        config = part.configuration_id
+        before = self.data.get((config, step.module), part.units[step.module].raw)
+        root, scope = _root(step.module), Scope(part.layer, step.module)
+        edits = diff(root, before, wanted, scope)
+        edge = _site_edge(part, step)
+        if edge is None:
+            return check(root, edits, wanted, stored, scope), False, ()
+        sites = SiteWrite.of(self.site_data.get(config, before), wanted)
+        site_edits = sites.changes_sites()
+        verification = (
+            await self.verify_sites(part, step, row, sites, edge) if site_edits else ()
+        )
+        assigned = self.assigned_sites.get(config, ())
+        bound, _ = carry_site_ids(wanted, assigned)
+        self.site_data[config] = bound
+        if site_edits and not verification and assigned:
+            self.assigned_sites[config] = retained_assignments(bound, assigned)
+        ordinary = tuple(edit for edit in edits if not is_site_edit(edit))
+        return (
+            check(root, ordinary, wanted, sites.module_answer(stored), scope),
+            site_edits,
+            verification,
+        )
+
+    async def verify_sites(
+        self,
+        part: _Part,
+        step: ModuleStep,
+        row: Json,
+        sites: SiteWrite,
+        edge_id: int,
+    ) -> tuple[Finding, ...]:
+        unit = Path((FieldStep(self.unit_of(step) or step.module),))
+        request = GetEdgeConfigurationStack(
+            edge_id=edge_id, enterprise_id=part.enterprise_id
+        )
+        try:
+            edge, _ = await self.client.get_edge_configuration_stack(request)
+        except Exception:  # noqa: BLE001 (the write was sent; report failure to verify it)
+            return (verification_unavailable(unit, "edge_stack_read_failed"),)
+        if edge.id_ != part.configuration_id or edge.modules is MISSING:
+            return (verification_unavailable(unit, "edge_module_not_returned"),)
+        module_id = row.get("id") if is_dict(row) else None
+        module = next(
+            (m for m in edge.modules if m.id_ == module_id and m.name == step.module),
+            None,
+        )
+        if module is None or not is_dict(data := module.raw_data):
+            return (verification_unavailable(unit, "edge_module_not_returned"),)
+        version = row.get("version") if is_dict(row) else None
+        if not isinstance(version, str) or module.version != version:
+            return (verification_unavailable(unit, "edge_module_version_changed"),)
+        try:
+            findings, assigned = await sites.verify(
+                unit, cast("Json", data), self.secrets
+            )
+        except (httpx.HTTPError, ValidationError, VcoOperationError):
+            return (verification_unavailable(unit, "site_data_comparison_failed"),)
+        if assigned:
+            config = part.configuration_id
+            self.assigned_sites[config] = (
+                *self.assigned_sites.get(config, ()),
+                *assigned,
+            )
+        return findings
 
     async def call(self, step: CallStep) -> Sent:
         params = self.filled(step.params)
@@ -1209,10 +1332,9 @@ async def _send_rounds(
         if checked is not None and checked.reference_losses:
             # Later rounds may rely on this reference change being stored.
             ref_loss_round = round_of[number]
-        if (
-            unit is not None
-            and checked is not None
-            and (not checked.ok or checked.server)
+        if unit is not None and (
+            done.verification
+            or (checked is not None and (not checked.ok or checked.server))
         ):
             held_back.add(unit)
             unsent_rounds.add(round_of[number])
@@ -1359,7 +1481,11 @@ async def send_plan(  # noqa: PLR0913 (a public operation: each argument is an o
         client, {part.configuration_id: part}, part.configuration_id, secrets=run
     )
     sent, failed, not_sent, stale = await _send_rounds(sender, chosen.plan.rounds)
-    findings = chosen.plan.findings
+    findings = (
+        *chosen.plan.findings,
+        *(finding for step in sent for finding in step.verification),
+        *sender.unsent_findings,
+    )
     return SaveResult(
         sent, failed, not_sent, stale, findings, layer, secrets=_counts(run)
     )
@@ -1773,7 +1899,11 @@ async def send_save(
         failed,
         not_sent,
         stale,
-        findings,
+        (
+            *findings,
+            *(finding for step in sent for finding in step.verification),
+            *sender.unsent_findings,
+        ),
         layer,
         qualified=True,
         layers=layers,

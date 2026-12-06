@@ -114,6 +114,9 @@ def removal(child: Place, scope: Scope) -> Json:
     named = child.field
     if named is None:
         raise _refused(child.path, "a_stored_key_the_model_does_not_know")
+    reset = layers.removal_reset(named, child.path)
+    if not isinstance(reset, Absent):
+        return reset
     reading = layers.null_reads_as(named, scope)
     if reading == "inherit":
         return None

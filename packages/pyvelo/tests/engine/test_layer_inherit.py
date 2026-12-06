@@ -1,7 +1,10 @@
 from dataclasses import replace
 from typing import Any, Final, cast
+from uuid import UUID
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.root import EdgeZscaler
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
@@ -38,7 +41,8 @@ from pyvelo.engine.stated import stated
 from pyvelo.engine.views import effective_of, segment_entry
 from segment_helpers import GLOBAL, ds_entry
 
-from .strategies import fills_its_layer_defaults
+from .laws import judged
+from .strategies import PROPERTY_SETTINGS, fills_its_layer_defaults
 
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
 DS: Final = schema_of(DeviceSettingsData)
@@ -513,7 +517,12 @@ def test_a_site_without_a_logical_id_is_added_beside_the_stored_ones() -> None:
 
 
 def _site_write(
-    stored: Json, doc: Json, profile: Json, *, owns: Owns = ()
+    stored: Json,
+    doc: Json,
+    profile: Json,
+    *,
+    owns: Owns = (),
+    before: Json | None = None,
 ) -> dict[str, Json]:
     facts = Facts(segments={0: SegmentFact(GLOBAL[3], "S0", GLOBAL[2])})
     reads: dict[str, RowRead] = {}
@@ -534,6 +543,7 @@ def _site_write(
         facts,
         Context(),
         profile={"deviceSettings": profile},
+        before=None if before is None else {"deviceSettings": before},
         reads=reads,
     )
     assert [f.rule for f in plan.findings if f.severity == "refusal"] == []
@@ -578,6 +588,174 @@ def test_a_site_edit_writes_the_sites_with_their_ids_and_keeps_inheriting(
     written = document(DS, edits, stored, EDGE)
     assert written == {"segments": {"S0": {"edgeDirect": patch}}}
     assert _read(stored, written, profile)[1] == saved
+
+
+def _site_data_patch(data: Json, *, replace_site: bool = False) -> Json:
+    site: dict[str, Json] = {"data": data}
+    if replace_site:
+        site["_op"] = "replace"
+    return {
+        "segments": {
+            "S0": {"edgeDirect": {"providers": {NSD_A: {"sites": {SITE_ID: site}}}}}
+        }
+    }
+
+
+def _site_with(**data: Json) -> dict[str, Json]:
+    return {
+        "logicalId": SITE_ID,
+        "data": {
+            "linkInternalLogicalId": "d0000000-0000-4000-8000-00000000000d",
+            **data,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "before", "reset"),
+    [
+        ("enabled", False, True),
+        ("useCustomSourceIp", True, False),
+        ("customSourceIp", "192.0.2.8", ""),
+        ("maxTunnelsPerIkeIdentity", 3, 1),
+    ],
+)
+def test_removing_site_data_writes_the_default_and_preserves_site_ids(
+    field: str, before: Json, reset: Json
+) -> None:
+    other: Json = {
+        "logicalId": "f0000000-0000-4000-8000-00000000000f",
+        "data": {
+            "linkInternalLogicalId": "e0000000-0000-4000-8000-00000000000e",
+        },
+    }
+    stored = _inheriting_edge_direct(
+        _nsd(NSD_A, sites=[_site_with(**{field: before}), other])
+    )
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+
+    sent = _site_write(stored, _site_data_patch({field: None}), profile)
+
+    assert sent["override"] is False
+    assert sent["providers"] == [
+        _nsd(NSD_A, sites=[_site_with(**{field: reset}), other])
+    ]
+
+
+@pytest.mark.parametrize("replace_site", [False, True])
+def test_replacing_a_sites_data_resets_only_the_omitted_stored_fields(
+    *, replace_site: bool
+) -> None:
+    stored = _inheriting_edge_direct(
+        _nsd(
+            NSD_A,
+            sites=[_site_with(useCustomSourceIp=True, customSourceIp="192.0.2.8")],
+        )
+    )
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    data: Json = {"linkInternalLogicalId": "d0000000-0000-4000-8000-00000000000d"}
+    doc = _site_data_patch(
+        data if replace_site else {"_exact": data}, replace_site=replace_site
+    )
+
+    sent = _site_write(stored, doc, profile)
+
+    assert sent["override"] is False
+    assert sent["providers"] == [
+        _nsd(NSD_A, sites=[_site_with(useCustomSourceIp=False, customSourceIp="")])
+    ]
+
+
+def test_an_owned_site_data_field_left_out_of_the_document_is_reset() -> None:
+    stored = _inheriting_edge_direct(
+        _nsd(NSD_A, sites=[_site_with(maxTunnelsPerIkeIdentity=3)])
+    )
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    before = _site_data_patch({"maxTunnelsPerIkeIdentity": 3})
+
+    sent = _site_write(stored, _site_data_patch({}), profile, before=before)
+
+    assert sent["override"] is False
+    assert sent["providers"] == [
+        _nsd(NSD_A, sites=[_site_with(maxTunnelsPerIkeIdentity=1)])
+    ]
+
+
+def test_deleting_a_site_data_attribute_in_a_draft_resets_it() -> None:
+    stored = _inheriting_edge_direct(
+        _nsd(NSD_A, sites=[_site_with(useCustomSourceIp=True)])
+    )
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    with edit_one(DeviceSettingsData, stored, layer="edge", profile=profile) as (
+        edge,
+        draft,
+    ):
+        direct = cast("Any", segment_entry(edge, "S0")).edge_direct
+        del direct.stored.providers[0].sites[0].data.use_custom_source_ip
+
+    sent = _site_write(stored, draft.as_document(EDGE_DS), profile)
+
+    assert sent["override"] is False
+    assert sent["providers"] == [
+        _nsd(NSD_A, sites=[_site_with(useCustomSourceIp=False)])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("linkInternalLogicalId", "d0000000-0000-4000-8000-00000000000d"),
+        ("interfaceLogicalName", "GE1"),
+        ("innerCidrIp", "192.0.2.0"),
+        ("innerCidrPrefix", 30),
+        ("primaryTunnel", {"nvsPublicIp": "192.0.2.8"}),
+        ("backupTunnel", {"nvsPublicIp": "192.0.2.9"}),
+    ],
+)
+@pytest.mark.parametrize("replace_site", [False, True])
+def test_a_site_data_field_without_a_reset_value_requires_a_replacement(
+    field: str, value: Json, *, replace_site: bool
+) -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[_site_with(**{field: value})]))
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    data: dict[str, Json] = {field: None}
+    if replace_site:
+        data = (
+            {}
+            if field == "linkInternalLogicalId"
+            else {"linkInternalLogicalId": "d0000000-0000-4000-8000-00000000000d"}
+        )
+
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, _site_data_patch(data, replace_site=replace_site), profile)
+
+    assert raised.value.rule == "not_expressible"
+    assert raised.value.path.steps[-1] == FieldStep(field)
+    assert "state a replacement or delete the site" in str(raised.value.data["why"])
+
+
+def test_exact_tunnel_edits_can_omit_nested_fields() -> None:
+    stored = _inheriting_edge_direct(
+        _nsd(
+            NSD_A,
+            sites=[
+                _site_with(
+                    primaryTunnel={
+                        "nvsPublicIp": "192.0.2.8",
+                        "connectPeerName": "link",
+                    }
+                )
+            ],
+        )
+    )
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    tunnel: dict[str, Json] = {"nvsPublicIp": "192.0.2.8"}
+
+    sent = _site_write(
+        stored, _site_data_patch({"primaryTunnel": {"_exact": tunnel}}), profile
+    )
+
+    assert sent["providers"] == [_nsd(NSD_A, sites=[_site_with(primaryTunnel=tunnel)])]
 
 
 def test_a_new_site_keeps_inheriting_and_writes_the_other_providers_sites() -> None:
@@ -844,6 +1022,110 @@ def test_the_effective_origin_of_paired_site_data_is_the_edge() -> None:
         here.child(FieldStep("providers")).child(AtStep(1)).child(FieldStep("sites"))
     )
     assert origins == {here: "profile", sites: "edge"}
+
+
+def _drawn_site(number: int, *, enabled: bool) -> dict[str, Json]:
+    return {
+        "logicalId": str(UUID(int=100 + number)),
+        "data": {
+            "enabled": enabled,
+            "linkInternalLogicalId": str(UUID(int=200 + number)),
+        },
+    }
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.lists(st.lists(st.booleans(), min_size=1, max_size=4), min_size=1, max_size=4),
+    st.data(),
+)
+def test_k1_a_site_only_edit_writes_kept_sites_and_stays_inheriting(
+    enabled: list[list[bool]], data: st.DataObject
+) -> None:
+    profile_rows = [_nsd(str(UUID(int=i + 1))) for i in range(len(enabled))]
+    site_rows = [
+        [_drawn_site(4 * i + j, enabled=active) for j, active in enumerate(sites)]
+        for i, sites in enumerate(enabled)
+    ]
+    edge_rows = [
+        {**row, "sites": cast("Json", sites)}
+        for row, sites in zip(profile_rows, site_rows, strict=True)
+    ]
+    i = data.draw(st.integers(0, len(edge_rows) - 1))
+    j = data.draw(st.integers(0, len(site_rows[i]) - 1))
+    active = not enabled[i][j]
+    site = site_rows[i][j]
+    provider_id = cast("str", edge_rows[i]["logicalId"])
+    site_id = cast("str", site["logicalId"])
+    stored = _inheriting_edge_direct(*edge_rows)
+    profile = _inheriting_edge_direct(*profile_rows)
+    doc: Json = {
+        "segments": {
+            "S0": {
+                "edgeDirect": {
+                    "providers": {
+                        provider_id: {"sites": {site_id: {"data": {"enabled": active}}}}
+                    }
+                }
+            }
+        }
+    }
+
+    sent = _site_write(stored, doc, profile)
+
+    site_rows[i][j] = _drawn_site(4 * i + j, enabled=active)
+    judged()
+    assert sent["override"] is False
+    assert sent["providers"] == edge_rows
+
+
+@PROPERTY_SETTINGS
+@given(
+    st.lists(st.lists(st.booleans(), min_size=1, max_size=4), min_size=1, max_size=4),
+    st.integers(0, 3),
+    st.integers(0, 3),
+)
+def test_k2_inherit_then_take_over_retains_sites_for_shared_providers(
+    shared: list[list[bool]], edge_only: int, profile_only: int
+) -> None:
+    profile_rows = [
+        _nsd(
+            str(UUID(int=i + 1)),
+            config={"enabled": False, "useAllPublicWanLinks": False},
+        )
+        for i in range(len(shared) + profile_only)
+    ]
+    site_rows = [
+        [_drawn_site(4 * i + j, enabled=active) for j, active in enumerate(sites)]
+        for i, sites in enumerate([*shared, *([[True]] * edge_only)])
+    ]
+    edge_rows = [
+        _nsd(str(UUID(int=key)), sites=cast("Json", sites))
+        for key, sites in zip(
+            [*range(1, len(shared) + 1), *range(10, 10 + edge_only)],
+            site_rows,
+            strict=True,
+        )
+    ]
+    stored = _inheriting_edge_direct(*edge_rows)
+    direct = _segment(stored)["edgeDirect"]
+    assert is_dict(direct)
+    direct["override"] = True
+    profile = _inheriting_edge_direct(*profile_rows)
+
+    _, inheriting = _read(stored, {"segments": {"S0": {"edgeDirect": None}}}, profile)
+    _, localized = _read(
+        inheriting, {"segments": {"S0": {"edgeDirect": {"override": True}}}}, profile
+    )
+
+    direct = _segment(localized)["edgeDirect"]
+    assert is_dict(direct)
+    judged()
+    assert direct["override"] is True
+    assert direct["providers"] == [
+        {**provider, "sites": site_rows[i]} if i < len(shared) else provider
+        for i, provider in enumerate(profile_rows)
+    ]
 
 
 def test_a_lan_visibility_equal_to_a_stale_stored_copy_takes_it_over() -> None:
