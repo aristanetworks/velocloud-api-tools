@@ -752,14 +752,13 @@ class Reader:
             or layers.kind(named) == "inheritable"
         ):
             value = self.unstated(within, named, there.path, stated, owned=True)
+        else:
+            value = layers.removal_reset(named, there.path)
             if isinstance(value, Absent):
-                return None
-            return parse_at(there, value, self.scope)
-        default = default_of(named, self.scope)
-        if isinstance(default, Absent):
-            self.notes.append(Note(there.path, "released"))
-            return None
-        return parse_at(there, default, self.scope)
+                value = default_of(named, self.scope)
+            if isinstance(value, Absent):
+                self.notes.append(Note(there.path, "released"))
+        return None if isinstance(value, Absent) else parse_at(there, value, self.scope)
 
     def unstated(
         self,
@@ -844,7 +843,9 @@ class Reader:
         _refuse_markers(place, given)
         if not is_dict(original):
             self.rebuilding_below(place, obj)
-        stated = self.with_owned(within, given)
+        stated = self.with_removal_resets(
+            within, self.with_owned(within, given), original, exact=fields.exact
+        )
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
             for group in obj.groups:
@@ -863,6 +864,24 @@ class Reader:
         result = self.belonging(place, obj, original, result)
         result = self.stubbed(obj, original, result)
         return self.flagged(place, obj, stated, (original, profile), result)
+
+    def with_removal_resets(
+        self, within: _Within, stated: _Given, original: Value, *, exact: bool
+    ) -> _Given:
+        replaced = original if exact else ABSENT
+        if not is_dict(original):
+            replaced = self.rebuilds.get(within.place.path, ABSENT)
+        if not is_dict(replaced):
+            return stated
+        result = dict(stated)
+        for named in within.obj.fields:
+            if named.wire in stated or named.held_key(replaced) is None:
+                continue
+            child = field_place(within.place, named)
+            reset = layers.removal_reset(named, child.path)
+            if not isinstance(reset, Absent):
+                result[named.wire] = (named, parse_at(child, reset, self.scope))
+        return result
 
     def runs_with(
         self, place: Place, obj: Object, stored: Value, profile: Value
@@ -1216,6 +1235,9 @@ class Reader:
 
     def null(self, slot: _Slot, stmt: Null, *, pinned: bool) -> _Outcome:
         named = slot.named
+        reset = layers.removal_reset(named, slot.here.path)
+        if not isinstance(reset, Absent):
+            return reset
         match stmt.reading:
             case "inherit" if not pinned:
                 if layers.runs_local(named, slot.old):

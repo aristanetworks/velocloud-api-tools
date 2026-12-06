@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
 
+from pyvelo.engine.json import ABSENT, Value
 from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
 
 type LayerName = Literal["edge", "profile", "composed"]
@@ -18,6 +19,12 @@ class Default:
 @dataclass(frozen=True, slots=True)
 class NoDefault:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class ResetOnRemove:
+    json: Value = ABSENT
+    replacement: str = "state a replacement or delete the item"
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +299,7 @@ class Names:
 type Annotation = (
     Default
     | NoDefault
+    | ResetOnRemove
     | LayerFlag
     | Equivalent
     | Readded
@@ -330,6 +338,7 @@ type Annotation = (
 OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
     NoDefault: "pyvelo.engine.normalize",
+    ResetOnRemove: "pyvelo.engine.layers",
     LayerFlag: "pyvelo.engine.layers",
     ServerOwned: "pyvelo.engine.normalize",
     DerivedFrom: "pyvelo.engine.normalize",
