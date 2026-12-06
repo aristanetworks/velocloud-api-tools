@@ -33,18 +33,26 @@ import shutil
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 _RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
 
 try:
     from pydantic import MISSING
     from pyvelo.client import VcoClient, get_vco_credentials
+    from pyvelo.client.models.configuration import DeviceSettingsData
+    from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.client.schemas.enterprise import (
         GetEnterpriseEdges,
         GetEnterpriseEdgesItem,
     )
+    from pyvelo.engine.effective import effective
+    from pyvelo.engine.schema import schema_of
+    from pyvelo.engine.views import view
     from rich.console import Console
     from rich.table import Table
     from rich.text import Text
@@ -115,16 +123,11 @@ def parse_args(argv: Sequence[str] | None = None) -> BgpNeighborArgs:
     return parser.parse_args(argv, namespace=BgpNeighborArgs())
 
 
-def _string_or_default(value: object, default: str = "") -> str:
-    return value if isinstance(value, str) else default
-
-
-def _integer_or_default(value: object, default: int = 0) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
-
-
-def _boolean_or_default(value: object, *, default: bool = False) -> bool:
-    return value if isinstance(value, bool) else default
+def _integer_or_default(value: str, default: int = 0) -> int:
+    try:
+        return int(value)
+    except ValueError:
+        return default
 
 
 async def collect_bgp_neighbors(
@@ -134,41 +137,53 @@ async def collect_bgp_neighbors(
     enterprise_id: int,
     segment_filter: str | None,
 ) -> list[BgpNeighborRow]:
-    """Extract BGP neighbors from a single edge's device settings."""
+    """Extract effective IPv4 and IPv6 BGP neighbors from an edge."""
     rows: list[BgpNeighborRow] = []
     try:
         stack = await client.get_edge_configuration_stack(
             GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=enterprise_id)  # type: ignore[arg-type]
         )
-        edge_config, _profile = stack[0], stack[1]
-        data = edge_config.device_settings.data
+        edge_config, profile = stack
+        profile_modules = [] if profile.modules is MISSING else profile.modules
+        profile_settings = next(
+            (
+                m
+                for m in profile_modules
+                if isinstance(m, DeviceSettingsConfigurationModule)
+            ),
+            None,
+        )
+        projected = effective(
+            schema_of(DeviceSettingsData),
+            cast("Json", edge_config.device_settings.raw_data),
+            None
+            if profile_settings is None
+            else cast("Json", profile_settings.raw_data),
+            None,
+        )
+        data = view(DeviceSettingsData, projected.value)
 
         for seg in data.segments:
             if segment_filter and seg.segment.name != segment_filter:
                 continue
 
             bgp = seg.bgp
-            if bgp is MISSING:
-                continue
-            if not bgp.enabled:
-                continue
-
-            neighbors = bgp.neighbors
-            if neighbors is MISSING:
+            if bgp is MISSING or not bgp.enabled:
                 continue
 
             rows.extend(
                 BgpNeighborRow(
                     edge_name=edge_name,
                     edge_id=edge_id,
-                    segment_name=_string_or_default(cast("object", seg.segment.name)),
-                    neighbor_ip=_string_or_default(cast("object", n.neighbor_ip)),
-                    neighbor_as=_integer_or_default(cast("object", n.neighbor_as)),
-                    local_ip=_string_or_default(cast("object", n.local_ip)),
-                    bfd=_boolean_or_default(cast("object", n.enable_bfd)),
-                    uplink=_boolean_or_default(cast("object", n.uplink)),
-                    max_hop=_integer_or_default(cast("object", n.max_hop), 1),
+                    segment_name=seg.segment.name,
+                    neighbor_ip=n.neighbor_ip,
+                    neighbor_as=_integer_or_default(n.neighbor_as),
+                    local_ip="" if n.local_ip is MISSING else n.local_ip,
+                    bfd=n.enable_bfd,
+                    uplink=n.uplink,
+                    max_hop=_integer_or_default(n.max_hop, 1),
                 )
+                for neighbors in (bgp.neighbors, bgp.v6_detail.neighbors)
                 for n in neighbors
             )
     except Exception as e:  # noqa: BLE001 - continue collecting neighbors from other edges
