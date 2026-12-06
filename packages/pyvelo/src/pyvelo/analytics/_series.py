@@ -29,6 +29,8 @@ def denormalize_timeseries(
     group_key: str,
     group_field: str = "name",
     timeseries_field: str = "series",
+    *,
+    drop_other_bucket: bool = True,
 ) -> MetricFrame:
     """Convert structured time-series responses into flat rows.
 
@@ -58,7 +60,7 @@ def denormalize_timeseries(
     def groups() -> Iterator[_SeriesGroup]:
         for item in items:
             name = get_field(item, group_field)
-            if not is_other_bucket(name):
+            if not drop_other_bucket or not is_other_bucket(name):
                 series = get_field(item, timeseries_field) or ()
                 yield (name,), _read_series(series)
 

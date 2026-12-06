@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import polars as pl
+from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -187,14 +189,28 @@ class MetricFrame:
         At most *max_rows* rows are given; when there are more, ``truncated`` and
         ``showing`` say so. With *include_schema*, ``schema`` maps each column to its
         Polars type.
+
+        Temporal values use ISO 8601, UUIDs and finite decimals use text,
+        binary values use URL-safe base64, and non-finite floats and decimals
+        become null. These conversions also apply inside lists and dicts.
+        Object values require a supported JSON representation.
         """
         total = len(self._df)
         truncated = total > max_rows
         df = self._df.head(max_rows) if truncated else self._df
+        rows = df.to_dicts()
+        object_columns = [
+            name for name, dtype in df.schema.items() if dtype == pl.Object
+        ]
+        # Polars Decimal values are finite. Object columns can hold Python
+        # Decimals that the JSON serializer would otherwise turn into text.
+        for column in object_columns:
+            for row in rows:
+                row[column] = _null_nonfinite_decimals(row[column])
         result: dict[str, Any] = {
             "total_rows": total,
             "columns": self._df.columns,
-            "rows": df.to_dicts(),
+            "rows": to_jsonable_python(rows, inf_nan_mode="null", bytes_mode="base64"),
         }
         if truncated:
             result["truncated"] = True
@@ -219,3 +235,13 @@ class MetricFrame:
     @override
     def __repr__(self) -> str:
         return f"MetricFrame(columns={self._df.columns}, rows={len(self._df)})"
+
+
+def _null_nonfinite_decimals(value: Any) -> Any:
+    if isinstance(value, Decimal) and not value.is_finite():
+        return None
+    if isinstance(value, dict):
+        return {key: _null_nonfinite_decimals(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_null_nonfinite_decimals(item) for item in value]
+    return value

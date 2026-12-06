@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING, cast
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
@@ -254,6 +258,81 @@ class TestMetricFrameExport:
         assert len(cast("list[object]", d["rows"])) == 10
         assert "schema" in d
 
+    def test_to_dict_round_trips_as_strict_json(self) -> None:
+        timestamp = datetime(2026, 1, 1, 12, 30, tzinfo=ZoneInfo("Etc/GMT+6"))
+        identifier = UUID("00000000-0000-0000-0000-000000000001")
+        native = pl.DataFrame(
+            {
+                "timestamp": [timestamp, None],
+                "date": [date(2026, 1, 1), None],
+                "time": [time(12, 30), None],
+                "duration": [timedelta(seconds=30), None],
+                "id": pl.Series([identifier, None], dtype=pl.Object),
+                "rx": [float("nan"), 7.0],
+                "nested": [{"tx": [float("inf"), float("-inf"), None]}, None],
+            }
+        )
+        frame = MetricFrame.from_polars(native)
+
+        exported = json.loads(json.dumps(frame.to_dict(max_rows=1), allow_nan=False))
+
+        assert exported == {
+            "columns": ["timestamp", "date", "time", "duration", "id", "rx", "nested"],
+            "rows": [
+                {
+                    "timestamp": "2026-01-01T12:30:00-06:00",
+                    "date": "2026-01-01",
+                    "time": "12:30:00",
+                    "duration": "PT30S",
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "rx": None,
+                    "nested": {"tx": [None, None, None]},
+                }
+            ],
+            "schema": {name: str(dtype) for name, dtype in native.schema.items()},
+            "total_rows": 2,
+            "truncated": True,
+            "showing": 1,
+        }
+        assert frame.rows[0]["timestamp"] == timestamp
+        assert frame.rows[0]["id"] == identifier
+        assert frame.to_polars() is native
+
+        empty = json.loads(json.dumps(frame.head(0).to_dict(), allow_nan=False))
+        assert empty == {
+            "columns": exported["columns"],
+            "rows": [],
+            "schema": exported["schema"],
+            "total_rows": 0,
+        }
+
+    def test_to_dict_handles_nonfinite_decimals_inside_object_columns(self) -> None:
+        positive_inf = Decimal("Infinity")
+        negative_inf = Decimal("-Infinity")
+        nan = Decimal("NaN")
+        finite = Decimal("123.4500")
+        native = pl.DataFrame(
+            {
+                "decimal": pl.Series([positive_inf, finite], dtype=pl.Object),
+                "details": pl.Series(
+                    [{"nested": [nan, (negative_inf, finite)]}, None],
+                    dtype=pl.Object,
+                ),
+            }
+        )
+        frame = MetricFrame.from_polars(native)
+
+        exported = json.loads(json.dumps(frame.to_dict(), allow_nan=False))
+
+        assert exported["rows"] == [
+            {"decimal": None, "details": {"nested": [None, [None, "123.4500"]]}},
+            {"decimal": "123.4500", "details": None},
+        ]
+        assert frame.rows[0]["decimal"] == positive_inf
+        assert frame.rows[0]["details"]["nested"][0].is_nan()
+        assert frame.rows[1]["decimal"] == finite
+        assert frame.to_polars() is native
+
     def test_to_dict_no_truncation(self) -> None:
         f = MetricFrame(columns=["a"], rows=[{"a": 1}])
         d = f.to_dict()
@@ -321,6 +400,4 @@ class TestOtherBucketFiltering:
             },
         ]
         frame = denormalize_timeseries(items, "name")
-        names = {r["name"] for r in frame}
-        assert "app1" in names
-        assert "other" not in names
+        assert [row["name"] for row in frame] == ["app1", "app1"]

@@ -1,10 +1,16 @@
 """Tests for metrics schema models and field typing."""
 
+from datetime import UTC, datetime
 from typing import cast
 
 from pyvelo.client.enums.edge import SortDirection
-from pyvelo.client.enums.metrics import FlowVisibilityMetric, FlowVisibilitySortMetric
+from pyvelo.client.enums.metrics import (
+    FirewallIdpsMetric,
+    FlowVisibilityMetric,
+    FlowVisibilitySortMetric,
+)
 from pyvelo.client.schemas.metrics import (
+    FirewallIdpsSeriesItem,
     GetEdgeFlowVisibilityMetrics,
 )
 
@@ -65,3 +71,30 @@ class TestFlowVisibilitySortOrder:
         sort_by = require_present(obj.sort_by)
         assert sort_by[0].attribute == FlowVisibilitySortMetric.APPLICATION
         assert sort_by[0].type_ == SortDirection.DESC
+
+
+class TestFirewallIdpsSeries:
+    def test_wire_aliases_are_normalized_inside_series(self) -> None:
+        item = FirewallIdpsSeriesItem.model_validate(
+            {
+                "name": "major",
+                "series": [
+                    {
+                        "metric": "majorThreatsCount",
+                        "startTime": 1767225600000,
+                        "tickInterval": 1000,
+                        "data": [3, None],
+                        "min": 3,
+                        "max": 3,
+                        "total": 3,
+                    }
+                ],
+            }
+        )
+
+        series = require_present(item.series)[0]
+        assert series.metric == FirewallIdpsMetric.MAJOR_THREATS_COUNT
+        assert series.start_time == datetime(2026, 1, 1, tzinfo=UTC)
+        assert series.tick_interval == 1000
+        assert series.data == [3, None]
+        assert series.min_ == series.max_ == series.total == 3

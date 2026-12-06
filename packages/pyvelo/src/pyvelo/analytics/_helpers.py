@@ -28,14 +28,16 @@ def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
 def items_to_frame(
     items: Sequence[VcoModel] | Sequence[dict[str, Any]],
     fields: list[str],
+    *,
+    drop_other_bucket: bool = True,
 ) -> MetricFrame:
     if not items:
         return MetricFrame(columns=fields, rows=[])
 
-    has_name = "name" in fields
+    filter_by_name = drop_other_bucket and "name" in fields
     rows: list[dict[str, Any]] = []
     for item in items:
-        if has_name:
+        if filter_by_name:
             name = get_field(item, "name")
             if is_other_bucket(name):
                 continue
