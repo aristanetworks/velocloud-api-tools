@@ -26,6 +26,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup
+from pyvelo.engine.normalize import default_of, is_owned
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -60,6 +61,7 @@ from pyvelo.engine.places import (
     field_place,
     item_place,
     kind_change,
+    object_children,
     root_place,
     variant,
 )
@@ -116,11 +118,12 @@ class StatedPlaces:
         default_factory=dict[Path, tuple[Json, ...]]
     )
     false_flags: frozenset[Path] = frozenset()
+    whole_sections: frozenset[Path] = frozenset()
 
     @property
     def owned(self) -> frozenset[Path]:
-        """Every stated place and item, but for record selections and item selectors."""
-        named = self.places | self.created | self.items
+        """Stated places, items and fully owned sections eligible to inherit."""
+        named = self.places | self.created | self.items | self.whole_sections
         return named - self.selecting - self.selectors
 
     def __or__(self, other: "StatedPlaces") -> "StatedPlaces":
@@ -156,6 +159,7 @@ class StatedPlaces:
                 for path in {**self.deleted, **other.deleted}
             },
             false_flags=(self.false_flags - other.places) | other.false_flags,
+            whole_sections=self.whole_sections | other.whole_sections,
         )
 
     def says(self, path: Path) -> bool:
@@ -528,6 +532,7 @@ class _Walk:
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
+    whole_sections: set[Path] = field(default_factory=set[Path])
 
     def found(self) -> StatedPlaces:
         return StatedPlaces(
@@ -556,6 +561,7 @@ class _Walk:
             tuple(dict.fromkeys(self.formerly)),
             dict(self.deleted),
             false_flags=frozenset(self.false_flags),
+            whole_sections=frozenset(self.whole_sections),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -592,6 +598,7 @@ class _Walk:
             case Fields():
                 self.merged.add(place.path)
                 self.fields(place, statement, held)
+                self.own_whole_section(place, held)
             case Items(node=node):
                 self.list_items(Place(place.path, node, place.field), statement, held)
             case Entries(node=node):
@@ -602,6 +609,53 @@ class _Walk:
                 self.list_value(Place(place.path, node, place.field), statement, held)
             case _:
                 self.places.add(place.path)
+
+    def own_whole_section(self, place: Place, held: Value) -> None:
+        field = place.field
+        if (
+            self.following
+            and self.scope.layer == "edge"
+            and field is not None
+            and layers.inherits_on_owned_omission(field)
+            and is_dict(held)
+            and any(_under(place.path, path) for path in self.places | self.items)
+            and self.covers_section(place, held)
+        ):
+            self.whole_sections.add(place.path)
+
+    def covers_section(self, place: Place, held: Json) -> bool:
+        """Whether the before accounts for each stored setting and list item."""
+        field = place.field
+        if (
+            place.path in self.places
+            or place.path in self.selectors
+            or (
+                field is not None
+                and (layers.is_marker(field) or is_owned(place, self.scope))
+            )
+        ):
+            return True
+        here = variant(place, held)
+        if here is None:
+            return False
+        if held in ({}, []):
+            return place.path in self.merged or (
+                field is not None and held == default_of(field, self.scope)
+            )
+        if isinstance(here.node, Object) and is_dict(held):
+            return all(
+                self.covers_section(child, held[key])
+                for key, child in object_children(here, held)
+            )
+        if isinstance(here.node, List) and is_list(held):
+            items = (
+                item_place(here, self.step(here, held, i)) for i in range(len(held))
+            )
+            return all(
+                item.path in self.items and self.covers_section(item, value)
+                for item, value in zip(items, held, strict=True)
+            )
+        return False
 
     def choice(self, place: Place, choice: Choice, held: Value) -> None:
         kind = _kind(place, choice, held)

@@ -148,6 +148,11 @@ def _encoding(field: Field) -> Presence | Flag:
     return found.encoding
 
 
+def inherits_on_owned_omission(field: Field) -> bool:
+    found = _encoding(field)
+    return isinstance(found, Presence) and found.inherit_on_owned_omission
+
+
 def writable(field: Field, layer: Layer | None) -> bool:
     if layer is None:
         return True
