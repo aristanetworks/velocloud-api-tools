@@ -1554,9 +1554,10 @@ async def _save_guarded(
         if found_differences:
             raise PlanChanged(found_differences, chosen)
     if changed:
-        stale_deletions = await _deletion_candidates_changed(client, chosen)
-        if stale_deletions:
-            raise PlanChanged(tuple(_changed(unit) for unit in stale_deletions), None)
+        stale = await _objects_changed(client, chosen)
+        stale.extend(await _deletion_candidates_changed(client, chosen))
+        if stale:
+            raise PlanChanged(tuple(_changed(unit) for unit in stale), None)
     return chosen
 
 
