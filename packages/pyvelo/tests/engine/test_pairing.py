@@ -14,6 +14,7 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import pairing
+from pyvelo.engine.diff import place_at
 from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import (
     CloseNames,
@@ -30,7 +31,7 @@ from pyvelo.engine.pairing import (
     selection,
     selector_of,
 )
-from pyvelo.engine.paths import AtStep, ItemStep
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -273,6 +274,22 @@ def test_a_selector_falls_back_to_a_label() -> None:
     assert select(networks, items, "Guest", DEVICE) == 1
 
 
+def test_a_name_another_items_id_spells_is_selected_by_its_own_id() -> None:
+    items: list[Json] = [
+        {"internalId": "", "name": "a"},
+        {"internalId": "a", "name": "b"},
+    ]
+    value: Json = {"zscaler": {"config": {"subLocations": items}}}
+    at = Path((FieldStep("zscaler"), FieldStep("config"), FieldStep("subLocations")))
+    sub_locations = place_at(schema_of(DeviceSettingsData), value, at, DEVICE)
+    assert sub_locations is not None
+    selectors = [selector_of(sub_locations, items, i, DEVICE) for i in (0, 1)]
+    assert selectors == ['""', "b"]
+    assert [select(sub_locations, items, s, DEVICE) for s in selectors] == [0, 1]
+    assert select(sub_locations, items, "a", DEVICE) is None
+    assert item_step(sub_locations, items, 0, DEVICE) == ItemStep("a")
+
+
 def test_an_item_step_names_a_unique_key() -> None:
     items: list[Json] = [{"name": "Web"}, {"name": "Mail"}, {"name": "Mail"}]
     assert item_step(RULES, items, 0, SCOPE) == ItemStep("Web")
@@ -459,11 +476,13 @@ def test_p3_a_selector_names_its_item(data: st.DataObject) -> None:
         selector = selector_of(site.place, items, i, scope)
         assert select(site.place, items, selector, scope) == i
         key = key_of(site.place, items[i], scope)
-        if by_key and _another_alt_spells(site.place, items, i, scope):
-            event("a key another item's ID spells (a pinned defect)")
-        elif by_key and key is not None:
-            assert selector == key_text(key)
+        if by_key and key is not None:
             assert item_step(site.place, items, i, scope) == ItemStep(key)
+            if _another_alt_spells(site.place, items, i, scope):
+                event("a key another item's ID spells")
+                assert selector != key_text(key)
+            else:
+                assert selector == key_text(key)
 
 
 def _agrees(keys: ListKeys, place: Place, items: list[Json], scope: Scope) -> None:

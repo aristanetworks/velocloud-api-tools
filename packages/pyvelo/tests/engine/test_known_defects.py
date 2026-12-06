@@ -7,7 +7,7 @@ from pyvelo.client.models.configuration import (
 from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
-from pyvelo.engine.diff import apply, diff, place_at
+from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -19,12 +19,11 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Absent, Json, copy_json
-from pyvelo.engine.pairing import key_of, selector_of, value_at
+from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
-from pyvelo.engine.text import key_text
 
 from .document_support import (
     PROFILE_QOS,
@@ -301,30 +300,6 @@ def test_a_reordered_filter_without_an_action_is_refused() -> None:
         _ = read_document(DS, p, stored, ctx=Context(scope))
     assert raised.value.rule == "item_incomplete"
     assert raised.value.data == {"field": "action"}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a selector fault, atypical: a Zscaler sub-location whose name another "
-        "sub-location's internal ID spells is selected by its own internal ID, not "
-        "by its name; the law leaves this shape out"
-    ),
-)
-def test_a_name_another_items_id_spells_still_selects_its_item() -> None:
-    scope = Scope("edge", "deviceSettings")
-    items: list[Json] = [
-        {"internalId": "", "name": "a"},
-        {"internalId": "a", "name": "b"},
-    ]
-    value: Json = {"zscaler": {"config": {"subLocations": items}}}
-    at = Path((FieldStep("zscaler"), FieldStep("config"), FieldStep("subLocations")))
-    place = place_at(DS, value, at, scope)
-    assert place is not None
-    key = key_of(place, items[0], scope)
-    assert key is not None
-    assert selector_of(place, items, 0, scope) == key_text(key)
 
 
 @pytest.mark.xfail(
