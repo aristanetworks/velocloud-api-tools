@@ -36,14 +36,12 @@ from pyvelo.core import (
     ConfigContext,
     Default,
     Edge,
-    EdgeLocal,
     FixedList,
     HubRole,
     Inheritable,
     KeyField,
     Layered,
     NameOf,
-    Normalizer,
     Owned,
     OwnsRef,
     Positional,
@@ -66,13 +64,11 @@ from pyvelo.core.fields import (
     get_hub_role,
     get_key_spec,
     get_name_of,
-    get_normalizer,
     get_owns_ref,
     get_provides,
     get_ref_only,
     get_refers_to,
     get_resolvable,
-    is_edge_local,
     is_positional,
     is_secret,
     is_server_owned,
@@ -212,12 +208,10 @@ def test_a_resolvable_inside_a_kind_is_found() -> None:
 class _Marked(Layered[L]):
     """A marker inside the type argument of a kind, one field for each getter."""
 
-    normalized: Unconverted[Annotated[str, Normalizer(str.lower)]] = kind_default("")
     contextual: Unconverted[Annotated[int, WireOmit.PROFILE]] = kind_default(0)
     fixed: Unconverted[
         Annotated[list[Rule], KeyField("name"), FixedList(editable=("action",))]
     ] = kind_default(factory=list)
-    local: Unconverted[Annotated[int, EdgeLocal]] = kind_default(0)
     positional: Unconverted[Annotated[list[Rule], Positional()]] = kind_default(
         factory=list
     )
@@ -254,9 +248,7 @@ class _Marked(Layered[L]):
 @pytest.mark.parametrize(
     ("name", "found"),
     [
-        ("normalized", get_normalizer),
         ("fixed", get_fixed_list),
-        ("local", is_edge_local),
         ("positional", is_positional),
         ("named", get_name_of),
         ("owned_by_the_vco", is_server_owned),

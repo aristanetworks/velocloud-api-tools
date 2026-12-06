@@ -13,7 +13,7 @@ from pyvelo.client.models.configuration.common import (
     VlanType,
 )
 from pyvelo.core import Alias, VcoModel
-from pyvelo.core.fields import Normalizer, Resolvable
+from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     ApplicationIdentity,
@@ -68,7 +68,6 @@ class OutboundRuleMatch(VcoModel):
     source_subnet_mask: Annotated[
         str,
         Alias("ssm"),
-        Normalizer(_subnet_mask_normalizer),
         rules.Equivalent(
             "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
         ),
@@ -76,7 +75,6 @@ class OutboundRuleMatch(VcoModel):
     destination_subnet_mask: Annotated[
         str,
         Alias("dsm"),
-        Normalizer(_subnet_mask_normalizer),
         rules.Equivalent(
             "_subnet_mask_normalizer", _subnet_mask_normalizer, sent_as_stated=True
         ),

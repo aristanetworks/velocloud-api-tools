@@ -26,9 +26,10 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
+from pydantic._internal._config import ConfigWrapper
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
-from pydantic_core import PydanticUndefined
+from pydantic_core import CoreSchema, PydanticUndefined, SchemaValidator
 
 from pyvelo.client.enums.configuration import PYTHON_MODULE_NAMES
 from pyvelo.client.models import enterprise
@@ -409,14 +410,6 @@ _LAYERED_ONLY: tuple[type, ...] = (
     core_layers.Default,
     core_layers.Authority,
 )
-_LEGACY_ONLY: tuple[type, ...] = (
-    markers.EdgeOnly,
-    markers.ProfileOnly,
-    markers.OverrideFlag,
-    markers.EdgeLocal,
-    markers.Normalizer,
-    markers.ContextDefault,
-)
 _SHARED: tuple[type, ...] = (
     markers.WireOmit,
     markers.Alias,
@@ -442,13 +435,11 @@ def _check_markers(where: str, found: tuple[object, ...], *, layered: bool) -> N
         kind = marker if isinstance(marker, type) else type(marker)
         if not kind.__module__.startswith("pyvelo.core") or kind.__name__[0] == "_":
             continue
-        if layered and issubclass(kind, _LEGACY_ONLY):
-            raise SchemaError(f"{where}: {kind.__qualname__} on a layered class")
         if not layered and issubclass(kind, _LAYERED_ONLY):
             raise SchemaError(
                 f"{where}: {kind.__qualname__} on a class that is not layered"
             )
-        if not issubclass(kind, (*_LAYERED_ONLY, *_LEGACY_ONLY, *_SHARED)):
+        if not issubclass(kind, (*_LAYERED_ONLY, *_SHARED)):
             raise SchemaError(f"{where}: {kind.__qualname__} has no annotation")
 
 
@@ -1195,11 +1186,55 @@ def class_layer(cls: type[BaseModel]) -> Literal["edge", "profile", "composed"] 
     )
 
 
+def _document_schema(part: Any) -> Any:
+    """Copy a core schema, unwrapping stored-input conversions at any depth."""
+    if isinstance(part, dict):
+        if part.get("type") == "function-before" and part.get("metadata", {}).get(
+            "pyvelo_stored_input"
+        ):
+            inner = _document_schema(part["schema"])
+            # A named type alias can put its definition on the outer validator.
+            return {**inner, "ref": part["ref"]} if "ref" in part else inner
+        if isinstance(part.get("type"), str):
+            # Defaults, metadata and literal values are application data. Walk
+            # only child schemas, including the maps of model fields and union tags.
+            return {
+                key: _document_schema(value)
+                if key.endswith("schema")
+                or key in {"fields", "choices", "definitions", "steps"}
+                else value
+                for key, value in part.items()
+            }
+        return {k: _document_schema(v) for k, v in part.items()}
+    if isinstance(part, list):
+        return [_document_schema(item) for item in part]
+    if isinstance(part, tuple):
+        return tuple(_document_schema(item) for item in part)
+    return part
+
+
+@functools.cache
+def _document_validator(
+    cls: type[BaseModel], attr: str | None = None
+) -> SchemaValidator:
+    if attr is None:
+        schema = cls.__pydantic_core_schema__
+    else:
+        schema = inner_adapter(cls, attr).core_schema
+    # Nested model classes already have typed wire validators. Rebuild from
+    # the document schema so their stored conversions cannot be reused.
+    return SchemaValidator(
+        cast("CoreSchema", _document_schema(schema)),
+        ConfigWrapper(cls.model_config).core_config(None),
+        _use_prebuilt=False,
+    )
+
+
 def check_value(
     root: Object, value: Json, layer: Literal["edge", "profile"] | None
 ) -> tuple[tuple[tuple[str | int, ...], str], ...]:
     try:
-        _ = _parser(root.cls, layer).model_validate(value, context={"patch": True})
+        _ = _document_validator(_parser(root.cls, layer)).validate_python(value)
     except ValidationError as error:
         return tuple((tuple(e["loc"]), e["type"]) for e in error.errors())
     return ()
@@ -1220,9 +1255,13 @@ def _refusals(error: ValidationError) -> FieldValueError:
     return FieldValueError(tuple((tuple(e["loc"]), e["type"]) for e in error.errors()))
 
 
-def _value_json(adapter: TypeAdapter[object], value: object) -> Json:
+def _value_json(
+    adapter: TypeAdapter[object],
+    value: object,
+    validator: SchemaValidator | None = None,
+) -> Json:
     try:
-        held = adapter.validate_python(value, context={"patch": True})
+        held = (validator or adapter).validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
     return cast(
@@ -1235,9 +1274,7 @@ def _value_json(adapter: TypeAdapter[object], value: object) -> Json:
 
 def read_field(owner: Object, field: Field, value: Json) -> object:
     try:
-        return inner_adapter(owner.cls, field.attr).validate_python(
-            value, context={"patch": True}
-        )
+        return _document_validator(owner.cls, field.attr).validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
 
@@ -1250,12 +1287,15 @@ def field_json(
 ) -> Json:
     if value is None and field.nullable:
         return None
-    return _value_json(inner_adapter(_parser(owner.cls, layer), field.attr), value)
+    cls = _parser(owner.cls, layer)
+    return _value_json(
+        inner_adapter(cls, field.attr), value, _document_validator(cls, field.attr)
+    )
 
 
 def read_item(node: Node, value: Json) -> object:
     try:
-        held = _item_adapter(node).validate_python(value, context={"patch": True})
+        held = _item_adapter(node).validate_python(value)
     except ValidationError as error:
         raise _refusals(error) from None
     return held.value if isinstance(held, Enum) else held

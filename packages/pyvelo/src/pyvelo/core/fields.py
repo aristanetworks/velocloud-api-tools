@@ -1,14 +1,4 @@
-"""Field declaration toolkit for VcoModel.
-
-Provides:
-- Constants and sentinels (CONTEXT_NOT_SET)
-- ConfigContext enum and ContextDefaults dataclass
-- Normalizer helpers
-- Annotated validators (NoneIsFalse, NoneIsTrue, NoneIsZero, NoneIsMissing, CoerceInt)
-- DefaultingModel for fallback-to-default validation
-- Composable Annotated markers (Alias, EdgeOnly, ProfileOnly, Normalizer,
-  ContextDefault, OwnsRef, RefOnly, Provides, RefersTo, HubRole)
-"""
+"""Field declarations, stored-input conversions, and metadata readers for VCO models."""
 
 # EdgeOnly and ProfileOnly are the kinds of the layer models: their static
 # types and their runtime carriers are in layers.py, which imports this module.
@@ -18,8 +8,6 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
-import inspect
-from collections.abc import Callable
 from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum, StrEnum
 from types import UnionType
@@ -39,6 +27,7 @@ from typing import (
     get_origin,
     get_type_hints,
     overload,
+    override,
 )
 
 from pydantic import (
@@ -50,14 +39,14 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
 )
-from pydantic_core import CoreSchema, core_schema
 
 from .identity import SERVICE_TYPES
 
 if TYPE_CHECKING:
-    from pydantic.fields import FieldInfo
+    from collections.abc import Callable
 
-CONTEXT_NOT_SET: object = object()  # sentinel for "use field's own default"
+    from pydantic.fields import FieldInfo
+    from pydantic_core import CoreSchema
 
 
 class ConfigContext(StrEnum):
@@ -78,86 +67,11 @@ class WireOmit(Enum):
     OTHER_LAYER = "other_layer"
 
 
-type NormalizerFn = Callable[[object, ConfigContext | None], object]
-"""Canonical normalizer signature: ``(value, active_config_level) -> normalized``."""
-
-
-@dataclass(frozen=True)
-class ContextDefaults:
-    """Per-level default overrides.
-
-    Each entry is one of: ``CONTEXT_NOT_SET`` (use the field's own default),
-    ``MISSING`` (field is absent at that level), a zero-arg factory, or a value.
-    """
-
-    edge: object = CONTEXT_NOT_SET
-    profile: object = CONTEXT_NOT_SET
-
-    def for_level(self, level: ConfigContext) -> object:
-        """The entry for *level*: ``edge`` for ``EDGE``, else ``profile``."""
-        return self.edge if level is ConfigContext.EDGE else self.profile
-
-
-def resolve_ctx_default(ctx_default: object) -> object:
-    """Invoke callable context defaults (factories like list, dict) to make values."""
-    if ctx_default is CONTEXT_NOT_SET or ctx_default is MISSING:
-        return ctx_default
-    if callable(ctx_default):
-        return ctx_default()
-    return ctx_default
-
-
-def _wrap_normalizer(fn: Callable[..., Any]) -> NormalizerFn:
-    """Wrap a 1-arg normalizer into the canonical 2-arg (value, ctx) form.
-
-    Inspects the callable's parameter count at registration time so there is
-    no runtime overhead per call.
-    """
-    try:
-        sig = inspect.signature(fn)
-        nparams = len(sig.parameters)
-    except (ValueError, TypeError):
-        nparams = 1
-    if nparams > 1:
-        return fn
-    return lambda v, _: fn(v)
-
-
-@dataclass(frozen=True, slots=True)
-class _ProcessedNorm:
-    """Stored in FieldInfo.metadata by _apply_vco_markers."""
-
-    fn: NormalizerFn
-
-
-@dataclass(frozen=True, slots=True)
-class _ProcessedCtxDefaults:
-    """Stored in FieldInfo.metadata by _apply_vco_markers."""
-
-    defaults: ContextDefaults
-
-
 def _markers(field_info: FieldInfo) -> tuple[object, ...]:
     """The markers of a field: its own, and those inside its kind (``field_kind``)."""
     from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
 
     return field_kind(field_info).metadata
-
-
-def get_normalizer(field_info: FieldInfo) -> NormalizerFn | None:
-    """Extract processed normalizer from FieldInfo.metadata."""
-    for m in _markers(field_info):
-        if isinstance(m, _ProcessedNorm):
-            return m.fn
-    return None
-
-
-def get_context_defaults(field_info: FieldInfo) -> ContextDefaults | None:
-    """Extract processed context defaults from FieldInfo.metadata."""
-    for m in _markers(field_info):
-        if isinstance(m, _ProcessedCtxDefaults):
-            return m.defaults
-    return None
 
 
 def get_key_spec(field_info: FieldInfo) -> KeySpec | None:
@@ -174,16 +88,6 @@ def get_fixed_list(field_info: FieldInfo) -> FixedList | None:
         if isinstance(m, FixedList):
             return m
     return None
-
-
-def has_override_flag(field_info: FieldInfo) -> bool:
-    """Check if a field is marked with OverrideFlag."""
-    return any(isinstance(m, _ProcessedOverrideFlag) for m in _markers(field_info))
-
-
-def is_edge_local(field_info: FieldInfo) -> bool:
-    """Check if a field is marked with EdgeLocal."""
-    return any(isinstance(m, _ProcessedEdgeLocal) for m in _markers(field_info))
 
 
 def get_resolvable(field_info: FieldInfo) -> _ProcessedResolvable | None:
@@ -339,23 +243,21 @@ CoerceInt = BeforeValidator(_coerce_int)
 # ---------------------------------------------------------------------------
 
 
-def _in_patch(info: ValidationInfo) -> bool:
-    """Whether the engine validates this value (context ``{"patch": True}``)."""
-    return bool((info.context or {}).get("patch"))
+class _StoredInput(BeforeValidator):
+    """A typed wire conversion whose inner schema defines document validation."""
+
+    @override
+    def __get_pydantic_core_schema__(
+        self, source_type: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        schema = super().__get_pydantic_core_schema__(source_type, handler)
+        schema.setdefault("metadata", {})["pyvelo_stored_input"] = True
+        return schema
 
 
-def Lenient(rewrite: Callable[[Any], Any]) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
-    """Annotated marker: *rewrite* a value on parse, to tolerate a bad one from the VCO.
-
-    Not when the engine validates a value (``_in_patch``): then the type decides.
-
-    Usage: ``lease: Annotated[int, Lenient(lambda v: 86400 if v is None else v)]``
-    """
-
-    def _validator(v: Any, info: ValidationInfo) -> Any:
-        return v if _in_patch(info) else rewrite(v)
-
-    return BeforeValidator(_validator)
+def Lenient(rewrite: Callable[[Any], Any]) -> BeforeValidator:  # noqa: N802 (an Annotated marker)
+    """Rewrite a stored value before validating its field type."""
+    return _StoredInput(rewrite)
 
 
 NoneIsMissing = Lenient(_none_to_missing)
@@ -389,7 +291,6 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
 
     The default is what *default_factory* returns, else ``model_type()``. The bad
     value is appended to the validation context's ``audit`` list, when it has one.
-    Not when the engine validates a value (``_in_patch``): a failure raises.
 
     Usage: ``networks: Annotated[list[BgpNetwork], DefaultingModel(list[BgpNetwork],
     default_factory=list)]``
@@ -400,8 +301,6 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
         default_factory = model_type  # pyright: ignore[reportAssignmentType]  # ty: ignore[invalid-assignment]
 
     def _validator(v: Any, info: ValidationInfo) -> Any:
-        if _in_patch(info):
-            return adapter.validate_python(v, context=info.context)
         try:
             return adapter.validate_python(v)
         except ValidationError as e:
@@ -410,13 +309,11 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
             )
             return default_factory()  # pyright: ignore[reportOptionalCall]  # ty: ignore[call-non-callable]
 
-    return BeforeValidator(_validator)
+    return _StoredInput(_validator)
 
 
 def DefaultingScalar(model_type: Any, *, default: Any) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
     """Annotated marker: fall back to *default* when validation fails.
-
-    Not when the engine validates a value (``_in_patch``): a failure raises.
 
     Usage: duplex: Annotated[PortDuplex, DefaultingScalar(PortDuplex,
     default="FULL")] = "FULL"
@@ -424,8 +321,6 @@ def DefaultingScalar(model_type: Any, *, default: Any) -> BeforeValidator:  # no
     adapter = TypeAdapter(model_type)
 
     def _validator(v: Any, info: ValidationInfo) -> Any:
-        if _in_patch(info):
-            return adapter.validate_python(v, context=info.context)
         try:
             return adapter.validate_python(v)
         except ValidationError as e:
@@ -434,7 +329,7 @@ def DefaultingScalar(model_type: Any, *, default: Any) -> BeforeValidator:  # no
             )
             return default
 
-    return BeforeValidator(_validator)
+    return _StoredInput(_validator)
 
 
 # ---------------------------------------------------------------------------
@@ -459,11 +354,7 @@ if TYPE_CHECKING:
     from .layers import Composed, Edge, Layered, Profile
 
     class EdgeOnly[T]:
-        """Annotated marker: field absent at profile level.
-
-        Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``).
-        """
+        """A layer model field that holds its value only on the edge layer."""
 
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
@@ -478,11 +369,7 @@ if TYPE_CHECKING:
             """Assign the field a ``T``."""
 
     class ProfileOnly[T]:
-        """Annotated marker: field absent at edge level.
-
-        Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``).
-        """
+        """A layer model field that holds its value only on the profile layer."""
 
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
@@ -499,11 +386,7 @@ if TYPE_CHECKING:
 else:
 
     class EdgeOnly:
-        """Annotated marker: field absent at profile level.
-
-        Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``).
-        """
+        """A layer model field that holds its value only on the edge layer."""
 
         def __class_getitem__(cls, item: object) -> object:
             """``EdgeOnly[item]``: the ``Kind.EDGE_ONLY`` carrier of *item*."""
@@ -512,40 +395,13 @@ else:
             return carrier(Kind.EDGE_ONLY, item)
 
     class ProfileOnly:
-        """Annotated marker: field absent at edge level.
-
-        Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``).
-        """
+        """A layer model field that holds its value only on the profile layer."""
 
         def __class_getitem__(cls, item: object) -> object:
             """``ProfileOnly[item]``: the ``Kind.PROFILE_ONLY`` carrier of *item*."""
             from .layers import Kind, carrier  # noqa: PLC0415 (layers imports this module)
 
             return carrier(Kind.PROFILE_ONLY, item)
-
-
-class Normalizer:
-    """Annotated marker: a normalizer of the field's value."""
-
-    __slots__: ClassVar[tuple[str, ...]] = ("fn",)
-
-    def __init__(self, fn: Callable[..., Any]) -> None:
-        """*fn* takes the value, or the value and the active ``ConfigContext``."""
-        self.fn: Callable[..., Any] = fn
-
-
-class ContextDefault:
-    """Annotated marker: context-specific defaults."""
-
-    __slots__: ClassVar[tuple[str, ...]] = ("edge", "profile")
-
-    def __init__(
-        self, *, edge: Any = CONTEXT_NOT_SET, profile: Any = CONTEXT_NOT_SET
-    ) -> None:
-        """Each level not given uses the field's own default (``CONTEXT_NOT_SET``)."""
-        self.edge: Any = edge
-        self.profile: Any = profile
 
 
 class OptionalPath(str):
@@ -642,35 +498,6 @@ class FixedList:
 
     editable: tuple[str, ...]
     derived_from: str | None = None
-
-
-class OverrideFlag:
-    """Annotated marker: this boolean field is an override indicator.
-
-    Self-contained: automatically implies EdgeOnly (override fields are
-    inherently edge-only) and coerces None → False. Fields using this
-    marker only need ``Annotated[bool, OverrideFlag]``.
-    """
-
-
-@dataclass(frozen=True, slots=True)
-class _ProcessedOverrideFlag:
-    """Stored in FieldInfo.metadata by _apply_vco_markers."""
-
-
-class EdgeLocal:
-    """Annotated marker: field can be set at edge level without triggering override.
-
-    Changes to EdgeLocal fields do not cause the nearest ancestor
-    OverrideFlag to be set to True. This handles VCO's "whitelisted"
-    fields that can differ per-edge even when the containing object
-    is owned by the profile template.
-    """
-
-
-@dataclass(frozen=True, slots=True)
-class _ProcessedEdgeLocal:
-    """Stored in FieldInfo.metadata by _apply_vco_markers."""
 
 
 class Resolvable[IdentityT]:
@@ -999,11 +826,6 @@ class HubRole:
     role: Literal["hub", "bridge", "backhaul"]
 
 
-def _ref_only_is_not_read(value: Any, info: ValidationInfo) -> Any:
-    """A ``RefOnly`` field reads nothing from input, unless the engine validates."""
-    return value if _in_patch(info) else MISSING
-
-
 @dataclass(frozen=True, slots=True)
 class RefOnly:
     """Annotated marker: this field stands for a ref row and is never in the wire data.
@@ -1019,8 +841,8 @@ class RefOnly:
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> CoreSchema:
         """The field's schema, after a validator that leaves validated input unread."""
-        return core_schema.with_info_before_validator_function(
-            _ref_only_is_not_read, handler(source)
+        return _StoredInput(lambda _: MISSING).__get_pydantic_core_schema__(
+            source, handler
         )
 
 
@@ -1041,22 +863,6 @@ class _ProcessedResolvable:
     identity_type: type[object]
     accessor: Callable[[Any], object]
     attribute: str
-
-
-def _absent_at_other_level(field_info: FieldInfo) -> ContextDefaults | None:
-    """What makes a field of one layer absent at the other level.
-
-    A field of one layer is of the kind ``EdgeOnly`` or ``ProfileOnly``, and this makes
-    it absent as the bare markers do; None for any other field.
-    """
-    from .layers import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
-
-    kind = field_kind(field_info).kind
-    if kind is Kind.EDGE_ONLY:
-        return ContextDefaults(profile=MISSING)
-    if kind is Kind.PROFILE_ONLY:
-        return ContextDefaults(edge=MISSING)
-    return None
 
 
 @dataclass(frozen=True)
@@ -1240,45 +1046,9 @@ def _check_owns_ref(
     _check_holds(owner, held_type, marker.identity, marker.attribute, _OWNS_REF_WORDS)
 
 
-def _process_level_marker(fi: FieldInfo, m: object, already: set[type]) -> bool:
-    """Process *m* when it is ``EdgeOnly``, ``ProfileOnly``, a normalizer or a default.
-
-    The normalizer is a ``Normalizer`` and the default a ``ContextDefault``.
-    Whether *m* was processed: one of them is not when a marker of its kind was
-    processed before it (the first marker of a kind wins).
-    """
-    if (
-        m is EdgeOnly or (isinstance(m, type) and issubclass(m, EdgeOnly))
-    ) and _ProcessedCtxDefaults not in already:
-        fi.metadata.append(_ProcessedCtxDefaults(ContextDefaults(profile=MISSING)))
-        already.add(_ProcessedCtxDefaults)
-        return True
-    if (
-        m is ProfileOnly or (isinstance(m, type) and issubclass(m, ProfileOnly))
-    ) and _ProcessedCtxDefaults not in already:
-        fi.metadata.append(_ProcessedCtxDefaults(ContextDefaults(edge=MISSING)))
-        already.add(_ProcessedCtxDefaults)
-        return True
-    if isinstance(m, Normalizer) and _ProcessedNorm not in already:
-        fi.metadata.append(_ProcessedNorm(_wrap_normalizer(m.fn)))
-        already.add(_ProcessedNorm)
-        return True
-    if isinstance(m, ContextDefault) and _ProcessedCtxDefaults not in already:
-        fi.metadata.append(
-            _ProcessedCtxDefaults(ContextDefaults(edge=m.edge, profile=m.profile))
-        )
-        already.add(_ProcessedCtxDefaults)
-        return True
-    return False
-
-
-def _process_flag_marker(fi: FieldInfo, m: object, already: set[type]) -> bool:
-    """Process *m* when it is a ``KeyField``, an ``OverrideFlag`` or ``EdgeLocal``.
-
-    Whether *m* was processed: one of them is not when a marker of its kind was
-    processed before it (the first marker of a kind wins).
-    """
-    if isinstance(m, KeyField) and KeySpec not in already:
+def _process_key(fi: FieldInfo, m: KeyField) -> None:
+    """Add the key specification for the field's first declaration."""
+    if not any(isinstance(marker, KeySpec) for marker in _markers(fi)):
         fi.metadata.append(
             KeySpec(
                 m.key_paths,
@@ -1291,26 +1061,6 @@ def _process_flag_marker(fi: FieldInfo, m: object, already: set[type]) -> bool:
                 optional=m.optional,
             )
         )
-        already.add(KeySpec)
-        return True
-    if (
-        isinstance(m, OverrideFlag)
-        or (isinstance(m, type) and issubclass(m, OverrideFlag))
-    ) and _ProcessedOverrideFlag not in already:
-        fi.metadata.append(_ProcessedOverrideFlag())
-        already.add(_ProcessedOverrideFlag)
-        if _ProcessedCtxDefaults not in already:
-            fi.metadata.append(_ProcessedCtxDefaults(ContextDefaults(profile=MISSING)))
-            already.add(_ProcessedCtxDefaults)
-        fi.metadata.append(Lenient(_none_to_false))
-        return True
-    if (
-        isinstance(m, EdgeLocal) or (isinstance(m, type) and issubclass(m, EdgeLocal))
-    ) and _ProcessedEdgeLocal not in already:
-        fi.metadata.append(_ProcessedEdgeLocal())
-        already.add(_ProcessedEdgeLocal)
-        return True
-    return False
 
 
 def _process_identity_marker(
@@ -1346,14 +1096,6 @@ def apply_vco_markers(cls: type[BaseModel]) -> None:
     The processed results are stored back in metadata.
     """
     needs_rebuild = False
-    _processed_types = (
-        _ProcessedNorm,
-        _ProcessedCtxDefaults,
-        KeySpec,
-        _ProcessedOverrideFlag,
-        _ProcessedEdgeLocal,
-        _ProcessedResolvable,
-    )
     for field_name, fi in cls.model_fields.items():
         if not fi.exclude and get_ref_only(fi) is not None:
             fi.exclude = True  # a dump leaves it out
@@ -1361,20 +1103,15 @@ def apply_vco_markers(cls: type[BaseModel]) -> None:
         # The markers inside a kind count as the field's own; what is processed
         # is appended to the field's metadata, outside the kind.
         markers = _markers(fi)
-        already = {type(m) for m in markers if isinstance(m, _processed_types)}
-        absent = _absent_at_other_level(fi)
-        if absent is not None and _ProcessedCtxDefaults not in already:
-            fi.metadata.append(_ProcessedCtxDefaults(absent))
-            already.add(_ProcessedCtxDefaults)
+        already = {type(m) for m in markers}
         for m in markers:
             if isinstance(m, Alias):
                 fi.validation_alias = m.key
                 fi.serialization_alias = m.key
                 needs_rebuild = True
-            elif not (
-                _process_level_marker(fi, m, already)
-                or _process_flag_marker(fi, m, already)
-            ):
+            elif isinstance(m, KeyField):
+                _process_key(fi, m)
+            else:
                 _process_identity_marker(cls, field_name, fi, m, already)
     if needs_rebuild:
         cls.model_rebuild(force=True)

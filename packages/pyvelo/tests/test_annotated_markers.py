@@ -1,7 +1,4 @@
-"""Tests for composable Annotated markers.
-
-Alias, EdgeOnly, ProfileOnly, Normalizer, ContextDefault.
-"""
+"""Typed aliases and contextual wire omissions."""
 
 from typing import Annotated
 
@@ -93,21 +90,6 @@ class TestEdgeOnlyMarker:
         assert "override" not in d
         assert "enabled" not in d
         assert d["name"] == "default"
-
-
-# ---------------------------------------------------------------------------
-# TestProfileOnlyMarker
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# TestNormMarker
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# TestCtxDefaultMarker
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------

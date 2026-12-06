@@ -19,12 +19,9 @@ from pydantic import (
 from pyvelo.client.models.configuration.common import OverlayAddressPreferenceType
 from pyvelo.core import (
     Alias,
-    EdgeLocal,
     KeyField,
     NoneIsFalse,
     NoneIsZero,
-    Normalizer,
-    OverrideFlag,
     Positional,
     Resolvable,
     Secret,
@@ -55,10 +52,10 @@ class RoutedInterfaceAddressing(VcoModel):
     type_: Annotated[IPv4AddressingType, Alias("type")] = "DHCP"
     username: str | None | MISSING = MISSING
     password: Annotated[str | None | MISSING, Secret()] = MISSING
-    cidr_ip: Annotated[str | None, EdgeLocal] = None
-    cidr_prefix: Annotated[Literal[""] | int | None, EdgeLocal] = None
-    netmask: Annotated[str | None, EdgeLocal] = None
-    gateway: Annotated[str | None, EdgeLocal] = None
+    cidr_ip: str | None = None
+    cidr_prefix: Literal[""] | int | None = None
+    netmask: str | None = None
+    gateway: str | None = None
 
     @model_validator(mode="after")
     def _strip_non_pppoe_credentials(self) -> Self:
@@ -112,7 +109,6 @@ def _one_area(v: Any) -> Any:
 OspfAreaV4 = Annotated[
     list[int | str],
     BeforeValidator(_normalize_ospf_area),
-    Normalizer(_one_area),
     rules.Equivalent("_one_area", _one_area, sent_as_stated=True),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
@@ -122,7 +118,6 @@ OspfAreaV4 = Annotated[
 OspfAreaV6 = Annotated[
     list[int | str],
     BeforeValidator(_normalize_ospf_area),
-    Normalizer(_one_area),
     rules.Equivalent("_one_area", _one_area, sent_as_stated=True),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
@@ -205,7 +200,6 @@ class RoutedInterfaceV6Detail(VcoModel):
     dhcp_server: Annotated[
         RoutedInterfaceDhcpServerV6,
         WireOmit.PROFILE,
-        EdgeLocal,
         rules.Default(
             {
                 "baseDhcpAddr": 2,
@@ -381,24 +375,21 @@ class RoutedInterfaceBase(VcoModel):
     ] = -1
     v6_detail: RoutedInterfaceV6Detail = Field(default_factory=RoutedInterfaceV6Detail)
     multicast: MulticastConfiguration = Field(default_factory=MulticastConfiguration)
-    override: Annotated[bool, OverrideFlag, WireOmit.PROFILE] = False
+    override: Annotated[bool, NoneIsFalse, WireOmit.PROFILE] = False
     dhcp_server: Annotated[
         RoutedInterfaceDhcpServer | MISSING,
         Lenient(_none_is_missing_dhcp_server),
         WireOmit.PROFILE,
-        EdgeLocal,
         rules.NoDefault(),
     ] = MISSING
-    description: Annotated[
-        str | MISSING, WireOmit.PROFILE, EdgeLocal, rules.NoDefault()
-    ] = MISSING
+    description: Annotated[str | MISSING, WireOmit.PROFILE, rules.NoDefault()] = MISSING
     dns_proxy: bool = False
     edge_to_edge_encryption: bool = True
 
 
 RoutedParentFlag = Annotated[
     bool,
-    OverrideFlag,
+    NoneIsFalse,
     rules.LayerFlag(
         shown=True,
         keep=(
@@ -420,7 +411,7 @@ RoutedParentFlag = Annotated[
 
 RoutedSubinterfaceFlag = Annotated[
     bool,
-    OverrideFlag,
+    NoneIsFalse,
     rules.LayerFlag(
         shown=True,
         inherits=(

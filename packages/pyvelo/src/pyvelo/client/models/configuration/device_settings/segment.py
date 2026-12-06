@@ -43,7 +43,6 @@ from pyvelo.core.fields import (
     KeyField,
     Lenient,
     NoneIsTrue,
-    OverrideFlag,
     Provides,
     Resolvable,
     WireOmit,
@@ -87,7 +86,7 @@ class BfdRuleNsd(BfdRuleBase):
 
 class SegmentBfd(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, MARKER] = True
     rules: Annotated[list[BfdRuleBase], KeyField("peer_address")] = Field(
         default_factory=list
     )
@@ -146,9 +145,7 @@ class SegmentEdgeDirectProvider(VcoModel):
 class SegmentEdgeDirect(VcoModel):
     enabled: bool = False
     # VCO: an edge write deletes every stored site it does not submit
-    override: Annotated[
-        bool, OverrideFlag, LayerFlag(shown=True, keep=("providers[].sites",))
-    ] = True
+    override: Annotated[bool, LayerFlag(shown=True, keep=("providers[].sites",))] = True
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )
@@ -182,7 +179,7 @@ class SegmentHandoffGateways(VcoModel):
     gateway_list: Annotated[list[GatewayListItem], KeyField("logical_id")] = Field(
         default_factory=list
     )
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, MARKER] = True
     gateways: Annotated[list[HandoffGatewayRow], KeyField("logical_id")] = Field(
         default_factory=list
     )
@@ -291,7 +288,7 @@ class SegmentMulticast(VcoModel):
     ] = 5
     igmp_host_query_interval_seconds: None = None
     igmp_max_query_response: None = None
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, MARKER] = True
 
 
 class OspfAggregation(VcoModel):
@@ -506,7 +503,7 @@ class SegmentBgp(BgpBase):
         rules.Provides("bgp_filter", key="id_", scope="segment"),
     ] = Field(default_factory=list)
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, NoneIsFalse, MARKER] = True
     asn: Annotated[str | None, Alias("ASN")] = None
     router_id: str | None = None
     uplink_community: str | None = None
@@ -536,7 +533,7 @@ class EcmpLoadSharing(VcoModel):
 
 
 class SegmentEcmp(VcoModel):
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, NoneIsFalse, MARKER] = True
     enabled_for_nsd: Annotated[bool, Alias("enabledForNSD")] = False
     enabled_for_interface: bool = False
     maximum_paths: int = 2
@@ -794,7 +791,7 @@ class NatDualRule(VcoModel):
 
 
 class SegmentNat(VcoModel):
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, MARKER] = True
     rules: Annotated[list[NatRule], Positional()] = Field(default_factory=list)
     dual_rules: Annotated[list[NatDualRule], Positional()] = Field(default_factory=list)
 
@@ -831,7 +828,7 @@ class SegmentNetflowIntervals(VcoModel):
 
 class SegmentNetflow(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, MARKER] = True
     version: int = 10
     collectors: Annotated[
         list[NetflowCollector], KeyField("logical_id", label="name")
@@ -872,7 +869,7 @@ class SegmentSyslog(VcoModel):
     collectors: Annotated[
         list[SyslogCollector], KeyField("host", "protocol", "port"), rules.MostItems(2)
     ] = Field(default_factory=list)
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, MARKER] = True
 
 
 class DnsProvider(VcoModel):
@@ -956,7 +953,7 @@ class SegmentDns(VcoModel):
         Positional(),
     ]
     source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
-    override: Annotated[bool, OverrideFlag, MARKER] = True
+    override: Annotated[bool, NoneIsFalse, MARKER] = True
     local_dns: Annotated[list[LocalDomainItem], Alias("localDNS"), KeyField("fqdn")] = (
         Field(default_factory=list)
     )
@@ -1105,7 +1102,7 @@ CssSite = Annotated[
 
 class SegmentCss(VcoModel):
     enabled: bool | MISSING = MISSING
-    override: Annotated[bool, OverrideFlag, MARKER] = False
+    override: Annotated[bool, MARKER] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
     sites: Annotated[

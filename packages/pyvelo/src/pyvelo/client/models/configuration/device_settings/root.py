@@ -24,7 +24,6 @@ from pyvelo.core import (
 from pyvelo.core.fields import (
     KeyField,
     Lenient,
-    OverrideFlag,
     Provides,
     RefersTo,
     Resolvable,
@@ -168,7 +167,7 @@ class NtpServerEntry(VcoModel):
 
 
 class Ntp(VcoModel):
-    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
+    override: Annotated[bool, rules.LayerFlag(shown=False)] = True
     enabled: bool = False
     servers: Annotated[list[NtpServerEntry], KeyField("server")] = Field(
         default_factory=list
@@ -186,7 +185,7 @@ class Md5AuthKey(VcoModel):
 
 
 class NtpServer(VcoModel):
-    override: Annotated[bool, OverrideFlag, rules.LayerFlag(shown=False)] = True
+    override: Annotated[bool, rules.LayerFlag(shown=False)] = True
     enabled: bool = False
     authentication: Literal["NONE", "MD5"] = "NONE"
     keys: Annotated[
@@ -306,9 +305,7 @@ class EdgeZscaler(VcoModel):
             include_all_lan_interfaces: bool | MISSING = MISSING
             other_sub_location: bool | MISSING = MISSING
 
-        override: Annotated[
-            bool | MISSING, OverrideFlag, rules.LayerFlag(shown=True)
-        ] = True
+        override: Annotated[bool | MISSING, rules.LayerFlag(shown=True)] = True
         enabled: bool = False
         vendor: Literal["zscaler"] = "zscaler"
         cloud: str = ""
