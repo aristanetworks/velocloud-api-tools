@@ -2,9 +2,12 @@ import copy
 from dataclasses import replace
 from typing import Any, Final, cast
 
+import httpx
 import pytest
+from engine_save_support import EDGE_CONFIG as EDGE_MODULE_CONFIG
 from engine_save_support import (
     EDGE_FW_ID,
+    GLOBAL_NAME,
     MODULE_IDS,
     TARGETS,
     global_rules,
@@ -38,11 +41,12 @@ from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schedule import Plan
-from pyvelo.testing import MockVcoClient
+from pyvelo.engine.secrets import HeldSecrets, SecretProvider, as_provider, reference
+from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG, DS_ID
-from segment_helpers import GUEST
+from segment_helpers import GLOBAL, GUEST, descriptor
 
 UPDATE: Final = "configuration/updateConfigurationModule"
 INSERT: Final = "configuration/insertConfigurationModule"
@@ -51,6 +55,12 @@ ENABLE: Final = "edge/enableEdgeForEdgeHub"
 PROFILE: Final = ModuleTarget(profile_id=CONFIG)
 DENY_B: Final = in_global("outbound", {"b": {"action": {"allow_or_deny": "deny"}}})
 HUB_SERVICE_ID: Final = 10_000
+STACK: Final = "edge/getEdgeConfigurationStack"
+EDGE_DS_ID: Final = 63
+NSD_ID: Final = "a0000000-0000-4000-8000-00000000000a"
+SITE_ID: Final = "b0000000-0000-4000-8000-00000000000b"
+NEW_SITE_ID: Final = "c0000000-0000-4000-8000-00000000000c"
+LINK_ID: Final = "d0000000-0000-4000-8000-00000000000d"
 
 
 def sends(client: MockVcoClient) -> list[tuple[str, dict[str, Any]]]:
@@ -77,6 +87,409 @@ def all_held(result: SaveResult) -> bool:
         for s in result.sent
         if isinstance(s.step, ModuleStep)
     )
+
+
+def _site_world() -> MockVcoClient:
+    client = world()
+    client.store.rows[EDGE_DS_ID] = make_module_json(
+        "deviceSettings",
+        {
+            "lan": {"networks": []},
+            "routedInterfaces": [
+                {"name": "GE1", "wanOverlay": "AUTO_DISCOVERED", "disabled": False}
+            ],
+            "segments": [
+                {
+                    "segment": descriptor(GLOBAL),
+                    "edgeDirect": {
+                        "override": True,
+                        "enabled": True,
+                        "providers": [
+                            {
+                                "logicalId": NSD_ID,
+                                "config": {"enabled": True},
+                                "sites": [
+                                    {
+                                        "logicalId": SITE_ID,
+                                        "data": {
+                                            "enabled": True,
+                                            "linkInternalLogicalId": LINK_ID,
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                }
+            ],
+        },
+        module_id=EDGE_DS_ID,
+        configuration_id=EDGE_MODULE_CONFIG,
+        version="e3",
+    )
+    return client
+
+
+def _site_data(row: dict[str, Any]) -> list[dict[str, Any]]:
+    return row["data"]["segments"][0]["edgeDirect"]["providers"][0].setdefault(
+        "sites", []
+    )
+
+
+async def _site_plan(
+    client: MockVcoClient,
+    sites: Json,
+    *,
+    secrets: SecretProvider | None = None,
+    **settings: Json,
+) -> ConfigurationPlan:
+    return await plan_configuration_document(
+        client,
+        TARGETS["edge"],
+        {
+            "deviceSettings": {
+                "segments": {
+                    GLOBAL_NAME: {
+                        "edgeDirect": {
+                            "providers": {NSD_ID: {"sites": sites}},
+                            **settings,
+                        }
+                    }
+                }
+            }
+        },
+        secrets=secrets,
+    )
+
+
+def _strip_sites_from_update_answer(
+    client: MockVcoClient, patch: pytest.MonkeyPatch
+) -> None:
+    send = client.update_configuration_module
+
+    async def write(*args: Any, **kwargs: Any) -> Any:
+        answer = await send(*args, **kwargs)
+        assert answer is not None
+        raw = cast("dict[str, Any]", answer.raw_data)
+        for segment in raw["segments"]:
+            for provider in segment.get("edgeDirect", {}).get("providers", []):
+                _ = provider.pop("sites", None)
+        return answer
+
+    patch.setattr(client, "update_configuration_module", write)
+
+
+@pytest.mark.parametrize(
+    ("delete", "swallowed"), [(False, True), (True, True), (True, False)]
+)
+async def test_site_verification_distinguishes_swallowed_writes_from_deletion(
+    monkeypatch: pytest.MonkeyPatch, *, delete: bool, swallowed: bool
+) -> None:
+    client = _site_world()
+    _strip_sites_from_update_answer(client, monkeypatch)
+    change: Json = {"_op": "delete"} if delete else {"data": {"enabled": False}}
+    planned = await _site_plan(client, {SITE_ID: change})
+    client.store.requests.clear()
+
+    def swallow(new: dict[str, Any], old: dict[str, Any] | None) -> None:
+        assert old is not None
+        _site_data(new)[:] = _site_data(old)
+
+    if swallowed:
+        client.store.on_store.append(swallow)
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert result.ok is not swallowed
+    assert len(result.sent) == 1
+    assert result.failed is None
+    if swallowed:
+        (finding,) = result.findings
+        assert finding.rule == "edge_direct_site_unapplied"
+        assert finding.path.steps[-1] == ItemStep(SITE_ID)
+        assert finding.data["operation"] == ("delete" if delete else "update")
+    else:
+        assert not result.findings
+        assert _site_data(client.store.rows[EDGE_DS_ID]) == []
+    assert [method for method, _ in client.store.requests].count(STACK) == 1
+
+
+@pytest.mark.parametrize(
+    "outcome", ["confirmed", "unavailable", "unapplied", "ambiguous"]
+)
+async def test_a_later_module_write_reuses_only_a_confirmed_site_id(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    outcome: str,
+) -> None:
+    client = _site_world()
+    _strip_sites_from_update_answer(client, monkeypatch)
+    planned = await _site_plan(
+        client,
+        {
+            "+site": {
+                "_op": "add",
+                "data": {
+                    "enabled": True,
+                    "linkInternalLogicalId": LINK_ID,
+                },
+            }
+        },
+    )
+    (first,) = steps_of(planned)
+    assert isinstance(first, ModuleStep)
+    later = cast("dict[str, Any]", copy.deepcopy(first.data))
+    later["segments"][0]["edgeDirect"]["enabled"] = False
+    if outcome == "ambiguous":
+        _site_data({"data": later})[-1]["data"]["interfaceLogicalName"] = "GE4"
+    second = replace(first, version=placeholder("version", 0), data=later)
+    client.store.requests.clear()
+    if outcome == "unavailable":
+        client.store.fail_calls.add(STACK)
+
+    def assign(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        rows = _site_data(new)
+        if outcome == "unapplied":
+            rows[:] = [site for site in rows if "logicalId" in site]
+            return
+        for site in rows:
+            if "logicalId" not in site:
+                site["logicalId"] = NEW_SITE_ID
+                site["data"]["useCustomSourceIp"] = False
+        rows.reverse()
+
+    client.store.on_store.append(assign)
+    result = await send_plan(
+        client, TARGETS["edge"], with_rounds(planned, (first,), (second,))
+    )
+
+    observable = outcome == "confirmed"
+    assert result.failed is None
+    assert result.ok is observable
+    assert len(result.sent) == (2 if observable else 1)
+    assert result.not_sent == (() if observable else (second,))
+    actual_ids = {row["logicalId"] for row in _site_data(client.store.rows[EDGE_DS_ID])}
+    assert actual_ids == (
+        {SITE_ID} if outcome == "unapplied" else {SITE_ID, NEW_SITE_ID}
+    )
+    if outcome == "unapplied":
+        (finding,) = result.sent[0].verification
+        assert finding.rule == "edge_direct_site_unapplied"
+        assert finding.data["operation"] == "add"
+    if outcome == "ambiguous":
+        assert any(
+            finding.rule == "edge_direct_site_assignment_ambiguous"
+            for finding in result.findings
+        )
+    if observable:
+        write, later_write = [
+            params for method, params in client.store.requests if method == UPDATE
+        ]
+        assert [row.get("logicalId") for row in _site_data(write["_update"])] == [
+            SITE_ID,
+            None,
+        ]
+        assert [row.get("logicalId") for row in _site_data(later_write["_update"])] == [
+            SITE_ID,
+            NEW_SITE_ID,
+        ]
+        assert (
+            later_write["version"]
+            == cast("dict[str, Json]", result.sent[0].answer)["version"]
+        )
+    assert [method for method, _ in client.store.requests].count(STACK) == 1
+
+
+async def test_a_deleted_site_id_is_retired_before_a_later_identical_add(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _site_world()
+    _strip_sites_from_update_answer(client, monkeypatch)
+    planned = await _site_plan(
+        client, {"+site": {"_op": "add", "data": {"linkInternalLogicalId": LINK_ID}}}
+    )
+    (first,) = steps_of(planned)
+    assert isinstance(first, ModuleStep)
+    drop = cast("dict[str, Any]", copy.deepcopy(first.data))
+    del _site_data({"data": drop})[-1]
+    second = replace(first, version=placeholder("version", 0), data=drop)
+    third = replace(first, version=placeholder("version", 1))
+    last_id = "e0000000-0000-4000-8000-00000000000e"
+    fresh_ids = iter((NEW_SITE_ID, last_id))
+
+    def assign(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        for site in _site_data(new):
+            if "logicalId" not in site:
+                site["logicalId"] = next(fresh_ids)
+
+    client.store.on_store.append(assign)
+    result = await send_plan(
+        client, TARGETS["edge"], with_rounds(planned, (first,), (second,), (third,))
+    )
+
+    assert result.ok
+    assert len(result.sent) == 3
+    (last_write,) = [
+        params for method, params in client.store.requests if method == UPDATE
+    ][-1:]
+    assert [row.get("logicalId") for row in _site_data(last_write["_update"])] == [
+        SITE_ID,
+        None,
+    ]
+    assert [row["logicalId"] for row in _site_data(client.store.rows[EDGE_DS_ID])] == [
+        SITE_ID,
+        last_id,
+    ]
+
+
+async def test_a_missing_site_read_back_is_reported_without_marking_the_write_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _site_world()
+    _strip_sites_from_update_answer(client, monkeypatch)
+    planned = await _site_plan(client, {SITE_ID: {"data": {"enabled": False}}})
+    client.store.fail_calls.add(STACK)
+
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert len(result.sent) == 1
+    assert result.failed is None
+    assert not result.ok
+    assert [finding.rule for finding in result.findings] == [
+        "edge_direct_site_verification_unavailable"
+    ]
+
+
+async def test_a_site_check_reports_ordinary_module_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _site_world()
+    _strip_sites_from_update_answer(client, monkeypatch)
+    planned = await _site_plan(
+        client, {SITE_ID: {"data": {"enabled": False}}}, enabled=False
+    )
+
+    def hold_site_only(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        new["data"]["segments"][0]["edgeDirect"]["enabled"] = True
+        _site_data(new)[0]["data"]["interfaceLogicalName"] = "GE4"
+
+    client.store.on_store.append(hold_site_only)
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert result.failed is None
+    assert len(result.sent) == 1
+    assert not result.sent[0].verification
+    (lost,) = result.lost["deviceSettings"]
+    assert lost.path.steps[-2:] == (FieldStep("edgeDirect"), FieldStep("enabled"))
+
+
+async def test_a_missing_sites_list_does_not_confirm_a_deletion() -> None:
+    client = _site_world()
+    planned = await _site_plan(client, {SITE_ID: {"_op": "delete"}})
+
+    def omit(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        _ = new["data"]["segments"][0]["edgeDirect"]["providers"][0].pop("sites", None)
+
+    client.store.on_store.append(omit)
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert result.failed is None
+    (finding,) = result.sent[0].verification
+    assert finding.rule == "edge_direct_site_verification_unavailable"
+    assert finding.data == {"operation": "delete", "reason": "site_list_not_returned"}
+
+
+async def test_a_missing_retained_site_is_reported_alongside_the_edit() -> None:
+    client = _site_world()
+    known = _site_data(client.store.rows[EDGE_DS_ID])
+    known.append({**copy.deepcopy(known[0]), "logicalId": NEW_SITE_ID})
+    planned = await _site_plan(client, {SITE_ID: {"data": {"enabled": False}}})
+
+    def lose_retained(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        del _site_data(new)[1:]
+
+    client.store.on_store.append(lose_retained)
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert result.failed is None
+    (finding,) = result.sent[0].verification
+    assert finding.rule == "edge_direct_site_unapplied"
+    assert finding.path.steps[-1] == ItemStep(NEW_SITE_ID)
+    assert finding.data == {"operation": "retain"}
+
+
+async def test_a_removed_provider_makes_its_site_deletion_unobservable() -> None:
+    client = _site_world()
+    document: Json = {"segments": {GLOBAL_NAME: {"edgeDirect": {"override": False}}}}
+    planned = await plan_configuration_document(
+        client, TARGETS["edge"], {"deviceSettings": document}
+    )
+
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert result.failed is None
+    (finding,) = result.sent[0].verification
+    assert finding.rule == "edge_direct_site_verification_unavailable"
+    assert finding.path.steps[-1] == ItemStep(SITE_ID)
+    assert finding.data == {"operation": "delete", "reason": "provider_not_visible"}
+
+
+@pytest.mark.parametrize("outcome", ["applied", "unapplied", "decode_unavailable"])
+async def test_site_read_back_verifies_tunnel_secrets_without_exposing_them(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    outcome: str,
+) -> None:
+    client = _site_world()
+    if outcome != "decode_unavailable":
+        _strip_sites_from_update_answer(client, monkeypatch)
+    values = {
+        "{ENCRYPTED}tunnel": "tunnel-test-value",
+        "{ENCRYPTED}neighbor": "neighbor-test-value",
+    }
+
+    async def decode(_enterprise: object, encrypted: str) -> str:
+        if outcome == "decode_unavailable":
+            raise httpx.ReadTimeout("test decode timeout")
+        return values[encrypted]
+
+    monkeypatch.setattr(client, "decode_enterprise_key", decode)
+    held = HeldSecrets()
+    psk, md5 = [reference(held.put(value)) for value in values.values()]
+    wanted: Json = {
+        SITE_ID: {
+            "data": {
+                "primaryTunnel": {
+                    "ikeAuth": {"psk": psk},
+                    "bgpNeighbor": {"md5Password": md5},
+                }
+            }
+        }
+    }
+    planned = await _site_plan(client, wanted, secrets=as_provider(held))
+
+    def encrypt(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        data = _site_data(new)[0]["data"]
+        tunnel = data["primaryTunnel"]
+        assert {tunnel["ikeAuth"]["psk"], tunnel["bgpNeighbor"]["md5Password"]} == set(
+            values.values()
+        )
+        if outcome != "unapplied":
+            tunnel["ikeAuth"]["psk"] = "{ENCRYPTED}tunnel"
+            tunnel["bgpNeighbor"]["md5Password"] = "{ENCRYPTED}neighbor"
+        else:
+            del data["primaryTunnel"]
+
+    client.store.on_store.append(encrypt)
+    result = await send_plan(client, TARGETS["edge"], planned)
+
+    assert result.failed is None
+    assert len(result.sent) == 1
+    assert result.ok is (outcome == "applied")
+    assert bool(result.sent[0].verification) is (outcome != "applied")
+    if outcome == "decode_unavailable":
+        (finding,) = result.sent[0].verification
+        assert finding.rule == "edge_direct_site_verification_unavailable"
+    assert all(value not in repr(result) for value in (*values, *values.values()))
 
 
 GUEST_WITH_HUB: Final[Any] = {
