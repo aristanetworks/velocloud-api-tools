@@ -366,3 +366,34 @@ def test_a_named_provider_add_refuses_a_direct_duplicate() -> None:
             [_row(PRIVATE, FIRST, 41, "First")],
         )
     assert raised.value.rule == "exists"
+
+
+def test_catalog_name_edits_saved_dns_provider_without_a_stored_label() -> None:
+    sibling: Json = {"ref": PRIVATE, "logicalId": SECOND, "name": "Other display label"}
+    other_row = _row(PRIVATE, SECOND, 42, "Second")
+    added: Json = {
+        "segments": {"Global": {"dns": {"privateProviders": {"First": {"_op": "add"}}}}}
+    }
+    first = _plan_document(
+        "privateProviders", _stored("privateProviders", [sibling]), added, [other_row]
+    )
+    assert _arm(first, "privateProviders") == [
+        sibling,
+        {"ref": PRIVATE, "logicalId": FIRST},
+    ]
+    rows: list[Json] = [other_row, _row(PRIVATE, FIRST, 41, "First")]
+    edit: Json = {
+        "segments": {
+            "Global": {"dns": {"privateProviders": {"First": {"name": "Local label"}}}}
+        }
+    }
+    edited = _plan_document("privateProviders", first.payload, edit, rows, before=added)
+    assert _arm(edited, "privateProviders") == [
+        sibling,
+        {"ref": PRIVATE, "logicalId": FIRST, "name": "Local label"},
+    ]
+    assert edited.refs == {PRIVATE: rows}
+
+    omitted = _plan_document("privateProviders", edited.payload, {}, rows, before=edit)
+    assert _arm(omitted, "privateProviders") == [sibling]
+    assert omitted.refs == {PRIVATE: [other_row]}

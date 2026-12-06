@@ -1899,12 +1899,12 @@ class _Items:
         found = self.find(self.stored, statement.selector)
         if statement.op == "add" and found.by == "label":
             found = Selection(())
-        if self.reader.applied and statement.op == "add" and not found.positions:
+        if not found.positions and (statement.op != "add" or self.reader.applied):
             key = named_ref_key(
                 self.here, statement.selector.key, self.reader.ctx.names
             )
             if key is not None:
-                return Selection(self.index.holding(self.stored, key), "key")
+                found = Selection(self.index.holding(self.stored, key), "key")
         if found.positions or statement.op == "add" or statement.body is None:
             pass
         elif ids := by_lasting_id(

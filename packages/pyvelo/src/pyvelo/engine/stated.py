@@ -47,6 +47,7 @@ from pyvelo.engine.parsed import (
     Items,
     ItemStatement,
     Refused,
+    Selector,
     Stated,
     Statement,
 )
@@ -563,8 +564,15 @@ class _Walk:
     def step(self, at: Place, stored: list[Json], index: int) -> ItemStep | AtStep:
         return self.index(at, stored).step(stored, index)
 
-    def select(self, at: Place, stored: list[Json], text: str) -> tuple[int, ...]:
-        return self.index(at, stored).selection(stored, text).positions
+    def select(
+        self, at: Place, stored: list[Json], selector: Selector
+    ) -> tuple[int, ...]:
+        index = self.index(at, stored)
+        found = index.selection(stored, selector.text).positions
+        if found:
+            return found
+        key = named_ref_key(at, selector.key, self.names)
+        return () if key is None else index.holding(stored, key)
 
     def statement(self, place: Place, statement: Statement, held: Value) -> None:
         if _rekinded(place, statement, held):
@@ -694,7 +702,7 @@ class _Walk:
             self.places.add(here.path)
         body = entry.body
         if entry.selector.key is not None and not self.select(
-            at, stored, entry.selector.text
+            at, stored, entry.selector
         ):
             parts = key_parts(entry.selector.key)
             body = keyed(at, body, parts, None, entry.path)
@@ -704,7 +712,7 @@ class _Walk:
     def paired(
         self, at: Place, stored: list[Json], entry: ItemStatement
     ) -> tuple[int, ...]:
-        found = self.select(at, stored, entry.selector.text)
+        found = self.select(at, stored, entry.selector)
         if found or entry.op in {"add", "delete"} or entry.body is None:
             return found
         ids = by_lasting_id(at, stored, wire_json(entry.body), self.scope)
