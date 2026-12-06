@@ -213,7 +213,9 @@ class LanAddressingV6(VcoModel):
         "ffff:ffff:ffff:ffff:0000:0000:0000:0000"
     )
     tag_logical_id: Annotated[
-        uuid.UUID | None, rules.UsedOnlyWhen("type", ("DHCP_PD",), required=True)
+        uuid.UUID | None,
+        rules.UsedOnlyWhen("type", ("DHCP_PD",), required=True),
+        rules.UsedOnlyWhen("disableV6", unless=(True,), above=2),
     ] = None
     type_: Annotated[IPv6AddressingType, Alias("type")] = "STATIC"
 

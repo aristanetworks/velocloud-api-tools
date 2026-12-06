@@ -615,6 +615,19 @@ RULES: Final = (
         "active_field_missing",
     ),
     RuleCase(
+        "prefix_delegation_tag_missing_ipv6_on",
+        _ds(lan={"networks": [_network(1, disableV6=False)]}),
+        _set(
+            "lan",
+            "networks",
+            0,
+            "v6Detail",
+            value={"addressing": {"type": "DHCP_PD"}},
+        ),
+        "lan.networks[1].v6Detail.addressing.tagLogicalId",
+        "active_field_missing",
+    ),
+    RuleCase(
         "prefix_length_over_target",
         _ds(routedInterfaces=[_routed()]),
         _set(
@@ -918,3 +931,32 @@ def test_a_port_in_neither_list_of_an_edge510_block_is_refused() -> None:
     edited = _models(edge510=_block("GE3", "CELL2"))
     found = _judged(_models(edge510=_block("GE3")), edited, "profile")
     assert found == {("models", "models_block_ports", "refusal")}
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid(
+    layer: Layer,
+) -> None:
+    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
+    edited = copy.deepcopy(stored)
+    edited["lan"]["networks"][0]["v6Detail"] = {"addressing": {"type": "DHCP_PD"}}
+    assert _judged(stored, edited, layer) == set()
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_a_prefix_length_over_its_target_on_a_network_with_ipv6_off_is_refused(
+    layer: Layer,
+) -> None:
+    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
+    edited = copy.deepcopy(stored)
+    entry = {
+        "poolname": "p",
+        "prefix": "2001:db8::",
+        "prefixLen": 64,
+        "targetPrefixLen": 56,
+    }
+    edited["lan"]["networks"][0]["v6Detail"] = {
+        "dhcpServer": {"prefixDelegation": {"pdlist": [entry]}}
+    }
+    found = _judged(stored, edited, layer)
+    assert any(rule == "relation_broken" for _, rule, _ in found)

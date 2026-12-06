@@ -437,25 +437,6 @@ def _refused(stored: Json, ends: Json) -> set[tuple[str, str]]:
     return {(render(f.path, DS, "wire"), f.rule) for f in refusals(found)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a network with IPv6 disabled set to prefix delegation without a tag is "
-        "refused, though the VCO checks the tag only while IPv6 is on"
-    ),
-)
-def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid() -> None:
-    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
-    ends = copy_json(stored)
-    ends["lan"]["networks"][0]["v6Detail"] = {"addressing": {"type": "DHCP_PD"}}
-    refused = _refused(stored, ends)
-    assert (
-        "lan.networks[1].v6Detail.addressing.tagLogicalId",
-        "active_field_missing",
-    ) not in refused
-
-
 def test_a_disabled_wireless_interface_with_no_vlan_is_valid() -> None:
     stored = _lan(
         [_network(1, "WLAN1")], [_port("WLAN1", 1, ssid="s", securityMode="Open")]

@@ -451,13 +451,15 @@ class _Walk:
             below = (*trail, FieldStep(found.wire))
             if self.misplaced(here, held, below):
                 continue
-            if self.inactive and not self.used(found, (node, value)):
+            if self.inactive and not self.used(found, (node, value), within):
                 self.unused += 1
                 try:
                     self.walk_field(here, (node, value), (below, within), top=top)
                 finally:
                     self.unused -= 1
-            elif self.inactive or self.active(found, (node, value), held, below):
+            elif self.inactive or self.active(
+                found, (node, value), held, below, within
+            ):
                 self.walk_field(here, (node, value), (below, within), top=top)
 
     def walk_field(
@@ -522,11 +524,31 @@ class _Walk:
         held = named.held_value(value)
         return default_of(named, self.scope) if isinstance(held, Absent) else held
 
-    def used(self, found: Field, at: tuple[Object, dict[str, Json]]) -> bool:
-        used = found.annotation(UsedOnlyWhen)
-        if used is None:
-            return True
-        now = self.sibling(at, used.field)
+    def used(
+        self,
+        found: Field,
+        at: tuple[Object, dict[str, Json]],
+        within: _Within | None = None,
+    ) -> bool:
+        return all(
+            self.condition(used, at, within)
+            for used in found.annotations
+            if isinstance(used, UsedOnlyWhen)
+        )
+
+    def condition(
+        self,
+        used: UsedOnlyWhen,
+        at: tuple[Object, dict[str, Json]],
+        within: _Within | None,
+    ) -> bool:
+        if used.above:
+            holders = () if within is None else within.holders
+            if len(holders) <= used.above:
+                return True
+            now = holders[-1 - used.above].get(used.field, ABSENT)
+        else:
+            now = self.sibling(at, used.field)
 
         def among(values: tuple[Json, ...]) -> bool:
             held = not isinstance(now, Absent)
@@ -540,15 +562,14 @@ class _Walk:
         at: tuple[Object, dict[str, Json]],
         held: Value,
         trail: _Trail,
+        within: _Within,
     ) -> bool:
-        if not self.used(found, at):
+        if not self.used(found, at, within):
             return False
-        used = found.annotation(UsedOnlyWhen)
-        if (
-            used is not None
-            and used.required
-            and (isinstance(held, Absent) or held in (None, ""))
-        ):
+        if any(
+            isinstance(used, UsedOnlyWhen) and used.required
+            for used in found.annotations
+        ) and (isinstance(held, Absent) or held in (None, "")):
             self.found.append(Violation(_path(trail), "active_field_missing"))
         return True
 
