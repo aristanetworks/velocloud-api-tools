@@ -169,6 +169,26 @@ def _merged(base: dict[str, Json], over: dict[str, Json]) -> dict[str, Json]:
     return result
 
 
+def _without_held_unknown(
+    place: Place, stored: Json, edited: Json, body: dict[str, Json]
+) -> dict[str, Json]:
+    was, now = place_variant(place, stored), place_variant(place, edited)
+    if (
+        not is_dict(stored)
+        or was is None
+        or now is None
+        or not isinstance(now.node, Object)
+        or was.node != now.node
+    ):
+        return body
+    return {
+        key: value
+        for key, value in body.items()
+        if now.node.by_key(key) is not None
+        or not same_json(stored.get(key, ABSENT), value)
+    }
+
+
 type _Keys = tuple[list[Json], Callable[[], ListKeys]]
 
 
@@ -548,11 +568,12 @@ class _Writer:
             shown = {} if isinstance(inner, Absent) else unparse(inner)
             if not is_dict(shown):
                 continue
+            item_at = item_place(place, AtStep(j))
             held = bodies[j]
             if isinstance(node.identity, Positional) and is_dict(held):
+                held = _without_held_unknown(item_at, a[i], b[j], held)
                 bodies[j] = _merged(held, shown)
                 continue
-            item_at = item_place(place, AtStep(j))
             identity: dict[str, Json] = {}
             for attr in _identity_attrs(place, item_at, b[j]):
                 _put_attr(item_at, b[j], attr, identity)

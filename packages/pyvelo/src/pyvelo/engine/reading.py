@@ -260,6 +260,7 @@ class Entry:
     key: KeyValue | None = None
     to: To | None = None
     kept: bool = False
+    exact: bool = False
 
 
 def _index_for(order: list[int], to: To) -> int:
@@ -415,6 +416,26 @@ def _assembled(
         else:
             result[key] = out
     return result
+
+
+def _with_held_unknown(at: Place, item: Json, value: Json) -> Json:
+    was, now = place_variant(at, item), place_variant(at, value)
+    if (
+        not is_dict(item)
+        or not is_dict(value)
+        or was is None
+        or now is None
+        or not isinstance(now.node, Object)
+        or was.node != now.node
+    ):
+        return value
+    result = value | {
+        key: copy_json(held)
+        for key, held in item.items()
+        if key not in value and now.node.by_key(key) is None
+    }
+    picked = place_variant(at, result)
+    return result if picked is not None and picked.node == now.node else value
 
 
 def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, bool]:
@@ -1475,7 +1496,8 @@ class Reader:
                 if _unkeyed(node, here, result[-1], self.scope):
                     self.note(at.path, "not_idempotent")
             elif here.path in self.exact_lists:
-                result.append(self.replaced(here, at, item, stored[was], prof))
+                replaced = self.replaced(here, at, item, stored[was], prof)
+                result.append(_with_held_unknown(at, stored[was], replaced))
                 self.refuse_fixed(here, at, stored[was], result[-1])
             else:
                 result.append(self.item(at, item, stored[was], prof))
@@ -1960,7 +1982,8 @@ class _Items:
     ) -> None:
         step = self.index.step(self.stored, index)
         where = self.here.path.child(step)
-        if statement.op in {"add", "merge"} and self.exact:
+        exact = statement.op in {"add", "merge"} and self.exact
+        if exact:
             statement = replace(statement, op="replace")
         if statement.op == "add" and self.reader.applied:
             statement = replace(statement, op="merge")
@@ -1986,7 +2009,9 @@ class _Items:
         if unstable:
             self.reader.note(where, "not_idempotent")
         _refuse_position(where, statement)
-        self.entries.append(Entry(where, statement, index, new=False, kept=kept))
+        self.entries.append(
+            Entry(where, statement, index, new=False, kept=kept, exact=exact)
+        )
 
     def missing(self, where: Path, statement: ItemStatement) -> None:
         selector = statement.selector
@@ -2167,6 +2192,8 @@ class _Items:
         at = item_place(self.here, cast("ItemStep | AtStep", step))
         if entry.statement.op == "replace":
             value = self.replaced(at, entry, item, prof)
+            if entry.exact:
+                value = _with_held_unknown(at, item, value)
         else:
             value = self.reader.item(at, _body(entry.statement), item, prof)
         self.reader.refuse_fixed(self.here, at, item, value)
