@@ -532,13 +532,14 @@ HUB_IN_GUEST: Final[Any] = {
             GUEST[1]: {
                 "vpn": {
                     "hub_edges": {
+                        "enabled": True,
                         "vpn_hubs": {
                             HUB_A.logical_id: {
                                 "_op": "add",
                                 "name": HUB_A.name,
                                 "type": "edgeHub",
                             }
-                        }
+                        },
                     }
                 }
             }
@@ -1046,20 +1047,30 @@ async def test_a_new_segment_with_a_hub_is_sent_in_three_rounds_with_the_version
     assert second["version"] != first["version"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a new segment with a hub is first written with its Branch-to-Hub list "
-        "enabled and no hub, before the role call; the VCO refuses that write "
-        "with DS00000010"
-    ),
-)
 async def test_a_new_segment_with_a_hub_is_accepted_by_the_vcos_hub_check() -> None:
     client = await hub_world()
     client.store.vpn_check = True
     result = await send_plan(client, PROFILE, await three_rounds(client))
     assert result.failed is None
+    assert result.ok
+    writes = [
+        (method, params)
+        for method, params in sends(client)
+        if method == ENABLE or (method == UPDATE and params["id"] == DS_ID)
+    ]
+    (first_method, first), (role_method, role), (last_method, last) = writes
+    assert (first_method, role_method, last_method) == (UPDATE, ENABLE, UPDATE)
+    assert role["segmentObjectId"] == GUEST[3]
+    assert (
+        first["_update"]["data"]["segments"][1]["vpn"]["edgeToEdgeHub"]["enabled"]
+        is False
+    )
+    final = last["_update"]["data"]["segments"][1]["vpn"]["edgeToEdgeHub"]
+    assert final["enabled"] is True
+    assert [hub["logicalId"] for hub in final["vpnHubs"]] == [HUB_A.logical_id]
+    assert (
+        client.store.rows[DS_ID]["data"]["segments"][1]["vpn"]["edgeToEdgeHub"] == final
+    )
 
 
 async def test_an_inserted_modules_id_fills_the_later_step() -> None:
@@ -1308,6 +1319,7 @@ async def test_a_save_stopped_after_an_enable_finishes_without_a_second_enable()
     None
 ):
     client = await hub_world()
+    client.store.vpn_check = True
     planned = await three_rounds(client)
     client.store.fail_writes = {4}
     first = await send_plan(client, PROFILE, planned)
