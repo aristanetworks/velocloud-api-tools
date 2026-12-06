@@ -9,6 +9,7 @@ from pyvelo.engine.annotations import (
     LayerKind,
     Member,
     Presence,
+    ResetOnRemove,
 )
 from pyvelo.engine.diff import differs
 from pyvelo.engine.json import (
@@ -225,6 +226,25 @@ def null_reads_as(field: Field, scope: Scope) -> NullReading:
     if isinstance(default_of(field, scope), Absent) and not field.required:
         return "remove"
     return "refused"
+
+
+def removal_reset(field: Field, path: Path) -> Value:
+    reset = field.annotation(ResetOnRemove)
+    if reset is None:
+        return ABSENT
+    if isinstance(reset.json, Absent):
+        raise DocumentError(
+            path,
+            "not_expressible",
+            {
+                "kind": "a_removed_field_with_no_default_and_no_absent_reading",
+                "why": (
+                    "The VCO retains omitted values. "
+                    f"To change this field, {reset.replacement}."
+                ),
+            },
+        )
+    return copy_json(reset.json)
 
 
 def _flag_key(field: Field, flag: Flag) -> str:
