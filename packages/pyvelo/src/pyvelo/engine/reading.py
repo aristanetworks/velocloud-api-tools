@@ -128,6 +128,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     FLAG_CONTRADICTS,
+    ID_FREED_AND_TAKEN,
     MARKER_STATED,
     Context,
     DocumentError,
@@ -2409,12 +2410,23 @@ class _Items:
                 found = mine[part]
                 if found is None or found == was[part]:
                     continue
-                if any(
-                    slot != entry.slot
-                    and not (slot in deleted and (entry.new or part == 0))
+                blocking = [
+                    slot
                     for slot in holders[part][found]
-                ):
-                    raise DocumentError(entry.where, "exists")
+                    if slot != entry.slot
+                    and not (slot in deleted and (entry.new or part == 0))
+                ]
+                if not blocking:
+                    continue
+                if all(slot in deleted for slot in blocking):
+                    freed = self.ids(self.stored[blocking[0]])[0]
+                    data: dict[str, Json] = {
+                        "kind": "an_id_freed_and_taken",
+                        "freed": freed,
+                        "why": ID_FREED_AND_TAKEN,
+                    }
+                    raise DocumentError(entry.where, "exists", data)
+                raise DocumentError(entry.where, "exists")
 
     def result(self, old: Value) -> Json:
         values = dict(enumerate(self.stored)) | self.values
