@@ -175,3 +175,48 @@ def test_deleting_an_edge_segment_can_drop_its_nsd_routes() -> None:
     assert refusals(plan.findings) == ()
     assert plan.rounds
     assert plan.ends[MODULE] == {"segments": [global_segment]}
+
+
+@pytest.mark.parametrize("family", ["nsd", "nsdV6"])
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ("remove", "fixed_list_item_removed"),
+        ("metric", "fixed_list_item_changed"),
+        ("order", "fixed_list_order"),
+    ],
+)
+def test_every_occurrence_of_a_repeated_nsd_route_is_fixed(
+    family: str, change: str, rule: str
+) -> None:
+    first = _route(family)
+    middle = _route(family, gateway="BACKUP0")
+    last = _route(family, metric=7)
+    stored: Json = {
+        "segments": [_segment(0, "Global", routes={family: [first, middle, last]})]
+    }
+    edited: list[Json] = [first, middle]
+    if change == "metric":
+        edited.append({**last, "metric": 9})
+    elif change == "order":
+        edited = [first, last, middle]
+    plan = _plan(stored, {"segments": {"Global": {"routes": {family: edited}}}})
+    (finding,) = refusals(plan.findings)
+    assert finding.rule == rule
+    assert "attached NSD" in str(finding.data.get("why"))
+    assert plan.rounds == ()
+
+
+def test_a_repeated_nsd_route_can_keep_an_edit_to_its_cost() -> None:
+    first = _route("nsd")
+    last = _route("nsd", metric=7)
+    stored: Json = {"segments": [_segment(0, "Global", routes={"nsd": [first, last]})]}
+    changed = {**last, "cost": 9}
+    plan = _plan(
+        stored, {"segments": {"Global": {"routes": {"nsd": [first, changed]}}}}
+    )
+    assert refusals(plan.findings) == ()
+    assert plan.rounds
+    assert plan.ends[MODULE] == {
+        "segments": [_segment(0, "Global", routes={"nsd": [first, changed]})]
+    }

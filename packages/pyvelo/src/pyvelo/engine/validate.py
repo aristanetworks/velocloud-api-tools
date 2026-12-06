@@ -124,20 +124,22 @@ def _segment_number(entry: Json) -> int | None:
 
 
 type _Key = KeyValue | int
+type _Occurrence = tuple[_Key, int]
 
 
 def _keyed(
-    place: Place, items: list[Json], scope: Scope
-) -> tuple[dict[_Key, tuple[int, Json]], list[_Key]]:
-    found: dict[_Key, tuple[int, Json]] = {}
-    repeated: list[_Key] = []
+    place: Place, items: list[Json], scope: Scope, *, keep_repeats: bool = False
+) -> tuple[dict[_Occurrence, tuple[int, Json]], Counter[_Key]]:
+    found: dict[_Occurrence, tuple[int, Json]] = {}
+    repeated: Counter[_Key] = Counter()
     for index, item in enumerate(items):
         key = key_of(place, item, scope)
         held = index if key is None else key
-        if held in found:
-            repeated.append(held)
-        else:
-            found[held] = (index, item)
+        if (held, 0) in found:
+            repeated[held] += 1
+            if not keep_repeats:
+                continue
+        found[held, repeated[held]] = (index, item)
     return found, repeated
 
 
@@ -801,7 +803,7 @@ class _Walk:
         if is_list(held):
             self.repeats.extend(
                 Violation(path, "fixed_list_item_repeated", {"key": _key_json(key)})
-                for key in dict.fromkeys(_keyed(place, held, self.scope)[1])
+                for key in _keyed(place, held, self.scope)[1]
             )
 
     def compare_fixed(self, stored: Mapping[_FixedKey, _Fixed]) -> None:
@@ -834,12 +836,14 @@ class _Walk:
         self, listing: _Fixed, items: tuple[list[Json], list[Json]]
     ) -> None:
         fixed, place, path = listing.rule, listing.place, listing.path
-        old, stored_repeats = _keyed(place, items[0], self.scope)
-        new, repeated = _keyed(place, items[1], self.scope)
-        extra = Counter(repeated) - Counter(stored_repeats)
-        added = [key for key in new if key not in old] + list(extra.elements())
+        derived = fixed.derived_from is not None
+        old, stored_repeats = _keyed(place, items[0], self.scope, keep_repeats=derived)
+        new, repeated = _keyed(place, items[1], self.scope, keep_repeats=derived)
+        added = [occurrence[0] for occurrence in new if occurrence not in old]
         why: dict[str, Json] = {}
-        if fixed.derived_from is not None:
+        if fixed.derived_from is None:
+            added.extend((repeated - stored_repeats).elements())
+        else:
             why["why"] = (
                 f"Change the {fixed.derived_from} to update this generated list."
             )
@@ -848,19 +852,23 @@ class _Walk:
             for key in added
         )
         self.found.extend(
-            Violation(path, "fixed_list_item_removed", {**why, "key": _key_json(key)})
-            for key in old
-            if key not in new
+            Violation(
+                path,
+                "fixed_list_item_removed",
+                {**why, "key": _key_json(occurrence[0])},
+            )
+            for occurrence in old
+            if occurrence not in new
         )
         if [k for k in new if k in old] != [k for k in old if k in new]:
             self.found.append(Violation(path, "fixed_list_order", why))
-        for key, (index, item) in new.items():
-            if key in old:
-                changed = _changed(fixed, place, index, (old[key][1], item))
+        for occurrence, (index, item) in new.items():
+            if occurrence in old:
+                changed = _changed(fixed, place, index, (old[occurrence][1], item))
                 if changed is not None:
                     data: dict[str, Json] = {
                         **why,
-                        "key": _key_json(key),
+                        "key": _key_json(occurrence[0]),
                         "field": changed,
                     }
                     self.found.append(Violation(path, "fixed_list_item_changed", data))
