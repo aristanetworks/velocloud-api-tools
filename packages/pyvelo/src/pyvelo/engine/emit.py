@@ -501,7 +501,9 @@ class _Emitter:
             if not since
             else placeholder("version", *since)
         )
-        refs = None if staging else _refs(record.get("refs"), self.answered, waiting)
+        refs = _refs(
+            record.get("initialRefs" if staging else "refs"), self.answered, waiting
+        )
         self.units[module] = {**record, "data": data}
         self.written.add(module)
         if insert:
@@ -512,7 +514,14 @@ class _Emitter:
             else data
         )
         return ModuleStep(
-            target.module, known, version, sent, refs, insert, target.configuration_id
+            target.module,
+            known,
+            version,
+            sent,
+            refs,
+            insert,
+            target.configuration_id,
+            ha_disable=staging,
         )
 
     def unit_id(self, module: str) -> Json:

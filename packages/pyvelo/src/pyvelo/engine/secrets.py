@@ -279,6 +279,21 @@ class SecretRun:
         token = await self._decrypted(text) if is_encrypted(text) else self._token(text)
         return token is not None and token == self._token(self._values[key])
 
+    async def equivalent_ciphertexts(self, left: str, right: str) -> bool:
+        """Compare two encrypted values through the decoder's run-local tokens."""
+        if not is_encrypted(left) or not is_encrypted(right):
+            return False
+        for text in (left, right):
+            if text in self._unreadable:
+                return False
+            if text not in self._tokens:
+                token = await self._decrypted(text)
+                if token is None:
+                    self._unreadable.add(text)
+                    return False
+                self._tokens[text] = token
+        return self._tokens[left] == self._tokens[right]
+
 
 def reference(key: str) -> Json:
     return {REFERENCE: key}

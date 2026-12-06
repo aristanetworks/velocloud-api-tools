@@ -26,7 +26,12 @@ from enterprise_helpers import (
 from hub_helpers import HUB_A
 from pyvelo.client.engine_save import plan_configuration_document
 from pyvelo.client.enterprise_reads import plan_enterprise_save
-from pyvelo.client.exceptions import ConfigConflictError, VersionRequiredError
+from pyvelo.client.exceptions import (
+    ConfigConflictError,
+    VcoOperationError,
+    VersionRequiredError,
+)
+from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -36,16 +41,21 @@ from pyvelo.client.plan_send import (
     send_plan,
     send_save,
 )
-from pyvelo.client.schemas.edge import DeleteEdge
+from pyvelo.client.schemas.configuration import (
+    AnyStoredModule,
+    UpdateConfigurationModule,
+)
+from pyvelo.client.schemas.edge import DeleteEdge, GetEdgeConfigurationStack
 from pyvelo.config import ConfigPipeline
+from pyvelo.core import ConfigContext
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.secrets import HeldSecrets, SecretProvider, as_provider, reference
-from pyvelo.testing import MockVcoClient, make_module_json
-from refs_helpers import CONFIG, DS_ID
+from pyvelo.testing import MockVcoClient, answers, make_module_json
+from refs_helpers import CONFIG, DNS_A, DS_ID, PRIMARY, SEG0, SEG0_OBJECT, service_row
 from segment_helpers import GLOBAL, GUEST, descriptor
 
 UPDATE: Final = "configuration/updateConfigurationModule"
@@ -668,6 +678,354 @@ async def test_a_one_module_plan_is_sent_and_every_edit_held() -> None:
     assert update["version"] == planned.units["firewall"].version
     rules = global_rules(stored_data(client, "profile", "firewall"), "outbound")
     assert rules[1]["action"]["allow_or_deny"] == "deny"
+
+
+def _active_ha_client() -> MockVcoClient:
+    client = enterprise_client((P1, "Profile"))
+    add_edge_configuration(client, EDGE, EDGE_CONFIG, P1)
+    module_id = EDGE_CONFIG + 10
+    row = client.store.rows[module_id]
+    row["data"]["ha"] = {"enabled": True, "interface": "GE1"}
+    row["data"]["lan"]["interfaces"] = [
+        {"name": port, "type": "wired", "portMode": "access", "override": True}
+        for port in ("GE1", "GE2")
+    ]
+    client.store.processor_refs[module_id] = {}
+    return client
+
+
+async def test_staged_ha_writes_preserve_the_edge_segment_association() -> None:
+    client = _active_ha_client()
+    row = client.store.rows[EDGE_CONFIG + 10]
+    target = ModuleTarget(edge_id=EDGE)
+    planned = await plan_configuration_document(
+        client, target, {"deviceSettings": {"ha": {"interface": "GE2"}}}
+    )
+    result = await send_plan(client, target, planned)
+
+    assert result.ok
+    first, last = result.sent
+    segment_ref = "deviceSettings:segment"
+    initial = row["refs"][segment_ref]["enterpriseObjectId"]
+    for sent in (first, last):
+        answer = cast("dict[str, Any]", sent.answer)
+        assert answer["refs"][segment_ref]["enterpriseObjectId"] == initial
+    writes = [params for method, params in sends(client) if method == UPDATE]
+    assert [w["_update"]["data"]["ha"]["enabled"] for w in writes] == [False, True]
+    assert isinstance(first.answer, dict)
+    assert writes[1]["version"] == first.answer["version"]
+
+
+HA_TUNNELS = ("primaryTunnel", "backupTunnel")
+HA_TUNNEL_PATH = "segments[].edgeDirect.providers[].sites[].data"
+PREFIX_TAG_REF = "deviceSettings:interface:prefixTag"
+
+
+def _ike_auth(module: Json, tunnel: str) -> dict[str, Any]:
+    data = cast("dict[str, Any]", module)
+    return data["segments"][0]["edgeDirect"]["providers"][0]["sites"][0]["data"][
+        tunnel
+    ]["ikeAuth"]
+
+
+def _hold_tunnel_psks(client: MockVcoClient, psks: dict[str, str]) -> None:
+    data = client.store.rows[EDGE_CONFIG + 10]["data"]
+    link = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    data["segments"][0]["edgeDirect"] = {
+        "override": True,
+        "providers": [
+            {
+                "logicalId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "config": {},
+                "sites": [
+                    {
+                        "logicalId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                        "data": {
+                            "linkInternalLogicalId": link,
+                            **{
+                                tunnel: {"ikeAuth": {"psk": psk}}
+                                for tunnel, psk in psks.items()
+                            },
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def _ha_successor(planned: ConfigurationPlan, case: str) -> ConfigurationPlan:
+    if case not in ("explicit", "unlinked"):
+        return planned
+    first, last = steps_of(planned)
+    assert isinstance(last, ModuleStep)
+    if case == "explicit":
+        changed = copy.deepcopy(last.data)
+        _ike_auth(changed, "primaryTunnel")["psk"] = "{ENCRYPTED}mock-newly-requested"
+        last = replace(last, data=changed)
+    else:
+        last = replace(last, version="unlinked-version")
+    return with_rounds(planned, (first,), (last,))
+
+
+def _alter_ha_stack(module: AnyStoredModule, case: str) -> None:
+    if case == "stale":
+        module.version = "other-version"
+    elif case == "wrong-config":
+        module.configuration_id = EDGE_CONFIG + 1
+    elif case == "drift":
+        cast("dict[str, Any]", module.raw_data)["ha"]["interface"] = "GE9"
+    elif case == "missing-data":
+        cast("dict[str, Any]", module.raw_data).clear()
+    elif case == "lost-ref":
+        cast("dict[str, Any]", module.raw_refs).clear()
+    elif case in ("extra-ref", "extra-prefix-tag"):
+        name = PRIMARY if case == "extra-ref" else PREFIX_TAG_REF
+        cast("dict[str, Any]", module.raw_refs)[name] = service_row(
+            name, DNS_A, 701, SEG0_OBJECT, SEG0
+        )
+    elif case == "lost-prefix-tag":
+        del cast("dict[str, Any]", module.raw_refs)[PREFIX_TAG_REF]
+    elif case == "indeterminate-ref":
+        cast("dict[str, Any]", module.raw_refs)[PREFIX_TAG_REF] = {
+            "id": 802,
+            "ref": PREFIX_TAG_REF,
+            "name": "Unverified read-back binding",
+        }
+    elif case == "unknown-refs":
+        module._raw_refs = None  # pyright: ignore[reportPrivateUsage]
+
+
+def _different_ha_answer(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> list[GetEdgeConfigurationStack]:
+    update = MockVcoClient.update_configuration_module
+    stack = MockVcoClient.get_edge_configuration_stack
+    reads: list[GetEdgeConfigurationStack] = []
+
+    async def rendered(
+        client: MockVcoClient,
+        request: UpdateConfigurationModule,
+        *,
+        level: ConfigContext | None = None,
+    ) -> AnyStoredModule | None:
+        answer = await update(client, request, level=level)
+        if answer is not None and request.update.data["ha"]["enabled"] is False:
+            for tunnel in HA_TUNNELS:
+                rendered_value = "mock-decoded-answer" if case == "decoded" else "***"
+                _ike_auth(cast("Json", answer.raw_data), tunnel)["psk"] = rendered_value
+        return answer
+
+    async def read(
+        client: MockVcoClient, request: GetEdgeConfigurationStack
+    ) -> GetEdgeConfigurationStackResult:
+        edge, profile = await stack(client, request)
+        if client.store.rows[EDGE_CONFIG + 10]["data"]["ha"]["enabled"]:
+            return edge, profile
+        reads.append(request)
+        if case == "read-error":
+            raise RuntimeError("synthetic stack read failed")
+        assert isinstance(edge.modules, list)
+        (module,) = edge.modules
+        _alter_ha_stack(module, case)
+        return edge, profile
+
+    monkeypatch.setattr(MockVcoClient, "update_configuration_module", rendered)
+    monkeypatch.setattr(MockVcoClient, "get_edge_configuration_stack", read)
+    return reads
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "decoded",
+        "masked",
+        "same",
+        "stale",
+        "wrong-config",
+        "drift",
+        "missing-data",
+        "read-error",
+        "lost-ref",
+        "extra-ref",
+        "lost-prefix-tag",
+        "extra-prefix-tag",
+        "indeterminate-ref",
+        "unknown-refs",
+    ],
+)
+async def test_ha_uses_exact_edge_stack_readback_when_update_hides_psks(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    client = _active_ha_client()
+    if case == "unknown-refs":
+        client.store.rows[EDGE_CONFIG + 10]["refs"].clear()
+    elif case == "lost-prefix-tag":
+        client.store.rows[EDGE_CONFIG + 10]["refs"][PREFIX_TAG_REF] = service_row(
+            PREFIX_TAG_REF, DNS_A, 701, SEG0_OBJECT, SEG0
+        )
+    elif case == "indeterminate-ref":
+        client.store.rows[EDGE_CONFIG + 10]["refs"][PREFIX_TAG_REF] = {
+            "id": 801,
+            "ref": PREFIX_TAG_REF,
+            "name": "Unverified staged binding",
+        }
+    before = {tunnel: f"{{ENCRYPTED}}mock-original-{tunnel}" for tunnel in HA_TUNNELS}
+    after = {tunnel: f"{{ENCRYPTED}}mock-readback-{tunnel}" for tunnel in HA_TUNNELS}
+    _hold_tunnel_psks(client, before)
+    rereads = _different_ha_answer(monkeypatch, case)
+    if case != "same":
+        rewrites = tuple(
+            answers.Rewrite(
+                "deviceSettings",
+                "edge",
+                f"{HA_TUNNEL_PATH}.{tunnel}.ikeAuth.psk",
+                before[tunnel],
+                after[tunnel],
+                "synthetic",
+                "update",
+            )
+            for tunnel in HA_TUNNELS
+        )
+        monkeypatch.setattr(answers, "ANSWERS", (*answers.ANSWERS, *rewrites))
+
+    async def decode(_client: MockVcoClient, enterprise_id: object, cipher: str) -> str:
+        assert enterprise_id == 9
+        assert cipher in (*before.values(), *after.values())
+        return "synthetic same secret"
+
+    monkeypatch.setattr(MockVcoClient, "decode_enterprise_key", decode)
+    target = ModuleTarget(edge_id=EDGE, enterprise_id=9)
+    planned = await plan_configuration_document(
+        client, target, {"deviceSettings": {"ha": {"interface": "GE2"}}}
+    )
+
+    result = await send_plan(client, target, planned)
+
+    assert result.failed is None
+    assert len(rereads) == 1
+    assert (rereads[0].edge_id, rereads[0].enterprise_id) == (EDGE, 9)
+    writes = [params for method, params in sends(client) if method == UPDATE]
+    if case in ("decoded", "masked", "same"):
+        assert result.ok
+        assert not result.server_changes
+        first, _ = result.sent
+        authoritative = cast("dict[str, Json]", first.answer)
+        assert writes[1]["version"] == authoritative["version"]
+        expected = before if case == "same" else after
+        for tunnel in HA_TUNNELS:
+            assert _ike_auth(authoritative["data"], tunnel)["psk"] == expected[tunnel]
+            assert (
+                _ike_auth(writes[1]["_update"]["data"], tunnel)["psk"]
+                == expected[tunnel]
+            )
+        assert result.secrets.decrypts == (0 if case == "same" else 4)
+    else:
+        assert len(result.sent) == len(result.not_sent) == 1
+        assert result.server_changes
+        assert result.secrets.decrypts == 0
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "equal",
+        "different",
+        "refused",
+        "decoder-error",
+        "unrelated",
+        "ordinary",
+        "explicit",
+        "plaintext",
+        "mask",
+        "unlinked",
+    ],
+)
+async def test_ha_stage_holds_back_unless_unedited_psks_compare_equal(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    client = _active_ha_client()
+    original = {tunnel: f"{{ENCRYPTED}}mock-original-{tunnel}" for tunnel in HA_TUNNELS}
+    readback = {tunnel: f"{{ENCRYPTED}}mock-readback-{tunnel}" for tunnel in HA_TUNNELS}
+    if case in ("plaintext", "mask"):
+        readback["primaryTunnel"] = "***" if case == "mask" else "mock-plaintext"
+    _hold_tunnel_psks(client, original)
+    rewrites = [
+        answers.Rewrite(
+            "deviceSettings",
+            "edge",
+            f"{HA_TUNNEL_PATH}.{tunnel}.ikeAuth.psk",
+            original[tunnel],
+            readback[tunnel],
+            "synthetic",
+            "update",
+        )
+        for tunnel in HA_TUNNELS
+    ]
+    if case == "unrelated":
+        rewrites.append(
+            answers.Rewrite(
+                "deviceSettings",
+                "edge",
+                f"{HA_TUNNEL_PATH}.primaryTunnel.syntheticField",
+                answers.ANY,
+                "192.0.2.1",
+                "synthetic",
+                "update",
+            )
+        )
+    monkeypatch.setattr(answers, "ANSWERS", (*answers.ANSWERS, *rewrites))
+    decoded: list[str] = []
+
+    async def decode(
+        _client: MockVcoClient, enterprise_id: object, ciphertext: str
+    ) -> str:
+        assert enterprise_id == 9
+        decoded.append(ciphertext)
+        if case == "refused":
+            raise VcoOperationError("decode", "fixture refusal")
+        if case == "decoder-error":
+            raise RuntimeError("synthetic decoder error")
+        if case == "different" and ciphertext == readback["primaryTunnel"]:
+            return "fixture-different"
+        return "fixture-equal"
+
+    monkeypatch.setattr(MockVcoClient, "decode_enterprise_key", decode)
+    target = ModuleTarget(edge_id=EDGE, enterprise_id=9)
+    desired: Json = (
+        {"auto_sim_switchover": {"enabled": True}}
+        if case == "ordinary"
+        else {"ha": {"interface": "GE2"}}
+    )
+    planned = await plan_configuration_document(
+        client, target, {"deviceSettings": desired}
+    )
+    result = await send_plan(client, target, _ha_successor(planned, case))
+
+    assert result.failed is None
+    assert not result.lost
+    assert not result.reference_losses
+    assert result.secrets.decrypts == len(decoded)
+    writes = [params for method, params in sends(client) if method == UPDATE]
+    if case == "equal":
+        assert result.ok
+        assert not result.server_changes
+        first, last = result.sent
+        assert all(isinstance(step, ModuleStep) for step in (first.step, last.step))
+        raw_answer = cast("dict[str, Json]", first.answer)
+        assert writes[1]["version"] == raw_answer["version"]
+        for tunnel in HA_TUNNELS:
+            assert _ike_auth(raw_answer["data"], tunnel)["psk"] == readback[tunnel]
+            assert (
+                _ike_auth(writes[1]["_update"]["data"], tunnel)["psk"]
+                == readback[tunnel]
+            )
+        assert set(decoded) == set(original.values()) | set(readback.values())
+    else:
+        assert len(writes) == len(result.sent) == 1
+        assert bool(result.not_sent) is (case != "ordinary")
+        assert bool(decoded) is (case in ("different", "refused", "decoder-error"))
+        assert bool(result.server_changes) is (case != "ordinary")
 
 
 async def test_a_new_segment_with_a_hub_is_sent_in_three_rounds_with_the_versions_answered(  # noqa: E501 (a long test name)

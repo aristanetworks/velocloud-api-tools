@@ -10,7 +10,8 @@ from hypothesis import assume, event, example, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine import layers, pairing
 from pyvelo.engine.change import Change, three_way
-from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.contracts import ModuleStep, RowIds, plan_row
 from pyvelo.engine.diff import (
     Add,
     Clash,
@@ -35,6 +36,8 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
+from pyvelo.engine.effective import effective
+from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -74,6 +77,296 @@ GLOBAL: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}
 OUTBOUND = Path(
     (FieldStep("segments"), ItemStep("Global Segment"), FieldStep("outbound"))
 )
+
+NETFLOW_COLLECTOR = "33333333-3333-4333-8333-333333333333"
+NETFLOW_FILTER = "44444444-4444-4444-8444-444444444444"
+DNS_SERVICE = "11111111-1111-4111-8111-111111111111"
+NETFLOW_REF = "deviceSettings:segment:netflowCollectors"
+NETFLOW_FILTER_REF = "deviceSettings:segment:netflowFilters"
+DNS_PRIMARY_REF = "deviceSettings:dns:primaryProvider"
+
+
+def _segment_feature(section: str, body: Json) -> Json:
+    return {"segments": {"Global Segment": {section: body}}}
+
+
+@pytest.mark.parametrize("section", ["netflow", "dns"])
+@pytest.mark.parametrize("flag", [ABSENT, False, True])
+def test_omitting_a_fully_stated_presence_section_inherits_again(
+    section: str, flag: Value
+) -> None:
+    refs_name, service, object_id, kind = (
+        (NETFLOW_REF, NETFLOW_COLLECTOR, 20, "netflowCollector")
+        if section == "netflow"
+        else (DNS_PRIMARY_REF, DNS_SERVICE, 21, "dns")
+    )
+    services = {service: ServiceFact(object_id, kind)}
+    refs: dict[str, Json] = {
+        refs_name: [
+            {
+                "logicalId": service,
+                "enterpriseObjectId": object_id,
+                "segmentObjectId": 10,
+            }
+        ]
+    }
+    stub: dict[str, Json] = {"ref": DNS_PRIMARY_REF}
+    specified: dict[str, Json]
+    if section == "netflow":
+        services[NETFLOW_FILTER] = ServiceFact(22, "netflowFilter")
+        refs[NETFLOW_FILTER_REF] = [
+            {
+                "logicalId": NETFLOW_FILTER,
+                "enterpriseObjectId": 22,
+                "segmentObjectId": 10,
+            }
+        ]
+        local: dict[str, Json] = {
+            "enabled": True,
+            "version": 9,
+            "collectors": [
+                {
+                    "logicalId": service,
+                    "name": "Branch",
+                    "type": "netflowCollector",
+                    "filterList": [
+                        {
+                            "logicalId": NETFLOW_FILTER,
+                            "name": "Filter",
+                            "type": "netflowFilter",
+                        }
+                    ],
+                }
+            ],
+        }
+        specified = dict(local)
+        inherited: dict[str, Json] = {"enabled": False, "version": 10, "collectors": []}
+    else:
+        local = {"primaryProvider": stub, "backupProvider": {}, "privateProviders": {}}
+        specified = {**local, "primaryProvider": {**stub, "service": service}}
+        inherited = {**local, "localDNS": [{"fqdn": "profile.example.invalid"}]}
+    if not isinstance(flag, Absent):
+        local["override"] = flag
+    stored: Json = {"lan": {}, "segments": [{**GLOBAL, section: local}]}
+    profile: Json = {"lan": {}, "segments": [{**GLOBAL, section: inherited}]}
+    before = _segment_feature(section, specified)
+    ctx = Context(Scope("edge", "deviceSettings"), profile=profile)
+    facts = Facts(segments={0: SegmentFact(10, "Global Segment")}, services=services)
+
+    plan = plan_row(
+        "deviceSettings",
+        stored,
+        {},
+        ctx,
+        before=before,
+        refs=refs,
+        facts=facts,
+        ids=RowIds(1, 2),
+        send_refs=True,
+    )
+
+    assert plan.payload == {"lan": {}, "segments": [GLOBAL]}
+    assert plan.refs == {}
+    assert {(key.ref, key.segment_id) for key in plan.rows.removed} == {
+        (ref, 0) for ref in refs
+    }
+    seen = effective(DEVICE, plan.payload, profile, "edge840")
+    assert seen.value == {"lan": {}, "segments": [{**GLOBAL, section: inherited}]}
+
+    repeated = plan_row("deviceSettings", plan.payload, {}, ctx, before=before)
+    assert repeated.payload == plan.payload
+    assert not repeated.changed
+
+
+def test_omitting_netflow_after_saving_an_empty_collector_list_hands_it_back() -> None:
+    raw: Json = {"lan": {}, "segments": [GLOBAL]}
+    profile_netflow: Json = {
+        "collectors": [
+            {
+                "logicalId": NETFLOW_COLLECTOR,
+                "name": "Branch",
+                "type": "netflowCollector",
+            }
+        ]
+    }
+    profile: Json = {"lan": {}, "segments": [{**GLOBAL, "netflow": profile_netflow}]}
+    ctx = Context(Scope("edge", "deviceSettings"), profile=profile)
+    before = _segment_feature("netflow", {"collectors": []})
+
+    first = plan_row("deviceSettings", raw, before, ctx)
+    assert first.payload == {
+        "lan": {},
+        "segments": [{**GLOBAL, "netflow": {"collectors": [], "override": True}}],
+    }
+
+    second = plan_row("deviceSettings", first.payload, {}, ctx, before=before)
+
+    assert second.payload == raw
+    assert effective(DEVICE, second.payload, profile, "edge840").value == profile
+
+
+@pytest.mark.parametrize("empty", [{}, []], ids=["objects", "lists"])
+def test_omitting_dns_after_stating_empty_providers_hands_it_back(empty: Json) -> None:
+    providers: dict[str, Json] = {
+        "primaryProvider": empty,
+        "backupProvider": empty,
+        "privateProviders": empty,
+    }
+    raw: Json = {"segments": [GLOBAL]}
+    ctx = Context(Scope("edge", "deviceSettings"))
+    before = _segment_feature("dns", providers)
+
+    first = plan_row("deviceSettings", raw, before, ctx)
+    second = plan_row("deviceSettings", first.payload, {}, ctx, before=before)
+
+    assert first.payload == {
+        "segments": [{**GLOBAL, "dns": {**providers, "override": True}}]
+    }
+    assert second.payload == raw
+
+
+@pytest.mark.parametrize(
+    ("body", "held"),
+    [
+        ({}, {"override": True}),
+        ({"collectors": {}}, {"collectors": [], "override": True}),
+        (
+            {"collectors": []},
+            {"collectors": [], "override": True, "futureSetting": {"on": True}},
+        ),
+    ],
+)
+def test_omitting_netflow_preserves_a_section_the_before_did_not_own(
+    body: Json, held: Json
+) -> None:
+    raw: Json = {"segments": [{**GLOBAL, "netflow": held}]}
+    ctx = Context(Scope("edge", "deviceSettings"))
+
+    plan = plan_row(
+        "deviceSettings", raw, {}, ctx, before=_segment_feature("netflow", body)
+    )
+
+    assert plan.payload == raw
+    assert not plan.changed
+
+
+def test_omitting_partially_stated_netflow_preserves_an_unowned_collector() -> None:
+    collector: Json = {
+        "logicalId": NETFLOW_COLLECTOR,
+        "name": "Branch",
+        "type": "netflowCollector",
+    }
+    stored: Json = {
+        "segments": [
+            {
+                **GLOBAL,
+                "netflow": {"enabled": True, "version": 9, "collectors": [collector]},
+            }
+        ]
+    }
+    ctx = Context(Scope("edge", "deviceSettings"))
+    before = _segment_feature("netflow", {"version": 9})
+
+    change = three_way(DEVICE, before, {}, stored, ctx=ctx)
+
+    assert change.clashes == ()
+    assert change.payload == {
+        "segments": [
+            {
+                **GLOBAL,
+                "netflow": {
+                    "enabled": True,
+                    "version": 10,
+                    "override": True,
+                    "collectors": [collector],
+                },
+            }
+        ]
+    }
+
+
+def test_netflow_omission_does_not_overwrite_a_concurrently_changed_version() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    before = _segment_feature("netflow", {"enabled": False, "version": 9})
+    stored: Json = {
+        "segments": [{**GLOBAL, "netflow": {"enabled": False, "version": 10}}]
+    }
+
+    change = three_way(DEVICE, before, {}, stored, ctx=ctx)
+
+    assert len(change.clashes) == 1
+    assert change.payload == stored
+
+
+def test_an_unrelated_netflow_save_preserves_a_locally_disabled_section() -> None:
+    raw: Json = {
+        "segments": [{**GLOBAL, "netflow": {"enabled": False, "override": False}}]
+    }
+    after: Json = {"auto_sim_switchover": {"enabled": True}}
+    ctx = Context(Scope("edge", "deviceSettings"))
+
+    change = three_way(DEVICE, {}, after, raw, ctx=ctx)
+
+    assert change.payload == {
+        "segments": [{**GLOBAL, "netflow": {"enabled": False, "override": False}}],
+        "autoSimSwitchover": {"enabled": True},
+    }
+
+
+def test_explicit_netflow_disable_is_local_when_the_profile_enables_it() -> None:
+    raw: dict[str, Json] = {
+        "lan": {},
+        "routedInterfaces": [
+            {"name": "GE1", "wanOverlay": "AUTO_DISCOVERED", "override": True}
+        ],
+        "segments": [GLOBAL],
+    }
+    collectors: Json = [
+        {"logicalId": NETFLOW_COLLECTOR, "name": "Branch", "type": "netflowCollector"}
+    ]
+    profile: Json = {
+        "segments": [{**GLOBAL, "netflow": {"enabled": True, "collectors": collectors}}]
+    }
+    module = "deviceSettings"
+    found = plan_configuration(
+        "edge",
+        1,
+        {module: Unit(module, 2, 5, raw, {})},
+        {module: _segment_feature("netflow", {"enabled": False})},
+        Facts(
+            segments={0: SegmentFact(10, "Global Segment")},
+            services={NETFLOW_COLLECTOR: ServiceFact(20, "netflowCollector")},
+        ),
+        Context(),
+        profile={module: profile},
+    )
+
+    assert found.findings == ()
+    ((step,),) = found.rounds
+    assert isinstance(step, ModuleStep)
+    assert step.data == {
+        **raw,
+        "segments": [
+            {
+                **GLOBAL,
+                "netflow": {
+                    "enabled": False,
+                    "collectors": collectors,
+                    "override": True,
+                },
+            }
+        ],
+    }
+    ran = effective(DEVICE, step.data, profile, "edge840").value
+    assert value_at(
+        DEVICE,
+        ran,
+        Path((FieldStep("segments"), ItemStep("Global Segment"), FieldStep("netflow"))),
+        scope=Scope("edge", module),
+    ) == {
+        "enabled": False,
+        "collectors": collectors,
+    }
 
 
 def _rules(document: Json) -> Json:
@@ -1190,6 +1483,11 @@ def _unheld_and_unnamed(case: ThreeWayCase, payload: Json) -> tuple[list[Edit], 
         edit
         for edit in stating.unheld(sent)
         if not _excused(case, payload, edit, named, held.lists)
+        and not (
+            isinstance(edit, Set)
+            and isinstance(edit.after, Absent)
+            and edit.path in held.whole_sections - stating.merged
+        )
     ]
     return left, any(not stating.holds(edit) for edit in sent)
 

@@ -1,8 +1,9 @@
+import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
 
 DS = schema_of(DeviceSettingsData)
@@ -409,6 +410,45 @@ def test_an_inherited_parent_takes_the_profiles_override() -> None:
 
     assert isinstance(seen.value, dict)
     assert seen.value["routedInterfaces"] == [_ge("GE3", override=True)]
+
+
+@pytest.mark.parametrize(
+    ("profile_fields", "expected_fields"),
+    [
+        pytest.param({}, {}, id="absent"),
+        pytest.param({"addressing": None}, {"addressing": None}, id="null"),
+        pytest.param(
+            {"addressing": {}},
+            {
+                "addressing": {
+                    "cidrPrefix": None,
+                    "cidrIp": None,
+                    "netmask": None,
+                    "gateway": None,
+                    "username": None,
+                    "password": None,
+                }
+            },
+            id="empty",
+        ),
+    ],
+)
+def test_an_inherited_parent_distinguishes_ipv4_addressing_shapes(
+    profile_fields: dict[str, Json], expected_fields: dict[str, Json]
+) -> None:
+    edge = _edge(
+        routedInterfaces=[_ge("GE3", segmentId=0, addressing={"type": "DHCP"})]
+    )
+    profile = _edge(
+        **_block(routedInterfaces=[_ge("GE3", segmentId=0, **profile_fields)])
+    )
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["routedInterfaces"] == [
+        _ge("GE3", segmentId=0, **expected_fields)
+    ]
 
 
 def test_an_inherited_parent_keeps_edge_addresses_only_by_the_profiles_type() -> None:
@@ -1172,7 +1212,54 @@ def test_a_value_composed_differently_is_one_edit_at_its_path() -> None:
     assert edits == (Set(at("ntp", "enabled"), before=True, after=False),)
 
 
-def test_an_edge_with_no_profile_compares_as_stored() -> None:
-    edge = _edge(ntp=NTP_EDGE)
+def test_comparison_omits_hidden_markers_and_preserves_other_differences() -> None:
+    edge = _edge(
+        lan={
+            "networks": [
+                {
+                    "vlanId": 12,
+                    "name": "Branch network",
+                    "v6Detail": {"ospf": {"enabled": True, "override": True}},
+                    "extension": {"override": True},
+                }
+            ],
+            "visibility": {"mode": "IP", "override": True},
+        },
+        routedInterfaces=[],
+    )
+    profile = _block(lan={"networks": [], "visibility": {"mode": "MAC"}})
+    composed = _edge(
+        lan={
+            "networks": [
+                {
+                    "vlanId": 12,
+                    "name": "Branch network",
+                    "v6Detail": {"ospf": {"enabled": False, "override": False}},
+                    "extension": {"override": False},
+                }
+            ],
+            "visibility": {"mode": "IP", "override": False},
+        },
+        routedInterfaces=[],
+    )
 
-    assert compare_effective(DS, edge, None, edge, "edge840") == ()
+    edits = compare_effective(DS, edge, profile, composed, "edge840")
+
+    network = at("lan", "networks").child(ItemStep(12))
+    ospf = network.child(FieldStep("v6Detail")).child(FieldStep("ospf"))
+    assert edits == (
+        Set(ospf.child(FieldStep("enabled")), before=True, after=False),
+        Set(
+            network.child(FieldStep("extension")),
+            {"override": True},
+            {"override": False},
+        ),
+        Set(at("lan", "visibility", "override"), before=True, after=False),
+    )
+
+
+def test_an_edge_with_no_profile_compares_without_hidden_markers() -> None:
+    edge = _edge(ntp=NTP_EDGE)
+    composed = _edge(ntp=NTP_EDGE_RUN)
+
+    assert compare_effective(DS, edge, None, composed, "edge840") == ()

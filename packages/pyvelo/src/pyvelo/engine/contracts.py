@@ -284,6 +284,7 @@ class ModuleStep:
     refs: dict[str, Json] | None = field(repr=False)
     insert: bool
     configuration_id: Json = None
+    ha_disable: bool = field(default=False, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

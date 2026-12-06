@@ -9,6 +9,7 @@ from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.inventory import block_view, interface_segments, port_members
 from pyvelo.engine.json import ABSENT, Json
+from pyvelo.engine.paths import FieldStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan
@@ -24,6 +25,7 @@ from pyvelo.engine.validate import (
 from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
+FW: Final = schema_of(MODULE_ROOTS["firewall"])
 QOS: Final = schema_of(MODULE_ROOTS["QOS"])
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
 PROFILE: Final = Scope(layer="profile", module="deviceSettings")
@@ -413,23 +415,48 @@ def _overridden(*rows: dict[str, Json]) -> list[Json]:
 
 
 MEMBER_ROWS: Final[list[Json]] = [_ge("GE5"), _ge("GE6"), _lag("LAG1", "GE5")]
-EDGE_ROWS: Final[dict[str, tuple[list[Json] | None, list[Json]]]] = {
-    "own": (None, MEMBER_ROWS),
-    "overridden": (LAG_ROWS, _overridden(_ge("GE5"), _ge("GE6"), _lag("LAG1", "GE5"))),
-}
+STALE_MEMBER_ROWS: Final[list[Json]] = [*LAG_ROWS[:2], _lag("LAG1", "GE6")]
+FIREWALL_SELECTOR_PATH: Final = (
+    'segments["Global Segment"].outbound[Match].match.sInterface'
+)
 
 
-@pytest.mark.parametrize("held", EDGE_ROWS)
-def test_a_selector_naming_a_lag_member_is_refused_naming_its_lag(held: str) -> None:
-    block, rows = EDGE_ROWS[held]
-    plan = _lag_plan(_lag_edge(rows), _add_matching("GE5"), block)
+@pytest.mark.parametrize(
+    ("block", "rows", "member", "available"),
+    [
+        pytest.param(None, MEMBER_ROWS, "GE5", "GE6", id="own"),
+        pytest.param(
+            LAG_ROWS,
+            _overridden(_ge("GE5"), _ge("GE6"), _lag("LAG1", "GE5")),
+            "GE5",
+            "GE6",
+            id="overridden-empty-profile-lag",
+        ),
+        pytest.param(MEMBER_ROWS, STALE_MEMBER_ROWS, "GE5", "GE6", id="inherited"),
+        pytest.param(
+            MEMBER_ROWS,
+            [*LAG_ROWS[:2], *_overridden(_lag("LAG1", "GE6"))],
+            "GE6",
+            "GE5",
+            id="overridden-profile-member",
+        ),
+    ],
+)
+def test_a_selector_naming_a_lag_member_is_refused_naming_its_lag(
+    block: list[Json] | None, rows: list[Json], member: str, available: str
+) -> None:
+    plan = _lag_plan(_lag_edge(rows), _add_matching(member), block)
     assert plan.rounds == ()
     (refused,) = refusals(plan.findings)
     assert refused.rule == "lag_member_named"
-    assert (refused.data["value"], refused.data["lag"]) == ("GE5", "LAG1")
+    assert refused.unit == Path((FieldStep("firewall"),))
+    assert render(refused.path, FW, "wire") == FIREWALL_SELECTOR_PATH
+    assert (refused.data["value"], refused.data["lag"]) == (member, "LAG1")
     assert "name LAG1 instead" in str(refused.data["why"])
-    accepted = _lag_plan(_lag_edge(rows), _add_matching("LAG1"), block)
-    assert refusals(accepted.findings) == ()
+    for selector in (available, "LAG1"):
+        accepted = _lag_plan(_lag_edge(rows), _add_matching(selector), block)
+        assert refusals(accepted.findings) == ()
+        assert accepted.rounds
 
 
 def test_an_inherited_lag_row_runs_the_profiles_members_for_rules_and_flags() -> None:
