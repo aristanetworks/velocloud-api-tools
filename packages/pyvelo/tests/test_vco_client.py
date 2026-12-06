@@ -1001,3 +1001,51 @@ class TestVcoAuth:
         request = httpx.Request("POST", "https://vco.example.invalid/portal/")
         sent = next(VcoAuth(" Bearer made-up-token\n").auth_flow(request))
         assert sent.headers["Authorization"] == "Bearer made-up-token"
+
+
+@pytest.mark.parametrize(
+    ("links", "max_pages", "refused"),
+    [
+        (["A", "A"], 0, True),
+        (["A", "B", "A"], 0, True),
+        (["A", "A"], 2, False),
+    ],
+)
+async def test_pagination_never_requests_a_visited_cursor(
+    mock_vco_client: MockVcoClientFactory,
+    json_rpc_response: JsonRpcResponseFactory,
+    links: list[str],
+    max_pages: int,
+    *,
+    refused: bool,
+) -> None:
+    sent: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = parse_json_object(request.content)["params"]
+        assert isinstance(params, dict)
+        cursor = params.get("nextPageLink")
+        assert cursor is None or isinstance(cursor, str)
+        assert cursor not in sent, "dispatched a repeated cursor"
+        sent.append(cursor)
+        return httpx.Response(
+            200,
+            json=json_rpc_response(
+                result={
+                    "metaData": {"more": True, "nextPageLink": links[len(sent) - 1]},
+                    "data": [{"name": "item", "value": len(sent)}],
+                }
+            ),
+        )
+
+    client = await mock_vco_client(handler)
+    request = SamplePaginatedRequest(enterprise_id=1)
+    request.max_pages = max_pages
+    if refused:
+        with pytest.raises(VcoOperationError, match="repeated continuation cursor"):
+            _ = await client.portal_paginated_list("test/list", request, SampleResult)
+    else:
+        items = await client.portal_paginated_list("test/list", request, SampleResult)
+        assert len(items) == max_pages
+        assert request.page_next_link == links[-1]
+    assert sent == [None, *links[:-1]]

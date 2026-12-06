@@ -332,11 +332,19 @@ class VcoClientProtocol(
         more = True
         request.record_page_cursor(None)
         page_request = request.model_copy()
+        visited: set[str] = set()
 
         page_type = PaginatedResult[item_type]
         response_type = JsonRpcResponse[page_type]
 
         while more:
+            cursor = page_request.next_page_link
+            if isinstance(cursor, str):
+                if cursor in visited:
+                    raise VcoOperationError(
+                        method, "Response repeated continuation cursor"
+                    )
+                visited.add(cursor)
             rpc_request = JsonRpcRequest(method=method, params=page_request)
             content = rpc_request.model_dump_json(by_alias=True)
             response = await self._send_request(
