@@ -5,7 +5,13 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Literal
 
-from pyvelo.engine.configuration import Prepared, Unit, prepare_configuration
+from pyvelo.engine.configuration import (
+    DEVICE_SETTINGS,
+    Prepared,
+    Unit,
+    judge_composed,
+    prepare_configuration,
+)
 from pyvelo.engine.creates import (
     GLOBAL_SEGMENT,
     NO_CREATES,
@@ -188,6 +194,42 @@ def _prepared(
         if not isinstance(made, Plan):
             found.append((part, made))
     return found, findings
+
+
+def _composed(
+    prepared: Sequence[tuple[ConfigurationPart, Prepared]],
+    facts: Facts,
+    address: Callable[[int], str | None],
+) -> list[Finding]:
+    profiles = {
+        part.configuration_id: ready.ends[DEVICE_SETTINGS]
+        for part, ready in prepared
+        if part.kind == "profile" and DEVICE_SETTINGS in ready.ends
+    }
+    findings: list[Finding] = []
+    for part, ready in prepared:
+        settings = part.units.get(DEVICE_SETTINGS)
+        if part.kind != "edge" or settings is None:
+            continue
+        config = part.configuration_id
+        owner = facts.edge_profiles.get(config)
+        profile = (part.profile or {}).get(DEVICE_SETTINGS)
+        profile_end = profiles.get(owner, profile) if owner is not None else profile
+        at = address(owner if owner is not None and profile_end != profile else config)
+        broken = judge_composed(
+            settings.raw,
+            ready.ends.get(DEVICE_SETTINGS, settings.raw),
+            profile,
+            profile_end,
+            facts.models.get(config),
+        )
+        findings.extend(
+            _addressed(
+                replace(found, data={**found.data, "edge": part.name or config}), at
+            )
+            for found in broken
+        )
+    return findings
 
 
 def _segments_created(
@@ -460,6 +502,9 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     facts, ctx = _minted_context(minted, facts, ctx)
     prepared, findings = _prepared(parts, facts, ctx, in_use, address)
     findings = [*objects.findings, *early, *findings]
+    if refusals(findings):
+        return Plan((), tuple(findings))
+    findings.extend(_composed(prepared, facts, address))
     if refusals(findings):
         return Plan((), tuple(findings))
     rows = stored_rows(objects)

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
+from pyvelo.engine import schema
 from pyvelo.engine.checks import edge_direct_removed
 from pyvelo.engine.contracts import (
     APPEND_ONLY_REF_NAMES,
@@ -53,7 +54,7 @@ from pyvelo.engine.segments import (
     shared_segments,
 )
 from pyvelo.engine.stated import StatedPlaces, stated
-from pyvelo.engine.validate import Sets, provided, violations
+from pyvelo.engine.validate import Sets, composed_violations, provided, violations
 from pyvelo.engine.validate import judge as judged
 
 DEVICE_SETTINGS: Final = "deviceSettings"
@@ -166,6 +167,23 @@ def judge_save(  # noqa: PLR0913 (the edge's profile and model decide what it ru
                 for _, name, logical in edge_direct_removed(raw, ends[module])
             )
     return tuple(found)
+
+
+def judge_composed(
+    stored: Json, end: Json, profile: Json, profile_end: Json, model: str | None
+) -> tuple[Finding, ...]:
+    """Judge the final effective settings against the stored effective settings."""
+    if not schema.COMPOSED_EDGE_CHECKS:
+        return ()
+    root = _root(DEVICE_SETTINGS)
+    before = effective(root, stored, profile, model).value
+    after = effective(root, end, profile_end, model).value
+    broken = composed_violations(before)
+    return judged(
+        _unit_path(DEVICE_SETTINGS),
+        broken,
+        broken if before == after else composed_violations(after),
+    )
 
 
 @dataclass(slots=True)
@@ -772,6 +790,16 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
     )
     if isinstance(prepared, Plan):
         return prepared
+    if kind == "edge" and DEVICE_SETTINGS in units:
+        stored = units[DEVICE_SETTINGS].raw
+        held = (profile or {}).get(DEVICE_SETTINGS)
+        end = prepared.ends.get(DEVICE_SETTINGS, stored)
+        findings = judge_composed(
+            stored, end, held, held, facts.models.get(configuration_id)
+        )
+        prepared = replace(prepared, findings=(*prepared.findings, *findings))
+        if refusals(findings):
+            return Plan((), prepared.findings, ends=prepared.ends)
     return scheduled(prepared, kind, enterprise_id)
 
 

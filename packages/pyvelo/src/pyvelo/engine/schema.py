@@ -528,6 +528,9 @@ ENGINE_SEGMENT_LISTS: Mapping[tuple[type[BaseModel], str], tuple[Annotation, ...
 )
 
 
+COMPOSED_EDGE_CHECKS: tuple[Callable[[Json], checks.Broken], ...] = ()
+
+
 ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
     MappingProxyType(
         {

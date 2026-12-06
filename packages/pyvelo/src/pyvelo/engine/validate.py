@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
 
-from pyvelo.engine import layers
+from pyvelo.engine import layers, schema
 from pyvelo.engine.annotations import (
     Check,
     FixedList,
@@ -995,3 +995,13 @@ def judge(
         )
         for v in after
     )
+
+
+def composed_violations(value: Json) -> tuple[Violation, ...]:
+    """The declared rules broken by the effective device settings."""
+    found = {
+        (rule, _data_text(data)): Violation(Path(), rule, data)
+        for check in schema.COMPOSED_EDGE_CHECKS
+        for rule, data in check(value)
+    }
+    return tuple(found[key] for key in sorted(found))
