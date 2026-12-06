@@ -152,6 +152,18 @@ def test_renaming_a_segment_keeps_its_nsd_route(family: str) -> None:
     renamed: Json = {"segments": [_segment(2, "Visitors", routes={family: [route]})]}
     assert judge_save("edge", {MODULE: stored}, {MODULE: renamed}) == ()
 
+    no_routes: Json = {"segments": [_segment(2, "Visitors")]}
+    (blocked,) = refusals(judge_save("edge", {MODULE: stored}, {MODULE: no_routes}))
+    assert blocked.rule == "fixed_list_item_removed"
+    assert blocked.path == Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Visitors"),
+            FieldStep("routes"),
+            FieldStep(family),
+        )
+    )
+
 
 def test_deleting_an_edge_segment_can_drop_its_nsd_routes() -> None:
     global_segment = _segment(0, "Global")

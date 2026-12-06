@@ -3,7 +3,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
 
@@ -403,7 +403,7 @@ class _Walk:
         self.scope: Scope = scope
         self.inactive: bool = inactive
         self.lists: dict[_FixedKey, _Fixed] = {}
-        self.segment_keys: set[_SegmentKey] = set()
+        self.segment_steps: dict[_SegmentKey, Callable[[], Step]] = {}
         self.sets: dict[SetKey, set[Member]] = {}
         self.pending: list[_Pending] = []
         self.found: list[Violation] = []
@@ -581,7 +581,7 @@ class _Walk:
             step = functools.partial(keyed.step, index)
             at = item_place(chosen, AtStep(index))
             number = _segment_number(item)
-            self.segment_keys.add(step() if number is None else number)
+            self.segment_steps[step() if number is None else number] = step
             self.value(at, item, (*trail, step), _Within(number))
 
     def annotation(
@@ -800,11 +800,18 @@ class _Walk:
             )
 
     def compare_fixed(self, stored: Mapping[_FixedKey, _Fixed]) -> None:
-        for key, listing in {**stored, **self.lists}.items():
-            segment, _ = key
-            if segment is not None and segment not in self.segment_keys:
-                continue
+        for key, found in {**stored, **self.lists}.items():
+            listing = found
+            segment, suffix = key
             old, new = stored.get(key), self.lists.get(key)
+            if segment is not None:
+                step = self.segment_steps.get(segment)
+                if step is None:
+                    continue
+                if new is None:
+                    listing = replace(
+                        listing, path=Path((FieldStep(SEGMENTS), step(), *suffix.steps))
+                    )
             before = None if old is None else old.items
             after = None if new is None else new.items
             if listing.rule.derived_from is None:
