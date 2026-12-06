@@ -94,9 +94,7 @@ def test_an_explicit_invalid_edge_management_address_is_refused(
     found = _plan("edge", stored, {"lan": {"management": {"cidr_ip": address}}})
     assert found.rounds == ()
     (refused,) = refusals(found.findings)
-    assert refused.path == Path(
-        (FieldStep("lan"), FieldStep("management"), FieldStep("cidrIp"))
-    )
+    assert refused.path == Path((FieldStep("lan"), FieldStep("management")))
     assert "IPv4" in str(refused.data["why"])
 
 
@@ -110,6 +108,35 @@ def test_an_explicitly_restated_invalid_edge_management_address_is_refused() -> 
     assert found.rounds == ()
     (refused,) = refusals(found.findings)
     assert "IPv4" in str(refused.data["why"])
+
+
+@pytest.mark.parametrize(
+    "stored_lan",
+    [
+        {},
+        {"management": {"cidrPrefix": 32}},
+        {"management": {"cidrPrefix": 32, "cidrIp": "bad-address"}},
+    ],
+)
+def test_a_prefix_only_management_edit_requires_a_stored_ipv4(stored_lan: Json) -> None:
+    profile: Json = {"lan": {"management": {"cidrIp": "192.0.2.1", "cidrPrefix": 32}}}
+    stored: Json = {"lan": stored_lan}
+    document: Json = {"lan": {"management": {"cidr_prefix": 24}}}
+    found = _plan("edge", stored, document, profile=profile)
+    assert found.rounds == ()
+    (refused,) = refusals(found.findings)
+    assert refused.path == Path((FieldStep("lan"), FieldStep("management")))
+    assert "IPv4" in str(refused.data["why"])
+
+
+def test_a_prefix_only_management_edit_keeps_the_valid_edge_ipv4() -> None:
+    profile: Json = {"lan": {"management": {"cidrIp": "192.0.2.1", "cidrPrefix": 32}}}
+    stored: Json = {"lan": {"management": {"cidrIp": "192.0.2.7", "cidrPrefix": 32}}}
+    document: Json = {"lan": {"management": {"cidr_prefix": 24}}}
+    after = _payload(_plan("edge", stored, document, profile=profile))
+    assert effective(DS, after, profile, None).value == {
+        "lan": {"management": {"cidrIp": "192.0.2.7", "cidrPrefix": 24}}
+    }
 
 
 def test_a_valid_edge_management_address_replaces_inherited_management() -> None:
@@ -207,7 +234,14 @@ def test_css_sites_keep_their_wire_variant_and_accept_an_edit(
 
 
 @pytest.mark.parametrize("layer", ["profile", "edge"])
-@pytest.mark.parametrize("provider", [{}, {"provider": {"logicalId": "", "ref": REF}}])
+@pytest.mark.parametrize(
+    "provider",
+    [
+        {},
+        {"provider": {"logicalId": "", "ref": REF}},
+        {"provider": {"logicalId": "", "logical_id": PROVIDER, "ref": REF}},
+    ],
+)
 def test_enabling_css_without_a_provider_is_refused(
     layer: Literal["edge", "profile"], provider: dict[str, Json]
 ) -> None:
@@ -224,6 +258,15 @@ def test_enabling_css_without_a_provider_is_refused(
         )
     )
     assert "provider" in str(refused.data["why"])
+
+
+def test_enabling_css_accepts_the_stored_provider_alias() -> None:
+    provider: Json = {"logical_id": PROVIDER, "ref": REF}
+    stored = _with_css({"enabled": False, "provider": provider})
+    document = _css_edit({"enabled": True})
+    assert _payload(_plan("profile", stored, document)) == _with_css(
+        {"enabled": True, "provider": provider}
+    )
 
 
 def test_enabling_css_with_a_provider_emits_its_row() -> None:

@@ -282,8 +282,13 @@ def netflow_enabled_needs_collector(netflow: Json) -> Broken:
 
 
 def css_enabled_needs_provider(css: Json) -> Broken:
-    provider = _held(css, "provider", "logicalId")
-    if _held(css, "enabled") is not True or (isinstance(provider, str) and provider):
+    provider = _held(css, "provider")
+    logical = (
+        provider.get("logicalId", provider.get("logical_id"))
+        if is_dict(provider)
+        else None
+    )
+    if _held(css, "enabled") is not True or (isinstance(logical, str) and logical):
         return ()
     why = "Select a provider before enabling cloud security service."
     return (("css_enabled_needs_provider", {"why": why}),)
@@ -538,7 +543,8 @@ def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return None
 
 
-def lan_management_needs_ipv4(address: Json) -> Broken:
+def lan_management_needs_ipv4(management: Json) -> Broken:
+    address = _held(management, "cidrIp")
     if isinstance(_ip(address), ipaddress.IPv4Address):
         return ()
     why = "Enter a valid IPv4 address for LAN management."

@@ -52,7 +52,7 @@ from pyvelo.client.models.configuration.device_settings import (
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
-    LanManagement,
+    LanSettings,
     LanWiredInterface,
 )
 from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
@@ -581,7 +581,7 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((SegmentBgp, "filters"), checks.bgp_filter_family),
                 )
             },
-            (LanManagement, "cidr_ip"): (
+            (LanSettings, "management"): (
                 Check(
                     checks.lan_management_needs_ipv4.__name__,
                     checks.lan_management_needs_ipv4,
