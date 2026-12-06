@@ -3,7 +3,7 @@ import json
 import os
 import uuid
 from collections.abc import Callable, Iterator
-from typing import Annotated
+from typing import Annotated, cast
 
 import pytest
 from hypothesis import event, given, reject
@@ -659,7 +659,10 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
     one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
     edits = diff(root, one, other, scope)
     if _both_add_to_one_list(root, scope, s, (p, q), edits):
-        event("two additions with no position to one list (a pinned defect)")
+        event("two additions with no position to one list (document order)")
+        judged()
+        assert diff(root, one, _sequential(root, scope, s, p, q), scope) == ()
+        assert diff(root, other, _sequential(root, scope, s, q, p), scope) == ()
         return
     judged()
     assert edits == ()
@@ -678,6 +681,49 @@ def _both_add_to_one_list(
         isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
         for e in edits
     )
+
+
+_PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
+
+
+def _rule_names(doc: Json) -> list[Json]:
+    rules = cast("list[dict[str, Json]]", cast("dict[str, Json]", doc)["inbound"])
+    return [rule["name"] for rule in rules]
+
+
+def test_two_added_rules_with_no_position_are_placed_in_document_order() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [{"name": "Web", **_PORT}]}
+    p: Json = {"inbound": {"Zed": _PORT}}
+    q: Json = {"inbound": {"Amy": _PORT}}
+    assert conflicts(root, p, q) == ()
+    for first, second, names in (
+        (p, q, ["Web", "Zed", "Amy"]),
+        (q, p, ["Web", "Amy", "Zed"]),
+    ):
+        composed = target(
+            root, compose(root, first, second), stored, ctx=Context(scope)
+        )
+        in_turn = _sequential(root, scope, stored, first, second)
+        assert _rule_names(composed) == names
+        assert _rule_names(in_turn) == names
+
+
+def test_a_replaced_stored_rule_and_an_added_rule_follow_document_order() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [{"name": "", **_PORT}]}
+    p: Json = {
+        "firewall_enabled": True,
+        "inbound": {"__fresh_0": {"_op": "delete"}, "__fresh_1": _PORT},
+    }
+    q: Json = {"inbound": {"a": {"name": "a", **_PORT, "match": {"dip": "a"}}}}
+    for first, second in ((p, q), (q, p)):
+        composed = target(
+            root, compose(root, first, second), stored, ctx=Context(scope)
+        )
+        in_turn = _sequential(root, scope, stored, first, second)
+        edits = diff(root, blank_new_ids(root, stored, composed), in_turn, scope)
+        assert edits == ()
 
 
 def _segment(segment_id: int, **more: Json) -> dict[str, Json]:

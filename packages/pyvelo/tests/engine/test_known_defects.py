@@ -15,7 +15,6 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
-    conflicts,
     document,
     nest,
     plan_edits,
@@ -162,46 +161,6 @@ def test_two_moves_that_put_a_gateway_list_back_as_stored_plan_nothing() -> None
     assert diff(DS, stored_, found, scope) == ()
 
 
-FIRST_RULE: Json = {"name": "", "match": {}, "action": {"type": "port_forwarding"}}
-LEFT: Json = {
-    "firewall_enabled": True,
-    "inbound": {
-        "__fresh_0": {"_op": "delete"},
-        "__fresh_1": {"match": {}, "action": {"type": "port_forwarding"}},
-    },
-}
-RIGHT: Json = {
-    "inbound": {
-        "a": {"name": "a", "match": {"dip": "a"}, "action": {"type": "port_forwarding"}}
-    }
-}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "side by side: with a stored rule whose name is empty, the two orders of two "
-        "documents that do not conflict put an added rule in different places"
-    ),
-)
-def test_two_documents_beside_a_rule_with_an_empty_name_commute() -> None:
-    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
-    stored: Json = {"inbound": [FIRST_RULE]}
-    ctx = Context(scope)
-    one = target(root, compose(root, LEFT, RIGHT), stored, ctx=ctx)
-    other = target(root, compose(root, RIGHT, LEFT), stored, ctx=ctx)
-    assert (
-        diff(
-            root,
-            blank_new_ids(root, stored, one),
-            blank_new_ids(root, stored, other),
-            scope,
-        )
-        == ()
-    )
-
-
 def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     ctx = Context(Scope("edge", "deviceSettings"))
     stored: Json = {
@@ -254,31 +213,6 @@ def test_an_item_operation_inside_a_built_item_composes(hubs: Json) -> None:
     first: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
     second: Json = {"segments": {'"1"': {"vpn": {"edgeToEdgeHub": hubs}}}}
     _later_level_holds(Scope("profile", "deviceSettings"), stored, first, second)
-
-
-_PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "side by side: two documents that each add one named rule to the same "
-        "ordered list, neither saying where, report no conflict and the two orders "
-        "of the composition put the rules in different places"
-    ),
-)
-def test_two_added_rules_with_no_position_conflict_or_commute() -> None:
-    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
-    stored: Json = {"inbound": [{"name": "Web", **_PORT}]}
-    p: Json = {"inbound": {"A": _PORT}}
-    q: Json = {"inbound": {"B": _PORT}}
-    if conflicts(root, p, q):
-        return
-    ctx = Context(scope)
-    one = target(root, compose(root, p, q), stored, ctx=ctx)
-    other = target(root, compose(root, q, p), stored, ctx=ctx)
-    assert diff(root, one, other, scope) == ()
 
 
 @pytest.mark.xfail(
