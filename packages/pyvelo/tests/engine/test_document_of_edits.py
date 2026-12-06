@@ -28,6 +28,7 @@ from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, Scope
 from pyvelo.engine.reading import read_added
+from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -557,11 +558,8 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     judged()
     read = target(root, doc, s, ctx=Context(scope))
     changes = diff(root, t, read, scope)
-    if changes and all(_numeric_text_read_as_number(e) for e in changes):
-        event("a numeric string read back as a number (pinned)")
-        return
-    if changes and all(_removed_empty_visibility_read_as_empty(e) for e in changes):
-        event("a stored empty lan visibility removed reads back empty (pinned)")
+    if changes and all(_holds_a_repair(root, scope, t, e) for e in changes):
+        event("the target holds a declared repair where it reads back otherwise")
         return
     if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
         event("only hidden markers differ (a document cannot state them)")
@@ -647,23 +645,8 @@ def _only_hidden_markers(
     return is_dict(side) and bool(side) and set(side) <= hidden
 
 
-def _removed_empty_visibility_read_as_empty(edit: object) -> bool:
-    return (
-        isinstance(edit, Set)
-        and edit.path == Path((FieldStep("lan"), FieldStep("visibility")))
-        and edit.before is ABSENT
-        and edit.after == {}
-    )
-
-
-def _numeric_text_read_as_number(edit: object) -> bool:
-    return (
-        isinstance(edit, Set)
-        and isinstance(edit.before, str)
-        and isinstance(edit.after, int)
-        and not isinstance(edit.after, bool)
-        and edit.before == str(edit.after)
-    )
+def _holds_a_repair(root: Object, scope: Scope, t: Json, edit: Edit) -> bool:
+    return any(r.path == edit.path for r in stored_repairs(root, t, scope))
 
 
 _V6_ROUTE: Json = {

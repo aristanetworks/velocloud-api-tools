@@ -21,8 +21,8 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup, service_named
-from pyvelo.engine.owned import PatternStep, nest
-from pyvelo.engine.pairing import ListKeys, place_at, read_attr
+from pyvelo.engine.owned import AnyItem, PatternStep, nest
+from pyvelo.engine.pairing import ListKeys, place_at, read_attr, typed_text
 from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.places import variant as place_variant
@@ -58,6 +58,11 @@ MISSING_ITEMS: Final[tuple[Declared, ...]] = (
     Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
 )
 
+NUMBERS_AS_TEXT: Final[tuple[tuple[str, str, str], ...]] = (
+    ("deviceSettings", "routedInterfaces", "addressing.cidrPrefix"),
+    ("deviceSettings", "routedInterfaces", "v6Detail.addressing.cidrPrefix"),
+)
+
 type RepairKind = Literal[
     "hubs_auto",
     "nsd_via_edge_auto",
@@ -66,6 +71,7 @@ type RepairKind = Literal[
     "wrong_layer",
     "rule_broken",
     "family_addresses",
+    "number_as_text",
 ]
 type Steps = tuple[str, ...]
 
@@ -455,6 +461,27 @@ def _missing_items(
     return found
 
 
+def _numbers_as_text(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+
+    def at(place: Place, value: Json, trail: _Trail) -> None:
+        if not isinstance(value, str):
+            return
+        number = typed_text(value, place.node)
+        if isinstance(number, int) and not isinstance(number, bool):
+            path = Path(tuple(s() if callable(s) else s for s in trail))
+            reason: Json = {"text": value}
+            found.append(Repair(path, "number_as_text", reason, nest(path, number)))
+
+    walk = _Walk(scope, None, at)
+    for module, place, below in NUMBERS_AS_TEXT:
+        if module == scope.module:
+            fields = tuple(FieldStep(wire) for wire in _steps(below))
+            ahead = (*pattern(module, place).steps, AnyItem(), *fields)
+            walk.descend(root_place(root), stored, ahead, ())
+    return found
+
+
 def _bare_address(value: Json) -> str | None:
     if not isinstance(value, str):
         return None
@@ -550,6 +577,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
     return (
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
+        *_numbers_as_text(root, stored, scope),
         *(
             _broken_rules(root, stored, scope, sets)
             if scope.module in RULE_REPAIRS

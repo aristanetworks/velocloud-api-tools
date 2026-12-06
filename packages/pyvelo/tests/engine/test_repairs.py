@@ -5,11 +5,13 @@ import pytest
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.engine import repairs
 from pyvelo.engine.contracts import plan_row
-from pyvelo.engine.document import DocumentError, nest
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, DocumentError, document, nest, target
 from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
-from pyvelo.engine.schema import Object
+from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 from .backhaul_support import (
     GW,
@@ -287,3 +289,60 @@ def test_an_nsd_via_edge_rule_of_one_family_needs_no_repair(
     rule["match"] = in_family(held, family)
     rule["action"] = {**cast("dict[str, Json]", rule["action"]), **action}
     assert stored_repairs(QOS, qos(rule), scope, NSD_NAMES) == ()
+
+
+DS = schema_of(MODULE_ROOTS["deviceSettings"])
+DS_SCOPES = [Scope("edge", "deviceSettings"), Scope("profile", "deviceSettings")]
+
+
+def routed(addressing: Json, v6: Json) -> Json:
+    interface: Json = {
+        "name": "USB1",
+        "segmentId": -1,
+        "addressing": addressing,
+        "v6Detail": {"addressing": v6},
+    }
+    return {"segments": [], "routedInterfaces": [interface]}
+
+
+def prefix_path(*above: str) -> Path:
+    wires = ("routedInterfaces", *above, "cidrPrefix")
+    return Path((FieldStep(wires[0]), ItemStep("USB1"), *map(FieldStep, wires[1:])))
+
+
+def numbers_as_text(held: Json, scope: Scope) -> tuple[Repair, ...]:
+    found = stored_repairs(DS, held, scope)
+    return tuple(r for r in found if r.kind == "number_as_text")
+
+
+@pytest.mark.parametrize("scope", DS_SCOPES)
+def test_an_interface_prefix_held_as_numeric_text_is_repaired_to_the_number(
+    scope: Scope,
+) -> None:
+    held = routed({"cidrPrefix": "24"}, {"cidrPrefix": "64"})
+    v4, v6 = prefix_path("addressing"), prefix_path("v6Detail", "addressing")
+    assert numbers_as_text(held, scope) == (
+        Repair(v4, "number_as_text", {"text": "24"}, nest(v4, 24)),
+        Repair(v6, "number_as_text", {"text": "64"}, nest(v6, 64)),
+    )
+    fix = repair_document(DS, numbers_as_text(held, scope))
+    fixed = target(DS, fix, held, ctx=Context(scope))
+    assert fixed == routed({"cidrPrefix": 24}, {"cidrPrefix": 64})
+    assert numbers_as_text(fixed, scope) == ()
+
+
+@pytest.mark.parametrize("scope", DS_SCOPES)
+@pytest.mark.parametrize("prefix", ["", 24, None, "x"])
+def test_an_interface_prefix_of_the_models_type_needs_no_repair(
+    scope: Scope, prefix: Json
+) -> None:
+    assert numbers_as_text(routed({"cidrPrefix": prefix}, {}), scope) == ()
+
+
+def test_a_prefix_written_as_numeric_text_is_sent_as_the_number_it_repairs_to() -> None:
+    scope = Scope("profile", "deviceSettings")
+    s, t = routed({"cidrPrefix": ""}, {}), routed({"cidrPrefix": "1"}, {})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    (repair,) = numbers_as_text(t, scope)
+    read = target(DS, doc, s, ctx=Context(scope))
+    assert read == target(DS, repair_document(DS, (repair,)), t, ctx=Context(scope))

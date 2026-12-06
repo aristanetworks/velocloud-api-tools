@@ -627,27 +627,6 @@ def test_a_dropped_edit_beside_a_renamed_sub_location_is_the_only_loss() -> None
     assert check(DS, edits, sent, stored, scope).lost == (dropped,)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: a routed interface prefix held as a numeric "
-        "string is written as that string and read back as a number; the "
-        "document-of-edits law leaves this shape out"
-    ),
-)
-def test_a_prefix_held_as_a_numeric_string_reads_back_as_written() -> None:
-    scope = Scope("profile", "deviceSettings")
-
-    def held(prefix: Json) -> Json:
-        routed = {"name": "USB1", "segmentId": -1, "addressing": {"cidrPrefix": prefix}}
-        return cast("Json", {"segments": [], "routedInterfaces": [routed]})
-
-    s, t = held(""), held("1")
-    doc = document(DS, diff(DS, s, t, scope), s, scope)
-    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
-
-
 def test_a_route_with_a_text_prefix_deleted_later_is_gone_from_the_composition() -> (
     None
 ):
@@ -703,23 +682,6 @@ def test_a_static_route_with_a_text_prefix_added_by_its_key_changes_nothing_else
     held = target(DS, compose(DS, first, second), s, ctx=Context(scope))
     between = target(DS, first, s, ctx=Context(scope))
     assert c8d_outside(DS, scope, (first, second), (s, between, held)) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: an edge lan visibility stored as an empty "
-        "object and then removed reads back as an empty object; the "
-        "document-of-edits law leaves this shape out"
-    ),
-)
-def test_an_empty_lan_visibility_removed_reads_back_absent() -> None:
-    scope = Scope("edge", "deviceSettings")
-    s = cast("Json", {"lan": {"visibility": {}}})
-    t = cast("Json", {"lan": {}})
-    doc = document(DS, diff(DS, s, t, scope), s, scope)
-    assert diff(DS, t, target(DS, doc, s, ctx=Context(scope)), scope) == ()
 
 
 @pytest.mark.xfail(

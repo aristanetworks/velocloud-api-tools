@@ -409,6 +409,17 @@ def test_null_hands_lan_visibility_back_with_its_flag_false() -> None:
     assert _sets(edits) == {_at("lan", "visibility", "override"): False}
 
 
+@pytest.mark.parametrize(
+    "held", [{}, {"mode": "IP"}, {"mode": "MAC", "override": False}]
+)
+def test_null_on_a_lan_visibility_that_already_inherits_is_no_change(
+    held: Json,
+) -> None:
+    stored = _ds(lan={"visibility": held})
+    edits, _ = _read(stored, {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
+    assert edits == ()
+
+
 EDGE_DIRECT_STORED: Final = _ds(
     segments=[_seg(edgeDirect={"enabled": True, "override": False})]
 )
