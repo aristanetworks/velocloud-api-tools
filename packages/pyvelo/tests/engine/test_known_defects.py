@@ -1,4 +1,3 @@
-import json
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -52,7 +51,7 @@ from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivat
 from .test_draft_layers import c6_holds, reads_back
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
-from .test_three_way import _three_way, _unheld_and_unnamed  # pyright: ignore[reportPrivateUsage]
+from .test_three_way import _three_way  # pyright: ignore[reportPrivateUsage]
 
 if TYPE_CHECKING:
     from .strategies import ThreeWayCase
@@ -442,40 +441,6 @@ def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
     three_way(root, before, after, now, ctx=ctx)
 
 
-def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again() -> (
-    None
-):
-    root = schema_of(DeviceSettingsData)
-    scope = Scope("edge", "deviceSettings")
-    ctx = Context(scope)
-    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
-    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
-    bgp: Json = {"enabled": True, "filters": {"f1": {}, "f2": {}}}
-    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
-    first = read_document(root, d, s, ctx=ctx)
-    t = apply(root, plan_edits(root, s, first, scope), s, scope)
-    filters = cast("dict[str, Any]", t)["segments"][0]["bgp"]["filters"]
-    assert len({item["id"] for item in filters}) == len(filters) == 2
-    again = read_document(root, d, t, ctx=ctx)
-    assert plan_edits(root, t, again, scope) == ()
-    assert json.dumps(t, sort_keys=True) == json.dumps(again.value, sort_keys=True)
-
-
-def test_a_bgp_neighbour_restated_under_replace_keeps_its_id_when_read_again() -> None:
-    root = schema_of(DeviceSettingsData)
-    scope = Scope("profile", "deviceSettings")
-    ctx = Context(scope)
-    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
-    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
-    bgp: Json = {"enabled": True, "neighbors": {"10.0.0.2": {"neighbor_as": "65000"}}}
-    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
-    first = read_document(root, d, s, ctx=ctx)
-    t = apply(root, plan_edits(root, s, first, scope), s, scope)
-    again = read_document(root, d, t, ctx=ctx)
-    assert plan_edits(root, t, again, scope) == ()
-    assert json.dumps(t, sort_keys=True) == json.dumps(again.value, sort_keys=True)
-
-
 @pytest.mark.xfail(
     strict=True,
     raises=EditError,
@@ -776,65 +741,6 @@ def test_a_vpn_section_built_by_a_later_document_changes_only_what_is_stated() -
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
     between = target(DS, p, stored, ctx=ctx)
     assert c8d_outside(DS, scope, (p, q), (stored, between, t)) == []
-
-
-def _dual_rule(inside: str) -> dict[str, Json]:
-    return {
-        "srcInsideCidrIp": inside,
-        "srcInsideCidrPrefix": 24,
-        "srcOutsideCidrIp": "10.9.0.0",
-        "srcOutsideCidrPrefix": 24,
-        "destInsideCidrIp": "",
-        "destInsideCidrPrefix": -1,
-        "destOutsideCidrIp": "",
-        "destOutsideCidrPrefix": -1,
-    }
-
-
-def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> None:
-    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-
-    def settings(*inside: str) -> Json:
-        rules = cast("Json", [_dual_rule(ip) for ip in inside])
-        return {"segments": [{"segment": descriptor, "nat": {"dualRules": rules}}]}
-
-    before = settings("10.0.0.0", "10.1.0.0")
-    stored = settings("10.0.0.0", "10.1.0.0", "10.2.0.0")
-    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
-    case: ThreeWayCase = (DS, ctx, before, {}, stored, True)
-    change = _three_way(case)
-    assert change.clashes == ()
-    left, _ = _unheld_and_unnamed(case, change.payload)
-    payload = cast("dict[str, Any]", change.payload)
-    assert payload["segments"][0]["nat"]["dualRules"] == [_dual_rule("10.2.0.0")]
-    assert left == []
-
-
-@pytest.mark.parametrize(
-    "stored_rules",
-    [("10.2.0.0", "10.0.0.0", "10.1.0.0"), ("10.0.0.0", "10.3.0.0", "10.2.0.0")],
-)
-def test_releasing_nat_dual_rules_does_not_clear_concurrent_changes(
-    stored_rules: tuple[str, ...],
-) -> None:
-    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-
-    def settings(*addresses: str) -> Json:
-        return {
-            "segments": [
-                {
-                    "segment": descriptor,
-                    "nat": {"dualRules": [_dual_rule(ip) for ip in addresses]},
-                }
-            ]
-        }
-
-    before = settings("10.0.0.0", "10.1.0.0")
-    stored = settings(*stored_rules)
-    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
-    change = _three_way((DS, ctx, before, {}, stored, True))
-    assert change.clashes
-    assert change.payload == stored
 
 
 @pytest.mark.xfail(

@@ -1493,3 +1493,62 @@ def test_a_rule_the_vco_changed_is_deleted_when_the_after_leaves_it_out() -> Non
     change = _qos(before, _rules({"Web": {"match": {"dscp": 10}}}), now)
     assert change.clashes == ()
     assert _names(change.payload) == ["Web"]
+
+
+def _dual_rule(inside: str) -> dict[str, Json]:
+    return {
+        "srcInsideCidrIp": inside,
+        "srcInsideCidrPrefix": 24,
+        "srcOutsideCidrIp": "10.9.0.0",
+        "srcOutsideCidrPrefix": 24,
+        "destInsideCidrIp": "",
+        "destInsideCidrPrefix": -1,
+        "destOutsideCidrIp": "",
+        "destOutsideCidrPrefix": -1,
+    }
+
+
+def test_dual_rules_a_document_leaves_out_send_no_move_it_does_not_hold() -> None:
+    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+    def settings(*inside: str) -> Json:
+        rules = cast("Json", [_dual_rule(ip) for ip in inside])
+        return {"segments": [{"segment": descriptor, "nat": {"dualRules": rules}}]}
+
+    before = settings("10.0.0.0", "10.1.0.0")
+    stored = settings("10.0.0.0", "10.1.0.0", "10.2.0.0")
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    case: ThreeWayCase = (DEVICE, ctx, before, {}, stored, True)
+    change = _three_way(case)
+    assert change.clashes == ()
+    left, _ = _unheld_and_unnamed(case, change.payload)
+    payload = cast("dict[str, Any]", change.payload)
+    assert payload["segments"][0]["nat"]["dualRules"] == [_dual_rule("10.2.0.0")]
+    assert left == []
+
+
+@pytest.mark.parametrize(
+    "stored_rules",
+    [("10.2.0.0", "10.0.0.0", "10.1.0.0"), ("10.0.0.0", "10.3.0.0", "10.2.0.0")],
+)
+def test_releasing_nat_dual_rules_does_not_clear_concurrent_changes(
+    stored_rules: tuple[str, ...],
+) -> None:
+    descriptor: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+    def settings(*addresses: str) -> Json:
+        return {
+            "segments": [
+                {
+                    "segment": descriptor,
+                    "nat": {"dualRules": [_dual_rule(ip) for ip in addresses]},
+                }
+            ]
+        }
+
+    before = settings("10.0.0.0", "10.1.0.0")
+    stored = settings(*stored_rules)
+    ctx = Context(Scope("profile", "deviceSettings"), names=LOOKUP)
+    change = _three_way((DEVICE, ctx, before, {}, stored, True))
+    assert change.clashes
+    assert change.payload == stored

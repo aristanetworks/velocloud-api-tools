@@ -1,8 +1,11 @@
-from typing import Final, Literal
+import json
+from typing import Any, Final, Literal, cast
 
 import pytest
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.diff import apply
+from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
@@ -270,3 +273,37 @@ def test_a_bare_address_under_its_attribute_name_blocks_the_fix() -> None:
     (repair,) = stored_repairs(DS, raw, _context("profile").scope)
 
     assert repair.fix is None
+
+
+def test_a_new_id_item_nested_under_a_replaced_item_keeps_its_id_when_read_again() -> (
+    None
+):
+    root = DS
+    scope = Scope("edge", "deviceSettings")
+    ctx = Context(scope)
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
+    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
+    bgp: Json = {"enabled": True, "filters": {"f1": {}, "f2": {}}}
+    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
+    first = read_document(root, d, s, ctx=ctx)
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    filters = cast("dict[str, Any]", t)["segments"][0]["bgp"]["filters"]
+    assert len({item["id"] for item in filters}) == len(filters) == 2
+    again = read_document(root, d, t, ctx=ctx)
+    assert plan_edits(root, t, again, scope) == ()
+    assert json.dumps(t, sort_keys=True) == json.dumps(again.value, sort_keys=True)
+
+
+def test_a_bgp_neighbour_restated_under_replace_keeps_its_id_when_read_again() -> None:
+    root = DS
+    scope = Scope("profile", "deviceSettings")
+    ctx = Context(scope)
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "segmentLogicalId": "x"}
+    s: Json = {"segments": [{"segment": segment, "bgp": {"enabled": True}}]}
+    bgp: Json = {"enabled": True, "neighbors": {"10.0.0.2": {"neighbor_as": "65000"}}}
+    d: Json = {"segments": {"Global Segment": {"_op": "replace", "bgp": bgp}}}
+    first = read_document(root, d, s, ctx=ctx)
+    t = apply(root, plan_edits(root, s, first, scope), s, scope)
+    again = read_document(root, d, t, ctx=ctx)
+    assert plan_edits(root, t, again, scope) == ()
+    assert json.dumps(t, sort_keys=True) == json.dumps(again.value, sort_keys=True)
