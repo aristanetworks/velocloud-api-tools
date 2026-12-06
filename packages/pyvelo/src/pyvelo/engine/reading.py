@@ -448,7 +448,11 @@ def _choose(here: Place, stmt: Statement, old: Value) -> tuple[Place | None, boo
     stored = place_variant(here, old) if is_dict(old) else None
     if stored is None or not isinstance(stored.node, Object) or not is_dict(old):
         picked = place_variant(here, value)
-        if is_list(old) and selects_items(node, picked, value):
+        if (
+            is_list(old)
+            and not isinstance(stmt, Fields)
+            and selects_items(node, picked, value)
+        ):
             return None, False
         return picked, False
     moved = kind_change(here, value, old)

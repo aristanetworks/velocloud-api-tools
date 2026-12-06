@@ -1,6 +1,6 @@
 import functools
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from pyvelo.engine import choices, layers
@@ -18,6 +18,7 @@ from pyvelo.engine.grammar import (
     entry_step,
     exactly,
     is_exact,
+    list_object_arm,
     parse,
     parse_at,
     pinned,
@@ -244,7 +245,15 @@ class _Writer:
         if not (isinstance(was.node, Object) and isinstance(now.node, Object)):
             if was.node == now.node:
                 return self.within(now, a, b, exact=exact)
-            return self.whole(now, b)
+            written = self.whole(now, b)
+            if (
+                isinstance(was.node, List)
+                and now.node is list_object_arm(node)
+                and isinstance(written, Fields)
+                and not written.stated
+            ):
+                written = replace(written, exact=True)
+            return written
         if not is_dict(a) or not is_dict(b):
             return self.whole(now, b)
         if was.node != now.node:
