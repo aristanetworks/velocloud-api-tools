@@ -2030,7 +2030,11 @@ class _Items:
         if found.positions:
             by_name = found.by in {"was", "stated_id"}
             kept = by_name or (found.by == "alt" and lasting(self.here))
-            unstable = found.by == "position" or (found.by == "alt" and not kept)
+            unstable = (
+                found.by == "position"
+                or (found.by == "alt" and not kept)
+                or bool(found.by_label)
+            )
             if by_name:
                 statement = self.renamed(statement)
             self.existing(found.positions[0], statement, unstable=unstable, kept=kept)

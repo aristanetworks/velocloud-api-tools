@@ -286,6 +286,30 @@ def test_a_position_selector_is_not_idempotent() -> None:
     assert [n.rule for n in reading.notes] == ["not_idempotent"]
 
 
+def test_a_delete_by_a_key_another_item_is_named_is_not_idempotent() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    stored: Json = {
+        "lan": {
+            "networks": [
+                {"name": "x", "vlanId": 1},
+                {"name": "1", "vlanId": 0},
+            ]
+        }
+    }
+    document: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
+    reading = read(root, document, stored, ctx=Context(scope))
+    assert [n.rule for n in reading.notes] == ["not_idempotent"]
+    assert reading.value == {"lan": {"networks": [{"name": "1", "vlanId": 0}]}}
+
+
+def test_a_delete_by_a_key_its_own_item_is_named_is_idempotent() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    stored: Json = {"lan": {"networks": [{"name": "1", "vlanId": 1}]}}
+    document: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
+    reading = read(root, document, stored, ctx=Context(scope))
+    assert reading.notes == ()
+
+
 def test_a_list_item_with_no_key_to_pair_by_is_not_idempotent() -> None:
     root = schema_of(WanData)
     link: Json = {"addressingVersion": "IPv4", "type": "WIRED", "name": "uplink"}

@@ -15,7 +15,6 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
-    document,
     nest,
     plan_edits,
     read_document,
@@ -171,33 +170,6 @@ def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
     t = target(DS, compose(DS, p, q), stored, ctx=ctx)
     earlier = read_document(DS, p, t, ctx=ctx)
     assert c8c_outside(DS, ctx.scope, (p, q), (t, earlier.value)) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a reading fault, atypical: with two networks whose names are empty, a "
-        "delete of '1' names one of them by its VLAN ID on the first read and the "
-        "network named '1' by its label on the second, with no note that the "
-        "document is not idempotent"
-    ),
-)
-def test_a_delete_by_key_then_by_label_reads_twice_alike() -> None:
-    scope = Scope("profile", "deviceSettings")
-    held: Json = {
-        "lan": {
-            "networks": [
-                {"name": "", "vlanId": 1},
-                {"name": "", "vlanId": -1},
-                {"name": "1", "vlanId": 0},
-            ]
-        }
-    }
-    doc: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
-    ctx = Context(scope)
-    once = target(DS, doc, held, ctx=ctx)
-    assert diff(DS, once, target(DS, doc, once, ctx=ctx), scope) == ()
 
 
 @pytest.mark.xfail(
