@@ -12,7 +12,7 @@ from pyvelo.engine.configuration import (
     edge_profile,
     prepare_configuration,
 )
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Locator, diff
 from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts
@@ -32,7 +32,7 @@ from .strategies import (
     composed_edges,
     fills_a_default_ref,
     fills_its_layer_defaults,
-    takes_over_what_the_edge_ran_with,
+    follows_section_transition,
 )
 
 EDGE: Final = 20
@@ -88,12 +88,14 @@ def test_c2_composed_edits_are_held(case: ComposedEdge) -> None:
     saved = ready.ends[MODULE]
     edits = diff(DS, complete, saved, EDGE_SCOPE)
     assert edits
+    before_state = Locator(DS, complete, EDGE_SCOPE)
+    after_state = Locator(DS, saved, EDGE_SCOPE)
     assert [
         edit
         for edit in held.unheld(edits)
         if not fills_a_default_ref(DS, held, edit, EDGE_SCOPE)
         and not fills_its_layer_defaults(DS, held, edit, EDGE_SCOPE)
-        and not takes_over_what_the_edge_ran_with(DS, held, edit, ctx)
+        and not follows_section_transition(held, edit, before_state, after_state, ctx)
     ] == []
     before = _running(case, case.edge, case.profile)
     after = _running(case, saved, case.profile)

@@ -44,6 +44,7 @@ from pyvelo.engine.parsed import (
     Entries,
     Exact,
     Fields,
+    Given,
     Items,
     ItemStatement,
     Refused,
@@ -114,6 +115,7 @@ class StatedPlaces:
     deleted: Mapping[Path, tuple[Json, ...]] = field(
         default_factory=dict[Path, tuple[Json, ...]]
     )
+    false_flags: frozenset[Path] = frozenset()
 
     @property
     def owned(self) -> frozenset[Path]:
@@ -153,6 +155,7 @@ class StatedPlaces:
                 path: (*self.deleted.get(path, ()), *other.deleted.get(path, ()))
                 for path in {**self.deleted, **other.deleted}
             },
+            false_flags=(self.false_flags - other.places) | other.false_flags,
         )
 
     def says(self, path: Path) -> bool:
@@ -173,7 +176,7 @@ class StatedPlaces:
         return (
             path in self.fills
             and (before is None or isinstance(before, Absent))
-            and after == self.fills[path]
+            and same_json(after, self.fills[path])
         )
 
     def holds(self, edit: Edit, owns: Owns = ()) -> bool:
@@ -521,6 +524,7 @@ class _Walk:
     deleted: dict[Path, tuple[Json, ...]] = field(
         default_factory=dict[Path, tuple[Json, ...]]
     )
+    false_flags: set[Path] = field(default_factory=set[Path])
     indexes: dict[Path, tuple[int, ListKeys]] = field(
         default_factory=dict[Path, tuple[int, ListKeys]]
     )
@@ -551,6 +555,7 @@ class _Walk:
             frozenset(self.list_values),
             tuple(dict.fromkeys(self.formerly)),
             dict(self.deleted),
+            false_flags=frozenset(self.false_flags),
         )
 
     def index(self, at: Place, stored: list[Json]) -> ListKeys:
@@ -615,11 +620,22 @@ class _Walk:
         body = held if is_dict(held) else {}
         named = set[str]()
         recognized = choices.recognized_in(here, self.scope, fields)
+        flag = (
+            layers.flag_key(place.field)
+            if self.following and place.field is not None
+            else None
+        )
         for entry in recognized.stated:
             match entry:
                 case Stated(field=f, value=value):
                     named.add(f.attr)
-                    self.statement(field_place(here, f), value, f.held_value(body))
+                    child = field_place(here, f)
+                    self.statement(child, value, f.held_value(body))
+                    if f.wire == flag:
+                        if isinstance(value, Given) and value.value is False:
+                            self.false_flags.add(child.path)
+                        else:
+                            self.false_flags.discard(child.path)
                 case Refused(key=key):
                     self.places.add(place.path.child(FieldStep(str(key))))
                 case Chosen():

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 import pytest
-from hypothesis import assume, event, given, reject
+from hypothesis import assume, event, example, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine import layers, pairing
 from pyvelo.engine.change import Change, three_way
@@ -16,6 +16,7 @@ from pyvelo.engine.diff import (
     Clash,
     Edit,
     EditError,
+    Locator,
     Move,
     Remove,
     Replace,
@@ -59,6 +60,7 @@ from .strategies import (
     PROPERTY_SETTINGS,
     ThreeWayCase,
     fills_its_layer_defaults,
+    follows_section_transition,
     three_way_cases,
 )
 from .test_names import LOOKUP
@@ -1204,7 +1206,28 @@ def _without_dual_rule_moves(left: list[Edit], sent: tuple[Edit, ...]) -> list[E
     return [e for e in left if not (isinstance(e, Move) and _list_of(e) in shrunk)]
 
 
+def _without_an_edge_copy(after: Json) -> ThreeWayCase:
+    return (
+        schema_of(DeviceSettingsData),
+        Context(Scope("edge", "deviceSettings"), names=LOOKUP),
+        {},
+        after,
+        {"lan": {}, "segments": []},
+        True,
+    )
+
+
 @PROPERTY_SETTINGS
+@example(_without_an_edge_copy({"l2_settings": {"arp_dead_timeout_minutes": 0}}))
+@example(
+    _without_an_edge_copy(
+        {
+            "globalIPv6Settings": {
+                "advancedConfiguration": {"enforceExtensionHeaderValidation": True}
+            }
+        }
+    )
+)
 @given(three_way_cases(LOOKUP))
 def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
     root, ctx, _, after, stored, _ = case
@@ -1216,6 +1239,16 @@ def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -
     if built:
         event("a built object given the defaults its layer fills")
     left = [e for e in left if e not in built]
+    before = Locator(root, stored, ctx.scope)
+    after_read = Locator(root, change.payload, ctx.scope)
+    remaining = [
+        e
+        for e in left
+        if not follows_section_transition(stating, e, before, after_read, ctx)
+    ]
+    if len(remaining) < len(left):
+        event("a declared transition between edge settings and the profile")
+    left = remaining
     if unheld:
         event("an edit held by what the before stated")
     judged()
