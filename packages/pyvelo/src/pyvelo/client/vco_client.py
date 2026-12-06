@@ -192,6 +192,7 @@ class VcoClient(VcoClientProtocol):
                         return response
 
                     rate_limited += 1
+                    self._notify_exchange(content, response)
                     if attempt == self._max_retries:
                         outcome = "retries_exhausted"
                         logger.error(

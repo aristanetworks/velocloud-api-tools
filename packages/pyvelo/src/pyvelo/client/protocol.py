@@ -234,7 +234,7 @@ class VcoClientProtocol(
 
     def _notify_exchange(
         self,
-        content: str,
+        content: str | None,
         response: httpx.Response,
         *,
         result_type: type | None = None,
@@ -244,12 +244,14 @@ class VcoClientProtocol(
             return
 
         method = "unknown"
-        req_body: Any = None
-        try:
-            req_body = json.loads(content)
-            method = req_body.get("method", method)
-        except (json.JSONDecodeError, AttributeError):
-            req_body = content
+        req_body: Any = content
+        if content is not None:
+            try:
+                req_body = json.loads(content)
+            except json.JSONDecodeError:
+                pass
+            if isinstance(req_body, dict) and isinstance(req_body.get("method"), str):
+                method = req_body["method"]
 
         idx = self._request_index
         self._request_index += 1
@@ -257,8 +259,9 @@ class VcoClientProtocol(
             Exchange(idx, method, req_body, response, result_type, validation_error)
         )
 
-    @staticmethod
-    def _check_http_status(response: httpx.Response) -> None:
+    def _check_http_status(
+        self, response: httpx.Response, content: str, result_type: type
+    ) -> None:
         """Raise :class:`VcoHttpError` for non-2xx responses.
 
         Called by portal methods before JSON parsing so that HTML error
@@ -266,6 +269,7 @@ class VcoClientProtocol(
         Pydantic ``ValidationError``s.
         """
         if not response.is_success:
+            self._notify_exchange(content, response, result_type=result_type)
             raise VcoHttpError(response.status_code, response.text)
 
     def _check_rpc_result[T](self, method: str, response: JsonRpcResponse[T]) -> T:
@@ -353,7 +357,7 @@ class VcoClientProtocol(
                 content=content,
             )
 
-            self._check_http_status(response)
+            self._check_http_status(response, content, item_type)
             try:
                 validated_response = response_type.model_validate_json(response.content)
             except ValidationError as exc:
@@ -401,7 +405,7 @@ class VcoClientProtocol(
             content=content,
         )
 
-        self._check_http_status(response)
+        self._check_http_status(response, content, result_type)
         response_type = JsonRpcResponse[result_type]
 
         try:
@@ -438,7 +442,7 @@ class VcoClientProtocol(
             content=content,
         )
 
-        self._check_http_status(response)
+        self._check_http_status(response, content, item_type)
 
         # Try bare list first, fall back to paginated envelope on structural mismatch.
         try:

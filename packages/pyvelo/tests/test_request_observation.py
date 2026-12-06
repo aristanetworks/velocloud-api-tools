@@ -5,18 +5,20 @@ import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from typing import TypedDict, Unpack, cast
+from typing import Literal, TypedDict, Unpack, cast
 from unittest.mock import patch
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from pyvelo.client import RequestObservation, RequestObserver, VcoClient
 from pyvelo.client.exceptions import (
     VcoClientNotInitializedError,
+    VcoHttpError,
     VcoOperationError,
     VcoRateLimitError,
 )
-from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.protocol import Exchange, VcoClientProtocol
 from pyvelo.core import PaginatedVcoModel, VcoModel
 
 from ._type_support import parse_json_object
@@ -262,3 +264,50 @@ async def test_rpc_error_is_distinct_from_http_success() -> None:
             _ = await client.portal("test/get", Request(), Result)
     assert records[0].outcome == "http_response"
     assert records[0].last_http_status == 200
+
+
+@pytest.mark.parametrize(
+    "terminal", ["http_error", "success", "validation", "rpc_error"]
+)
+async def test_exchange_hook_observes_retries_and_typed_terminal_response(
+    terminal: Literal["http_error", "success", "validation", "rpc_error"],
+) -> None:
+    replies = [
+        httpx.Response(429, headers={"Retry-After": "0"}),
+        {
+            "http_error": httpx.Response(503, text="unavailable"),
+            "success": httpx.Response(200, json={"result": {"value": 1}}),
+            "validation": httpx.Response(200, json={"result": {"value": "bad"}}),
+            "rpc_error": httpx.Response(
+                200, json={"error": {"code": -1, "message": "fail"}}
+            ),
+        }[terminal],
+    ]
+    exchanges: list[Exchange] = []
+    async with observed_client(lambda _: replies.pop(0), lambda _: None) as client:
+        client.on_exchange(exchanges.append)
+        match terminal:
+            case "http_error":
+                with pytest.raises(VcoHttpError):
+                    _ = await client.portal_list("test/list", Request(), Result)
+            case "success":
+                assert (await client.portal("test/get", Request(), Result)).value == 1
+            case "validation":
+                with pytest.raises(ValidationError):
+                    _ = await client.portal("test/get", Request(), Result)
+            case "rpc_error":
+                with pytest.raises(VcoOperationError):
+                    _ = await client.portal_paginated_list(
+                        "test/page", PageRequest(), Result
+                    )
+
+    assert replies == []
+    assert [exchange.index for exchange in exchanges] == [0, 1]
+    assert [exchange.response.status_code for exchange in exchanges] == [
+        429,
+        503 if terminal == "http_error" else 200,
+    ]
+    assert exchanges[0].method == exchanges[1].method
+    assert exchanges[0].result_type is None
+    assert exchanges[1].result_type is Result
+    assert (exchanges[1].validation_error is not None) == (terminal == "validation")
