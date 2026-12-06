@@ -885,13 +885,6 @@ class DnsProvider(VcoModel):
 
 
 class DnsPrimaryProvider(DnsProvider):
-    """The primary DNS provider of a segment.
-
-    ``service`` is the network service of the ``deviceSettings:dns:primaryProvider``
-    row of the segment (a ``RefOnly`` field, not part of the data on the wire).
-    The row's name is the stub's ``ref`` when it has one.
-    """
-
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:dns:primaryProvider"),
@@ -900,17 +893,41 @@ class DnsPrimaryProvider(DnsProvider):
 
 
 class DnsBackupProvider(DnsProvider):
-    """The backup DNS provider of a segment.
-
-    ``service`` is the network service of the ``deviceSettings:dns:backupProvider``
-    row of the segment (a ``RefOnly`` field, not part of the data on the wire).
-    The row's name is the stub's ``ref`` when it has one.
-    """
-
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:dns:backupProvider"),
         Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+    ] = MISSING
+
+
+class DnsProviderItem(DnsProvider):
+    name: str | None | MISSING = MISSING
+
+
+class DnsPrimaryProviderItem(DnsProviderItem):
+    service: Annotated[
+        uuid.UUID | MISSING,
+        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+        RefOnly(default="deviceSettings:dns:primaryProvider", match_item=True),
+        rules.FixedOnceStored("dns service"),
+    ] = MISSING
+
+
+class DnsBackupProviderItem(DnsProviderItem):
+    service: Annotated[
+        uuid.UUID | MISSING,
+        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+        RefOnly(default="deviceSettings:dns:backupProvider", match_item=True),
+        rules.FixedOnceStored("dns service"),
+    ] = MISSING
+
+
+class DnsPrivateProviderItem(DnsProviderItem):
+    service: Annotated[
+        uuid.UUID | MISSING,
+        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
+        RefOnly(default="deviceSettings:dns:privateProviders", match_item=True),
+        rules.FixedOnceStored("dns service"),
     ] = MISSING
 
 
@@ -921,15 +938,21 @@ class LocalDomainItem(VcoModel):
 
 
 class SegmentDns(VcoModel):
-    """A segment's DNS settings.
-
-    A primary or backup provider given as an object owns the ref row of its
-    segment (``service``); one given as a list owns none.
-    """
-
-    primary_provider: DnsPrimaryProvider | list[DnsProvider]
-    backup_provider: DnsBackupProvider | list[DnsProvider]
-    private_providers: DnsProvider | list[DnsProvider]
+    primary_provider: Annotated[
+        DnsPrimaryProvider | list[DnsPrimaryProviderItem],
+        KeyField("service", label="name"),
+        Positional(),
+    ]
+    backup_provider: Annotated[
+        DnsBackupProvider | list[DnsBackupProviderItem],
+        KeyField("service", label="name"),
+        Positional(),
+    ]
+    private_providers: Annotated[
+        DnsProvider | list[DnsPrivateProviderItem],
+        KeyField("service", label="name"),
+        Positional(),
+    ]
     source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     override: Annotated[bool, OverrideFlag, MARKER] = True
     local_dns: Annotated[list[LocalDomainItem], Alias("localDNS"), KeyField("fqdn")] = (

@@ -1,6 +1,7 @@
 import dataclasses
 import functools
-from collections import Counter
+import uuid
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -35,6 +36,7 @@ SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
     {
         "deviceSettings:dns:primaryProvider": "dns",
         "deviceSettings:dns:backupProvider": "dns",
+        "deviceSettings:dns:privateProviders": "dns",
         "deviceSettings:authentication": "authentication",
         "deviceSettings:css:provider": "cloudSecurityService",
     }
@@ -149,11 +151,14 @@ def client_refs(root: Object, layer: str | None = None) -> frozenset[str]:
 
 @functools.cache
 def declaration(name: str) -> RefRow:
+    found = RefRow(name, row_only=True)
     for cls in MODULE_ROOTS.values():
         for row in _rows_below(schema_of(cls)):
             if row.name == name:
-                return row
-    return RefRow(name, row_only=True)
+                if not row.match_item:
+                    return row
+                found = row
+    return found
 
 
 def _at(value: Value, dotted: str) -> Value:
@@ -452,6 +457,46 @@ def _row_only_sites(root: Object, value: Json, layer: str | None) -> list[_Site]
     return [site for site in _sites(root, value, layer) if site.row.row_only]
 
 
+def _provider_id(holder: dict[str, Json]) -> str | None:
+    value = holder.get("logicalId", holder.get("logical_id"))
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
+
+
+def _site_group(site: _Site) -> tuple[str, int | None]:
+    return site.name, site.segment
+
+
+def _named_site(site: _Site) -> tuple[str, int | None, str | None]:
+    name = site.holder.get("name")
+    return site.name, site.segment, name if isinstance(name, str) and name else None
+
+
+type _RowGroup = tuple[str, int | None]
+type _NamedRowGroup = tuple[str, int | None, str | None]
+
+
+def _row_values(
+    original: list[_Site], rows_read: Mapping[str, Json], key_of: KeyOf
+) -> tuple[dict[_RowGroup, str], dict[_NamedRowGroup, set[str]]]:
+    held: dict[_RowGroup, str] = {}
+    named: defaultdict[_NamedRowGroup, set[str]] = defaultdict(set)
+    for name in {site.name for site in original}:
+        for row in _rows(rows_read.get(name)):
+            key = key_of(name, row)
+            if key is None or not is_dict(row):
+                continue
+            _ = held.setdefault((name, key.segment_id), key.logical_id)
+            label = row.get("name")
+            if isinstance(label, str) and label:
+                named[name, key.segment_id, label].add(key.logical_id)
+    return held, named
+
+
 def with_row_values(
     root: Object,
     value: Json,
@@ -459,20 +504,36 @@ def with_row_values(
     key_of: KeyOf,
     layer: str | None = None,
 ) -> Json:
-    """The value with each field only a ref row says filled from its segment's row."""
-    names = {site.name for site in _row_only_sites(root, value, layer)}
-    held: dict[tuple[str, int], str] = {}
-    for name in names:
-        for row in _rows(rows_read.get(name)):
-            key = key_of(name, row)
-            if key is not None:
-                _ = held.setdefault((name, key.segment_id), key.logical_id)
-    if not held:
+    """Fill row-only fields using their declared association."""
+    original = _row_only_sites(root, value, layer)
+    if not original:
+        return value
+    held, named = _row_values(original, rows_read, key_of)
+    counts = Counter(_named_site(site) for site in original if site.row.match_item)
+    claimed = {
+        (*_site_group(site), service)
+        for site in original
+        if site.row.match_item and (service := _provider_id(site.holder)) is not None
+    }
+    if not held and not claimed:
         return value
     copied = copy_json(value)
     for site in _row_only_sites(root, copied, layer):
-        found = None if site.segment is None else held.get((site.name, site.segment))
-        if found is not None and isinstance(site.held, Absent):
+        if not isinstance(site.held, Absent):
+            continue
+        group = _site_group(site)
+        if site.row.match_item:
+            found = _provider_id(site.holder)
+            named_site = _named_site(site)
+            if found is None and counts[named_site] == 1:
+                matches = named.get(named_site)
+                if matches is not None and len(matches) == 1:
+                    (match,) = matches
+                    if (*group, match) not in claimed:
+                        found = match
+        else:
+            found = held.get(group)
+        if found is not None:
             site.holder[site.field.wire] = found
     return copied
 
@@ -480,23 +541,35 @@ def with_row_values(
 def without_row_values(
     root: Object, value: Json, layer: str | None = None, *, before: Json = None
 ) -> Json:
-    """The value with every field only a ref row says left out, as the wire holds it.
-
-    A value set where *before* held another names its row in the holder's stub.
-    """
+    """Leave row-only fields out of the delivered wire data."""
     if not any(
         not isinstance(s.held, Absent) for s in _row_only_sites(root, value, layer)
     ):
         return value
-    was = {(s.name, s.segment): s.held for s in _row_only_sites(root, before, layer)}
+    before_sites = _row_only_sites(root, before, layer)
+    was = {_site_group(s): s.held for s in before_sites if not s.row.match_item}
+    named = {
+        (*_named_site(s), s.held)
+        for s in before_sites
+        if s.row.match_item
+        and isinstance(s.held, str)
+        and _provider_id(s.holder) is None
+    }
     copied = copy_json(value)
     for site in _row_only_sites(root, copied, layer):
         key = site.field.held_key(site.holder)
-        if key is not None:
-            del site.holder[key]
-        if not isinstance(site.held, Absent) and site.held != was.get(
-            (site.name, site.segment)
-        ):
+        if key is None:
+            continue
+        del site.holder[key]
+        if site.row.match_item:
+            if (
+                isinstance(site.held, str)
+                and _provider_id(site.holder) != site.held
+                and (*_named_site(site), site.held) not in named
+            ):
+                site.holder["logicalId"] = site.held
+                _name_stub(site)
+        elif site.held != was.get(_site_group(site)):
             _name_stub(site)
     return copied
 
@@ -540,6 +613,25 @@ def plan_rows(  # noqa: PLR0913 (the two values, the rows read, how a row is key
     after = derive(root, payload, layer)
     added, removed = after - before, before - after
     held = _held_keys(rows_read, client_refs(root, layer), key_of)
+    sites = _row_only_sites(root, read, layer)
+    groups = {_site_group(site) for site in sites}
+    unlinked = {
+        _site_group(site)
+        for site in sites
+        if site.row.match_item and isinstance(site.held, Absent)
+    }
+    held = frozenset(
+        key
+        for key in held
+        if key in before
+        or (
+            (key.ref, key.segment_id) not in unlinked
+            and (
+                (key.ref, key.segment_id) in groups
+                or not declaration(key.ref).match_item
+            )
+        )
+    )
     findings = tuple(
         Note(Path(()), "ref_row_disagrees", (key.ref, key.logical_id))
         for key in sorted((before ^ held) - added - removed)

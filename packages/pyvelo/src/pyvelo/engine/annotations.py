@@ -236,6 +236,7 @@ class RefRow:
     scope: str | None = None
     level: str | None = None
     types: tuple[str, ...] | None = None
+    match_item: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -998,9 +998,11 @@ class RefOnly:
     """Annotated marker: this field stands for a ref row and is never in the wire data.
 
     A dump leaves it out, validation leaves it ``MISSING``; *default* is a ref name.
+    *match_item* uses a list item's logical ID or a unique name to find its row.
     """
 
     default: str | None = None
+    match_item: bool = False
 
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler

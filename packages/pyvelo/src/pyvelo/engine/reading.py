@@ -2327,7 +2327,11 @@ def _collected(here: Place, choice: Choice, old: Value) -> Statement:
 
 
 def _unkeyed(node: List, here: Place, item: Json, scope: Scope) -> bool:
-    return isinstance(node.identity, Keyed) and key_of(here, item, scope) is None
+    return (
+        isinstance(node.identity, Keyed)
+        and not node.identity.positional_fallback
+        and key_of(here, item, scope) is None
+    )
 
 
 def _states_flag(named: Field, stmt: Statement, key: str, *, true: bool) -> bool:

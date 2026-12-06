@@ -138,6 +138,7 @@ class Keyed:
     lasting: bool = False
     alt_form: Literal["uuid"] | None = None
     optional: tuple[str, ...] = ()
+    positional_fallback: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -763,7 +764,10 @@ _MARKER_READERS: tuple[_Reader, ...] = (
         lambda m: Provides(m.name, m.key, _scope(per_segment=m.per_segment)),
     ),
     _marker(markers.get_owns_ref, _owned_row),
-    _marker(markers.get_ref_only, lambda m: RefRow(m.default, row_only=True)),
+    _marker(
+        markers.get_ref_only,
+        lambda m: RefRow(m.default, row_only=True, match_item=m.match_item),
+    ),
     _marker(markers.get_hub_role, lambda m: ENGINE_HUB_ROLES[m.role]),
     _marker(markers.get_resolvable, lambda m: Names(m.identity_type, m.attribute)),
     _marker(markers.get_name_of, lambda m: Names(m, None)),
@@ -878,6 +882,7 @@ def _field_identity(fi: FieldInfo) -> Identity | None:
                 spec.lasting,
                 spec.alt_form,
                 spec.optional,
+                markers.is_positional(fi),
             )
         )
     return _LIST_IDENTITIES.get(kind) if kind is not None else None
@@ -946,7 +951,7 @@ def _read(tp: object, where: str, identity: Identity | None = None) -> _Read:
     stripped = [_strip(other, where) for other in others]
     if all(_is_scalar(s) for s in stripped):
         return _Read(Scalar(tuple(stripped)), nullable, missing)
-    variants = tuple(_read_one(other, where, None) for other in others)
+    variants = tuple(_read_one(other, where, identity) for other in others)
     return _Read(Union(variants, _tag_of(tp, variants)), nullable, missing)
 
 

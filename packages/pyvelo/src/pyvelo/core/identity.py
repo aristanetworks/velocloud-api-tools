@@ -587,6 +587,7 @@ class NetworkServiceIdentity:
 SERVICE_TYPES: Final[Mapping[str, str]] = {
     "deviceSettings:dns:primaryProvider": "dns",
     "deviceSettings:dns:backupProvider": "dns",
+    "deviceSettings:dns:privateProviders": "dns",
     "deviceSettings:authentication": "authentication",
     "deviceSettings:css:provider": "cloudSecurityService",
 }
