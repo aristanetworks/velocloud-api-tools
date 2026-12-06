@@ -489,7 +489,7 @@ async def run(args: InterfaceStatusArgs, out: TextIO) -> int:
         edge_statuses["skipped"],
         args.output,
     )
-    return 1 if edge_statuses["failed"] else 0
+    return 1 if edge_statuses["failed"] or not edge_statuses["ok"] else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
