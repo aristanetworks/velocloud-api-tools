@@ -539,9 +539,13 @@ class Analytics:
         tunnel's public IP; a tunnel with no series gives no rows.
         """
         metric_list = metrics or MISSING
+        enterprise_id = (
+            self._enterprise_id if self._enterprise_id is not None else MISSING
+        )
 
         if edge_id is not None:
             request = GetNsdEdgeTunnelStats(
+                enterprise_id=enterprise_id,
                 nsd_logical_id=nsd_logical_id,
                 edge_id=edge_id,
                 interval=interval,
@@ -550,30 +554,21 @@ class Analytics:
             result = await self._client.get_nsd_edge_tunnel_stats(request)
         else:
             request = GetNsdTunnelStats(
+                enterprise_id=enterprise_id,
                 nsd_logical_id=nsd_logical_id,
                 interval=interval,
                 metrics=metric_list,
             )
             result = await self._client.get_nsd_tunnel_stats(request)
 
-        rows: list[dict[str, Any]] = []
+        tunnels: list[dict[str, Any]] = []
         for item in result:
             public_ip = get_field(item, "dc_public_ip") or get_field(
                 item, "nvs_public_ip"
             )
-            series = get_field(item, "series")
-            if not series:
-                continue
-            frame = denormalize_timeseries(
-                [{"name": public_ip or "", "series": series}],
-                "tunnel",
-                group_field="name",
-            )
-            rows.extend(frame.rows)
-
-        if rows:
-            return MetricFrame(columns=list(rows[0].keys()), rows=rows)
-        return MetricFrame(columns=["timestamp", "tunnel"], rows=[])
+            if series := get_field(item, "series"):
+                tunnels.append({"name": public_ip or "", "series": series})
+        return denormalize_timeseries(tunnels, "tunnel")
 
     # -----------------------------------------------------------------------
     # Group 8: Edge Firewall (5 → 2)
