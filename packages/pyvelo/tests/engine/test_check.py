@@ -61,6 +61,31 @@ def test_an_edit_the_vco_stored_is_held() -> None:
     assert found.ok
 
 
+def test_a_delete_beside_an_item_sharing_its_logical_id_is_held() -> None:
+    shared = "00000000-0000-0000-0000-000000000001"
+    probes: list[Json] = [
+        {"name": "p1", "logicalId": shared},
+        {"name": "p2", "logicalId": shared},
+        {"name": "p3", "logicalId": "00000000-0000-0000-0000-000000000003"},
+    ]
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"segmentId": 0, "name": "g"},
+                "routes": {"icmpProbes": probes},
+            }
+        ]
+    }
+    document: Json = {
+        "segments": {"g": {"routes": {"icmpProbes": {"p1": {"_op": "delete"}}}}}
+    }
+    sent = target(DS, document, stored, ctx=Context(EDGE_DS))
+    edits = diff(DS, stored, sent, EDGE_DS)
+    assert [type(e) for e in edits] == [Remove]
+    found = check(DS, edits, sent, copy_json(sent), EDGE_DS)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
+
+
 def test_an_ipv6_address_stored_in_another_form_is_held() -> None:
     route = {
         "destination": "2001:db8:1::",

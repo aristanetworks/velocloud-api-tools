@@ -410,6 +410,7 @@ class _Checked:
     applier: _Applier
     unplaced: frozenset[Path] = frozenset()
     shared: frozenset[Move] = frozenset()
+    renames: tuple[Set | Replace, ...] = ()
     clashes: list[Clash] = field(default_factory=list[Clash])
 
     def alike(self, place: Place, step: Step | None, a: Value, b: Value) -> bool:
@@ -535,13 +536,44 @@ class _Checked:
         place, holder = found
         stored = self.held(place, holder, steps[-1], edit)
         if isinstance(stored, Absent):
-            return None
+            return self.followed(place, holder, edit)
         if isinstance(steps[-1], ItemStep) or self.alike(
             place, steps[-1], stored, edit.item
         ):
             return edit
         self.clash(edit.path, edit.item, ABSENT, stored)
         return None
+
+    def followed(self, place: Place, holder: Json, edit: Remove) -> Remove | None:
+        """The removal moved to the key the drift renamed the removed item to."""
+        steps = edit.path.steps
+        size = len(steps)
+        if (
+            not isinstance(steps[-1], ItemStep)
+            or not self.renames
+            or not is_list(holder)
+        ):
+            return None
+        item_at = _item_child(place, steps[-1], 0)
+        item, renamed = copy_json(edit.item), False
+        for change in self.renames:
+            tail = change.path.steps[size:]
+            if change.path.steps[:size] != steps or not tail:
+                continue
+            try:
+                item = self.applier.run(item_at, item, tail, change)
+            except EditError:
+                return None
+            renamed = True
+        key = key_of(place, item, self.scope) if renamed else None
+        if key is None or key_text(key) == key_text(steps[-1].key):
+            return None
+        step = ItemStep(key)
+        try:
+            index = self.applier.index(place, holder, step, edit)
+        except EditError:
+            return None
+        return replace(edit, path=Path(steps[:-1]).child(step), item=holder[index])
 
     def judged(self, place: Place, edit: Add | Move) -> bool:
         return not own_order(place) and not _within(edit.path, self.exact)
@@ -686,6 +718,7 @@ def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they 
         applier,
         frozenset(unplaced),
         _shared_moves(edits, drift),
+        tuple(edit for edit in drift if isinstance(edit, Set | Replace)),
     )
     work = copy_json(stored)
     for edit in edits:

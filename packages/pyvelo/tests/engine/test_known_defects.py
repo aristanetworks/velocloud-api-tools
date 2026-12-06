@@ -472,31 +472,6 @@ def test_a_vpn_section_built_by_a_later_document_changes_only_what_is_stated() -
     strict=True,
     raises=AssertionError,
     reason=(
-        "a three-way fault, atypical: an ICMP responder the before renames by its "
-        "ID, and the VCO has renamed since, is kept when the after leaves out the "
-        "list the before stated; the three-way law leaves this shape out"
-    ),
-)
-def test_a_responder_renamed_since_the_before_is_removed_when_left_out() -> None:
-    logical_id = "00000000-0000-0000-0000-0000000001d9"
-    responders: Json = [{"name": "0", "logicalId": logical_id}]
-    before: Json = {"segments": {"a": {"routes": {"icmpResponders": responders}}}}
-    held: Json = [{"name": "a", "logicalId": logical_id}]
-    now: Json = {
-        "segments": [{"segment": {"name": "a"}, "routes": {"icmpResponders": held}}]
-    }
-    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
-    change = _three_way((DS, ctx, before, {}, now, True))
-    assert change.clashes == ()
-    segment = cast("Any", change.payload)["segments"][0]
-    kept = segment.get("routes", {}).get("icmpResponders", [])
-    assert [r for r in kept if r.get("logicalId") == logical_id] == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
         "a check fault, atypical: items added, moved or removed in a list with no "
         "item identity cannot be told apart, so the check reports every such edit "
         "in that list lost when any one is"

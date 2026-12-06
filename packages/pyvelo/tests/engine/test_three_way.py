@@ -45,11 +45,10 @@ from pyvelo.engine.json import (
     Value,
     copy_json,
     is_dict,
-    is_list,
 )
 from pyvelo.engine.normalize import default_of, own_order
 from pyvelo.engine.owned import OwnedPlace, parse_reset
-from pyvelo.engine.pairing import alt_of, key_of, value_at
+from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Object, schema_of
@@ -626,6 +625,22 @@ def test_the_same_rename_in_the_change_and_the_vco_is_no_clash() -> None:
     assert diff(FIREWALL, renamed, change.payload, PROFILE_FW) == ()
 
 
+def test_a_responder_renamed_since_the_before_is_removed_when_left_out() -> None:
+    logical_id = "00000000-0000-0000-0000-0000000001d9"
+    responders: Json = [{"name": "0", "logicalId": logical_id}]
+    before: Json = {"segments": {"a": {"routes": {"icmpResponders": responders}}}}
+    held: Json = [{"name": "a", "logicalId": logical_id}]
+    now: Json = {
+        "segments": [{"segment": {"name": "a"}, "routes": {"icmpResponders": held}}]
+    }
+    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+    change = _three_way((DEVICE, ctx, before, {}, now, True))
+    assert change.clashes == ()
+    segment = cast("Any", change.payload)["segments"][0]
+    kept = segment.get("routes", {}).get("icmpResponders", [])
+    assert [r for r in kept if r.get("logicalId") == logical_id] == []
+
+
 @pytest.mark.parametrize(
     "ids",
     [[{"ruleLogicalId": str(uuid.UUID(int=n))} for n in (1, 2)], [{}, {}]],
@@ -1056,9 +1071,6 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
     if kept:
         event("a segment entry the after leaves out")
     for path in removed:
-        if _renamed_since_the_before(case, path):
-            event("an item renamed in the VCO since the before (pinned)")
-            continue
         if _under_an_inheriting_object(case, path):
             event("an item under an inheriting object on an edge without a profile")
             continue
@@ -1087,26 +1099,6 @@ def _under_an_inheriting_object(case: ThreeWayCase, path: Path) -> bool:
         ):
             return True
     return False
-
-
-def _renamed_since_the_before(case: ThreeWayCase, path: Path) -> bool:
-    root, ctx, before, _, now, _ = case
-    scope = ctx.scope
-    above = Path(path.steps[:-1])
-    place = place_at(root, now, above, scope)
-    held = value_at(root, now, path, scope=scope)
-    if place is None or isinstance(held, Absent):
-        return False
-    alt = alt_of(place, held, scope)
-    if alt is None:
-        return False
-    try:
-        was = value_at(root, target(root, before, now, ctx=ctx), above, scope=scope)
-    except DocumentError:
-        return False
-    items = was if is_list(was) else []
-    same = [i for i in items if alt_of(place, i, scope) == alt]
-    return any(key_of(place, i, scope) != key_of(place, held, scope) for i in same)
 
 
 def _under(path: Path, above: Path) -> bool:
