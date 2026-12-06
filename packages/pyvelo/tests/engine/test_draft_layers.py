@@ -536,3 +536,35 @@ def test_a_field_of_the_other_layer_is_refused_at_the_line(
         assert raised.value.rule == "layer"
         assert raised.value.path == Path((FieldStep(wire),))
     assert d.edits() == {}
+
+
+@pytest.mark.parametrize("sibling_pin", [None, False, True])
+def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin(
+    *, sibling_pin: bool | None
+) -> None:
+    zero: Json = {"high": {"value": 0}, "normal": {"value": 0}, "low": {"value": 0}}
+    cos: Json = {"transactional": zero, "realtime": copy_json(zero)}
+    raw: dict[str, Any] = {
+        "segments": [{"segment": {"name": "1", "segmentId": 0}, "cosMapping": cos}],
+        "serviceRateLimit": {"inputType": "percent"},
+        "qoe": {},
+    }
+    if sibling_pin is not None:
+        raw["segments"].append(
+            {"segment": {"name": "Other", "segmentId": 2}, "cosMapping": copy_json(cos)}
+        )
+    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
+    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (q, d):
+        segment = items(q.segments)["1"]
+        segment.cos_mapping.localize()
+        segment.segment.segment_id = 1
+        if sibling_pin is not None:
+            if sibling_pin:
+                items(q.segments)["Other"].cos_mapping.localize()
+            items(q.segments).move("Other", first=True)
+    (changed_pin, *other_pins) = d.pins()[EDGE_QOS]
+    assert changed_pin == Path(
+        (FieldStep("segments"), ItemStep("1"), FieldStep("cosMapping"))
+    )
+    assert len(other_pins) == int(bool(sibling_pin))
+    c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, profile)

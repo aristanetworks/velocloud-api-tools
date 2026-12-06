@@ -826,29 +826,6 @@ def test_a_segment_id_changed_beside_two_segments_holding_one_id_reads_back() ->
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="a pin inside a segment whose segment ID a draft changes: the writer "
-    "states the segment list whole and leaves the pin out of it, so the reading "
-    "holds no pin",
-)
-def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin() -> None:
-    zero: Json = {"high": {"value": 0}, "normal": {"value": 0}, "low": {"value": 0}}
-    cos: Json = {"transactional": zero, "realtime": copy_json(zero)}
-    raw: Json = {
-        "segments": [{"segment": {"name": "1", "segmentId": 0}, "cosMapping": cos}],
-        "serviceRateLimit": {"inputType": "percent"},
-        "qoe": {},
-    }
-    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
-    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (q, d):
-        segment = items(q.segments)["1"]
-        segment.cos_mapping.localize()
-        segment.segment.segment_id = 1
-    c6_holds(d, UnitKey("QOS", "edge"), schema_of(QosData[Edge]), raw, profile)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
     reason=(
         "a three-way fault, atypical: an ICMP responder the before renames by its "
         "ID, and the VCO has renamed since, is kept when the after leaves out the "
