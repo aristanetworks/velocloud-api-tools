@@ -17,8 +17,8 @@ from pyvelo.engine.diff import (
     apply,
     diff,
 )
-from pyvelo.engine.json import Json, same_json
-from pyvelo.engine.pairing import key_of
+from pyvelo.engine.json import Json, is_list, same_json
+from pyvelo.engine.pairing import index_of, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
@@ -53,11 +53,15 @@ def _item_of(locator: Locator, edit: Edit, scope: Scope) -> Path | None:
     listing = _list_of(edit)
     if listing is None or not isinstance(edit, Add | Remove):
         return None
-    place = locator.place_at(listing)
-    if place is None or not isinstance(place.node, List):
+    place, items = locator.place_at(listing), locator.value_at(listing)
+    if place is None or not isinstance(place.node, List) or not is_list(items):
         return None
     key = key_of(place, edit.item, scope)
-    return None if key is None else listing.child(ItemStep(key))
+    if key is None:
+        return None
+    if index_of(place, items, key, scope) is None:
+        return listing
+    return listing.child(ItemStep(key))
 
 
 def _judged_whole(
