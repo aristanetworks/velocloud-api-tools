@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
+
+import polars as pl
+from pydantic import MISSING
 
 from pyvelo.analytics._helpers import get_field, is_other_bucket
 from pyvelo.analytics.frame import MetricFrame
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
+    from pyvelo.client.schemas.metrics import (
+        SdwanEdgePeerPathLink,
+        SdwanEdgePeerPathSeriesItem,
+    )
     from pyvelo.core.base import VcoModel
 
 # An epoch timestamp above this is in milliseconds: 1e12 ms is in 2001, while
@@ -21,13 +29,10 @@ def denormalize_timeseries(
     group_key: str,
     group_field: str = "name",
     timeseries_field: str = "series",
-    *,
-    group_fields: Sequence[str] = (),
 ) -> MetricFrame:
     """Convert structured time-series responses into flat rows.
 
     Within each group, align metrics by timestamp and leave missing samples null.
-    Copy any *group_fields* from the input group to each sample row.
 
     Takes items shaped like::
 
@@ -49,53 +54,144 @@ def denormalize_timeseries(
             ...
         ]
     """
-    if not items:
-        return MetricFrame(columns=["timestamp", group_key, *group_fields], rows=[])
 
-    rows: list[dict[str, Any]] = []
-    metric_names: set[str] = set()
+    def groups() -> Iterator[_SeriesGroup]:
+        for item in items:
+            name = get_field(item, group_field)
+            if not is_other_bucket(name):
+                series = get_field(item, timeseries_field) or ()
+                yield (name,), _read_series(series)
 
-    for item in items:
-        raw_group = get_field(item, group_field)
-        if is_other_bucket(raw_group):
-            continue
-        series_list = get_field(item, timeseries_field)
-        if not series_list:
-            continue
+    return _series_frame([group_key], groups())
 
-        ts_by_metric: dict[str, tuple[float, float, list[float | None]]] = {}
-        for ts in series_list:
-            metric = get_field(ts, "metric")
-            start_time = get_field(ts, "start_time")
-            tick_interval = get_field(ts, "tick_interval")
-            data = get_field(ts, "data")
-            if metric is None or data is None:
+
+type _Grid = tuple[float, float, int]
+type _Values = list[float | None]
+type _Metrics = dict[str, tuple[_Grid, _Values]]
+type _SeriesGroup = tuple[tuple[Any, ...], _Metrics]
+
+_ENDPOINT_FIELDS = ("link_logical_id", "link_name", "device_logical_id", "device_name")
+_PATH_COLUMNS = (
+    "path",
+    *(f"{side}_{field}" for side in ("src", "dst") for field in _ENDPOINT_FIELDS),
+)
+
+
+def _endpoint_fields(endpoint: SdwanEdgePeerPathLink) -> tuple[str | None, ...]:
+    link_id = endpoint.link_logical_id
+    device_id = endpoint.device_logical_id
+    return (
+        None if link_id is None or link_id is MISSING else str(link_id),
+        None if endpoint.link_name is MISSING else endpoint.link_name,
+        None if device_id is None or device_id is MISSING else str(device_id),
+        None if endpoint.device_name is MISSING else endpoint.device_name,
+    )
+
+
+def denormalize_peer_path_series(
+    items: Sequence[SdwanEdgePeerPathSeriesItem],
+) -> MetricFrame:
+    """Align typed peer-path samples and retain both endpoints in the frame."""
+
+    def groups() -> Iterator[_SeriesGroup]:
+        for item in items:
+            if not item.time_series:
                 continue
-            col_name = _camel_to_snake(str(metric))
-            metric_names.add(col_name)
-            start_ms = _to_millis(start_time)
-            ts_by_metric[col_name] = (start_ms, tick_interval, data)
-
-        samples_by_time: dict[datetime, dict[str, Any]] = {}
-        for col_name, (start_ms, tick_interval, data) in ts_by_metric.items():
-            for i, value in enumerate(data):
-                ts_ms = start_ms + (i * tick_interval)
-                timestamp = datetime.fromtimestamp(ts_ms / 1000, tz=UTC)
-                samples_by_time.setdefault(timestamp, {})[col_name] = value
-
-        group_metadata = {field: get_field(item, field) for field in group_fields}
-        rows.extend(
-            {
-                "timestamp": timestamp,
-                group_key: raw_group,
-                **group_metadata,
-                **samples,
+            source = _endpoint_fields(item.source)
+            destination = _endpoint_fields(item.destination)
+            src = next((field for field in source if field), None)
+            dst = next((field for field in destination if field), None)
+            label = f"{src or '?'} -> {dst or '?'}" if src or dst else None
+            metrics = {
+                _camel_to_snake(str(ts.metric)): (
+                    (_to_millis(ts.start_time), ts.tick_interval, len(ts.data)),
+                    ts.data,
+                )
+                for ts in item.time_series
             }
-            for timestamp, samples in sorted(samples_by_time.items())
-        )
+            yield (label, *source, *destination), metrics
 
-    columns = ["timestamp", group_key, *group_fields, *sorted(metric_names)]
-    return MetricFrame(columns=columns, rows=rows)
+    return _series_frame(_PATH_COLUMNS, groups())
+
+
+def _read_series(series: Iterable[VcoModel | dict[str, Any]]) -> _Metrics:
+    metrics: _Metrics = {}
+    for ts in series:
+        metric = get_field(ts, "metric")
+        data = get_field(ts, "data")
+        if metric is not None and data is not None:
+            start = _to_millis(get_field(ts, "start_time"))
+            tick = get_field(ts, "tick_interval")
+            metrics[_camel_to_snake(str(metric))] = ((start, tick, len(data)), data)
+    return metrics
+
+
+def _timestamps(grid: _Grid) -> list[datetime]:
+    start, tick, count = grid
+    return [
+        datetime.fromtimestamp((start + i * tick) / 1000, tz=UTC) for i in range(count)
+    ]
+
+
+def _align(metrics: _Metrics) -> tuple[list[datetime], dict[str, _Values]]:
+    grids: dict[_Grid, list[datetime]] = {}
+    for grid, _ in metrics.values():
+        if grid not in grids:
+            grids[grid] = _timestamps(grid)
+
+    if len(grids) == 1:
+        grid, times = next(iter(grids.items()))
+        # Millisecond steps are strictly increasing at datetime precision.
+        if grid[1] >= 1:
+            return times, {name: data for name, (_, data) in metrics.items()}
+
+    times = sorted(
+        {timestamp for grid_times in grids.values() for timestamp in grid_times}
+    )
+    positions = {timestamp: index for index, timestamp in enumerate(times)}
+    aligned: dict[str, _Values] = {}
+    for name, (grid, data) in metrics.items():
+        values: _Values = [None] * len(times)
+        for timestamp, value in zip(grids[grid], data, strict=True):
+            values[positions[timestamp]] = value
+        aligned[name] = values
+    return times, aligned
+
+
+def _series_frame(
+    group_columns: Sequence[str], groups: Iterable[_SeriesGroup]
+) -> MetricFrame:
+    timestamps: list[datetime] = []
+    metadata: dict[str, list[Any]] = {name: [] for name in group_columns}
+    metric_columns: dict[str, _Values] = {}
+    for group, metrics in groups:
+        times, aligned = _align(metrics)
+        previous = len(timestamps)
+        count = len(times)
+        timestamps.extend(times)
+
+        for column, value in zip(metadata.values(), group, strict=True):
+            column.extend([value] * count)
+
+        for name, values in aligned.items():
+            if name not in metric_columns:
+                metric_columns[name] = [None] * previous
+            metric_columns[name].extend(values)
+        for name in metric_columns.keys() - aligned.keys():
+            metric_columns[name].extend([None] * count)
+
+    columns = ["timestamp", *group_columns, *sorted(metric_columns)]
+    if not timestamps:
+        return MetricFrame(columns=columns, rows=[])
+    return MetricFrame.from_polars(
+        pl.DataFrame(
+            {
+                "timestamp": timestamps,
+                **metadata,
+                **{name: metric_columns[name] for name in sorted(metric_columns)},
+            }
+        )
+    )
 
 
 def denormalize_flat_series(
@@ -150,6 +246,7 @@ def _to_datetime(value: Any) -> datetime | None:
     return None
 
 
+@lru_cache(maxsize=128)
 def _camel_to_snake(name: str) -> str:
     result: list[str] = []
     for i, c in enumerate(name):

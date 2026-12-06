@@ -15,6 +15,7 @@ from pyvelo.client.schemas.metrics import (
     EdgeLinkSeriesItem,
     GetEdgeLinkSeries,
     LinkPair,
+    SdwanEdgePeerPathLink,
     SdwanEdgePeerPathSeriesItem,
 )
 from pyvelo.core import ApiInterval
@@ -251,8 +252,12 @@ class TestLinkAnalyticsRequests:
 
     @pytest.mark.anyio
     async def test_path_series_preserves_distinct_endpoint_identities(
-        self, interval: ApiInterval
+        self, interval: ApiInterval, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        def unexpected_dump(*_args: object, **_kwargs: object) -> None:
+            pytest.fail("path series serialized an already validated endpoint")
+
+        monkeypatch.setattr(SdwanEdgePeerPathLink, "model_dump", unexpected_dump)
         sources = [UUID(int=1), UUID(int=2)]
         destinations = [UUID(int=3), UUID(int=4)]
         pairs = [

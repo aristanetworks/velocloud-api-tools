@@ -41,6 +41,7 @@ from pyvelo.analytics._helpers import get_field, items_to_frame
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
     denormalize_flat_series,
+    denormalize_peer_path_series,
     denormalize_timeseries,
 )
 from pyvelo.analytics.frame import MetricFrame
@@ -518,46 +519,7 @@ class Analytics:
             max_samples=max_samples if max_samples is not None else MISSING,
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
-        endpoint_fields = (
-            "link_logical_id",
-            "link_name",
-            "device_logical_id",
-            "device_name",
-        )
-        group_fields = [
-            f"{side}_{field}" for side in ("src", "dst") for field in endpoint_fields
-        ]
-        items: list[dict[str, Any]] = []
-        for item in result:
-            entry: dict[str, Any] = {"series": item.time_series}
-            labels: list[str | None] = []
-            for side, endpoint in (("src", item.source), ("dst", item.destination)):
-                fields = endpoint.model_dump(
-                    mode="json", by_alias=False, include=set(endpoint_fields)
-                )
-                entry.update(
-                    {f"{side}_{field}": fields.get(field) for field in endpoint_fields}
-                )
-                labels.append(
-                    next(
-                        (
-                            fields[field]
-                            for field in endpoint_fields
-                            if fields.get(field)
-                        ),
-                        None,
-                    )
-                )
-            source_label, destination_label = labels
-            entry["path"] = (
-                f"{source_label or '?'} -> {destination_label or '?'}"
-                if source_label or destination_label
-                else None
-            )
-            items.append(entry)
-        return denormalize_timeseries(
-            items, "path", group_field="path", group_fields=group_fields
-        )
+        return denormalize_peer_path_series(result)
 
     # -----------------------------------------------------------------------
     # Group 7: NSD Tunnel (2 → 1)
