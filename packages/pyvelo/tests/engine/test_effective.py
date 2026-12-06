@@ -3,7 +3,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
 
 DS = schema_of(DeviceSettingsData)
@@ -1212,7 +1212,54 @@ def test_a_value_composed_differently_is_one_edit_at_its_path() -> None:
     assert edits == (Set(at("ntp", "enabled"), before=True, after=False),)
 
 
-def test_an_edge_with_no_profile_compares_as_stored() -> None:
-    edge = _edge(ntp=NTP_EDGE)
+def test_comparison_omits_hidden_markers_and_preserves_other_differences() -> None:
+    edge = _edge(
+        lan={
+            "networks": [
+                {
+                    "vlanId": 12,
+                    "name": "Branch network",
+                    "v6Detail": {"ospf": {"enabled": True, "override": True}},
+                    "extension": {"override": True},
+                }
+            ],
+            "visibility": {"mode": "IP", "override": True},
+        },
+        routedInterfaces=[],
+    )
+    profile = _block(lan={"networks": [], "visibility": {"mode": "MAC"}})
+    composed = _edge(
+        lan={
+            "networks": [
+                {
+                    "vlanId": 12,
+                    "name": "Branch network",
+                    "v6Detail": {"ospf": {"enabled": False, "override": False}},
+                    "extension": {"override": False},
+                }
+            ],
+            "visibility": {"mode": "IP", "override": False},
+        },
+        routedInterfaces=[],
+    )
 
-    assert compare_effective(DS, edge, None, edge, "edge840") == ()
+    edits = compare_effective(DS, edge, profile, composed, "edge840")
+
+    network = at("lan", "networks").child(ItemStep(12))
+    ospf = network.child(FieldStep("v6Detail")).child(FieldStep("ospf"))
+    assert edits == (
+        Set(ospf.child(FieldStep("enabled")), before=True, after=False),
+        Set(
+            network.child(FieldStep("extension")),
+            {"override": True},
+            {"override": False},
+        ),
+        Set(at("lan", "visibility", "override"), before=True, after=False),
+    )
+
+
+def test_an_edge_with_no_profile_compares_without_hidden_markers() -> None:
+    edge = _edge(ntp=NTP_EDGE)
+    composed = _edge(ntp=NTP_EDGE_RUN)
+
+    assert compare_effective(DS, edge, None, composed, "edge840") == ()

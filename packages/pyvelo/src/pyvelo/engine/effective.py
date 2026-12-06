@@ -403,9 +403,15 @@ def effective(
 def compare_effective(
     root: Node, edge: Json, profile: Json | None, composed: Json, model: str | None
 ) -> tuple[Edit, ...]:
-    """The edits that turn the effective view into the VCO's composed settings."""
+    """Compare the effective and VCO-composed settings without hidden layer markers."""
+    place = Place(Path(), root, None)
     seen = effective(root, edge, profile, model).value
-    return diff_at(Place(Path(), root, None), seen, composed, _SCOPE)
+    return diff_at(
+        place,
+        layers.without_markers(place, seen),
+        layers.without_markers(place, composed),
+        _SCOPE,
+    )
 
 
 def _union(*found: Sets) -> Sets:
