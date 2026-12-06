@@ -210,6 +210,20 @@ def radius_needs_global_authentication(root: Json) -> Broken:
     return (("radius_needs_global_authentication", {"users": users}),) if users else ()
 
 
+def invalid_bgp_neighbor_ip(value: Json) -> Broken:
+    if _ip(value) is not None:
+        return ()
+    return (
+        (
+            "invalid_bgp_neighbor_ip",
+            {
+                "value": value,
+                "expected": "a bare IPv4 or IPv6 address without a prefix",
+            },
+        ),
+    )
+
+
 def invalid_bgp_max_hop(value: Json) -> Broken:
     if _whole(value) is not None:
         return ()

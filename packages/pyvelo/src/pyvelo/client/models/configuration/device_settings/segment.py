@@ -52,6 +52,7 @@ from pyvelo.core.fields import (
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine import annotations as rules
 from pyvelo.engine.annotations import Default, LayerFlag, Layering, Readded
+from pyvelo.engine.checks import invalid_bgp_neighbor_ip
 
 from .common import (
     ON_EDGE,
@@ -416,7 +417,9 @@ _SOURCE_INTERFACE = rules.RefersTo("source_interface", none=("",))
 
 
 class BgpNeighbor(VcoModel):
-    neighbor_ip: str
+    neighbor_ip: Annotated[
+        str, rules.Check("invalid_bgp_neighbor_ip", invalid_bgp_neighbor_ip)
+    ]
     neighbor_as: Annotated[str, Alias("neighborAS")]
     inbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
     outbound_filter: BgpFilterIds = Field(default_factory=BgpFilterIds)
