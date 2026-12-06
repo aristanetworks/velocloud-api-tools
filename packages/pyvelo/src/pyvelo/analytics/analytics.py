@@ -41,6 +41,7 @@ from pyvelo.analytics._helpers import get_field, items_to_frame
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
     denormalize_flat_series,
+    denormalize_peer_path_series,
     denormalize_timeseries,
 )
 from pyvelo.analytics.frame import MetricFrame
@@ -494,6 +495,16 @@ class Analytics:
         """The series of *paths* from an edge to the peer *peer_logical_id*.
 
         The rows are grouped by *view_by*, by path when it is None.
+
+        The ``path`` label identifies the two endpoints using the first available
+        link ID, link name, device ID, or device name for each endpoint. The
+        label uses ``?`` for an unidentified endpoint and is null if both are
+        unidentified.
+        Link columns are ``src_link_name``, ``src_link_logical_id``,
+        ``dst_link_name``, and ``dst_link_logical_id``. Device columns are
+        ``src_device_name``, ``src_device_logical_id``, ``dst_device_name``, and
+        ``dst_device_logical_id``. Logical IDs are UUID strings. Missing fields
+        are null.
         """
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
@@ -508,9 +519,7 @@ class Analytics:
             max_samples=max_samples if max_samples is not None else MISSING,
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
-        return denormalize_timeseries(
-            list(result), "path", timeseries_field="time_series"
-        )
+        return denormalize_peer_path_series(result)
 
     # -----------------------------------------------------------------------
     # Group 7: NSD Tunnel (2 → 1)
