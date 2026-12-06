@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import polars as pl
+from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -187,6 +188,11 @@ class MetricFrame:
         At most *max_rows* rows are given; when there are more, ``truncated`` and
         ``showing`` say so. With *include_schema*, ``schema`` maps each column to its
         Polars type.
+
+        Temporal values use ISO 8601, UUIDs and decimals use text, binary
+        values use URL-safe base64, and non-finite floats become null. These
+        conversions also apply to nested values. Unsupported objects raise
+        ``PydanticSerializationError``.
         """
         total = len(self._df)
         truncated = total > max_rows
@@ -194,7 +200,9 @@ class MetricFrame:
         result: dict[str, Any] = {
             "total_rows": total,
             "columns": self._df.columns,
-            "rows": df.to_dicts(),
+            "rows": to_jsonable_python(
+                df.to_dicts(), inf_nan_mode="null", bytes_mode="base64"
+            ),
         }
         if truncated:
             result["truncated"] = True
