@@ -13,6 +13,7 @@ from engine_save_support import (
     global_rules,
     hub_world,
     in_global,
+    save_module_before,
     stored_data,
     world,
 )
@@ -1534,3 +1535,47 @@ async def test_send_refuses_a_changed_configuration_id(
             _ = await send_plan(client, PROFILE, planned, expect=other)
 
     assert not [m for m, _ in sends(client) if m in {UPDATE, INSERT, ENABLE}]
+
+
+async def test_leaving_nat_dual_rules_out_sends_the_appended_rule_once() -> None:
+    def entry(*addresses: str) -> dict[str, Any]:
+        return {
+            "segment": descriptor(GLOBAL),
+            "nat": {
+                "dualRules": [
+                    {
+                        "srcInsideCidrIp": address,
+                        "srcInsideCidrPrefix": 24,
+                        "srcInsideNetmask": "255.255.255.0",
+                        "srcOutsideCidrIp": "10.9.0.0",
+                        "srcOutsideCidrPrefix": 24,
+                        "srcOutsideNetmask": "255.255.255.0",
+                        "destInsideCidrIp": "",
+                        "destInsideCidrPrefix": -1,
+                        "destInsideNetmask": "",
+                        "destOutsideCidrIp": "",
+                        "destOutsideCidrPrefix": -1,
+                        "destOutsideNetmask": "",
+                    }
+                    for address in addresses
+                ]
+            },
+        }
+
+    before = entry("10.0.0.0", "10.1.0.0")
+    appended = entry("10.2.0.0")
+    client = world(
+        ds_entries=[
+            entry("10.0.0.0", "10.1.0.0", "10.2.0.0"),
+            {"segment": descriptor(GUEST)},
+        ],
+    )
+    result = await save_module_before(
+        client, PROFILE, "deviceSettings", {}, before={"segments": [before]}
+    )
+    assert result.ok
+    (write,) = [
+        p for method, p in sends(client) if method == UPDATE and p["id"] == DS_ID
+    ]
+    rules = write["_update"]["data"]["segments"][0]["nat"]["dualRules"]
+    assert rules == appended["nat"]["dualRules"]
