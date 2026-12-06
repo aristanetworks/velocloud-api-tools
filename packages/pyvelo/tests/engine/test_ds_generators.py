@@ -1,5 +1,6 @@
 import random
 from typing import Final, override
+from uuid import UUID
 
 import pytest
 from hypothesis import event, given
@@ -7,7 +8,7 @@ from hypothesis import strategies as st
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
-from pyvelo.engine.json import ABSENT, Json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import Sets, violations
@@ -21,10 +22,15 @@ from .ds_typical import (
     nsd_lists,
     selector_case,
     selector_cases,
+    stored_sections,
     with_inactive,
 )
 from .laws import judged
-from .strategies import PROPERTY_SETTINGS, strip_secrets
+from .strategies import (
+    PROPERTY_SETTINGS,
+    _drifted,  # pyright: ignore[reportPrivateUsage]
+    strip_secrets,
+)
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 EDITABLE: Final = ("cost", "preferred", "advertise")
@@ -36,6 +42,88 @@ FIXED: Final = frozenset(
         "fixed_list_item_changed",
     }
 )
+
+
+def _direct_settings(**section: Json) -> Json:
+    return {"segments": [{"segment": {"name": "S0"}, "edgeDirect": section}]}
+
+
+def test_stored_shape_uses_the_profiles_provider_membership_and_edge_sites() -> None:
+    site: Json = {
+        "logicalId": "00000000-0000-0000-0000-000000000001",
+        "data": {"enabled": True, "linkInternalLogicalId": str(UUID(int=2))},
+    }
+    inherited: dict[str, Json] = {
+        "logicalId": str(UUID(int=10)),
+        "config": {"enabled": True},
+    }
+    profile_only: Json = {"logicalId": str(UUID(int=20)), "config": {"enabled": False}}
+    raw_profile = _direct_settings(
+        enabled=True, providers=[{**inherited, "sites": [site]}, profile_only]
+    )
+    profile = stored_sections(DS, raw_profile, "profile")
+    edge = _direct_settings(
+        enabled=False,
+        override=False,
+        routeMapsVersion="8",
+        providers=[
+            {**inherited, "config": {"enabled": False}, "sites": [site]},
+            {
+                "logicalId": str(UUID(int=40)),
+                "config": {"enabled": True},
+                "sites": [site],
+            },
+        ],
+    )
+
+    assert profile == _direct_settings(
+        enabled=True, providers=[inherited, profile_only]
+    )
+    assert stored_sections(DS, edge, "edge", profile) == _direct_settings(
+        enabled=True,
+        override=False,
+        routeMapsVersion="8",
+        providers=[{**inherited, "sites": [site]}, profile_only],
+    )
+
+
+@pytest.mark.parametrize("profile", [ABSENT, _direct_settings(providers=[])])
+def test_a_stored_shape_can_keep_only_the_route_maps_version(
+    profile: Value,
+) -> None:
+    versioned = _direct_settings(
+        override=False, providers=[], routeMaps=[{}], routeMapsVersion="9"
+    )
+    unversioned = _direct_settings(override=False, providers=[])
+
+    assert stored_sections(DS, versioned, "edge", profile) == _direct_settings(
+        routeMapsVersion="9"
+    )
+    assert stored_sections(DS, unversioned, "edge", profile) == {
+        "segments": [{"segment": {"name": "S0"}}]
+    }
+
+
+@pytest.mark.parametrize("with_profile", [False, True])
+def test_three_way_drift_resolves_provider_membership_after_override_is_cleared(
+    *, with_profile: bool
+) -> None:
+    provider: Json = {"logicalId": str(UUID(int=16)), "config": {"enabled": False}}
+    profile = _direct_settings(providers=[provider]) if with_profile else ABSENT
+    original = _direct_settings(
+        override=True,
+        routeMapsVersion="9",
+        providers=[{"logicalId": str(UUID(int=16)), "config": {"enabled": True}}],
+    )
+    context = Context(Scope("edge", "deviceSettings"), profile=profile)
+
+    drifted = _drifted(DS, context, original, random.Random(25))
+
+    assert drifted == (
+        _direct_settings(override=False, providers=[provider], routeMapsVersion="9")
+        if with_profile
+        else _direct_settings(routeMapsVersion="9")
+    )
 
 
 def _scope(layer: Layer) -> Scope:

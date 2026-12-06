@@ -112,7 +112,13 @@ from .document_support import (
     qos,
     qos_rule_place,
 )
-from .ds_typical import kept_addresses, own_layer, typical_document, typical_parts
+from .ds_typical import (
+    kept_addresses,
+    own_layer,
+    stored_sections,
+    typical_document,
+    typical_parts,
+)
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
@@ -292,18 +298,29 @@ def values(node: Node, *, max_depth: int = 6) -> st.SearchStrategy[Json]:
 
 
 def drawn(
-    root: Object, rng: Chooser, *, max_depth: int = 6, layer: Layer | None = None
+    root: Object,
+    rng: Chooser,
+    *,
+    max_depth: int = 6,
+    layer: Layer | None = None,
+    profile: Value = ABSENT,
 ) -> Json:
     found = typical_document(root, rng, layer)
     if found is None:
-        drawn = generate(root, rng, max_depth=max_depth, extras=True)
-        found = typical_parts(root, drawn)
+        raw = generate(root, rng, max_depth=max_depth, extras=True)
+        found = stored_sections(
+            root, typical_parts(root, raw), layer or "edge", profile
+        )
+    elif layer is not None:
+        found = stored_sections(root, found, layer, profile)
     return own_layer(root, found, layer)
 
 
-def documents(root: Object, layer: Layer | None = None) -> st.SearchStrategy[Json]:
+def documents(
+    root: Object, layer: Layer | None = None, *, profile: Value = ABSENT
+) -> st.SearchStrategy[Json]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: drawn(root, rng, layer=layer)
+        lambda rng: drawn(root, rng, layer=layer, profile=profile)
     )
 
 
@@ -1412,13 +1429,18 @@ def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
 type ThreeWayCase = tuple[Object, Context, Json, Json, Json, bool]
 
 
-def _drifted(root: Object, now: Json, rng: Chooser) -> Json | None:
+def _stored_read(root: Object, ctx: Context, value: Json) -> Json:
+    layer = ctx.scope.layer
+    return value if layer is None else stored_sections(root, value, layer, ctx.profile)
+
+
+def _drifted(root: Object, ctx: Context, now: Json, rng: Chooser) -> Json | None:
     if chance(rng, 0.3):
         return None
     for _ in range(_ATTEMPTS):
         changed = rng.choice(MUTATIONS)(root, now, rng)
         if not isinstance(changed, Absent):
-            return strip_secrets(root, changed)
+            return _stored_read(root, ctx, strip_secrets(root, changed))
     return None
 
 
@@ -1479,8 +1501,9 @@ def _put_at(doc: Json, keys: tuple[str, ...], value: Json) -> Json:
 
 
 def _list_drift(
-    root: Object, scope: Scope, after: Json, applied: Json, rng: Chooser
+    root: Object, ctx: Context, after: Json, applied: Json, rng: Chooser
 ) -> tuple[Json, Json] | None:
+    scope = ctx.scope
     names = names_of(root, after, applied, scope)
     found = [
         (path, keys)
@@ -1502,7 +1525,7 @@ def _list_drift(
         now = apply(root, [Set(path, held, drifted)], applied, scope)
     except EditError:
         return None
-    return _put_at(after, keys, given[:-1]), now
+    return _put_at(after, keys, given[:-1]), _stored_read(root, ctx, now)
 
 
 def _placing(names: list[str], rng: Chooser) -> Json:
@@ -1613,14 +1636,14 @@ def three_way_cases(
     s = own_layer(root, strip_secrets(root, draw(documents(root, layer))), layer)
     try:
         before = draw(patches(root, s, scope))
-        applied = target(root, before, s, ctx=ctx)
+        applied = _stored_read(root, ctx, target(root, before, s, ctx=ctx))
         patch = draw(patches(root, applied, scope))
         composed = compose(root, before, patch)
     except DocumentError as error:
         event(f"case refused: {error.rule}")
         return reject()
     rng = draw(st.randoms(use_true_random=False))
-    now = _drifted(root, applied, rng) if drifting else None
+    now = _drifted(root, ctx, applied, rng) if drifting else None
     stored = applied if now is None else now
     for form, after in _afters(before, composed, rng, dropping=dropping):
         if _reads(root, ctx, after, stored):
@@ -1630,7 +1653,7 @@ def three_way_cases(
         event("after: no form reads")
         return reject()
     if drifting and chance(rng, 0.5):
-        edited = _list_drift(root, scope, after, applied, rng)
+        edited = _list_drift(root, ctx, after, applied, rng)
         if edited is not None and _reads(root, ctx, edited[0], edited[1]):
             event("drift in a list value the after edits")
             after, now = edited

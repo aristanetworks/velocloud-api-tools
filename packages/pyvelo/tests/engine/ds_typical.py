@@ -12,11 +12,20 @@ from pyvelo.client.models.configuration.device_settings.families import (
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine import layers
-from pyvelo.engine.annotations import UsedOnlyWhen
+from pyvelo.engine.annotations import LayerFlag, UsedOnlyWhen
 from pyvelo.engine.configuration import running_sets
-from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
-from pyvelo.engine.normalize import default_of
-from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
+from pyvelo.engine.normalize import default_of, is_owned, strip_owned
+from pyvelo.engine.paths import AtStep
+from pyvelo.engine.places import (
+    Layer,
+    Place,
+    Scope,
+    field_place,
+    item_place,
+    object_children,
+    root_place,
+)
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Field,
@@ -24,8 +33,10 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Scalar,
     Union,
     schema_of,
+    section_flag,
 )
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Sets, provided
@@ -570,6 +581,111 @@ def _sourced(rng: Chooser, value: Json, members: Members, share: float) -> Json:
     return with_members(DS, value, members, rng)[0]
 
 
+def _drop_kept(value: Json, parts: list[str]) -> None:
+    if not is_dict(value):
+        return
+    head, *tail = parts
+    key = head.removesuffix("[]")
+    if not tail:
+        value.pop(key, None)
+    elif head != key:
+        rows = value.get(key)
+        if is_list(rows):
+            for row in rows:
+                _drop_kept(row, tail)
+    elif key in value:
+        _drop_kept(value[key], tail)
+
+
+def _profile_section(section: Json, keep: tuple[str, ...]) -> Json:
+    found = copy_json(section)
+    for path in keep:
+        _drop_kept(found, path.split("."))
+    return found
+
+
+def _owned_section(
+    place: Place, edge: Value, scope: Scope, *, scalar_only: bool = False
+) -> dict[str, Json]:
+    if not is_dict(edge):
+        return {}
+    return {
+        key: edge[key]
+        for key, child in object_children(place, edge)
+        if is_owned(child, scope)
+        and (not scalar_only or isinstance(child.node, Scalar))
+    }
+
+
+def _stored_section(
+    place: Place, edge: Value, profile: Value, rule: LayerFlag, scope: Scope
+) -> Value:
+    named = place.field
+    assert named is not None
+    if scope.layer == "profile":
+        return edge if isinstance(edge, Absent) else _profile_section(edge, rule.keep)
+    if layers.is_local(named, edge):
+        return edge
+    required = (
+        profile.get(rule.drop_without)
+        if is_dict(profile) and rule.drop_without
+        else None
+    )
+    if not is_dict(profile) or (
+        rule.drop_without and (not is_list(required) or not required)
+    ):
+        return _owned_section(place, edge, scope, scalar_only=True) or ABSENT
+    clean = strip_owned(place, _profile_section(profile, rule.keep), scope)
+    resolved = layers.runs_source(named, edge, clean, scope)
+    flag = layers.flag_key(named)
+    assert flag is not None
+    assert is_dict(resolved)
+    return {**resolved, **_owned_section(place, edge, scope), flag: False}
+
+
+def _shape_segment(place: Place, edge: Json, profile: Value, scope: Scope) -> Json:
+    if not is_dict(edge) or not isinstance(place.node, Object):
+        return edge
+    out = dict(edge)
+    for named in place.node.fields:
+        rule = section_flag(named)
+        if rule is None or not any("[]" in path for path in rule.keep):
+            continue
+        held = named.held_value(edge)
+        theirs = named.held_value(profile) if is_dict(profile) else ABSENT
+        found = _stored_section(field_place(place, named), held, theirs, rule, scope)
+        if (key := named.held_key(edge)) is not None:
+            out.pop(key)
+        if not isinstance(found, Absent):
+            out[named.wire] = found
+    return out
+
+
+def stored_sections(
+    root: Object, value: Json, layer: Layer, profile: Value = ABSENT
+) -> Json:
+    if root.cls is not DS.cls or not is_dict(value):
+        return value
+    field = root.by_key("segments")
+    assert field is not None
+    rows = field.held_value(value)
+    if not is_list(rows):
+        return value
+    listing = field_place(root_place(root), field)
+    scope = Scope(layer, MODULE)
+    theirs = field.held_value(profile) if is_dict(profile) else ABSENT
+    segments = [
+        _shape_segment(
+            item_place(listing, AtStep(index)),
+            row,
+            layers.counterpart(listing, theirs, AtStep(index), row, scope),
+            scope,
+        )
+        for index, row in enumerate(rows)
+    ]
+    return {**value, field.wire: segments}
+
+
 def ds_typical(
     rng: Chooser,
     layer: Layer,
@@ -583,11 +699,12 @@ def ds_typical(
             _Build(rng, layer, family, _new_plan(rng, segments)).document()
         )
         members = Members({}, layer, 0.3, named=SOURCES, stand_in=STAND_IN)
-        return _sourced(rng, built, members, 0.3)
+        return stored_sections(DS, _sourced(rng, built, members, 0.3), layer)
     if not is_dict(profile):
         profile = ds_typical(rng, "profile", family, segments)
     assert is_dict(profile)
     built = _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
+    built = stored_sections(DS, built, layer, profile)
     sets = _running(built, profile, family)
     members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
     return _sourced(rng, built, members, 0.5)
