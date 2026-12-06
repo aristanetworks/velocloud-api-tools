@@ -9,7 +9,7 @@ from pyvelo.engine.check import Checked, check, redo
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
-from pyvelo.engine.paths import ItemStep
+from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import MASK
@@ -498,3 +498,56 @@ def test_a_segment_renamed_in_a_firewall_document_is_held() -> None:
     assert len(edits) == 1
     sent = apply(FIREWALL, edits, segments("2"), PROFILE_FW)
     assert check(FIREWALL, edits, sent, sent, PROFILE_FW).lost == ()
+
+
+def _sub_location(extra: Json, properties: Json, name: str) -> Json:
+    location: Json = {"gwProperties": properties, "internalId": "", "name": name}
+    return {
+        "lan": {"managementTraffic": extra},
+        "zscaler": {"config": {"subLocations": [location]}},
+    }
+
+
+def test_a_dropped_edit_beside_a_renamed_sub_location_is_the_only_loss() -> None:
+    raw = _sub_location({"__extra_0": 1}, {}, "a")
+    edits = diff(DS, raw, _sub_location({}, {"": None}, "a1"), EDGE_DS)
+    assert len(edits) == 3
+    (dropped,) = [e for e in edits if e.path.steps[0] == FieldStep("lan")]
+    sent = apply(DS, edits, raw, EDGE_DS)
+    stored = apply(DS, tuple(e for e in edits if e is not dropped), raw, EDGE_DS)
+    assert check(DS, edits, sent, stored, EDGE_DS).lost == (dropped,)
+
+
+def test_an_edit_dropped_inside_a_renamed_sub_location_is_redone_at_its_new_name() -> (
+    None
+):
+    raw = _sub_location({}, {}, "a")
+    edits = diff(DS, raw, _sub_location({}, {"": None}, "a1"), EDGE_DS)
+    rename = next(e for e in edits if isinstance(e, Set) and e.after == "a1")
+    sent = apply(DS, edits, raw, EDGE_DS)
+    stored = apply(DS, (rename,), raw, EDGE_DS)
+    found = check(DS, edits, sent, stored, EDGE_DS)
+    assert found.held == (rename,)
+    assert same_json(apply(DS, found.lost, stored, EDGE_DS), sent)
+
+
+def test_a_chain_of_sub_location_renames_the_vco_dropped_is_all_lost() -> None:
+    def locations(*named: tuple[str, str, Json]) -> Json:
+        return {
+            "zscaler": {
+                "config": {
+                    "subLocations": [
+                        {"gwProperties": p, "internalId": i, "name": n}
+                        for n, i, p in named
+                    ]
+                }
+            }
+        }
+
+    raw = locations(("a", "x", {}), ("a1", "y", {}))
+    wanted = locations(("a1", "x", {"k": 1}), ("a2", "y", {}))
+    edits = diff(DS, raw, wanted, EDGE_DS)
+    sent = apply(DS, edits, raw, EDGE_DS)
+    found = check(DS, edits, sent, raw, EDGE_DS)
+    assert found.held == ()
+    assert found.lost == edits

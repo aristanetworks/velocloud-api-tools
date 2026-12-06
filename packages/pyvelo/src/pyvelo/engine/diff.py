@@ -1,5 +1,5 @@
 from bisect import bisect_left
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -401,6 +401,33 @@ def _within(path: Path, outer: frozenset[Path]) -> bool:
     return any(Path(path.steps[:end]) in outer for end in range(len(path.steps) + 1))
 
 
+def rename_of(
+    edit: Edit, listing_at: Callable[[Path], Place | None]
+) -> tuple[Path, Path] | None:
+    """The item a Set of its key field renames, and the item's renamed path."""
+    if not isinstance(edit, Set | Replace):
+        return None
+    steps, after = edit.path.steps, edit.after
+    if not isinstance(after, str | int) or isinstance(after, bool):
+        return None
+    at = next(
+        (
+            i
+            for i in range(len(steps) - 1, -1, -1)
+            if not isinstance(steps[i], FieldStep)
+        ),
+        None,
+    )
+    if at is None or not isinstance(steps[at], ItemStep) or at == len(steps) - 1:
+        return None
+    listing = listing_at(Path(steps[:at]))
+    chains = None if listing is None else key_fields(listing)
+    tail = tuple(cast("FieldStep", step).wire for step in steps[at + 1 :])
+    if chains is None or tail not in {tuple(f.wire for f in c) for c in chains}:
+        return None
+    return Path(steps[: at + 1]), Path((*steps[:at], ItemStep(after)))
+
+
 @dataclass(slots=True)
 class _Checked:
     root: Object
@@ -502,31 +529,19 @@ class _Checked:
         return None
 
     def renamed(self, work: Json, edit: Set | Replace) -> bool:
-        steps, after = edit.path.steps, edit.after
-        if not isinstance(after, str | int) or isinstance(after, bool):
+        def listing_at(listing: Path) -> Place | None:
+            found = self.reach(work, listing.steps, edit)
+            return None if found is None else found[0]
+
+        rename = rename_of(edit, listing_at)
+        if rename is None:
             return False
-        at = next(
-            (
-                i
-                for i in range(len(steps) - 1, -1, -1)
-                if not isinstance(steps[i], FieldStep)
-            ),
-            None,
-        )
-        if at is None or not isinstance(steps[at], ItemStep) or at == len(steps) - 1:
-            return False
-        listing = self.reach(work, steps[:at], edit)
-        chains = None if listing is None else key_fields(listing[0])
-        tail = tuple(cast("FieldStep", step).wire for step in steps[at + 1 :])
-        if chains is None or tail not in {tuple(f.wire for f in c) for c in chains}:
-            return False
-        found = self.reach(
-            work, (*steps[:at], ItemStep(after), *steps[at + 1 : -1]), edit
-        )
+        steps, (item, renamed) = edit.path.steps, rename
+        found = self.reach(work, (*renamed.steps, *steps[len(item.steps) : -1]), edit)
         if found is None:
             return False
         held = self.held(found[0], found[1], steps[-1], edit)
-        return self.alike(found[0], steps[-1], held, after)
+        return self.alike(found[0], steps[-1], held, edit.after)
 
     def removed(self, work: Json, edit: Remove) -> Edit | None:
         steps = edit.path.steps

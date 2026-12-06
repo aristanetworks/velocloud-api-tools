@@ -4,7 +4,7 @@ from typing import get_args
 import pytest
 from hypothesis import assume, event, given
 from hypothesis import strategies as st
-from pyvelo.engine.check import check
+from pyvelo.engine.check import check, followed
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -69,24 +69,6 @@ def _renames_segments(edits: Sequence[Edit]) -> bool:
     )
 
 
-def _renames_a_sub_location_beside_its_properties(edits: Sequence[Edit]) -> bool:
-    places = ("zscaler", "config", "subLocations")
-    renamed = {
-        edit.path.steps[3]
-        for edit in edits
-        if isinstance(edit, Set)
-        and len(edit.path.steps) == 5
-        and edit.path.steps[:3] == tuple(FieldStep(p) for p in places)
-        and edit.path.steps[4] == FieldStep("name")
-    }
-    return any(
-        len(edit.path.steps) > 5
-        and edit.path.steps[3] in renamed
-        and edit.path.steps[4] == FieldStep("gwProperties")
-        for edit in edits
-    )
-
-
 def _applied(
     root: Object, edits: tuple[Edit, ...], raw: Json, scope: Scope
 ) -> Json | None:
@@ -126,7 +108,6 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     raw, wanted = data.draw(raw_and_edits(root))
     edits = diff(root, raw, wanted, scope)
     assume(not _positional(edits) and not _replaces(edits) and not _moves(edits))
-    assume(not _renames_a_sub_location_beside_its_properties(edits))
     sent = apply(root, edits, raw, scope)
     droppable: list[tuple[int, Json]] = []
     for index in range(len(edits)):
@@ -137,8 +118,7 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     index, stored = data.draw(st.sampled_from(droppable))
     judged()
     found = check(root, edits, sent, stored, scope)
-    assert [(type(e), e.path) for e in found.lost] == [
-        (type(edits[index]), edits[index].path)
-    ]
+    dropped = followed(root, edits, sent, stored, scope)[index]
+    assert [(type(e), e.path) for e in found.lost] == [(type(dropped), dropped.path)]
     assert not found.ok
     event(f"edits: {min(len(edits), 3)}")

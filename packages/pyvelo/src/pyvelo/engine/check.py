@@ -14,6 +14,7 @@ from pyvelo.engine.diff import (
     diff,
     diff_at,
     judge_each,
+    rename_of,
 )
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import is_owned, is_readded, own_order
@@ -352,15 +353,52 @@ def _readded(places: _Places, change: Edit) -> bool:
     return place is not None and is_readded(place, places.scope)
 
 
+def _followed(
+    places: _Places, answer: _Places, edits: Sequence[Edit]
+) -> tuple[Edit, ...]:
+    renames: list[tuple[Path, Path]] = []
+    for edit in edits:
+        found = rename_of(edit, places.locator.place_at)
+        if (
+            found is not None
+            and isinstance(answer.locator.value_at(found[0]), Absent)
+            and not isinstance(answer.locator.value_at(found[1]), Absent)
+        ):
+            renames.append(found)
+    if not renames:
+        return tuple(edits)
+    followed: list[Edit] = []
+    for edit in edits:
+        renamed = next(
+            (
+                Path((*new.steps, *edit.path.steps[len(item.steps) :]))
+                for item, new in renames
+                if _prefix(item, edit.path)
+            ),
+            None,
+        )
+        followed.append(edit if renamed is None else replace(edit, path=renamed))
+    return tuple(followed)
+
+
+def followed(
+    root: Object, edits: Sequence[Edit], sent: Json, stored: Json, scope: Scope
+) -> tuple[Edit, ...]:
+    """The edits stated at the key each rename the VCO stored gave their item."""
+    return _followed(_Places(root, sent, scope), _Places(root, stored, scope), edits)
+
+
 def check(
     root: Object, edits: Sequence[Edit], sent: Json, stored: Json, scope: Scope
 ) -> Checked:
     places = _Places(root, sent, scope)
-    unkeyed = [places.unkeyed(edit) for edit in edits]
+    answer = _Places(root, stored, scope)
+    restated = _followed(places, answer, edits)
+    unkeyed = [places.unkeyed(edit) for edit in restated]
     groups = {listing for listing in unkeyed if listing is not None}
     lists = [
         listing if listing is not None else _shifted(edit, groups)
-        for edit, listing in zip(edits, unkeyed, strict=True)
+        for edit, listing in zip(restated, unkeyed, strict=True)
     ]
     unplaced = frozenset(i for i, listing in enumerate(lists) if listing is not None)
     changes = (
@@ -372,11 +410,12 @@ def check(
     held: list[Edit] = []
     left_out: list[Edit] = []
     lost: list[Edit] = []
-    answer = _Places(root, stored, scope)
-    moves = {i for i, edit in enumerate(edits) if isinstance(edit, Move)}
-    judged = judge_each(root, edits, stored, scope, unplaced | moves)
+    moves = {i for i, edit in enumerate(restated) if isinstance(edit, Move)}
+    judged = judge_each(root, restated, stored, scope, unplaced | moves)
     added_item_returned = False
-    for edit, verdict, listing in zip(edits, judged, lists, strict=True):
+    for original, edit, verdict, listing in zip(
+        edits, restated, judged, lists, strict=True
+    ):
         if listing is not None:
             stands = not any(_overlap(listing, path) for path in reached)
         elif (
@@ -395,9 +434,9 @@ def check(
         if not stands:
             lost.append(_lost_edit(places, answer, edit) if listing is None else edit)
         elif _owns(places, root, stored, edit):
-            left_out.append(edit)
+            left_out.append(original)
         else:
-            held.append(edit)
+            held.append(original)
     server = tuple(
         change
         for change, path in zip(changes, reached, strict=True)
@@ -406,7 +445,7 @@ def check(
             _overlap(listing, path)
             if listing is not None
             else places.related(change, edit)
-            for edit, listing in zip(edits, lists, strict=True)
+            for edit, listing in zip(restated, lists, strict=True)
         )
     )
     return Checked(

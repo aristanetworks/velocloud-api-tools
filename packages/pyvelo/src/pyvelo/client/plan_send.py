@@ -291,7 +291,7 @@ class SaveResult:
 
     @property
     def lost(self) -> Mapping[str, tuple[Edit, ...]]:
-        """The data edits the VCO did not store, by unit as ``stale`` names it."""
+        """Data edits the VCO did not store, at paths it holds, by ``stale`` unit."""
         return self._by_unit(lambda checked: checked.lost)
 
     @property
