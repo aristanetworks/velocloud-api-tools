@@ -418,31 +418,6 @@ def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
 @pytest.mark.xfail(
     strict=True,
     raises=EditError,
-    reason="a checked apply of a field under an object the VCO stored as a list "
-    "raises instead of reporting a clash",
-)
-def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
-    root = schema_of(DeviceSettingsData)
-    ctx = Context(Scope("edge", "deviceSettings"))
-    service: Json = {"service": "00000000-0000-0000-0000-000000000000"}
-    ref: Json = {"ref": "deviceSettings:segment:netflowFilters"}
-    before: Json = {"segments": {'"1"': {"dns": {"primaryProvider": service}}}}
-    after: Json = {
-        "segments": {'"1"': {"dns": {"primaryProvider": {**service, **ref}}}}
-    }
-    dns: Json = {
-        "primaryProvider": [],
-        "backupProvider": {},
-        "privateProviders": {},
-        "override": True,
-    }
-    now: Json = {"segments": [{"segment": {"name": "1"}, "dns": dns}]}
-    three_way(root, before, after, now, ctx=ctx)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=EditError,
     reason="a list of plain values with repeats: a move pairs a repeated value "
     "with itself",
 )

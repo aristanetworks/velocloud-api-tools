@@ -1850,3 +1850,23 @@ def test_releasing_nat_dual_rules_does_not_clear_concurrent_changes(
     change = _three_way((DEVICE, ctx, before, {}, stored, True))
     assert change.clashes
     assert change.payload == stored
+
+
+def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    service: Json = {"service": "00000000-0000-0000-0000-000000000000"}
+    ref: Json = {"ref": "deviceSettings:segment:netflowFilters"}
+    before: Json = {"segments": {'"1"': {"dns": {"primaryProvider": service}}}}
+    after: Json = {
+        "segments": {'"1"': {"dns": {"primaryProvider": {**service, **ref}}}}
+    }
+    dns: Json = {
+        "primaryProvider": [],
+        "backupProvider": {},
+        "privateProviders": {},
+        "override": True,
+    }
+    now: Json = {"segments": [{"segment": {"name": "1"}, "dns": dns}]}
+    change = three_way(DEVICE, before, after, now, ctx=ctx)
+    assert [clash.path.steps[-1] for clash in change.clashes] == [FieldStep("ref")]
+    assert change.clashes[0].stored == []

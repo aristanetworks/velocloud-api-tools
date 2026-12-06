@@ -488,6 +488,10 @@ class _Checked:
                     self.clash(edit.path, before, after, ABSENT)
                 return None
             place, step = found[0], steps[-1]
+            if not _fits(found[1], step):
+                if not isinstance(after, Absent):
+                    self.clash(edit.path, before, after, cast("Value", found[1]))
+                return None
             stored = self.held(place, found[1], step, edit)
         if self.alike(place, step, stored, after):
             return None
@@ -614,6 +618,12 @@ class _Checked:
             return edit
         self.clash(edit.path, ABSENT, _step_json(edit.after), stored)
         return None
+
+
+def _fits(holder: Json, step: Step) -> bool:
+    if isinstance(step, FieldStep | EntryStep):
+        return is_dict(holder)
+    return is_list(holder)
 
 
 def _last(
