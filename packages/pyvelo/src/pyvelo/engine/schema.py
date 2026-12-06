@@ -103,6 +103,7 @@ from pyvelo.engine.annotations import (
     DerivedFrom,
     FixedList,
     FixedOnceStored,
+    Flag,
     HubRole,
     InheritedItems,
     Json,
@@ -303,6 +304,15 @@ class Object(_Item):
 
     def by_key(self, key: str) -> Field | None:
         return self.by_wire_or_key.get(key)
+
+
+def section_flag(field: Field) -> LayerFlag | None:
+    layering = field.annotation(Layering)
+    encoding = None if layering is None else layering.encoding
+    if not isinstance(encoding, Flag) or not isinstance(field.node, Object):
+        return None
+    selector = field.node.by_key(encoding.flag)
+    return None if selector is None else selector.annotation(LayerFlag)
 
 
 def node_variants(node: Node) -> tuple[Node, ...]:

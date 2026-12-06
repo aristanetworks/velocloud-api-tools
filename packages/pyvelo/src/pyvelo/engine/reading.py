@@ -156,6 +156,7 @@ from pyvelo.engine.schema import (
     check_value,
     node_objects,
     node_variants,
+    section_flag,
 )
 from pyvelo.engine.secrets import (
     MASK,
@@ -1133,7 +1134,14 @@ class Reader:
         if isinstance(stmt, Null):
             return self.null(slot, stmt, pinned=pinned)
         inherits = layers.inherits_here(named, self.scope)
-        if inherits and is_exact(stmt):
+        if inherits and (
+            is_exact(stmt)
+            or (
+                not pinned
+                and layers.is_local(named, slot.old)
+                and _returns_kept(named, stmt)
+            )
+        ):
             return self.returned(slot, stmt, pinned=pinned, whole=whole)
         if inherits and (whole or not layers.is_local(named, slot.old)):
             return self.inherited(slot, stmt, pinned=pinned, whole=whole)
@@ -1211,7 +1219,7 @@ class Reader:
         match stmt.reading:
             case "inherit" if not pinned:
                 if layers.runs_local(named, slot.old):
-                    return layers.inherit(named, slot.old)
+                    return layers.inherit(named, slot.old, slot.profile)
                 return _KEEP
             case "null":
                 return None
@@ -1228,15 +1236,32 @@ class Reader:
     def returned(
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
     ) -> _Outcome:
-        """An exact object on an inheritable field: inherit, then read the body."""
+        """Return the section to its profile, then read the body."""
         back = (
-            layers.inherit(slot.named, slot.old)
+            layers.inherit(slot.named, slot.old, slot.profile)
             if layers.runs_local(slot.named, slot.old)
             else slot.old
         )
         body = cast("Statement", exactly(stmt, exact=False))
+        if (
+            not pinned
+            and isinstance(body, Fields)
+            and len(body.stated) == 1
+            and _returns_kept(slot.named, body)
+        ):
+            return back
         there = replace(slot, old=back)
-        outcome = self.inherited(there, body, pinned=pinned, whole=whole)
+        declaration = section_flag(slot.named)
+        returning = (
+            back is not slot.old and declaration is not None and bool(declaration.keep)
+        )
+        outcome = self.inherited(
+            there,
+            body,
+            pinned=pinned,
+            whole=whole,
+            returning=returning,
+        )
         if isinstance(outcome, _Keep) and back is not slot.old:
             return back
         if (
@@ -1249,7 +1274,13 @@ class Reader:
         return outcome
 
     def inherited(
-        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool = False
+        self,
+        slot: _Slot,
+        stmt: Statement,
+        *,
+        pinned: bool,
+        whole: bool = False,
+        returning: bool = False,
     ) -> _Outcome:
         local = layers.is_local(slot.named, slot.old)
         if _blank(stmt) and not pinned and not local:
@@ -1272,6 +1303,19 @@ class Reader:
                     and isinstance(chosen.node, Object)
                     and not changed(chosen.node, base, new, self.scope, place=chosen)
                 ):
+                    if returning and not self.runs_as(replace(slot, old=kept), new):
+                        raise DocumentError(
+                            slot.here.path,
+                            "flag_contradicts",
+                            {
+                                "why": (
+                                    "the edge would drop this edit while returning to "
+                                    "the profile because the item belongs only to the "
+                                    "profile. Return the section first, then read the "
+                                    "inherited configuration and edit the item"
+                                )
+                            },
+                        )
                     return kept
         if key is not None and states_false:
             raise DocumentError(
@@ -1795,7 +1839,9 @@ class Reader:
         for member in members:
             slot = self.slot(within, member)
             local = layers.is_local(member, slot.old)
-            outcomes[member.wire] = layers.inherit(member, slot.old) if local else _KEEP
+            outcomes[member.wire] = (
+                layers.inherit(member, slot.old, slot.profile) if local else _KEEP
+            )
         return outcomes
 
     def stated_member(
@@ -2429,7 +2475,8 @@ def _states_flag(named: Field, stmt: Statement, key: str, *, true: bool) -> bool
     return any(
         isinstance(e, Stated)
         and e.field.wire == key
-        and (isinstance(e.value, Given) and e.value.value is True) == true
+        and isinstance(e.value, Given)
+        and e.value.value is true
         for e in stmt.stated
     )
 
@@ -2450,6 +2497,17 @@ def _takes_over(named: Field, stmt: Statement) -> bool:
 
 def _states_false(named: Field, stmt: Statement, key: str) -> bool:
     return _states_flag(named, stmt, key, true=False)
+
+
+def _returns_kept(named: Field, stmt: Statement) -> bool:
+    declaration = section_flag(named)
+    key = layers.flag_key(named)
+    return (
+        declaration is not None
+        and bool(declaration.keep)
+        and key is not None
+        and _states_false(named, stmt, key)
+    )
 
 
 NO_CONTEXT = Context()
