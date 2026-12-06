@@ -935,10 +935,84 @@ def test_an_inheriting_field_section_exports_its_flag_false() -> None:
     exported = named(DS, EDGE_DIRECT_STORED, EDGE)
     assert is_dict(exported)
     (segment,) = cast("list[dict[str, Json]]", exported["segments"])
-    assert segment["edge_direct"] == {
-        "enabled": True,
-        "override": False,
+    assert segment["edge_direct"] == {"override": False}
+
+
+@pytest.mark.parametrize("has_flag", [True, False])
+def test_an_inheriting_edge_exports_sites_and_writes_their_stored_ids(
+    *, has_flag: bool
+) -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]), _nsd(NSD_B, sites=[]))
+    profile = _inheriting_edge_direct(_nsd(NSD_A), _nsd(NSD_B))
+    direct = _segment(stored)["edgeDirect"]
+    assert is_dict(direct)
+    direct.update(routeMaps=[{"name": "map"}], routeMapsVersion="4")
+    if not has_flag:
+        del direct["override"]
+
+    doc = named(DS, stored, EDGE)
+
+    exported = _segment(doc)["edge_direct"]
+    shown = {
+        "logical_id": SITE_ID,
+        "data": {
+            "enabled": True,
+            "link_internal_logical_id": "d0000000-0000-4000-8000-00000000000d",
+        },
     }
+    assert exported == {
+        "override": False,
+        "providers": [
+            {"logical_id": NSD_A, "sites": [shown]},
+            {"logical_id": NSD_B, "sites": []},
+        ],
+    }
+    assert _read(stored, doc, profile) == ((), stored)
+
+    assert is_dict(exported)
+    providers = exported["providers"]
+    assert isinstance(providers, list)
+    provider = providers[0]
+    assert is_dict(provider)
+    sites = provider["sites"]
+    assert isinstance(sites, list)
+    row = sites[0]
+    assert is_dict(row)
+    site_data = row["data"]
+    assert is_dict(site_data)
+    site_data["enabled"] = False
+
+    sent = _site_write(stored, doc, profile)
+    site = cast("dict[str, Json]", SITE)
+    data = cast("dict[str, Json]", site["data"])
+    assert sent["override"] is False
+    assert sent["providers"] == [
+        _nsd(NSD_A, sites=[{**site, "data": {**data, "enabled": False}}]),
+        _nsd(NSD_B, sites=[]),
+    ]
+
+
+def test_a_local_edge_exports_its_site_and_provider_configuration() -> None:
+    stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]))
+    direct = _segment(stored)["edgeDirect"]
+    assert is_dict(direct)
+    direct["override"] = True
+
+    exported = _segment(named(DS, stored, EDGE))["edge_direct"]
+
+    assert is_dict(exported)
+    assert exported["enabled"] is True
+    assert exported["provider"] == direct["provider"]
+    providers = exported["providers"]
+    assert isinstance(providers, list)
+    row = providers[0]
+    assert is_dict(row)
+    assert row["config"] == {"enabled": True, "use_all_public_wan_links": True}
+    sites = row["sites"]
+    assert isinstance(sites, list)
+    site = sites[0]
+    assert is_dict(site)
+    assert site["logical_id"] == SITE_ID
 
 
 def test_a_stored_field_section_without_its_flag_inherits() -> None:

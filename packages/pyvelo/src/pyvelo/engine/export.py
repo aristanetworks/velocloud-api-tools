@@ -12,12 +12,14 @@ from pyvelo.engine.normalize import (
     is_owned,
 )
 from pyvelo.engine.pairing import (
+    ListKeys,
     key_fields,
     read_attr,
 )
 from pyvelo.engine.paths import (
     AtStep,
     FieldStep,
+    ItemStep,
     Path,
 )
 from pyvelo.engine.places import (
@@ -38,6 +40,7 @@ from pyvelo.engine.schema import (
     Object,
     Tuple,
     node_objects,
+    section_flag,
 )
 from pyvelo.engine.secrets import masked
 
@@ -63,30 +66,28 @@ def _identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
 def _taken(place: Place, at: Place, item: Json, scope: Scope) -> frozenset[Path]:
     """What an inheriting edge item takes from its profile copy, left out of export."""
     chosen = place_variant(at, item)
-    node = None if chosen is None else chosen.node
     if (
         scope.layer != "edge"
-        or not isinstance(node, Object)
+        or chosen is None
+        or not isinstance(chosen.node, Object)
         or not is_dict(item)
-        or not layers.inherits_item(node, item)
+        or not layers.inherits_item(chosen.node, item)
     ):
         return frozenset()
-    found = {
-        Path((*at.path.steps, *(FieldStep(wire) for wire in steps)))
-        for steps in layers.taken_from_profile(node, item)
-    }
-    return frozenset(found) - _identity_paths(place, at, item)
+    return frozenset(layers.taken_from_profile(chosen, item, scope)) - _identity_paths(
+        place, at, item
+    )
 
 
 def _named_item(
     place: Place,
-    index: int,
+    step: AtStep | ItemStep,
     item: Json,
     scope: Scope,
     held: tuple[frozenset[Path], frozenset[Path]],
 ) -> Json:
     kept, left = held
-    at = item_place(place, AtStep(index))
+    at = item_place(place, step)
     return _named(
         at,
         item,
@@ -125,6 +126,21 @@ def inheriting_flags(
     return (key if found is None else found.attr,)
 
 
+def taken_section_paths(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
+    """The profile-owned paths an inherited kept section leaves out."""
+    field = place.field
+    declared = None if field is None else section_flag(field)
+    if (
+        declared is None
+        or not declared.keep
+        or not isinstance(place.node, Object)
+        or not is_dict(value)
+        or not inheriting_flags(place, place.node, value, scope)
+    ):
+        return frozenset()
+    return frozenset(layers.taken_from_profile(place, value, scope))
+
+
 def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
     return value is None and layers.null_reads_as(named, scope) not in {
         "inherit",
@@ -153,6 +169,34 @@ def _prefixes(paths: frozenset[Path]) -> frozenset[Path]:
     )
 
 
+def _named_list(
+    place: Place,
+    value: list[Json],
+    scope: Scope,
+    held: tuple[frozenset[Path], frozenset[Path]],
+) -> list[Json]:
+    kept, outside = held
+    at = place.path.steps
+    index = len(at)
+    omissions: dict[AtStep | ItemStep, list[Path]] = {}
+    for path in outside:
+        if len(path.steps) > index and path.steps[:index] == at:
+            step = path.steps[index]
+            if isinstance(step, AtStep | ItemStep):
+                omissions.setdefault(step, []).append(path)
+    keys = (
+        ListKeys(place, value, scope)
+        if any(isinstance(step, ItemStep) for step in omissions)
+        else None
+    )
+    shown: list[Json] = []
+    for index, item in enumerate(value):
+        step = AtStep(index) if keys is None else keys.step(value, index)
+        left = frozenset(omissions.get(step, ()))
+        shown.append(_named_item(place, step, item, scope, (kept, left)))
+    return shown
+
+
 def _named(
     place: Place,
     value: Json,
@@ -168,7 +212,11 @@ def _named(
         out: dict[str, Json] = {}
         derived = derived_flags(chosen, node, scope)
         giving = choices.exported(chosen, scope, value)
-        left = outside | _left_out(chosen, giving)
+        left = (
+            outside
+            | _left_out(chosen, giving)
+            | taken_section_paths(chosen, value, scope)
+        )
         above = _prefixes(left)
         for key, child in object_children(chosen, value):
             if (
@@ -187,10 +235,7 @@ def _named(
             out[flag] = False
         return choices.shown_with(node, out, giving)
     if isinstance(node, List) and is_list(value):
-        return [
-            _named_item(chosen, index, item, scope, (kept, outside))
-            for index, item in enumerate(value)
-        ]
+        return _named_list(chosen, value, scope, held)
     if isinstance(node, Tuple) and is_list(value):
         return [
             _named(tuple_place(chosen, index), item, scope, (kept, outside))
