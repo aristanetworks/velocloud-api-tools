@@ -208,9 +208,8 @@ def test_every_marker_is_translated() -> None:
             if get_key_spec(fi) is not None:
                 node = schema_of(cls).field(name).node
                 lists = [arm for arm in node_variants(node) if isinstance(arm, List)]
-                assert lists and all(
-                    isinstance(arm.identity, Keyed) for arm in lists
-                ), (
+                assert lists, (cls, name)
+                assert all(isinstance(arm.identity, Keyed) for arm in lists), (
                     cls,
                     name,
                 )
