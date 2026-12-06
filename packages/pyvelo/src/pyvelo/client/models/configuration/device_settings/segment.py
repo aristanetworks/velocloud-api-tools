@@ -110,10 +110,41 @@ class EdgeDirectKeepalive(VcoModel):
 
 
 class EdgeDirectIkeAuth(VcoModel):
+    authentication_method: str | MISSING = MISSING
     ike_id: str = ""
     ike_id_type: str = "IPv4"
+    peer_ike_id: str | MISSING = MISSING
+    peer_ike_id_type: str | MISSING = MISSING
     psk: Annotated[str | MISSING, Secret()] = MISSING
     psk_type: Literal["alpha"] = "alpha"
+    comment: Annotated[str | MISSING, Alias("__comment__")] = MISSING
+
+
+class BgpFilterIds(VcoModel):
+    ids: Annotated[list[str], rules.RefersTo("bgp_filter", scope="segment")] = Field(
+        default_factory=list
+    )
+
+
+class EdgeDirectBgpNeighbor(VcoModel):
+    neighbor_ip: str | MISSING = MISSING
+    local_ip: Annotated[str | MISSING, Alias("localIP")] = MISSING
+    id_: Annotated[str | MISSING, Alias("id")] = MISSING
+    neighbor_as: Annotated[int | str | None | MISSING, Alias("neighborAS")] = MISSING
+    max_hop: str | None | MISSING = MISSING
+    uplink: bool | MISSING = MISSING
+    allow_as: Annotated[bool | MISSING, Alias("allowAS")] = MISSING
+    default_route: bool | MISSING = MISSING
+    enable_bfd: bool | MISSING = MISSING
+    enable_md5: bool | MISSING = MISSING
+    md5_password: Annotated[str | None | MISSING, Secret()] = MISSING
+    neighbor_tag: str | None | MISSING = MISSING
+    keepalive: str | None | MISSING = MISSING
+    holdtime: str | None | MISSING = MISSING
+    connect: str | None | MISSING = MISSING
+    inbound_filter: BgpFilterIds | MISSING = MISSING
+    outbound_filter: BgpFilterIds | MISSING = MISSING
+    default_route_filter_ids: str | list[str] | MISSING = MISSING
 
 
 class EdgeDirectTunnel(VcoModel):
@@ -122,13 +153,28 @@ class EdgeDirectTunnel(VcoModel):
     peer_link_ip: str = ""
     keepalive: EdgeDirectKeepalive = Field(default_factory=EdgeDirectKeepalive)
     ike_auth: EdgeDirectIkeAuth = Field(default_factory=EdgeDirectIkeAuth)
+    inner_src_ip: str | MISSING = MISSING
+    inner_src_ip_mask: str | MISSING = MISSING
+    inner_dest_ip: str | MISSING = MISSING
+    inner_dest_ip_mask: str | MISSING = MISSING
+    connect_peer_name: str | MISSING = MISSING
+    comment: Annotated[str | MISSING, Alias("__comment__")] = MISSING
+    bgp_neighbor: Annotated[
+        EdgeDirectBgpNeighbor | list[EdgeDirectBgpNeighbor] | MISSING, Positional()
+    ] = MISSING
 
 
 class EdgeDirectSiteData(VcoModel):
     enabled: bool = True
     link_internal_logical_id: uuid.UUID
+    interface_logical_name: str | MISSING = MISSING
+    use_custom_source_ip: bool | MISSING = MISSING
+    custom_source_ip: str | MISSING = MISSING
+    inner_cidr_ip: str | MISSING = MISSING
+    inner_cidr_prefix: int | MISSING = MISSING
     primary_tunnel: EdgeDirectTunnel = Field(default_factory=EdgeDirectTunnel)
     backup_tunnel: EdgeDirectTunnel | MISSING = MISSING
+    max_tunnels_per_ike_identity: int | MISSING = MISSING
 
 
 class EdgeDirectSite(VcoModel):
@@ -156,6 +202,7 @@ class SegmentEdgeDirect(VcoModel):
     providers: Annotated[list[SegmentEdgeDirectProvider], KeyField("logical_id")] = (
         Field(default_factory=list)
     )
+    route_maps: Annotated[list[Any] | MISSING, ServerOwned()] = MISSING
     route_maps_version: Annotated[str | MISSING, ServerOwned()] = MISSING
 
 
@@ -397,12 +444,6 @@ class BgpFilter(VcoModel):
     ] = False
     rules: Annotated[list[BgpFilterRule], Positional()] = Field(default_factory=list)
     version: str | MISSING = MISSING
-
-
-class BgpFilterIds(VcoModel):
-    ids: Annotated[list[str], rules.RefersTo("bgp_filter", scope="segment")] = Field(
-        default_factory=list
-    )
 
 
 def _same_as_outbound() -> list[str]:
@@ -1198,6 +1239,7 @@ class DeviceSegment(VcoModel):
     ] = MISSING
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
+    route_maps_version: Annotated[str | MISSING, ServerOwned()] = MISSING
     ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes
