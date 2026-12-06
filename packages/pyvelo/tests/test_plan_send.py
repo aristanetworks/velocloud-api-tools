@@ -786,6 +786,12 @@ def _alter_ha_stack(module: AnyStoredModule, case: str) -> None:
         )
     elif case == "lost-prefix-tag":
         del cast("dict[str, Any]", module.raw_refs)[PREFIX_TAG_REF]
+    elif case == "indeterminate-ref":
+        cast("dict[str, Any]", module.raw_refs)[PREFIX_TAG_REF] = {
+            "id": 802,
+            "ref": PREFIX_TAG_REF,
+            "name": "Unverified read-back binding",
+        }
     elif case == "unknown-refs":
         module._raw_refs = None  # pyright: ignore[reportPrivateUsage]
 
@@ -844,6 +850,7 @@ def _different_ha_answer(
         "extra-ref",
         "lost-prefix-tag",
         "extra-prefix-tag",
+        "indeterminate-ref",
         "unknown-refs",
     ],
 )
@@ -857,6 +864,12 @@ async def test_ha_uses_exact_edge_stack_readback_when_update_hides_psks(
         client.store.rows[EDGE_CONFIG + 10]["refs"][PREFIX_TAG_REF] = service_row(
             PREFIX_TAG_REF, DNS_A, 701, SEG0_OBJECT, SEG0
         )
+    elif case == "indeterminate-ref":
+        client.store.rows[EDGE_CONFIG + 10]["refs"][PREFIX_TAG_REF] = {
+            "id": 801,
+            "ref": PREFIX_TAG_REF,
+            "name": "Unverified staged binding",
+        }
     before = {tunnel: f"{{ENCRYPTED}}mock-original-{tunnel}" for tunnel in HA_TUNNELS}
     after = {tunnel: f"{{ENCRYPTED}}mock-readback-{tunnel}" for tunnel in HA_TUNNELS}
     _hold_tunnel_psks(client, before)

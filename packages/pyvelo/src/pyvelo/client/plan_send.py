@@ -545,7 +545,7 @@ def _ref_changes(
     before: Mapping[str, Json],
     sent: Json,
     stored: Mapping[str, Json],
-    layer: str | None,
+    layer: str,
 ) -> dict[str, _RefChange]:
     if not is_dict(sent):
         return {}
@@ -570,10 +570,13 @@ def _refs_in(row: Json) -> dict[str, Json] | None:
 def _same_ordinary_refs(sent: Json, stored: Json) -> bool:
     if not is_dict(sent) or not is_dict(stored):
         return False
-    ordinary = {k: v for k, v in sent.items() if k not in APPEND_ONLY_REF_NAMES}
-    held = {k: v for k, v in stored.items() if k not in APPEND_ONLY_REF_NAMES}
     # The stage also resends the Edge's stored rows for profile-declared bindings.
-    return not _ref_changes(ordinary, held, held, None)
+    for name in (sent.keys() | stored.keys()) - APPEND_ONLY_REF_NAMES:
+        actual = stored.get(name)
+        expected, _, held = write_ref_keys(name, None, sent.get(name), actual, actual)
+        if expected != held or any(referent.key is None for referent, _ in expected):
+            return False
+    return True
 
 
 def _ref_losses(
