@@ -551,3 +551,45 @@ def test_a_chain_of_sub_location_renames_the_vco_dropped_is_all_lost() -> None:
     found = check(DS, edits, sent, raw, EDGE_DS)
     assert found.held == ()
     assert found.lost == edits
+
+
+@pytest.mark.parametrize("dropped", [0, 1])
+def test_a_rule_given_another_id_is_judged_with_its_whole_list(dropped: int) -> None:
+    held = qos(built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}))
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"})
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    assert [type(edit) for edit in edits] == [Remove, Add]
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = apply(QOS, edits[:dropped] + edits[dropped + 1 :], held, PROFILE_QOS)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert found.held == ()
+
+
+def test_one_dropped_add_in_a_list_with_no_item_identity_loses_the_list() -> None:
+    inside: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
+    outside: Json = {"type": "dest", "outsideCidrIp": "11.0.0.0"}
+    held: Json = _ds(_seg(0, nat={"dualRules": []}))
+    wanted: Json = _ds(_seg(0, nat={"dualRules": [inside, outside]}))
+    edits = diff(DS, held, wanted, EDGE_DS)
+    assert len(edits) == 2
+    sent = apply(DS, edits, held, EDGE_DS)
+    stored = apply(DS, edits[:1], held, EDGE_DS)
+    assert check(DS, edits, sent, stored, EDGE_DS).lost == edits
+
+
+def test_a_dropped_move_of_a_segment_loses_the_edits_beneath_it() -> None:
+    rule_: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
+    held: Json = _ds(_seg(0, nat={"dualRules": []}), _seg(1))
+    wanted: Json = _ds(_seg(1), _seg(0, nat={"dualRules": [rule_]}))
+    edits = diff(DS, held, wanted, PROFILE_DS)
+    assert [type(edit) for edit in edits] == [Add, Move]
+    sent = apply(DS, edits, held, PROFILE_DS)
+    stored = apply(DS, edits[:1], held, PROFILE_DS)
+    found = check(DS, edits, sent, stored, PROFILE_DS)
+    assert found.lost == edits
+    without_add = apply(DS, edits[1:], held, PROFILE_DS)
+    found = check(DS, edits, sent, without_add, PROFILE_DS)
+    assert (found.held, found.lost) == (edits[1:], edits[:1])

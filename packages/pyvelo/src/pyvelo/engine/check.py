@@ -217,6 +217,21 @@ class _Places:
                 pass
         return None
 
+    def replaced(self, edits: Sequence[Edit]) -> set[Path]:
+        """The lists where one item is removed and an item of its key added."""
+        adds = [edit for edit in edits if isinstance(edit, Add)]
+        found: set[Path] = set()
+        for edit in edits:
+            if not isinstance(edit, Remove):
+                continue
+            listing = Path(edit.path.steps[:-1])
+            if any(
+                add.path == listing and self.alike(listing, edit.item, add.item)
+                for add in adds
+            ):
+                found.add(listing)
+        return found
+
     def concerns(self, change: Edit) -> Path:
         """The path a change reaches: a keyed item's own place for an Add."""
         if not isinstance(change, Add):
@@ -309,6 +324,13 @@ def _settled(places: _Places, changes: Sequence[Edit]) -> list[Edit]:
     return settled
 
 
+def _replacing(edit: Edit, replaced: set[Path]) -> Path | None:
+    listing = _list_of(edit)
+    if isinstance(edit, Add | Remove) and listing in replaced:
+        return listing
+    return None
+
+
 def _shifted(edit: Edit, groups: set[Path]) -> Path | None:
     return next(
         (
@@ -394,11 +416,12 @@ def check(
     places = _Places(root, sent, scope)
     answer = _Places(root, stored, scope)
     restated = _followed(places, answer, edits)
-    unkeyed = [places.unkeyed(edit) for edit in restated]
-    groups = {listing for listing in unkeyed if listing is not None}
+    replaced = places.replaced(restated)
+    whole = [places.unkeyed(edit) or _replacing(edit, replaced) for edit in restated]
+    groups = {listing for listing in whole if listing is not None}
     lists = [
         listing if listing is not None else _shifted(edit, groups)
-        for edit, listing in zip(restated, unkeyed, strict=True)
+        for edit, listing in zip(restated, whole, strict=True)
     ]
     unplaced = frozenset(i for i, listing in enumerate(lists) if listing is not None)
     changes = (

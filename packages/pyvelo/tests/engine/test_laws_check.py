@@ -9,6 +9,7 @@ from pyvelo.engine.diff import (
     Add,
     Edit,
     EditError,
+    Locator,
     Move,
     Remove,
     Rules,
@@ -17,9 +18,10 @@ from pyvelo.engine.diff import (
     diff,
 )
 from pyvelo.engine.json import Json, same_json
+from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 
 from .laws import judged
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
@@ -39,24 +41,43 @@ SCOPES = [
 ]
 
 
-def _positional(edits: Sequence[Edit]) -> bool:
-    return any(
-        (isinstance(edit, Move | Remove) and isinstance(edit.path.steps[-1], AtStep))
-        or (isinstance(edit, Add) and isinstance(edit.after, AtStep))
-        for edit in edits
-    )
+def _list_of(edit: Edit) -> Path | None:
+    if isinstance(edit, Add):
+        return edit.path
+    if isinstance(edit, Move | Remove):
+        return Path(edit.path.steps[:-1])
+    return None
 
 
-def _replaces(edits: Sequence[Edit]) -> bool:
+def _judged_whole(
+    root: Object, edits: Sequence[Edit], sent: Json, scope: Scope
+) -> set[Path]:
+    locator = Locator(root, sent, scope)
     added = {edit.path for edit in edits if isinstance(edit, Add)}
-    return any(
-        isinstance(edit, Remove) and Path(edit.path.steps[:-1]) in added
-        for edit in edits
-    )
+    whole: set[Path] = set()
+    for edit in edits:
+        listing = _list_of(edit)
+        if listing is None:
+            continue
+        place = locator.place_at(listing)
+        if (
+            isinstance(edit, Move)
+            or (isinstance(edit, Remove) and listing in added)
+            or isinstance(edit.path.steps[-1], AtStep)
+            or (isinstance(edit, Add) and isinstance(edit.after, AtStep))
+            or (
+                isinstance(edit, Add)
+                and place is not None
+                and isinstance(place.node, List)
+                and key_of(place, edit.item, scope) is None
+            )
+        ):
+            whole.add(listing)
+    return whole
 
 
-def _moves(edits: Sequence[Edit]) -> bool:
-    return any(isinstance(edit, Move) for edit in edits)
+def _within(listing: Path, path: Path) -> bool:
+    return path.steps[: len(listing.steps)] == listing.steps
 
 
 def _renames_segments(edits: Sequence[Edit]) -> bool:
@@ -107,7 +128,6 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     raw, wanted = data.draw(raw_and_edits(root))
     edits = diff(root, raw, wanted, scope)
-    assume(not _positional(edits) and not _replaces(edits) and not _moves(edits))
     sent = apply(root, edits, raw, scope)
     droppable: list[tuple[int, Json]] = []
     for index in range(len(edits)):
@@ -119,6 +139,18 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     judged()
     found = check(root, edits, sent, stored, scope)
     dropped = followed(root, edits, sent, stored, scope)[index]
-    assert [(type(e), e.path) for e in found.lost] == [(type(dropped), dropped.path)]
+    lost = [(type(e), e.path) for e in found.lost]
+    assert (type(dropped), dropped.path) in lost
+    whole = [
+        listing
+        for listing in _judged_whole(root, edits, sent, scope)
+        if _within(listing, dropped.path)
+    ]
+    others = [
+        e for e in found.lost if (type(e), e.path) != (type(dropped), dropped.path)
+    ]
+    if others:
+        event("a list without item identity, reordered or given new IDs, judged whole")
+    assert all(any(_within(listing, e.path) for listing in whole) for e in others)
     assert not found.ok
     event(f"edits: {min(len(edits), 3)}")

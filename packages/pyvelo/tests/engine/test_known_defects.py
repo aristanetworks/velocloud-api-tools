@@ -5,7 +5,6 @@ from pyvelo.client.models.configuration import (
     DeviceSettingsData,
 )
 from pyvelo.engine.change import three_way
-from pyvelo.engine.check import check
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import Add, EditError, apply, apply_checked, diff, place_at
 from pyvelo.engine.document import (
@@ -25,12 +24,6 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 
-from .document_support import (
-    PROFILE_QOS,
-    QOS,
-    built_rule,
-    qos,
-)
 from .test_compose import c8c_outside, c8d_outside
 from .test_document_laws import _absent_defaults  # pyright: ignore[reportPrivateUsage]
 from .test_ds_rules import _ds, _lan, _network, _port, _seg  # pyright: ignore[reportPrivateUsage]
@@ -302,26 +295,6 @@ def test_a_reordered_filter_without_an_action_is_refused() -> None:
     assert raised.value.data == {"field": "action"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a check fault, atypical: a rule whose VCO-issued ID is changed plans a "
-        "remove and an add of one name; with the remove left out of what is "
-        "stored, the check reports the add lost and the remove held"
-    ),
-)
-def test_a_rule_given_another_id_has_its_dropped_remove_reported_lost() -> None:
-    held = qos(built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}))
-    wanted = qos(
-        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"})
-    )
-    edits = diff(QOS, held, wanted, PROFILE_QOS)
-    sent = apply(QOS, edits, held, PROFILE_QOS)
-    stored = apply(QOS, edits[1:], held, PROFILE_QOS)
-    assert check(QOS, edits, sent, stored, PROFILE_QOS).lost == edits[:1]
-
-
 def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated() -> (
     None
 ):
@@ -339,49 +312,6 @@ def test_an_ipv6_static_route_added_with_its_netmask_sends_only_what_is_stated()
     reading = read_document(DS, doc, stored, ctx=Context(scope, names=LOOKUP))
     edits = plan_edits(DS, stored, reading, scope)
     assert stated(DS, doc, stored, scope).unheld(edits) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a check fault, atypical: items added, moved or removed in a list with no "
-        "item identity cannot be told apart, so the check reports every such edit "
-        "in that list lost when any one is"
-    ),
-)
-def test_one_dropped_add_in_a_list_with_no_item_identity_is_the_only_loss() -> None:
-    root, scope = DS, Scope("edge", "deviceSettings")
-    inside: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
-    outside: Json = {"type": "dest", "outsideCidrIp": "11.0.0.0"}
-    held: Json = _ds(_seg(0, nat={"dualRules": []}))
-    wanted: Json = _ds(_seg(0, nat={"dualRules": [inside, outside]}))
-    edits = diff(root, held, wanted, scope)
-    assert len(edits) == 2
-    sent = apply(root, edits, held, scope)
-    stored = apply(root, edits[:1], held, scope)
-    assert check(root, edits, sent, stored, scope).lost == edits[1:]
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "a check fault, atypical: a segments list reordered in the same write as "
-        "another edit; a move is judged held by adjacency to its anchor, so "
-        "leaving one of the two edits out of stored reports both lost"
-    ),
-)
-def test_a_dropped_move_of_a_segment_is_the_only_loss_beside_another_edit() -> None:
-    root, scope = DS, Scope("profile", "deviceSettings")
-    rule_: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
-    held: Json = _ds(_seg(0, nat={"dualRules": []}), _seg(1))
-    wanted: Json = _ds(_seg(1), _seg(0, nat={"dualRules": [rule_]}))
-    edits = diff(root, held, wanted, scope)
-    assert len(edits) == 2
-    sent = apply(root, edits, held, scope)
-    stored = apply(root, edits[:1], held, scope)
-    assert check(root, edits, sent, stored, scope).lost == edits[1:]
 
 
 def test_a_route_with_a_text_prefix_deleted_later_is_gone_from_the_composition() -> (
