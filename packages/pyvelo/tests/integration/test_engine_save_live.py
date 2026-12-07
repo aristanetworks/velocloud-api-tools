@@ -66,7 +66,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import schema_of
-from pyvelo.engine.templates import TABLE, loaded
+from pyvelo.engine.template_files import TABLE, loaded
 from pyvelo.engine.text import key_text
 from pyvelo.engine.views import items as keyed
 from pyvelo.engine.views import segment_entry, value_of
@@ -74,7 +74,7 @@ from pyvelo.engine.views import segment_entry, value_of
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.engine.json import Json
-    from pyvelo.engine.templates import Template
+    from pyvelo.engine.template_files import Template
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 

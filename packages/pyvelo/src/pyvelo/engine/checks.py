@@ -543,6 +543,27 @@ def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return None
 
 
+def _nat_family(
+    nat: Json, family: type[ipaddress.IPv4Address | ipaddress.IPv6Address], rule: str
+) -> Broken:
+    fields = nat if is_dict(nat) else {}
+    expected = f"an {family.__name__.removesuffix('Address')} address or no"
+    return tuple(
+        (rule, {"field": key, "value": value, "expected": expected})
+        for key in ("sourceIp", "destIp")
+        if (value := fields.get(key, "no")) != "no"
+        and not isinstance(_ip(value), family)
+    )
+
+
+def nat_needs_ipv4(nat: Json) -> Broken:
+    return _nat_family(nat, ipaddress.IPv4Address, "nat_needs_ipv4")
+
+
+def nat_v6_needs_ipv6(nat: Json) -> Broken:
+    return _nat_family(nat, ipaddress.IPv6Address, "nat_v6_needs_ipv6")
+
+
 def lan_management_needs_ipv4(management: Json) -> Broken:
     address = (
         management.get("cidrIp", management.get("cidr_ip"))

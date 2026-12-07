@@ -98,14 +98,12 @@ from pyvelo.engine.secrets import (
     reference,
 )
 from pyvelo.engine.stated import StatedPlaces
+from pyvelo.engine.template_files import TABLE, Steps, loaded
 from pyvelo.engine.templates import (
-    TABLE,
-    Steps,
     declaration,
     family_changed,
     held_at,
     held_family,
-    loaded,
     templated,
 )
 from pyvelo.engine.text import KeyScalar

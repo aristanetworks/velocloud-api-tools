@@ -27,9 +27,12 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
 )
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import stored_repairs
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, VOICE
 
-TEMPLATE_SHA256 = "7ece9eadb304ee1db61d3fcd595c403ff9d6f709f87c3933bc640ba13bbcbab0"
+TEMPLATE_SHA256 = "9f583e66c09803ba0149232221f26b0d7e39931d8d46bb48697f6dad00a2c347"
 MODULES = ("deviceSettings", "QOS", "firewall")
 
 
@@ -91,6 +94,13 @@ def test_the_firewall_entry_has_one_allow_any_rule_and_no_rule_id() -> None:
     entry = new_segment_entry("firewall", segment_helpers.identity(GUEST))
     assert [r["name"] for r in entry["outbound"]] == ["AllowAny"]
     assert "ruleLogicalId" not in keys_of(entry)
+
+
+@pytest.mark.parametrize("scope", [Scope("profile", "QOS"), Scope("edge", "QOS")])
+def test_the_qos_rules_of_a_new_segment_lack_no_family_keys(scope: Scope) -> None:
+    entry = new_segment_entry("QOS", segment_helpers.identity(GUEST))
+    found = stored_repairs(schema_of(MODULE_ROOTS["QOS"]), {"segments": [entry]}, scope)
+    assert [r for r in found if r.kind == "family_keys_missing"] == []
 
 
 def test_no_qos_rule_of_a_new_entry_has_an_id() -> None:

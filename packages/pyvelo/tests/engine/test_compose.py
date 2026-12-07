@@ -26,7 +26,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict
-from pyvelo.engine.pairing import key_of
+from pyvelo.engine.pairing import key_of, place_at
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import (
@@ -36,6 +36,8 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.stated import StatedPlaces, stated
+from pyvelo.engine.template_files import family_keyed_rule
+from pyvelo.engine.templates import family_field_of, held_family
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -1294,7 +1296,30 @@ def c8c_outside(
         for e in held.unheld(diff(root, t, again, scope))
         if not _above(e, later.places | later.items | later.merged)
         and not _readds_a_removed_item(e, later)
+        and not _follows_a_stated_family(e, later, root, (t, again))
     ]
+
+
+def _follows_a_stated_family(
+    edit: Edit, later: StatedPlaces, root: Object, reads: tuple[Json, Json]
+) -> bool:
+    steps = edit.path.steps
+    found = next(
+        (
+            (keyed[0], Path(steps[:size]))
+            for size in range(len(steps), 0, -1)
+            if (keyed := family_keyed_rule(Path(steps[:size]), later.scope))
+        ),
+        None,
+    )
+    if found is None or family_field_of(found[1], later.scope) not in later.places:
+        return False
+    families = set[str | None]()
+    for read in reads:
+        held = place_at(root, read, found[0], scope=later.scope)
+        if held is not None:
+            families.add(held_family(held[0], later.scope, held[1]))
+    return len(families) > 1
 
 
 def _readds_a_removed_item(edit: Edit, later: StatedPlaces) -> bool:
@@ -1413,6 +1438,38 @@ def test_c8c_an_item_the_later_level_deletes_may_come_back_from_the_earlier() ->
     again = target(ds, p, t, ctx=Context(scope))
     assert diff(ds, t, again, scope) != ()
     assert c8c_outside(ds, scope, (p, q), (t, again)) == []
+
+
+def test_c8c_the_keys_an_earlier_family_change_writes_follow_the_later_family() -> None:
+    match = {"ipVersion": "IPv4", "sip": "any", "dip": "any"}
+    flags = {"sip_prenat_enabled": 0, "dip_prenat_enabled": 0}
+    nat: Json = {"sourceIp": "no", "destIp": "no"}
+    s = qos(rule("Web", match={**match, **flags}, action={"nat": nat}))
+
+    def family(value: Json) -> Json:
+        return {"segments": {'"Global Segment"': {"rules": {'"Web"': value}}}}
+
+    masks = {"ssm": "255.255.255.255", "dsm": "255.255.255.255"}
+    p = family({"match": {"ipVersion": "IPv6", **masks}})
+    q = family({"match": {"ipVersion": "IPv4"}})
+    t = _read_in(PROFILE_QOS, compose(QOS, p, q), s)
+    again = _read_in(PROFILE_QOS, p, t)
+    assert diff(QOS, t, again, PROFILE_QOS) != ()
+    assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again)) == []
+
+
+def test_c8c_finds_an_earlier_address_dropped_where_the_family_stays() -> None:
+    s = qos(rule("Web", match={"ipVersion": "IPv4", "sip": "any", "dip": "any"}))
+
+    def family(value: Json) -> Json:
+        return {"segments": {'"Global Segment"': {"rules": {'"Web"': value}}}}
+
+    p = family({"match": {"ipVersion": "IPv4", "sip": "10.0.0.1"}})
+    q = family({"match": {"ipVersion": "IPv4"}})
+    t = _read_in(PROFILE_QOS, q, s)
+    again = _read_in(PROFILE_QOS, p, t)
+    sip = Path((*RULES.steps, ItemStep("Web"), FieldStep("match"), FieldStep("sip")))
+    assert [e.path for e in c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again))] == [sip]
 
 
 def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:

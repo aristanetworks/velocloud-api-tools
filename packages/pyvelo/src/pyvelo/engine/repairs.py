@@ -36,13 +36,15 @@ from pyvelo.engine.schema import (
     any_below,
 )
 from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
+from pyvelo.engine.template_files import PACKAGE, Declared, Fixed
 from pyvelo.engine.templates import (
-    PACKAGE,
-    Declared,
     declaration,
     held_at,
     held_family,
+    missing_family_keys,
     pattern,
+    put_at,
+    unapplied_family_keys,
 )
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
@@ -78,8 +80,11 @@ type RepairKind = Literal[
     "wrong_layer",
     "rule_broken",
     "family_addresses",
+    "family_keys_missing",
+    "family_keys_not_applied",
     "number_as_text",
     "stale_inherited",
+    "unmodeled_key",
 ]
 type Steps = tuple[str, ...]
 
@@ -107,6 +112,7 @@ class _Declared:
     other_kind: bool
     reason: str
     fix: Json
+    why: str | None
 
 
 def _steps(text: str) -> Steps:
@@ -141,6 +147,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         names.get("kind") == "other",
         cast("str", entry["reason"]),
         entry["fix"],
+        cast("str | None", entry.get("why")),
     )
 
 
@@ -262,9 +269,12 @@ def _found(
     if found.family is not None:
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
-    reason: Json = given if found.listed is not None else given[0]
+    listed = found.listed is not None or found.fields is not None
+    reason: dict[str, Json] = {found.reason: given if listed else given[0]}
+    if found.why is not None:
+        reason["why"] = found.why
     fixable = bool(given) and all(isinstance(name, str) for name in given)
-    return {found.reason: reason}, _filled(found.fix, given) if fixable else None
+    return reason, _filled(found.fix, given) if fixable else None
 
 
 def _table(place: Place, scope: Scope) -> tuple[_Declared, ...]:
@@ -287,6 +297,10 @@ class _Keyed:
 
 
 type _Trail = tuple[Step | Callable[[], Step], ...]
+
+
+def _trail_path(trail: _Trail, keyed: _Keyed, index: int) -> Path:
+    return Path(tuple(s() if callable(s) else s for s in (*trail, keyed.step(index))))
 
 
 @final
@@ -340,15 +354,20 @@ class _Walk:
         keyed = _Keyed(place, value, self.scope)
         for index, item in enumerate(value):
             at = item_place(place, AtStep(index))
+            path = functools.partial(_trail_path, trail, keyed, index)
             for found in _table(at, self.scope):
                 hit = _found(found, at, self.scope, item, self.names)
                 if hit is None:
                     continue
-                step = keyed.step(index)
-                path = Path(tuple(s() if callable(s) else s for s in (*trail, step)))
                 reason, fix = hit
-                fixed = None if fix is None else nest(path, fix)
-                self.found.append(Repair(path, found.kind, reason, fixed))
+                fixed = None if fix is None else nest(path(), fix)
+                self.found.append(Repair(path(), found.kind, reason, fixed))
+            missing = missing_family_keys(at, self.scope, item)
+            if missing is not None:
+                self.found.extend(_family_keys_missing(path(), *missing))
+            unapplied = unapplied_family_keys(at, self.scope, item)
+            if unapplied is not None:
+                self.found.extend(_family_keys_not_applied(path(), *unapplied))
 
 
 def _pairs(items: list[Json], template: Sequence[dict[str, Json]]) -> dict[str, int]:
@@ -567,6 +586,51 @@ def _broken_rules(
     return found
 
 
+FAMILY_KEYS_MISSING: Final = (
+    "the VCO has not migrated this rule to the payload its IP family now carries, "
+    "so it lacks NAT objects or pre-NAT flags of its family, and edits over it send "
+    "a partial rule; the fix states them at their reset values (NAT no/no, flags "
+    "0), as a family change sends them"
+)
+
+
+def _stating(values: Mapping[Steps, Json]) -> Json:
+    fix: Value = {}
+    for steps, value in values.items():
+        fix = put_at(fix, steps, value)
+    return cast("Json", fix)
+
+
+def _key_path(path: Path, steps: Steps) -> Path:
+    return Path((*path.steps, *map(FieldStep, steps)))
+
+
+def _family_keys_missing(
+    path: Path, family: str, missing: Mapping[Steps, Json]
+) -> Iterator[Repair]:
+    for steps, value in missing.items():
+        reason: Json = {
+            "family": family,
+            "missing": [".".join(steps)],
+            "why": FAMILY_KEYS_MISSING,
+        }
+        fix = nest(path, _stating({steps: value}))
+        yield Repair(_key_path(path, steps), "family_keys_missing", reason, fix)
+
+
+def _family_keys_not_applied(
+    path: Path, family: str, found: tuple[tuple[Fixed, Steps, dict[Steps, Json]], ...]
+) -> Iterator[Repair]:
+    for fixed, steps, values in found:
+        reason: Json = {
+            "family": family,
+            "set": [".".join(leaf) for leaf in values],
+            "why": fixed.why,
+        }
+        fix = nest(path, _stating(values))
+        yield Repair(_key_path(path, steps), "family_keys_not_applied", reason, fix)
+
+
 STALE_INHERITED: Final = (
     "the edge stores this under a section that inherits from its profile, and "
     "the profile does not hold it, so it never runs and would surface if the "
@@ -699,16 +763,34 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
 
 
 def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
-    """One document of every fix, refusing two fixes of one item."""
+    """One document of every fix, refusing two fixes of one item or one key."""
     kinds: dict[Path, RepairKind] = {}
+    stated: dict[Steps, RepairKind] = {}
+    above: dict[Steps, RepairKind] = {}
     fixes: list[Json] = []
     for repair in repairs:
         if repair.fix is None:
             continue
-        if repair.path in kinds:
-            both: list[Json] = [kinds[repair.path], repair.kind]
+        leaves = [steps for steps, _ in _leaves(repair.fix)]
+        clash = kinds.get(repair.path) or next(
+            (
+                kind
+                for steps in leaves
+                for kind in (
+                    above.get(steps),
+                    *(stated.get(steps[:size]) for size in range(1, len(steps) + 1)),
+                )
+                if kind is not None
+            ),
+            None,
+        )
+        if clash is not None:
+            both: list[Json] = [clash, repair.kind]
             raise DocumentError(repair.path, "compose", {"repairs": both})
         kinds[repair.path] = repair.kind
+        for steps in leaves:
+            stated[steps] = repair.kind
+            above.update((steps[:size], repair.kind) for size in range(1, len(steps)))
         fixes.append(repair.fix)
     while len(fixes) > 1:
         pairs = range(0, len(fixes) - 1, 2)

@@ -52,7 +52,7 @@ from .generate import (
     other_scalar,
     shapes,
 )
-from .rows import apply_row
+from .rows import apply_row, family_rule, in_family
 
 type Tags = tuple[tuple[Where, Union, int], ...]
 type Mutation = Callable[[Object, Json, Chooser], Value]
@@ -506,9 +506,19 @@ MUTATIONS: tuple[Mutation, ...] = (
 )
 
 
+def _in_family(root: Object, doc: Json) -> Json:
+    for site in _walk(root, doc).lists:
+        node = site.node.item
+        if isinstance(node, Object) and family_rule(node):
+            kept = [in_family(node, i) if is_dict(i) else i for i in site.items]
+            if not same_json(kept, site.items):
+                doc = put_at(doc, site.where, kept)
+    return doc
+
+
 def _apply(root: Object, doc: Json, rng: Chooser) -> Json:
     changed = _first(rng, MUTATIONS, lambda mutation: mutation(root, doc, rng))
-    return doc if isinstance(changed, Absent) else changed
+    return doc if isinstance(changed, Absent) else _in_family(root, changed)
 
 
 def edit(root: Object, doc: Json, rng: Chooser) -> Json:

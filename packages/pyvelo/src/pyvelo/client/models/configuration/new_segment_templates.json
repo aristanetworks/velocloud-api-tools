@@ -24,7 +24,11 @@
       "appid": 767,
       "classid": -1,
       "dscp": -1,
-      "ipVersion": "IPv4v6"
+      "ipVersion": "IPv4v6",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "QoS": {
@@ -111,11 +115,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "high",
@@ -189,11 +205,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -267,11 +295,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "high",
@@ -345,11 +385,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "high",
@@ -423,11 +475,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "high",
@@ -501,11 +565,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "high",
@@ -579,11 +655,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -657,11 +745,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -735,11 +835,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -813,11 +925,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -891,11 +1015,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -969,11 +1105,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -1047,11 +1195,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "high",
@@ -1125,11 +1285,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "normal",
@@ -1203,11 +1375,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -1281,11 +1465,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -1359,11 +1555,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -1437,11 +1645,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -1515,11 +1735,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -1593,11 +1825,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",
@@ -1671,11 +1915,23 @@
       "dvlan": -1,
       "ipVersion": "IPv4v6",
       "sipV6": "any",
-      "dipV6": "any"
+      "dipV6": "any",
+      "sip_prenat_enabled": 0,
+      "dip_prenat_enabled": 0,
+      "sip_prenat_enabledV6": 0,
+      "dip_prenat_enabledV6": 0
      },
      "action": {
       "routePolicy": "auto",
       "routeType": "edge2Any",
+      "nat": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
+      "natV6": {
+       "destIp": "no",
+       "sourceIp": "no"
+      },
       "QoS": {
        "rxScheduler": {
         "priority": "low",

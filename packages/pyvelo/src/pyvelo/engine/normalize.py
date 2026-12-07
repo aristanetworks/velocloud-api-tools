@@ -55,6 +55,7 @@ from pyvelo.engine.schema import (
     schema_of,
     section_flag,
 )
+from pyvelo.engine.template_files import family_keyed
 from pyvelo.engine.text import key_text
 
 type Pattern = tuple[str, ...]
@@ -446,6 +447,8 @@ def normal_default(place: Place, scope: Scope) -> Value:
 
 
 def is_normal_default(place: Place, normal: Json, scope: Scope) -> bool:
+    if family_keyed(place.path, scope):
+        return False
     if scope.layer == "edge" and normal == {} and place.field is not None:
         declaration = section_flag(place.field)
         if declaration is not None and declaration.drop_without is not None:

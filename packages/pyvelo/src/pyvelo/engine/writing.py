@@ -57,6 +57,7 @@ from pyvelo.engine.pairing import (
     pair_document,
     pair_items,
     place_at,
+    value_at,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -102,6 +103,13 @@ from pyvelo.engine.schema import (
     node_objects,
     section_flag,
 )
+from pyvelo.engine.templates import (
+    as_moved,
+    changes,
+    dropped_family_key,
+    is_other_family_key,
+    refuse_family_keys,
+)
 from pyvelo.engine.text import key_text
 
 
@@ -120,8 +128,8 @@ def removal(child: Place, scope: Scope) -> Json:
     reset = layers.removal_reset(named, child.path)
     if not isinstance(reset, Absent):
         return reset
-    reading = layers.null_reads_as(named, scope)
-    if reading == "inherit":
+    reading = layers.null_reads_as(named, scope, child.path)
+    if reading in {"inherit", "remove"}:
         return None
     default = default_of(named, scope)
     if not isinstance(default, Absent):
@@ -315,6 +323,11 @@ class _Writer:
         self, place: Place, a: dict[str, Json], b: dict[str, Json], *, exact: bool
     ) -> Fields:
         stated: list[Stated | Refused] = []
+        held, a = a, as_moved(place, self.scope, a, b)
+        dropped = dropped_family_key(place, self.scope, a, b)
+        if dropped is not None:
+            raise dropped
+        refuse_family_keys(place, self.scope, b, held, changes(a, b))
         keys: dict[str, Json] = dict.fromkeys([*b, *(k for k in a if k not in b)])
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope) or (
@@ -340,14 +353,14 @@ class _Writer:
                     or key in b
                 ):
                     raise
-                return self.exactly(place, a, b, error)
+                return self.exactly(place, held, b, error)
             if isinstance(found, Absent):
                 continue
             if child.field is not None:
                 stated.append(Stated(key, child.field, found))
             else:
                 stated.append(unmodeled(key, unparse(found)))
-        return self.choosing(place, a, b, Fields(place.path, tuple(stated)))
+        return self.choosing(place, held, b, Fields(place.path, tuple(stated)))
 
     def refuse_fixed(  # noqa: PLR0913 (the field's place, key and both values)
         self,
@@ -458,7 +471,9 @@ class _Writer:
                 if not isinstance(found, Absent):
                     return found
             if local:
-                return Null(child.path, layers.null_reads_as(named, self.scope))
+                return Null(
+                    child.path, layers.null_reads_as(named, self.scope, child.path)
+                )
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
         # Only a retained edge copy gives the writer a known base for takeover.
@@ -808,6 +823,7 @@ def document_parsed(
         raise _refused(Path(), "a_document_that_is_not_an_object")
     shown = unparse(written)
     if pins:
+        after_at = functools.partial(value_at, root, after, scope=scope)
 
         def index_of_item(path: Path, step: ItemStep) -> int | None:
             held = place_at(root, after, path, scope=scope)
@@ -817,11 +833,18 @@ def document_parsed(
 
         shown = _pinned(
             shown,
-            _kept(
-                pins,
-                edits,
-                lambda path: place_at(root, after, path, scope=scope) is not None,
-            ),
+            [
+                pin
+                for pin in _kept(
+                    pins,
+                    edits,
+                    lambda path: place_at(root, after, path, scope=scope) is not None,
+                )
+                if not (
+                    isinstance(after_at(pin), Absent)
+                    and is_other_family_key(pin, scope, after_at)
+                )
+            ],
             lambda pin: _pin_value(root, base, after, pin, scope),
             index_of_item,
         )

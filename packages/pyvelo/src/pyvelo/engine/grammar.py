@@ -535,7 +535,10 @@ def _field(
     elif is_reference(value):
         return Refused("reference_not_secret", value)
     if value is None:
-        return Null(place.path, None if scope is None else null_reads_as(field, scope))
+        return Null(
+            place.path,
+            None if scope is None else null_reads_as(field, scope, place.path),
+        )
     return parse_value(place, value, scope)
 
 

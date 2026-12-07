@@ -6,7 +6,7 @@ from pyvelo.engine.document import Context, read_document
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, check_value, schema_of
-from pyvelo.engine.templates import loaded
+from pyvelo.engine.template_files import loaded
 
 DEVICE = schema_of(MODULE_ROOTS["deviceSettings"])
 WAN = schema_of(MODULE_ROOTS["WAN"])

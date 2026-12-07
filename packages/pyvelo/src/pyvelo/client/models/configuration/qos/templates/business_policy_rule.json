@@ -124,13 +124,15 @@
         "match.sipV6",
         "match.sip_prenat_enabledV6",
         "match.dipV6",
-        "match.dip_prenat_enabledV6"
+        "match.dip_prenat_enabledV6",
+        "action.natV6"
       ],
       "IPv6": [
         "match.sip",
         "match.sip_prenat_enabled",
         "match.dip",
-        "match.dip_prenat_enabled"
+        "match.dip_prenat_enabled",
+        "action.nat"
       ]
     },
     "set": {
@@ -142,14 +144,51 @@
   },
   "family_change": {
     "drop": {
-      "IPv4": ["match.sipV6", "match.dipV6", "action.natV6"],
-      "IPv6": ["match.sip", "match.dip", "action.nat"]
+      "IPv4": [
+        "match.sipV6",
+        "match.dipV6",
+        "action.natV6",
+        "match.sip_prenat_enabledV6",
+        "match.dip_prenat_enabledV6"
+      ],
+      "IPv6": [
+        "match.sip",
+        "match.dip",
+        "action.nat",
+        "match.sip_prenat_enabled",
+        "match.dip_prenat_enabled"
+      ]
     },
     "reset": {
+      "IPv6": {"match.sip_prenat_enabledV6": 0, "match.dip_prenat_enabledV6": 0},
       "IPv4v6": {
         "action.nat": {"sourceIp": "no", "destIp": "no"},
-        "action.natV6": {"sourceIp": "no", "destIp": "no"}
+        "action.natV6": {"sourceIp": "no", "destIp": "no"},
+        "match.sip_prenat_enabled": 0,
+        "match.dip_prenat_enabled": 0,
+        "match.sip_prenat_enabledV6": 0,
+        "match.dip_prenat_enabledV6": 0
       }
     }
-  }
+  },
+  "fixed": [
+    {
+      "why": "The VCO applies no pre-NAT match to this family, so a set flag would not do what it says.",
+      "instead": "Leave the flag 0, or match before NAT in an IPv4 rule.",
+      "at": {
+        "IPv6": ["match.sip_prenat_enabledV6", "match.dip_prenat_enabledV6"],
+        "IPv4v6": [
+          "match.sip_prenat_enabled",
+          "match.dip_prenat_enabled",
+          "match.sip_prenat_enabledV6",
+          "match.dip_prenat_enabledV6"
+        ]
+      }
+    },
+    {
+      "why": "NAT cannot be turned on for a rule of both IP families, so the VCO would hold a rule whose stated NAT never applies.",
+      "instead": "Leave every NAT field no, or state the NAT in an IPv4 or an IPv6 rule.",
+      "at": {"IPv4v6": ["action.nat", "action.natV6"]}
+    }
+  ]
 }

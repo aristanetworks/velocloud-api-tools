@@ -3,14 +3,16 @@ from importlib.resources import files
 from typing import cast
 
 import pytest
-from pyvelo.engine import templates
+from pyvelo.engine import template_files, templates
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, nest, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
+from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, Object, check_value, schema_of
-from pyvelo.engine.templates import TABLE, Template, template_for, templated
+from pyvelo.engine.template_files import TABLE, Template
+from pyvelo.engine.templates import template_for, templated
 
 from .document_support import (
     EDGE_FW,
@@ -201,7 +203,12 @@ def test_a_stated_value_wins_over_the_template_even_when_it_is_null_or_false(
     scope: Scope,
 ) -> None:
     stated: Json = {
-        "match": {"hostname": "host", "sip": "10.0.0.1", "ssm": "any"},
+        "match": {
+            "ipVersion": "IPv4",
+            "hostname": "host",
+            "sip": "10.0.0.1",
+            "ssm": "any",
+        },
         "action": {
             "natIpVersion": "IPv4",
             "edgeToEdgeEncryption": False,
@@ -210,7 +217,7 @@ def test_a_stated_value_wins_over_the_template_even_when_it_is_null_or_false(
                 "routePolicy": "direct",
                 "linkOuterDscpTag": "CS1",
             },
-            "nat": {"sourceIp": "yes"},
+            "nat": {"sourceIp": "192.0.2.1"},
         },
     }
     added = added_qos(scope, stated)
@@ -224,7 +231,7 @@ def test_a_stated_value_wins_over_the_template_even_when_it_is_null_or_false(
     assert at(added, "action.edge2CloudRouteAction.routePolicy") == "direct"
     assert at(added, "action.edge2CloudRouteAction.linkOuterDscpTag") == "CS1"
     assert at(added, "action.edge2CloudRouteAction.interface") == "auto"
-    assert at(added, "action.nat.sourceIp") == "yes"
+    assert at(added, "action.nat.sourceIp") == "192.0.2.1"
     assert at(added, "action.nat.destIp") == "no"
 
 
@@ -308,7 +315,7 @@ def test_no_action_level_route_policy_is_sent_on_an_added_rule(scope: Scope) -> 
 def test_a_rule_logical_id_is_never_written_into_an_added_rule(
     scope: Scope, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    held = templates.loaded("qos/templates/business_policy_rule.json")
+    held = template_files.loaded("qos/templates/business_policy_rule.json")
     with_id = Template(
         {**copy_json(held.rule), "ruleLogicalId": "from-the-template"},
         held.switch,
@@ -406,7 +413,7 @@ V4_MASK = "255.255.255.255"
     ],
 )
 def test_a_variant_sets_values_loaded_from_its_template(file: str) -> None:
-    sets = templates.loaded(file).sets
+    sets = template_files.loaded(file).sets
     assert sets["IPv6"] == ((("match", "ssm"), V6_MASK), (("match", "dsm"), V6_MASK))
     assert "IPv4" not in sets
 
@@ -430,12 +437,17 @@ def test_a_stated_mask_wins_over_the_variants_value() -> None:
     assert (at(added, "match.ssm"), at(added, "match.dsm")) == ("ffff:ffff::", V6_MASK)
 
 
-def test_a_stated_address_of_the_other_family_is_kept_as_stated() -> None:
+def test_a_stated_address_of_the_other_family_is_refused() -> None:
     stated: dict[str, Json] = {
         **STATED_FIREWALL,
         "match": {"ipVersion": "IPv6", "sip": "x"},
     }
-    assert at(added_firewall(EDGE_FW, stated), "match.sip") == "x"
+    with pytest.raises(DocumentError) as raised:
+        _ = added_firewall(EDGE_FW, stated)
+    assert (raised.value.rule, raised.value.path.steps[-1]) == (
+        "other_family",
+        FieldStep("sip"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -477,14 +489,14 @@ def test_the_template_given_is_a_copy() -> None:
 
 @pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_every_declared_row_names_a_list_of_its_module_and_a_data_file(
-    row: templates.Declared,
+    row: template_files.Declared,
 ) -> None:
     pattern = templates.pattern(row.module, row.place)
     assert pattern.steps[-1] == FieldStep(row.place.rsplit(".", 1)[-1])
-    assert is_dict(templates.loaded(row.file).rule)
+    assert is_dict(template_files.loaded(row.file).rule)
 
 
-def declared_item(row: templates.Declared) -> Place:
+def declared_item(row: template_files.Declared) -> Place:
     place = root_place(schema_of(MODULE_ROOTS[row.module]))
     for text in row.place.split("."):
         name = text.removesuffix("[*]")
@@ -512,30 +524,32 @@ def _unknown_keys(obj: Object, rule: Json, prefix: str = "") -> list[str]:
 
 
 @pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
-def test_every_template_key_is_a_field_of_the_rule(row: templates.Declared) -> None:
+def test_every_template_key_is_a_field_of_the_rule(
+    row: template_files.Declared,
+) -> None:
     item = declared_item(row).node
     assert isinstance(item, Object)
-    assert _unknown_keys(item, templates.loaded(row.file).rule) == []
+    assert _unknown_keys(item, template_files.loaded(row.file).rule) == []
 
 
 @pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
 def test_a_template_holds_no_name_id_or_address_of_a_real_system(
-    row: templates.Declared,
+    row: template_files.Declared,
 ) -> None:
-    text = files(templates.PACKAGE).joinpath(row.file).read_text()
+    text = files(template_files.PACKAGE).joinpath(row.file).read_text()
     uuid = (
         r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     )
     assert re.search(uuid, text) is None
     addresses = re.findall(r"\d+\.\d+\.\d+\.\d+", text)
     assert set(addresses) <= {"255.255.255.255"}
-    assert "name" not in templates.loaded(row.file).rule
-    assert "ruleLogicalId" not in templates.loaded(row.file).rule
+    assert "name" not in template_files.loaded(row.file).rule
+    assert "ruleLogicalId" not in template_files.loaded(row.file).rule
 
 
 def test_the_variants_of_a_template_name_keys_the_template_holds() -> None:
     for row in TABLE:
-        loaded = templates.loaded(row.file)
+        loaded = template_files.loaded(row.file)
         for paths in loaded.drops.values():
             for steps in paths:
                 assert at(loaded.rule, ".".join(steps)) is not ABSENT
@@ -557,3 +571,10 @@ def test_the_list_of_added_rules_keeps_its_order_and_each_one_is_complete() -> N
     assert [r["name"] for r in rules if is_dict(r)] == ["Web", "A", "B"]
     assert rules[1] == built_rule({"name": "A", **STATED_QOS})
     assert rules[2] == built_rule({"name": "B", **STATED_QOS})
+
+
+def test_a_fixed_key_without_a_reset_value_is_refused_at_load() -> None:
+    change = template_files.FamilyChange({}, {"IPv4v6": ((("match", "dscp"), 0),)})
+    fixed = template_files.Fixed({"IPv4v6": (("action", "nat"),)}, "why", "instead")
+    with pytest.raises(ValueError, match=r"action\.nat"):
+        template_files.refuse_unreset("rule.json", change, (fixed,))

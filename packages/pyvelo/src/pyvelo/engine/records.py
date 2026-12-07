@@ -21,6 +21,8 @@ from pyvelo.engine.secrets import SecretRun
 
 type DocumentRule = Literal[
     "not_json",
+    "not_applied",
+    "other_family",
     "unknown_key",
     "directive",
     "duplicate",
@@ -63,6 +65,22 @@ type DocumentRule = Literal[
 ]
 
 
+OTHER_FAMILY = (
+    "the VCO refuses a rule that holds a key of another IP family than its own, "
+    "so the whole rule would not be saved"
+)
+INSTEAD_OTHER_FAMILY = (
+    "state only keys of the rule's family, or change ipVersion in the same document"
+)
+OWN_FAMILY_KEY = (
+    "an address, NAT or pre-NAT key of the rule's IP family stays once the rule "
+    "holds it or a family change fills it, so the rule would be saved with the "
+    "key this leaves out"
+)
+INSTEAD_OWN_FAMILY_KEY = (
+    "state the key with a value instead, such as any for an address, "
+    "or change ipVersion first"
+)
 MARKER_STATED = (
     "the VCO never reads this key and decides by presence; the engine sets it as "
     "the UI does when this object changes, so leave it out"

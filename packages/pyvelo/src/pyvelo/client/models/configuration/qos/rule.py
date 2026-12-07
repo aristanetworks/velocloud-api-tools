@@ -25,6 +25,7 @@ from pyvelo.core.identity import (
     LinkClassIdentity,
 )
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import nat_needs_ipv4, nat_v6_needs_ipv6
 
 from .common import (
     BackhaulEdgeType,
@@ -222,7 +223,6 @@ class SlaSettings(VcoModel):
 
 
 class QosNatSettings(VcoModel):
-    enabled: bool = False
     source_ip: Annotated[str, rules.IPV6_TEXT] = "no"
     destination_ip: Annotated[str, Alias("destIp"), rules.IPV6_TEXT] = "no"
 
@@ -247,10 +247,14 @@ class QosRuleAction(VcoModel):
 
     # NAT configuration
     nat_ip_version: AddressType | None = None
-    nat: QosNatSettings = Field(default_factory=QosNatSettings)
-    nat_v6: Annotated[QosNatSettings, Alias("natV6")] = Field(
-        default_factory=QosNatSettings
-    )
+    nat: Annotated[
+        QosNatSettings, rules.Check(nat_needs_ipv4.__name__, nat_needs_ipv4)
+    ] = Field(default_factory=QosNatSettings)
+    nat_v6: Annotated[
+        QosNatSettings,
+        Alias("natV6"),
+        rules.Check(nat_v6_needs_ipv6.__name__, nat_v6_needs_ipv6),
+    ] = Field(default_factory=QosNatSettings)
 
     # Security settings
     edge_to_edge_encryption: bool = True

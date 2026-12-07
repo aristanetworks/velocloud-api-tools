@@ -55,7 +55,7 @@ from .conform import (
     put_at,
 )
 from .document_support import is_qos_rule
-from .rows import apply_row
+from .rows import apply_row, family_rule, in_family
 
 OPTIONAL = 0.3
 NULL = 0.1
@@ -275,6 +275,8 @@ class Gen:
             self.conditional(node, out, f, depth)
         if is_qos_rule(node) and chance(self.rng, ROW):
             out = apply_row(out, self.rng)
+        if family_rule(node):
+            out = in_family(node, out)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
                 out[f"__extra_{n}"] = opaque(self.rng, 3)

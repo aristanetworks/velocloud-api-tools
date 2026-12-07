@@ -75,6 +75,13 @@
       "names": {"held": "nsd"},
       "reason": "nsd_family",
       "fix": null
+    },
+    {
+      "kind": "unmodeled_key",
+      "names": {"present": ["action.nat.enabled", "action.natV6.enabled"]},
+      "reason": "unmodeled",
+      "why": "a stored enabled the VCO never writes is sent back on every save of this rule; no document removes it, so it stays until the VCO drops it",
+      "fix": null
     }
   ]
 }

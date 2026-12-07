@@ -35,14 +35,14 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import Field, List, Node, Object, node_objects
+from pyvelo.engine.template_files import PACKAGE, Declared
 from pyvelo.engine.templates import (
-    PACKAGE,
-    Declared,
     declaration,
     family_change_of,
     family_changed,
     held_at,
     held_family,
+    moved_to,
 )
 
 TABLE: Final[tuple[Declared, ...]] = (
@@ -954,7 +954,6 @@ class _Expanding:
         self.picked: Mapping[str, _Pick] = picked
         sets = [p.sets for p in picked.values() if p.sets is not None]
         planner = _planner(functools.reduce(_merged, sets, {}), stated)
-        self.value_of: Callable[[Steps], Value] = _valuer(look, planner, stored)
         stated_family = planner(table.family_at)
         held_family = _family(look, table, stored) if is_dict(stored) else None
         self.family: str | None = (
@@ -963,6 +962,10 @@ class _Expanding:
         self.family_moves: bool = (
             isinstance(stated_family, str) and stated_family != held_family
         )
+        moved = stored
+        if self.family_moves and is_dict(stored):
+            moved = moved_to(place, look.scope, stored, stated_family)
+        self.value_of: Callable[[Steps], Value] = _valuer(look, planner, moved)
 
     def refused(self, pick: _Pick, **more: Json) -> DocumentError:
         return _refuse(self.place, pick.written, pick.option, pick.text, **more)
@@ -1350,6 +1353,10 @@ def _moved_variant(
 
 def states(fields: Fields, steps: Steps) -> bool:
     return _at(fields, steps) is not None
+
+
+def statement_at(fields: Fields, steps: Steps) -> Statement | None:
+    return _at(fields, steps)
 
 
 def _target_whole(

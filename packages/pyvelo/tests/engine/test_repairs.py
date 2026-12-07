@@ -4,9 +4,12 @@ from typing import cast
 import pytest
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.engine import repairs
+from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, document, nest, target
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -22,8 +25,9 @@ from .backhaul_support import (
     in_family,
     nsd_rule_parts,
 )
-from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos
-from .test_backhaul import auto_rule, other_rule
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
+from .test_address_family import flagged
+from .test_backhaul import at, auto_rule, other_rule
 from .test_nsd import SCOPES, in_layout, stored_nsd, via_edge_layout
 from .test_templates import SEGMENT
 
@@ -133,9 +137,26 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
     assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
 
 
+@pytest.mark.parametrize("scope", SCOPES)
+def test_two_fixes_of_one_key_at_different_paths_are_reported_as_a_conflict(
+    scope: Scope,
+) -> None:
+    held = qos(unmigrated(scope, "IPv4"))
+    first, *_ = stored_repairs(QOS, held, scope)
+    whole = Repair(key_path("Web", "match"), "nsd_via_edge_auto", None, first.fix)
+    with pytest.raises(DocumentError) as caught:
+        _ = repair_document(QOS, [first, whole])
+    assert caught.value.data == {
+        "repairs": ["family_keys_missing", "nsd_via_edge_auto"]
+    }
+
+
 def test_every_declared_kind_is_covered() -> None:
     declared = {k.kind for row in repairs.TABLE for k in repairs.loaded(row.file)}
-    assert declared == {kind for _, kind, _, _ in KINDS} | {"family_addresses"}
+    assert declared == {kind for _, kind, _, _ in KINDS} | {
+        "family_addresses",
+        "unmodeled_key",
+    }
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -191,13 +212,20 @@ FAMILY_CASES: list[tuple[dict[str, Json], Json]] = [
 ]
 
 
+def address_repairs(
+    root: Object, held: Json, scope: Scope, names: Names | None = None
+) -> tuple[Repair, ...]:
+    found = stored_repairs(root, held, scope, names)
+    return tuple(r for r in found if r.kind != "family_keys_missing")
+
+
 @pytest.mark.parametrize(("root", "scope"), FAMILY_SCOPES)
 @pytest.mark.parametrize(("match", "reason"), FAMILY_CASES)
 def test_addresses_of_the_wrong_family_are_reported_with_no_fix(
     root: Object, scope: Scope, match: dict[str, Json], reason: Json
 ) -> None:
     held = stored_rule(root, match)
-    (repair,) = stored_repairs(root, held, scope)
+    (repair,) = address_repairs(root, held, scope)
     assert (repair.kind, repair.reason) == ("family_addresses", reason)
     assert repair.fix is None
     assert repair_document(root, [repair]) == {}
@@ -215,7 +243,7 @@ def test_addresses_of_the_wrong_family_are_reported_with_no_fix(
 def test_addresses_of_the_rules_family_need_no_repair(
     root: Object, scope: Scope, match: dict[str, Json]
 ) -> None:
-    assert stored_repairs(root, stored_rule(root, match), scope) == ()
+    assert address_repairs(root, stored_rule(root, match), scope) == ()
 
 
 @pytest.mark.parametrize(
@@ -228,7 +256,7 @@ def test_addresses_of_the_rules_family_need_no_repair(
 def test_a_rule_with_no_family_takes_the_templates(
     root: Object, scope: Scope, match: dict[str, Json]
 ) -> None:
-    (repair,) = stored_repairs(root, stored_rule(root, match), scope)
+    (repair,) = address_repairs(root, stored_rule(root, match), scope)
     family = "IPv4v6" if root is QOS else "IPv4"
     assert cast("dict[str, Json]", repair.reason)["family"] == family
 
@@ -242,7 +270,7 @@ def test_an_ipv4v6_rule_holding_an_address_is_reported_with_no_fix(
     root: Object, scope: Scope, field: str, other: str
 ) -> None:
     held = stored_rule(root, {"ipVersion": "IPv4v6", **V4, **V6, field: other})
-    (repair,) = stored_repairs(root, held, scope)
+    (repair,) = address_repairs(root, held, scope)
     assert (repair.kind, repair.reason) == (
         "family_addresses",
         {"family": "IPv4v6", "not_any": [f"match.{field}"]},
@@ -259,7 +287,7 @@ def test_an_ipv4v6_nsd_rule_is_reported_once_with_no_fix(
     match, action = nsd_rule_parts(nsd, "CS0", "IPv4v6")
     rule["match"] = {**cast("dict[str, Json]", rule["match"]), **V4, **V6, **match}
     rule["action"] = {**cast("dict[str, Json]", rule["action"]), **action}
-    (repair,) = stored_repairs(QOS, qos(rule), scope, NSD_NAMES)
+    (repair,) = address_repairs(QOS, qos(rule), scope, NSD_NAMES)
     assert repair.kind == "family_addresses"
     assert repair.reason == {"family": "IPv4v6", "nsd_family": [nsd.name]}
     assert repair.fix is None
@@ -271,7 +299,7 @@ def test_an_ipv4v6_nsd_rule_holding_a_source_address_is_reported_for_it(
 ) -> None:
     rule = stored_nsd(scope, GW)
     cast("dict[str, Json]", rule["match"])["sip"] = "10.0.0.1"
-    reasons = [r.reason for r in stored_repairs(QOS, qos(rule), scope, NSD_NAMES)]
+    reasons = [r.reason for r in address_repairs(QOS, qos(rule), scope, NSD_NAMES)]
     assert {"family": "IPv4v6", "not_any": ["match.sip"]} in reasons
 
 
@@ -288,7 +316,7 @@ def test_an_nsd_via_edge_rule_of_one_family_needs_no_repair(
         held.pop("dip", None)
     rule["match"] = in_family(held, family)
     rule["action"] = {**cast("dict[str, Json]", rule["action"]), **action}
-    assert stored_repairs(QOS, qos(rule), scope, NSD_NAMES) == ()
+    assert address_repairs(QOS, qos(rule), scope, NSD_NAMES) == ()
 
 
 DS = schema_of(MODULE_ROOTS["deviceSettings"])
@@ -457,3 +485,343 @@ def test_firewall_and_qos_edges_report_nothing_stale() -> None:
     fw = stored_repairs(FIREWALL, held_fw, EDGE_FW, profile={"segments": []})
     by_qos = stored_repairs(QOS, held_qos, EDGE_QOS, profile=qos())
     assert [r for r in (*fw, *by_qos) if r.kind == "stale_inherited"] == []
+
+
+FLAGS_V4 = ("match.sip_prenat_enabled", "match.dip_prenat_enabled")
+FLAGS_V6 = ("match.sip_prenat_enabledV6", "match.dip_prenat_enabledV6")
+FAMILY_KEYS = {
+    "IPv4": (*FLAGS_V4, "action.nat"),
+    "IPv6": (*FLAGS_V6, "action.natV6"),
+    "IPv4v6": (*FLAGS_V4, *FLAGS_V6, "action.nat", "action.natV6"),
+}
+NAT_OFF: Json = {"sourceIp": "no", "destIp": "no"}
+
+
+def unmigrated(scope: Scope, family: str) -> dict[str, Json]:
+    rule = flagged(scope, family, 0)
+    for text in FAMILY_KEYS["IPv4v6"]:
+        part, key = text.split(".")
+        cast("dict[str, Json]", rule[part]).pop(key, None)
+    return rule
+
+
+def key_path(name: str, dotted: str) -> Path:
+    keys = map(FieldStep, dotted.split("."))
+    return Path((*RULES.steps, ItemStep(name), *keys))
+
+
+def missing_of(repair: Repair) -> set[str]:
+    return set(cast("list[str]", cast("dict[str, Json]", repair.reason)["missing"]))
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("family", ["IPv4", "IPv6", "IPv4v6"])
+def test_a_rule_without_its_familys_nat_and_flags_is_repaired_with_their_resets(
+    scope: Scope, family: str
+) -> None:
+    held = qos(unmigrated(scope, family))
+    found = stored_repairs(QOS, held, scope)
+    assert {r.kind for r in found} == {"family_keys_missing"}
+    assert {key for r in found for key in missing_of(r)} == set(FAMILY_KEYS[family])
+    for repair in found:
+        (key,) = missing_of(repair)
+        assert repair.path == key_path("Web", key)
+    fix = repair_document(QOS, found)
+    plan = plan_row("QOS", held, fix, context(scope, NSD_NAMES))
+    (sent,) = rules_of(plan.payload)
+    for text in FAMILY_KEYS[family]:
+        assert at(sent, text) == (NAT_OFF if text.startswith("action") else 0)
+    assert stored_repairs(QOS, plan.payload, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_edit_over_an_unmigrated_rule_sends_only_that_edit(scope: Scope) -> None:
+    s = qos(unmigrated(scope, "IPv4v6"))
+    t = copy_json(s)
+    (changed,) = rules_of(t)
+    cast("dict[str, Json]", cast("dict[str, Json]", changed)["match"])["proto"] = 6
+    doc = document(QOS, diff(QOS, s, t, scope), s, scope)
+    assert diff(QOS, t, target(QOS, doc, s, ctx=Context(scope)), scope) == ()
+    plan = plan_row("QOS", s, doc, context(scope, NSD_NAMES))
+    proto = Path(
+        (*RULES.steps, ItemStep("Web"), FieldStep("match"), FieldStep("proto"))
+    )
+    assert [e.path for e in plan.edits] == [proto]
+    assert {r.kind for r in plan.repairs} == {"family_keys_missing"}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_unmigrated_rule_states_itself_with_no_edits(scope: Scope) -> None:
+    s = qos(unmigrated(scope, "IPv4v6"))
+    assert document(QOS, diff(QOS, s, copy_json(s), scope), s, scope) == {}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_unmigrated_ipv4_rule_moves_to_both_families(scope: Scope) -> None:
+    held = qos(unmigrated(scope, "IPv4"))
+    moved = nest(RULES, {"Web": {"match": {"ipVersion": "IPv4v6"}}})
+    plan = plan_row("QOS", held, moved, context(scope, NSD_NAMES))
+    (sent,) = rules_of(plan.payload)
+    for text in FAMILY_KEYS["IPv4v6"]:
+        assert at(sent, text) == (NAT_OFF if text.startswith("action") else 0)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_removing_a_held_pre_nat_flag_is_still_refused(scope: Scope) -> None:
+    s = qos(flagged(scope, "IPv4", 0))
+    t = copy_json(s)
+    (changed,) = rules_of(t)
+    del cast("dict[str, Json]", cast("dict[str, Json]", changed)["match"])[
+        "sip_prenat_enabled"
+    ]
+    with pytest.raises(DocumentError) as raised:
+        _ = document(QOS, diff(QOS, s, t, scope), s, scope)
+    assert raised.value.data["kind"] == "a_removed_key_the_rule_family_holds"
+
+
+def mixed_with(scope: Scope, part: str, key: str, value: Json) -> Json:
+    rule = flagged(scope, "IPv4v6", 0)
+    held = cast("dict[str, Json]", rule[part])
+    if key.count("."):
+        outer, inner = key.split(".")
+        held[outer] = {**cast("dict[str, Json]", held[outer]), inner: value}
+    else:
+        held[key] = value
+    return qos(rule)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("part", "key", "value"),
+    [
+        ("action", "nat.sourceIp", "192.0.2.1"),
+        ("action", "natV6.destIp", "2001:db8::1"),
+        ("match", "sip_prenat_enabled", 1),
+    ],
+)
+def test_a_mixed_rule_holding_nat_or_pre_nat_on_is_repaired_to_off(
+    scope: Scope, part: str, key: str, value: Json
+) -> None:
+    held = mixed_with(scope, part, key, value)
+    (repair,) = stored_repairs(QOS, held, scope)
+    assert repair.kind == "family_keys_not_applied"
+    assert cast("dict[str, Json]", repair.reason)["set"] == [f"{part}.{key}"]
+    assert repair.path == key_path("Web", f"{part}.{key.partition('.')[0]}")
+    plan = plan_row("QOS", held, repair.fix, context(scope, NSD_NAMES))
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, "action.nat") == NAT_OFF
+    assert at(sent, "action.natV6") == NAT_OFF
+    assert at(sent, "match.sip_prenat_enabled") == 0
+    assert stored_repairs(QOS, plan.payload, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_every_unapplied_key_of_a_mixed_rule_is_fixed_in_one_document(
+    scope: Scope,
+) -> None:
+    held = mixed_with(scope, "action", "nat.sourceIp", "192.0.2.1")
+    (rule,) = rules_of(held)
+    cast("dict[str, Json]", at(rule, "match"))["sip_prenat_enabled"] = 1
+    found = stored_repairs(QOS, held, scope)
+    assert [r.kind for r in found] == ["family_keys_not_applied"] * 2
+    fix = repair_document(QOS, found)
+    plan = plan_row("QOS", held, fix, context(scope, NSD_NAMES))
+    assert stored_repairs(QOS, plan.payload, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_hubs_auto_on_an_unmigrated_rule_is_fixed_in_one_document(
+    scope: Scope,
+) -> None:
+    rule = auto_rule(scope)
+    for key in FAMILY_KEYS["IPv4v6"]:
+        part, name = key.split(".")
+        cast("dict[str, Json]", rule[part]).pop(name, None)
+    held = qos(rule)
+    found = stored_repairs(QOS, held, scope)
+    assert {r.kind for r in found} == {"hubs_auto", "family_keys_missing"}
+    fix = repair_document(QOS, found)
+    plan = plan_row("QOS", held, fix, context(scope, NSD_NAMES))
+    assert stored_repairs(QOS, plan.payload, scope) == ()
+
+
+def mixed_nat_held(scope: Scope) -> Json:
+    held = mixed_with(scope, "action", "nat.sourceIp", "192.0.2.1")
+    (rule,) = rules_of(held)
+    cast("dict[str, Json]", at(rule, "action.nat"))["destIp"] = "192.0.2.2"
+    return held
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_nat_field_set_to_no_over_a_held_nat_address_is_taken(scope: Scope) -> None:
+    held = mixed_nat_held(scope)
+    doc = nest(RULES, {"Web": {"action": {"nat": {"destIp": "no"}}}})
+    plan = plan_row("QOS", held, doc, context(scope, NSD_NAMES))
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, "action.nat") == {"sourceIp": "192.0.2.1", "destIp": "no"}
+    (repair,) = stored_repairs(QOS, plan.payload, scope)
+    assert cast("dict[str, Json]", repair.reason)["set"] == ["action.nat.sourceIp"]
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_held_nat_address_restated_on_a_mixed_rule_changes_nothing(
+    scope: Scope,
+) -> None:
+    held = mixed_nat_held(scope)
+    (rule,) = rules_of(held)
+    doc = nest(RULES, {"Web": {"action": {"nat": copy_json(at(rule, "action.nat"))}}})
+    assert not plan_row("QOS", held, doc, context(scope, NSD_NAMES)).changed
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_another_nat_address_stated_over_a_held_one_is_refused(scope: Scope) -> None:
+    held = mixed_nat_held(scope)
+    doc = nest(RULES, {"Web": {"action": {"nat": {"sourceIp": "192.0.2.9"}}}})
+    with pytest.raises(DocumentError) as raised:
+        _ = plan_row("QOS", held, doc, context(scope, NSD_NAMES))
+    assert raised.value.rule == "not_applied"
+
+
+def nat_target(held: Json, value: str) -> Json:
+    wanted = copy_json(held)
+    (rule,) = rules_of(wanted)
+    cast("dict[str, Json]", at(rule, "action.nat"))["destIp"] = value
+    return wanted
+
+
+def moved_to_mixed(scope: Scope, nat: Json) -> Json:
+    held = with_nat(scope, "IPv4", "nat", "192.0.2.1")
+    doc = nest(
+        RULES, {"Web": {"match": {"ipVersion": "IPv4v6"}, "action": {"nat": nat}}}
+    )
+    return plan_row("QOS", held, doc, context(scope, NSD_NAMES)).payload
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_move_to_mixed_keeping_a_held_nat_address_is_refused(scope: Scope) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = moved_to_mixed(scope, {"destIp": "no"})
+    assert raised.value.rule == "not_applied"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_move_to_mixed_stating_every_nat_field_no_is_taken(scope: Scope) -> None:
+    sent = moved_to_mixed(scope, {"sourceIp": "no", "destIp": "no"})
+    (rule,) = rules_of(sent)
+    assert at(rule, "action.nat") == NAT_OFF
+    assert stored_repairs(QOS, sent, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_writer_sets_a_nat_field_to_no_over_a_held_address(scope: Scope) -> None:
+    held = mixed_nat_held(scope)
+    wanted = nat_target(held, "no")
+    doc = document(QOS, diff(QOS, held, wanted, scope), held, scope)
+    assert target(QOS, doc, held, ctx=Context(scope)) == wanted
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_writer_refuses_another_nat_address_over_a_held_one(scope: Scope) -> None:
+    held = mixed_nat_held(scope)
+    edits = diff(QOS, held, nat_target(held, "192.0.2.9"), scope)
+    with pytest.raises(DocumentError) as raised:
+        _ = document(QOS, edits, held, scope)
+    assert raised.value.rule == "not_applied"
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_ipv4_rule_holding_a_nat_address_needs_no_repair(scope: Scope) -> None:
+    rule = flagged(scope, "IPv4", 0)
+    cast("dict[str, Json]", rule["action"])["nat"] = {
+        "sourceIp": "192.0.2.1",
+        "destIp": "no",
+    }
+    assert stored_repairs(QOS, qos(rule), scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("nat", ["nat", "natV6"])
+def test_a_stored_enabled_in_a_nat_object_is_reported_and_kept(
+    scope: Scope, nat: str
+) -> None:
+    rule = flagged(scope, "IPv4v6", 0)
+    cast("dict[str, Json]", rule["action"])[nat] = {
+        **cast("dict[str, Json]", NAT_OFF),
+        "enabled": False,
+    }
+    held = qos(rule)
+    (repair,) = stored_repairs(QOS, held, scope)
+    assert (repair.kind, repair.fix) == ("unmodeled_key", None)
+    assert cast("dict[str, Json]", repair.reason)["unmodeled"] == [
+        f"action.{nat}.enabled"
+    ]
+    assert cast("dict[str, Json]", repair.reason)["why"]
+    plan = plan_row("QOS", held, {}, context(scope, NSD_NAMES))
+    (sent,) = rules_of(plan.payload)
+    assert at(sent, f"action.{nat}") == {
+        **cast("dict[str, Json]", NAT_OFF),
+        "enabled": False,
+    }
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_every_stored_enabled_in_a_rule_is_reported(scope: Scope) -> None:
+    rule = flagged(scope, "IPv4v6", 0)
+    for nat in ("nat", "natV6"):
+        cast("dict[str, Json]", rule["action"])[nat] = {
+            **cast("dict[str, Json]", NAT_OFF),
+            "enabled": False,
+        }
+    (repair,) = stored_repairs(QOS, qos(rule), scope)
+    assert cast("dict[str, Json]", repair.reason)["unmodeled"] == [
+        "action.nat.enabled",
+        "action.natV6.enabled",
+    ]
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_document_stating_enabled_in_a_nat_object_is_refused(scope: Scope) -> None:
+    held = qos(flagged(scope, "IPv4", 0))
+    doc = nest(RULES, {"Web": {"action": {"nat": {"enabled": True}}}})
+    with pytest.raises(DocumentError) as raised:
+        _ = plan_row("QOS", held, doc, context(scope, NSD_NAMES))
+    assert raised.value.rule == "unknown_key"
+
+
+NAT_ADDRESSES = [
+    ("IPv4", "nat", "2001:db8::1", "nat_needs_ipv4"),
+    ("IPv4", "nat", "yes", "nat_needs_ipv4"),
+    ("IPv6", "natV6", "192.0.2.1", "nat_v6_needs_ipv6"),
+]
+
+
+def with_nat(scope: Scope, family: str, nat: str, value: Json) -> Json:
+    rule = flagged(scope, family, 0)
+    cast("dict[str, Json]", rule["action"])[nat] = {"sourceIp": value, "destIp": "no"}
+    return qos(rule)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("family", "nat", "value"),
+    [("IPv4", "nat", "192.0.2.1"), ("IPv6", "natV6", "2001:db8::1")],
+)
+def test_a_nat_address_of_the_rules_family_needs_no_repair(
+    scope: Scope, family: str, nat: str, value: str
+) -> None:
+    assert stored_repairs(QOS, with_nat(scope, family, nat, value), scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(("family", "nat", "value", "rule"), NAT_ADDRESSES)
+def test_a_document_stating_a_nat_address_of_the_wrong_family_is_refused(
+    scope: Scope, family: str, nat: str, value: str, rule: str
+) -> None:
+    held = with_nat(scope, family, nat, "no")
+    doc = nest(RULES, {"Web": {"action": {nat: {"sourceIp": value}}}})
+    units = {"QOS": Unit("QOS", 10, 5, held, {})}
+    ctx = context(scope, NSD_NAMES)
+    layer = "edge" if scope.layer == "edge" else "profile"
+    plan = plan_configuration(layer, 10, units, {"QOS": doc}, Facts(), ctx)
+    (found,) = refusals(plan.findings)
+    assert (found.rule, found.data["value"]) == (rule, value)
