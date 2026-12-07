@@ -346,3 +346,114 @@ def test_a_prefix_written_as_numeric_text_is_sent_as_the_number_it_repairs_to() 
     (repair,) = numbers_as_text(t, scope)
     read = target(DS, doc, s, ctx=Context(scope))
     assert read == target(DS, repair_document(DS, (repair,)), t, ctx=Context(scope))
+
+
+EDGE_DS = Scope("edge", "deviceSettings")
+PROVIDER = "00000000-0000-0000-0000-0000000013a5"
+SITE = "00000000-0000-0000-0000-0000000013a6"
+GLOBAL_SEGMENT: dict[str, Json] = {
+    "segment": {"segmentId": 0, "name": "Global Segment"}
+}
+
+
+def edge_direct(provider: dict[str, Json], *, override: bool | None = None) -> Json:
+    section: dict[str, Json] = {"providers": [{"config": {}, **provider}]}
+    if override is not None:
+        section["override"] = override
+    segment: Json = {**GLOBAL_SEGMENT, "edgeDirect": section}
+    return {"segments": [segment]}
+
+
+def stale(held: Json, profile: Json, scope: Scope = EDGE_DS) -> tuple[Repair, ...]:
+    found = stored_repairs(DS, held, scope, profile=profile)
+    return tuple(r for r in found if r.kind == "stale_inherited")
+
+
+PROVIDERS = Path(
+    (
+        FieldStep("segments"),
+        ItemStep("Global Segment"),
+        FieldStep("edgeDirect"),
+        FieldStep("providers"),
+    )
+)
+
+
+SECTION = Path(PROVIDERS.steps[:-1])
+
+
+@pytest.mark.parametrize(
+    ("profile", "path"),
+    [
+        (
+            {"segments": [{**GLOBAL_SEGMENT, "edgeDirect": {"providers": []}}]},
+            Path((*PROVIDERS.steps, ItemStep(PROVIDER))),
+        ),
+        ({"segments": [GLOBAL_SEGMENT]}, SECTION),
+        ({}, SECTION),
+    ],
+    ids=["item", "section", "segment"],
+)
+def test_a_value_an_inheriting_section_holds_but_its_profile_lacks_is_stale(
+    profile: Json, path: Path
+) -> None:
+    held = edge_direct({"logicalId": PROVIDER}, override=False)
+    (repair,) = stale(held, profile)
+    assert (repair.path, repair.kind, repair.fix) == (path, "stale_inherited", None)
+    assert repair.reason == {"why": repairs.STALE_INHERITED}
+    assert repair_document(DS, (repair,)) == {}
+
+
+@pytest.mark.parametrize("profile", [{"segments": [GLOBAL_SEGMENT]}, {}])
+def test_a_default_shaped_inheriting_section_is_not_stale(profile: Json) -> None:
+    section: Json = {"enabled": False, "override": False, "providers": []}
+    held: Json = {"segments": [{**GLOBAL_SEGMENT, "edgeDirect": section}]}
+    assert stale(held, profile) == ()
+
+
+def test_an_edge_local_field_under_an_inheriting_section_is_not_stale() -> None:
+    profile = edge_direct({"logicalId": PROVIDER})
+    held = edge_direct({"logicalId": PROVIDER, "sites": [{"logicalId": SITE}]})
+    assert stale(held, profile) == ()
+
+
+def test_a_section_that_runs_local_or_matches_its_profile_is_not_stale() -> None:
+    held = edge_direct({"logicalId": PROVIDER})
+    lacking: Json = {"segments": [GLOBAL_SEGMENT]}
+    assert stale(edge_direct({"logicalId": PROVIDER}, override=True), lacking) == ()
+    assert stale(held, held) == ()
+    assert stale(held, lacking, Scope("profile", "deviceSettings")) == ()
+    assert stored_repairs(DS, held, EDGE_DS) == ()
+
+
+ZSCALER = Path((FieldStep("zscaler"), FieldStep("config")))
+
+
+def test_a_zscaler_config_with_no_flag_runs_local_and_is_not_stale() -> None:
+    held: Json = {"zscaler": {"config": {"enabled": True, "cloud": "cloud-a"}}}
+    assert stale(held, {}) == ()
+
+
+def test_an_inheriting_zscaler_config_its_profile_lacks_is_stale_once() -> None:
+    config: Json = {"override": False, "enabled": True, "cloud": "cloud-a"}
+    (repair,) = stale({"zscaler": {"config": config}}, {"zscaler": {}})
+    assert (repair.path, repair.kind) == (ZSCALER, "stale_inherited")
+
+
+@pytest.mark.parametrize(("mode", "found"), [("IP", 1), ("MAC", 0)])
+def test_an_inheriting_lan_visibility_is_stale_only_when_it_differs_from_the_default(
+    mode: str, found: int
+) -> None:
+    held: Json = {"lan": {"visibility": {"mode": mode, "override": False}}}
+    visibility = Path((FieldStep("lan"), FieldStep("visibility")))
+    assert [r.path for r in stale(held, {"lan": {}})] == [visibility] * found
+
+
+def test_firewall_and_qos_edges_report_nothing_stale() -> None:
+    rule: Json = {"name": "Web", "match": {}, "action": {"allow_or_deny": "allow"}}
+    segment: Json = {**GLOBAL_SEGMENT, "outbound": [rule]}
+    held_fw: Json = {"firewall_enabled": True, "segments": [segment]}
+    held_qos = qos(other_rule(EDGE_QOS))
+    fw = stored_repairs(FIREWALL, held_fw, EDGE_FW, profile={"segments": []})
+    by_qos = stored_repairs(QOS, held_qos, EDGE_QOS, profile=qos())
+    assert [r for r in (*fw, *by_qos) if r.kind == "stale_inherited"] == []

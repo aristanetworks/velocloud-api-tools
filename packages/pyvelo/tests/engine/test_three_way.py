@@ -260,17 +260,33 @@ def test_leaving_out_an_inheriting_edge_section_keeps_what_the_profile_runs() ->
     }
 
 
-def test_leaving_out_an_inheriting_edge_section_the_profile_lacks_keeps_it() -> None:
+def test_leaving_out_what_an_inheriting_section_lacks_reports_it_stale() -> None:
     profile: Json = {"segments": [{**GLOBAL, "edgeDirect": {"providers": []}}]}
     ctx = Context(Scope("edge", "deviceSettings"), profile=profile, names=LOOKUP)
-    change = three_way(
-        DEVICE, _EDGE_DIRECT_BEFORE, _EDGE_DIRECT_AFTER, _EDGE_DIRECT_STORED, ctx=ctx
+    plan = plan_row(
+        "deviceSettings",
+        _EDGE_DIRECT_STORED,
+        _EDGE_DIRECT_AFTER,
+        ctx,
+        before=_EDGE_DIRECT_BEFORE,
     )
-    assert change.payload == {
+    assert plan.payload == {
         **_EDGE_DIRECT_STORED,
         "lan": {"networks": [], "interfaces": []},
     }
-    assert all(edit.path.steps[0] == FieldStep("lan") for edit in change.intent)
+    assert all(edit.path.steps[0] == FieldStep("lan") for edit in plan.edits)
+    stale = Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Global Segment"),
+            FieldStep("edgeDirect"),
+            FieldStep("providers"),
+            ItemStep(_EDGE_DIRECT_PROVIDER),
+        )
+    )
+    assert [(r.path, r.kind, r.fix) for r in plan.repairs] == [
+        (stale, "stale_inherited", None)
+    ]
 
 
 @pytest.mark.parametrize("empty", [{}, []], ids=["objects", "lists"])

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast, final
 
-from pyvelo.engine import choices
+from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import diff
 from pyvelo.engine.json import (
@@ -21,13 +21,20 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup, service_named
+from pyvelo.engine.normalize import default_of
 from pyvelo.engine.owned import AnyItem, PatternStep, nest
-from pyvelo.engine.pairing import ListKeys, place_at, read_attr, typed_text
-from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
+from pyvelo.engine.pairing import ListKeys, place_at, read_attr, typed_text, value_at
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError
-from pyvelo.engine.schema import List, NetworkServiceIdentity, Object
+from pyvelo.engine.schema import (
+    List,
+    NetworkServiceIdentity,
+    Node,
+    Object,
+    any_below,
+)
 from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import (
     PACKAGE,
@@ -72,6 +79,7 @@ type RepairKind = Literal[
     "rule_broken",
     "family_addresses",
     "number_as_text",
+    "stale_inherited",
 ]
 type Steps = tuple[str, ...]
 
@@ -559,7 +567,109 @@ def _broken_rules(
     return found
 
 
-def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul and sets are read)
+STALE_INHERITED: Final = (
+    "the edge stores this under a section that inherits from its profile, and "
+    "the profile does not hold it, so it never runs and would surface if the "
+    "section were set to run local; no document removes it while the section "
+    "inherits: state the section local with the profile's values and without "
+    "it, then set it to inherit"
+)
+
+
+@functools.cache
+def _inherits_below(node: Node) -> bool:
+    return any_below(
+        node,
+        lambda found: (
+            isinstance(found, Object)
+            and any(layers.kind(f) == "inheritable" for f in found.fields)
+        ),
+    )
+
+
+@final
+class _Stale:
+    def __init__(self, root: Object, docs: tuple[Json, Json], scope: Scope) -> None:
+        self.root: Object = root
+        self.stored: Json = docs[0]
+        self.profile: Json = docs[1]
+        self.scope: Scope = scope
+        self.found: list[Repair] = []
+
+    def walk(self, place: Place, stored: Json) -> None:
+        chosen = place_variant(place, stored)
+        if chosen is None or not _inherits_below(chosen.node):
+            return
+        if isinstance(chosen.node, List) and is_list(stored):
+            keyed = _Keyed(chosen, stored, self.scope)
+            for index, item in enumerate(stored):
+                step = cast("ItemStep | AtStep", keyed.step(index))
+                self.walk(item_place(chosen, step), item)
+            return
+        if not (isinstance(chosen.node, Object) and is_dict(stored)):
+            return
+        for field in chosen.node.fields:
+            held = field.held_value(stored)
+            if isinstance(held, Absent):
+                continue
+            here = field_place(chosen, field)
+            if layers.inherits_here(field, self.scope) and not layers.runs_local(
+                field, held
+            ):
+                self.section(here, held)
+            else:
+                self.walk(here, held)
+
+    def runs_as_is(self, path: Path) -> bool:
+        found = place_at(self.root, self.stored, path, scope=self.scope)
+        if found is None:
+            return True
+        place, value = found
+        if value in ({}, [], None):
+            return True
+        default = ABSENT if place.field is None else default_of(place.field, self.scope)
+        return same_json(value, default)
+
+    def missing(self, section: Path, path: Path) -> Path | None:
+        for size in range(len(section.steps), len(path.steps) + 1):
+            above = Path(path.steps[:size])
+            held = value_at(self.root, self.profile, above, scope=self.scope)
+            if isinstance(held, Absent):
+                return above
+        return None
+
+    def section(self, place: Place, held: Json) -> None:
+        chosen = place_variant(place, held)
+        if not (
+            chosen is not None and isinstance(chosen.node, Object) and is_dict(held)
+        ):
+            return
+        reported: set[Path] = set()
+        for path in layers.taken_from_profile(chosen, held, self.scope):
+            below = path.steps[len(place.path.steps) :]
+            listed = any(isinstance(step, ItemStep | AtStep) for step in below)
+            if not listed and self.runs_as_is(path):
+                continue
+            at = self.missing(place.path, path)
+            if at is None or at in reported:
+                continue
+            reported.add(at)
+            self.found.append(
+                Repair(at, "stale_inherited", {"why": STALE_INHERITED}, None)
+            )
+
+
+def _stale_inherited(
+    root: Object, stored: Json, profile: Value, scope: Scope
+) -> list[Repair]:
+    if scope.layer != "edge" or isinstance(profile, Absent):
+        return []
+    stale = _Stale(root, (stored, profile), scope)
+    stale.walk(root_place(root), stored)
+    return stale.found
+
+
+def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul, sets and profile are read)
     root: Object,
     stored: Json,
     scope: Scope,
@@ -567,6 +677,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
     *,
     conditional_backhaul: Mapping[int, bool] | None = None,
     sets: Sets | None = None,
+    profile: Value = ABSENT,
 ) -> tuple[Repair, ...]:
     """The repairs a stored module needs; an edge's references need the sets it runs."""
     walk = _Walk(scope, names)
@@ -578,6 +689,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
+        *_stale_inherited(root, stored, profile, scope),
         *(
             _broken_rules(root, stored, scope, sets)
             if scope.module in RULE_REPAIRS
