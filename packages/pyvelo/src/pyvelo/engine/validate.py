@@ -294,10 +294,10 @@ def _dotted(item: Json, dotted: str) -> Json | Absent:
 
 
 @functools.cache
-def _judged_fields(node: Object) -> tuple[Field, ...]:
+def _judged_fields(node: Object) -> tuple[tuple[Field, tuple[object, ...]], ...]:
     reaching = {id(f) for f in fields_reaching(node, _MARKS)}
     return tuple(
-        f
+        (f, tuple(a for a in f.annotations if isinstance(a, _OWNED)))
         for f in node.fields
         if id(f) in reaching
         or layers.misplaced(f, "edge")
@@ -305,18 +305,6 @@ def _judged_fields(node: Object) -> tuple[Field, ...]:
         or layers.placed_below(f.node)
         or required_items_below(f.node)
     )
-
-
-_OWNED_BY_FIELD: dict[int, tuple[Field, tuple[object, ...]]] = {}
-
-
-def _owned_annotations(field: Field) -> tuple[object, ...]:
-    held = _OWNED_BY_FIELD.get(id(field))
-    if held is not None and held[0] is field:
-        return held[1]
-    owned = tuple(a for a in field.annotations if isinstance(a, _OWNED))
-    _OWNED_BY_FIELD[id(field)] = (field, owned)
-    return owned
 
 
 def _reaches(node: Node) -> bool:
@@ -507,7 +495,7 @@ class _Walk:
         trail, outer = at
         within = _Within(outer.segment, (*outer.holders, value))
         top = not place.path.steps
-        for found in _judged_fields(node):
+        for found, owned in _judged_fields(node):
             held = found.held_value(value)
             here = field_place(place, found)
             below = (*trail, FieldStep(found.wire))
@@ -516,13 +504,17 @@ class _Walk:
             if self.inactive and not self.used(found, (node, value), within):
                 self.unused += 1
                 try:
-                    self.walk_field(here, (node, value), (below, within), top=top)
+                    self.walk_field(
+                        here, (node, value), (below, within), owned=owned, top=top
+                    )
                 finally:
                     self.unused -= 1
             elif self.inactive or self.active(
                 found, (node, value), held, below, within
             ):
-                self.walk_field(here, (node, value), (below, within), top=top)
+                self.walk_field(
+                    here, (node, value), (below, within), owned=owned, top=top
+                )
 
     def walk_field(
         self,
@@ -530,12 +522,13 @@ class _Walk:
         holder: tuple[Object, dict[str, Json]],
         at: tuple[_Trail, _Within],
         *,
+        owned: tuple[object, ...],
         top: bool,
     ) -> None:
         found = cast("Field", here.field)
         held = found.held_value(holder[1])
         below, within = at
-        for annotation in _owned_annotations(found):
+        for annotation in owned:
             if not self.judging and isinstance(annotation, _JUDGEMENTS):
                 continue
             self.annotation(annotation, here, held, below, within)
