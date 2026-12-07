@@ -7,7 +7,12 @@ from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.effective import edge_sets
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.inventory import block_view, interface_segments, port_members
+from pyvelo.engine.inventory import (
+    block_view,
+    interface_segments,
+    overlay_interfaces,
+    port_members,
+)
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, Path, render
 from pyvelo.engine.places import Scope
@@ -15,6 +20,7 @@ from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import (
+    OVERLAY_SET,
     Violation,
     edge_held_sets,
     judged,
@@ -316,7 +322,21 @@ def test_an_edge_with_no_profile_provides_its_own_sets() -> None:
     assert found == {
         **provided(DS, edge, EDGE),
         ("interface", 0): frozenset({"ge3", "ge3:10"}),
+        (OVERLAY_SET, None): frozenset(),
     }
+
+
+def test_overlay_interfaces_are_the_routed_parents_with_wan_overlay() -> None:
+    settings = _settings(
+        routedInterfaces=[
+            {**_ge("GE1", subinterfaces=[10]), "wanOverlay": "AUTO_DISCOVERED"},
+            {**_ge("GE2"), "wanOverlay": "USER_DEFINED"},
+            {**_ge("GE3"), "wanOverlay": "AUTO_DISCOVERED", "disabled": True},
+            {**_ge("GE4"), "wanOverlay": "DISABLED"},
+            _ge("GE5"),
+        ]
+    )
+    assert overlay_interfaces(settings) == {"ge1", "ge2"}
 
 
 def test_a_set_the_view_drops_keeps_its_stored_members() -> None:

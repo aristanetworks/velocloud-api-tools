@@ -5,7 +5,7 @@ from typing import Final
 
 from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.segment_ids import interface_segment
+from pyvelo.engine.segment_ids import has_wan_overlay, interface_segment
 from pyvelo.engine.validate import PORT, Sets
 
 MODELS: Final = "models"
@@ -91,6 +91,15 @@ def _segment_ids(rows: list[dict[str, Json]], key: str) -> dict[str | int, set[i
         if isinstance(name, (str, int)) and segment is not None:
             found.setdefault(name, set()).add(segment)
     return found
+
+
+def overlay_interfaces(settings: Json) -> frozenset[str]:
+    """The lower-cased names of the routed interfaces with WAN overlay."""
+    return frozenset(
+        name.lower()
+        for row in _rows(settings, ROUTED)
+        if has_wan_overlay(row) and isinstance(name := row.get("name"), str)
+    )
 
 
 def interface_segments(settings: Json) -> Mapping[str, frozenset[int]]:

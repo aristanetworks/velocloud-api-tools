@@ -19,7 +19,14 @@ from pyvelo.engine.effective_base import (
 from pyvelo.engine.effective_bgp import AGGREGATION, BGP, bgp, route_maps
 from pyvelo.engine.effective_comparison import project
 from pyvelo.engine.effective_routed import SUBS, matched_block, routed
-from pyvelo.engine.inventory import LAN, MODELS, ROUTED, block_view, interface_segments
+from pyvelo.engine.inventory import (
+    LAN,
+    MODELS,
+    ROUTED,
+    block_view,
+    interface_segments,
+    overlay_interfaces,
+)
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -34,7 +41,15 @@ from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Field, List, Node, Object
 from pyvelo.engine.segment_ids import entry_segment
-from pyvelo.engine.validate import Located, Member, SetKey, Sets, located, provided
+from pyvelo.engine.validate import (
+    OVERLAY_SET,
+    Located,
+    Member,
+    SetKey,
+    Sets,
+    located,
+    provided,
+)
 
 _SCOPE = Scope("edge", "deviceSettings")
 _PROFILE = Scope("profile", "deviceSettings")
@@ -427,6 +442,7 @@ def edge_sets(
         **kept,
         **{k: v for k, v in seen.items() if k[0] in VIEWED},
         **{k: frozenset(v) for k, v in by_segment.items()},
+        (OVERLAY_SET, None): overlay_interfaces(view) & interfaces,
     }
 
 

@@ -75,6 +75,8 @@ _UUID: Final = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
 type Sets = Mapping[SetKey, frozenset[Member]]
+OVERLAY_SET: Final = "wan_overlay_interface"
+_RULE_MODULES: Final = ("QOS", "firewall")
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
@@ -234,6 +236,18 @@ class _Pending:
     segment: int | None
     in_use: bool = True
     unbound: bool = False
+
+
+def _overlay_named(pending: _Pending, number: int) -> Violation:
+    data: dict[str, Json] = {
+        "value": pending.value,
+        "segment": number,
+        "why": (
+            f"{pending.value} has WAN overlay, so only the global segment's rules "
+            f"may name it. Choose an interface that serves segment {number}."
+        ),
+    }
+    return Violation(_path(pending.trail), "wan_overlay_interface_global_only", data)
 
 
 @dataclass(frozen=True, slots=True)
@@ -992,12 +1006,21 @@ class _Walk:
             if segment is not None:
                 for member in members:
                     membership.setdefault((key, member), set()).add(segment)
+        overlay = (
+            sets.get((OVERLAY_SET, None), frozenset())
+            if self.scope.module in _RULE_MODULES
+            else frozenset()
+        )
         found: list[Violation] = []
         for pending in self.pending:
             number = pending.segment
             refers = pending.refers
             member = _member(pending.value)
             if not refers.per_segment or number is None or member is None:
+                continue
+            if member in overlay:
+                if refers.segment_at is None and number != 0:
+                    found.append(_overlay_named(pending, number))
                 continue
             segments = membership.get((refers.set, member))
             if not segments or number in segments:
