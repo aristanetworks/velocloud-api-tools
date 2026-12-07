@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final
 
 import pytest
@@ -10,6 +11,7 @@ from pyvelo.engine.objects import (
     ObjectUnit,
     object_step,
     plan_objects,
+    segment_named,
     stored_objects,
     stored_rows,
 )
@@ -466,3 +468,13 @@ def test_a_cleared_description_is_sent_as_null() -> None:
             "data": {"isPrivate": False},
         },
     )
+
+
+def test_a_segment_object_with_a_text_id_matches_its_entry() -> None:
+    text = _row(9, GUEST, "Guest", {"segmentId": "1"}, type="REGULAR")
+    document: Json = {"segments": {"Guest2": {"segmentId": 1}}}
+    plan = _plan({"segments": [text]}, document)
+    assert {f.path.steps[1] for f in plan.findings} == {ItemStep("Guest")}
+    unit = _only(_plan({"segments": [_segment(9, GUEST, "Guest", 1)]}, document))
+    texted = replace(unit, stored=text)
+    assert segment_named(texted) == segment_named(unit) != ()

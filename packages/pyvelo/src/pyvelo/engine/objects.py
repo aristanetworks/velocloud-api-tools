@@ -14,7 +14,6 @@ from pyvelo.engine.json import (
     copy_json,
     is_dict,
     is_list,
-    whole,
 )
 from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
 from pyvelo.engine.order import Job
@@ -36,6 +35,7 @@ from pyvelo.engine.schema import (
     SchemaError,
     schema_of,
 )
+from pyvelo.engine.segment_ids import segment_of
 
 type Family = Literal["service", "object_group", "segment"]
 
@@ -297,12 +297,11 @@ def _by_number(entry: Json, name: str, stored: Json, names: set[str]) -> Json:
     if not is_dict(entry) or name in names or "_was" in entry or "logicalId" in entry:
         return entry
     data = entry.get("data")
-    number = data.get("segmentId") if is_dict(data) else None
-    if number is None:
+    number = segment_of(data)
+    if not isinstance(number, int):
         return entry
     for row in _rows(stored, ("segments",)):
-        held = row.get("data")
-        if is_dict(held) and held.get("segmentId") == number:
+        if segment_of(row.get("data")) == number:
             return {**entry, "logicalId": _logical_id(row)}
     return entry
 
@@ -781,8 +780,8 @@ def _object_job(
 def segment_named(unit: ObjectUnit) -> tuple[SegmentNamed, ...]:
     """The fact a segment rename ends, as every configuration holding it reads it."""
     data = unit.stored.get("data") if is_dict(unit.stored) else None
-    number = whole(data.get("segmentId")) if is_dict(data) else None
-    if unit.kind != "segments" or number is None or _renamed(unit) is None:
+    number = segment_of(data)
+    if unit.kind != "segments" or not isinstance(number, int) or _renamed(unit) is None:
         return ()
     return (SegmentNamed(number),)
 

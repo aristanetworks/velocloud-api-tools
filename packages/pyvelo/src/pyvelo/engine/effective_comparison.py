@@ -2,7 +2,8 @@
 
 from collections.abc import Mapping
 
-from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
+from pyvelo.engine.json import Json, is_dict, is_list, same_json
+from pyvelo.engine.segment_ids import segment_of
 
 _DNS = "deviceSettings:dns:"
 _AUTH = "deviceSettings:authentication"
@@ -91,12 +92,12 @@ def _auth(
     segments: list[dict[str, Json]],
 ) -> None:
     auth = segment.get("authentication")
-    number = _metadata(segment).get("segmentId")
+    number = segment_of(_metadata(segment))
     if "authentication" in own:
         local = _metadata(own).get("segmentLogicalId")
         if local is None and number is not None:
             for row in _objects(edge_refs.get(_SEGMENT)):
-                if same_json(_data(row).get("segmentId", ABSENT), number):
+                if segment_of(_data(row)) == number:
                     local = row.get("logicalId")
         row = next(
             (
@@ -117,12 +118,12 @@ def _auth(
     for row in _objects(edge_refs.get(_AUTH, profile_refs.get(_AUTH))):
         object_id = row.get("segmentObjectId")
         associated = [
-            _data(binding).get("segmentId")
+            segment_of(_data(binding))
             for binding in segments
             if object_id is not None
             and same_json(binding.get("enterpriseObjectId"), object_id)
         ]
-        if number is None or (associated and same_json(number, associated[-1])):
+        if number is None or (associated and number == associated[-1]):
             auth.update(_service(row))
 
 
@@ -173,23 +174,15 @@ def _expand_segments(
 
     for segment in _objects(service_targets):
         metadata = _metadata(segment)
-        number = metadata.get("segmentId", ABSENT)
+        number = segment_of(metadata)
         if merged and bindings and metadata:
             binding = next(
-                (
-                    row
-                    for row in bindings
-                    if same_json(_data(row).get("segmentId", ABSENT), number)
-                ),
+                (row for row in bindings if segment_of(_data(row)) == number),
                 {},
             )
             metadata["serviceVlan"] = _data(binding).get("serviceVlan")
         own = next(
-            (
-                row
-                for row in own_segments
-                if same_json(_metadata(row).get("segmentId", ABSENT), number)
-            ),
+            (row for row in own_segments if segment_of(_metadata(row)) == number),
             {},
         )
         if merged:

@@ -130,6 +130,7 @@ from pyvelo.engine.secrets import (
     reference_key,
     reference_keys,
 )
+from pyvelo.engine.segment_ids import entry_segment, segment_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -1974,12 +1975,11 @@ def _released(planned: SavePlan) -> tuple[frozenset[int], frozenset[int]]:
     return frozenset(configurations), frozenset(edges)
 
 
-def _holds_segment(part: _Part, number: Json) -> bool:
+def _holds_segment(part: _Part, number: int | None) -> bool:
     for unit in part.units.values():
         entries = unit.raw.get("segments") if is_dict(unit.raw) else None
         for entry in entries if is_list(entries) else []:
-            held = entry.get("segment") if is_dict(entry) else None
-            if is_dict(held) and held.get("segmentId") == number:
+            if number is not None and entry_segment(entry) == number:
                 return True
     return False
 
@@ -2036,8 +2036,8 @@ async def _in_use(client: VcoClientProtocol, planned: SavePlan) -> tuple[Finding
                 ),
                 None,
             )
-            data = row.get("data") if is_dict(row) else None
-            number = data.get("segmentId") if is_dict(data) else None
+            number = segment_of(row.get("data") if is_dict(row) else None)
+            number = number if isinstance(number, int) else None
             freed = sum(
                 1
                 for config, part in parts.items()
