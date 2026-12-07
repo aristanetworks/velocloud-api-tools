@@ -611,26 +611,6 @@ def _fold(name: str) -> str:
     return "".join(char for char in name.casefold() if char.isalnum())
 
 
-def close_names(name: str, names: Iterable[str]) -> tuple[str, ...]:
-    wanted = _fold(name)
-    return tuple(
-        sorted(
-            {
-                other
-                for other in names
-                if other != name
-                and (
-                    (folded := _fold(other)) == wanted
-                    or (
-                        len(wanted) >= _CLOSE_LENGTH
-                        and _distance(wanted, folded) <= _CLOSE_DISTANCE
-                    )
-                )
-            }
-        )
-    )
-
-
 def _deletions(text: str, depth: int) -> set[str]:
     found = {text}
     edge = {text}
@@ -976,12 +956,6 @@ def holding(
     if found or not by_alt:
         return tuple(found)
     return tuple(_by_scalar(place, items, key, alt_of, scope))
-
-
-def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -> str:
-    return _selector(
-        place, items, index, scope, lambda text: selection(place, items, text, scope)
-    )
 
 
 def _selector(

@@ -243,19 +243,6 @@ def parse_owned(text: str, root: Object, layer: Layer | None = None) -> OwnedPat
     return pattern
 
 
-def parse_reset(text: str, root: Object) -> OwnedPattern:
-    """A pattern of fields to reset; items and lists need the record's applied state."""
-    path, pattern = _pattern(text, root)
-    ends = _ends(root, path)
-    if (
-        not _end_fields(root, path)
-        or not ends
-        or any(isinstance(end, List | Map) for end in ends)
-    ):
-        raise DocumentError(path, "reset_place", {"at": text})
-    return pattern
-
-
 def _pattern_path(pattern: OwnedPattern) -> Path:
     return Path(
         tuple(AtStep(0) if isinstance(s, AnyItem) else s for s in pattern.steps)

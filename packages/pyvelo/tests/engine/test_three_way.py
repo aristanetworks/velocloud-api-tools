@@ -48,13 +48,14 @@ from pyvelo.engine.json import (
     is_dict,
 )
 from pyvelo.engine.normalize import default_of, own_order
-from pyvelo.engine.owned import OwnedPlace, parse_reset
+from pyvelo.engine.owned import OwnedPlace
 from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.records import PROFILE_NEEDED
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import StatedPlaces, stated
+from resets import parse_reset
 
 from .document_names import is_segment_entry, names_of
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos

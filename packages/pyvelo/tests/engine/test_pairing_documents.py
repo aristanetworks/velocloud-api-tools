@@ -1,7 +1,8 @@
 from typing import TYPE_CHECKING, cast
 
+from pairing_oracles import close_names
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
-from pyvelo.engine.pairing import close_names, pair_document, select, select_all
+from pyvelo.engine.pairing import pair_document, select, select_all
 from pyvelo.engine.places import Place, field_place, root_place
 from pyvelo.engine.schema import List, Object, Whole, schema_of
 

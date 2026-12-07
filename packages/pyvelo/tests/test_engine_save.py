@@ -59,7 +59,6 @@ from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
 from pyvelo.engine.draft import UnitKey
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.owned import parse_reset
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.roles import RoleKey
@@ -67,6 +66,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items as items_of
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG, QOS_ID
+from resets import parse_reset
 from segment_helpers import (
     GLOBAL,
     GUEST,

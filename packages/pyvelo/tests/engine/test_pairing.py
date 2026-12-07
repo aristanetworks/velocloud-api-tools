@@ -5,6 +5,7 @@ from typing import Annotated, cast
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pairing_oracles import close_names, selector_of
 from pydantic import MISSING, BaseModel
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import (
@@ -21,7 +22,6 @@ from pyvelo.engine.pairing import (
     ListKeys,
     Matching,
     alt_of,
-    close_names,
     holding,
     index_of,
     item_step,
@@ -30,7 +30,6 @@ from pyvelo.engine.pairing import (
     read_attr,
     select,
     selection,
-    selector_of,
 )
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
