@@ -336,6 +336,24 @@ def test_an_unbound_parent_uses_the_global_segments_ospf_areas(
         assert "segmentId -1" in str(finding.data["why"])
 
 
+@pytest.mark.parametrize(("area", "broken"), [(1, False), (2, True)])
+def test_an_unbound_parent_may_enable_ospf_with_a_global_area(
+    area: int, *, broken: bool
+) -> None:
+    edits: Mapping[str, Json] = {
+        DS: {"routed_interfaces": {"GE1": {"ospf": {"enabled": True, "area": [area]}}}}
+    }
+    plan = _global_ospf_plan({"enabled": False, "area": [1]}, edits, -1)
+    refused = refusals(plan.findings)
+    assert "ospf_area_known" not in {f.rule for f in plan.findings}
+    if broken:
+        (found,) = refused
+        assert found.rule == "reference_unknown"
+        assert "segmentId -1" in str(found.data["why"])
+    else:
+        assert not refused
+
+
 def test_a_missing_routed_segment_id_reads_as_the_global_segment() -> None:
     edits: Mapping[str, Json] = {
         DS: {"routed_interfaces": {"GE1": {"ospf": {"enabled": True, "area": [1]}}}}
