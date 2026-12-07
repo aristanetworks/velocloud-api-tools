@@ -31,6 +31,7 @@ from pyvelo.engine.roles import (
     removed_with,
 )
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
+from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.validate import Member, SetKey, located, provided
 from segment_helpers import (
     GLOBAL,
@@ -413,6 +414,15 @@ def _template_qos(draw: st.DrawFn) -> tuple[Json, Json]:
     return picked(), picked()
 
 
+def _segments_on(
+    raws: Mapping[str, Json], pending: Mapping[str, tuple[Edit, ...]]
+) -> frozenset[int]:
+    if DS not in raws:
+        return frozenset(SEGMENTS)
+    scope = Scope("profile", DS)
+    return segment_numbers(apply(root_of(DS), pending.get(DS, ()), raws[DS], scope))
+
+
 @st.composite
 def cases(draw: st.DrawFn) -> Case:
     selected = draw(st.integers(0, 3)) == 0
@@ -461,7 +471,12 @@ def cases(draw: st.DrawFn) -> Case:
             pending[module] = found
     stored = [k for k in ALL_KEYS if draw(st.booleans())]
     removed = [k for k in stored if draw(st.booleans())]
-    added = [k for k in ALL_KEYS if k not in stored and draw(st.booleans())]
+    on = _segments_on(raws, pending)
+    added = [
+        k
+        for k in ALL_KEYS
+        if k not in stored and k.segment_id in on and draw(st.booleans())
+    ]
     roles = (
         *(RoleEdit(k, _entry(k), None) for k in removed),
         *(RoleEdit(k, None, _entry(k)) for k in added),
@@ -599,9 +614,7 @@ def _left(case: Case, last: SimState) -> Case:
 
 
 def _refused_as_invalid(case: Case, plan: Plan) -> bool:
-    other = any(
-        found.rule not in {"cycle", "reference_unknown"} for found in plan.findings
-    )
+    other = any(found.rule != "cycle" for found in plan.findings)
     return other and precondition(case) is not None
 
 
@@ -631,7 +644,7 @@ def test_a_refused_cycle_names_only_edits_that_are_not_ready(case: Case) -> None
         reject()
     left = _left(case, _states(case, plan)[-1])
     again = schedule(left.pending, left.roles, left.state)
-    assert {found.rule for found in plan.findings} <= {"cycle", "reference_unknown"}
+    assert {found.rule for found in plan.findings} <= {"cycle"}
     assert again.rounds == ()
     assert bool(again.findings) == bool(plan.findings)
     assert bool(left.pending or left.roles) == bool(plan.findings)
