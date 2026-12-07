@@ -807,3 +807,30 @@ def ospf_area_known(settings: Json, profile: Json) -> Broken:
                 )
             )
     return tuple(found)
+
+
+def edge_nat_needs_profile_nat(settings: Json, profile: Json) -> Broken:
+    if not is_dict(profile):
+        return ()
+    without = {
+        number
+        for segment in _rows(profile, "segments")
+        if (number := entry_segment(segment)) is not None and "nat" not in segment
+    }
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for segment in _rows(settings, "segments"):
+        number = entry_segment(segment)
+        nat = segment.get("nat")
+        if (
+            number not in without
+            or not is_dict(nat)
+            or not any(key in nat for key in ("rules", "dualRules", "lanSideNat"))
+        ):
+            continue
+        why = (
+            f"The edge's NAT rules in segment {number} will not run because the "
+            "profile segment holds no NAT section. Give the profile segment an "
+            "empty NAT section, as the VCO UI does."
+        )
+        found.append(("edge_nat_needs_profile_nat", {"segment": number, "why": why}))
+    return tuple(found)

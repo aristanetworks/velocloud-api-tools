@@ -591,6 +591,7 @@ COMPOSED_EDGE_CHECKS: tuple[Callable[[Json], checks.Broken], ...] = (
 )
 COMPOSED_PROFILE_CHECKS: tuple[Callable[[Json, Json], checks.Broken], ...] = (
     checks.ospf_area_known,
+    checks.edge_nat_needs_profile_nat,
 )
 COMPOSED_FIREWALL_CHECKS: tuple[Callable[[Json, Json], checks.Broken], ...] = (
     checks.one_to_one_nat_needs_wan_overlay,

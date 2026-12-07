@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from typing import Final
 
 import pytest
-from pyvelo.engine import schema
+from pyvelo.engine import checks, schema
 from pyvelo.engine.checks import Broken
 from pyvelo.engine.configuration import (
     Prepared,
@@ -416,3 +416,65 @@ def test_an_unknown_area_on_an_unbound_parent_names_the_global_segment() -> None
     (found,) = (f for f in plan.findings if f.rule == "reference_unknown")
     assert "global segment" in str(found.data["why"])
     assert "segmentId -1" in str(found.data["why"])
+
+
+NAT_RULE: Final[Json] = {
+    "type": "source",
+    "insideCidrIp": "10.0.0.1",
+    "insideCidrPrefix": 32,
+    "insideNetmask": "255.255.255.255",
+    "outsideCidrIp": "192.0.2.1",
+    "outsideCidrPrefix": 32,
+    "outsideNetmask": "255.255.255.255",
+}
+
+
+def _nat_segment(**held: Json) -> Json:
+    return {"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}, **held}
+
+
+def _edge_nat_findings(
+    stored: Json, document: Json, profile_nat: Json | None
+) -> list[tuple[str, str, Json]]:
+    held: dict[str, Json] = {} if profile_nat is None else {"nat": profile_nat}
+    profile: Json = {"segments": [_nat_segment(**held)]}
+    plan = plan_configuration(
+        "edge",
+        EDGE,
+        _units(stored),
+        {DS: document},
+        Facts(),
+        Context(),
+        profile={DS: profile},
+    )
+    return [
+        (f.rule, f.severity, f.data["segment"])
+        for f in plan.findings
+        if f.rule == "edge_nat_needs_profile_nat"
+    ]
+
+
+def test_new_edge_nat_under_a_profile_segment_without_nat_is_refused() -> None:
+    document: Json = {"segments": {"S0": {"nat": {"rules": [NAT_RULE]}}}}
+    found = _edge_nat_findings({"segments": [_nat_segment()]}, document, None)
+    assert found == [("edge_nat_needs_profile_nat", "refusal", 0)]
+
+
+def test_stored_edge_nat_under_a_profile_segment_without_nat_warns() -> None:
+    stored: Json = {
+        "segments": [_nat_segment(nat={"override": True, "rules": [NAT_RULE]})]
+    }
+    found = _edge_nat_findings(stored, {}, None)
+    assert found == [("edge_nat_needs_profile_nat", "warning", 0)]
+
+
+def test_edge_nat_under_an_empty_profile_nat_is_not_judged() -> None:
+    document: Json = {"segments": {"S0": {"nat": {"rules": [NAT_RULE]}}}}
+    empty: Json = {"rules": [], "dualRules": []}
+    found = _edge_nat_findings({"segments": [_nat_segment()]}, document, empty)
+    assert found == []
+
+
+def test_edge_nat_is_not_judged_without_the_profile() -> None:
+    settings: Json = {"segments": [_nat_segment(nat={"rules": [NAT_RULE]})]}
+    assert checks.edge_nat_needs_profile_nat(settings, None) == ()
