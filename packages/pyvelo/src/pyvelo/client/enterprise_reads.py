@@ -168,6 +168,10 @@ def _unread_usage(objects: ObjectPlan) -> tuple[Finding, ...]:
     )
 
 
+def _modules(configurations: Mapping[ModuleTarget, Mapping[str, Json]]) -> set[str]:
+    return {m for documents in configurations.values() for m in documents}
+
+
 async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
     client: VcoClientProtocol,
     enterprise_id: int | None,
@@ -197,7 +201,11 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         None
         if objects is None
         else stored_objects(
-            await read_objects(client, enterprise_id, kinds_to_read(objects, before))
+            await read_objects(
+                client,
+                enterprise_id,
+                kinds_to_read(objects, before, modules=_modules(configurations)),
+            )
         )
     )
     create_plan = None

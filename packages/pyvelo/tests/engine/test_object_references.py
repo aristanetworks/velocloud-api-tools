@@ -32,6 +32,7 @@ from pyvelo.engine.requires import (
     ObjectKnown,
     SetMember,
     jobs_of,
+    object_kinds_of,
     references,
 )
 from pyvelo.engine.schedule import SimState
@@ -526,3 +527,17 @@ def test_a_firewall_rule_naming_a_security_service_group_points_at_it() -> None:
 def test_a_firewall_rule_with_no_security_service_group_points_at_nothing() -> None:
     data = _data(_group_rule(None))
     assert _security_groups(data) == []
+
+
+def test_the_object_kinds_a_module_can_reference() -> None:
+    assert object_kinds_of("firewall") == {
+        "object_groups.address",
+        "object_groups.port",
+        "security_objects.service_group",
+    }
+    assert object_kinds_of("deviceSettings") == {
+        "services.dns",
+        "services.netflowCollector",
+        "services.netflowFilter",
+        "services.prefixTag",
+    }

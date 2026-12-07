@@ -57,9 +57,11 @@ from pyvelo.engine.schema import (
     MODULE_ROOTS,
     List,
     Map,
+    Node,
     Object,
     Tuple,
     also_changed_by,
+    any_below,
     fields_reaching,
     reaches,
 )
@@ -821,6 +823,24 @@ def marks(
     layer: Layer,
 ) -> Footprint[Fact]:
     return read_marks(module, data, config, facts, layer)[0]
+
+
+@functools.cache
+def object_kinds_of(module: str) -> frozenset[str]:
+    """The enterprise object kinds other than segments that *module* can name."""
+    found: set[str] = set()
+
+    def collect(node: Node) -> bool:
+        if isinstance(node, Object):
+            found.update(
+                kind
+                for f in node.fields
+                if (kind := row_kind(f) or named_kind(f)) is not None
+            )
+        return False
+
+    _ = any_below(root_of(module), collect)
+    return frozenset(found - {"segments"})
 
 
 @functools.cache

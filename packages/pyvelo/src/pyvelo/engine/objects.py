@@ -21,7 +21,13 @@ from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.records import Context, DocumentError
-from pyvelo.engine.requires import Fact, NameFree, ObjectKnown, SegmentNamed
+from pyvelo.engine.requires import (
+    Fact,
+    NameFree,
+    ObjectKnown,
+    SegmentNamed,
+    object_kinds_of,
+)
 from pyvelo.engine.schema import (
     OBJECTS_ROOT,
     List,
@@ -572,9 +578,11 @@ def named_kinds(document: Json) -> frozenset[str]:
     return frozenset(found & OBJECT_KINDS.keys())
 
 
-def kinds_to_read(*documents: Json) -> frozenset[str]:
-    """The kinds a save of *documents* reads: every writable kind and each named one."""
-    named = frozenset().union(*(named_kinds(d) for d in documents))
+def kinds_to_read(*documents: Json, modules: Iterable[str] = ()) -> frozenset[str]:
+    """The kinds a save reads: the writable ones and those named or *modules* name."""
+    named = frozenset().union(
+        *(named_kinds(d) for d in documents), *(object_kinds_of(m) for m in modules)
+    )
     return frozenset(
         kind for kind, held in OBJECT_KINDS.items() if held.writable or kind in named
     )
