@@ -42,6 +42,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    built_rule,
     qos,
     rules_of,
     rules_place,
@@ -228,6 +229,49 @@ def test_a_place_the_item_has_is_no_change() -> None:
     assert (
         target(QOS, nest(RULES, {"Mail": {"_position": {"after": "Web"}}}), stored)
         is stored
+    )
+
+
+def _stored_with_an_invalid_web() -> Json:
+    web = built_rule({"name": "Web", "match": {"appid": 5}})
+    match = web["match"]
+    assert is_dict(match)
+    match["dport_low"] = "x"
+    return qos(web)
+
+
+def test_an_item_added_above_a_stored_invalid_item_keeps_its_error_tolerated() -> None:
+    doc = nest(
+        RULES, {"Mail": {"_op": "add", "_position": {"before": "Web"}, **body()}}
+    )
+    value = target(QOS, doc, _stored_with_an_invalid_web(), ctx=Context(PROFILE_QOS))
+    assert names_of(value) == ["Mail", "Web"]
+
+
+def test_an_added_item_with_its_own_invalid_value_is_still_refused_beside_a_stored_one() -> (  # noqa: E501 (a test's name)
+    None
+):
+    mail: dict[str, Json] = {
+        "_op": "add",
+        "_position": {"after": "Web"},
+        **body(match={"dport_low": "y"}),
+    }
+    error = refused(
+        QOS,
+        nest(RULES, {"Mail": mail}),
+        _stored_with_an_invalid_web(),
+        ctx=Context(PROFILE_QOS),
+    )
+    assert error.rule == "invalid"
+    assert error.path == Path(
+        (
+            FieldStep("segments"),
+            AtStep(0),
+            FieldStep("rules"),
+            AtStep(1),
+            FieldStep("match"),
+            FieldStep("dport_low"),
+        )
     )
 
 

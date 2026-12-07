@@ -124,6 +124,7 @@ from pyvelo.engine.places import (
     item_place,
     kind_change,
     root_place,
+    tuple_place,
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
@@ -655,15 +656,63 @@ def _loc_path(root: Object, loc: Sequence[str | int]) -> Path:
     return Path(tuple(steps))
 
 
-def check_valid(
-    root: Object, value: Json, stored: Json, layer: Literal["edge", "profile"] | None
-) -> None:
-    errors = check_value(root, unreferenced(value), layer)
+def _carried(
+    root: Object, loc: Sequence[str | int], stored: Json, value: Json, scope: Scope
+) -> tuple[str | int, ...] | None:
+    """*loc* of a stored error moved to its item's place in *value*; None if gone."""
+    place = root_place(root)
+    a, b = stored, value
+    out: list[str | int] = []
+    for part in loc:
+        chosen = place_variant(place, a)
+        if chosen is None:
+            out.append(part)
+            continue
+        match chosen.node, part:
+            case Object() as obj, str() if (
+                is_dict(a) and is_dict(b) and (found := obj.by_key(part)) is not None
+            ):
+                place = field_place(chosen, found)
+                a, b = a.get(found.wire), b.get(found.wire)
+            case List(), int() if is_list(a) and is_list(b) and 0 <= part < len(a):
+                matching = pair_items(chosen, a, b, scope)
+                paired = next((j for i, j in matching.pairs if i == part), None)
+                if paired is None:
+                    return None
+                place, a, b = item_place(chosen, AtStep(part)), a[part], b[paired]
+                out.append(paired)
+                continue
+            case Tuple(items), int() if (
+                is_list(a) and is_list(b) and part < min(len(items), len(a), len(b))
+            ):
+                place, a, b = tuple_place(chosen, part), a[part], b[part]
+            case Map(), _ if is_dict(a) and is_dict(b) and str(part) in a:
+                if str(part) not in b:
+                    return None
+                place, a, b = entry_place(chosen, part), a[str(part)], b[str(part)]
+            case _:
+                pass
+        out.append(part)
+    return tuple(out)
+
+
+def check_valid(root: Object, value: Json, stored: Json, scope: Scope) -> None:
+    errors = check_value(root, unreferenced(value), scope.layer)
     if not errors:
         return
-    known = set(check_value(root, stored, layer))
+    stored_errors = check_value(root, stored, scope.layer)
+    known = set(stored_errors)
+    moved: set[tuple[tuple[str | int, ...], str]] | None = None
     for loc, kind_of in errors:
-        if (loc, kind_of) not in known:
+        if (loc, kind_of) in known:
+            continue
+        if moved is None:
+            moved = {
+                (carried, kind)
+                for at, kind in stored_errors
+                if (carried := _carried(root, at, stored, value, scope)) is not None
+            }
+        if (loc, kind_of) not in moved:
             raise DocumentError(_loc_path(root, loc), "invalid", {"type": kind_of})
 
 
