@@ -8,9 +8,9 @@ from typing import Literal
 from pyvelo.client.engine_save import Loaded
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.config.resolver import ResolverRegistry
-from pyvelo.engine.configuration import Unit
+from pyvelo.engine.configuration import Unit, edge_profile
 from pyvelo.engine.facts import Facts
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Absent, Json
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS
 from pyvelo.engine.secrets import HeldSecrets
@@ -75,11 +75,13 @@ class ConfigState:
         if unit is None or module not in MODULE_ROOTS:
             raise LookupError(f"the configuration has no {module} module")
         held = None if self.profile_units is None else self.profile_units.get(module)
+        model = self.facts.models.get(self.configuration_id)
+        profile = None if held is None else edge_profile(module, held.raw, model)
         return view(
             MODULE_ROOTS[module],
             unit.raw,
             layer=self.layer,
-            profile=None if held is None else held.raw,
+            profile=None if isinstance(profile, Absent) else profile,
         )
 
     def with_document(self, module: str, document: Json) -> "ConfigState":

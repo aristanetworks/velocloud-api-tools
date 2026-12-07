@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from engine_save_support import EDGE_CONFIG, EDGE_ID, world
+from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.client.schemas.edge import (
     CompositeDeviceSettingsModule,
     EdgeConfigurationModulesResult,
@@ -10,9 +11,12 @@ from pyvelo.client.schemas.edge import (
 from pyvelo.config import build_default_pipeline
 from pyvelo.engine.diff import Add, Remove, Set
 from pyvelo.engine.effective import compare_effective, effective
+from pyvelo.engine.inventory import block_view
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.views import view as real_view
 from pyvelo.testing import MockVcoClient, make_module_json
+from refs_helpers import CONFIG
 
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
@@ -78,6 +82,39 @@ async def test_compare_effective_reads_the_stack_and_the_composed_once() -> None
     )
     assert isinstance(edits, tuple)
     assert edits == expected
+
+
+async def test_a_view_of_an_edge_sees_its_model_block_as_reading_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = stocked()
+    (profile_id,) = [
+        key
+        for key, row in client.store.rows.items()
+        if row.get("name") == "deviceSettings" and row.get("configurationId") == CONFIG
+    ]
+    data = client.store.rows[profile_id]["data"]
+    data["routedInterfaces"] = [{"name": "ROOT", "segmentId": -1}]
+    data["models"] = {
+        families.block_key("edge520"): {
+            "routedInterfaces": [{"name": "GE3", "segmentId": -1, "override": False}],
+            "lan": {"interfaces": [], "networks": []},
+        }
+    }
+    state = await build_default_pipeline(client).load(EDGE_ID)
+    seen: dict[str, Any] = {}
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return real_view(*args, **kwargs)
+
+    monkeypatch.setattr("pyvelo.config.state.view", spy)
+    _ = state.view("deviceSettings")
+    assert state.profile_units is not None
+    model = state.facts.models.get(state.configuration_id)
+    assert seen["profile"] == block_view(
+        state.profile_units["deviceSettings"].raw, model
+    )
 
 
 async def test_compare_effective_of_an_unknown_edge_is_refused_naming_it() -> None:

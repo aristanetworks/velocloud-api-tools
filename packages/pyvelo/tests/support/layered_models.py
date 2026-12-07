@@ -7,18 +7,21 @@ They are for the tests of the layer machinery.
 ``pyvelo`` only.
 """
 
+import uuid
 from typing import Annotated
 
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import (
     Additive,
+    Alias,
     Authority,
     Default,
     EdgeOnly,
     Inheritable,
     KeyField,
     Layered,
+    NewItemId,
     ProfileOnly,
     ServerOwned,
     Unconverted,
@@ -26,7 +29,7 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.layers import L
-from pyvelo.engine.annotations import Flag, Layering, Member, Presence
+from pyvelo.engine.annotations import Flag, LayerFlag, Layering, Member, Presence
 
 PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
@@ -58,6 +61,13 @@ class Rule(VcoModel):
     name: str
     action: str = "allow"
     rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING
+
+
+class Inheriting(VcoModel):
+    name: str
+    override: Annotated[bool, Layering("edge_only"), LayerFlag(shown=True)] = False
+    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
+    note: str = ""
 
 
 class Seg(Layered[L]):
@@ -109,6 +119,10 @@ class Mod(Layered[L]):
     edge_note: EdgeOnly[str] = kind_default("")
     profile_note: ProfileOnly[str] = kind_default("")
     legacy: Unconverted[list[int]] = kind_default(factory=list)
+
+
+class Holder(VcoModel):
+    items: Annotated[list[Inheriting], KeyField("name")] = Field(default_factory=list)
 
 
 def mod_json(**keys: object) -> dict[str, object]:
