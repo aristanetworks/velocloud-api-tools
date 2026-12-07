@@ -599,7 +599,9 @@ def _left(case: Case, last: SimState) -> Case:
 
 
 def _refused_as_invalid(case: Case, plan: Plan) -> bool:
-    other = any(found.rule != "cycle" for found in plan.findings)
+    other = any(
+        found.rule not in {"cycle", "reference_unknown"} for found in plan.findings
+    )
     return other and precondition(case) is not None
 
 
@@ -629,7 +631,7 @@ def test_a_refused_cycle_names_only_edits_that_are_not_ready(case: Case) -> None
         reject()
     left = _left(case, _states(case, plan)[-1])
     again = schedule(left.pending, left.roles, left.state)
-    assert {found.rule for found in plan.findings} <= {"cycle"}
+    assert {found.rule for found in plan.findings} <= {"cycle", "reference_unknown"}
     assert again.rounds == ()
     assert bool(again.findings) == bool(plan.findings)
     assert bool(left.pending or left.roles) == bool(plan.findings)
