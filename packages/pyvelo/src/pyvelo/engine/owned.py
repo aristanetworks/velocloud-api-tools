@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from pyvelo.engine import layers
+from pyvelo.engine.grammar import FORM
 from pyvelo.engine.json import (
     Json,
     is_dict,
@@ -93,6 +94,10 @@ def step_name(step: Step) -> str:
 
 
 def nest(path: Path, document: Json) -> Json:
+    if path.steps and is_dict(document) and FORM in document:
+        body = {k: v for k, v in document.items() if k != FORM}
+        nested = nest(path, body)
+        return {FORM: document[FORM], **nested} if is_dict(nested) else nested
     nested: Json = document
     for step in reversed(path.steps):
         nested = {step_name(step): nested}
@@ -119,7 +124,10 @@ def configuration_documents(document: Json) -> dict[str, Json]:
         raise DocumentError(Path(), "not_json")
     vco_names = set(MODULE_NAMES.values())
     split: dict[str, Json] = {}
+    form = {FORM: document[FORM]} if FORM in document else {}
     for key, value in document.items():
+        if key == FORM:
+            continue
         here = Path((FieldStep(key),))
         module = MODULE_NAMES.get(key, key)
         if module not in vco_names:
@@ -128,7 +136,7 @@ def configuration_documents(document: Json) -> dict[str, Json]:
             raise DocumentError(here, "duplicate")
         if not is_dict(value):
             raise DocumentError(here, "not_json")
-        split[module] = value
+        split[module] = {**form, **value}
     return split
 
 

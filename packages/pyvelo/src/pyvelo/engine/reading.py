@@ -10,6 +10,7 @@ from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
 )
+from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.grammar import (
     exactly,
     is_exact,
@@ -874,18 +875,21 @@ class Reader:
             return None
         if layers.refused_at(there, self.scope) is not None:
             return None
-        if self.scope.layer == "edge" and (
-            layers.group_of(within.obj, named) is not None
-            or layers.kind(named) == "inheritable"
-        ):
-            value = self.unstated(within, named, there.path, stated, owned=True)
-        else:
-            value = layers.removal_reset(named, there.path)
-            if isinstance(value, Absent):
-                value = default_of(named, self.scope)
-            if isinstance(value, Absent):
-                self.notes.append(Note(there.path, "released"))
-        return None if isinstance(value, Absent) else parse_at(there, value, self.scope)
+        found = fallback(within.obj, named, there.path, self.scope)
+        match found.kind:
+            case "inherit":
+                value = self.unstated(within, named, there.path, stated, owned=True)
+                if isinstance(value, Absent):
+                    return None
+                return parse_at(there, value, self.scope)
+            case "value":
+                return parse_at(there, found.value, self.scope)
+            case "none":
+                _ = layers.removal_reset(named, there.path)
+            case "absent":
+                pass
+        self.notes.append(Note(there.path, "released"))
+        return None
 
     def unstated(
         self,

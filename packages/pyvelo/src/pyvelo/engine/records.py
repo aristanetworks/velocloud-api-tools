@@ -59,6 +59,7 @@ type DocumentRule = Literal[
     "item_incomplete",
     "vco_generated",
     "reference_not_secret",
+    "form_unknown",
     "literal_secret",
     "profile_needed",
 ]

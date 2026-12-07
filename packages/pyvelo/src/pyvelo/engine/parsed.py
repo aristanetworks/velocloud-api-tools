@@ -161,8 +161,12 @@ type Statement = (
 )
 
 
+type Form = Literal["patch", "complete"]
+
+
 @dataclass(frozen=True, slots=True)
 class Parsed:
     root: Object
     scope: Scope | None
     body: Fields
+    form: Form = "patch"

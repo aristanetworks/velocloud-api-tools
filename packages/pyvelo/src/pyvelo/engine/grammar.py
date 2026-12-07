@@ -1,7 +1,7 @@
 import math
 from collections.abc import Iterator
 from dataclasses import replace
-from typing import cast
+from typing import Final, cast
 
 from pyvelo.engine import choices
 from pyvelo.engine.json import (
@@ -29,6 +29,7 @@ from pyvelo.engine.parsed import (
     EntryStatement,
     Exact,
     Fields,
+    Form,
     Given,
     ItemOp,
     Items,
@@ -111,6 +112,9 @@ EXACT = "_exact"
 
 
 WAS = "_was"
+
+
+FORM: Final = "_form"
 
 
 _DIRECTIVES = frozenset((OP, POSITION))
@@ -556,7 +560,16 @@ def parse(root: Object, document: Json, scope: Scope | None) -> Parsed:
     check_json(document, Path())
     if not is_dict(document):
         raise DocumentError(Path(), "not_json")
-    return Parsed(root, scope, _fields(root_place(root), root, document, scope))
+    form: Form = "patch"
+    if FORM in document:
+        given = document[FORM]
+        if given != "complete":
+            raise DocumentError(
+                Path((FieldStep(FORM),)), "form_unknown", {"value": given}
+            )
+        form = "complete"
+        document = {k: v for k, v in document.items() if k != FORM}
+    return Parsed(root, scope, _fields(root_place(root), root, document, scope), form)
 
 
 def _mapped(
@@ -621,6 +634,9 @@ def _composite(statement: Pin | Fields | Items | Entries | Choice | Exact) -> Js
 
 def unparse(statement: Statement | Parsed) -> Json:
     match statement:
+        case Parsed(body=body, form="complete"):
+            shown = unparse(body)
+            return {FORM: "complete", **shown} if is_dict(shown) else shown
         case Parsed(body=body):
             return unparse(body)
         case Given(value=value) | Refused(source=value):
