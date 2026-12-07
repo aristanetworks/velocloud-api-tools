@@ -1,5 +1,7 @@
 import pytest
-from pyvelo.engine.json import Json
+from pyvelo.engine import roles
+from pyvelo.engine.document import read_document
+from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.segment_ids import (
     UNBOUND,
     SegmentOf,
@@ -9,6 +11,10 @@ from pyvelo.engine.segment_ids import (
     segment_of,
     segment_value,
 )
+
+from .backhaul_support import context
+from .document_support import EDGE_QOS, QOS, qos, rules_of
+from .test_backhaul import HUBS, web
 
 
 @pytest.mark.parametrize(
@@ -70,3 +76,26 @@ def test_wan_overlay_is_read_from_wan_overlay_not_the_segment(
     row: Json, *, expected: bool
 ) -> None:
     assert has_wan_overlay(row) is expected
+
+
+@pytest.mark.parametrize("number", [0, "0", 0.0])
+def test_a_stored_segment_number_reads_alike_in_reading_and_roles(
+    number: Json,
+) -> None:
+    stored = qos()
+    assert isinstance(stored, dict)
+    segments = stored["segments"]
+    assert isinstance(segments, list)
+    entry = segments[0]
+    assert isinstance(entry, dict)
+    held = entry["segment"]
+    assert isinstance(held, dict)
+    held["segmentId"] = number
+    body = web({"_op": "add", "match": {"appid": 5}, "network_service": HUBS})
+    reading = read_document(QOS, body, copy_json(stored), ctx=context(EDGE_QOS))
+    (rule,) = rules_of(reading.value)
+    assert rule
+    assert roles._segment(entry) == (  # pyright: ignore[reportPrivateUsage] (the role reader)
+        0,
+        "Global Segment",
+    )

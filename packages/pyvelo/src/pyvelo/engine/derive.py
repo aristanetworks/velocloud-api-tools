@@ -30,10 +30,10 @@ from pyvelo.engine.schema import (
     Union,
     schema_of,
 )
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.text import KeyValue
 
 SEGMENTS = "segments"
-SEGMENT_ID_AT = "segment.segmentId"
 NO_SEGMENT: Final = -1
 
 SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
@@ -317,9 +317,7 @@ def _sites(root: Object, value: Value, layer: str | None) -> Iterator[_Site]:
             yield site
         if field.wire == SEGMENTS and isinstance(field.node, List) and is_list(held):
             for entry in held:
-                found = _at(entry, SEGMENT_ID_AT)
-                segment = _text(found)
-                number = None if segment is None else segment[1]
+                number = entry_segment(entry)
                 yield from _walk(field.node.item, entry, number, layer)
         elif not isinstance(held, Absent):
             yield from _walk(field.node, held, None, layer)

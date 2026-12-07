@@ -171,6 +171,7 @@ from pyvelo.engine.secrets import (
     reference_key,
     unreferenced,
 )
+from pyvelo.engine.segment_ids import segment_of
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import family_changed, held_at, held_family, templated
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -906,9 +907,10 @@ class Reader:
                 self.segments.pop()
 
     def segment_id(self, obj: Object, fields: Fields, stored: Value) -> int | None:
-        held = held_at(obj, stored, ("segment", "segmentId"))
-        if isinstance(held, int) and not isinstance(held, bool):
-            return held
+        held = held_at(obj, stored, ("segment",))
+        found = segment_of(held if is_dict(held) else None)
+        if isinstance(found, int):
+            return found
         for entry in fields.stated:
             if isinstance(entry, Stated) and entry.field.wire == "segment":
                 stated = unparse(entry.value)
@@ -916,8 +918,8 @@ class Reader:
         return None
 
     def stated_segment(self, stated: dict[str, Json]) -> int | None:
-        found = stated.get("segmentId")
-        if isinstance(found, int) and not isinstance(found, bool):
+        found = segment_of(stated)
+        if isinstance(found, int):
             return found
         name = stated.get("name")
         names = self.ctx.names

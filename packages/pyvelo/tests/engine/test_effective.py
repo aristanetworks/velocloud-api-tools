@@ -1463,3 +1463,26 @@ def test_compare_effective_keeps_first_segment_binding_for_authentication() -> N
         )
         == ()
     )
+
+
+def test_an_edge_segment_with_a_text_id_pairs_with_the_profile_entry() -> None:
+    ospf: dict[str, Json] = {"enabled": True, "areas": [{"id": 0}]}
+    profile = _edge(segments=[_segment(1, ospf=ospf)])
+
+    def run(number: Json) -> dict[str, Json]:
+        held = _segment(1)
+        assert isinstance(held, dict)
+        segment = held["segment"]
+        assert isinstance(segment, dict)
+        segment["segmentId"] = number
+        edge = _edge(lan=_using(1), segments=[held])
+        (found,) = _segments(effective(DS, edge, profile, None).value)
+        assert isinstance(found, dict)
+        return found
+
+    text, number = run("1"), run(1)
+    assert "ospf" in text
+    assert "ospf" in number
+    assert {k: v for k, v in text.items() if k != "segment"} == {
+        k: v for k, v in number.items() if k != "segment"
+    }

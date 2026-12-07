@@ -33,6 +33,7 @@ from pyvelo.engine.json import (
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Field, List, Node, Object
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.validate import Located, Member, SetKey, Sets, located, provided
 
 _SCOPE = Scope("edge", "deviceSettings")
@@ -226,8 +227,8 @@ _SEGMENT_MERGES: Mapping[str, _Merge] = {
 
 
 def _segment_id(item: Json) -> Value:
-    held = item.get(_SEGMENT, ABSENT) if is_dict(item) else ABSENT
-    return held.get(_SEGMENT_ID, ABSENT) if is_dict(held) else ABSENT
+    found = entry_segment(item)
+    return ABSENT if found is None else found
 
 
 def _unaggregated(ran: dict[str, Json]) -> dict[str, Json]:
