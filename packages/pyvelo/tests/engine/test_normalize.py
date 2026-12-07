@@ -18,6 +18,7 @@ from pyvelo.engine.annotations import (
     ServerOwned,
     ipv6_text,
 )
+from pyvelo.engine.diff import diff
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
     ModuleRules,
@@ -34,7 +35,7 @@ from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Scalar, schema_of
 
-from .document_support import PROFILE_QOS, QOS, qos
+from .document_support import PROFILE_QOS, QOS, css_config, qos
 from .schema_support import stated_defaults
 from .strategies import (
     LAW_MODULES,
@@ -279,6 +280,25 @@ def test_a_stated_edge_route_holding_data_center_keys_is_an_edge_route() -> None
     assert is_dict(item)
     assert "metric" not in item
     assert "gateway" not in item
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"redirect": "policy", "IKEPROP": {"DHGroup": 2}},
+        {"tunnelingProtocol": "IPSEC", "IKEPROP": {"authenticationMethod": "PSK"}},
+    ],
+)
+def test_a_css_config_whose_kind_rests_on_a_default_keeps_its_kind(
+    layer: Layer, config: Json
+) -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope(layer=layer, module="deviceSettings")
+    doc = css_config(config)
+    once = normalize(root, doc, scope)
+    assert same_json(normalize(root, once, scope), once)
+    assert diff(root, doc, once, scope) == ()
 
 
 @given(

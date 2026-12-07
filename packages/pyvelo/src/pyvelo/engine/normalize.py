@@ -319,24 +319,40 @@ def _leaves(place: Place, root: Place, value: Json, scope: Scope) -> Json:
 
 
 def _object(
-    place: Place, value: dict[str, Json], scope: Scope, keep: frozenset[str]
+    place: Place,
+    value: dict[str, Json],
+    scope: Scope,
+    keep: frozenset[str],
+    *,
+    keep_defaults: bool = False,
 ) -> Json:
     out: dict[str, Json] = {}
     for key, child in object_children(place, value):
         if is_owned(child, scope):
             continue
-        walked = _walk(child, value[key], scope)
-        if key not in keep and is_normal_default(child, walked, scope):
+        walked = _walk(child, value[key], scope, keep_defaults=keep_defaults)
+        if (
+            not keep_defaults
+            and key not in keep
+            and is_normal_default(child, walked, scope)
+        ):
             continue
         out[key] = walked
     return out
 
 
 def _object_as(
-    place: Place, chosen: Place, value: dict[str, Json], scope: Scope
+    place: Place,
+    chosen: Place,
+    value: dict[str, Json],
+    scope: Scope,
+    *,
+    keep_defaults: bool = False,
 ) -> Json:
-    def read(keep: frozenset[str]) -> Json:
-        return canon(chosen, _object(chosen, value, scope, keep), scope)
+    def read(keep: frozenset[str], *, stated: bool = keep_defaults) -> Json:
+        return canon(
+            chosen, _object(chosen, value, scope, keep, keep_defaults=stated), scope
+        )
 
     def holds(out: Json) -> bool:
         again = variant(place, out)
@@ -348,12 +364,26 @@ def _object_as(
     dropped = [key for key in value if not is_dict(out) or key not in out]
     needed = frozenset(key for key in dropped if holds(read(frozenset({key}))))
     out = read(needed)
-    return out if holds(out) else read(frozenset(dropped))
+    if holds(out):
+        return out
+    out = read(frozenset(dropped))
+    if holds(out):
+        return out
+    return read(frozenset(value), stated=True)
 
 
-def _list(place: Place, node: List, value: list[Json], scope: Scope) -> Json:
+def _list(
+    place: Place,
+    node: List,
+    value: list[Json],
+    scope: Scope,
+    *,
+    keep_defaults: bool = False,
+) -> Json:
     items = [
-        _walk(item_place(place, AtStep(index)), item, scope)
+        _walk(
+            item_place(place, AtStep(index)), item, scope, keep_defaults=keep_defaults
+        )
         for index, item in enumerate(value)
     ]
     if own_order(place):
@@ -361,16 +391,25 @@ def _list(place: Place, node: List, value: list[Json], scope: Scope) -> Json:
     return items
 
 
-def _tuple(place: Place, node: Tuple, value: list[Json], scope: Scope) -> Json:
+def _tuple(
+    place: Place,
+    node: Tuple,
+    value: list[Json],
+    scope: Scope,
+    *,
+    keep_defaults: bool = False,
+) -> Json:
     return [
-        _walk(tuple_place(place, index), item, scope)
+        _walk(tuple_place(place, index), item, scope, keep_defaults=keep_defaults)
         if index < len(node.items)
         else copy_json(item)
         for index, item in enumerate(value)
     ]
 
 
-def _walk(place: Place, value: Json, scope: Scope) -> Json:
+def _walk(
+    place: Place, value: Json, scope: Scope, *, keep_defaults: bool = False
+) -> Json:
     chosen = variant(place, value)
     if chosen is None:
         return copy_json(value)
@@ -379,13 +418,16 @@ def _walk(place: Place, value: Json, scope: Scope) -> Json:
         return _leaves(chosen, chosen, value, scope)
     out: Json
     if isinstance(node, Object) and is_dict(value):
-        return _object_as(place, chosen, value, scope)
+        return _object_as(place, chosen, value, scope, keep_defaults=keep_defaults)
     if isinstance(node, List) and is_list(value):
-        out = _list(chosen, node, value, scope)
+        out = _list(chosen, node, value, scope, keep_defaults=keep_defaults)
     elif isinstance(node, Tuple) and is_list(value):
-        out = _tuple(chosen, node, value, scope)
+        out = _tuple(chosen, node, value, scope, keep_defaults=keep_defaults)
     elif isinstance(node, Map) and is_dict(value):
-        out = {k: _walk(entry_place(chosen, k), v, scope) for k, v in value.items()}
+        out = {
+            k: _walk(entry_place(chosen, k), v, scope, keep_defaults=keep_defaults)
+            for k, v in value.items()
+        }
     else:
         out = copy_json(value)
     return canon(chosen, out, scope)
