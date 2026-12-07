@@ -1,11 +1,23 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
+from engine_save_support import EDGE_CONFIG, firewall_rule, world
+from enterprise_helpers import add_edge_configuration, enterprise_client
+from hub_helpers import ds_with_vpn
 from pyvelo.engine.schema import MODULE_ROOTS
+from refs_helpers import SEG0, segment_entry
+from segment_helpers import GLOBAL, ds_entry, firewall_entry, profile_rows, qos_entry
 from ui_shape import Layer, key_table, row_gaps, shape_gaps
 
+from .engine.document_support import qos
+
 KEYS_FILE = Path(__file__).parent / "fixtures" / "ui" / "keys.json"
+PREDATES_UI_BASES = pytest.mark.xfail(
+    strict=True, reason="builder predates the UI bases"
+)
 
 
 def _all(layer: Layer, module: str, path: str, **overrides: Any) -> dict[str, Any]:
@@ -105,3 +117,83 @@ def test_keys_file_is_well_formed() -> None:
                     assert len(set(always)) == len(always)
                     assert len(set(never)) == len(never)
                     assert not set(always) & set(never)
+
+
+def _enterprise_gaps() -> list[str]:
+    client = enterprise_client((200, "P"))
+    add_edge_configuration(client, 50, 300, 200)
+    return row_gaps(client.store.rows.values(), {300})
+
+
+@pytest.mark.parametrize(
+    "gaps",
+    [
+        pytest.param(
+            lambda: shape_gaps(
+                "profile", "deviceSettings", ds_entry(GLOBAL), at="segments[]"
+            ),
+            id="ds_entry",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(
+            lambda: shape_gaps(
+                "profile", "deviceSettings", ds_with_vpn(GLOBAL), at="segments[]"
+            ),
+            id="ds_with_vpn",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(
+            lambda: shape_gaps(
+                "profile",
+                "deviceSettings",
+                segment_entry(0, "Global Segment", SEG0),
+                at="segments[]",
+            ),
+            id="segment_entry",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(
+            lambda: shape_gaps("profile", "QOS", qos_entry(GLOBAL), at="segments[]"),
+            id="qos_entry",
+        ),
+        pytest.param(
+            lambda: shape_gaps(
+                "profile", "firewall", firewall_entry(GLOBAL), at="segments[]"
+            ),
+            id="firewall_entry",
+        ),
+        pytest.param(
+            lambda: shape_gaps(
+                "profile",
+                "firewall",
+                firewall_rule("a", "a"),
+                at="segments[].outbound[]",
+            ),
+            id="firewall_rule",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(
+            lambda: shape_gaps("profile", "QOS", qos()),
+            id="document_support_qos",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(
+            lambda: row_gaps(
+                profile_rows(
+                    [ds_entry(GLOBAL)], [qos_entry(GLOBAL)], [firewall_entry(GLOBAL)]
+                ),
+                (),
+            ),
+            id="profile_rows",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(
+            lambda: row_gaps(world().store.rows.values(), {EDGE_CONFIG}),
+            id="world",
+            marks=PREDATES_UI_BASES,
+        ),
+        pytest.param(_enterprise_gaps, id="enterprise_client", marks=PREDATES_UI_BASES),
+    ],
+)
+def test_shared_builder_holds_ui_keys(gaps: Callable[[], list[str]]) -> None:
+    assert gaps() == []
