@@ -16,6 +16,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
     NatDualRule,
+    NatRule,
     SegmentEdgeDirect,
     SegmentNat,
 )
@@ -33,7 +34,10 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.draft import UnitKey, edit_one
-from pyvelo.engine.effective import _inherited  # pyright: ignore[reportPrivateUsage]
+from pyvelo.engine.effective import (
+    _inherited,  # pyright: ignore[reportPrivateUsage]
+    effective,
+)
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
@@ -208,6 +212,7 @@ BOTH_LISTS: Final[Json] = {
     "segments": [_seg(nat={"override": True, "rules": [NAT_RULE], "dualRules": []})]
 }
 STATES_RULES: Final[Json] = {"segments": {"S0": {"nat": {"rules": [NAT_RULE]}}}}
+NO_NAT_PROFILE: Final[Json] = {"segments": [_seg()]}
 
 
 def _seg_at(*wires: str) -> Path:
@@ -221,6 +226,10 @@ def _nat(saved: Json) -> Json | None:
 
 def _nat_doc(nat: Json) -> Json:
     return {"segments": {"S0": {"nat": nat}}}
+
+
+def _owned_rules(place: object) -> "Owned[list[NatRule]]":
+    return cast("Owned[list[NatRule]]", place)
 
 
 def _owned_dual_rules(place: object) -> "Owned[list[NatDualRule]]":
@@ -308,6 +317,27 @@ def test_leaving_out_inherited_dual_rules_plans_the_same_nat_with_or_without_the
         DS, before, STATES_RULES, ONLY_RULES, ctx=Context(EDGE, profile=NAT_PROFILE)
     )
     assert alone.payload == with_profile.payload
+
+
+def test_an_edge_nat_under_a_profile_segment_without_nat_is_read_as_the_edges() -> None:
+    _, saved = _read(_ds(), STATES_RULES, NO_NAT_PROFILE)
+    assert _nat(saved) == {"rules": [NAT_RULE], "override": True}
+
+
+def test_an_edge_nat_under_a_profile_segment_without_nat_runs_its_own_rules() -> None:
+    settings = view(
+        DeviceSettingsData, ONLY_RULES, layer="edge", profile=NO_NAT_PROFILE
+    )
+    seg = settings.segments[0]
+    assert seg.nat is not MISSING
+    rules = _owned_rules(seg.nat.rules)
+    assert rules.is_local is True
+    assert len(effective_of(rules)) == 1
+    assert len(effective_of(_owned_dual_rules(seg.nat.dual_rules))) == 0
+    composed = effective(DS, ONLY_RULES, NO_NAT_PROFILE, None).value
+    assert is_dict(composed)
+    segments = cast("list[dict[str, Json]]", composed["segments"])
+    assert segments[0]["natRules"] == [NAT_RULE]
 
 
 def _ge(**held: Json) -> dict[str, Json]:

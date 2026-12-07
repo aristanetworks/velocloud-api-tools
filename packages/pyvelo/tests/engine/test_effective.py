@@ -855,7 +855,8 @@ def test_effective_with_a_profile_never_holds_a_marker_or_a_models_block() -> No
 
     found = _segments(seen.value)
     assert isinstance(found[0], dict)
-    assert found[0]["nat"] == {"rules": []}
+    assert "nat" not in found[0]
+    assert found[0]["natRules"] == []
     assert found[0]["bfd"] == {"rules": []}
     assert found[0]["ecmp"] == {"enabledForNSD": True}
     assert isinstance(seen.value, dict)
@@ -902,17 +903,62 @@ def test_nat_on_a_matched_pair_is_hoisted_to_nat_rules() -> None:
     assert found[0]["lanSideNat"] == {"lanToLanEnabled": False}
 
 
-def test_nat_held_only_by_the_edge_is_left_alone() -> None:
-    nat: dict[str, Json] = {"override": True, "rules": [{"type": "x"}]}
-    edge = _edge(segments=[_segment(0, nat=nat)])
-    profile = _edge(segments=[_segment(0)])
+def _nat_found(edge_nat: Json | None, profile_nat: Json | None) -> dict[str, Json]:
+    edge_held: dict[str, Json] = {} if edge_nat is None else {"nat": edge_nat}
+    profile_held: dict[str, Json] = {} if profile_nat is None else {"nat": profile_nat}
+    edge = _edge(segments=[_segment(0, **edge_held)])
+    profile = _edge(segments=[_segment(0, **profile_held)])
+    found = _segments(effective(DS, edge, profile, "edge840").value)[0]
+    assert isinstance(found, dict)
+    return found
 
-    seen = effective(DS, edge, profile, "edge840")
 
-    found = _segments(seen.value)
-    assert isinstance(found[0], dict)
-    assert found[0]["nat"] == {"rules": [{"type": "x"}]}
-    assert "natRules" not in found[0]
+def test_nat_held_only_by_the_edge_runs_its_own_rules() -> None:
+    found = _nat_found({"override": True, "rules": [{"type": "x"}]}, None)
+    assert "nat" not in found
+    assert found["natRules"] == [{"type": "x"}]
+    assert found["dualNatRules"] == []
+    assert found["lanSideNat"] == {"lanToLanEnabled": False}
+
+
+def test_nat_lists_are_hoisted_each_from_whichever_layer_holds_it() -> None:
+    found = _nat_found(
+        {"override": True, "dualRules": [{"d": 1}]}, {"rules": [{"type": "p"}]}
+    )
+    assert found["natRules"] == [{"type": "p"}]
+    assert found["dualNatRules"] == [{"d": 1}]
+    assert found["lanSideNat"] == {"lanToLanEnabled": False}
+
+
+def test_an_edge_lan_side_nat_wins_over_the_profiles() -> None:
+    found = _nat_found(
+        {"override": True, "lanSideNat": {"lanToLanEnabled": True}},
+        {"rules": [], "dualRules": [], "lanSideNat": {"lanToLanEnabled": False}},
+    )
+    assert found["lanSideNat"] == {"lanToLanEnabled": True}
+
+
+def test_a_profile_nat_without_lan_side_nat_composes_the_default() -> None:
+    found = _nat_found(None, {"rules": [], "dualRules": []})
+    assert found["lanSideNat"] == {"lanToLanEnabled": False}
+    assert "nat" not in found
+
+
+def test_a_null_edge_nat_runs_the_profiles_nat_lists() -> None:
+    edge = _edge(segments=[_segment(0, nat=None)])
+    profile = _edge(
+        segments=[_segment(0, nat={"rules": [{"type": "p"}], "dualRules": []})]
+    )
+    found = _segments(effective(DS, edge, profile, "edge840").value)[0]
+    assert isinstance(found, dict)
+    assert found["natRules"] == [{"type": "p"}]
+    assert found["dualNatRules"] == []
+
+
+def test_a_segment_neither_layer_gives_nat_composes_no_nat_keys() -> None:
+    found = _nat_found(None, None)
+    for key in ("nat", "natRules", "dualNatRules", "lanSideNat"):
+        assert key not in found
 
 
 def test_an_edge_held_segment_ospf_is_rebuilt_field_by_field() -> None:

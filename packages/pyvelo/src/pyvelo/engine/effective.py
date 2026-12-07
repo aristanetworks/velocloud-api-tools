@@ -74,8 +74,8 @@ _OSPF_FLAGS = (_ENABLED, "defaultPrefixes")
 _CSS = "css"
 _NAT = "nat"
 _NAT_FIELDS: tuple[tuple[str, str, Json], ...] = (
-    ("natRules", "rules", []),
-    ("dualNatRules", "dualRules", []),
+    ("rules", "natRules", []),
+    ("dualRules", "dualNatRules", []),
     ("lanSideNat", "lanSideNat", {"lanToLanEnabled": False}),
 )
 _EDGE_DIRECT = "edgeDirect"
@@ -256,16 +256,13 @@ def _unaggregated(ran: dict[str, Json]) -> dict[str, Json]:
 def _hoist_nat(
     ran: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json], at: Here
 ) -> None:
-    if _NAT not in theirs:
+    if _NAT not in mine and _NAT not in theirs:
         return
-    _ = ran.pop(_NAT, None)
-    own, held = mine.get(_NAT), theirs.get(_NAT)
-    own = own if is_dict(own) else {}
-    held = held if is_dict(held) else {}
-    for target, source, default in _NAT_FIELDS:
-        here = at.child(target)
-        ran[target] = here.pick(
-            own.get(source, ABSENT), held.get(source, ABSENT), default
+    walked, held = ran.pop(_NAT, None), theirs.get(_NAT)
+    source = walked if is_dict(walked) else held if is_dict(held) else {}
+    for stored, composed, default in _NAT_FIELDS:
+        ran[composed] = at.child(composed).pick(
+            source.get(stored, ABSENT), ABSENT, default
         )
 
 
