@@ -13,7 +13,7 @@ import re
 import types
 import typing
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import (
     Annotated,
@@ -598,21 +598,6 @@ class NetworkServiceIdentity:
     object_id: int
     type_: str
     address_family: str | None = None
-
-
-SERVICE_TYPES: Final[Mapping[str, str]] = {
-    "deviceSettings:dns:primaryProvider": "dns",
-    "deviceSettings:dns:backupProvider": "dns",
-    "deviceSettings:dns:privateProviders": "dns",
-    "deviceSettings:authentication": "authentication",
-    "deviceSettings:css:provider": "cloudSecurityService",
-}
-"""The type of network service each provider ref names, a tag of
-``EnterpriseServiceType``.
-
-A new row of one of these names whose service is of another type is refused:
-the VCO would store a row that names a service the field cannot use.
-"""
 
 
 @dataclass(frozen=True)

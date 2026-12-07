@@ -1,3 +1,4 @@
+from collections.abc import Hashable
 from typing import Final, TypeIs, cast, final, override
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
@@ -45,6 +46,17 @@ def same_json(a: object, b: object) -> bool:
     if is_dict(a) and is_dict(b):
         return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
     return a == b
+
+
+def json_token(value: Json) -> Hashable:
+    """A hashable stand-in: two values have equal tokens exactly when `same_json`."""
+    if isinstance(value, bool):
+        return ("bool", value)
+    if is_list(value):
+        return ("list", tuple(json_token(item) for item in value))
+    if is_dict(value):
+        return ("dict", frozenset((k, json_token(v)) for k, v in value.items()))
+    return value
 
 
 def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:

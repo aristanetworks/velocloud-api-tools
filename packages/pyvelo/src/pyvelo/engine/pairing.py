@@ -74,10 +74,10 @@ def read_attr(place: Place, item: Json, dotted: str) -> tuple[Place, Json] | Non
         chosen = variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object):
             return None
-        field = next((f for f in chosen.node.fields if f.attr == attr), None)
+        field = chosen.node.by_attr(attr)
         if field is None or not is_dict(value):
             return None
-        found = value_at(chosen.node, value, Path((FieldStep(field.wire),)))
+        found = field.held_value(value)
         if isinstance(found, Absent):
             return None
         here, value = field_place(chosen, field), found
@@ -611,26 +611,6 @@ def _fold(name: str) -> str:
     return "".join(char for char in name.casefold() if char.isalnum())
 
 
-def close_names(name: str, names: Iterable[str]) -> tuple[str, ...]:
-    wanted = _fold(name)
-    return tuple(
-        sorted(
-            {
-                other
-                for other in names
-                if other != name
-                and (
-                    (folded := _fold(other)) == wanted
-                    or (
-                        len(wanted) >= _CLOSE_LENGTH
-                        and _distance(wanted, folded) <= _CLOSE_DISTANCE
-                    )
-                )
-            }
-        )
-    )
-
-
 def _deletions(text: str, depth: int) -> set[str]:
     found = {text}
     edge = {text}
@@ -655,7 +635,7 @@ def _segments(length: int) -> Iterator[tuple[int, int]]:
 
 @final
 class CloseNames:
-    """A list's names prepared once, answering as `close_names` does."""
+    """A list's names prepared once, for close-name suggestions."""
 
     __slots__ = ("_by_fold", "_cost", "_near", "_parts", "_scanned", "_short")
 
@@ -976,12 +956,6 @@ def holding(
     if found or not by_alt:
         return tuple(found)
     return tuple(_by_scalar(place, items, key, alt_of, scope))
-
-
-def selector_of(place: Place, items: Sequence[Json], index: int, scope: Scope) -> str:
-    return _selector(
-        place, items, index, scope, lambda text: selection(place, items, text, scope)
-    )
 
 
 def _selector(

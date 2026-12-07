@@ -12,11 +12,9 @@ from uuid import UUID
 
 import pytest
 from pydantic import MISSING, ConfigDict, Field
-from pyvelo.client.enums.enterprise import EnterpriseServiceType
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssProviderRef,
     DeviceSegment,
-    DnsPrimaryProvider,
     SegmentAuthentication,
 )
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
@@ -30,8 +28,6 @@ from pyvelo.core import (
     get_owns_ref,
     get_ref_only,
 )
-from pyvelo.core.fields import ref_only_defaults, service_type_of
-from pyvelo.core.identity import SERVICE_TYPES
 
 DNS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 DNS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -151,13 +147,6 @@ def test_object_setattr_sets_a_ref_only_field_without_the_hook() -> None:
     assert stub.service == UUID(DNS_A)
     assert stub.ref is MISSING
     assert "ref" not in stub.model_fields_set
-
-
-def test_ref_only_fields_are_known_per_class() -> None:
-    assert dict(ref_only_defaults(Stub)) == {"service": "deviceSettings:authentication"}
-    assert dict(ref_only_defaults(SubStub)) == dict(ref_only_defaults(Stub))
-    assert dict(ref_only_defaults(NoDefaultStub)) == {"service": None}
-    assert dict(ref_only_defaults(Plain)) == {}
 
 
 def test_the_markers_are_found_on_the_field() -> None:
@@ -363,16 +352,6 @@ def test_a_subclass_inside_a_parent_validated_from_data_does_not_read_the_key() 
 
 def test_validated_json_does_not_read_a_ref_only_key() -> None:
     assert Stub.model_validate_json(f'{{"service": "{DNS_A}"}}').service is MISSING
-
-
-def test_service_type_of_says_what_a_provider_field_takes() -> None:
-    assert service_type_of(CssProviderRef, "logical_id") == "cloudSecurityService"
-    assert service_type_of(DnsPrimaryProvider, "service") == "dns"
-    assert service_type_of(SegmentAuthentication, "service") == "authentication"
-    assert service_type_of(CssProviderRef(), "logical_id") == "cloudSecurityService"
-    assert service_type_of(CssProviderRef, "ref") is None
-    assert service_type_of(DeviceSegment, "segment") is None
-    assert set(SERVICE_TYPES.values()) <= {t.value for t in EnterpriseServiceType}
 
 
 def test_a_ref_only_field_given_to_a_constructor_is_refused() -> None:

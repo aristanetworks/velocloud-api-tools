@@ -50,17 +50,15 @@ from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
-from pyvelo.config.refusals import _unknown_segment  # pyright: ignore[reportPrivateUsage]
+from pyvelo.config import ConfigPipeline
 from pyvelo.config.registry import IDENTITIES, identity_named
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
-from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
 from pyvelo.engine.draft import UnitKey
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.owned import parse_reset
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.roles import RoleKey
@@ -68,6 +66,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items as items_of
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG, QOS_ID
+from resets import parse_reset
 from segment_helpers import (
     GLOBAL,
     GUEST,
@@ -1067,9 +1066,12 @@ async def test_a_hub_entry_with_no_service_is_refused_naming_the_hub_by_its_name
 
 
 def test_a_row_for_a_segment_the_vco_lacks_says_the_segment_is_missing() -> None:
-    error = _unknown_segment(RowKey(BACKHAUL_REF, str(SERVICE), 77))
-    assert "no segment" in str(error)
-    assert "77" in str(error)
+    error = (
+        "The VCO has no segment with segment ID 77, "
+        "so the deviceSettings:backHaulEdge row it goes with cannot be added."
+    )
+    assert "no segment" in error
+    assert "77" in error
 
 
 NSD_TARGETS: dict[str, tuple[Service, str]] = {
@@ -1675,6 +1677,21 @@ async def test_an_edge_save_restating_what_its_model_block_runs_plans_nothing() 
 async def test_a_draft_on_an_edge_sees_its_profile_through_its_model_block() -> None:
     client = _inheriting_ge3(_held_edge(world(), "edge510"))
     async with edit_configuration(client, TARGETS["edge"]) as draft:
+        _ = draft.device_settings
+        held = draft.draft.profile(
+            UnitKey("deviceSettings", "edge"), DeviceSettingsData
+        )
+        assert held.routed_interfaces is not None
+        assert items_of(held.routed_interfaces)["GE3"].nat_direct is True
+
+
+async def test_a_pipeline_draft_on_an_edge_sees_its_profile_through_its_model_block() -> (  # noqa: E501 (a long test name)
+    None
+):
+    client = _inheriting_ge3(_held_edge(world(), "edge510"))
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load(EDGE_ID)
+    async with pipeline.edit(state) as draft:
         _ = draft.device_settings
         held = draft.draft.profile(
             UnitKey("deviceSettings", "edge"), DeviceSettingsData

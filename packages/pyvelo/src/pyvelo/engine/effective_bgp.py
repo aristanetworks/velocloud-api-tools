@@ -3,12 +3,13 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pyvelo.engine.effective_base import Here, Origin, enumerated, flag, key_text
+from pyvelo.engine.effective_base import Here, enumerated, flag, key_text
 from pyvelo.engine.effective_routed import V6
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.schema import Node
 
 type _Family = Literal["v4", "v6"]
+type _Owner = Literal["edge", "profile"]
 
 BGP = "bgp"
 AGGREGATION = "aggregation"
@@ -341,11 +342,9 @@ class _Maps:
         self.global_route(held.get(_DEFAULT_ROUTE))
 
 
-def _neighbours(found: Value, owner: Origin, here: Here) -> Json:
+def _neighbours(found: Value) -> Json:
     if not is_list(found):
-        here.mark("default")
         return []
-    here.mark(owner)
     index: dict[str, Json] = {}
     for item in found:
         index[key_text(item.get("neighborIp", ABSENT) if is_dict(item) else ABSENT)] = (
@@ -354,16 +353,13 @@ def _neighbours(found: Value, owner: Origin, here: Here) -> Json:
     return [copy_json(index[k]) for k in enumerated(index)]
 
 
-def _owned(whole: dict[str, Json], key: str, owner: Origin, here: Here) -> Json:
-    found = here.take(whole.get(key, ABSENT), owner)
-    if isinstance(found, Absent):
-        here.mark("default")
-        return []
-    return found
+def _owned(whole: dict[str, Json], key: str) -> Json:
+    found = whole.get(key, ABSENT)
+    return [] if isinstance(found, Absent) else copy_json(found)
 
 
 def _v6_bgp(
-    mine: dict[str, Json], theirs: dict[str, Json], owner: Origin, at: Here
+    mine: dict[str, Json], theirs: dict[str, Json], owner: _Owner, at: Here
 ) -> dict[str, Json]:
     own, held = mine.get(V6), theirs.get(V6)
     own = own if is_dict(own) else {}
@@ -373,13 +369,13 @@ def _v6_bgp(
         key: at.child(key).pick(own.get(key, ABSENT), held.get(key, ABSENT), None)
         for key in _V6_BGP
     }
-    out[_NEIGHBORS] = _neighbours(whole.get(_NEIGHBORS), owner, at.child(_NEIGHBORS))
-    out[AGGREGATION] = _owned(whole, AGGREGATION, owner, at.child(AGGREGATION))
+    out[_NEIGHBORS] = _neighbours(whole.get(_NEIGHBORS))
+    out[AGGREGATION] = _owned(whole, AGGREGATION)
     return out
 
 
 def _bgp_fields(
-    mine: dict[str, Json], theirs: dict[str, Json], owner: Origin, at: Here
+    mine: dict[str, Json], theirs: dict[str, Json], owner: _Owner, at: Here
 ) -> dict[str, Json]:
     whole = mine if owner == "edge" else theirs
 
@@ -397,30 +393,26 @@ def _bgp_fields(
         out[key] = found
         if key == _RESTART_FLAG and _truthy(found):
             out.update({k: pick(k, d) for k, d in _RESTART})
-    out[_NEIGHBORS] = _neighbours(whole.get(_NEIGHBORS), owner, at.child(_NEIGHBORS))
+    out[_NEIGHBORS] = _neighbours(whole.get(_NEIGHBORS))
     out[V6] = _v6_bgp(mine, theirs, owner, at.child(V6))
-    out[AGGREGATION] = _owned(whole, AGGREGATION, owner, at.child(AGGREGATION))
+    out[AGGREGATION] = _owned(whole, AGGREGATION)
     return out
 
 
 def bgp(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     if not is_dict(theirs):
         return at.either(mine, theirs)
-    owner: Origin = "profile" if mine is None or isinstance(mine, Absent) else "edge"
-    at.mark(owner)
+    owner: _Owner = "profile" if mine is None or isinstance(mine, Absent) else "edge"
     return _bgp_fields(mine if is_dict(mine) else {}, theirs, owner, at)
 
 
 def route_maps(
-    out: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json], at: Here
+    out: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json]
 ) -> None:
     """The parent's route maps, built from the filters its BGP neighbours use."""
     held = theirs.get(BGP)
     if not is_dict(held):
         return
-    here = at.child(_ROUTE_MAPS)
-    here.forget()
-    here.mark("default")
     own = mine.get(BGP)
     maps = _Maps(out, _filters(held, own if is_dict(own) else {}))
     out[_ROUTE_MAPS] = maps.maps
@@ -428,7 +420,3 @@ def route_maps(
     if is_dict(composed):
         maps.side("v4", composed)
         maps.side("v6", composed.get(V6))
-    if _ROUTE_MAPS_VERSION in out:
-        version = at.child(_ROUTE_MAPS_VERSION)
-        version.forget()
-        version.mark("default")

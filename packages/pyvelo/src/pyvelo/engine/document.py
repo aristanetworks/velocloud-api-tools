@@ -1,4 +1,4 @@
-from pyvelo.engine.compose import compose, conflicts
+from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -72,7 +72,6 @@ __all__ = [
     "changed",
     "compose",
     "configuration_documents",
-    "conflicts",
     "covers",
     "document",
     "matches",
@@ -96,16 +95,13 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     owns: Owns = (),
     ctx: Context = NO_CONTEXT,
     at: str | Path | None = None,
-    strict_names: bool = False,
     applied: bool = False,
 ) -> Reading:
     check_owns(root, owns, ctx.scope.layer)
     where = address(root, at)
     check_json(document, where)
     parsed = parse(root, nest(where, document), ctx.scope)
-    reading = read_parsed(
-        parsed, stored, owns=owns, ctx=ctx, strict_names=strict_names, applied=applied
-    )
+    reading = read_parsed(parsed, stored, owns=owns, ctx=ctx, applied=applied)
     if reading.value is not stored:
         check_valid(root, reading.value, stored, ctx.scope.layer)
     return reading

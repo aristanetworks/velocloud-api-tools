@@ -21,7 +21,6 @@ from pyvelo.engine.pairing import (
     position_of,
     written_key,
 )
-from pyvelo.engine.parsed import NEW as NEW  # noqa: PLC0414 (grammar still exports it)
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,

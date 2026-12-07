@@ -53,7 +53,6 @@ def _address(
     mine: dict[str, Json],
     slots: tuple[str, ...],
     kinds: Mapping[str, tuple[str, ...]],
-    at: Here,
 ) -> None:
     held, own = ran.get(_ADDRESSING), mine.get(_ADDRESSING)
     if not is_dict(held):
@@ -65,23 +64,18 @@ def _address(
     for slot in taken or ():
         if is_dict(own) and slot in own:
             held[slot] = copy_json(own[slot])
-            at.below((_ADDRESSING, slot)).mark("edge")
     if kind == _STATIC:
         _ = ran.pop(_DHCP, None)
         if _DHCP in mine:
             ran[_DHCP] = copy_json(mine[_DHCP])
-            at.child(_DHCP).mark("edge")
 
 
-def _parent(
-    node: List, mine: dict[str, Json], theirs: dict[str, Json], at: Here
-) -> Json:
+def _parent(node: List, mine: dict[str, Json], theirs: dict[str, Json]) -> Json:
     ran = copy_json(theirs)
-    at.mark("profile")
-    _address(ran, mine, _V4_SLOTS, {_STATIC: _V4_STATIC, "PPPOE": _PPPOE}, at)
+    _address(ran, mine, _V4_SLOTS, {_STATIC: _V4_STATIC, "PPPOE": _PPPOE})
     own, held = mine.get(V6), ran.get(V6)
     if is_dict(own) and is_dict(held):
-        _address(held, own, _V6_SLOTS, {_STATIC: _V6_SLOTS}, at.child(V6))
+        _address(held, own, _V6_SLOTS, {_STATIC: _V6_SLOTS})
     obj = item_object(node, theirs)
     field = None if obj is None else obj.by_key(SUBS)
     subs = None if field is None else field.node
@@ -90,16 +84,14 @@ def _parent(
         subs if isinstance(subs, List) else None,
         own if is_list(own) else [],
         held if is_list(held) else [],
-        at.child(SUBS),
     )
     return ran
 
 
 def _subinterface(
-    obj: Object | None, mine: dict[str, Json], theirs: dict[str, Json], at: Here
+    obj: Object | None, mine: dict[str, Json], theirs: dict[str, Json]
 ) -> Json:
     ran = copy_json(mine)
-    at.mark("edge")
     for dotted in (None if obj is None else layers.inherited_paths(obj)) or ():
         path = tuple(dotted.split("."))
         source: Value = theirs
@@ -110,28 +102,24 @@ def _subinterface(
             target = target.get(step) if is_dict(target) else None
         if not isinstance(source, Absent) and is_dict(target):
             target[path[-1]] = copy_json(source)
-            at.below(path).mark("profile")
     return ran
 
 
 def _subinterfaces(
-    node: List | None, mine: list[Json], theirs: list[Json], at: Here
+    node: List | None, mine: list[Json], theirs: list[Json]
 ) -> list[Json]:
     key = (None if node is None else _key_wire(node)) or _SUB_KEY
     out: list[Json] = []
     for item in mine:
-        here = at.child(len(out))
         if not is_dict(item) or selected(item.get(_OVERRIDE, ABSENT)):
             out.append(copy_json(item))
-            here.mark("edge")
         elif is_dict(paired := _first(theirs, key, item)):
             obj = None if node is None else item_object(node, item)
-            out.append(_subinterface(obj, item, paired, here))
+            out.append(_subinterface(obj, item, paired))
     held = [item.get(key, ABSENT) for item in mine if is_dict(item)]
     for item in theirs:
         wanted = item.get(key, ABSENT) if is_dict(item) else ABSENT
         if not any(same_json(wanted, h) for h in held):
-            at.child(len(out)).mark("profile")
             out.append(copy_json(item))
     return out
 
@@ -139,20 +127,16 @@ def _subinterfaces(
 def routed(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     if not is_list(mine) or isinstance(theirs, Absent) or not isinstance(node, List):
         return at.either(mine, theirs)
-    at.mark("edge")
     pool = theirs if is_list(theirs) else []
     key = _key_wire(node) or "name"
     out: list[Json] = []
     for item in mine:
-        here = at.child(len(out))
         if not is_dict(item):
             out.append(copy_json(item))
-            here.mark("edge")
         elif selected(item.get(_OVERRIDE, ABSENT)):
             out.append(without(item, _OVERRIDE))
-            here.mark("edge")
         elif is_dict(paired := _first(pool, key, item)):
-            out.append(_parent(node, item, paired, here))
+            out.append(_parent(node, item, paired))
     return out
 
 

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
 import pytest
+import pyvelo.engine.layers as layers_module
 from pyvelo.client.models.configuration import QosData
 from pyvelo.engine.annotations import Flag, Layering, Presence
 from pyvelo.engine.document import DocumentError, parse_owned
@@ -320,6 +321,40 @@ def test_a_profile_counterpart_pairs_an_item_by_its_alt_key_first() -> None:
         profile_counterpart(segments, profile, AtStep(0), edge_item, EDGE_QOS)
         == profile[1]
     )
+
+
+def test_an_edge_item_pairs_with_the_first_profile_item_of_its_name() -> None:
+    profile: Json = [
+        _named("Guest", rules=["first"]),
+        _named("Guest", rules=["second"]),
+    ]
+    edge: Json = [_named("Guest", rules=["mine"])]
+    seen: list[object] = []
+
+    def record(*args: object) -> None:
+        seen.append(args[2])
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(layers_module, "_lay_kept", record)
+        layers_module._lay_items(_segments(), edge, profile, (), None)  # pyright: ignore[reportPrivateUsage] (the pairing is the case)
+    assert seen == [profile[0]]
+
+
+def test_laying_an_edge_list_names_each_profile_item_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile: Json = [_named(f"n{i}") for i in range(50)]
+    edge: Json = [_named(f"n{i}") for i in range(50)]
+    calls: list[int] = []
+    named_by = layers_module._named_by  # pyright: ignore[reportPrivateUsage] (counted)
+
+    def counted(*args: object) -> object:
+        calls.append(1)
+        return named_by(*args)  # pyright: ignore[reportArgumentType] (forwarded)
+
+    monkeypatch.setattr(layers_module, "_named_by", counted)
+    layers_module._lay_items(_segments(), edge, profile, (), None)  # pyright: ignore[reportPrivateUsage] (the pairing is the case)
+    assert len(calls) <= 100
 
 
 def test_a_profile_counterpart_reads_a_field_or_entry_step() -> None:

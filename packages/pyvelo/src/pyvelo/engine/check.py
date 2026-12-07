@@ -18,7 +18,7 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import is_owned, is_readded, own_order
-from pyvelo.engine.pairing import key_of, pair_items, value_at
+from pyvelo.engine.pairing import key_of, pair_items
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, item_place, object_children, variant
 from pyvelo.engine.schema import List, Object
@@ -354,13 +354,13 @@ def _across(value: Edit, other: Edit) -> bool:
     return not isinstance(other, Move) and _prefix(value.path, other.path)
 
 
-def _owns(places: _Places, root: Object, stored: Json, edit: Edit) -> bool:
+def _owns(places: _Places, stored: Locator, edit: Edit) -> bool:
     if not isinstance(edit, Set | Replace):
         return False
     place = places.at(edit.path)
     if place is None:
         return False
-    now = value_at(root, stored, edit.path, scope=places.scope)
+    now = stored.value_at(edit.path)
     if is_owned(place, places.scope):
         return isinstance(now, Absent) != isinstance(edit.after, Absent) or (
             not isinstance(now, Absent) and not same_json(now, edit.after)
@@ -462,7 +462,7 @@ def check(
             stands = verdict
         if not stands:
             lost.append(_lost_edit(places, answer, edit) if listing is None else edit)
-        elif _owns(places, root, stored, edit):
+        elif _owns(places, answer.locator, edit):
             left_out.append(original)
         else:
             held.append(original)

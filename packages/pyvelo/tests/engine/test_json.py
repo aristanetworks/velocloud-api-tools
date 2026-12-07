@@ -1,8 +1,9 @@
 from typing import cast
 
+import pytest
 import pyvelo.core.base
 import pyvelo.engine.json
-from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
+from pyvelo.engine.json import ABSENT, Json, copy_json, json_token, same_json
 
 
 def test_booleans_are_not_numbers() -> None:
@@ -41,3 +42,21 @@ def test_core_still_exports_same_json() -> None:
     assert pyvelo.core.base.same_json is pyvelo.engine.json.same_json
     assert pyvelo.core.base.is_list is pyvelo.engine.json.is_list
     assert pyvelo.core.base.is_dict is pyvelo.engine.json.is_dict
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        (True, 1),
+        (False, 0),
+        (1, 1.0),
+        (None, None),
+        ("a", "a"),
+        ({"x": 1, "y": [1, {"z": True}]}, {"y": [1, {"z": True}], "x": 1}),
+        ([1, 2], [2, 1]),
+        ({"x": None}, {}),
+        ([True], [1]),
+    ],
+)
+def test_tokens_agree_with_same_json(a: Json, b: Json) -> None:
+    assert (json_token(a) == json_token(b)) is same_json(a, b)

@@ -69,7 +69,8 @@ class StateDraft(ConfigurationDraft):
             else unit
             for module, unit in state.units.items()
         }
-        super().__init__(draft, own, state.profile_units, ctx)
+        model = state.facts.models.get(state.configuration_id)
+        super().__init__(draft, own, state.profile_units, ctx, model)
         self.state: ConfigState | None = None
 
 

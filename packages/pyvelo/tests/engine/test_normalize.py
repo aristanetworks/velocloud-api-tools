@@ -20,8 +20,6 @@ from pyvelo.engine.annotations import (
 )
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
-    MODULE_RULES,
-    NO_REWRITE_FACTS,
     ModuleRules,
     canon,
     default_of,
@@ -31,7 +29,6 @@ from pyvelo.engine.normalize import (
     new_item_id_field,
     normalize,
     own_order,
-    vco_rewrites,
 )
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
@@ -210,29 +207,6 @@ def test_a_key_the_module_table_owns_is_left_out_below_a_value_no_model_holds() 
         "extra": {"deep": [{"clientConnector": {"b": 2}}]},
     }
     assert normalize(root, doc, Scope(layer="edge")) == doc
-
-
-def test_vco_rewrites_of_device_settings() -> None:
-    facts = vco_rewrites("deviceSettings")
-    assert set(facts.readded) == {
-        ("segments", "*", "ecmp"),
-        ("segments", "*", "ospf", "v6Detail"),
-        ("segments", "*", "bgp", "v6Detail", "ospf"),
-        ("**", "fips"),
-    }
-    assert facts.server_owned == MODULE_RULES["deviceSettings"].server_owned
-    assert facts.ipv6
-    assert facts.own_order == ()
-
-
-def test_the_other_modules_have_no_rewrite_facts() -> None:
-    assert {m for m in MODULE_ROOTS if vco_rewrites(m) != NO_REWRITE_FACTS} == {
-        "deviceSettings",
-        "firewall",
-    }
-    assert vco_rewrites("firewall").server_owned == (
-        ("services", "icmp", "ruleLogicalId"),
-    )
 
 
 def _routes_after_normalizing(route: Json) -> Json:

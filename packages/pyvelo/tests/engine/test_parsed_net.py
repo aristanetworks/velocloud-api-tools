@@ -10,7 +10,6 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
-    conflicts,
     document,
     nest,
     read_document,
@@ -113,7 +112,6 @@ def test_compose_copies_a_faulty_entry_the_second_never_touches() -> None:
             }
         }
     }
-    assert conflicts(QOS, faulty, beside) == ()
 
 
 def test_compose_refuses_a_faulty_entry_in_a_list_the_second_also_names() -> None:

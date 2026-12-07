@@ -11,7 +11,6 @@ from pyvelo.engine.diff import (
     differs,
 )
 from pyvelo.engine.grammar import (
-    NEW,
     exactly,
     is_exact,
     key_parts,
@@ -86,6 +85,7 @@ from pyvelo.engine.pairing import (
     typed_text,
 )
 from pyvelo.engine.parsed import (
+    NEW,
     Choice,
     Chosen,
     Edge,
@@ -695,7 +695,6 @@ class _Reached:
 @dataclass(slots=True)
 class Reader:
     ctx: Context
-    strict_names: bool = False
     owns: Owns = ()
     applied: bool = False
     pins: list[Path] = field(default_factory=list[Path])
@@ -1464,8 +1463,6 @@ class Reader:
                 return self.map_value(at, stmt, old, profile)
 
     def note(self, where: Path, rule: ReadingNote, names: tuple[str, ...] = ()) -> None:
-        if self.strict_names and rule != "not_idempotent":
-            raise DocumentError(where, rule, {"names": list(names)})
         self.notes.append(Note(where, rule, names))
 
     def scalar(self, here: Place, value: Json, named: Field | None) -> Json:
@@ -2690,20 +2687,18 @@ def read_item(
     return Reader(ctx).item(here, stmt, old, profile)
 
 
-def read_parsed(  # noqa: PLR0913 (the reading's inputs, as read_document takes them)
+def read_parsed(
     parsed: Parsed,
     stored: Json,
     *,
     owns: Owns = (),
     ctx: Context = NO_CONTEXT,
-    strict_names: bool = False,
     applied: bool = False,
 ) -> Reading:
     if parsed.scope != ctx.scope:
         raise TypeError("a document is read under the scope it was parsed under")
     reader = Reader(
         ctx,
-        strict_names=strict_names,
         owns=owns,
         applied=applied,
         items=item_names(root_place(parsed.root), stored, ctx.scope) | ctx.items,

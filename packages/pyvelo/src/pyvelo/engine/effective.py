@@ -7,7 +7,6 @@ from pyvelo.engine import layers
 from pyvelo.engine.diff import Edit, diff_at
 from pyvelo.engine.effective_base import (
     Here,
-    Origin,
     enumerated,
     flag,
     item_object,
@@ -31,7 +30,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.schema import Field, List, Node, Object
 from pyvelo.engine.validate import Located, Member, SetKey, Sets, located, provided
@@ -72,15 +71,6 @@ _UNASSIGNED = -1
 @dataclass(frozen=True)
 class Effective:
     value: Json
-    origins: Mapping[Path, Origin]
-
-    def origin(self, path: Path) -> Origin:
-        """The layer the value at *path* comes from; the longest prefix wins."""
-        for end in range(len(path.steps), -1, -1):
-            found = self.origins.get(Path(path.steps[:end]))
-            if found is not None:
-                return found
-        return "edge"
 
 
 type _Merge = Callable[[Node | None, Value, Value, Here], Value]
@@ -93,18 +83,9 @@ def _descends(field: Field) -> bool:
     )
 
 
-def _inherited(field: Field, edge: Value, profile: Value, here: Here) -> Value:
-    kept: list[Path] = []
-    runs = layers.runs_source(field, edge, profile, _SCOPE, kept=kept)
-    if isinstance(runs, Absent):
-        return ABSENT
-    if layers.runs_local(field, edge):
-        here.mark("edge")
-    else:
-        here.mark("profile" if not isinstance(profile, Absent) else "default")
-        for path in kept:
-            here.origins[Path((*here.path.steps, *path.steps))] = "edge"
-    return runs
+def _inherited(field: Field, edge: Value, profile: Value) -> Value:
+    runs = layers.runs_source(field, edge, profile, _SCOPE, kept=[])
+    return ABSENT if isinstance(runs, Absent) else runs
 
 
 def _walk(
@@ -128,7 +109,7 @@ def _walk(
         if merge is not None:
             put(out, key, merge(field.node, mine, theirs, here))
         elif layers.inherits_here(field, _SCOPE):
-            put(out, key, _inherited(field, mine, theirs, here))
+            put(out, key, _inherited(field, mine, theirs))
         elif _descends(field) and is_dict(mine):
             held = theirs if is_dict(theirs) else {}
             out[key] = _walk(field.node, mine, held, here, {})
@@ -147,22 +128,22 @@ def _walk(
 
 def _interfaces(mine: Value, theirs: Value, here: Here) -> Value:
     if not is_list(mine) or not mine:
-        return here.take(theirs, "profile")
+        return here.take(theirs)
     if not is_list(theirs) or not theirs:
-        return here.take(mine, "edge")
-    out = [here.child(i).take(item, "edge") for i, item in enumerate(mine)]
+        return here.take(mine)
+    out = [here.child(i).take(item) for i, item in enumerate(mine)]
     held = {text(i["name"]) for i in mine if is_dict(i) and "name" in i}
     last = {text(i["name"]): i for i in theirs if is_dict(i) and "name" in i}
     for name, item in last.items():
         if name not in held:
-            out.append(here.child(len(out)).take(item, "profile"))
+            out.append(here.child(len(out)).take(item))
     return [item for item in out if not isinstance(item, Absent)]
 
 
 def _networks(mine: Value, theirs: Value, here: Here) -> Value:
     if mine is None or isinstance(mine, Absent):
-        return here.take(theirs, "profile")
-    return here.take(mine, "edge")
+        return here.take(theirs)
+    return here.take(mine)
 
 
 def _ipv4(value: Value) -> bool:
@@ -177,12 +158,12 @@ def _ipv4(value: Value) -> bool:
 
 def _management(mine: Value, theirs: Value, here: Here) -> Value:
     if is_dict(mine) and _ipv4(mine.get("cidrIp", mine.get("cidr_ip", ABSENT))):
-        return here.take(mine, "edge")
-    return ABSENT if theirs is None else here.take(theirs, "profile")
+        return here.take(mine)
+    return ABSENT if theirs is None else here.take(theirs)
 
 
 def _traffic(mine: Value, _theirs: Value, here: Here) -> Value:
-    return ABSENT if mine is None else here.take(mine, "edge")
+    return ABSENT if mine is None else here.take(mine)
 
 
 type _Part = Callable[[Value, Value, Here], Value]
@@ -205,23 +186,21 @@ def _lan(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     visibility = node.by_key("visibility") if isinstance(node, Object) else None
     if visibility is not None:
         own, other = visibility.held_value(mine), visibility.held_value(held)
-        here = at.child(visibility.wire)
-        put(out, visibility.wire, _inherited(visibility, own, other, here))
+        put(out, visibility.wire, _inherited(visibility, own, other))
     return out
 
 
 def _ospf(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     if isinstance(mine, Absent):
-        return at.take(theirs, "profile")
+        return at.take(theirs)
     if isinstance(theirs, Absent):
-        return at.take(mine, "edge")
+        return at.take(mine)
     held = dict(theirs) if is_dict(theirs) else {}
     if held.get(AGGREGATION) is None:
         held[AGGREGATION] = []
     if mine is None:
-        return at.take(held if is_dict(theirs) else theirs, "profile")
+        return at.take(held if is_dict(theirs) else theirs)
     own = mine if is_dict(mine) else {}
-    at.mark("edge")
     out: dict[str, Json] = {}
     for key, default in _OSPF_FIELDS:
         found = at.child(key).pick(own.get(key, ABSENT), held.get(key, ABSENT), default)
@@ -230,11 +209,11 @@ def _ospf(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
 
 
 def _css(_node: Node | None, mine: Value, theirs: Value, here: Here) -> Value:
-    return here.take(mine, "edge") if isinstance(theirs, Absent) else ABSENT
+    return here.take(mine) if isinstance(theirs, Absent) else ABSENT
 
 
 def _kept(_node: Node | None, mine: Value, _theirs: Value, here: Here) -> Value:
-    return here.take(mine, "edge")
+    return here.take(mine)
 
 
 _SEGMENT_MERGES: Mapping[str, _Merge] = {
@@ -251,11 +230,10 @@ def _segment_id(item: Json) -> Value:
     return held.get(_SEGMENT_ID, ABSENT) if is_dict(held) else ABSENT
 
 
-def _unaggregated(ran: dict[str, Json], at: Here) -> dict[str, Json]:
+def _unaggregated(ran: dict[str, Json]) -> dict[str, Json]:
     ospf = ran.get(_OSPF)
     if is_dict(ospf) and ospf.get(_ENABLED) is False:
         ospf[AGGREGATION] = []
-        at.below((_OSPF, AGGREGATION)).mark("default")
     return ran
 
 
@@ -265,13 +243,11 @@ def _hoist_nat(
     if _NAT not in theirs:
         return
     _ = ran.pop(_NAT, None)
-    at.child(_NAT).forget()
     own, held = mine.get(_NAT), theirs.get(_NAT)
     own = own if is_dict(own) else {}
     held = held if is_dict(held) else {}
     for target, source, default in _NAT_FIELDS:
         here = at.child(target)
-        here.forget()
         ran[target] = here.pick(
             own.get(source, ABSENT), held.get(source, ABSENT), default
         )
@@ -279,8 +255,7 @@ def _hoist_nat(
 
 def _segments(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     if not is_list(mine) or not mine or not is_list(theirs) or not theirs:
-        return at.take(mine, "edge")
-    at.mark("edge")
+        return at.take(mine)
     out: list[Json] = []
     for own in mine:
         here = at.child(len(out))
@@ -288,16 +263,15 @@ def _segments(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
             (p for p in theirs if same_json(_segment_id(p), _segment_id(own))), ABSENT
         )
         obj = item_object(node, own) if isinstance(node, List) else None
-        here.mark("edge")
         if not is_dict(own):
             out.append(copy_json(own))
         elif not is_dict(paired) or obj is None:
-            out.append(_unaggregated(copy_json(own), here))
+            out.append(_unaggregated(copy_json(own)))
         else:
             ran = _walk(obj, own, paired, here, _SEGMENT_MERGES)
             _hoist_nat(ran, own, paired, here)
-            route_maps(ran, own, paired, here)
-            out.append(_unaggregated(ran, here))
+            route_maps(ran, own, paired)
+            out.append(_unaggregated(ran))
     return out
 
 
@@ -337,7 +311,7 @@ def _marks(value: dict[str, Json]) -> Iterator[Value]:
     yield 0
 
 
-def _in_use(value: dict[str, Json], at: Here) -> None:
+def _in_use(value: dict[str, Json]) -> None:
     """Only segments the edge's interfaces use, in segment-number order."""
     held = value.get(_SEGMENTS)
     if not is_list(held):
@@ -353,20 +327,7 @@ def _in_use(value: dict[str, Json], at: Here) -> None:
         if key in index:
             _ = used.setdefault(key, index[key])
     order = enumerated(used)
-    moved = {used[k]: j for j, k in enumerate(order)}
     value[_SEGMENTS] = [held[used[k]] for k in order]
-    size = len(at.path.steps)
-    kept: dict[Path, Origin] = {}
-    for path in [p for p in at.origins if p.steps[:size] == at.path.steps]:
-        origin = at.origins.pop(path)
-        step, *below = path.steps[size:] or (None,)
-        if step is None:
-            kept[path] = origin
-        elif below[:1] == [FieldStep(_EDGE_DIRECT)]:
-            continue
-        elif isinstance(step, AtStep) and step.index in moved:
-            kept[Path((*at.path.steps, AtStep(moved[step.index]), *below))] = origin
-    at.origins.update(kept)
 
 
 _MERGES: Mapping[str, _Merge] = {
@@ -381,24 +342,23 @@ def effective(
     root: Node, edge: Json, profile: Json | None, model: str | None
 ) -> Effective:
     """An edge's device settings as the VCO runs them; follows 7.0.1.1."""
-    origins: dict[Path, Origin] = {Path(): "edge"}
     if profile is None or not is_dict(edge):
-        return Effective(copy_json(edge), origins)
+        return Effective(copy_json(edge))
     seen = block_view(profile, model)
     if not is_dict(seen):
-        return Effective(copy_json(edge), origins)
+        return Effective(copy_json(edge))
     edge, seen = without(edge, MODELS, _VPN), without(seen, _VPN)
     block = matched_block(profile, model) if is_dict(profile) else ABSENT
     if not isinstance(block, Absent):
         _ = seen.setdefault(LAN, {})
         if not (is_dict(block) and ROUTED in block):
             seen[ROUTED] = []
-    top = Here(Path(), origins)
+    top = Here(Path())
     value = _walk(root, edge, seen, top, _MERGES)
-    route_maps(value, edge, seen, top)
-    _in_use(value, top.child(_SEGMENTS))
+    route_maps(value, edge, seen)
+    _in_use(value)
     clean = layers.without_markers(Place(Path(), root, None), value)
-    return Effective(clean, origins)
+    return Effective(clean)
 
 
 def compare_effective(  # noqa: PLR0913 (optional reference context for each layer)

@@ -6,6 +6,7 @@ from typing import Any, Final, Literal, cast, get_args
 
 from hypothesis import event, reject, settings
 from hypothesis import strategies as st
+from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
@@ -54,7 +55,6 @@ from pyvelo.engine.pairing import (
     item_step,
     key_fields,
     pair_items,
-    selector_of,
     value_at,
 )
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step

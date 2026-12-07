@@ -12,13 +12,12 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Add, Edit, Locator, Move, Set, diff
+from pyvelo.engine.diff import Add, Edit, Locator, Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
     Reading,
     compose,
-    conflicts,
     document,
     nest,
     plan_edits,
@@ -594,12 +593,6 @@ def test_a_list_value_after_an_object_is_refused() -> None:
     assert (raised.value.rule, raised.value.path) == ("compose", at)
 
 
-def test_c5_a_conflict_is_reported() -> None:
-    p: Json = {"left": 1, "right": 3}
-    q: Json = {"left": 2, "right": 3}
-    assert conflicts(PAIR, p, q) == (Path((FieldStep("left"),)),)
-
-
 @st.composite
 def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
@@ -740,44 +733,6 @@ def _composed(root: Object, p: Json, q: Json) -> Json | None:
     return found
 
 
-@PROPERTY_SETTINGS
-@given(side_by_side())
-def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
-    root, scope, s, (p, q) = case
-    if conflicts(root, p, q):
-        event("conflict")
-        return
-    event("no conflict")
-    pq, qp = _composed(root, p, q), _composed(root, q, p)
-    if pq is None or qp is None:
-        return
-    one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
-    edits = diff(root, one, other, scope)
-    if _both_add_to_one_list(root, scope, s, (p, q), edits):
-        event("two additions with no position to one list (document order)")
-        judged()
-        assert diff(root, one, _sequential(root, scope, s, p, q), scope) == ()
-        assert diff(root, other, _sequential(root, scope, s, q, p), scope) == ()
-        return
-    judged()
-    assert edits == ()
-    assert lasting_ids(root, s, one) == lasting_ids(root, s, other)
-
-
-def _both_add_to_one_list(
-    root: Object,
-    scope: Scope,
-    s: Json,
-    docs: tuple[Json, Json],
-    edits: tuple[Edit, ...],
-) -> bool:
-    unplaced = [stated(root, doc, s, scope).unplaced for doc in docs]
-    return bool(edits) and all(
-        isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
-        for e in edits
-    )
-
-
 _PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
 
 
@@ -791,7 +746,6 @@ def test_two_added_rules_with_no_position_are_placed_in_document_order() -> None
     stored: Json = {"inbound": [{"name": "Web", **_PORT}]}
     p: Json = {"inbound": {"Zed": _PORT}}
     q: Json = {"inbound": {"Amy": _PORT}}
-    assert conflicts(root, p, q) == ()
     for first, second, names in (
         (p, q, ["Web", "Zed", "Amy"]),
         (q, p, ["Web", "Amy", "Zed"]),

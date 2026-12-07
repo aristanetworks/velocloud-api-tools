@@ -13,7 +13,6 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     EdgeToEdgeHub,
     SegmentVpn,
 )
-from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.core.base import VcoModel
 from pyvelo.engine.annotations import RefersTo
 from pyvelo.engine.configuration import Unit, plan_configuration
@@ -30,7 +29,16 @@ from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
+from segment_helpers import (
+    GLOBAL,
+    GUEST,
+    Segment,
+    ds_entry,
+    firewall_entry,
+    qos_entry,
+    qos_rule,
+    segments,
+)
 
 CONFIG: Final = 100
 OTHER: Final = 200
@@ -254,18 +262,11 @@ def test_a_plan_with_a_cycle_keeps_its_refusal() -> None:
     assert {f.rule for f in refusals(found.findings)} == {"cycle"}
 
 
-def _rule(index: int) -> dict[str, Any]:
-    rule = segment_template("QOS")["rules"][0]
-    rule["name"] = f"rule-{index}"
-    rule["ruleLogicalId"] = f"{index:08d}-0000-4000-8000-000000000000"
-    return rule
-
-
 @pytest.mark.slow
 def test_a_large_profile_plans_in_seconds() -> None:
-    many = _segments(50)
+    many = segments(50)
     qos: dict[str, Any] = {"segments": [qos_entry(s) for s in many]}
-    qos["segments"][0]["rules"] = [_rule(i) for i in range(1000)]
+    qos["segments"][0]["rules"] = [qos_rule(i) for i in range(1000)]
     stored: dict[str, Json] = {
         "deviceSettings": {"segments": [ds_entry(s) for s in many]},
         "QOS": qos,
@@ -294,14 +295,6 @@ def test_a_large_profile_plans_in_seconds() -> None:
     assert refusals(found.findings) == ()
     assert modules_of(found) == ["QOS", "firewall"]
     assert took < 5
-
-
-def _segments(count: int) -> list[Segment]:
-    made: list[Segment] = [GLOBAL]
-    for number in range(1, count):
-        logical = f"{number:08d}-1111-4111-8111-111111111111"
-        made.append((number + 10, f"Segment-{number}", logical, 5000 + number))
-    return made
 
 
 def test_a_module_the_edge_lacks_is_inserted_with_the_profiles_segment_order() -> None:
@@ -707,7 +700,7 @@ def test_only_a_profile_qos_repair_is_given_the_segments_conditional_backhaul(
     settings["vpn"]["conditionalBackhaul"] = True
     stored = profile_of(GLOBAL)
     stored["deviceSettings"] = {"segments": [settings]}
-    stored["QOS"] = {"segments": [qos_entry(GLOBAL, rules=[_rule(0)])]}
+    stored["QOS"] = {"segments": [qos_entry(GLOBAL, rules=[qos_rule(0)])]}
     documents: dict[str, Json] = {
         "QOS": {"segments": {GLOBAL[1]: {"rules": {"rule-0": {"match": {"dscp": 5}}}}}},
         "firewall": outbound_logged(GLOBAL[1]),
@@ -732,7 +725,7 @@ DEFAULT_NAMES: Final = [
 
 
 def _qos_with_defaults(held: Any) -> dict[str, Json]:
-    return {"segments": [qos_entry(GLOBAL, defaults=held, rules=[_rule(0)])]}
+    return {"segments": [qos_entry(GLOBAL, defaults=held, rules=[qos_rule(0)])]}
 
 
 def _qos_written(found: Plan) -> dict[str, Any]:

@@ -10,7 +10,6 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
-    conflicts,
     document,
     named,
     nest,
@@ -51,7 +50,6 @@ from .rows import CHOICE_NAMES, choice_in, rule_bodies, stating
 from .strategies import (
     PROPERTY_SETTINGS,
     choice_cases,
-    choice_documents,
     documents,
     stored_qos,
     strip_secrets,
@@ -1040,22 +1038,6 @@ def test_composition_keeps_an_earlier_fill_the_later_choice_also_makes() -> None
     assert compose(QOS, web(MULTIPATH), web(MULTIPATH)) == web(MULTIPATH)
 
 
-def test_two_documents_that_choose_and_set_the_same_place_conflict() -> None:
-    choose = web({"network_service": "direct"})
-    field = web({"action": {"edge2CloudRouteAction": {"routePolicy": "gateway"}}})
-    assert conflicts(QOS, choose, field)
-    assert conflicts(QOS, field, choose)
-    assert conflicts(QOS, choose, web({"network_service": "multipath"}))
-    assert not conflicts(QOS, choose, web({"priority": "low"}))
-    null = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": None}}})
-    tagged = web({"action": {"edge2CloudRouteAction": {"linkOuterDscpTag": "CS1"}}})
-    assert not conflicts(QOS, web(MULTIPATH), null)
-    assert not conflicts(QOS, tagged, web(MULTIPATH))
-    assert not conflicts(QOS, tagged, choose)
-    inner = web({"action": {"edge2CloudRouteAction": {"linkInnerDscpTag": "CS1"}}})
-    assert not conflicts(QOS, web(MULTIPATH), inner)
-
-
 def test_a_tag_then_direct_then_a_field_of_its_row_bracket_alike() -> None:
     scope = EDGE_QOS
     held = qos(stored(scope, network_service="direct"))
@@ -1066,43 +1048,6 @@ def test_a_tag_then_direct_then_a_field_of_its_row_bracket_alike() -> None:
     left = target(QOS, compose(QOS, compose(QOS, p, q), r), held, ctx=ctx)
     right = target(QOS, compose(QOS, p, compose(QOS, q, r)), held, ctx=ctx)
     assert diff(QOS, left, right, scope) == ()
-
-
-def composed_or_refused(*docs: Json) -> Json | None:
-    try:
-        return compose(QOS, *docs)
-    except DocumentError as error:
-        if error.rule != "compose":
-            raise
-        return None
-
-
-def read_or_refused(scope: Scope, held: Json, *docs: Json) -> Json | None:
-    try:
-        return sequential(scope, held, *docs)
-    except DocumentError:
-        return None
-
-
-@PROPERTY_SETTINGS
-@given(choice_documents(2))
-def test_c5_side_by_side_choices_commute_or_conflict(
-    case: tuple[Scope, Json, tuple[Json, ...]],
-) -> None:
-    scope, held, (p, q) = case
-    if conflicts(QOS, p, q):
-        event("conflict")
-        return
-    pq, qp = composed_or_refused(p, q), composed_or_refused(q, p)
-    assert (pq is None) == (qp is None)
-    one = None if pq is None else read_or_refused(scope, held, pq)
-    other = None if qp is None else read_or_refused(scope, held, qp)
-    if one is None or other is None:
-        event("refused")
-        return
-    event("no conflict")
-    judged()
-    assert diff(QOS, one, other, scope) == ()
 
 
 @pytest.mark.parametrize("scope", SCOPES)
