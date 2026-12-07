@@ -62,12 +62,7 @@ def _add_rule() -> Json:
 
 def test_a_rule_naming_an_interface_on_a_different_segment_is_refused() -> None:
     plan = plan_configuration(
-        "edge",
-        EDGE,
-        _units(naming=False),
-        {FW: _add_rule()},
-        Facts(),
-        Context(),
+        "edge", EDGE, _units(naming=False), {FW: _add_rule()}, Facts(), Context()
     )
     (found,) = refusals(plan.findings)
     assert found.rule == "reference_wrong_segment"
@@ -87,14 +82,7 @@ def test_a_guest_rule_naming_an_unbound_interface_without_overlay_is_wrong_segme
 
 
 def test_a_stored_cross_segment_selector_is_a_warning() -> None:
-    plan = plan_configuration(
-        "edge",
-        EDGE,
-        _units(naming=True),
-        {},
-        Facts(),
-        Context(),
-    )
+    plan = plan_configuration("edge", EDGE, _units(naming=True), {}, Facts(), Context())
     (found,) = (f for f in plan.findings if f.rule == "reference_wrong_segment")
     assert found.severity == "warning"
 
