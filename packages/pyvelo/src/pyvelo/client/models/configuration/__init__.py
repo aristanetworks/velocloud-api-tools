@@ -5,7 +5,6 @@ from .control_plane import ControlPlaneData
 from .device_settings import (
     DeviceSegment,
     DeviceSettingsData,
-    DeviceSettingsRefs,
     EdgeModel,
     IPv4AddressingType,
     IPv6AddressingType,
@@ -44,7 +43,6 @@ __all__ = [
     "ControlPlaneData",
     "DeviceSegment",
     "DeviceSettingsData",
-    "DeviceSettingsRefs",
     "EdgeModel",
     "FirewallData",
     "FirewallRefs",

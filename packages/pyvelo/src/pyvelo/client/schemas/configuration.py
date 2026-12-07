@@ -53,7 +53,6 @@ from pyvelo.client.enums.configuration import (
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
-    DeviceSettingsRefs,
     FirewallData,
     QosData,
     WanData,
@@ -359,7 +358,7 @@ class ControlPlaneConfigurationModule(ConfigurationModuleBase):
 class DeviceSettingsConfigurationModule(ConfigurationModuleBase):
     name: Literal["deviceSettings"] = "deviceSettings"
     data: DeviceSettingsData
-    refs: DeviceSettingsRefs | MISSING = Field(default=MISSING, frozen=True)
+    refs: dict[str, Any] | MISSING = Field(default=MISSING, frozen=True)
 
     def mutable_data(self) -> DeviceSettingsData:
         return copy.deepcopy(self.data)
