@@ -324,7 +324,7 @@ def test_an_edge_nat_under_a_profile_segment_without_nat_is_read_as_the_edges() 
     assert _nat(saved) == {"rules": [NAT_RULE], "override": True}
 
 
-def test_an_edge_nat_under_a_profile_segment_without_nat_runs_its_own_rules() -> None:
+def test_an_edge_nat_under_a_profile_segment_without_nat_is_held_unhoisted() -> None:
     settings = view(
         DeviceSettingsData, ONLY_RULES, layer="edge", profile=NO_NAT_PROFILE
     )
@@ -337,7 +337,8 @@ def test_an_edge_nat_under_a_profile_segment_without_nat_runs_its_own_rules() ->
     composed = effective(DS, ONLY_RULES, NO_NAT_PROFILE, None).value
     assert is_dict(composed)
     segments = cast("list[dict[str, Json]]", composed["segments"])
-    assert segments[0]["natRules"] == [NAT_RULE]
+    assert segments[0]["nat"] == {"rules": [NAT_RULE]}
+    assert "natRules" not in segments[0]
 
 
 def _ge(**held: Json) -> dict[str, Json]:

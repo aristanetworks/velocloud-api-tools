@@ -855,8 +855,7 @@ def test_effective_with_a_profile_never_holds_a_marker_or_a_models_block() -> No
 
     found = _segments(seen.value)
     assert isinstance(found[0], dict)
-    assert "nat" not in found[0]
-    assert found[0]["natRules"] == []
+    assert found[0]["nat"] == {"rules": []}
     assert found[0]["bfd"] == {"rules": []}
     assert found[0]["ecmp"] == {"enabledForNSD": True}
     assert isinstance(seen.value, dict)
@@ -913,12 +912,42 @@ def _nat_found(edge_nat: Json | None, profile_nat: Json | None) -> dict[str, Jso
     return found
 
 
-def test_nat_held_only_by_the_edge_runs_its_own_rules() -> None:
+def test_nat_held_only_by_the_edge_is_left_unhoisted() -> None:
     found = _nat_found({"override": True, "rules": [{"type": "x"}]}, None)
+    assert found["nat"] == {"rules": [{"type": "x"}]}
+    for key in ("natRules", "dualNatRules", "lanSideNat"):
+        assert key not in found
+
+
+def test_an_empty_profile_nat_composes_the_edges_own_rules() -> None:
+    found = _nat_found(
+        {"override": True, "rules": [{"type": "x"}]},
+        {"rules": [], "dualRules": [], "lanSideNat": {"lanToLanEnabled": False}},
+    )
     assert "nat" not in found
     assert found["natRules"] == [{"type": "x"}]
     assert found["dualNatRules"] == []
     assert found["lanSideNat"] == {"lanToLanEnabled": False}
+
+
+def test_an_unmatched_edge_segment_keeps_its_nat_unhoisted() -> None:
+    nat: dict[str, Json] = {"override": True, "rules": [{"type": "x"}]}
+    edge = _edge(lan=_using(1), segments=[_segment(0), _segment(1, nat=nat)])
+    profile = _edge(segments=[_segment(0, nat={"rules": []})])
+    found = _segments(effective(DS, edge, profile, "edge840").value)
+    assert isinstance(found[1], dict)
+    assert "nat" in found[1]
+    assert "natRules" not in found[1]
+
+
+def test_effective_without_a_profile_keeps_the_edges_nat_unhoisted() -> None:
+    nat: dict[str, Json] = {"rules": [{"type": "x"}]}
+    found = _segments(
+        effective(DS, _edge(segments=[_segment(0, nat=nat)]), None, "edge840").value
+    )
+    assert isinstance(found[0], dict)
+    assert found[0]["nat"] == nat
+    assert "natRules" not in found[0]
 
 
 def test_nat_lists_are_hoisted_each_from_whichever_layer_holds_it() -> None:

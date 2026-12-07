@@ -253,12 +253,10 @@ def _unaggregated(ran: dict[str, Json]) -> dict[str, Json]:
     return ran
 
 
-def _hoist_nat(
-    ran: dict[str, Json], mine: dict[str, Json], theirs: dict[str, Json], at: Here
-) -> None:
-    if _NAT not in mine and _NAT not in theirs:
+def _hoist_nat(ran: dict[str, Json], theirs: dict[str, Json], at: Here) -> None:
+    if _NAT not in theirs:
         return
-    walked, held = ran.pop(_NAT, None), theirs.get(_NAT)
+    walked, held = ran.pop(_NAT, None), theirs[_NAT]
     source = walked if is_dict(walked) else held if is_dict(held) else {}
     for stored, composed, default in _NAT_FIELDS:
         ran[composed] = at.child(composed).pick(
@@ -282,7 +280,7 @@ def _segments(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
             out.append(_unaggregated(copy_json(own)))
         else:
             ran = _walk(obj, own, paired, here, _SEGMENT_MERGES)
-            _hoist_nat(ran, own, paired, here)
+            _hoist_nat(ran, paired, here)
             route_maps(ran, own, paired)
             out.append(_unaggregated(ran))
     return out
