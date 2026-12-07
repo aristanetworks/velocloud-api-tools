@@ -37,9 +37,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.text import key_text
 
 from .document_support import (
-    EDGE_FW,
     EDGE_QOS,
-    FIREWALL,
     PROFILE_QOS,
     QOS,
     RULES,
@@ -441,12 +439,6 @@ def test_a_removed_site_keeps_the_stored_sites_the_list_value_leaves_unstated(
     _ = written(root, s, t, Scope(layer, "deviceSettings"))
 
 
-def _outbound(match: dict[str, Json]) -> Json:
-    rule: Json = {"name": "r", "match": match, "action": {"allow_or_deny": "allow"}}
-    segment: Json = {"segmentId": 0, "name": "Global Segment"}
-    return {"segments": [{"segment": segment, "outbound": [rule]}]}
-
-
 NOT_EXPRESSIBLE = (
     "a_stored_key_the_model_does_not_know",
     "a_map_entry_set_to_null",
@@ -456,7 +448,6 @@ NOT_EXPRESSIBLE = (
     "an_item_that_pairs_differently_once_server_owned_values_are_dropped",
     "a_document_that_is_not_an_object",
     "a_changed_value_fixed_once_stored",
-    "a_removed_key_the_rule_family_holds",
 )
 
 
@@ -509,13 +500,6 @@ EXAMPLES: list[tuple[str, Object, Json, Json, Scope]] = [
         qos(),
         {"segments": [{"segment": {"segmentId": 0, "name": "Renamed"}, "rules": []}]},
         PROFILE_QOS,
-    ),
-    (
-        "a_removed_key_the_rule_family_holds",
-        FIREWALL,
-        _outbound({"ipVersion": "IPv6", "sipV6": "fd00::1", "dipV6": "any"}),
-        _outbound({"ipVersion": "IPv6", "dipV6": "any"}),
-        EDGE_FW,
     ),
 ]
 

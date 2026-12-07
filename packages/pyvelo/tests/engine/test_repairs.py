@@ -25,7 +25,16 @@ from .backhaul_support import (
     in_family,
     nsd_rule_parts,
 )
-from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
+from .document_support import (
+    EDGE_FW,
+    EDGE_QOS,
+    FIREWALL,
+    QOS,
+    RULES,
+    qos,
+    rules_of,
+    save_refusals,
+)
 from .test_address_family import flagged
 from .test_backhaul import at, auto_rule, other_rule
 from .test_nsd import SCOPES, in_layout, stored_nsd, via_edge_layout
@@ -574,9 +583,12 @@ def test_removing_a_held_pre_nat_flag_is_still_refused(scope: Scope) -> None:
     del cast("dict[str, Json]", cast("dict[str, Json]", changed)["match"])[
         "sip_prenat_enabled"
     ]
-    with pytest.raises(DocumentError) as raised:
-        _ = document(QOS, diff(QOS, s, t, scope), s, scope)
-    assert raised.value.data["kind"] == "a_removed_key_the_rule_family_holds"
+    doc = document(QOS, diff(QOS, s, t, scope), s, scope)
+    (found,) = save_refusals("QOS", scope, s, doc)
+    assert (found.rule, found.path.steps[-1]) == (
+        "active_field_missing",
+        FieldStep("sip_prenat_enabled"),
+    )
 
 
 def mixed_with(scope: Scope, part: str, key: str, value: Json) -> Json:
@@ -677,9 +689,8 @@ def test_a_held_nat_address_restated_on_a_mixed_rule_changes_nothing(
 def test_another_nat_address_stated_over_a_held_one_is_refused(scope: Scope) -> None:
     held = mixed_nat_held(scope)
     doc = nest(RULES, {"Web": {"action": {"nat": {"sourceIp": "192.0.2.9"}}}})
-    with pytest.raises(DocumentError) as raised:
-        _ = plan_row("QOS", held, doc, context(scope, NSD_NAMES))
-    assert raised.value.rule == "not_applied"
+    (found,) = save_refusals("QOS", scope, held, doc, context(scope, NSD_NAMES))
+    assert (found.rule, found.path.steps[-1]) == ("not_applied", FieldStep("sourceIp"))
 
 
 def nat_target(held: Json, value: str) -> Json:
@@ -689,19 +700,24 @@ def nat_target(held: Json, value: str) -> Json:
     return wanted
 
 
-def moved_to_mixed(scope: Scope, nat: Json) -> Json:
+def move_to_mixed(scope: Scope, nat: Json) -> tuple[Json, Json]:
     held = with_nat(scope, "IPv4", "nat", "192.0.2.1")
     doc = nest(
         RULES, {"Web": {"match": {"ipVersion": "IPv4v6"}, "action": {"nat": nat}}}
     )
+    return held, doc
+
+
+def moved_to_mixed(scope: Scope, nat: Json) -> Json:
+    held, doc = move_to_mixed(scope, nat)
     return plan_row("QOS", held, doc, context(scope, NSD_NAMES)).payload
 
 
 @pytest.mark.parametrize("scope", SCOPES)
 def test_a_move_to_mixed_keeping_a_held_nat_address_is_refused(scope: Scope) -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = moved_to_mixed(scope, {"destIp": "no"})
-    assert raised.value.rule == "not_applied"
+    held, doc = move_to_mixed(scope, {"destIp": "no"})
+    (found,) = save_refusals("QOS", scope, held, doc, context(scope, NSD_NAMES))
+    assert (found.rule, found.path.steps[-1]) == ("not_applied", FieldStep("sourceIp"))
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -721,12 +737,14 @@ def test_the_writer_sets_a_nat_field_to_no_over_a_held_address(scope: Scope) -> 
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_writer_refuses_another_nat_address_over_a_held_one(scope: Scope) -> None:
+def test_a_document_of_another_nat_address_over_a_held_one_is_refused(
+    scope: Scope,
+) -> None:
     held = mixed_nat_held(scope)
     edits = diff(QOS, held, nat_target(held, "192.0.2.9"), scope)
-    with pytest.raises(DocumentError) as raised:
-        _ = document(QOS, edits, held, scope)
-    assert raised.value.rule == "not_applied"
+    doc = document(QOS, edits, held, scope)
+    (found,) = save_refusals("QOS", scope, held, doc, context(scope, NSD_NAMES))
+    assert (found.rule, found.path.steps[-1]) == ("not_applied", FieldStep("destIp"))
 
 
 @pytest.mark.parametrize("scope", SCOPES)

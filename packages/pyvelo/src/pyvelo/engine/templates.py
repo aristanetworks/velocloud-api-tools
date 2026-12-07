@@ -5,16 +5,8 @@ from typing import Final, cast
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
-from pyvelo.engine.parsed import Null
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place
-from pyvelo.engine.records import (
-    INSTEAD_OTHER_FAMILY,
-    INSTEAD_OWN_FAMILY_KEY,
-    OTHER_FAMILY,
-    OWN_FAMILY_KEY,
-    DocumentError,
-)
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     List,
@@ -31,7 +23,6 @@ from pyvelo.engine.template_files import (
     Steps,
     Template,
     family_keyed_rule,
-    family_rule,
     loaded,
     written,
 )
@@ -360,19 +351,6 @@ def unapplied_family_keys(
     return (family, found) if found else None
 
 
-def own_family_key_removed(path: Path, family: str | None) -> DocumentError:
-    return DocumentError(
-        path,
-        "not_expressible",
-        {
-            "kind": "a_removed_key_the_rule_family_holds",
-            "family": family,
-            "why": OWN_FAMILY_KEY,
-            "instead": INSTEAD_OWN_FAMILY_KEY,
-        },
-    )
-
-
 def _key_family(
     path: Path, scope: Scope, value_at: Callable[[Path], Value]
 ) -> tuple[str | None, bool] | None:
@@ -404,134 +382,3 @@ def family_field_of(path: Path, scope: Scope) -> Path | None:
         return None
     at, _, row = found
     return Path((*at.steps, *map(FieldStep, loaded(row.file).switch)))
-
-
-def refuse_own_family_removal(
-    path: Path, scope: Scope, value_at: Callable[[Path], Value]
-) -> None:
-    """Refuse removing the key at *path* where its rule's family holds it."""
-    if isinstance(value_at(path), Absent):
-        return
-    found = _key_family(path, scope, value_at)
-    if found is not None and found[1]:
-        raise own_family_key_removed(path, found[0])
-
-
-def dropped_family_key(
-    place: Place, scope: Scope, before: Value, after: Value
-) -> DocumentError | None:
-    """Refuse a key of *after*'s family that *before* holds and *after* drops."""
-    row = _declared(place, scope)
-    template = None if row is None else loaded(row.file)
-    change = None if template is None else template.family_change
-    if change is None or not is_dict(before) or not is_dict(after):
-        return None
-    family = held_family(place, scope, after)
-    own = own_family(change, family)
-    return next(
-        (
-            own_family_key_removed(
-                Path((*place.path.steps, *map(FieldStep, steps))), family
-            )
-            for steps in written(change)
-            if steps in own
-            and isinstance(_rule_value(after, steps), Absent)
-            and not isinstance(_rule_value(before, steps), Absent)
-        ),
-        None,
-    )
-
-
-def refuse_family_keys(
-    place: Place,
-    scope: Scope,
-    value: Value,
-    stored: Value,
-    at: Callable[[Steps], object],
-) -> None:
-    """Refuse a stated key the item's family does not hold or holds at one value."""
-    row = _declared(place, scope)
-    template = None if row is None else loaded(row.file)
-    change = None if template is None else template.family_change
-    if template is None or change is None or not is_dict(value):
-        return
-    family = held_family(place, scope, value)
-    own = own_family(change, family)
-    fixed = _fixed_at(template, family)
-    kept = held_family(place, scope, stored) == family
-    for steps in written(change):
-        found = at(steps)
-        path = Path((*place.path.steps, *map(FieldStep, steps)))
-        if found is None:
-            continue
-        if isinstance(found, Null):
-            if steps in own:
-                raise DocumentError(path, "null_refused")
-            continue
-        held = _rule_value(value, steps)
-        if steps not in own and not (kept and held == _rule_value(stored, steps)):
-            data: dict[str, Json] = {"family": family, "why": OTHER_FAMILY}
-            raise DocumentError(
-                path, "other_family", {**data, "instead": INSTEAD_OTHER_FAMILY}
-            )
-        if steps in fixed and _stated_unfixed(
-            steps, fixed[steps][0], (value, stored if kept else None), at
-        ):
-            raise _not_applied(path, family, fixed[steps][1])
-
-
-def _stated_unfixed(
-    steps: Steps,
-    put: Json,
-    held: tuple[Value, Value | None],
-    at: Callable[[Steps], object],
-) -> bool:
-    """Whether a leaf differs from the fixed *put*: stated ones only, unless moved."""
-    value, stored = held
-    leaves = [(key,) for key in put] if is_dict(put) else [()]
-    for leaf in leaves:
-        whole = (*steps, *leaf)
-        now = _rule_value(value, whole)
-        if isinstance(now, Absent) or now == _rule_value(put, leaf):
-            continue
-        if stored is None or (
-            at(whole) is not None and now != _rule_value(stored, whole)
-        ):
-            return True
-    return False
-
-
-def _not_applied(path: Path, family: str | None, fixed: Fixed) -> DocumentError:
-    data: dict[str, Json] = {"family": family, "why": fixed.why}
-    return DocumentError(path, "not_applied", {**data, "instead": fixed.instead})
-
-
-def refuse_family_line(
-    path: Path, scope: Scope, value_at: Callable[[Path], Value], value: Value
-) -> None:
-    """Refuse *value* at *path* where it leaves its rule as no document states it."""
-    found = family_rule(path, scope)
-    if found is None:
-        return
-    at, row = found
-    rest = path.steps[len(at.steps) :]
-    if not all(isinstance(step, FieldStep) for step in rest):
-        return
-    before = value_at(at)
-    after = put_at(before, tuple(cast("FieldStep", step).wire for step in rest), value)
-    place = Place(at, declared_item(row), None)
-    dropped = dropped_family_key(place, scope, before, after)
-    if dropped is not None:
-        raise dropped
-    refuse_family_keys(place, scope, after, before, changes(before, after))
-
-
-def changes(before: Value, after: Value) -> Callable[[Steps], object]:
-    """*after*'s value at the steps where it differs from *before*, else None."""
-
-    def changed(steps: Steps) -> object:
-        now = _rule_value(after, steps)
-        unchanged = isinstance(now, Absent) or now == _rule_value(before, steps)
-        return None if unchanged else now
-
-    return changed

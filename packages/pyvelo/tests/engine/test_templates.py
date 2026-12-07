@@ -9,7 +9,6 @@ from pyvelo.engine.document import Context, nest, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
-from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, Object, check_value, schema_of
 from pyvelo.engine.template_files import TABLE, Template
 from pyvelo.engine.templates import template_for, templated
@@ -27,6 +26,7 @@ from .document_support import (
     qos,
     rules_of,
     rules_place,
+    save_refusals,
 )
 from .test_target_lists import rule
 
@@ -442,12 +442,9 @@ def test_a_stated_address_of_the_other_family_is_refused() -> None:
         **STATED_FIREWALL,
         "match": {"ipVersion": "IPv6", "sip": "x"},
     }
-    with pytest.raises(DocumentError) as raised:
-        _ = added_firewall(EDGE_FW, stated)
-    assert (raised.value.rule, raised.value.path.steps[-1]) == (
-        "other_family",
-        FieldStep("sip"),
-    )
+    document = nest(OUTBOUND, {"block": {"_op": "add", **stated}})
+    (found,) = save_refusals("firewall", EDGE_FW, STORED_FIREWALL, document)
+    assert (found.rule, found.path.steps[-1]) == ("other_family", FieldStep("sip"))
 
 
 @pytest.mark.parametrize(

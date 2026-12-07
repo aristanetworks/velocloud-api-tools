@@ -208,23 +208,6 @@ def family_keyed_rule(path: Path, scope: Scope) -> tuple[Path, Steps, Declared] 
     )
 
 
-def family_rule(path: Path, scope: Scope) -> tuple[Path, Declared] | None:
-    """The family-keyed rule *path* is at or below, and its declaration."""
-    steps = path.steps
-    if scope.module is None:
-        return None
-    return next(
-        (
-            (Path(steps[: len(shape)]), row)
-            for layer, shape, _, row in _family_keyed_rows(scope.module)
-            if layer in {"both", scope.layer}
-            and len(steps) >= len(shape)
-            and _within(shape, steps[: len(shape)])
-        ),
-        None,
-    )
-
-
 def family_keyed(path: Path, scope: Scope) -> bool:
     """Whether a family change drops or resets the key, so presence is not a default."""
     return family_keyed_rule(path, scope) is not None

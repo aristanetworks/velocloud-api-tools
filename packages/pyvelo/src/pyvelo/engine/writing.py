@@ -103,13 +103,7 @@ from pyvelo.engine.schema import (
     node_objects,
     section_flag,
 )
-from pyvelo.engine.templates import (
-    as_moved,
-    changes,
-    dropped_family_key,
-    is_other_family_key,
-    refuse_family_keys,
-)
+from pyvelo.engine.templates import as_moved, is_other_family_key
 from pyvelo.engine.text import key_text
 
 
@@ -324,10 +318,6 @@ class _Writer:
     ) -> Fields:
         stated: list[Stated | Refused] = []
         held, a = a, as_moved(place, self.scope, a, b)
-        dropped = dropped_family_key(place, self.scope, a, b)
-        if dropped is not None:
-            raise dropped
-        refuse_family_keys(place, self.scope, b, held, changes(a, b))
         keys: dict[str, Json] = dict.fromkeys([*b, *(k for k in a if k not in b)])
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope) or (

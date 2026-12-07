@@ -1355,10 +1355,6 @@ def states(fields: Fields, steps: Steps) -> bool:
     return _at(fields, steps) is not None
 
 
-def statement_at(fields: Fields, steps: Steps) -> Statement | None:
-    return _at(fields, steps)
-
-
 def _target_whole(
     row: Row, target: Target, found: Mapping[str, Json]
 ) -> tuple[tuple[Steps, Json], ...]:

@@ -12,11 +12,11 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.paths import FieldStep, Step
 from pyvelo.engine.places import Scope
 
 from .backhaul_support import CSS, GW, NSD_NAMES, VE, Names, context, nsd_rule_parts
-from .document_support import QOS, qos, rules_of, stored
+from .document_support import QOS, qos, rules_of, save_refusals, stored
 from .test_backhaul import CLOUD_SS, SCOPES, WEB_SS, at, reading_of, web
 
 CSS6 = NetworkServiceIdentity(
@@ -55,6 +55,13 @@ def sent(scope: Scope, held: dict[str, Json], body: dict[str, Json]) -> Json:
     assert plan.changed
     (rule,) = rules_of(plan.payload)
     return rule
+
+
+def refused_on_save(
+    scope: Scope, held: dict[str, Json], body: dict[str, Json]
+) -> tuple[str, Step]:
+    (found,) = save_refusals("QOS", scope, qos(held), web(body), ctx(scope))
+    return found.rule, found.path.steps[-1]
 
 
 def with_family(rule: dict[str, Json], family: str) -> dict[str, Json]:
@@ -308,9 +315,7 @@ def test_a_key_of_the_other_family_stated_beside_the_change_is_refused(
     scope: Scope,
 ) -> None:
     body: dict[str, Json] = {"match": {"ipVersion": "IPv4", "dipV6": "2001:db8::3"}}
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, addressed(scope), body)
-    assert (raised.value.rule, raised.value.path.steps[-1]) == (
+    assert refused_on_save(scope, addressed(scope), body) == (
         "other_family",
         FieldStep("dipV6"),
     )
@@ -329,9 +334,8 @@ def test_a_key_of_the_other_family_stated_beside_the_change_is_refused(
 def test_a_key_of_the_other_family_is_refused(
     scope: Scope, family: str, key: str, value: Json
 ) -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, flagged(scope, family, 0), {"match": {key: value}})
-    assert (raised.value.rule, raised.value.path.steps[-1]) == (
+    held = flagged(scope, family, 0)
+    assert refused_on_save(scope, held, {"match": {key: value}}) == (
         "other_family",
         FieldStep(key),
     )
@@ -343,8 +347,10 @@ def test_a_held_key_of_the_other_family_restated_unchanged_is_read(
 ) -> None:
     held = flagged(scope, "IPv4", 0)
     cast("dict[str, Json]", held["match"])["sipV6"] = "2001:db8::1"
-    rule = sent(scope, held, {"match": {"sipV6": "2001:db8::1", "proto": 6}})
+    body: dict[str, Json] = {"match": {"sipV6": "2001:db8::1", "proto": 6}}
+    rule = sent(scope, held, body)
     assert at(rule, "match.proto") == 6
+    assert save_refusals("QOS", scope, qos(held), web(body), ctx(scope)) == ()
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -365,9 +371,8 @@ def test_a_held_key_of_the_other_family_given_a_new_value_is_refused(
 ) -> None:
     held = flagged(scope, "IPv4", 0)
     cast("dict[str, Json]", held["match"])["sipV6"] = "2001:db8::1"
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, held, {"match": {"sipV6": "2001:db8::2"}})
-    assert raised.value.rule == "other_family"
+    body: dict[str, Json] = {"match": {"sipV6": "2001:db8::2"}}
+    assert refused_on_save(scope, held, body) == ("other_family", FieldStep("sipV6"))
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -375,9 +380,11 @@ def test_a_held_key_of_the_other_family_given_a_new_value_is_refused(
 def test_a_null_on_a_key_of_the_rules_own_family_is_refused(
     scope: Scope, key: str
 ) -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, flagged(scope, "IPv4", 0), {"match": {key: None}})
-    assert raised.value.rule == "null_refused"
+    held = flagged(scope, "IPv4", 0)
+    assert refused_on_save(scope, held, {"match": {key: None}}) == (
+        "active_field_missing",
+        FieldStep(key),
+    )
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -553,9 +560,7 @@ def test_a_set_ipv6_pre_nat_flag_is_refused(
     scope: Scope, family: str, key: str
 ) -> None:
     held = flagged(scope, family, 0)
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, held, {"match": {key: 1}})
-    assert (raised.value.rule, raised.value.path.steps[-1]) == (
+    assert refused_on_save(scope, held, {"match": {key: 1}}) == (
         "not_applied",
         FieldStep(key),
     )
@@ -566,9 +571,11 @@ def test_a_set_ipv6_pre_nat_flag_is_refused(
 def test_a_set_ipv4_pre_nat_flag_is_refused_on_a_mixed_rule(
     scope: Scope, key: str
 ) -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, flagged(scope, "IPv4v6", 0), {"match": {key: 1}})
-    assert raised.value.rule == "not_applied"
+    held = flagged(scope, "IPv4v6", 0)
+    assert refused_on_save(scope, held, {"match": {key: 1}}) == (
+        "not_applied",
+        FieldStep(key),
+    )
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -582,17 +589,18 @@ def test_a_set_ipv4_pre_nat_flag_is_kept_on_an_ipv4_rule(
 
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize(
-    ("nat", "value"),
-    [("nat", {"sourceIp": "192.0.2.1"}), ("natV6", {"destIp": "2001:db8::1"})],
+    ("nat", "key", "value"),
+    [("nat", "sourceIp", "192.0.2.1"), ("natV6", "destIp", "2001:db8::1")],
 )
 def test_a_nat_field_other_than_no_is_refused_on_a_mixed_rule(
-    scope: Scope, nat: str, value: Json
+    scope: Scope, nat: str, key: str, value: str
 ) -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = sent(scope, flagged(scope, "IPv4v6", 0), {"action": {nat: value}})
-    assert raised.value.rule == "not_applied"
-    assert raised.value.path.steps[-1] == FieldStep(nat)
-    assert "IPv4 or an IPv6 rule" in cast("str", raised.value.data["instead"])
+    held = flagged(scope, "IPv4v6", 0)
+    (found,) = save_refusals(
+        "QOS", scope, qos(held), web({"action": {nat: {key: value}}}), ctx(scope)
+    )
+    assert found.rule == "not_applied"
+    assert found.path.steps[-2:] == (FieldStep(nat), FieldStep(key))
 
 
 @pytest.mark.parametrize("scope", SCOPES)

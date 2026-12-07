@@ -2,7 +2,10 @@ import itertools
 from typing import cast
 
 from pyvelo.client.models.configuration import FirewallData, QosData
+from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.document import Context, nest, read_document, target
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
@@ -128,3 +131,13 @@ def css_config(*configs: Json) -> Json:
         for name, config in zip("abcdefgh", configs, strict=False)
     ]
     return {"segments": segments}
+
+
+def save_refusals(
+    module: str, scope: Scope, held: Json, document: Json, ctx: Context | None = None
+) -> tuple[Finding, ...]:
+    layer = "edge" if scope.layer == "edge" else "profile"
+    units = {module: Unit(module, 10, 5, held, {})}
+    given = Context() if ctx is None else ctx
+    found = plan_configuration(layer, 10, units, {module: document}, Facts(), given)
+    return refusals(found.findings)

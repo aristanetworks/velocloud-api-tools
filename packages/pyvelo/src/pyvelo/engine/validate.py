@@ -32,7 +32,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.names import NameLookup, NameOverlay, names_of
 from pyvelo.engine.normalize import default_of, holds_default, new_item_id_field
-from pyvelo.engine.pairing import ListKeys, key_of, read_attr
+from pyvelo.engine.pairing import ListKeys, key_of, read_attr, value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
@@ -107,6 +107,7 @@ class Violation:
     rule: str
     data: Mapping[str, Json] = field(default=_NO_DATA)
     refused_if_stated: bool = field(default=False, compare=False)
+    removal: tuple[Path, Value] | None = field(default=None, compare=False)
 
 
 def _member(value: Json) -> Member | None:
@@ -123,6 +124,10 @@ def _member(value: Json) -> Member | None:
             return value.lower()
         case _:
             return None
+
+
+def _among(now: Value, values: tuple[Json, ...]) -> bool:
+    return not isinstance(now, Absent) and any(same_json(now, v) for v in values)
 
 
 def _segment_number(entry: Json) -> int | None:
@@ -189,6 +194,11 @@ type _Trail = tuple[Step | Callable[[], Step], ...]
 
 def _path(trail: _Trail) -> Path:
     return Path(tuple(s() if callable(s) else s for s in trail))
+
+
+def _condition_path(trail: _Trail, used: UsedOnlyWhen) -> Path:
+    steps = (*trail[: -1 - used.above], *map(FieldStep, used.field.split(".")))
+    return _path(steps)
 
 
 @final
@@ -546,25 +556,36 @@ class _Walk:
             if isinstance(used, UsedOnlyWhen)
         )
 
+    def reached(
+        self,
+        used: UsedOnlyWhen,
+        at: tuple[Object, dict[str, Json]],
+        within: _Within | None,
+    ) -> tuple[Value, ...]:
+        """The value *used* depends on, or none where its holder is out of reach."""
+        if not used.above:
+            return (self.sibling(at, used.field),)
+        holders = () if within is None else within.holders
+        if len(holders) <= used.above:
+            return ()
+        now: Value = holders[-1 - used.above]
+        for name in used.field.split("."):
+            now = now.get(name, ABSENT) if is_dict(now) else ABSENT
+        return (now,)
+
     def condition(
         self,
         used: UsedOnlyWhen,
         at: tuple[Object, dict[str, Json]],
         within: _Within | None,
     ) -> bool:
-        if used.above:
-            holders = () if within is None else within.holders
-            if len(holders) <= used.above:
-                return True
-            now = holders[-1 - used.above].get(used.field, ABSENT)
-        else:
-            now = self.sibling(at, used.field)
-
-        def among(values: tuple[Json, ...]) -> bool:
-            held = not isinstance(now, Absent)
-            return held and any(same_json(now, v) for v in values)
-
-        return not ((used.values and not among(used.values)) or among(used.unless))
+        reached = self.reached(used, at, within)
+        if not reached:
+            return True
+        (now,) = reached
+        return not (
+            (used.values and not _among(now, used.values)) or _among(now, used.unless)
+        )
 
     def active(
         self,
@@ -574,14 +595,49 @@ class _Walk:
         trail: _Trail,
         within: _Within,
     ) -> bool:
+        uses = [u for u in found.annotations if isinstance(u, UsedOnlyWhen)]
         if not self.used(found, at, within):
+            if not isinstance(held, Absent):
+                self.found.extend(
+                    Violation(_path(trail), u.unused, {"value": held})
+                    for u in uses
+                    if u.unused is not None
+                )
             return False
-        if any(
-            isinstance(used, UsedOnlyWhen) and used.required
-            for used in found.annotations
-        ) and (isinstance(held, Absent) or held in (None, "")):
+        missing = isinstance(held, Absent)
+        if any(u.required for u in uses) and (missing or held in (None, "")):
             self.found.append(Violation(_path(trail), "active_field_missing"))
+            missing = False
+        for used in uses:
+            reached = self.reached(used, at, within)
+            if not reached:
+                continue
+            if missing and used.unused is not None:
+                removal = (_condition_path(trail, used), reached[0])
+                missed = Violation(
+                    _path(trail), "active_field_missing", removal=removal
+                )
+                self.found.append(missed)
+                missing = False
+            if _among(reached[0], used.fixed_when):
+                self.unfixed(used.fixed, held, trail)
         return True
+
+    def unfixed(self, fixed: Json, held: Value, trail: _Trail) -> None:
+        if isinstance(held, Absent):
+            return
+        if not (is_dict(fixed) and is_dict(held)):
+            leaves = [(trail, held, fixed)] if not same_json(held, fixed) else []
+        else:
+            leaves = [
+                ((*trail, FieldStep(key)), held[key], put)
+                for key, put in fixed.items()
+                if key in held and not same_json(held[key], put)
+            ]
+        self.found.extend(
+            Violation(_path(at), "not_applied", {"value": now, "fixed": put})
+            for at, now, put in leaves
+        )
 
     def related(
         self, related: Related, at: tuple[Object, dict[str, Json]], trail: _Trail
@@ -1238,6 +1294,19 @@ def _step_key(step: Step) -> tuple[int, str | int]:
             return 3, str(key)
 
 
+def _removed(
+    root: Object, stored: Json | Absent, scope: Scope, found: Violation
+) -> bool:
+    """Whether *stored* held the missing key, or its item had another condition."""
+    if isinstance(stored, Absent) or found.removal is None:
+        return False
+    if not isinstance(value_at(root, stored, found.path, scope=scope), Absent):
+        return True
+    at, now = found.removal
+    was = value_at(root, stored, at, scope=scope)
+    return not isinstance(was, Absent) and not same_json(was, now)
+
+
 def _order(found: Violation) -> tuple[tuple[tuple[int, str | int], ...], str, str]:
     return (
         tuple(_step_key(s) for s in found.path.steps),
@@ -1266,7 +1335,11 @@ def violations(  # noqa: PLR0913 (whether every provider is loaded decides refer
     every = scope.layer == "profile" if whole is None else whole
     held = sets if complete else _joined(walk.sets, sets)
     walk.references(held, sets, whole=every)
-    unique = {(v.path, v.rule, _data_text(v.data)): v for v in walk.found}
+    unique = {
+        (v.path, v.rule, _data_text(v.data)): v
+        for v in walk.found
+        if v.removal is None or _removed(root, stored, scope, v)
+    }
     return tuple(sorted(unique.values(), key=_order))
 
 

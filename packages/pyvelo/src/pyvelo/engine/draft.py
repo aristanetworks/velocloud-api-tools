@@ -72,11 +72,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import HeldSecrets, is_secret, referenced
-from pyvelo.engine.templates import (
-    family_change_of,
-    refuse_family_line,
-    refuse_own_family_removal,
-)
+from pyvelo.engine.templates import family_change_of
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -658,7 +654,6 @@ class _Unit:
             self.inherit(self.owned_at(at, field))
             return
         _ = removal(place, at.scope)
-        refuse_own_family_removal(place.path, at.scope, self.json_at)
         before = self.json_at(place.path)
         if not isinstance(before, Absent):
             self.set_field(at, place, before, ABSENT)
@@ -669,7 +664,6 @@ class _Unit:
         if anchor is None:
             now = self.read_back(at, place, after)
             self.refuse_deprecated(at, place.path, now)
-            refuse_family_line(place.path, at.scope, self.json_at, now)
             if not (isinstance(before, Absent) and isinstance(now, Absent)):
                 self.change(at, Set(place.path, before, now))
             return

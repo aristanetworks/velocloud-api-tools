@@ -176,7 +176,6 @@ from pyvelo.engine.templates import (
     family_changed,
     held_at,
     held_family,
-    refuse_family_keys,
     templated,
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -1075,13 +1074,6 @@ class Reader:
         family = choices.moved_family(place, self.scope, fields, stored)
         if family is not None and result is not None:
             result = self.family_changed(place, fields, result, family, stored)
-        refuse_family_keys(
-            place,
-            self.scope,
-            stored if result is None else result,
-            stored,
-            functools.partial(choices.statement_at, fields),
-        )
         if not picks and (family is None or not choices.has_table(place, self.scope)):
             return result
         resolve = self.resolver(place, found)

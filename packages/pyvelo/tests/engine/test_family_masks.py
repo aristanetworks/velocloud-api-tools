@@ -5,15 +5,19 @@ from pyvelo.engine.document import Context, nest, read_document, target
 from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
-from pyvelo.engine.records import (
-    INSTEAD_OWN_FAMILY_KEY,
-    OWN_FAMILY_KEY,
-    DocumentError,
-)
 from pyvelo.engine.schema import Object
 from pyvelo.engine.writing import document
 
-from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
+from .document_support import (
+    EDGE_FW,
+    EDGE_QOS,
+    FIREWALL,
+    QOS,
+    RULES,
+    qos,
+    rules_of,
+    save_refusals,
+)
 from .test_templates import OUTBOUND, SEGMENT, STORED_FIREWALL, outbound_of
 
 V4_MASK = "255.255.255.255"
@@ -241,19 +245,15 @@ def _moved_to_ipv6(s: Json, **match: Json) -> Json:
     return t
 
 
-def test_a_move_to_ipv6_that_keeps_a_v6_address_out_is_not_expressible() -> None:
+def test_a_move_to_ipv6_that_keeps_a_v6_address_out_is_refused() -> None:
     s = _stored_ipv4_with_blank_v6_keys()
     t = _moved_to_ipv6(s)
-    with pytest.raises(DocumentError) as raised:
-        _ = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
-    assert raised.value.rule == "not_expressible"
-    assert raised.value.data == {
-        "kind": "a_removed_key_the_rule_family_holds",
-        "family": "IPv6",
-        "why": OWN_FAMILY_KEY,
-        "instead": INSTEAD_OWN_FAMILY_KEY,
-    }
-    assert raised.value.path.steps[-1] == FieldStep("sipV6")
+    doc = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
+    (found,) = save_refusals("firewall", EDGE_FW, s, doc)
+    assert (found.rule, found.path.steps[-1]) == (
+        "active_field_missing",
+        FieldStep("sipV6"),
+    )
 
 
 def test_a_move_to_ipv6_keeps_a_stored_blank_mask_and_address_it_states() -> None:
@@ -287,14 +287,14 @@ def test_a_rule_with_no_family_holds_every_familys_addresses() -> None:
     for key in ("sip", "sipV6"):
         t = copy_json(s)
         del _match(FIREWALL, t)[key]
-        with pytest.raises(DocumentError) as raised:
-            _ = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
-        assert raised.value.data["kind"] == "a_removed_key_the_rule_family_holds"
-        assert raised.value.data["family"] is None
+        doc = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
         nulled = nest(OUTBOUND, {"r": {"match": {key: None}}})
-        with pytest.raises(DocumentError) as raised:
-            _ = target(FIREWALL, nulled, s, ctx=Context(EDGE_FW))
-        assert raised.value.rule == "null_refused"
+        for written in (doc, nulled):
+            (found,) = save_refusals("firewall", EDGE_FW, s, written)
+            assert (found.rule, found.path.steps[-1]) == (
+                "active_field_missing",
+                FieldStep(key),
+            )
 
 
 PROFILE_FW = Scope("profile", "firewall")
@@ -333,6 +333,5 @@ def test_a_pin_on_an_absent_key_of_the_rules_family_writes_its_default() -> None
 def test_a_document_pinning_a_key_of_another_family_is_refused() -> None:
     s = _no_ip_version()
     doc = nest(OUTBOUND, {"r": {"match": {"sipV6": {"_pin": "any"}}}})
-    with pytest.raises(DocumentError) as raised:
-        _ = target(FIREWALL, doc, s, ctx=Context(PROFILE_FW))
-    assert raised.value.rule == "other_family"
+    (found,) = save_refusals("firewall", PROFILE_FW, s, doc)
+    assert (found.rule, found.path.steps[-1]) == ("other_family", FieldStep("sipV6"))
