@@ -663,6 +663,7 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                         checks.lag_members,
                         checks.port_in_one_list,
                         checks.subinterface_needs_segment,
+                        checks.secondary_ip_follows_parent,
                     )
                 )
                 for cls in (DeviceSettingsData, ModelInterfaces)

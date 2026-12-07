@@ -46,7 +46,9 @@ def _segment(number: int, **sections: Any) -> dict[str, Json]:
 def _ge(name: str, subinterfaces: list[int] | None = None) -> dict[str, Json]:
     row: dict[str, Json] = {"name": name}
     if subinterfaces is not None:
-        row["subinterfaces"] = [{"subinterfaceId": i} for i in subinterfaces]
+        row["subinterfaces"] = [
+            {"subinterfaceId": i, "segmentId": 0} for i in subinterfaces
+        ]
     return row
 
 

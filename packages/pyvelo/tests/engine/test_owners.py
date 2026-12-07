@@ -499,6 +499,9 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "subinterface_needs_segment": (
         "a value no item of one nested list may hold; a missing key counts"
     ),
+    "secondary_ip_follows_parent": (
+        "a nested item's value bound to its parent's by the item's type"
+    ),
 }
 
 

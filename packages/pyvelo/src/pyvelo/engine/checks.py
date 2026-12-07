@@ -10,11 +10,14 @@ from pyvelo.client.models.configuration.device_settings.families import (
 )
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.segment_ids import (
+    SEGMENT_ID,
     UNBOUND,
     entry_segment,
     has_wan_overlay,
     interface_segment,
+    is_secondary_ip,
     segment_of,
+    subinterface_segment,
 )
 
 type _Hub = tuple[str, str]
@@ -455,8 +458,41 @@ def subinterface_needs_segment(holder: Json) -> Broken:
         for interface in _rows(holder, "routedInterfaces")
         if isinstance(parent := interface.get("name"), str)
         for row in _rows(interface, "subinterfaces")
-        if segment_of(row, UNBOUND) is UNBOUND
+        if not is_secondary_ip(row) and segment_of(row, UNBOUND) is UNBOUND
     )
+
+
+def secondary_ip_follows_parent(holder: Json) -> Broken:
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for interface in _rows(holder, "routedInterfaces"):
+        parent = interface.get("name")
+        folded = interface_segment(interface)
+        for row in _rows(interface, "subinterfaces"):
+            if (
+                not is_secondary_ip(row)
+                or SEGMENT_ID not in row
+                or folded is None
+                or segment_of(row) == folded
+            ):
+                continue
+            number = row.get("subinterfaceId")
+            why = (
+                f"Subinterface {parent}:{number} is a secondary IP, so it takes its "
+                f"parent's segment {folded}; it cannot be set."
+            )
+            found.append(
+                (
+                    "secondary_ip_follows_parent",
+                    {
+                        "interface": parent,
+                        "subinterface": number,
+                        "segment": row[SEGMENT_ID],
+                        "parent_segment": folded,
+                        "why": why,
+                    },
+                )
+            )
+    return tuple(found)
 
 
 def ha_on_switched_access_port(settings: Json) -> Broken:
@@ -528,22 +564,24 @@ def _lan_networks(settings: Json) -> list[dict[str, Json]]:
     return _rows(settings, "lan", "networks")
 
 
-def _interface_rows(settings: Json) -> Iterator[tuple[Json, dict[str, Json]]]:
+def _interface_rows(
+    settings: Json,
+) -> Iterator[tuple[Json, dict[str, Json], int | None]]:
     for row in _rows(settings, "routedInterfaces"):
         if row.get("disabled") is True:
             continue
         name = row.get("name")
-        yield name, row
+        yield name, row, interface_segment(row)
         for child in _rows(row, "subinterfaces"):
             number = child.get("subinterfaceId")
-            yield f"{name}:{number}", child
+            yield f"{name}:{number}", child, subinterface_segment(row, child)
     for row in _lan_networks(settings):
-        yield row.get("name"), row
+        yield row.get("name"), row, interface_segment(row)
     loopbacks = _held(settings, "loopbackInterfaces")
     if is_dict(loopbacks):
         for key, row in loopbacks.items():
             if is_dict(row):
-                yield key, row
+                yield key, row, interface_segment(row)
 
 
 def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -586,8 +624,7 @@ def _local_addresses(
     settings: Json,
 ) -> set[tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address]]:
     held: set[tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address]] = set()
-    for _, row in _interface_rows(settings):
-        number = interface_segment(row)
+    for _, row, number in _interface_rows(settings):
         if number is None:
             continue
         for v6 in (False, True):
@@ -731,8 +768,7 @@ def ospf_area_known(settings: Json, profile: Json) -> Broken:
                 if "id" in area
             )
     found: list[tuple[str, Mapping[str, Json]]] = []
-    for name, row in _interface_rows(settings):
-        number = interface_segment(row)
+    for name, row, number in _interface_rows(settings):
         if number is None:
             continue
         for v6, path in ((False, ("ospf",)), (True, ("v6Detail", "ospf"))):

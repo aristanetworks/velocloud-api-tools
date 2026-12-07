@@ -11,6 +11,7 @@ from pyvelo.engine.segment_ids import (
     interface_segment,
     segment_of,
     segment_value,
+    subinterface_segment,
 )
 
 from .backhaul_support import context
@@ -65,6 +66,21 @@ def test_global_if_unbound_folds_only_unbound_to_global(
     value: Json, expected: int | None
 ) -> None:
     assert global_if_unbound(value) == expected
+
+
+@pytest.mark.parametrize(("parent", "expected"), [(-1, 0), (0, 0), (3, 3)])
+def test_a_secondary_ip_takes_its_parents_segment(parent: int, expected: int) -> None:
+    row: Json = {"segmentId": parent}
+    assert subinterface_segment(row, {"subinterfaceType": "SECONDARY_IP"}) == expected
+    wrong: Json = {"subinterfaceType": "SECONDARY_IP", "segmentId": 7}
+    assert subinterface_segment(row, wrong) == expected
+
+
+def test_a_sub_interface_keeps_its_own_segment() -> None:
+    parent: Json = {"segmentId": 3}
+    assert subinterface_segment(parent, {"segmentId": 2}) == 2
+    assert subinterface_segment(parent, {"segmentId": -1}) is None
+    assert subinterface_segment(parent, {}) is None
 
 
 def test_a_segment_entry_is_never_unbound() -> None:

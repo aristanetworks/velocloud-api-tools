@@ -5,7 +5,11 @@ from typing import Final
 
 from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.segment_ids import has_wan_overlay, interface_segment
+from pyvelo.engine.segment_ids import (
+    has_wan_overlay,
+    interface_segment,
+    subinterface_segment,
+)
 from pyvelo.engine.validate import PORT, Sets
 
 MODELS: Final = "models"
@@ -84,10 +88,17 @@ def _rows(data: Json, key: str) -> list[dict[str, Json]]:
     return [row for row in value if is_dict(row)] if is_list(value) else []
 
 
-def _segment_ids(rows: list[dict[str, Json]], key: str) -> dict[str | int, set[int]]:
+def _segment_ids(
+    rows: list[dict[str, Json]], key: str, parent: Json = None
+) -> dict[str | int, set[int]]:
     found: dict[str | int, set[int]] = {}
     for row in rows:
-        name, segment = row.get(key), interface_segment(row)
+        segment = (
+            interface_segment(row)
+            if parent is None
+            else subinterface_segment(parent, row)
+        )
+        name = row.get(key)
         if isinstance(name, (str, int)) and segment is not None:
             found.setdefault(name, set()).add(segment)
     return found
@@ -115,7 +126,7 @@ def interface_segments(settings: Json) -> Mapping[str, frozenset[int]]:
         name = parent.get("name")
         if isinstance(name, str):
             for sub, segments in _segment_ids(
-                _rows(parent, "subinterfaces"), "subinterfaceId"
+                _rows(parent, "subinterfaces"), "subinterfaceId", parent
             ).items():
                 result.setdefault(f"{name.lower()}:{sub}", set()).update(segments)
     _switched_segments(settings.get(LAN), result)

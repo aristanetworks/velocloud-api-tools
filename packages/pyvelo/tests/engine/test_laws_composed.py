@@ -160,6 +160,7 @@ _COMPOSED_RULES = {
     "ospf_area_known",
     "reference_wrong_segment",
     "subinterface_needs_segment",
+    "secondary_ip_follows_parent",
     "wan_overlay_interface_global_only",
 }
 

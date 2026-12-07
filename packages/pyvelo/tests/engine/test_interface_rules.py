@@ -15,12 +15,14 @@ from pyvelo.engine.configuration import (
 )
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.inventory import interface_segments
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.repairs import Repair, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.engine.segment_ids import interface_segment
 from pyvelo.engine.validate import Sets, provided, violations
 
 from .document_support import EDGE_QOS, PROFILE_QOS, built_rule, qos
@@ -116,7 +118,7 @@ def _edge(
     ge3["subinterfaces"] = [
         {
             "subinterfaceId": 10,
-            "segmentId": 0,
+            "segmentId": interface_segment(ge3),
             "subinterfaceType": "SECONDARY_IP",
             "vlanId": 57,
         }
@@ -761,11 +763,11 @@ def test_a_ha_port_named_nowhere_is_a_repair_once_the_profile_is_read() -> None:
 
 
 def _subinterface_plan(
-    segment: int | None, edits: Raw, kind: str = "SUB_INTERFACE"
+    segment: int | None, edits: Raw, kind: str = "SUB_INTERFACE", parent: int = 0
 ) -> Any:
     raw = _edge()
     ge3 = _row(raw, "GE3", "routedInterfaces")
-    ge3["segmentId"] = 0
+    ge3["segmentId"] = parent
     sub = ge3["subinterfaces"][0]
     sub.pop("segmentId")
     sub.update(override=True, subinterfaceType=kind)
@@ -777,12 +779,14 @@ def _subinterface_plan(
     )
 
 
-@pytest.mark.parametrize("kind", ["SUB_INTERFACE", "SECONDARY_IP"])
-def test_a_subinterface_set_to_segment_id_minus_one_is_refused(kind: str) -> None:
-    edits = {
-        "routed_interfaces": {"GE3": {"subinterfaces": {"10": {"segment_id": -1}}}}
+def _sub_segment(segment: int) -> Raw:
+    return {
+        "routed_interfaces": {"GE3": {"subinterfaces": {"10": {"segment_id": segment}}}}
     }
-    plan = _subinterface_plan(0, edits, kind)
+
+
+def test_a_sub_interface_set_to_segment_id_minus_one_is_still_refused() -> None:
+    plan = _subinterface_plan(0, _sub_segment(-1))
     (found,) = refusals(plan.findings)
     assert found.rule == "subinterface_needs_segment"
     assert found.data == {
@@ -834,7 +838,67 @@ def test_a_bound_subinterface_of_an_unbound_parent_is_accepted() -> None:
 def test_a_profile_model_subinterface_set_to_segment_id_minus_one_is_refused() -> None:
     broken = copy.deepcopy(PROFILE_DS)
     rows = broken["models"][MODEL]["routedInterfaces"]
-    sub = next(r["subinterfaces"][0] for r in rows if r.get("subinterfaces"))
+    sub = next(
+        s
+        for r in rows
+        for s in r.get("subinterfaces", ())
+        if s["subinterfaceType"] == "SUB_INTERFACE"
+    )
     sub["segmentId"] = -1
     found = _judged(PROFILE_DS, broken, "profile")
     assert {(r, v) for _, r, v in found} == {("subinterface_needs_segment", "refusal")}
+
+
+def test_a_secondary_ip_set_to_another_segment_is_refused() -> None:
+    plan = _subinterface_plan(
+        None, _sub_segment(0), "SECONDARY_IP", parent=OTHER_SEGMENT
+    )
+    (found,) = refusals(plan.findings)
+    assert found.rule == "secondary_ip_follows_parent"
+    assert found.data == {
+        "interface": "GE3",
+        "subinterface": 10,
+        "segment": 0,
+        "parent_segment": OTHER_SEGMENT,
+        "why": (
+            "Subinterface GE3:10 is a secondary IP, so it takes its parent's"
+            f" segment {OTHER_SEGMENT}; it cannot be set."
+        ),
+    }
+
+
+def test_a_stored_secondary_ip_on_another_segment_is_a_warning() -> None:
+    plan = _subinterface_plan(0, {}, "SECONDARY_IP", parent=OTHER_SEGMENT)
+    found = [f for f in plan.findings if f.rule == "secondary_ip_follows_parent"]
+    assert [(f.rule, f.severity) for f in found] == [
+        ("secondary_ip_follows_parent", "warning")
+    ]
+
+
+def test_a_secondary_ip_without_a_segment_id_is_accepted() -> None:
+    plan = _subinterface_plan(None, {}, "SECONDARY_IP", parent=OTHER_SEGMENT)
+    assert not {
+        f.rule
+        for f in plan.findings
+        if f.rule in {"subinterface_needs_segment", "secondary_ip_follows_parent"}
+    }
+
+
+def test_a_secondary_ip_under_an_unbound_parent_set_to_zero_is_accepted() -> None:
+    plan = _subinterface_plan(None, _sub_segment(0), "SECONDARY_IP", parent=-1)
+    assert refusals(plan.findings) == ()
+
+
+def test_a_secondary_ip_is_a_member_of_its_parents_segment() -> None:
+    sub: dict[str, Json] = {
+        "subinterfaceId": 5,
+        "subinterfaceType": "SECONDARY_IP",
+        "segmentId": 2,
+    }
+    settings: Json = {
+        "routedInterfaces": [{"name": "GE2", "segmentId": 3, "subinterfaces": [sub]}]
+    }
+    assert interface_segments(settings) == {
+        "ge2": frozenset({3}),
+        "ge2:5": frozenset({3}),
+    }
