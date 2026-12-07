@@ -286,6 +286,30 @@ def test_a_position_selector_is_not_idempotent() -> None:
     assert [n.rule for n in reading.notes] == ["not_idempotent"]
 
 
+def test_a_delete_by_a_key_another_item_is_named_is_not_idempotent() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    stored: Json = {
+        "lan": {
+            "networks": [
+                {"name": "x", "vlanId": 1},
+                {"name": "1", "vlanId": 0},
+            ]
+        }
+    }
+    document: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
+    reading = read(root, document, stored, ctx=Context(scope))
+    assert [n.rule for n in reading.notes] == ["not_idempotent"]
+    assert reading.value == {"lan": {"networks": [{"name": "1", "vlanId": 0}]}}
+
+
+def test_a_delete_by_a_key_its_own_item_is_named_is_idempotent() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    stored: Json = {"lan": {"networks": [{"name": "1", "vlanId": 1}]}}
+    document: Json = {"lan": {"networks": {"1": {"_op": "delete"}}}}
+    reading = read(root, document, stored, ctx=Context(scope))
+    assert reading.notes == ()
+
+
 def test_a_list_item_with_no_key_to_pair_by_is_not_idempotent() -> None:
     root = schema_of(WanData)
     link: Json = {"addressingVersion": "IPv4", "type": "WIRED", "name": "uplink"}
@@ -751,6 +775,38 @@ def test_a_list_inside_an_added_item_takes_only_adds(entry: Json) -> None:
     adds = {"z": {"_op": "add", "tags": {"t": {"_op": "add"}}}}
     expected = {"rules": [{"tags": ["t"], "name": "z"}]}
     assert target(root, {"rules": adds}, {"rules": []}) == expected
+
+
+@pytest.mark.parametrize(
+    ("entry", "tags"),
+    [({}, ["t"]), ({"_position": "first"}, ["t"]), ({"_op": "delete"}, [])],
+)
+def test_a_list_inside_an_item_a_list_value_builds_takes_operations(
+    entry: Json, tags: list[str]
+) -> None:
+    root = schema_of(_TaggedRules)
+    document = {"rules": [{"name": "z", "tags": {"t": entry}}]}
+    assert target(root, document, {"rules": []}) == {
+        "rules": [{"name": "z", "tags": tags}]
+    }
+
+
+class _TaggedThings(VcoModel):
+    things: dict[str, _TagHolder] = ModelField(default_factory=dict)
+
+
+@pytest.mark.parametrize(
+    ("entry", "tags"),
+    [({}, ["t"]), ({"_position": "first"}, ["t"]), ({"_op": "delete"}, [])],
+)
+def test_a_list_inside_a_map_entry_a_merge_builds_takes_operations(
+    entry: Json, tags: list[str]
+) -> None:
+    root = schema_of(_TaggedThings)
+    merged: Json = {"things": {"k": {"tags": {"t": entry}}}}
+    assert target(root, merged, {"things": {}}) == {"things": {"k": {"tags": tags}}}
+    added: Json = {"things": {"k": {"_op": "add", "tags": {"t": entry}}}}
+    assert refused(root, added, {"things": {}}).rule == "directive"
 
 
 class _Vlan(VcoModel):

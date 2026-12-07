@@ -28,6 +28,7 @@ from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import Layer, Place, Scope
 from pyvelo.engine.reading import read_added
+from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -41,6 +42,7 @@ from .document_support import (
     QOS,
     RULES,
     built_rule,
+    css_config,
     qos,
     rules_of,
     rules_place,
@@ -59,6 +61,7 @@ from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import rule
 
 UNSCOPED = Scope()
+DEVICE = schema_of(DeviceSettingsData)
 
 
 class _Hop(VcoModel):
@@ -84,8 +87,18 @@ class _Loose(VcoModel):
     hops: dict[str, _Hop] = ModelField(default_factory=dict[str, _Hop])
 
 
+class _Both(VcoModel):
+    delta: int = 0
+    epsilon: int = 0
+
+
+class _Ambiguous(VcoModel):
+    choice: _Gamma | _Delta | _Both | MISSING = MISSING
+
+
 HOPS = schema_of(_Hops)
 LOOSE = schema_of(_Loose)
+AMBIGUOUS = schema_of(_Ambiguous)
 
 
 class _Holder(VcoModel):
@@ -194,6 +207,36 @@ def test_a_change_of_kind_writes_the_new_object_whole() -> None:
     assert doc == {"dslSettings": vdsl}
 
 
+def test_a_generic_ike_key_added_to_an_ipsec_config_reads_back() -> None:
+    scope = Scope("edge", "deviceSettings")
+    s = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {}})
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}})
+    doc = document(DEVICE, diff(DEVICE, s, t, scope), s, scope)
+    assert diff(DEVICE, t, target(DEVICE, doc, s, ctx=Context(scope)), scope) == ()
+
+
+def test_a_built_css_config_with_a_generic_ike_key_reads_back() -> None:
+    scope = Scope("profile", "deviceSettings")
+    s = _ds(_seg(0, css={"override": False}))
+    config = {"encryptionAlgorithm": "none", "IKEPROP": {"DHGroup": 2}}
+    t = _ds(_seg(0, css={"override": False, "config": config}))
+    doc = document(DEVICE, diff(DEVICE, s, t, scope), s, scope)
+    assert diff(DEVICE, t, target(DEVICE, doc, s, ctx=Context(scope)), scope) == ()
+
+
+def test_a_generic_css_config_made_zscaler_is_not_expressible() -> None:
+    scope = Scope("edge", "deviceSettings")
+    s = css_config(
+        {"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}, "IPSECPROP": {}}
+    )
+    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"protocolVersion": 2}})
+    error = refusal(DEVICE, s, t, scope)
+    assert error.data == {"kind": "a_change_of_variant_the_stored_keys_do_not_state"}
+    assert error.path == Path(
+        (FieldStep("segments"), ItemStep("a"), FieldStep("css"), FieldStep("config"))
+    )
+
+
 def test_a_positional_list_edit_writes_each_item_whole() -> None:
     s: Json = {"hops": [{"address": "a", "weight": 1}, {"address": "b", "weight": 2}]}
     t: Json = {"hops": [{"address": "a", "weight": 1}, {"address": "c", "weight": 2}]}
@@ -264,10 +307,16 @@ def test_removing_a_stored_unmodeled_key_is_not_expressible() -> None:
     assert error.path == Path((FieldStep("legacy"),))
 
 
-def test_a_change_of_variant_at_an_untagged_union_is_not_expressible() -> None:
+def test_a_change_of_variant_at_an_untagged_union_writes_the_new_object() -> None:
     s: Json = {"choice": {"gamma": 1}}
     t: Json = {"choice": {"delta": 2}}
-    assert refusal(LOOSE, s, t, UNSCOPED).path == Path((FieldStep("choice"),))
+    assert written(LOOSE, s, t, UNSCOPED) == t
+
+
+def test_an_untagged_variant_its_keys_do_not_tell_is_not_expressible() -> None:
+    s: Json = {"choice": {"gamma": 1}}
+    t: Json = {"choice": {"delta": 2}}
+    assert refusal(AMBIGUOUS, s, t, UNSCOPED).path == Path((FieldStep("choice"),))
 
 
 def test_a_value_set_to_null_reads_back_as_null() -> None:
@@ -314,6 +363,52 @@ _GRE_SITE: Json = {
         "secondaryAddressing": _GRE_ADDRESSING,
     }
 }
+
+
+_SUB: Json = {"subinterfaceId": 1, "subinterfaceType": "SECONDARY_IP"}
+
+
+def _routed(item: Json) -> Json:
+    return {"models": {"virtual": {"routedInterfaces": [item]}}}
+
+
+@pytest.mark.parametrize("value", [False, True])
+@pytest.mark.parametrize(
+    ("stored", "held"),
+    [
+        ({"name": "LAG3"}, {"name": "LAG3", "segmentId": 52}),
+        (
+            {"name": "GE4", "subinterfaces": [_SUB]},
+            {"name": "GE4", "subinterfaces": [_SUB]},
+        ),
+    ],
+    ids=["parent", "subinterface"],
+)
+def test_a_profile_routed_interface_override_is_refused_as_edge_only(
+    stored: Json, held: Json, value: Json
+) -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    t = copy_json(held)
+    assert is_dict(t)
+    subs = t.get("subinterfaces")
+    flagged = subs[0] if isinstance(subs, list) and is_dict(subs[0]) else t
+    flagged["override"] = value
+    s = _routed(stored)
+    doc = document(root, diff(root, s, _routed(t), PROFILE_DS), s, PROFILE_DS)
+    with pytest.raises(DocumentError) as raised:
+        _ = target(root, doc, s, ctx=Context(PROFILE_DS))
+    assert raised.value.rule == "layer"
+    assert raised.value.path.steps[-1] == FieldStep("override")
+
+
+def test_a_profile_routed_interface_keeps_and_may_drop_a_stored_override() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    s = _routed({"name": "LAG3", "override": False})
+    kept = _routed({"name": "LAG3", "override": False, "segmentId": 52})
+    assert written(root, s, kept, PROFILE_DS) == {
+        "models": {"virtual": {"routedInterfaces": {"LAG3": {"segmentId": 52}}}}
+    }
+    _ = written(root, s, _routed({"name": "LAG3"}), PROFILE_DS)
 
 
 def _sites(sites: list[Json]) -> Json:
@@ -378,7 +473,7 @@ EXAMPLES: list[tuple[str, Object, Json, Json, Scope]] = [
     ),
     (
         "a_change_of_variant_the_stored_keys_do_not_state",
-        LOOSE,
+        AMBIGUOUS,
         {"choice": {"gamma": 1}},
         {"choice": {"delta": 2}},
         UNSCOPED,
@@ -463,11 +558,8 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     judged()
     read = target(root, doc, s, ctx=Context(scope))
     changes = diff(root, t, read, scope)
-    if changes and all(_numeric_text_read_as_number(e) for e in changes):
-        event("a numeric string read back as a number (pinned)")
-        return
-    if changes and all(_removed_empty_visibility_read_as_empty(e) for e in changes):
-        event("a stored empty lan visibility removed reads back empty (pinned)")
+    if changes and all(_holds_a_repair(root, scope, t, e) for e in changes):
+        event("the target holds a declared repair where it reads back otherwise")
         return
     if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
         event("only hidden markers differ (a document cannot state them)")
@@ -553,23 +645,8 @@ def _only_hidden_markers(
     return is_dict(side) and bool(side) and set(side) <= hidden
 
 
-def _removed_empty_visibility_read_as_empty(edit: object) -> bool:
-    return (
-        isinstance(edit, Set)
-        and edit.path == Path((FieldStep("lan"), FieldStep("visibility")))
-        and edit.before is ABSENT
-        and edit.after == {}
-    )
-
-
-def _numeric_text_read_as_number(edit: object) -> bool:
-    return (
-        isinstance(edit, Set)
-        and isinstance(edit.before, str)
-        and isinstance(edit.after, int)
-        and not isinstance(edit.after, bool)
-        and edit.before == str(edit.after)
-    )
+def _holds_a_repair(root: Object, scope: Scope, t: Json, edit: Edit) -> bool:
+    return any(r.path == edit.path for r in stored_repairs(root, t, scope))
 
 
 _V6_ROUTE: Json = {

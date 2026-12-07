@@ -4,11 +4,12 @@ from typing import get_args
 import pytest
 from hypothesis import assume, event, given
 from hypothesis import strategies as st
-from pyvelo.engine.check import check
+from pyvelo.engine.check import check, followed
 from pyvelo.engine.diff import (
     Add,
     Edit,
     EditError,
+    Locator,
     Move,
     Remove,
     Rules,
@@ -16,10 +17,11 @@ from pyvelo.engine.diff import (
     apply,
     diff,
 )
-from pyvelo.engine.json import Json, same_json
-from pyvelo.engine.paths import AtStep, FieldStep, Path
+from pyvelo.engine.json import Json, is_list, same_json
+from pyvelo.engine.pairing import index_of, key_of
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 
 from .laws import judged
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, raw_and_edits
@@ -39,24 +41,65 @@ SCOPES = [
 ]
 
 
-def _positional(edits: Sequence[Edit]) -> bool:
-    return any(
-        (isinstance(edit, Move | Remove) and isinstance(edit.path.steps[-1], AtStep))
-        or (isinstance(edit, Add) and isinstance(edit.after, AtStep))
-        for edit in edits
-    )
+def _list_of(edit: Edit) -> Path | None:
+    if isinstance(edit, Add):
+        return edit.path
+    if isinstance(edit, Move | Remove):
+        return Path(edit.path.steps[:-1])
+    return None
 
 
-def _replaces(edits: Sequence[Edit]) -> bool:
-    added = {edit.path for edit in edits if isinstance(edit, Add)}
-    return any(
-        isinstance(edit, Remove) and Path(edit.path.steps[:-1]) in added
-        for edit in edits
-    )
+def _item_of(locator: Locator, edit: Edit, scope: Scope) -> Path | None:
+    listing = _list_of(edit)
+    if listing is None or not isinstance(edit, Add | Remove):
+        return None
+    place, items = locator.place_at(listing), locator.value_at(listing)
+    if place is None or not isinstance(place.node, List) or not is_list(items):
+        return None
+    key = key_of(place, edit.item, scope)
+    if key is None:
+        return None
+    if index_of(place, items, key, scope) is None:
+        return listing
+    return listing.child(ItemStep(key))
 
 
-def _moves(edits: Sequence[Edit]) -> bool:
-    return any(isinstance(edit, Move) for edit in edits)
+def _judged_whole(
+    root: Object, edits: Sequence[Edit], sent: Json, scope: Scope
+) -> set[Path]:
+    locator = Locator(root, sent, scope)
+    added = {_item_of(locator, edit, scope) for edit in edits if isinstance(edit, Add)}
+    removed = {
+        _item_of(locator, edit, scope) for edit in edits if isinstance(edit, Remove)
+    }
+    whole = {item for item in added & removed if item is not None}
+    for edit in edits:
+        listing = _list_of(edit)
+        if listing is None:
+            continue
+        place = locator.place_at(listing)
+        if (
+            isinstance(edit, Move)
+            or isinstance(edit.path.steps[-1], AtStep)
+            or (isinstance(edit, Add) and isinstance(edit.after, AtStep))
+            or (
+                isinstance(edit, Add)
+                and place is not None
+                and isinstance(place.node, List)
+                and key_of(place, edit.item, scope) is None
+            )
+        ):
+            whole.add(listing)
+    return whole
+
+
+def _reach(locator: Locator, edit: Edit, scope: Scope) -> Path:
+    item = _item_of(locator, edit, scope) if isinstance(edit, Add) else None
+    return edit.path if item is None else item
+
+
+def _within(listing: Path, path: Path) -> bool:
+    return path.steps[: len(listing.steps)] == listing.steps
 
 
 def _renames_segments(edits: Sequence[Edit]) -> bool:
@@ -65,24 +108,6 @@ def _renames_segments(edits: Sequence[Edit]) -> bool:
         and len(edit.path.steps) == 4
         and edit.path.steps[0] == FieldStep("segments")
         and edit.path.steps[2:] == (FieldStep("segment"), FieldStep("name"))
-        for edit in edits
-    )
-
-
-def _renames_a_sub_location_beside_its_properties(edits: Sequence[Edit]) -> bool:
-    places = ("zscaler", "config", "subLocations")
-    renamed = {
-        edit.path.steps[3]
-        for edit in edits
-        if isinstance(edit, Set)
-        and len(edit.path.steps) == 5
-        and edit.path.steps[:3] == tuple(FieldStep(p) for p in places)
-        and edit.path.steps[4] == FieldStep("name")
-    }
-    return any(
-        len(edit.path.steps) > 5
-        and edit.path.steps[3] in renamed
-        and edit.path.steps[4] == FieldStep("gwProperties")
         for edit in edits
     )
 
@@ -125,8 +150,6 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     raw, wanted = data.draw(raw_and_edits(root))
     edits = diff(root, raw, wanted, scope)
-    assume(not _positional(edits) and not _replaces(edits) and not _moves(edits))
-    assume(not _renames_a_sub_location_beside_its_properties(edits))
     sent = apply(root, edits, raw, scope)
     droppable: list[tuple[int, Json]] = []
     for index in range(len(edits)):
@@ -137,8 +160,23 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     index, stored = data.draw(st.sampled_from(droppable))
     judged()
     found = check(root, edits, sent, stored, scope)
-    assert [(type(e), e.path) for e in found.lost] == [
-        (type(edits[index]), edits[index].path)
+    dropped = followed(root, edits, sent, stored, scope)[index]
+    lost = [(type(e), e.path) for e in found.lost]
+    assert (type(dropped), dropped.path) in lost
+    locator = Locator(root, sent, scope)
+    whole = [
+        listing
+        for listing in _judged_whole(root, edits, sent, scope)
+        if _within(listing, _reach(locator, dropped, scope))
     ]
+    others = [
+        e for e in found.lost if (type(e), e.path) != (type(dropped), dropped.path)
+    ]
+    if others:
+        event("a list without item identity, reordered or given new IDs, judged whole")
+    assert all(
+        any(_within(listing, _reach(locator, e, scope)) for listing in whole)
+        for e in others
+    )
     assert not found.ok
     event(f"edits: {min(len(edits), 3)}")

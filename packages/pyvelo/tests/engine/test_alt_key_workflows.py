@@ -20,6 +20,7 @@ from pyvelo.engine.document import (
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import ID_FREED_AND_TAKEN
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.text import key_text
 
@@ -620,25 +621,36 @@ def test_an_id_changed_by_one_document_and_taken_by_the_next_composes(
     assert kind.pairs_of(found) == sequential(kind, p, q)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DocumentError,
-    reason=(
-        "a composer fault: a document that deletes an item and one that gives "
-        "another item its id compose to one map document, which the reading "
-        "refuses because the id still exists; only a list value can carry both, "
-        "and the composer does not write one"
-    ),
-)
 @pytest.mark.parametrize("kind", [PROBES], ids=lambda kind: kind.label)
-def test_a_delete_then_an_edit_to_the_deleted_items_id_composes(kind: Kind) -> None:
+def test_a_delete_then_a_hand_over_of_the_freed_id_is_refused_when_composed(
+    kind: Kind,
+) -> None:
     p: Json = {kind.k1: DELETE}
     q: Json = {kind.k2: kind.alt_body(kind.i1)}
     assert sequential(kind, p, q) == [(kind.k0, kind.i0), (kind.k2, kind.i1)]
     assert conflicts(kind.root, kind.doc(p), kind.doc(q)) == ()
     composed = compose(kind.root, kind.doc(p), kind.doc(q))
+    with pytest.raises(DocumentError) as raised:
+        _ = target(kind.root, composed, kind.start, ctx=kind.ctx)
+    assert raised.value.rule == "exists"
+    assert raised.value.path == kind.at(kind.k2)
+    assert raised.value.data == {
+        "kind": "an_id_freed_and_taken",
+        "freed": kind.k1,
+        "why": ID_FREED_AND_TAKEN,
+    }
+
+
+@pytest.mark.parametrize("kind", [PROBES], ids=lambda kind: kind.label)
+@pytest.mark.parametrize("which", ["own", "unused"])
+def test_a_delete_then_another_item_stating_an_id_not_freed_composes(
+    kind: Kind, which: str
+) -> None:
+    p: Json = {kind.k1: DELETE}
+    q: Json = {kind.k2: kind.alt_body(kind.i2 if which == "own" else kind.spare_id)}
+    composed = compose(kind.root, kind.doc(p), kind.doc(q))
     found = target(kind.root, composed, kind.start, ctx=kind.ctx)
-    assert kind.pairs_of(found) == [(kind.k0, kind.i0), (kind.k2, kind.i1)]
+    assert kind.pairs_of(found) == sequential(kind, p, q)
 
 
 def _rules() -> Json:
@@ -661,6 +673,14 @@ def test_a_list_value_restating_rule_ids_reordered_with_one_removed_is_read() ->
     statement: Json = [rule("Ftp", ruleLogicalId="c"), rule("Web", ruleLogicalId="a")]
     found = target(QOS, nest(RULES, statement), _rules(), ctx=Context(PROFILE_QOS))
     assert _rule_ids(found) == [("Ftp", "c"), ("Web", "a")]
+
+
+def test_a_rule_delete_then_another_rule_restating_its_own_id_composes() -> None:
+    ctx = Context(PROFILE_QOS)
+    p, q = nest(RULES, {"Web": DELETE}), nest(RULES, {"Mail": {"ruleLogicalId": "b"}})
+    in_turn = target(QOS, q, target(QOS, p, _rules(), ctx=ctx), ctx=ctx)
+    found = target(QOS, compose(QOS, p, q), _rules(), ctx=ctx)
+    assert _rule_ids(found) == _rule_ids(in_turn) == [("Mail", "b"), ("Ftp", "c")]
 
 
 def test_a_list_value_renames_a_rule_under_its_server_owned_id() -> None:

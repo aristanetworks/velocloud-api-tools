@@ -5,11 +5,13 @@ import pytest
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.engine import repairs
 from pyvelo.engine.contracts import plan_row
-from pyvelo.engine.document import DocumentError, nest
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, DocumentError, document, nest, target
 from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
-from pyvelo.engine.schema import Object
+from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 from .backhaul_support import (
     GW,
@@ -287,3 +289,171 @@ def test_an_nsd_via_edge_rule_of_one_family_needs_no_repair(
     rule["match"] = in_family(held, family)
     rule["action"] = {**cast("dict[str, Json]", rule["action"]), **action}
     assert stored_repairs(QOS, qos(rule), scope, NSD_NAMES) == ()
+
+
+DS = schema_of(MODULE_ROOTS["deviceSettings"])
+DS_SCOPES = [Scope("edge", "deviceSettings"), Scope("profile", "deviceSettings")]
+
+
+def routed(addressing: Json, v6: Json) -> Json:
+    interface: Json = {
+        "name": "USB1",
+        "segmentId": -1,
+        "addressing": addressing,
+        "v6Detail": {"addressing": v6},
+    }
+    return {"segments": [], "routedInterfaces": [interface]}
+
+
+def prefix_path(*above: str) -> Path:
+    wires = ("routedInterfaces", *above, "cidrPrefix")
+    return Path((FieldStep(wires[0]), ItemStep("USB1"), *map(FieldStep, wires[1:])))
+
+
+def numbers_as_text(held: Json, scope: Scope) -> tuple[Repair, ...]:
+    found = stored_repairs(DS, held, scope)
+    return tuple(r for r in found if r.kind == "number_as_text")
+
+
+@pytest.mark.parametrize("scope", DS_SCOPES)
+def test_an_interface_prefix_held_as_numeric_text_is_repaired_to_the_number(
+    scope: Scope,
+) -> None:
+    held = routed({"cidrPrefix": "24"}, {"cidrPrefix": "64"})
+    v4, v6 = prefix_path("addressing"), prefix_path("v6Detail", "addressing")
+    assert numbers_as_text(held, scope) == (
+        Repair(v4, "number_as_text", {"text": "24"}, nest(v4, 24)),
+        Repair(v6, "number_as_text", {"text": "64"}, nest(v6, 64)),
+    )
+    fix = repair_document(DS, numbers_as_text(held, scope))
+    fixed = target(DS, fix, held, ctx=Context(scope))
+    assert fixed == routed({"cidrPrefix": 24}, {"cidrPrefix": 64})
+    assert numbers_as_text(fixed, scope) == ()
+
+
+@pytest.mark.parametrize("scope", DS_SCOPES)
+@pytest.mark.parametrize("prefix", ["", 24, None, "x"])
+def test_an_interface_prefix_of_the_models_type_needs_no_repair(
+    scope: Scope, prefix: Json
+) -> None:
+    assert numbers_as_text(routed({"cidrPrefix": prefix}, {}), scope) == ()
+
+
+def test_a_prefix_written_as_numeric_text_is_sent_as_the_number_it_repairs_to() -> None:
+    scope = Scope("profile", "deviceSettings")
+    s, t = routed({"cidrPrefix": ""}, {}), routed({"cidrPrefix": "1"}, {})
+    doc = document(DS, diff(DS, s, t, scope), s, scope)
+    (repair,) = numbers_as_text(t, scope)
+    read = target(DS, doc, s, ctx=Context(scope))
+    assert read == target(DS, repair_document(DS, (repair,)), t, ctx=Context(scope))
+
+
+EDGE_DS = Scope("edge", "deviceSettings")
+PROVIDER = "00000000-0000-0000-0000-0000000013a5"
+SITE = "00000000-0000-0000-0000-0000000013a6"
+GLOBAL_SEGMENT: dict[str, Json] = {
+    "segment": {"segmentId": 0, "name": "Global Segment"}
+}
+
+
+def edge_direct(provider: dict[str, Json], *, override: bool | None = None) -> Json:
+    section: dict[str, Json] = {"providers": [{"config": {}, **provider}]}
+    if override is not None:
+        section["override"] = override
+    segment: Json = {**GLOBAL_SEGMENT, "edgeDirect": section}
+    return {"segments": [segment]}
+
+
+def stale(held: Json, profile: Json, scope: Scope = EDGE_DS) -> tuple[Repair, ...]:
+    found = stored_repairs(DS, held, scope, profile=profile)
+    return tuple(r for r in found if r.kind == "stale_inherited")
+
+
+PROVIDERS = Path(
+    (
+        FieldStep("segments"),
+        ItemStep("Global Segment"),
+        FieldStep("edgeDirect"),
+        FieldStep("providers"),
+    )
+)
+
+
+SECTION = Path(PROVIDERS.steps[:-1])
+
+
+@pytest.mark.parametrize(
+    ("profile", "path"),
+    [
+        (
+            {"segments": [{**GLOBAL_SEGMENT, "edgeDirect": {"providers": []}}]},
+            Path((*PROVIDERS.steps, ItemStep(PROVIDER))),
+        ),
+        ({"segments": [GLOBAL_SEGMENT]}, SECTION),
+        ({}, SECTION),
+    ],
+    ids=["item", "section", "segment"],
+)
+def test_a_value_an_inheriting_section_holds_but_its_profile_lacks_is_stale(
+    profile: Json, path: Path
+) -> None:
+    held = edge_direct({"logicalId": PROVIDER}, override=False)
+    (repair,) = stale(held, profile)
+    assert (repair.path, repair.kind, repair.fix) == (path, "stale_inherited", None)
+    assert repair.reason == {"why": repairs.STALE_INHERITED}
+    assert repair_document(DS, (repair,)) == {}
+
+
+@pytest.mark.parametrize("profile", [{"segments": [GLOBAL_SEGMENT]}, {}])
+def test_a_default_shaped_inheriting_section_is_not_stale(profile: Json) -> None:
+    section: Json = {"enabled": False, "override": False, "providers": []}
+    held: Json = {"segments": [{**GLOBAL_SEGMENT, "edgeDirect": section}]}
+    assert stale(held, profile) == ()
+
+
+def test_an_edge_local_field_under_an_inheriting_section_is_not_stale() -> None:
+    profile = edge_direct({"logicalId": PROVIDER})
+    held = edge_direct({"logicalId": PROVIDER, "sites": [{"logicalId": SITE}]})
+    assert stale(held, profile) == ()
+
+
+def test_a_section_that_runs_local_or_matches_its_profile_is_not_stale() -> None:
+    held = edge_direct({"logicalId": PROVIDER})
+    lacking: Json = {"segments": [GLOBAL_SEGMENT]}
+    assert stale(edge_direct({"logicalId": PROVIDER}, override=True), lacking) == ()
+    assert stale(held, held) == ()
+    assert stale(held, lacking, Scope("profile", "deviceSettings")) == ()
+    assert stored_repairs(DS, held, EDGE_DS) == ()
+
+
+ZSCALER = Path((FieldStep("zscaler"), FieldStep("config")))
+
+
+def test_a_zscaler_config_with_no_flag_runs_local_and_is_not_stale() -> None:
+    held: Json = {"zscaler": {"config": {"enabled": True, "cloud": "cloud-a"}}}
+    assert stale(held, {}) == ()
+
+
+def test_an_inheriting_zscaler_config_its_profile_lacks_is_stale_once() -> None:
+    config: Json = {"override": False, "enabled": True, "cloud": "cloud-a"}
+    (repair,) = stale({"zscaler": {"config": config}}, {"zscaler": {}})
+    assert (repair.path, repair.kind) == (ZSCALER, "stale_inherited")
+
+
+@pytest.mark.parametrize(("mode", "found"), [("IP", 1), ("MAC", 0)])
+def test_an_inheriting_lan_visibility_is_stale_only_when_it_differs_from_the_default(
+    mode: str, found: int
+) -> None:
+    held: Json = {"lan": {"visibility": {"mode": mode, "override": False}}}
+    visibility = Path((FieldStep("lan"), FieldStep("visibility")))
+    assert [r.path for r in stale(held, {"lan": {}})] == [visibility] * found
+
+
+def test_firewall_and_qos_edges_report_nothing_stale() -> None:
+    rule: Json = {"name": "Web", "match": {}, "action": {"allow_or_deny": "allow"}}
+    segment: Json = {**GLOBAL_SEGMENT, "outbound": [rule]}
+    held_fw: Json = {"firewall_enabled": True, "segments": [segment]}
+    held_qos = qos(other_rule(EDGE_QOS))
+    fw = stored_repairs(FIREWALL, held_fw, EDGE_FW, profile={"segments": []})
+    by_qos = stored_repairs(QOS, held_qos, EDGE_QOS, profile=qos())
+    assert [r for r in (*fw, *by_qos) if r.kind == "stale_inherited"] == []

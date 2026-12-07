@@ -88,6 +88,35 @@ def c6_holds(d: Draft, key: UnitKey, root: Object, raw: Json, profile: Json) -> 
     assert set(reading.pins) == set(d.pins().get(key, ()))
 
 
+def test_a_segment_id_changed_beside_two_segments_holding_one_id_is_refused() -> None:
+    allow: Json = {"allow_or_deny": "allow"}
+    raw: Json = {
+        "segments": [
+            {"segment": {"segmentId": 2, "name": "b"}},
+            {
+                "segment": {"segmentId": 0, "name": "1"},
+                "outbound": [{"name": "a", "match": {}, "action": allow}],
+            },
+            {
+                "segment": {"name": "a", "segmentId": 2},
+                "outbound": [{"name": "a", "match": {}, "action": allow}],
+            },
+        ]
+    }
+    with edit_one(FirewallData[Profile], raw, layer="profile") as (fw, d):
+        items(fw.segments)["1"].segment.segment_id = 1
+    root = schema_of(FirewallData[Profile])
+    scope = Scope("profile", "firewall")
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            root,
+            d.as_document(UnitKey("firewall", "profile")),
+            raw,
+            ctx=Context(scope, ABSENT),
+        )
+    assert raised.value.rule == "duplicate"
+
+
 def test_set_local_with_the_profile_value_pins_the_place() -> None:
     raw, profile = firewall(), firewall(syslog_forwarding=True)
     with fw_edge(raw, profile) as (fw, d):
@@ -520,6 +549,56 @@ def test_a_place_localized_and_inherited_again_leaves_its_null_as_stored() -> No
     assert d.edits() == {}
 
 
+def test_a_pinned_qos_object_holding_an_unknown_key_reads_back() -> None:
+    raw: Json = {
+        "serviceRateLimit": {"inputType": "percent"},
+        "qoe": {"video": {"latency": {"yellow": 0, "red": 0}, "__extra_0": None}},
+    }
+    profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
+    with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
+        _ = qos.qoe.localize()
+    reads_back(d, UnitKey("QOS", "edge"), QosData[Edge], raw, profile)
+
+
+def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
+    raw: Json = {"services": {"localUi": {"enabled": False, "__extra_0": None}}}
+    profile: Json = {"services": {}}
+    with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile) as (fw, d):
+        _ = fw.services.localize()
+    reads_back(d, UnitKey("firewall", "edge"), FirewallData[Edge], raw, profile)
+
+
+STORED_LOCAL_UI: Json = {"localUi": {"enabled": False, "laterRelease": 1}}
+LOCAL_UI: Json = {"services": STORED_LOCAL_UI}
+
+
+def test_a_pin_restating_a_stored_unknown_key_reads_back_unchanged() -> None:
+    root = schema_of(FirewallData[Edge])
+    document: Json = {"services": {"_pin": STORED_LOCAL_UI}}
+    ctx = Context(Scope("edge", "firewall"), {"services": {}})
+    reading = read_document(root, document, LOCAL_UI, ctx=ctx)
+    assert reading.value == LOCAL_UI
+
+
+@pytest.mark.parametrize(
+    ("local_ui", "rule"),
+    [
+        ({"enabeld": True}, "unknown_key"),
+        ({"_op": "remove"}, "directive"),
+        ({"laterRelease": 2}, "unknown_key"),
+    ],
+)
+def test_a_pin_stating_a_key_the_model_does_not_know_unlike_stored_is_refused(
+    local_ui: Json, rule: str
+) -> None:
+    root = schema_of(FirewallData[Edge])
+    document: Json = {"services": {"_pin": {"localUi": local_ui}}}
+    ctx = Context(Scope("edge", "firewall"), {"services": {}})
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(root, document, LOCAL_UI, ctx=ctx)
+    assert raised.value.rule == rule
+
+
 @pytest.mark.parametrize(
     ("layer", "name", "value"),
     [("profile", "loopback_interfaces", {}), ("edge", "models", {})],
@@ -568,3 +647,34 @@ def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin(
     )
     assert len(other_pins) == int(bool(sibling_pin))
     c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, profile)
+
+
+def test_a_removal_inside_an_object_removed_before_reads_back_in_its_form() -> None:
+    routed: Json = {"name": "GE3", "addressing": {"type": "PPPOE", "username": "u"}}
+    raw: Json = {
+        "segments": [{"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}}],
+        "models": {"edge500": {"routedInterfaces": [routed]}},
+    }
+    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, d):
+        ge3 = items(ds.models["edge500"].routed_interfaces)["GE3"]
+        del ge3.addressing
+        ge3.addressing.type_ = "PPPOE"
+        del ge3.addressing.type_
+    reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)
+
+
+def test_a_removal_two_levels_inside_a_removed_object_reads_back_in_its_form() -> None:
+    multicast: Json = {"pim": {"enabled": True}, "pimHelloTimerSeconds": 5}
+    raw: Json = {
+        "segments": [{"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}}],
+        "models": {
+            "edge500": {"routedInterfaces": [{"name": "GE3", "multicast": multicast}]}
+        },
+    }
+    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, d):
+        ge3 = items(ds.models["edge500"].routed_interfaces)["GE3"]
+        del ge3.multicast
+        ge3.multicast.pim.enabled = True
+        ge3.multicast.pim.enabled = False
+        del ge3.multicast.pim.enabled
+    reads_back(d, UnitKey("deviceSettings", "profile"), DeviceSettingsData, raw, None)

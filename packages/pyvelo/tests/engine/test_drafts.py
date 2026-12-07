@@ -718,6 +718,25 @@ def test_operations_on_a_2000_rule_list_do_not_rescan_it() -> None:
     assert len(d.edits()[FIREWALL]) > 250
 
 
+@pytest.mark.slow
+def test_writes_beside_a_changed_2000_hub_list_do_not_restate_it() -> None:
+    hubs: list[Json] = [
+        {"name": f"H{i}", "type": "edgeHub", "logicalId": str(uuid.UUID(int=i + 1))}
+        for i in range(2000)
+    ]
+    vpn: Json = {"enabled": True, "edgeToEdgeHub": {"enabled": True, "vpnHubs": hubs}}
+    segment: Json = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
+    raw: Json = {"segments": [{"segment": segment, "vpn": vpn}]}
+    with edit_one(DeviceSettingsData, raw, layer="profile") as (ds, _):
+        entry = ds.segments[0].vpn.hub_edges
+        del items(entry.vpn_hubs)["H0"]
+        started = time.perf_counter()
+        for i in range(50):
+            entry.enabled = i % 2 == 1
+        spent = time.perf_counter() - started
+    assert spent < 1
+
+
 def drafted_reads_back(d: Draft, raw: Json) -> None:
     root = schema_of(FirewallData[Profile])
     scope = Scope("profile", "firewall")

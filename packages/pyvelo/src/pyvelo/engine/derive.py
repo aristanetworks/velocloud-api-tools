@@ -116,6 +116,7 @@ class RowsPlanned:
     added: frozenset[RowKey]
     removed: frozenset[RowKey]
     findings: tuple[Note, ...]
+    refused: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,11 +337,41 @@ def _key(site: _Site) -> RowKey | None:
     return RowKey(site.name, text, NO_SEGMENT if segment is None else segment)
 
 
+SERVICE_REF_KIND = (
+    "rows would be planned for a service the client then reads as another kind of "
+    "object; name a service of the kind this place expects and leave the stub's "
+    "ref out, so the engine writes it"
+)
+
+
+def _names_another_kind(site: _Site) -> bool:
+    return site.row.name is not None and _OBJECT_TYPES.get(
+        site.name
+    ) != _OBJECT_TYPES.get(site.row.name)
+
+
 def derive(root: Object, value: Json, layer: str | None = None) -> frozenset[RowKey]:
     return frozenset(
         key
         for site in _sites(root, value, layer)
-        if site.row.name not in UNSENT_REFS and (key := _key(site)) is not None
+        if site.row.name not in UNSENT_REFS
+        and not _names_another_kind(site)
+        and (key := _key(site)) is not None
+    )
+
+
+def _another_kind(
+    root: Object, value: Json, layer: str | None
+) -> frozenset[tuple[str, str, str]]:
+    found = (
+        (site, _identity(site.row, site.field.node, site.held))
+        for site in _sites(root, value, layer)
+        if site.row.name not in UNSENT_REFS and _names_another_kind(site)
+    )
+    return frozenset(
+        (site.row.name or "", site.name, identity[0])
+        for site, identity in found
+        if identity is not None
     )
 
 
@@ -667,7 +698,16 @@ def plan_rows(  # noqa: PLR0913 (the two values, the rows read, how a row is key
         Note(Path(()), "ref_row_disagrees", (key.ref, key.logical_id))
         for key in sorted((before ^ held) - added - removed)
     )
-    return RowsPlanned(added, removed, findings)
+    refused = tuple(
+        _refused(
+            "service_ref_kind",
+            {"ref": ref, "named": named, "value": value, "why": SERVICE_REF_KIND},
+        )
+        for ref, named, value in sorted(
+            _another_kind(root, payload, layer) - _another_kind(root, read, layer)
+        )
+    )
+    return RowsPlanned(added, removed, findings, refused)
 
 
 def rows_sent(

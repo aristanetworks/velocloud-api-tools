@@ -390,6 +390,7 @@ class RoutedInterfaceBase(VcoModel):
 RoutedParentFlag = Annotated[
     bool,
     NoneIsFalse,
+    rules.Layering("edge_only"),
     rules.LayerFlag(
         shown=True,
         keep=(
@@ -412,6 +413,7 @@ RoutedParentFlag = Annotated[
 RoutedSubinterfaceFlag = Annotated[
     bool,
     NoneIsFalse,
+    rules.Layering("edge_only"),
     rules.LayerFlag(
         shown=True,
         inherits=(

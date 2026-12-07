@@ -24,7 +24,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import new_item_id_field
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
@@ -41,7 +41,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
-from .document_support import EDGE_QOS, FIREWALL, css_config, qos
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
@@ -59,6 +59,7 @@ from .strategies import (
     values,
 )
 from .test_target_lists import rule
+from .test_templates import outbound_of
 
 ROOT_SCHEMAS = [schema_of(cls) for cls in WRITTEN_ROOTS.values()]
 LAW_SCHEMAS = [schema_of(MODULE_ROOTS[module]) for module in LAW_MODULES]
@@ -443,6 +444,65 @@ def test_a_completed_rule_moved_to_one_family_holds_no_address_of_the_other(
     assert match["ipVersion"] == family
 
 
+V6_FULL_MASK = "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+
+
+def _firewall(match: dict[str, Json]) -> Json:
+    item: Json = {"name": "a", "match": match, "action": {"allow_or_deny": "allow"}}
+    return {
+        "segments": [
+            {"segment": {"segmentId": 0, "name": "Global Segment"}, "outbound": [item]}
+        ]
+    }
+
+
+def _match_of(value: Json) -> dict[str, Json]:
+    (item,) = outbound_of(value)
+    return cast("dict[str, Json]", cast("Any", item)["match"])
+
+
+@pytest.mark.parametrize(
+    ("held", "changed", "key", "expected"),
+    [
+        (
+            {"ipVersion": "IPv4", "dsm": ""},
+            {"ipVersion": "IPv6", "dsm": ""},
+            "dsm",
+            V6_FULL_MASK,
+        ),
+        (
+            {"ipVersion": "IPv4", "dsm": "any"},
+            {"ipVersion": "IPv6", "dsm": "any"},
+            "dsm",
+            V6_FULL_MASK,
+        ),
+        ({"ipVersion": "IPv6", "dipV6": ""}, {"dipV6": ""}, "dipV6", ABSENT),
+        (
+            {"ipVersion": "IPv6", "dipV6": "fd00::1"},
+            {"dipV6": "fd00::1"},
+            "dipV6",
+            ABSENT,
+        ),
+    ],
+)
+def test_a_completed_family_change_resets_what_the_edit_left_as_held(
+    held: dict[str, Json], changed: dict[str, Json], key: str, expected: Value
+) -> None:
+    s = _firewall(held)
+    t = completed(FIREWALL, _firewall(changed), EDGE_FW, s)
+    assert _match_of(t).get(key, ABSENT) == expected
+    doc = document(FIREWALL, diff(FIREWALL, s, t, EDGE_FW), s, EDGE_FW)
+    read = target(FIREWALL, doc, s, ctx=Context(EDGE_FW))
+    assert diff(FIREWALL, t, read, EDGE_FW) == ()
+
+
+def test_a_completed_family_change_keeps_a_mask_the_edit_states() -> None:
+    s = _firewall({"ipVersion": "IPv4", "dsm": "any"})
+    changed: dict[str, Json] = {"ipVersion": "IPv6", "dsm": "ffff:ffff:ffff:ffff::"}
+    t = completed(FIREWALL, _firewall(changed), EDGE_FW, s)
+    assert _match_of(t)["dsm"] == "ffff:ffff:ffff:ffff::"
+
+
 def test_reaching_an_edit_again_never_repeats_an_item_id() -> None:
     repeated = 0
     for seed in range(200):
@@ -505,79 +565,6 @@ def test_a_deprecated_refusal_of_a_rule_stored_with_the_form_is_not_expected() -
     error = DocumentError(_AUTO_AT, "deprecated")
     s, t = _auto_rules("B", "A"), _auto_rules("A", "B")
     assert not expected_refusal(QOS, error, s, t, Scope())
-
-
-_EDGE_DS = Scope("edge", "deviceSettings")
-_ZSCALER_READ: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {}}
-_GENERIC: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {}, "IPSECPROP": {}}
-_DH_ADDED: Json = {"tunnelingProtocol": "IPSEC", "IKEPROP": {"DHGroup": 2}}
-
-
-def _ike_at(key: str, segment: str = "a") -> Path:
-    return Path(
-        (
-            FieldStep("segments"),
-            ItemStep(segment),
-            FieldStep("css"),
-            FieldStep("config"),
-            FieldStep("IKEPROP"),
-            FieldStep(key),
-        )
-    )
-
-
-def _excused(error: DocumentError, s: Json, t: Json) -> bool:
-    return expected_refusal(DEVICE, error, s, t, _EDGE_DS)
-
-
-def test_the_pinned_variant_defect_is_refused_and_excused() -> None:
-    s, t = css_config(_ZSCALER_READ), css_config(_DH_ADDED)
-    doc = document(DEVICE, diff(DEVICE, s, t, _EDGE_DS), s, _EDGE_DS)
-    with pytest.raises(DocumentError) as raised:
-        _ = target(DEVICE, doc, s, ctx=Context(_EDGE_DS))
-    assert raised.value.rule == "unknown_key"
-    assert raised.value.path == _ike_at("DHGroup")
-    assert _excused(raised.value, s, t)
-
-
-def test_a_generic_ike_key_on_a_config_read_as_zscaler_is_outside_the_domain() -> None:
-    error = DocumentError(_ike_at("DHGroup"), "unknown_key")
-    assert _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
-
-
-def test_an_unknown_ike_key_on_a_generic_config_is_not_expected() -> None:
-    error = DocumentError(_ike_at("DHGroup"), "unknown_key")
-    assert not _excused(error, css_config(_GENERIC), css_config(_DH_ADDED))
-
-
-def test_a_zscaler_config_on_another_segment_does_not_excuse_a_generic_one() -> None:
-    error = DocumentError(_ike_at("DHGroup", "b"), "unknown_key")
-    s = css_config(_ZSCALER_READ, _GENERIC)
-    t = css_config(_ZSCALER_READ, _DH_ADDED)
-    assert not _excused(error, s, t)
-
-
-def test_an_ike_key_the_zscaler_kind_knows_is_not_expected() -> None:
-    error = DocumentError(_ike_at("protocolVersion"), "unknown_key")
-    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"protocolVersion": 2}})
-    assert not _excused(error, css_config(_ZSCALER_READ), t)
-
-
-def test_another_rule_at_the_defect_path_is_not_expected() -> None:
-    error = DocumentError(_ike_at("DHGroup"), "directive")
-    assert not _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
-
-
-def test_a_path_not_ending_in_an_ike_key_is_not_expected() -> None:
-    at = (*_ike_at("DHGroup").steps[:-2], FieldStep("IPSECPROP"), FieldStep("x"))
-    error = DocumentError(Path(at), "unknown_key")
-    assert not _excused(error, css_config(_ZSCALER_READ), css_config(_DH_ADDED))
-
-
-def test_an_ike_key_no_variant_knows_is_not_expected() -> None:
-    error = DocumentError(_ike_at("bogus"), "unknown_key")
-    t = css_config({"tunnelingProtocol": "IPSEC", "IKEPROP": {"bogus": 2}})
-    assert not _excused(error, css_config(_ZSCALER_READ), t)
 
 
 def _areas(value: Json) -> Iterator[Json]:

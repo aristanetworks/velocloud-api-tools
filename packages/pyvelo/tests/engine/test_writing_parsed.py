@@ -147,7 +147,7 @@ EXPECTED: dict[str, Expected] = {
         "not_expressible",
         Path(steps=(FieldStep(wire="legacy"),)),
     ),
-    "a change of variant at an untagged union": (
+    "a change to an untagged variant its keys do not tell": (
         "not_expressible",
         Path(steps=(FieldStep(wire="choice"),)),
     ),

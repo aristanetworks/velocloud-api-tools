@@ -31,6 +31,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.pairing import (
     alt_of,
+    holding,
     key_fields,
     key_of,
     pair_document,
@@ -148,7 +149,7 @@ def _renamed(at: Place, selector: Selector, body: Json) -> str | None:
         at.path, body, chains, key_parts(written), fold=False, keep=True
     )
     new = key_of(at, filled, UNSCOPED)
-    if new is None or key_text(new) == key_text(written):
+    if new is None or holding(at, [filled], written, UNSCOPED, by_alt=False):
         return None
     return key_text(new)
 
@@ -439,6 +440,13 @@ def _found_in(
     found = select_all(at, given, text, UNSCOPED)
     gone = entry.op in {"delete", "replace"}
     return found, gone or new is not None or len(found) > 1
+
+
+def _renamed_apart(at: Place, p: ItemStatement, q: ItemStatement) -> bool:
+    """*q* replaces or deletes what *p* names by former names, or replaces a rename."""
+    if p.was and q.op in {"replace", "delete"}:
+        return True
+    return q.op == "replace" and p.op != "add" and _new_name(at, p) is not None
 
 
 def _op_after(first: ItemOp, then: ItemOp) -> ItemOp:
@@ -759,7 +767,7 @@ class _Composer:
         q: ItemStatement,
     ) -> tuple[str, ItemStatement] | None:
         mine, first = item
-        if p.was and q.op in {"replace", "delete"}:
+        if _renamed_apart(at, p, q):
             raise self.refuse(q.path, first)
         if p.op == "delete":
             if q.op == "delete":

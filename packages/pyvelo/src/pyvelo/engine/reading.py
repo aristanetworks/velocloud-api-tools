@@ -128,6 +128,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     FLAG_CONTRADICTS,
+    ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
     Context,
@@ -417,9 +418,21 @@ def _refuse_markers(place: Place, given: _Given) -> None:
             )
 
 
-def _given(place: Place, fields: Fields) -> _Given:
+def _as_stored(entry: Refused, stored: Value) -> bool:
+    """Whether a pin restates a key the model does not know as *stored* holds it."""
+    key = entry.key
+    return (
+        entry.rule in ("unknown_key", "directive")
+        and isinstance(key, str)
+        and is_dict(stored)
+        and key in stored
+        and same_json(stored[key], entry.source)
+    )
+
+
+def _given(place: Place, fields: Fields, stored: Value = ABSENT) -> _Given:
     for entry in fields.stated:
-        if isinstance(entry, Refused):
+        if isinstance(entry, Refused) and not _as_stored(entry, stored):
             here = place.path.child(FieldStep(cast("str", entry.key)))
             raise DocumentError(here, entry.rule, dict(entry.data))
     return {
@@ -686,6 +699,7 @@ class Reader:
     owns: Owns = ()
     applied: bool = False
     pins: list[Path] = field(default_factory=list[Path])
+    pinning: int = 0
     notes: list[Note] = field(default_factory=list[Note])
     segments: list[int | None] = field(default_factory=list[int | None])
     building: int = 0
@@ -861,7 +875,7 @@ class Reader:
         original = stored
         stored = self.cleared(place, obj, fields, stored if runs is None else runs)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
-        given = _given(place, fields)
+        given = _given(place, fields, original if self.pinning else ABSENT)
         _refuse_markers(place, given)
         if not is_dict(original):
             self.rebuilding_below(place, obj)
@@ -1140,7 +1154,8 @@ class Reader:
     ) -> _Outcome:
         slot = self.slot(within, named)
         pinned, stmt = _without_pin(slot.here.path, stmt)
-        outcome = self.value(slot, stmt, pinned=pinned, whole=self.whole(within, named))
+        whole = self.whole(within, named)
+        outcome = self.pin_value(slot, stmt, pinned=pinned, whole=whole)
         if not pinned and not built and self.same(within.place, slot, outcome):
             outcome = _KEEP
         _refuse_too_many(slot, outcome)
@@ -1163,6 +1178,21 @@ class Reader:
         if pinned:
             self.pins.append(slot.here.path)
         return outcome
+
+    def pin_value(
+        self,
+        slot: _Slot,
+        stmt: Statement,
+        *,
+        pinned: bool,
+        whole: bool,
+        local: bool = False,
+    ) -> _Outcome:
+        self.pinning += pinned
+        try:
+            return self.value(slot, stmt, pinned=pinned or local, whole=whole)
+        finally:
+            self.pinning -= pinned
 
     def same(self, place: Place, slot: _Slot, new: _Outcome) -> bool:
         if isinstance(new, _Keep) or new is slot.old:
@@ -1637,7 +1667,10 @@ class Reader:
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
                 self.refuse_named(here, at.path, stored, given[index], paired)
-                build = functools.partial(self.built, at, item, prof, step_text(step))
+                # With other stored data this merges, so its lists take operations.
+                build = functools.partial(
+                    self.built, at, item, prof, step_text(step), whole=False
+                )
                 was_base = rebuilt.get(index)
                 result.append(
                     build()
@@ -1803,7 +1836,8 @@ class Reader:
                 else:
                     result[key] = self.item(at, _body(entry), stored[key], prof)
             else:
-                result[key] = self.built(at, _body(entry), prof, key)
+                whole = entry.op == "add"
+                result[key] = self.built(at, _body(entry), prof, key, whole=whole)
         if result.keys() == stored.keys() and all(
             result[k] is v for k, v in stored.items()
         ):
@@ -1915,7 +1949,7 @@ class Reader:
         pinned, stmt = _without_pin(slot.here.path, stmt)
         if pinned:
             self.pins.append(slot.here.path)
-        out = self.value(slot, stmt, pinned=True, whole=whole)
+        out = self.pin_value(slot, stmt, pinned=pinned, whole=whole, local=True)
         equal = not pinned and (
             isinstance(out, _Keep)
             or (not isinstance(out, Absent) and self.runs_as(slot, out))
@@ -2065,7 +2099,11 @@ class _Items:
         if found.positions:
             by_name = found.by in {"was", "stated_id"}
             kept = by_name or (found.by == "alt" and lasting(self.here))
-            unstable = found.by == "position" or (found.by == "alt" and not kept)
+            unstable = (
+                found.by == "position"
+                or (found.by == "alt" and not kept)
+                or bool(found.by_label)
+            )
             if by_name:
                 statement = self.renamed(statement)
             self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
@@ -2411,12 +2449,23 @@ class _Items:
                 found = mine[part]
                 if found is None or found == was[part]:
                     continue
-                if any(
-                    slot != entry.slot
-                    and not (slot in deleted and (entry.new or part == 0))
+                blocking = [
+                    slot
                     for slot in holders[part][found]
-                ):
-                    raise DocumentError(entry.where, "exists")
+                    if slot != entry.slot
+                    and not (slot in deleted and (entry.new or part == 0))
+                ]
+                if not blocking:
+                    continue
+                if all(slot in deleted for slot in blocking):
+                    freed = self.ids(self.stored[blocking[0]])[0]
+                    data: dict[str, Json] = {
+                        "kind": "an_id_freed_and_taken",
+                        "freed": freed,
+                        "why": ID_FREED_AND_TAKEN,
+                    }
+                    raise DocumentError(entry.where, "exists", data)
+                raise DocumentError(entry.where, "exists")
 
     def result(self, old: Value) -> Json:
         values = dict(enumerate(self.stored)) | self.values

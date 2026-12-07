@@ -204,7 +204,9 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         edits = diff(root, raw, payload, ctx.scope)
     rows = plan_rows(root, raw, payload, rows_read, keyed, layer=layer)
     repeated = repeated_keys(rows_read, client_refs(root, layer), keyed)
-    repairs = stored_repairs(root, raw, ctx.scope, ctx.names, sets=sets)
+    repairs = stored_repairs(
+        root, raw, ctx.scope, ctx.names, sets=sets, profile=ctx.profile
+    )
     filled = payload
     payload = without_row_values(root, payload, layer, before=raw)
     sent = _Rows(None, (), (), ())
@@ -213,6 +215,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
         sent = _sent_rows(rows, rows_read, keyed, facts, ids, send=send)
     findings = (
         *(of_note(UNIT, note) for note in (*reading.notes, *rows.findings)),
+        *rows.refused,
         *(_repeated(key) for key in repeated),
         *sent.refused,
     )

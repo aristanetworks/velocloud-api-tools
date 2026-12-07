@@ -1,9 +1,8 @@
 import itertools
-import json
 import os
 import uuid
 from collections.abc import Callable, Iterator
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 import pytest
 from hypothesis import event, given, reject
@@ -13,7 +12,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Add, Edit, Locator, Move, diff
+from pyvelo.engine.diff import Add, Edit, Locator, Move, Set, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -50,6 +49,7 @@ from .document_support import (
     EDGE_FW,
     EDGE_QOS,
     FIREWALL,
+    PROFILE_FW,
     PROFILE_QOS,
     QOS,
     RULES,
@@ -63,13 +63,13 @@ from .strategies import (
     choice_documents,
     documents,
     expected_refusal,
-    fills_a_default_ref,
     fills_its_layer_defaults,
     follows_section_transition,
     patches,
     reachable_edits,
     strip_secrets,
 )
+from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import body, names_of, rule
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
@@ -256,8 +256,103 @@ def test_a_base_level_deleting_a_rule_and_a_site_stating_it_give_its_rule() -> N
     assert rules_of(found) == [rule("Mail"), {**want, "ruleLogicalId": "a"}]
 
 
+_PF: Json = {"type": "port_forwarding"}
+_V6 = Path((FieldStep("inboundV6"),))
+
+
+def test_a_rename_then_a_delete_then_a_re_add_reads_as_saving_in_turn() -> None:
+    stored: Json = {
+        "inboundV6": [
+            {"name": "b", "match": {}, "action": _PF, "ruleLogicalId": ""},
+            {"name": "a1", "match": {}, "action": _PF},
+        ]
+    }
+    p: Json = {"inboundV6": {"b": {"name": "a"}}}
+    q: Json = {"inboundV6": {"a": {"_op": "delete"}}}
+    added: Json = {"name": "a", "match": {}, "action": _PF, "_position": "first"}
+    r: Json = {"inboundV6": {"a1": {"_op": "delete"}, "a": added}}
+    left = compose(FIREWALL, compose(FIREWALL, p, q), r)
+    found = target(FIREWALL, left, stored, ctx=Context(PROFILE_FW))
+    in_turn = _sequential(FIREWALL, PROFILE_FW, stored, p, q, r)
+    assert (
+        diff(FIREWALL, in_turn, blank_new_ids(FIREWALL, stored, found), PROFILE_FW)
+        == ()
+    )
+    assert lasting_ids(FIREWALL, stored, found) == {}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, p, compose(FIREWALL, q, r))
+    assert (raised.value.rule, raised.value.path) == (
+        "compose",
+        _V6.child(ItemStep("a")),
+    )
+
+
+def test_a_replace_of_a_renamed_rule_is_a_composition_refusal() -> None:
+    p: Json = {"inboundV6": {"b": {"name": "a"}}}
+    q: Json = {"inboundV6": {"a": {"_op": "replace", "match": {}, "action": _PF}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(FIREWALL, p, q)
+    assert (raised.value.rule, raised.value.path) == (
+        "compose",
+        _V6.child(ItemStep("a")),
+    )
+
+
 DS = schema_of(DeviceSettingsData)
 SEGMENTS = Path((FieldStep("segments"),))
+
+
+_HUB = "00000000-0000-0000-0000-000000000000"
+_HELD_HUB = "00000000-0000-0000-0000-000000000001"
+
+
+def _hub(logical_id: str) -> dict[str, Json]:
+    return {"name": "", "type": "edgeHub", "logicalId": logical_id}
+
+
+_HELD_ONE: Json = {
+    "segment": {"name": "1"},
+    "vpn": {"edgeToEdgeHub": {"vpnHubs": [_hub(_HELD_HUB)]}},
+}
+
+
+_GONE: Json = {"vpn_hubs": {"Gone": {"_op": "delete"}}}
+_DROP_HELD: Json = {"vpnHubs": {_HELD_HUB: {"_op": "delete"}}}
+_PLACE: Json = {"vpnHubs": {_HUB: {**_hub(_HUB), "_position": "first"}}}
+
+
+@pytest.mark.parametrize(
+    ("hubs", "held", "expected"),
+    [
+        (_GONE, [], []),
+        (_DROP_HELD, [], []),
+        (_PLACE, [], [_HUB]),
+        (_GONE, [_HELD_ONE], [_HELD_HUB]),
+        (_DROP_HELD, [_HELD_ONE], []),
+        (_PLACE, [_HELD_ONE], [_HUB, _HELD_HUB]),
+    ],
+    ids=[
+        "built-delete",
+        "built-delete_held",
+        "built-placed",
+        "held-delete",
+        "held-delete_held",
+        "held-placed",
+    ],
+)
+def test_an_item_operation_inside_an_item_a_list_value_states_composes(
+    hubs: Json, held: list[Json], expected: list[str]
+) -> None:
+    s: Json = {"segments": [{"segment": {"name": "a"}}, *held]}
+    p: Json = {"segments": [{"segment": {"name": "a"}}, {"segment": {"name": "1"}}]}
+    q: Json = {"segments": {'"1"': {"vpn": {"edgeToEdgeHub": hubs}}}}
+    scope = Scope("profile", "deviceSettings")
+    want = _sequential(DS, scope, s, p, q)
+    found = _sequential(DS, scope, s, compose(DS, p, q))
+    assert diff(DS, want, found, scope) == ()
+    segment = cast("dict[str, Any]", found)["segments"][1]
+    hub_list = segment["vpn"]["edgeToEdgeHub"]["vpnHubs"]
+    assert [hub["logicalId"] for hub in hub_list] == expected
 
 
 def test_a_list_value_over_an_item_the_first_may_create_below_a_flag() -> None:
@@ -323,6 +418,16 @@ def test_an_edge_local_change_inside_an_item_the_first_adds_composes() -> None:
 
 def test_the_same_value_below_a_flag_composes() -> None:
     p: Json = {"ntp": {"enabled": True}}
+    assert compose(DS, p, p) == p
+
+
+@pytest.mark.parametrize("position", [{}, {"_position": "first"}])
+def test_an_item_keyed_in_another_case_composed_with_itself_is_itself(
+    position: dict[str, Json],
+) -> None:
+    added: Json = {"macAddress": "A78", "lanIp": "10.0.0.7", **position}
+    fixed: Json = {"ab81": {"_op": "delete"}, "A78": added}
+    p: Json = {"lan": {"networks": {"922": {"fixedIp": fixed}}}}
     assert compose(DS, p, p) == p
 
 
@@ -649,7 +754,10 @@ def test_c5_side_by_side_commute_or_conflict(case: Case) -> None:
     one, other = _sequential(root, scope, s, pq), _sequential(root, scope, s, qp)
     edits = diff(root, one, other, scope)
     if _both_add_to_one_list(root, scope, s, (p, q), edits):
-        event("two additions with no position to one list (a pinned defect)")
+        event("two additions with no position to one list (document order)")
+        judged()
+        assert diff(root, one, _sequential(root, scope, s, p, q), scope) == ()
+        assert diff(root, other, _sequential(root, scope, s, q, p), scope) == ()
         return
     judged()
     assert edits == ()
@@ -668,6 +776,49 @@ def _both_add_to_one_list(
         isinstance(e, Move) and all(Path(e.path.steps[:-1]) in u for u in unplaced)
         for e in edits
     )
+
+
+_PORT: dict[str, Json] = {"match": {}, "action": {"type": "port_forwarding"}}
+
+
+def _rule_names(doc: Json) -> list[Json]:
+    rules = cast("list[dict[str, Json]]", cast("dict[str, Json]", doc)["inbound"])
+    return [rule["name"] for rule in rules]
+
+
+def test_two_added_rules_with_no_position_are_placed_in_document_order() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [{"name": "Web", **_PORT}]}
+    p: Json = {"inbound": {"Zed": _PORT}}
+    q: Json = {"inbound": {"Amy": _PORT}}
+    assert conflicts(root, p, q) == ()
+    for first, second, names in (
+        (p, q, ["Web", "Zed", "Amy"]),
+        (q, p, ["Web", "Amy", "Zed"]),
+    ):
+        composed = target(
+            root, compose(root, first, second), stored, ctx=Context(scope)
+        )
+        in_turn = _sequential(root, scope, stored, first, second)
+        assert _rule_names(composed) == names
+        assert _rule_names(in_turn) == names
+
+
+def test_a_replaced_stored_rule_and_an_added_rule_follow_document_order() -> None:
+    root, scope = schema_of(FirewallData), Scope("edge", "firewall")
+    stored: Json = {"inbound": [{"name": "", **_PORT}]}
+    p: Json = {
+        "firewall_enabled": True,
+        "inbound": {"__fresh_0": {"_op": "delete"}, "__fresh_1": _PORT},
+    }
+    q: Json = {"inbound": {"a": {"name": "a", **_PORT, "match": {"dip": "a"}}}}
+    for first, second in ((p, q), (q, p)):
+        composed = target(
+            root, compose(root, first, second), stored, ctx=Context(scope)
+        )
+        in_turn = _sequential(root, scope, stored, first, second)
+        edits = diff(root, blank_new_ids(root, stored, composed), in_turn, scope)
+        assert edits == ()
 
 
 def _segment(segment_id: int, **more: Json) -> dict[str, Json]:
@@ -988,9 +1139,6 @@ def _alike(root: Object, ctx: Context, s: Json, one: Json, other: Json) -> None:
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
     root, ctx, s, (p, q, r) = case
-    if _renamed_deleted_readded(p, q, r):
-        event("a rename, a delete and a re-add of one key (a pinned defect)")
-        return
     left = _bracketed(lambda: compose(root, compose(root, p, q), r))
     right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
     if isinstance(left, DocumentError) and isinstance(right, DocumentError):
@@ -1006,29 +1154,6 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
         return
     _bracketings(ctx.scope, "both answered")
     _alike(root, ctx, s, left, right)
-
-
-def _renamed_deleted_readded(p: Json, q: Json, r: Json) -> bool:
-    if not (is_dict(p) and is_dict(q) and is_dict(r)):
-        return False
-    for key, value in q.items():
-        if is_dict(value) and value.get("_op") == "delete":
-            added = r.get(key)
-            if is_dict(added) and added.get("_op") != "delete" and _renames_to(p, key):
-                return True
-        elif _renamed_deleted_readded(p.get(key), value, r.get(key)):
-            return True
-    return False
-
-
-def _renames_to(doc: dict[str, Json], key: str) -> bool:
-    return any(
-        is_dict(entry)
-        and any(
-            isinstance(v, str) and key in {v, json.dumps(v)} for v in entry.values()
-        )
-        for entry in doc.values()
-    )
 
 
 def _bracketings(scope: Scope, outcome: str) -> None:
@@ -1133,13 +1258,10 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     judged()
     held = stated(root, p, s, ctx.scope) | stated(root, q, s, ctx.scope)
     outside = c8d_outside(root, ctx.scope, (p, q), (s, between, t))
-    left = [e for e in outside if not fills_a_default_ref(root, held, e, ctx.scope)]
-    if len(left) < len(outside):
-        event("a built object given its default ref (a pinned defect)")
-    built = [e for e in left if fills_its_layer_defaults(root, held, e, ctx.scope)]
+    built = [e for e in outside if fills_its_layer_defaults(root, held, e, ctx.scope)]
     if built:
-        event("a built object given the defaults its layer fills")
-    left = [e for e in left if e not in built]
+        event("a built object given its fixed ref and the defaults its layer fills")
+    left = [e for e in outside if e not in built]
     before = Locator(root, s, ctx.scope)
     after = Locator(root, t, ctx.scope)
     remaining = [
@@ -1339,6 +1461,23 @@ def test_c8d_finds_a_composer_that_invents_an_edit_inside_a_list_value_item() ->
         assert bool(found) is extra, found
 
 
+def test_c8d_a_vpn_section_a_later_document_builds_adds_only_its_fixed_ref() -> None:
+    scope = Scope("profile", "deviceSettings")
+    ctx = Context(scope)
+    stored = _ds(_seg(0), _seg(1))
+    p: Json = {"segments": {"S1": {"ospf": {"defaultPrefixes": False}}}}
+    detail: Json = {"edgeToEdgeDetail": {"encryptionProtocol": "AES_128_GCM"}}
+    q: Json = {"segments": {"S1": {"vpn": detail}}}
+    t = target(DS, compose(DS, p, q), stored, ctx=ctx)
+    between = target(DS, p, stored, ctx=ctx)
+    outside = c8d_outside(DS, scope, (p, q), (stored, between, t))
+    vpn = Path((FieldStep("segments"), ItemStep("S1"), FieldStep("vpn")))
+    built = {**detail, "ref": "deviceSettings:vpn:dataCenter"}
+    assert outside == [Set(vpn, ABSENT, built)]
+    held = stated(DS, p, stored, scope) | stated(DS, q, stored, scope)
+    assert fills_its_layer_defaults(DS, held, outside[0], scope)
+
+
 @pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS], ids=str)
 def test_c8c_a_fill_under_a_replaced_item_is_stated_by_the_document(
     scope: Scope,
@@ -1378,28 +1517,21 @@ def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
     assert refused
 
 
-def test_a_rename_then_an_empty_replace_then_an_anchor_on_the_name_reads_alike() -> (
-    None
-):
+def test_a_rename_then_an_empty_replace_then_an_anchor_refuse_alike() -> None:
     root = schema_of(FirewallData)
-    held: Json = {"segments": [{"segment": {"segmentId": 0, "name": "A"}}]}
     p: Json = {"segments": {"A": {"segment": {"name": "a"}}}}
     q: Json = {"segments": {"a": {"_op": "replace"}}}
     r: Json = {
         "segments": {"b": {"segment": {"name": "b"}, "_position": {"after": "a"}}}
     }
-    ctx = Context(Scope("profile", "firewall"))
-
-    def outcome(doc: Json) -> str:
-        try:
-            _ = read_document(root, doc, held, ctx=ctx)
-        except DocumentError as error:
-            return error.rule
-        return "read"
-
-    left = outcome(compose(root, compose(root, p, q), r))
-    right = outcome(compose(root, p, compose(root, q, r)))
-    assert left == right
+    at = Path((FieldStep("segments"), ItemStep("a")))
+    for composing in (
+        lambda: compose(root, compose(root, p, q), r),
+        lambda: compose(root, p, compose(root, q, r)),
+    ):
+        with pytest.raises(DocumentError) as raised:
+            _ = composing()
+        assert (raised.value.rule, raised.value.path) == ("compose", at)
 
 
 def test_a_later_item_of_another_untagged_kind_is_a_composition_refusal() -> None:

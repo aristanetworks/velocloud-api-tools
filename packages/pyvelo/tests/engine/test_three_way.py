@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 from hypothesis import assume, event, example, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine import layers, pairing
+from pyvelo.engine import pairing
 from pyvelo.engine.change import Change, three_way
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep, RowIds, plan_row
@@ -45,13 +45,13 @@ from pyvelo.engine.json import (
     Value,
     copy_json,
     is_dict,
-    is_list,
 )
 from pyvelo.engine.normalize import default_of, own_order
 from pyvelo.engine.owned import OwnedPlace, parse_reset
-from pyvelo.engine.pairing import alt_of, key_of, value_at
+from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
+from pyvelo.engine.records import PROFILE_NEEDED
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
 
@@ -203,6 +203,90 @@ def test_omitting_netflow_after_saving_an_empty_collector_list_hands_it_back() -
 
     assert second.payload == raw
     assert effective(DEVICE, second.payload, profile, "edge840").value == profile
+
+
+_EDGE_DIRECT_PROVIDER = "00000000-0000-0000-0000-0000000013a5"
+_EDGE_DIRECT_STORED: dict[str, Json] = {
+    "segments": [
+        {
+            **GLOBAL,
+            "edgeDirect": {
+                "providers": [{"config": {}, "logicalId": _EDGE_DIRECT_PROVIDER}]
+            },
+        }
+    ]
+}
+_EDGE_DIRECT_BEFORE: Json = {
+    "segments": [
+        {
+            "segment": {"name": "Global Segment", "type_": "REGULAR", "segment_id": 0},
+            "edge_direct": {
+                "providers": [{"config": {}, "logical_id": _EDGE_DIRECT_PROVIDER}],
+                "override": False,
+            },
+        }
+    ]
+}
+_EDGE_DIRECT_AFTER: Json = {"lan": {"networks": []}}
+
+
+def test_leaving_out_an_inheriting_edge_section_with_no_profile_is_refused() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+    with pytest.raises(DocumentError) as raised:
+        _ = three_way(
+            DEVICE,
+            _EDGE_DIRECT_BEFORE,
+            _EDGE_DIRECT_AFTER,
+            _EDGE_DIRECT_STORED,
+            ctx=ctx,
+        )
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED}
+    assert raised.value.path == Path(
+        (FieldStep("segments"), ItemStep("Global Segment"), FieldStep("edgeDirect"))
+    )
+
+
+def test_leaving_out_an_inheriting_edge_section_keeps_what_the_profile_runs() -> None:
+    ctx = Context(
+        Scope("edge", "deviceSettings"), profile=_EDGE_DIRECT_STORED, names=LOOKUP
+    )
+    change = three_way(
+        DEVICE, _EDGE_DIRECT_BEFORE, _EDGE_DIRECT_AFTER, _EDGE_DIRECT_STORED, ctx=ctx
+    )
+    assert change.payload == {
+        **_EDGE_DIRECT_STORED,
+        "lan": {"networks": [], "interfaces": []},
+    }
+
+
+def test_leaving_out_what_an_inheriting_section_lacks_reports_it_stale() -> None:
+    profile: Json = {"segments": [{**GLOBAL, "edgeDirect": {"providers": []}}]}
+    ctx = Context(Scope("edge", "deviceSettings"), profile=profile, names=LOOKUP)
+    plan = plan_row(
+        "deviceSettings",
+        _EDGE_DIRECT_STORED,
+        _EDGE_DIRECT_AFTER,
+        ctx,
+        before=_EDGE_DIRECT_BEFORE,
+    )
+    assert plan.payload == {
+        **_EDGE_DIRECT_STORED,
+        "lan": {"networks": [], "interfaces": []},
+    }
+    assert all(edit.path.steps[0] == FieldStep("lan") for edit in plan.edits)
+    stale = Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Global Segment"),
+            FieldStep("edgeDirect"),
+            FieldStep("providers"),
+            ItemStep(_EDGE_DIRECT_PROVIDER),
+        )
+    )
+    assert [(r.path, r.kind, r.fix) for r in plan.repairs] == [
+        (stale, "stale_inherited", None)
+    ]
 
 
 @pytest.mark.parametrize("empty", [{}, []], ids=["objects", "lists"])
@@ -624,6 +708,22 @@ def test_the_same_rename_in_the_change_and_the_vco_is_no_clash() -> None:
     assert change.clashes == ()
     assert _fw_names(change.payload) == ["Site"]
     assert diff(FIREWALL, renamed, change.payload, PROFILE_FW) == ()
+
+
+def test_a_responder_renamed_since_the_before_is_removed_when_left_out() -> None:
+    logical_id = "00000000-0000-0000-0000-0000000001d9"
+    responders: Json = [{"name": "0", "logicalId": logical_id}]
+    before: Json = {"segments": {"a": {"routes": {"icmpResponders": responders}}}}
+    held: Json = [{"name": "a", "logicalId": logical_id}]
+    now: Json = {
+        "segments": [{"segment": {"name": "a"}, "routes": {"icmpResponders": held}}]
+    }
+    ctx = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+    change = _three_way((DEVICE, ctx, before, {}, now, True))
+    assert change.clashes == ()
+    segment = cast("Any", change.payload)["segments"][0]
+    kept = segment.get("routes", {}).get("icmpResponders", [])
+    assert [r for r in kept if r.get("logicalId") == logical_id] == []
 
 
 @pytest.mark.parametrize(
@@ -1056,57 +1156,10 @@ def _assert_left_out(case: ThreeWayCase, payload: Json) -> None:
     if kept:
         event("a segment entry the after leaves out")
     for path in removed:
-        if _renamed_since_the_before(case, path):
-            event("an item renamed in the VCO since the before (pinned)")
-            continue
-        if _under_an_inheriting_object(case, path):
-            event("an item under an inheriting object on an edge without a profile")
-            continue
         assert isinstance(value_at(root, payload, path, scope=ctx.scope), Absent), path
     for path in kept:
         held = value_at(root, payload, path, scope=ctx.scope)
         assert not isinstance(held, Absent), path
-
-
-def _under_an_inheriting_object(case: ThreeWayCase, path: Path) -> bool:
-    root, ctx, _, _, now, _ = case
-    scope = ctx.scope
-    if scope.layer != "edge" or not isinstance(ctx.profile, Absent):
-        return False
-    for size in range(1, len(path.steps)):
-        above = Path(path.steps[:size])
-        place = place_at(root, now, above, scope)
-        if place is None or place.field is None:
-            continue
-        held = value_at(root, now, above, scope=scope)
-        if (
-            layers.flag_key(place.field) is not None
-            and layers.inherits_here(place.field, scope)
-            and is_dict(held)
-            and not layers.runs_local(place.field, held)
-        ):
-            return True
-    return False
-
-
-def _renamed_since_the_before(case: ThreeWayCase, path: Path) -> bool:
-    root, ctx, before, _, now, _ = case
-    scope = ctx.scope
-    above = Path(path.steps[:-1])
-    place = place_at(root, now, above, scope)
-    held = value_at(root, now, path, scope=scope)
-    if place is None or isinstance(held, Absent):
-        return False
-    alt = alt_of(place, held, scope)
-    if alt is None:
-        return False
-    try:
-        was = value_at(root, target(root, before, now, ctx=ctx), above, scope=scope)
-    except DocumentError:
-        return False
-    items = was if is_list(was) else []
-    same = [i for i in items if alt_of(place, i, scope) == alt]
-    return any(key_of(place, i, scope) != key_of(place, held, scope) for i in same)
 
 
 def _under(path: Path, above: Path) -> bool:
@@ -1156,18 +1209,6 @@ def test_t1_a_place_the_before_stated_and_the_after_leaves_out_is_owned(
         root, reading.value, change.payload, ctx.scope
     )
     _assert_left_out(case, change.payload)
-
-
-def _adds_a_held_value(
-    root: Object, now: Json, edits: tuple[Edit, ...], scope: Scope
-) -> bool:
-    for edit in edits:
-        if isinstance(edit, Add):
-            held = value_at(root, now, edit.path, scope=scope)
-            if isinstance(held, list) and edit.item in held:
-                event("an add of a value the list holds")
-                return True
-    return False
 
 
 def _renamed(edit: Set | Replace) -> Set | Replace:
@@ -1315,7 +1356,6 @@ def test_t3_a_checked_apply_changes_all_or_nothing(case: ThreeWayCase) -> None:
     change = _three_way(case)
     exact = _exact(case, change)
     scope = ctx.scope
-    assume(not _adds_a_held_value(root, now, change.intent, scope))
     unplaced = frozenset(names_of(root, case[3], now, scope).unplaced)
     result, clashes = apply_checked(
         root,
@@ -1850,3 +1890,23 @@ def test_releasing_nat_dual_rules_does_not_clear_concurrent_changes(
     change = _three_way((DEVICE, ctx, before, {}, stored, True))
     assert change.clashes
     assert change.payload == stored
+
+
+def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
+    ctx = Context(Scope("edge", "deviceSettings"))
+    service: Json = {"service": "00000000-0000-0000-0000-000000000000"}
+    ref: Json = {"ref": "deviceSettings:segment:netflowFilters"}
+    before: Json = {"segments": {'"1"': {"dns": {"primaryProvider": service}}}}
+    after: Json = {
+        "segments": {'"1"': {"dns": {"primaryProvider": {**service, **ref}}}}
+    }
+    dns: Json = {
+        "primaryProvider": [],
+        "backupProvider": {},
+        "privateProviders": {},
+        "override": True,
+    }
+    now: Json = {"segments": [{"segment": {"name": "1"}, "dns": dns}]}
+    change = three_way(DEVICE, before, after, now, ctx=ctx)
+    assert [clash.path.steps[-1] for clash in change.clashes] == [FieldStep("ref")]
+    assert change.clashes[0].stored == []

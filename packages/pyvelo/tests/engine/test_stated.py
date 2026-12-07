@@ -12,6 +12,8 @@ from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import StatedPlaces, stated
 
 from .document_support import EDGE_QOS, PROFILE_QOS, QOS, RULES, qos
+from .strategies import fills_its_layer_defaults
+from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_layer_flags import EDGE_DS, routed_interface_fields
 from .test_target_lists import rule
 
@@ -361,3 +363,45 @@ def test_a_removal_named_by_position_is_held_only_for_the_item_deleted() -> None
     assert found.holds(Remove(second, rule("A")))
     assert not found.holds(Remove(second, rule("B")))
     assert not found.holds(Remove(first, rule("A", ruleLogicalId="x")))
+
+
+DS = schema_of(DeviceSettingsData)
+
+
+def test_a_css_provider_a_document_builds_adds_only_its_fixed_ref() -> None:
+    scope = Scope("profile", "deviceSettings")
+    stored = _ds(_seg(0), _seg(1, css={"enabled": False}))
+    provider: Json = {"logicalId": "00000000-0000-0000-0000-000000003707"}
+    doc: Json = {"segments": {"S1": {"css": {"provider": provider}}}}
+    edits = plan_edits(
+        DS, stored, read_document(DS, doc, stored, ctx=Context(scope)), scope
+    )
+    found = stated(DS, doc, stored, scope)
+    at = Path(
+        (FieldStep("segments"), ItemStep("S1"), FieldStep("css"), FieldStep("provider"))
+    )
+    built = {**provider, "ref": "deviceSettings:css:provider"}
+    unheld = found.unheld(edits)
+    assert unheld == [Set(at, ABSENT, built)]
+    assert fills_its_layer_defaults(DS, found, unheld[0], scope)
+
+
+def test_a_vpn_section_with_hubs_a_document_builds_adds_only_its_fixed_refs() -> None:
+    scope = Scope("profile", "deviceSettings")
+    stored = _ds(_seg(0))
+    doc: Json = {
+        "segments": {"S0": {"vpn": {"enabled": True, "edgeToEdgeHub": {"vpnHubs": []}}}}
+    }
+    edits = plan_edits(
+        DS, stored, read_document(DS, doc, stored, ctx=Context(scope)), scope
+    )
+    found = stated(DS, doc, stored, scope)
+    at = Path((FieldStep("segments"), ItemStep("S0"), FieldStep("vpn")))
+    built: Json = {
+        "enabled": True,
+        "edgeToEdgeHub": {"vpnHubs": [], "ref": "deviceSettings:vpn:edgeHub"},
+        "ref": "deviceSettings:vpn:dataCenter",
+    }
+    unheld = found.unheld(edits)
+    assert unheld == [Set(at, ABSENT, built)]
+    assert fills_its_layer_defaults(DS, found, unheld[0], scope)

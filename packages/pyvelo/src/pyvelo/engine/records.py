@@ -59,6 +59,7 @@ type DocumentRule = Literal[
     "vco_generated",
     "reference_not_secret",
     "literal_secret",
+    "profile_needed",
 ]
 
 
@@ -70,6 +71,16 @@ FLAG_CONTRADICTS = (
     "the change would never reach the Edge while this object inherits from its "
     "profile; state override: true or leave the flag out to make the object the "
     "edge's own, or drop the change to keep it inherited"
+)
+ID_FREED_AND_TAKEN = (
+    "one write would free this ID and give it to another item, so the change "
+    "could not tell the two items apart; save the delete and the hand-over in "
+    "turn, or state the list as a whole value"
+)
+PROFILE_NEEDED = (
+    "this section inherits from the edge's profile, and without the profile the "
+    "change cannot tell whether what the edge stores here is kept or removed; "
+    "give the profile to make the change"
 )
 
 

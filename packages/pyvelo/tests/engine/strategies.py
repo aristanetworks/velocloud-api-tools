@@ -7,9 +7,6 @@ from typing import Any, Final, Literal, cast, get_args
 from hypothesis import event, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
-from pyvelo.client.models.configuration.device_settings.segment import (
-    CssConfigZscalerIpsec,
-)
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Add,
@@ -54,7 +51,6 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.objects import stored_objects
 from pyvelo.engine.pairing import (
-    index_of,
     item_step,
     key_fields,
     pair_items,
@@ -104,6 +100,7 @@ from pyvelo.engine.secrets import (
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
+    Steps,
     declaration,
     family_changed,
     held_at,
@@ -477,24 +474,24 @@ def _one_family(
     if row is None or not isinstance(place.node, Object):
         return value
     node = place.node
-    template = loaded(row.file)
-    family = held_at(node, value, template.switch)
-    change = template.family_change
-    if (
-        change is None
-        or not isinstance(family, str)
-        or same_json(family, held_at(node, held, template.switch))
-    ):
+    change = loaded(row.file).family_change
+    family, was = held_family(place, scope, value), held_family(place, scope, held)
+    if change is None or family is None or family == was:
         return value
     dropped = change.drop.get(family, ())
+
+    def changed(steps: Steps) -> bool:
+        now = held_at(node, value, steps)
+        return not isinstance(now, Absent) and not same_json(
+            now, held_at(node, held, steps)
+        )
+
     result, _ = family_changed(
         place,
         scope,
         value,
-        (held_family(place, scope, held), family),
-        lambda steps: (
-            steps not in dropped and not isinstance(held_at(node, value, steps), Absent)
-        ),
+        (was, family),
+        lambda steps: steps not in dropped and changed(steps),
     )
     return result
 
@@ -753,77 +750,13 @@ def _newly_deprecated(steps: tuple[Step, ...], s: Json, t: Json) -> bool:
     )
 
 
-def _ike_key_of(variant: Node, key: str) -> bool:
-    if not isinstance(variant, Object) or (ike := variant.by_key("IKEPROP")) is None:
-        return False
-    return isinstance(ike.node, Object) and ike.node.by_key(key) is not None
-
-
-def _stored_at(
-    root: Object, steps: tuple[Step, ...], s: Json, scope: Scope
-) -> tuple[Place, Json] | None:
-    here, value = root_place(root), s
-    for step in steps:
-        if isinstance(here.node, Union):
-            picked = place_variant(here, value)
-            if picked is None:
-                return None
-            here = picked
-        if isinstance(step, FieldStep) and isinstance(here.node, Object):
-            field = here.node.by_key(step.wire)
-            if field is None or not is_dict(value) or step.wire not in value:
-                return None
-            here, value = field_place(here, field), value[step.wire]
-        elif isinstance(step, ItemStep | AtStep) and is_list(value):
-            index = (
-                step.index
-                if isinstance(step, AtStep)
-                else index_of(here, value, step.key, scope)
-            )
-            if index is None or not 0 <= index < len(value):
-                return None
-            here, value = item_place(here, step), value[index]
-        else:
-            return None
-    return here, value
-
-
-def _generic_ike_key_read_as_zscaler(
-    root: Object, steps: tuple[Step, ...], s: Json, t: Json, scope: Scope
-) -> bool:
-    if len(steps) < 3 or not all(isinstance(x, FieldStep) for x in steps[-3:]):
-        return False
-    config, ike, key = cast("tuple[FieldStep, FieldStep, FieldStep]", steps[-3:])
-    if (config.wire, ike.wire) != ("config", "IKEPROP"):
-        return False
-    found = _stored_at(root, steps[:-2], s, scope) or _stored_at(
-        root, steps[:-2], t, scope
-    )
-    if found is None:
-        return False
-    place, stored = found
-    union = place.node
-    if not isinstance(union, Union):
-        return False
-    picked = place_variant(place, stored) if is_dict(stored) else None
-    return (
-        picked is not None
-        and isinstance(picked.node, Object)
-        and picked.node.cls is CssConfigZscalerIpsec
-        and not _ike_key_of(picked.node, key.wire)
-        and any(_ike_key_of(v, key.wire) for v in union.variants)
-    )
-
-
-def _without_default_refs(
-    node: Node, value: Json, scope: Scope, *, filled: bool = False
-) -> Json:
+def _without_layer_fills(node: Node, value: Json, scope: Scope) -> Json:
     nodes = list(flat([node]))
     if is_list(value):
         items = [n.item for n in nodes if isinstance(n, List)]
         if not items:
             return value
-        return [_without_default_refs(items[0], v, scope, filled=filled) for v in value]
+        return [_without_layer_fills(items[0], v, scope) for v in value]
     if not is_dict(value):
         return value
     objects = [o for n in nodes for o in node_objects(n)]
@@ -832,22 +765,20 @@ def _without_default_refs(
         field = next((f for o in objects if (f := o.by_key(key)) is not None), None)
         if field is None:
             kept[key] = held
-        elif not _is_default(field, key, held, scope, filled=filled):
-            kept[key] = _without_default_refs(field.node, held, scope, filled=filled)
+        elif not _is_layer_fill(field, key, held, scope):
+            kept[key] = _without_layer_fills(field.node, held, scope)
     return kept
 
 
-def _is_default(
-    field: Field, key: str, held: Json, scope: Scope, *, filled: bool
-) -> bool:
+def _is_layer_fill(field: Field, key: str, held: Json, scope: Scope) -> bool:
     if key == "ref":
         return default_of(field, scope) == held
     layered = layer_default(field, scope)
-    return filled and not isinstance(layered, Absent) and same_json(layered, held)
+    return not isinstance(layered, Absent) and same_json(layered, held)
 
 
-def _fills_defaults(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope, *, filled: bool
+def fills_its_layer_defaults(
+    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
 ) -> bool:
     if not isinstance(edit, Set) or not isinstance(edit.before, Absent):
         return False
@@ -855,7 +786,7 @@ def _fills_defaults(
     if not is_dict(after):
         return False
     for found in fields_at(root, edit.path):
-        rest = _without_default_refs(found.node, after, scope, filled=filled)
+        rest = _without_layer_fills(found.node, after, scope)
         if not same_json(rest, after) and not held.unheld(
             [Set(edit.path, edit.before, rest)]
         ):
@@ -863,26 +794,10 @@ def _fills_defaults(
     return False
 
 
-def fills_a_default_ref(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
-) -> bool:
-    return _fills_defaults(root, held, edit, scope, filled=False)
-
-
-def fills_its_layer_defaults(
-    root: Object, held: StatedPlaces, edit: Edit, scope: Scope
-) -> bool:
-    return _fills_defaults(root, held, edit, scope, filled=True)
-
-
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
-    if error.rule == "unknown_key" and _generic_ike_key_read_as_zscaler(
-        root, error.path.steps, s, t, scope
-    ):
-        return True
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
     if error.rule == "deprecated":

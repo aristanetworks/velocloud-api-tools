@@ -9,6 +9,9 @@ from typing import Annotated
 from pydantic import MISSING
 
 from pyvelo.core import Alias, ServerOwned, VcoModel
+from pyvelo.engine import annotations as rules
+
+_ONCE = rules.Unique(("",), scope="configuration")
 
 
 class SshService(VcoModel):
@@ -19,21 +22,21 @@ class SshService(VcoModel):
     """
 
     enabled: bool
-    allow_selected_ip: list[str] | MISSING = MISSING
+    allow_selected_ip: Annotated[list[str] | MISSING, _ONCE] = MISSING
     rule_logical_id: Annotated[str | None | MISSING, ServerOwned()] = MISSING
 
 
 class FirewallServicesGroup(VcoModel):
     enabled: bool
-    allow_selected_ip: list[str] | MISSING = MISSING
-    allow_selected_ip_v6: list[str] | MISSING = MISSING
+    allow_selected_ip: Annotated[list[str] | MISSING, _ONCE] = MISSING
+    allow_selected_ip_v6: Annotated[list[str] | MISSING, _ONCE] = MISSING
     rule_logical_id: Annotated[str | None | MISSING, ServerOwned()] = MISSING
 
 
 class LocalUiService(VcoModel):
     enabled: bool
-    allow_selected_ip: list[str] | MISSING = MISSING
-    allow_selected_ip_v6: list[str] | MISSING = MISSING
+    allow_selected_ip: Annotated[list[str] | MISSING, _ONCE] = MISSING
+    allow_selected_ip_v6: Annotated[list[str] | MISSING, _ONCE] = MISSING
     port_number: int | MISSING = MISSING
     rule_logical_id: Annotated[str | None | MISSING, ServerOwned()] = MISSING
 

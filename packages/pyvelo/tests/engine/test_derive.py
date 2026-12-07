@@ -666,6 +666,36 @@ def test_an_unknown_service_is_refused() -> None:
     )
 
 
+def test_a_service_ref_naming_another_kind_is_refused_and_plans_no_row() -> None:
+    wrong = "deviceSettings:segment:netflowFilters"
+    read = ds_raw()
+    kept = cast("dict[str, Any]", copy_json(read))
+    kept["segments"][0]["authentication"] = {"ref": wrong, "service": AUTH_SERVICE}
+    planned = plan_rows(DS_ROOT, read, kept, {}, lambda _name, _row: None)
+    assert planned.added == planned.removed == frozenset()
+    assert [(f.rule, f.severity) for f in planned.refused] == [
+        ("service_ref_kind", "refusal")
+    ]
+    assert planned.refused[0].data["named"] == wrong
+    unchanged = plan_rows(DS_ROOT, kept, kept, {}, lambda _name, _row: None)
+    assert unchanged.refused == ()
+
+
+def test_a_service_ref_naming_another_kind_is_refused_by_the_plan() -> None:
+    document: Json = {
+        "segments": {
+            GLOBAL: {
+                "authentication": {
+                    "ref": "deviceSettings:segment:netflowFilters",
+                    "service": AUTH_SERVICE,
+                }
+            }
+        }
+    }
+    plan = plan_ds(document, SEGMENTS_READ)
+    assert "service_ref_kind" in {f.rule for f in plan.findings}
+
+
 def test_a_row_in_a_segment_the_facts_lack_is_refused() -> None:
     found = new_row(RowKey(PRIMARY, DNS_SERVICE, 7), 100, 10, FACTS)
     assert found == Finding(

@@ -9,7 +9,7 @@ from pyvelo.engine.check import Checked, check, redo
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
-from pyvelo.engine.paths import ItemStep
+from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import MASK
@@ -59,6 +59,31 @@ def test_an_edit_the_vco_stored_is_held() -> None:
     found = check(QOS, edits, sent, copy_json(sent), PROFILE_QOS)
     assert found == Checked(held=edits, left_out=(), lost=(), server=())
     assert found.ok
+
+
+def test_a_delete_beside_an_item_sharing_its_logical_id_is_held() -> None:
+    shared = "00000000-0000-0000-0000-000000000001"
+    probes: list[Json] = [
+        {"name": "p1", "logicalId": shared},
+        {"name": "p2", "logicalId": shared},
+        {"name": "p3", "logicalId": "00000000-0000-0000-0000-000000000003"},
+    ]
+    stored: Json = {
+        "segments": [
+            {
+                "segment": {"segmentId": 0, "name": "g"},
+                "routes": {"icmpProbes": probes},
+            }
+        ]
+    }
+    document: Json = {
+        "segments": {"g": {"routes": {"icmpProbes": {"p1": {"_op": "delete"}}}}}
+    }
+    sent = target(DS, document, stored, ctx=Context(EDGE_DS))
+    edits = diff(DS, stored, sent, EDGE_DS)
+    assert [type(e) for e in edits] == [Remove]
+    found = check(DS, edits, sent, copy_json(sent), EDGE_DS)
+    assert found == Checked(held=edits, left_out=(), lost=(), server=())
 
 
 def test_an_ipv6_address_stored_in_another_form_is_held() -> None:
@@ -473,3 +498,139 @@ def test_a_segment_renamed_in_a_firewall_document_is_held() -> None:
     assert len(edits) == 1
     sent = apply(FIREWALL, edits, segments("2"), PROFILE_FW)
     assert check(FIREWALL, edits, sent, sent, PROFILE_FW).lost == ()
+
+
+def _sub_location(extra: Json, properties: Json, name: str) -> Json:
+    location: Json = {"gwProperties": properties, "internalId": "", "name": name}
+    return {
+        "lan": {"managementTraffic": extra},
+        "zscaler": {"config": {"subLocations": [location]}},
+    }
+
+
+def test_a_dropped_edit_beside_a_renamed_sub_location_is_the_only_loss() -> None:
+    raw = _sub_location({"__extra_0": 1}, {}, "a")
+    edits = diff(DS, raw, _sub_location({}, {"": None}, "a1"), EDGE_DS)
+    assert len(edits) == 3
+    (dropped,) = [e for e in edits if e.path.steps[0] == FieldStep("lan")]
+    sent = apply(DS, edits, raw, EDGE_DS)
+    stored = apply(DS, tuple(e for e in edits if e is not dropped), raw, EDGE_DS)
+    assert check(DS, edits, sent, stored, EDGE_DS).lost == (dropped,)
+
+
+def test_an_edit_dropped_inside_a_renamed_sub_location_is_redone_at_its_new_name() -> (
+    None
+):
+    raw = _sub_location({}, {}, "a")
+    edits = diff(DS, raw, _sub_location({}, {"": None}, "a1"), EDGE_DS)
+    rename = next(e for e in edits if isinstance(e, Set) and e.after == "a1")
+    sent = apply(DS, edits, raw, EDGE_DS)
+    stored = apply(DS, (rename,), raw, EDGE_DS)
+    found = check(DS, edits, sent, stored, EDGE_DS)
+    assert found.held == (rename,)
+    assert same_json(apply(DS, found.lost, stored, EDGE_DS), sent)
+
+
+def test_a_chain_of_sub_location_renames_the_vco_dropped_is_all_lost() -> None:
+    def locations(*named: tuple[str, str, Json]) -> Json:
+        return {
+            "zscaler": {
+                "config": {
+                    "subLocations": [
+                        {"gwProperties": p, "internalId": i, "name": n}
+                        for n, i, p in named
+                    ]
+                }
+            }
+        }
+
+    raw = locations(("a", "x", {}), ("a1", "y", {}))
+    wanted = locations(("a1", "x", {"k": 1}), ("a2", "y", {}))
+    edits = diff(DS, raw, wanted, EDGE_DS)
+    sent = apply(DS, edits, raw, EDGE_DS)
+    found = check(DS, edits, sent, raw, EDGE_DS)
+    assert found.held == ()
+    assert found.lost == edits
+
+
+@pytest.mark.parametrize("dropped", [0, 1])
+def test_a_rule_given_another_id_is_lost_whole_when_either_half_is_dropped(
+    dropped: int,
+) -> None:
+    held = qos(built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}))
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"})
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    assert [type(edit) for edit in edits] == [Remove, Add]
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = apply(QOS, edits[:dropped] + edits[dropped + 1 :], held, PROFILE_QOS)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.lost == edits
+    assert found.held == ()
+
+
+def test_one_dropped_add_in_a_list_with_no_item_identity_loses_the_list() -> None:
+    inside: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
+    outside: Json = {"type": "dest", "outsideCidrIp": "11.0.0.0"}
+    held: Json = _ds(_seg(0, nat={"dualRules": []}))
+    wanted: Json = _ds(_seg(0, nat={"dualRules": [inside, outside]}))
+    edits = diff(DS, held, wanted, EDGE_DS)
+    assert len(edits) == 2
+    sent = apply(DS, edits, held, EDGE_DS)
+    stored = apply(DS, edits[:1], held, EDGE_DS)
+    assert check(DS, edits, sent, stored, EDGE_DS).lost == edits
+
+
+def test_a_dropped_move_of_a_segment_loses_the_edits_beneath_it() -> None:
+    rule_: Json = {"type": "source", "insideCidrIp": "10.0.0.0"}
+    held: Json = _ds(_seg(0, nat={"dualRules": []}), _seg(1))
+    wanted: Json = _ds(_seg(1), _seg(0, nat={"dualRules": [rule_]}))
+    edits = diff(DS, held, wanted, PROFILE_DS)
+    assert [type(edit) for edit in edits] == [Add, Move]
+    sent = apply(DS, edits, held, PROFILE_DS)
+    stored = apply(DS, edits[:1], held, PROFILE_DS)
+    found = check(DS, edits, sent, stored, PROFILE_DS)
+    assert found.lost == edits
+    without_add = apply(DS, edits[1:], held, PROFILE_DS)
+    found = check(DS, edits, sent, without_add, PROFILE_DS)
+    assert (found.held, found.lost) == (edits[1:], edits[:1])
+
+
+def test_a_rule_given_another_id_leaves_a_vco_change_to_another_rule_reported() -> None:
+    mail = built_rule({"name": "Mail", "match": {"appid": 9}, "ruleLogicalId": "m"})
+    web: dict[str, Json] = {"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}
+    held = qos(built_rule(web), mail)
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"}), mail
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    assert [type(edit) for edit in edits] == [Remove, Add]
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = copy_json(sent)
+    match = _at(stored, "segments", 0, "rules", 1, "match")
+    assert is_dict(match)
+    match["appid"] = 10
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert (found.held, found.lost) == (edits, ())
+    assert [change.path.steps[-3:] for change in found.server] == [
+        (ItemStep("Mail"), FieldStep("match"), FieldStep("appid"))
+    ]
+
+
+def test_a_dropped_add_of_a_rule_given_another_id_beside_its_namesake_is_lost() -> None:
+    other = built_rule({"name": "Web", "match": {"appid": 7}, "ruleLogicalId": "w"})
+    held = qos(
+        built_rule({"name": "Web", "match": {"appid": 5}, "ruleLogicalId": "x"}), other
+    )
+    wanted = qos(
+        built_rule({"name": "Web", "match": {"appid": 6}, "ruleLogicalId": "y"}), other
+    )
+    edits = diff(QOS, held, wanted, PROFILE_QOS)
+    removes = tuple(edit for edit in edits if isinstance(edit, Remove))
+    assert [type(edit) for edit in edits] == [Remove, Add]
+    sent = apply(QOS, edits, held, PROFILE_QOS)
+    stored = apply(QOS, removes, held, PROFILE_QOS)
+    found = check(QOS, edits, sent, stored, PROFILE_QOS)
+    assert found.held == ()
+    assert found.lost == edits

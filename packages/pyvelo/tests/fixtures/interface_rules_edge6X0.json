@@ -316,7 +316,6 @@
          "igmpHostQueryIntervalSeconds": 36,
          "pimPruneIntervalSeconds": -156713334
         },
-        "override": false,
         "subinterfaceId": 1,
         "subinterfaceType": "SECONDARY_IP",
         "segmentId": -1
@@ -327,7 +326,6 @@
       "disabled": true,
       "disableV6": false,
       "rpf": "LOOSE",
-      "override": true,
       "name": "GE4",
       "overlayPreference": "IPv4",
       "wanOverlay": "DISABLED",

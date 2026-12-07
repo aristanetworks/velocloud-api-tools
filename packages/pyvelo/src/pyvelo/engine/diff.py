@@ -1,5 +1,5 @@
 from bisect import bisect_left
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -401,6 +401,33 @@ def _within(path: Path, outer: frozenset[Path]) -> bool:
     return any(Path(path.steps[:end]) in outer for end in range(len(path.steps) + 1))
 
 
+def rename_of(
+    edit: Edit, listing_at: Callable[[Path], Place | None]
+) -> tuple[Path, Path] | None:
+    """The item a Set of its key field renames, and the item's renamed path."""
+    if not isinstance(edit, Set | Replace):
+        return None
+    steps, after = edit.path.steps, edit.after
+    if not isinstance(after, str | int) or isinstance(after, bool):
+        return None
+    at = next(
+        (
+            i
+            for i in range(len(steps) - 1, -1, -1)
+            if not isinstance(steps[i], FieldStep)
+        ),
+        None,
+    )
+    if at is None or not isinstance(steps[at], ItemStep) or at == len(steps) - 1:
+        return None
+    listing = listing_at(Path(steps[:at]))
+    chains = None if listing is None else key_fields(listing)
+    tail = tuple(cast("FieldStep", step).wire for step in steps[at + 1 :])
+    if chains is None or tail not in {tuple(f.wire for f in c) for c in chains}:
+        return None
+    return Path(steps[: at + 1]), Path((*steps[:at], ItemStep(after)))
+
+
 @dataclass(slots=True)
 class _Checked:
     root: Object
@@ -410,6 +437,7 @@ class _Checked:
     applier: _Applier
     unplaced: frozenset[Path] = frozenset()
     shared: frozenset[Move] = frozenset()
+    renames: tuple[Set | Replace, ...] = ()
     clashes: list[Clash] = field(default_factory=list[Clash])
 
     def alike(self, place: Place, step: Step | None, a: Value, b: Value) -> bool:
@@ -488,6 +516,10 @@ class _Checked:
                     self.clash(edit.path, before, after, ABSENT)
                 return None
             place, step = found[0], steps[-1]
+            if not _fits(found[1], step):
+                if not isinstance(after, Absent):
+                    self.clash(edit.path, before, after, cast("Value", found[1]))
+                return None
             stored = self.held(place, found[1], step, edit)
         if self.alike(place, step, stored, after):
             return None
@@ -497,31 +529,19 @@ class _Checked:
         return None
 
     def renamed(self, work: Json, edit: Set | Replace) -> bool:
-        steps, after = edit.path.steps, edit.after
-        if not isinstance(after, str | int) or isinstance(after, bool):
+        def listing_at(listing: Path) -> Place | None:
+            found = self.reach(work, listing.steps, edit)
+            return None if found is None else found[0]
+
+        rename = rename_of(edit, listing_at)
+        if rename is None:
             return False
-        at = next(
-            (
-                i
-                for i in range(len(steps) - 1, -1, -1)
-                if not isinstance(steps[i], FieldStep)
-            ),
-            None,
-        )
-        if at is None or not isinstance(steps[at], ItemStep) or at == len(steps) - 1:
-            return False
-        listing = self.reach(work, steps[:at], edit)
-        chains = None if listing is None else key_fields(listing[0])
-        tail = tuple(cast("FieldStep", step).wire for step in steps[at + 1 :])
-        if chains is None or tail not in {tuple(f.wire for f in c) for c in chains}:
-            return False
-        found = self.reach(
-            work, (*steps[:at], ItemStep(after), *steps[at + 1 : -1]), edit
-        )
+        steps, (item, renamed) = edit.path.steps, rename
+        found = self.reach(work, (*renamed.steps, *steps[len(item.steps) : -1]), edit)
         if found is None:
             return False
         held = self.held(found[0], found[1], steps[-1], edit)
-        return self.alike(found[0], steps[-1], held, after)
+        return self.alike(found[0], steps[-1], held, edit.after)
 
     def removed(self, work: Json, edit: Remove) -> Edit | None:
         steps = edit.path.steps
@@ -531,13 +551,44 @@ class _Checked:
         place, holder = found
         stored = self.held(place, holder, steps[-1], edit)
         if isinstance(stored, Absent):
-            return None
+            return self.followed(place, holder, edit)
         if isinstance(steps[-1], ItemStep) or self.alike(
             place, steps[-1], stored, edit.item
         ):
             return edit
         self.clash(edit.path, edit.item, ABSENT, stored)
         return None
+
+    def followed(self, place: Place, holder: Json, edit: Remove) -> Remove | None:
+        """The removal moved to the key the drift renamed the removed item to."""
+        steps = edit.path.steps
+        size = len(steps)
+        if (
+            not isinstance(steps[-1], ItemStep)
+            or not self.renames
+            or not is_list(holder)
+        ):
+            return None
+        item_at = _item_child(place, steps[-1], 0)
+        item, renamed = copy_json(edit.item), False
+        for change in self.renames:
+            tail = change.path.steps[size:]
+            if change.path.steps[:size] != steps or not tail:
+                continue
+            try:
+                item = self.applier.run(item_at, item, tail, change)
+            except EditError:
+                return None
+            renamed = True
+        key = key_of(place, item, self.scope) if renamed else None
+        if key is None or key_text(key) == key_text(steps[-1].key):
+            return None
+        step = ItemStep(key)
+        try:
+            index = self.applier.index(place, holder, step, edit)
+        except EditError:
+            return None
+        return replace(edit, path=Path(steps[:-1]).child(step), item=holder[index])
 
     def judged(self, place: Place, edit: Add | Move) -> bool:
         return not own_order(place) and not _within(edit.path, self.exact)
@@ -616,6 +667,12 @@ class _Checked:
         return None
 
 
+def _fits(holder: Json, step: Step) -> bool:
+    if isinstance(step, FieldStep | EntryStep):
+        return is_dict(holder)
+    return is_list(holder)
+
+
 def _last(
     place: Place, holder: list[Json], applier: _Applier
 ) -> ItemStep | AtStep | None:
@@ -676,6 +733,7 @@ def apply_checked(  # noqa: PLR0913 (the edits, what they apply to and how they 
         applier,
         frozenset(unplaced),
         _shared_moves(edits, drift),
+        tuple(edit for edit in drift if isinstance(edit, Set | Replace)),
     )
     work = copy_json(stored)
     for edit in edits:
