@@ -50,6 +50,7 @@ from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+from pyvelo.config import ConfigPipeline
 from pyvelo.config.refusals import _unknown_segment  # pyright: ignore[reportPrivateUsage]
 from pyvelo.config.registry import IDENTITIES, identity_named
 from pyvelo.engine import contracts
@@ -1675,6 +1676,21 @@ async def test_an_edge_save_restating_what_its_model_block_runs_plans_nothing() 
 async def test_a_draft_on_an_edge_sees_its_profile_through_its_model_block() -> None:
     client = _inheriting_ge3(_held_edge(world(), "edge510"))
     async with edit_configuration(client, TARGETS["edge"]) as draft:
+        _ = draft.device_settings
+        held = draft.draft.profile(
+            UnitKey("deviceSettings", "edge"), DeviceSettingsData
+        )
+        assert held.routed_interfaces is not None
+        assert items_of(held.routed_interfaces)["GE3"].nat_direct is True
+
+
+async def test_a_pipeline_draft_on_an_edge_sees_its_profile_through_its_model_block() -> (  # noqa: E501 (a long test name)
+    None
+):
+    client = _inheriting_ge3(_held_edge(world(), "edge510"))
+    pipeline = ConfigPipeline(client)
+    state = await pipeline.load(EDGE_ID)
+    async with pipeline.edit(state) as draft:
         _ = draft.device_settings
         held = draft.draft.profile(
             UnitKey("deviceSettings", "edge"), DeviceSettingsData
