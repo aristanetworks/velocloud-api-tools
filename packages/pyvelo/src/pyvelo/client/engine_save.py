@@ -334,7 +334,7 @@ async def _planning_names(
 ) -> tuple[ResolverRegistry, Facts]:
     registry = registry_for(client, target, _configuration_id(own))
     for identity in PRELOADED:
-        await load_identity(registry, identity, swallow=True)
+        await load_identity(registry, identity)
     settings = _module(profile, "deviceSettings")
     hubs = HubServiceTable.from_refs(None if settings is None else settings.raw_refs)
     return registry, facts_of(registry, hubs)

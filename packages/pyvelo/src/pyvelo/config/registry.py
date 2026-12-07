@@ -74,21 +74,13 @@ def registry_for(
     return registry
 
 
-async def load_identity(
-    registry: ResolverRegistry, identity: type, *, swallow: bool = False
-) -> None:
-    """Load the resolver of *identity*; with *swallow*, a failure is ignored."""
+async def load_identity(registry: ResolverRegistry, identity: type) -> None:
+    """Load the resolver of *identity*."""
     context = registry.current_context
     resolver = registry.resolver_for(identity)
     if context is None or resolver is None:
-        if swallow:
-            return
         raise LookupError(f"no {identity.__name__} resolver to load")
-    try:
-        await resolver.load(context)
-    except Exception:
-        if not swallow:
-            raise
+    await resolver.load(context)
 
 
 def facts_of(registry: ResolverRegistry, hubs: HubServiceTable) -> Facts:
