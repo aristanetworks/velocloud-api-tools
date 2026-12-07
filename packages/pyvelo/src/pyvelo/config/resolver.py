@@ -155,7 +155,7 @@ class BaseResolver[IdentityT]:
         A ``_load`` that raises leaves ``loaded`` as it was.
         """
         await self._load(context)
-        self._loaded = True
+        self._mark_loaded()
 
     async def _load(self, context: ResolverContext) -> None:
         """Fetch the entities of *context* and register them; a subclass does this."""
@@ -178,6 +178,9 @@ class BaseResolver[IdentityT]:
         twin._reverse = {}
         twin._loaded = False
         return twin
+
+    def _mark_loaded(self) -> None:
+        self._loaded = True
 
     def _register(
         self, name: str, identity: IdentityT, **reverse_keys: int | str | uuid.UUID

@@ -28,8 +28,8 @@
         "value": {
           "match.sip": [],
           "match.sipV6": [],
-          "match.dip": ["dc:"],
-          "match.dipV6": ["dc:"]
+          "match.dip": [],
+          "match.dipV6": []
         }
       },
       "reason": "not_any",

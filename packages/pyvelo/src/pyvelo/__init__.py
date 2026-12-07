@@ -50,6 +50,13 @@ from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.resolvers.license import LicenseResolver
 from pyvelo.config.resolvers.link import LinkResolver
 from pyvelo.config.resolvers.profile import ProfileResolver
+from pyvelo.config.resolvers.security_object import (
+    IdpsResolver,
+    MaliciousIpFilteringResolver,
+    SecurityServiceGroupResolver,
+    UrlCategoryFilteringResolver,
+    UrlReputationFilteringResolver,
+)
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core import VcoModel
@@ -63,16 +70,21 @@ __all__ = [
     "ConfigConflictError",
     "EdgeResolver",
     "HubListError",
+    "IdpsResolver",
     "LayerUnknownError",
     "LicenseResolver",
     "LinkResolver",
+    "MaliciousIpFilteringResolver",
     "ProfileResolver",
     "ResolutionError",
     "Resolver",
     "ResolverContext",
     "ResolverRegistry",
+    "SecurityServiceGroupResolver",
     "SegmentResolver",
     "ServiceGroupResolver",
+    "UrlCategoryFilteringResolver",
+    "UrlReputationFilteringResolver",
     # Client
     "VcoApiError",
     "VcoAuth",

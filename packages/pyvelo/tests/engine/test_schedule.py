@@ -534,7 +534,7 @@ def test_a_provider_still_named_by_a_rule_is_released_first() -> None:
     )
 
 
-def test_a_stuck_save_names_its_cycle() -> None:
+def test_a_rule_naming_a_hub_nothing_makes_is_refused_as_an_unknown_reference() -> None:
     rule = backhaul_rule("New", backhaul_entry(HUB_B, SERVICE))
     stored = {"QOS": segments(qos_entry(GLOBAL))}
     wanted = {"QOS": segments(qos_entry(GLOBAL, rules=[rule]))}
@@ -544,12 +544,12 @@ def test_a_stuck_save_names_its_cycle() -> None:
         Finding(
             Path((FieldStep("QOS"),)),
             rule_path("New"),
-            "cycle",
+            "reference_unknown",
             "refusal",
             {
-                "waits_on": [
-                    {"requires": f"hub_roles[{HUB_B.logical_id}, {CONFIG}, 0, hub]"},
-                    {"requires": f"backhaul_hub[0, {HUB_B.logical_id}]"},
+                "requires": [
+                    f"hub_roles[{HUB_B.logical_id}, {CONFIG}, 0, hub]",
+                    f"backhaul_hub[0, {HUB_B.logical_id}]",
                 ]
             },
         ),
@@ -1348,15 +1348,65 @@ def test_a_role_of_an_unknown_kind_is_refused_and_what_needs_it_waits() -> None:
         Finding(
             Path((FieldStep("deviceSettings"),)),
             hub_path,
-            "cycle",
+            "reference_unknown",
+            "refusal",
+            {"requires": [f"hub_roles[{HUB_A.logical_id}, {CONFIG}, 0, hub]"]},
+        ),
+    )
+
+
+def test_a_role_on_a_segment_the_profile_lacks_is_refused_as_an_unknown_reference() -> (
+    None
+):
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    role_key = key(HUB_A, "hub", GUEST)
+    plan = plan_of(
+        stored, stored, (RoleEdit(role_key, None, entry(HUB_A, "hub", GUEST)),)
+    )
+    assert plan.findings == (
+        Finding(
+            ROLE_UNIT_PATH,
+            Path((ItemStep((HUB_A.logical_id, CONFIG, GUEST[0], "hub")),)),
+            "reference_unknown",
             "refusal",
             {
-                "waits_on": [
-                    {"requires": f"hub_roles[{HUB_A.logical_id}, {CONFIG}, 0, hub]"}
+                "requires": [
+                    f"configurations[{CONFIG}].device_settings.segments[{GUEST[0]}]"
                 ]
             },
         ),
     )
+
+
+def test_a_job_waiting_on_one_refused_as_an_unknown_reference_stays_a_cycle() -> None:
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    wanted = {
+        "deviceSettings": segments(
+            ds_with_vpn(GLOBAL, hubs=(HUB_A,), backhaul=(HUB_A,))
+        )
+    }
+    other = {**entry(HUB_A, "hub"), "kind": "other"}
+    roles = (
+        RoleEdit(key(HUB_A, "hub"), None, other),
+        RoleEdit(key(HUB_A, "backhaul"), None, entry(HUB_A, "backhaul")),
+    )
+    plan = plan_of(stored, wanted, roles)
+    rules = {(f.unit, f.path.steps[-2:]): f.rule for f in plan.findings}
+    assert rules == {
+        (ROLE_UNIT_PATH, HUB_ROLE_PATH.steps): "role_kind_unknown",
+        (
+            ROLE_UNIT_PATH,
+            (ItemStep((HUB_A.logical_id, CONFIG, GLOBAL[0], "backhaul")),),
+        ): "reference_unknown",
+        (
+            Path((FieldStep("deviceSettings"),)),
+            (FieldStep("vpnHubs"), ItemStep(HUB_A.logical_id)),
+        ): "reference_unknown",
+        (
+            Path((FieldStep("deviceSettings"),)),
+            (FieldStep("backHaulEdges"), ItemStep(HUB_A.logical_id)),
+        ): "cycle",
+    }
 
 
 def test_a_rule_added_before_a_stored_one_is_listed_in_list_order_when_stuck() -> None:

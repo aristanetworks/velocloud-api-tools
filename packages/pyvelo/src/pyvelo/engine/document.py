@@ -103,7 +103,7 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     parsed = parse(root, nest(where, document), ctx.scope)
     reading = read_parsed(parsed, stored, owns=owns, ctx=ctx, applied=applied)
     if reading.value is not stored:
-        check_valid(root, reading.value, stored, ctx.scope.layer)
+        check_valid(root, reading.value, stored, ctx.scope)
     return reading
 
 

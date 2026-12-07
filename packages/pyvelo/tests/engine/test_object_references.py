@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
+import pytest
 from hub_helpers import HUB_A, ds_with_vpn
 from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.contracts import RowIds, plan_row
@@ -10,6 +11,7 @@ from pyvelo.engine.derive import client_refs
 from pyvelo.engine.diff import Add, Edit, Remove, diff
 from pyvelo.engine.emit import emit
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import EditJob, Pointer, root_of, scope_of
 from pyvelo.engine.json import Json
 from pyvelo.engine.objects import (
@@ -30,6 +32,8 @@ from pyvelo.engine.requires import (
     ObjectKnown,
     SetMember,
     jobs_of,
+    object_kinds_of,
+    references,
 )
 from pyvelo.engine.schedule import SimState
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
@@ -40,6 +44,7 @@ BRANCH: Final = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 RULE: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 FILTER: Final = "77777777-7777-4777-8777-777777777777"
 GROUP: Final = "55555555-5555-4555-8555-555555555555"
+SSG: Final = "88888888-8888-4888-8888-888888888888"
 FLOWS: Final = "66666666-6666-4666-8666-666666666666"
 PROFILE: Final = 100
 OTHER: Final = 200
@@ -79,6 +84,7 @@ ROWS: Final[dict[str, list[Json]]] = {
     "object_groups.address": [
         _row(8, GROUP, "Servers", [{"ip": "10.0.0.0", "mask": "255.0.0.0"}])
     ],
+    "security_objects.service_group": [_row(9, SSG, "Strict", {"antiVirus": True})],
     "segments": [_segment(GLOBAL[3], GLOBAL), _segment(GUEST[3], GUEST)],
 }
 NAMES: Final = {
@@ -408,6 +414,66 @@ def test_the_three_rows_are_declared_and_a_new_service_plans_its_row() -> None:
     }
 
 
+def _stored_ref(ref: str, object_id: int, logical_id: str) -> Json:
+    return {
+        "configurationId": PROFILE,
+        "moduleId": 10,
+        "enterpriseObjectId": object_id,
+        "ref": ref,
+        "segmentObjectId": GLOBAL[3],
+        "logicalId": logical_id,
+    }
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_stored_row_naming_a_missing_service_is_a_warning(*, edited: bool) -> None:
+    raw: dict[str, Any] = {"segments": [ds_entry(GLOBAL)]}
+    raw["segments"][0]["netflow"] = {
+        "enabled": True,
+        "collectors": [
+            {
+                "logicalId": FLOWS,
+                "name": "Flows",
+                "type": "netflowCollector",
+                "filterList": [
+                    {"logicalId": FILTER, "name": "F", "type": "netflowFilter"}
+                ],
+                "allowAllSegment": False,
+            }
+        ],
+    }
+    document: dict[str, Any] = copy.deepcopy(raw)
+    if edited:
+        document["segments"][0]["netflow"]["enabled"] = False
+    collectors = "deviceSettings:segment:netflowCollectors"
+    filters = "deviceSettings:segment:netflowFilters"
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": [
+            {
+                "enterpriseObjectId": GLOBAL[3],
+                "logicalId": GLOBAL[2],
+                "data": {"segmentId": GLOBAL[0]},
+            }
+        ],
+        collectors: [_stored_ref(collectors, 61, FLOWS)],
+        filters: [_stored_ref(filters, 999, FILTER)],
+    }
+    planned = plan_row(
+        "deviceSettings",
+        raw,
+        document,
+        Context(scope=Scope("profile", "deviceSettings")),
+        refs=refs,
+        facts=FACTS,
+        send_refs=True,
+        ids=RowIds(PROFILE, 10),
+    )
+    assert [(f.rule, f.severity, f.data["ref"]) for f in planned.findings] == [
+        ("unknown_referent", "warning", filters)
+    ]
+    assert refusals(planned.findings) == ()
+
+
 def test_a_prefix_tag_is_declared_but_plans_no_row() -> None:
     raw: dict[str, Any] = {"segments": [ds_entry(GLOBAL)]}
     document: dict[str, Any] = copy.deepcopy(raw)
@@ -433,3 +499,52 @@ def test_a_prefix_tag_is_declared_but_plans_no_row() -> None:
     assert "deviceSettings:interface:prefixTag" not in client_refs(
         schema_of(MODULE_ROOTS["deviceSettings"])
     )
+
+
+def _group_rule(group: str | None) -> dict[str, Any]:
+    entry = firewall_entry(GLOBAL, rule_logical_id=RULE)
+    (rule,) = entry["outbound"]
+    rule["securityServiceGroup"] = group
+    return entry
+
+
+def _security_groups(data: Json) -> list[ObjectKnown]:
+    found = references("firewall", data, PROFILE, "profile")
+    return [
+        known
+        for known, _ in found.objects
+        if known.kind == "security_objects.service_group"
+    ]
+
+
+def test_a_firewall_rule_naming_a_security_service_group_points_at_it() -> None:
+    data = _data(_group_rule(SSG))
+    assert _security_groups(data) == [
+        ObjectKnown("security_objects.service_group", SSG)
+    ]
+
+
+def test_a_firewall_rule_with_no_security_service_group_points_at_nothing() -> None:
+    data = _data(_group_rule(None))
+    assert _security_groups(data) == []
+
+
+def test_the_object_kinds_a_module_can_reference() -> None:
+    assert object_kinds_of("firewall") == {
+        "object_groups.address",
+        "object_groups.port",
+        "security_objects.service_group",
+    }
+    assert object_kinds_of("deviceSettings") == {
+        "services.dns",
+        "services.netflowCollector",
+        "services.netflowFilter",
+        "services.prefixTag",
+    }
+
+
+def test_a_kind_missing_from_the_rows_is_unread_and_an_empty_kind_refuses() -> None:
+    known = ObjectKnown("object_groups.port", "00000000-0000-4000-8000-0000000000aa")
+    assert Exists(_state({}), None, objects=ROWS).object_holds(known)
+    empty = {**ROWS, "object_groups.port": []}
+    assert not Exists(_state({}), None, objects=empty).object_holds(known)

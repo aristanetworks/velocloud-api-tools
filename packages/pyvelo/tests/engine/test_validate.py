@@ -3,14 +3,16 @@ from typing import Annotated, Any, Final, cast
 
 import pytest
 from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn, hub_entry
+from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.device_settings import DeviceSegment
 from pyvelo.client.models.configuration.profile_segments import (
     insert_defaults,
     repaired_entry,
 )
 from pyvelo.core.base import VcoModel
+from pyvelo.core.fields import KeyField
 from pyvelo.engine import validate
-from pyvelo.engine.annotations import Check
+from pyvelo.engine.annotations import Check, FixedList
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import read_document
@@ -27,6 +29,7 @@ from pyvelo.engine.validate import (
     _Collect,  # pyright: ignore[reportPrivateUsage] (the walk's modes are the unit)
     _path,  # pyright: ignore[reportPrivateUsage] (counted to show passing data builds none)
     _walked,  # pyright: ignore[reportPrivateUsage] (the walk's modes are the unit)
+    fixed_repeats,
     judge,
     provided,
     violations,
@@ -241,6 +244,39 @@ def fixed_violations(after: Json) -> tuple[Violation, ...]:
 
 def test_unchanged_defaults_break_no_rule() -> None:
     assert fixed_violations(STORED_DEFAULTS) == ()
+
+
+class _Numbered(VcoModel):
+    number: int | MISSING = MISSING
+    note: str = ""
+
+
+class _Fixed(VcoModel):
+    items: Annotated[
+        list[_Numbered], KeyField("number"), FixedList(editable=("note",))
+    ] = Field(default_factory=list)
+
+
+def test_an_unkeyed_item_and_an_item_keyed_by_its_index_are_not_repeats() -> None:
+    data: Json = {
+        "items": [{"number": 0}, {"number": 1}, {"number": 2}, {}, {"number": 3}]
+    }
+    assert fixed_repeats(schema_of(_Fixed), data, Scope(layer="profile")) == ()
+
+
+def test_an_unkeyed_item_replaced_by_one_keyed_by_its_index_is_removed_and_added() -> (
+    None
+):
+    root, scope = schema_of(_Fixed), Scope(layer="profile")
+    stored: Json = {"items": [{"note": n} for n in "abcd"]}
+    after: Json = {
+        "items": [{"note": "a"}, {"note": "b"}, {"note": "c"}, {"number": 3}]
+    }
+    items = Path((FieldStep("items"),))
+    assert violations(root, after, scope, stored=stored) == (
+        Violation(items, "fixed_list_item_added", {"key": 3}),
+        Violation(items, "fixed_list_item_removed", {"key": 3}),
+    )
 
 
 def test_a_fixed_list_item_added_is_found() -> None:

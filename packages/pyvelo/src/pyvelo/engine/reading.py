@@ -43,6 +43,7 @@ from pyvelo.engine.names import (
     canonical_key,
     fill_named,
     hub_entries,
+    id_text,
     is_loaded,
     is_name,
     loaded,
@@ -124,6 +125,7 @@ from pyvelo.engine.places import (
     item_place,
     kind_change,
     root_place,
+    tuple_place,
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
@@ -655,15 +657,80 @@ def _loc_path(root: Object, loc: Sequence[str | int]) -> Path:
     return Path(tuple(steps))
 
 
-def check_valid(
-    root: Object, value: Json, stored: Json, layer: Literal["edge", "profile"] | None
-) -> None:
-    errors = check_value(root, unreferenced(value), layer)
+def _carried(  # noqa: PLR0913 (the walk's inputs and its pairing cache)
+    root: Object,
+    loc: Sequence[str | int],
+    stored: Json,
+    value: Json,
+    scope: Scope,
+    *,
+    paired_at: dict[tuple[str | int, ...], dict[int, int]],
+) -> tuple[str | int, ...] | None:
+    """*loc* of a stored error moved to its item's place in *value*; None if gone."""
+    place = root_place(root)
+    a, b = stored, value
+    out: list[str | int] = []
+    for at, part in enumerate(loc):
+        chosen = place_variant(place, a)
+        if chosen is None:
+            out.append(part)
+            continue
+        match chosen.node, part:
+            case Object() as obj, str() if (
+                is_dict(a) and is_dict(b) and (found := obj.by_key(part)) is not None
+            ):
+                place = field_place(chosen, found)
+                a, b = a.get(found.wire), b.get(found.wire)
+            case List(), int() if is_list(a) and is_list(b) and 0 <= part < len(a):
+                prefix = tuple(loc[:at])
+                pairs = paired_at.get(prefix)
+                if pairs is None:
+                    pairs = paired_at[prefix] = dict(
+                        pair_items(chosen, a, b, scope).pairs
+                    )
+                paired = pairs.get(part)
+                if paired is None:
+                    return None
+                place, a, b = item_place(chosen, AtStep(part)), a[part], b[paired]
+                out.append(paired)
+                continue
+            case Tuple(items), int() if (
+                is_list(a) and is_list(b) and part < min(len(items), len(a), len(b))
+            ):
+                place, a, b = tuple_place(chosen, part), a[part], b[part]
+            case Map(), _ if is_dict(a) and is_dict(b) and str(part) in a:
+                if str(part) not in b:
+                    return None
+                place, a, b = entry_place(chosen, part), a[str(part)], b[str(part)]
+            case _:
+                pass
+        out.append(part)
+    return tuple(out)
+
+
+def check_valid(root: Object, value: Json, stored: Json, scope: Scope) -> None:
+    errors = check_value(root, unreferenced(value), scope.layer)
     if not errors:
         return
-    known = set(check_value(root, stored, layer))
+    stored_errors = check_value(root, stored, scope.layer)
+    known = set(stored_errors)
+    moved: set[tuple[tuple[str | int, ...], str]] | None = None
     for loc, kind_of in errors:
-        if (loc, kind_of) not in known:
+        if (loc, kind_of) in known:
+            continue
+        if moved is None:
+            paired_at: dict[tuple[str | int, ...], dict[int, int]] = {}
+            moved = {
+                (carried, kind)
+                for at, kind in stored_errors
+                if (
+                    carried := _carried(
+                        root, at, stored, value, scope, paired_at=paired_at
+                    )
+                )
+                is not None
+            }
+        if (loc, kind_of) not in moved:
             raise DocumentError(_loc_path(root, loc), "invalid", {"type": kind_of})
 
 
@@ -1270,7 +1337,7 @@ class Reader:
         value = written_form(slot.named, value)
         if isinstance(value, str) and is_name(slot.named, value):
             return self.resolved(slot, value)
-        return value
+        return id_text(slot.named, value)
 
     @staticmethod
     def mask(slot: _Slot, *, pinned: bool) -> _Outcome:
@@ -2662,7 +2729,11 @@ def read_added(
     scope = ctx.scope
     prof = layers.profile_counterpart(here, profile, AtStep(0), item, scope)
     given = parse_value(at, item, scope)
-    return Reader(ctx).built(at, given, prof, step_text(step), whole=False)
+    reader = Reader(ctx)
+    value = reader.built(at, given, prof, step_text(step), whole=False)
+    refuse_generated(at, value)
+    reader.refuse_unrecorded(here, at.path, value)
+    return value
 
 
 def read_field(  # noqa: PLR0913 (the field's place, statement, values and context)

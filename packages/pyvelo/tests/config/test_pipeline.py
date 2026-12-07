@@ -418,3 +418,18 @@ async def test_save_with_expect_accepts_a_preview_of_the_same_profile() -> None:
 
     assert result.ok
     assert written(result.sent) == ["firewall"]
+
+
+async def test_a_pipeline_apply_naming_an_unknown_address_group_is_refused() -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load_profile(CONFIG)
+    rule = {
+        "action": {"allow_or_deny": "deny"},
+        "match": {"proto": 6, "sAddressGroup": "00000000-0000-4000-8000-0000000000bb"},
+    }
+    with pytest.raises(PlanRefused) as caught:
+        _ = await pipeline.apply(
+            state, in_global("outbound", {"c": rule}), at="firewall"
+        )
+    (found,) = caught.value.findings
+    assert found.rule == "reference_unknown"

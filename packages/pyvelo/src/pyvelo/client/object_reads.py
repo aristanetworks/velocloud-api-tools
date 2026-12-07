@@ -1,7 +1,7 @@
 """An enterprise's objects listed as the VCO answers them, and who uses each."""
 
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import cast
 
 from pydantic import MISSING
@@ -30,7 +30,8 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.engine.creates import CreateKind
 from pyvelo.engine.json import Json
-from pyvelo.engine.objects import OBJECT_KINDS, holds
+from pyvelo.engine.objects import OBJECT_KINDS, holds, kinds_to_read
+from pyvelo.engine.requires import StoredRows
 
 
 def _enterprise(enterprise_id: int | None) -> int | MISSING:
@@ -205,3 +206,21 @@ async def edge_hub_users(
             )
             found.setdefault(held.lower(), []).extend(users)
     return {held: tuple(users) for held, users in found.items()}
+
+
+async def read_referenced(
+    client: VcoClientProtocol,
+    enterprise_id: int | None,
+    modules: Iterable[str],
+    held: StoredRows | None = None,
+) -> StoredRows | None:
+    """*held* with the rows of each further object group kind *modules* can name."""
+    kinds = kinds_to_read(modules=modules, writable=False)
+    unread = {
+        kind
+        for kind in kinds - (held or {}).keys()
+        if OBJECT_KINDS[kind].family == "object_group"
+    }
+    if not unread:
+        return held
+    return {**(held or {}), **await read_objects(client, enterprise_id, unread)}

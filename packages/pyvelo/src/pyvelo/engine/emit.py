@@ -586,14 +586,32 @@ class _Emitter:
         self, stuck: Stuck[Fact, Pointer], reread: Reread | None
     ) -> list[Finding]:
         now = None if reread is None else reread(self.units)
+        made = frozenset(f for j in self.jobs for f in j.job.creates)
         found: list[Finding] = []
         for index in sorted(stuck.waits):
+            stuck_job = self.jobs[index]
+            lacking: list[Json] = []
+            for wait in stuck.waits[index]:
+                if isinstance(wait, Missing) and wait.fact not in made:
+                    shown_fact = shown(wait.fact)
+                    if shown_fact not in lacking:
+                        lacking.append(shown_fact)
+            if lacking:
+                found.append(
+                    Finding(
+                        Path((FieldStep(stuck_job.job.target),)),
+                        stuck_job.path,
+                        "reference_unknown",
+                        "refusal",
+                        {"requires": lacking},
+                    )
+                )
+                continue
             waits: list[Json] = []
             for wait in _in_data_order(stuck.waits[index], now):
                 shown_wait = self.waited(wait)
                 if shown_wait not in waits:
                     waits.append(shown_wait)
-            stuck_job = self.jobs[index]
             found.append(
                 Finding(
                     Path((FieldStep(stuck_job.job.target),)),

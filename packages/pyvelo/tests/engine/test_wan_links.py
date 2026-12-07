@@ -9,6 +9,7 @@ from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.core import VcoModel
 from pyvelo.engine.diff import Add, Edit, Set, diff
 from pyvelo.engine.document import Context, plan_edits, read_document
+from pyvelo.engine.draft import edit_one
 from pyvelo.engine.export import named
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
@@ -174,6 +175,38 @@ def test_a_new_link_stating_auto_discovered_is_refused() -> None:
     error = refusal({"links": [item]}, stored())
     assert error.rule == "vco_generated"
     assert error.path == Path((FieldStep("links"), AtStep(0), FieldStep("discovery")))
+
+
+def test_a_link_a_draft_appends_stating_auto_discovered_is_refused() -> None:
+    item = WanLink.model_validate(
+        {
+            "name": "Backup",
+            "interfaces": ["GE5"],
+            "type": "WIRED",
+            "discovery": "AUTO_DISCOVERED",
+        }
+    )
+    with (
+        pytest.raises(DocumentError) as raised,
+        edit_one(WanData, stored(), layer="edge") as (wan, _),
+    ):
+        wan.links.append(item)  # pyright: ignore[reportAttributeAccessIssue] (MISSING default)
+    assert raised.value.rule == "vco_generated"
+    assert raised.value.path == Path(
+        (FieldStep("links"), AtStep(2), FieldStep("discovery"))
+    )
+
+
+def test_a_link_a_draft_appends_is_user_defined() -> None:
+    item = WanLink.model_validate(
+        {"name": "Backup", "interfaces": ["GE5"], "type": "WIRED"}
+    )
+    with edit_one(WanData, stored(), layer="edge") as (wan, draft):
+        wan.links.append(item)  # pyright: ignore[reportAttributeAccessIssue] (MISSING default)
+    ((edit,),) = draft.edits().values()
+    assert isinstance(edit, Add)
+    assert is_dict(edit.item)
+    assert edit.item["discovery"] == "USER_DEFINED"
 
 
 def test_an_added_link_in_a_map_stating_auto_discovered_is_refused() -> None:

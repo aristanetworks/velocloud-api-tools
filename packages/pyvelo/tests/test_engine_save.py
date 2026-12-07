@@ -39,6 +39,7 @@ from engine_save_support import (
     updates,
     world,
 )
+from enterprise_helpers import add_security_object
 from hub_helpers import CLUSTER, HUB_A, HUB_B, backhaul_entry, backhaul_rule
 from pydantic import MISSING
 from pyvelo.client import engine_save
@@ -46,6 +47,7 @@ from pyvelo.client.engine_save import (
     edit_configuration,
     plan_configuration_document,
 )
+from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.hub_reads import BACKHAUL_REF
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
@@ -239,31 +241,33 @@ async def test_a_segment_named_in_a_document_is_found_by_loading_the_names() -> 
     }
 
 
-async def test_a_name_that_needs_another_resolver_loads_it_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+PRINTERS_RULE: Final[Any] = in_global(
+    "outbound",
+    {
+        "c": {
+            "action": {"allow_or_deny": "deny"},
+            "match": {"sAddressGroup": "printers"},
+        }
+    },
+)
+
+
+OBJECT_GROUPS: Final = "enterprise/getObjectGroups"
+
+
+def assert_each_group_type_read_once(client: MockVcoClient) -> None:
+    types = [p.get("type") for m, p in client.store.requests if m == OBJECT_GROUPS]
+    assert "address_group" in types
+    assert len(types) == len(set(types)), types
+
+
+async def test_a_name_that_needs_another_resolver_loads_it_once() -> None:
     client = world()
-    group = SimpleNamespace(name="printers", id_=7, logical_id=uuid.UUID(int=77))
-    asked: list[object] = []
-
-    async def groups(request: object) -> list[SimpleNamespace]:
-        asked.append(request)
-        return [group]
-
-    monkeypatch.setattr(client, "get_object_groups", groups, raising=False)
-    document = in_global(
-        "outbound",
-        {
-            "c": {
-                "action": {"allow_or_deny": "deny"},
-                "match": {"sAddressGroup": "printers"},
-            }
-        },
-    )
-    planned = await plan_module(client, TARGETS["profile"], "firewall", document)
-    assert len(asked) == 1
+    _, logical_id = add_security_object(client, "address_group", "printers", [])
+    planned = await plan_module(client, TARGETS["profile"], "firewall", PRINTERS_RULE)
+    assert_each_group_type_read_once(client)
     added = global_rules(module_data(planned, "firewall"), "outbound")[-1]
-    assert added["match"]["sAddressGroup"] == str(group.logical_id)
+    assert added["match"]["sAddressGroup"] == logical_id
 
 
 async def test_a_name_the_loaded_names_lack_is_refused_as_names(
@@ -290,40 +294,34 @@ async def test_a_name_the_loaded_names_lack_is_refused_as_names(
     assert planned.plan.rounds == ()
 
 
-PRINTERS_RULE: Final[Any] = in_global(
-    "outbound",
-    {
-        "c": {
-            "action": {"allow_or_deny": "deny"},
-            "match": {"sAddressGroup": "printers"},
-        }
-    },
-)
-
-
-async def test_a_configuration_plan_loads_a_name_it_needs_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_configuration_plan_loads_a_name_it_needs_once() -> None:
     client = world()
-    group = SimpleNamespace(name="printers", id_=7, logical_id=uuid.UUID(int=77))
-    asked: list[object] = []
-
-    async def groups(request: object) -> list[SimpleNamespace]:
-        asked.append(request)
-        return [group]
-
-    monkeypatch.setattr(client, "get_object_groups", groups, raising=False)
+    _, logical_id = add_security_object(client, "address_group", "printers", [])
     planned = await plan_configuration_document(
         client, TARGETS["profile"], {"firewall": PRINTERS_RULE}
     )
     found = planned.plan
     assert refusals(found.findings) == ()
-    assert len(asked) == 1
+    assert_each_group_type_read_once(client)
     ((step,),) = found.rounds
     assert isinstance(step, ModuleStep)
     data: Any = step.data
     added = global_rules(data, "outbound")[-1]
-    assert added["match"]["sAddressGroup"] == str(group.logical_id)
+    assert added["match"]["sAddressGroup"] == logical_id
+
+
+@pytest.mark.parametrize("objects", [None, {}], ids=["without", "with"])
+async def test_an_enterprise_plan_reads_each_group_type_once(objects: Any) -> None:
+    client = world()
+    _ = add_security_object(client, "address_group", "printers", [])
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        objects=objects,
+        configurations={TARGETS["profile"]: {"firewall": PRINTERS_RULE}},
+    )
+    assert refusals(planned.plan.findings) == ()
+    assert_each_group_type_read_once(client)
 
 
 async def test_a_configuration_plan_refuses_a_name_the_loaded_names_lack(
@@ -1757,3 +1755,73 @@ async def test_netflow_rows_reach_the_payload_but_the_prefix_tag_row_does_not() 
     for held in sent.values():
         for row in held:
             assert row["segmentObjectId"] == GLOBAL[3]
+
+
+UNKNOWN_GROUP: Final = "00000000-0000-4000-8000-0000000000bb"
+
+
+def _rule_naming(**fields: Any) -> Any:
+    rule = {"action": {"allow_or_deny": "deny"}, "match": {"proto": 6}, **fields}
+    return {"firewall": in_global("outbound", {"c": rule})}
+
+
+async def test_a_configuration_document_naming_an_unknown_address_group_is_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    documents = _rule_naming(match={"sAddressGroup": UNKNOWN_GROUP})
+    planned = await plan_configuration_document(world(), TARGETS["profile"], documents)
+    (found,) = refusals(planned.plan.findings)
+    assert (found.rule, found.data) == (
+        "reference_unknown",
+        {"requires": [f"object_groups.address[{UNKNOWN_GROUP}]"]},
+    )
+    assert planned.plan.rounds == ()
+
+
+async def test_a_configuration_document_naming_an_unknown_security_service_group_is_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    documents = _rule_naming(security_service_group=UNKNOWN_GROUP)
+    planned = await plan_configuration_document(world(), TARGETS["profile"], documents)
+    (found,) = refusals(planned.plan.findings)
+    assert (found.rule, found.data) == (
+        "reference_unknown",
+        {"requires": [f"security_objects.service_group[{UNKNOWN_GROUP}]"]},
+    )
+    assert planned.plan.rounds == ()
+
+
+async def test_a_firewall_document_with_no_group_is_not_refused() -> None:
+    planned = await plan_configuration_document(
+        world(), TARGETS["profile"], _rule_naming()
+    )
+    assert refusals(planned.plan.findings) == ()
+    assert len(planned.plan.rounds) == 1
+
+
+async def test_a_device_settings_document_reads_no_object_kinds() -> None:
+    client = world()
+    _ = await plan_configuration_document(
+        client, TARGETS["profile"], {"deviceSettings": {}}
+    )
+    asked = [(m, p.get("type")) for m, p in client.store.requests]
+    assert [m for m, _ in asked if m == OBJECT_GROUPS] == []
+    object_types = {"dns", "prefixTag", "netflowCollector", "netflowFilter"}
+    assert [t for m, t in asked if m == SERVICES and t in object_types] == []
+
+
+async def test_a_device_settings_document_naming_a_stored_prefix_tag_is_not_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = _held_edge(_holding_port(world(), "GE3"), "edge510")
+    serve_segments(client)
+    client.add_service(803, logical_id=PREFIX_TAG, name="Delegated", type_="prefixTag")
+    tagged: dict[str, Any] = {
+        "addressing": {"type": "DHCP_PD", "tag_logical_id": PREFIX_TAG}
+    }
+    documents: Any = {
+        "deviceSettings": {"routedInterfaces": {"GE3": {"v6_detail": tagged}}}
+    }
+    planned = await plan_configuration_document(client, TARGETS["edge"], documents)
+    assert refusals(planned.plan.findings) == ()
+    assert len(planned.plan.rounds) == 1

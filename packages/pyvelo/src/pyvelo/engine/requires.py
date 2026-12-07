@@ -57,9 +57,11 @@ from pyvelo.engine.schema import (
     MODULE_ROOTS,
     List,
     Map,
+    Node,
     Object,
     Tuple,
     also_changed_by,
+    any_below,
     fields_reaching,
     reaches,
 )
@@ -463,11 +465,11 @@ class Exists:
         self.held: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
 
     def stored(self, kind: str) -> tuple[frozenset[str], frozenset[str]] | None:
-        """The logical IDs and names of the stored objects of *kind*, if given."""
-        if self.objects is None:
+        """The logical IDs and names of the stored objects of *kind*, if it was read."""
+        if self.objects is None or kind not in self.objects:
             return None
         if kind not in self.held:
-            rows = self.objects.get(kind, ())
+            rows = self.objects[kind]
             ids = (_row_text(row, "logicalId") for row in rows)
             names = (_row_text(row, "name") for row in rows)
             self.held[kind] = (
@@ -821,6 +823,26 @@ def marks(
     layer: Layer,
 ) -> Footprint[Fact]:
     return read_marks(module, data, config, facts, layer)[0]
+
+
+@functools.cache
+def object_kinds_of(module: str) -> frozenset[str]:
+    """The enterprise object kinds other than segments that *module* can name."""
+    if module not in MODULE_ROOTS:
+        return frozenset()
+    found: set[str] = set()
+
+    def collect(node: Node) -> bool:
+        if isinstance(node, Object):
+            found.update(
+                kind
+                for f in node.fields
+                if (kind := row_kind(f) or named_kind(f)) is not None
+            )
+        return False
+
+    _ = any_below(root_of(module), collect)
+    return frozenset(found - {"segments"})
 
 
 @functools.cache

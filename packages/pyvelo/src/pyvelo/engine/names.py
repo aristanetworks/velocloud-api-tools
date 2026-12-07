@@ -12,10 +12,15 @@ from pyvelo.engine.schema import (
     AddressGroupIdentity,
     Field,
     HubIdentity,
+    IdpsIdentity,
+    MaliciousIpFilteringIdentity,
     Object,
     Scalar,
+    SecurityServiceGroupIdentity,
     SegmentIdentity,
     ServiceGroupIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
 )
 
 NAME_ANNOTATIONS: Final = (Names,)
@@ -24,6 +29,11 @@ _NAMED_KINDS: Final[Mapping[type, str]] = MappingProxyType(
         AddressGroupIdentity: "object_groups.address",
         ServiceGroupIdentity: "object_groups.port",
         SegmentIdentity: "segments",
+        SecurityServiceGroupIdentity: "security_objects.service_group",
+        IdpsIdentity: "security_objects.idps",
+        UrlCategoryFilteringIdentity: "security_objects.url_category_filtering",
+        UrlReputationFilteringIdentity: "security_objects.url_reputation_filtering",
+        MaliciousIpFilteringIdentity: "security_objects.malicious_ip_filtering",
     }
 )
 
@@ -159,6 +169,15 @@ def is_name(field: Field, text: str) -> bool:
         and str not in types
         and not any(_holds_text(tp, text) for tp in types)
     )
+
+
+def id_text(field: Field, value: Json) -> Json:
+    """*value* as lower-case UUID text where *field* names an object by its UUID."""
+    found = names_of(field)
+    if found is None or found.attribute is None or not isinstance(value, str):
+        return value
+    parsed = _uuid(value) if uuid.UUID in _types(field) else None
+    return value if parsed is None else str(parsed)
 
 
 def _json(value: object) -> Json:

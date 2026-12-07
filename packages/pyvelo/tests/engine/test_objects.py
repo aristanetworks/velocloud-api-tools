@@ -11,6 +11,7 @@ from pyvelo.engine.objects import (
     object_step,
     plan_objects,
     stored_objects,
+    stored_rows,
 )
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context
@@ -241,7 +242,7 @@ def test_a_port_group_entry_is_tcp_udp_or_icmp_and_more_than_256_are_refused() -
     assert not _plan({}, _ports(many[:256])).findings
 
 
-def test_a_security_object_entry_is_refused_as_read_only() -> None:
+def test_an_unknown_object_kind_is_refused_as_read_only() -> None:
     document: Json = {
         "object_groups": {"idps": {"Strict": {"data": {"idsEnabled": True}}}}
     }
@@ -282,8 +283,76 @@ def test_netflow_collector_data_name_follows_the_row_on_insert_and_rename() -> N
     }
 
 
-def test_the_kinds_are_the_nine_writable_ones() -> None:
-    assert set(OBJECT_KINDS) == {
+SECURITY: Final[dict[str, Json]] = {
+    "service_group": {"idps": {"id": 5, "logicalId": BRANCH}},
+    "idps": {"idsEnabled": True, "ipsEnabled": True, "logEnabled": False},
+    "url_category_filtering": {
+        "allowAndLogCategories": [3],
+        "blockedCategories": [7],
+        "unknownCategoryAction": "allow",
+    },
+    "url_reputation_filtering": {
+        "minReputationScore": 40,
+        "allowAndLogReputations": [2],
+        "unknownReputationAction": "block",
+    },
+    "malicious_ip_filtering": {"action": "block"},
+}
+SECURITY_ENTRIES: Final = ("insert", "update", "rename", "delete")
+
+
+def _security_entry(wire: str, entry: str) -> Json:
+    entries: dict[str, Json] = {
+        "insert": {"Fresh": SECURITY[wire]},
+        "update": {"Strict": {"description": "changed"}},
+        "rename": {"Stricter": {"_was": ["Strict"]}},
+        "delete": {"Strict": {"_op": "delete"}},
+    }
+    return entries[entry]
+
+
+def _security_rows() -> dict[str, list[Json]]:
+    kinds = {f"security_objects.{wire}": data for wire, data in SECURITY.items()}
+    return {
+        kind: [_row(5, CORP, "Strict", data, type=OBJECT_KINDS[kind].type_text)]
+        for kind, data in kinds.items()
+    }
+
+
+@pytest.mark.parametrize("entry", SECURITY_ENTRIES)
+@pytest.mark.parametrize("wire", sorted(SECURITY))
+def test_a_security_object_entry_is_refused_as_read_only(wire: str, entry: str) -> None:
+    kind = f"security_objects.{wire}"
+    document: Json = {"security_objects": {wire: _security_entry(wire, entry)}}
+    found = _refusal(_plan(_security_rows(), document))
+    assert (found.rule, dict(found.data)) == ("kind_read_only", {"kind": kind})
+    assert found.path == Path((FieldStep("security_objects"), FieldStep(wire)))
+
+
+def test_restating_stored_security_objects_plans_nothing() -> None:
+    rows = _security_rows()
+    restated: Json = {
+        "security_objects": {
+            wire: {"Strict": {"data": data}} for wire, data in SECURITY.items()
+        }
+    }
+    empty: Json = {"security_objects": {wire: {} for wire in SECURITY}}
+    unstated: Json = {"services": {}}
+    for document in (restated, empty, unstated):
+        plan = _plan(rows, document)
+        assert (dict(plan.units), plan.findings) == ({}, ())
+        held = stored_rows(plan)
+        assert held is not None
+        assert {kind: held[kind] for kind in rows} == rows
+
+
+def test_the_writable_kinds_are_the_nine_and_the_security_kinds_are_read_only() -> None:
+    assert {
+        kind: (held.family, held.usage)
+        for kind, held in OBJECT_KINDS.items()
+        if not held.writable
+    } == {f"security_objects.{wire}": ("object_group", False) for wire in SECURITY}
+    assert {kind for kind, held in OBJECT_KINDS.items() if held.writable} == {
         "services.dns",
         "services.prefixTag",
         "services.netflowCollector",

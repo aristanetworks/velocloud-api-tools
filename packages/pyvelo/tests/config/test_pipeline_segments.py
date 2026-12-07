@@ -1,5 +1,7 @@
 from typing import Any, Final
 
+import httpx
+import pytest
 from engine_save_support import (
     EDGE_FW_ID,
     EDGE_ID,
@@ -8,6 +10,7 @@ from engine_save_support import (
     serve_segments,
     world,
 )
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.config import ConfigPipeline
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.segments import template_entry
@@ -125,3 +128,34 @@ async def test_an_edge_entry_the_profile_lacks_is_written_with_the_profiles_othe
         GLOBAL_NAME,
     ]
     assert entry(update["data"], GLOBAL_NAME)["outbound"] == []
+
+
+@pytest.mark.parametrize(
+    ("method", "error"),
+    [
+        (
+            "get_enterprise_network_segments",
+            VcoOperationError(
+                "enterprise/getEnterpriseNetworkSegments", "insufficient privileges"
+            ),
+        ),
+        (
+            "get_enterprise_service_summaries",
+            VcoOperationError(
+                "enterprise/getEnterpriseServices", "insufficient privileges"
+            ),
+        ),
+        ("get_enterprise_network_segments", httpx.ReadTimeout("timed out")),
+    ],
+)
+async def test_a_name_list_the_vco_refuses_to_read_raises_its_error(
+    monkeypatch: pytest.MonkeyPatch, method: str, error: Exception
+) -> None:
+    client = profile_without_guest()
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(client, method, refused)
+    with pytest.raises(type(error)):
+        await ConfigPipeline(client).load_profile(CONFIG)

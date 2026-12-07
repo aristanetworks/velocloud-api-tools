@@ -258,7 +258,7 @@ def test_every_key_class_is_an_identity_key() -> None:
         and issubclass(obj, IdentityKey)
         and obj is not IdentityKey
     ]
-    assert len(keys) == 31  # every key class of the module today
+    assert len(keys) == 46  # every key class of the module today
     assert all(k.identity_type.__name__.endswith("Identity") for k in keys)
 
 

@@ -11,7 +11,7 @@ from pyvelo.engine.configuration import (
     running_sets,
 )
 from pyvelo.engine.contracts import ModuleStep, plan_row
-from pyvelo.engine.facts import Facts
+from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import render
 from pyvelo.engine.places import Scope
@@ -869,8 +869,9 @@ def test_an_unrelated_edit_over_broken_stored_data_refuses_nothing() -> None:
     stored["segments"][0]["bgp"] = {"holdtime": "60", "keepalive": "60"}
     units = {"deviceSettings": Unit("deviceSettings", 10, 5, stored, {})}
     documents: dict[str, Json] = {"deviceSettings": {"ntp": {"enabled": True}}}
+    facts = Facts(segments={0: SegmentFact(30, "S0"), 1: SegmentFact(31, "S1")})
     found = plan_configuration(
-        "profile", 100, units, documents, Facts(), Context(_scope("profile"))
+        "profile", 100, units, documents, facts, Context(_scope("profile"))
     )
     assert refusals(found.findings) == ()
     warned = {f.rule for f in found.findings if f.severity == "warning"}

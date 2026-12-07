@@ -31,6 +31,7 @@ from pyvelo.engine.roles import (
     removed_with,
 )
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
+from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.validate import Member, SetKey, located, provided
 from segment_helpers import (
     GLOBAL,
@@ -413,6 +414,15 @@ def _template_qos(draw: st.DrawFn) -> tuple[Json, Json]:
     return picked(), picked()
 
 
+def _segments_on(
+    raws: Mapping[str, Json], pending: Mapping[str, tuple[Edit, ...]]
+) -> frozenset[int]:
+    if DS not in raws:
+        return frozenset(SEGMENTS)
+    scope = Scope("profile", DS)
+    return segment_numbers(apply(root_of(DS), pending.get(DS, ()), raws[DS], scope))
+
+
 @st.composite
 def cases(draw: st.DrawFn) -> Case:
     selected = draw(st.integers(0, 3)) == 0
@@ -461,7 +471,12 @@ def cases(draw: st.DrawFn) -> Case:
             pending[module] = found
     stored = [k for k in ALL_KEYS if draw(st.booleans())]
     removed = [k for k in stored if draw(st.booleans())]
-    added = [k for k in ALL_KEYS if k not in stored and draw(st.booleans())]
+    on = _segments_on(raws, pending)
+    added = [
+        k
+        for k in ALL_KEYS
+        if k not in stored and k.segment_id in on and draw(st.booleans())
+    ]
     roles = (
         *(RoleEdit(k, _entry(k), None) for k in removed),
         *(RoleEdit(k, None, _entry(k)) for k in added),

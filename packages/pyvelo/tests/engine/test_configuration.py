@@ -248,7 +248,7 @@ def test_a_hub_added_with_its_segment_is_enabled_before_its_list_is_written() ->
     assert len(written.refs["deviceSettings:vpn:edgeHub"]) == 1  # pyright: ignore[reportArgumentType] (refs values are Json, a list here)
 
 
-def test_a_plan_with_a_cycle_keeps_its_refusal() -> None:
+def test_a_plan_with_an_unknown_reference_keeps_its_refusal() -> None:
     stored = profile_of(GLOBAL)
     stored["deviceSettings"] = {"segments": [ds_with_vpn(GLOBAL)]}
     documents: dict[str, Json] = {
@@ -259,7 +259,7 @@ def test_a_plan_with_a_cycle_keeps_its_refusal() -> None:
         "profile", CONFIG, units_of(stored), documents, facts, CTX
     )
     assert refusals(found.findings)
-    assert {f.rule for f in refusals(found.findings)} == {"cycle"}
+    assert {f.rule for f in refusals(found.findings)} == {"reference_unknown"}
 
 
 @pytest.mark.slow

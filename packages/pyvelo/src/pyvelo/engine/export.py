@@ -9,6 +9,7 @@ from pyvelo.engine.json import (
     is_list,
 )
 from pyvelo.engine.normalize import (
+    identity_id_field,
     is_owned,
 )
 from pyvelo.engine.pairing import (
@@ -58,7 +59,17 @@ def _identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
     identity = cast("List", place.node).identity
     if not isinstance(identity, Keyed):
         return frozenset()
-    dotted = (*identity.key, *(() if identity.alt is None else (identity.alt,)))
+    chosen = place_variant(at, item)
+    id_field = (
+        identity_id_field(chosen.node)
+        if chosen is not None and isinstance(chosen.node, Object)
+        else None
+    )
+    dotted = (
+        *identity.key,
+        *(() if identity.alt is None else (identity.alt,)),
+        *(() if id_field is None else (id_field.attr,)),
+    )
     found = (read_attr(at, item, d) for d in dotted)
     return frozenset(hit[0].path for hit in found if hit is not None)
 

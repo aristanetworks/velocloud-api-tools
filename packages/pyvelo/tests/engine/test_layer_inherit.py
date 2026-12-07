@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from layered_models import Holder
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.root import EdgeZscaler
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
@@ -1359,6 +1360,22 @@ def test_an_inheriting_routed_parent_exports_only_what_the_edge_keeps() -> None:
         }
     ]
     assert _read_back(CELL_STORED, CELL_PROFILE) == ()
+
+
+def test_an_inheriting_item_exports_its_identity_id() -> None:
+    item_id = "00000000-0000-4000-8000-0000000000c1"
+    stored: Json = {
+        "items": [{"name": "a", "override": False, "id": item_id, "note": "x"}]
+    }
+    exported = named(
+        schema_of(Holder), stored, Scope(layer="edge", module="deviceSettings")
+    )
+    assert is_dict(exported)
+    items = exported["items"]
+    assert isinstance(items, list)
+    first = items[0]
+    assert is_dict(first)
+    assert first["id_"] == item_id
 
 
 SUB_STORED: Final = _ds(

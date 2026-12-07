@@ -250,6 +250,17 @@ def test_an_ipv4v6_rule_holding_an_address_is_reported_with_no_fix(
     assert repair.fix is None
 
 
+@pytest.mark.parametrize("field", ["dip", "dipV6"])
+def test_a_firewall_address_has_no_data_center_exemption(field: str) -> None:
+    held = stored_rule(FIREWALL, {"ipVersion": "IPv4v6", **V4, **V6, field: "dc:abc"})
+    (repair,) = stored_repairs(FIREWALL, held, EDGE_FW)
+    assert (repair.kind, repair.reason) == (
+        "family_addresses",
+        {"family": "IPv4v6", "not_any": [f"match.{field}"]},
+    )
+    assert repair.fix is None
+
+
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize("nsd", [GW, VE])
 def test_an_ipv4v6_nsd_rule_is_reported_once_with_no_fix(
