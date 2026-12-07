@@ -729,11 +729,21 @@ def _pointed(target: Fact) -> tuple[Fact, ...]:
     return tuple(RoleEnabled(replace(target.key, role=r)) for r in _USED_BY_RULES)
 
 
-def providers(
-    module: str, data: Json, config: int | None, facts: Facts, layer: Layer
+def providers(  # noqa: PLR0913 (a caller that already walked passes what it found)
+    module: str,
+    data: Json,
+    config: int | None,
+    facts: Facts,
+    layer: Layer,
+    *,
+    provided: tuple[Located, ...] | None = None,
 ) -> tuple[tuple[Located, ...], frozenset[str]]:
     """What *data* provides, an edge's interfaces and networks as it runs them."""
-    found = located(root_of(module), data, scope_of(module, layer))[0]
+    found = (
+        provided
+        if provided is not None
+        else located(root_of(module), data, scope_of(module, layer))[0]
+    )
     if module != DEVICE_SETTINGS or layer != "edge" or config is None:
         return found, frozenset()
     if config not in facts.profile_settings:
@@ -762,8 +772,8 @@ def read_marks(  # noqa: PLR0913 (the references a caller already walked are pas
     needs: list[tuple[Fact, Path]] = []
     at_write: list[tuple[Fact, Path]] = []
     unbound: list[Unbound] = []
-    _, refers = located(root, data, scope, given=facts.inherited)
-    sets, viewed = providers(module, data, config, facts, layer)
+    provided, refers = located(root, data, scope, given=facts.inherited)
+    sets, viewed = providers(module, data, config, facts, layer, provided=provided)
     creates.extend(
         (SetMember(*at.set, at.member), at.path)
         for at in sets

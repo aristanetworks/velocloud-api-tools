@@ -9,6 +9,7 @@ from hub_helpers import (
     backhaul_rule,
     ds_with_vpn,
 )
+from pyvelo.engine import requires
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
@@ -216,3 +217,16 @@ def test_a_set_member_exists_when_a_target_creates_it() -> None:
     assert not Exists(state(), CONFIG)(
         SetMember("backhaul_hub", GLOBAL[0], HUB_A.logical_id)
     )
+
+
+def test_a_footprint_walks_its_module_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = [0]
+    walk = requires.located
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        return walk(*args, **kwargs)
+
+    monkeypatch.setattr(requires, "located", counted)
+    marks("QOS", qos_data(), CONFIG, FACTS, "profile")
+    assert calls[0] == 1
