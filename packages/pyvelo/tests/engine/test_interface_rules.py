@@ -803,12 +803,21 @@ def test_a_stored_unbound_subinterface_is_a_warning() -> None:
     ]
 
 
-def test_a_subinterface_without_a_segment_id_is_refused() -> None:
+def test_a_subinterface_without_a_segment_id_is_found() -> None:
     held: Json = {
         "routedInterfaces": [{"name": "GE3", "subinterfaces": [{"subinterfaceId": 10}]}]
     }
     ((name, _),) = checks.subinterface_needs_segment(held)
     assert name == "subinterface_needs_segment"
+
+
+def test_a_subinterface_without_a_segment_id_is_refused() -> None:
+    added = {"_op": "add", "subinterface_type": "SUB_INTERFACE"}
+    edits = {"routed_interfaces": {"GE3": {"subinterfaces": {"20": added}}}}
+    plan = _subinterface_plan(0, edits)
+    assert [(f.rule, f.data["subinterface"]) for f in refusals(plan.findings)] == [
+        ("subinterface_needs_segment", 20)
+    ]
 
 
 def test_a_bound_subinterface_of_an_unbound_parent_is_accepted() -> None:
