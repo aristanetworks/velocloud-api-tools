@@ -318,7 +318,7 @@
         },
         "subinterfaceId": 1,
         "subinterfaceType": "SECONDARY_IP",
-        "segmentId": -1
+        "segmentId": 0
        }
       ]
      },
@@ -354,7 +354,7 @@
         },
         "edgeToEdgeEncryption": false,
         "subinterfaceId": 1,
-        "segmentId": -1,
+        "segmentId": 0,
         "subinterfaceType": "SECONDARY_IP"
        },
        {
@@ -367,7 +367,7 @@
         "vlanId": null,
         "subinterfaceId": 2,
         "subinterfaceType": "SUB_INTERFACE",
-        "segmentId": -1
+        "segmentId": 0
        }
       ]
      },
@@ -482,7 +482,7 @@
         "dnsProxy": false,
         "subinterfaceId": 1,
         "subinterfaceType": "SECONDARY_IP",
-        "segmentId": 0
+        "segmentId": 14
        },
        {
         "addressing": {
@@ -528,7 +528,7 @@
         "natDirect": true,
         "edgeToEdgeEncryption": false,
         "subinterfaceId": 2,
-        "segmentId": -1,
+        "segmentId": 14,
         "subinterfaceType": "SECONDARY_IP"
        }
       ]
@@ -993,7 +993,7 @@
       "override": true,
       "edgeToEdgeEncryption": true,
       "subinterfaceId": 1,
-      "segmentId": -1,
+      "segmentId": 14,
       "subinterfaceType": "SECONDARY_IP"
      }
     ]
@@ -1048,7 +1048,7 @@
       "trusted": true,
       "description": "x y23",
       "subinterfaceId": 1,
-      "segmentId": 14,
+      "segmentId": 0,
       "subinterfaceType": "SECONDARY_IP"
      }
     ]

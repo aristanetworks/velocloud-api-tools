@@ -65,7 +65,13 @@ from pyvelo.engine.schema import (
     required_items_below,
     schema_of,
 )
-from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
+from pyvelo.engine.segment_ids import (
+    UNBOUND,
+    entry_segment,
+    global_if_unbound,
+    segment_value,
+)
+from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, template_entry
 from pyvelo.engine.text import KeyValue, key_text
 
 type Member = str | int
@@ -74,6 +80,8 @@ _UUID: Final = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
 type Sets = Mapping[SetKey, frozenset[Member]]
+OVERLAY_SET: Final = "wan_overlay_interface"
+_RULE_MODULES: Final = ("QOS", "firewall")
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
 _NO_SETS: Sets = MappingProxyType({})
@@ -141,11 +149,6 @@ def _member(value: Json) -> Member | None:
             return value.lower()
         case _:
             return None
-
-
-def _segment_number(entry: Json) -> int | None:
-    found = segment_id(entry)
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +240,19 @@ class _Pending:
     value: Json
     segment: int | None
     in_use: bool = True
+    unbound: bool = False
+
+
+def _overlay_named(pending: _Pending, number: int) -> Violation:
+    data: dict[str, Json] = {
+        "value": pending.value,
+        "segment": number,
+        "why": (
+            f"{pending.value} has WAN overlay, so only the global segment's rules "
+            f"may name it. Choose an interface that serves segment {number}."
+        ),
+    }
+    return Violation(_path(pending.trail), "wan_overlay_interface_global_only", data)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,18 +261,15 @@ class _Within:
     holders: tuple[dict[str, Json], ...] = ()
 
 
-def _segment_of(value: Json) -> int | None:
-    found = _member(value)
-    if not isinstance(found, int):
-        return None
-    return 0 if found == -1 else found
+def _held_at(key: str, within: _Within) -> Json | Absent:
+    return next((h[key] for h in reversed(within.holders) if key in h), ABSENT)
 
 
 def _segment_at(key: str, within: _Within) -> int | None:
-    held = next((h[key] for h in reversed(within.holders) if key in h), ABSENT)
+    held = _held_at(key, within)
     if isinstance(held, Absent):
         return 0 if within.segment is None else within.segment
-    return _segment_of(held)
+    return global_if_unbound(held)
 
 
 def _number(value: Json | Absent) -> int | None:
@@ -671,7 +684,7 @@ class _Walk:
         for index, item in enumerate(items):
             step = functools.partial(keyed.step, index)
             at = item_place(chosen, AtStep(index))
-            number = _segment_number(item)
+            number = entry_segment(item)
             self.segment_steps[step() if number is None else number] = step
             self.value(at, item, (*trail, step), _Within(number))
 
@@ -728,12 +741,15 @@ class _Walk:
         within: _Within,
     ) -> None:
         segment = within.segment
+        unbound = False
         if (
             refers.scope == "segment" or refers.per_segment
         ) and refers.segment_at is not None:
             segment = _segment_at(refers.segment_at, within)
             if segment is None:
                 return
+            bound = _held_at(refers.segment_at, within)
+            unbound = not isinstance(bound, Absent) and segment_value(bound) is UNBOUND
         chosen = variant(place, held)
         if is_list(held) and chosen is not None and isinstance(chosen.node, List):
             keyed = _Keyed(chosen, held, self.scope)
@@ -749,7 +765,14 @@ class _Walk:
         beside = _beside(refers, within)
         in_use = not self.unused
         self.pending.extend(
-            _Pending(at, refers, _paired(refers, value, beside), segment, in_use=in_use)
+            _Pending(
+                at,
+                refers,
+                _paired(refers, value, beside),
+                segment,
+                in_use=in_use,
+                unbound=unbound,
+            )
             for at, value in values
             if value is not None and value not in refers.none
         )
@@ -983,12 +1006,21 @@ class _Walk:
             if segment is not None:
                 for member in members:
                     membership.setdefault((key, member), set()).add(segment)
+        overlay = (
+            sets.get((OVERLAY_SET, None), frozenset())
+            if self.scope.module in _RULE_MODULES
+            else frozenset()
+        )
         found: list[Violation] = []
         for pending in self.pending:
             number = pending.segment
             refers = pending.refers
             member = _member(pending.value)
             if not refers.per_segment or number is None or member is None:
+                continue
+            if refers.set == "interface" and member in overlay:
+                if refers.segment_at is None and number != 0:
+                    found.append(_overlay_named(pending, number))
                 continue
             segments = membership.get((refers.set, member))
             if not segments or number in segments:
@@ -1032,6 +1064,11 @@ class _Walk:
                         f"{pending.value} is a member of {lag}, and the VCO does not "
                         "match a rule naming a port inside a LAG; name "
                         f"{lag} instead"
+                    )
+                elif refers.scope == "segment" and pending.unbound:
+                    data["why"] = (
+                        f"{pending.value} is not a {refers.set} of the global "
+                        "segment, which a row with segmentId -1 uses."
                     )
                 self.found.append(
                     Violation(

@@ -30,10 +30,10 @@ from pyvelo.engine.schema import (
     Union,
     schema_of,
 )
+from pyvelo.engine.segment_ids import entry_segment, segment_value
 from pyvelo.engine.text import KeyValue
 
 SEGMENTS = "segments"
-SEGMENT_ID_AT = "segment.segmentId"
 NO_SEGMENT: Final = -1
 
 SERVICE_TYPES: Final[Mapping[str, str]] = MappingProxyType(
@@ -210,7 +210,13 @@ def _step(node: Node, value: Value, step: str) -> tuple[Node, Value]:
     return node, value.get(step, ABSENT)
 
 
-def _text(found: Value) -> tuple[str, int | None] | None:
+def _text(
+    found: Value, *, names_segment: bool = False
+) -> tuple[str, int | None] | None:
+    if names_segment and not isinstance(found, Absent):
+        number = segment_value(found)
+        if isinstance(number, int):
+            return str(number), number
     if isinstance(found, str) and found:
         return found.lower(), None
     if isinstance(found, int) and not isinstance(found, bool):
@@ -229,7 +235,7 @@ def _identity(row: RefRow, node: Node, held: Value) -> tuple[str, int | None] | 
         not is_dict(holder) or holder.get("type") not in row.types
     ):
         return None
-    return _text(found)
+    return _text(found, names_segment=_names_segment(row))
 
 
 def _referent(row: RefRow) -> str:
@@ -317,9 +323,7 @@ def _sites(root: Object, value: Value, layer: str | None) -> Iterator[_Site]:
             yield site
         if field.wire == SEGMENTS and isinstance(field.node, List) and is_list(held):
             for entry in held:
-                found = _at(entry, SEGMENT_ID_AT)
-                segment = _text(found)
-                number = None if segment is None else segment[1]
+                number = entry_segment(entry)
                 yield from _walk(field.node.item, entry, number, layer)
         elif not isinstance(held, Absent):
             yield from _walk(field.node, held, None, layer)
@@ -381,7 +385,9 @@ def key_of_facts(facts: Facts) -> KeyOf:
         if not is_dict(row):
             return None
         held = declaration(name)
-        found = _text(_at(row, held.row or "logicalId"))
+        found = _text(
+            _at(row, held.row or "logicalId"), names_segment=_names_segment(held)
+        )
         if found is None:
             return None
         text, number = found

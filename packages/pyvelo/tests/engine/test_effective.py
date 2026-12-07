@@ -2,6 +2,7 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
+from pyvelo.engine.effective_comparison import project
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
@@ -1463,3 +1464,98 @@ def test_compare_effective_keeps_first_segment_binding_for_authentication() -> N
         )
         == ()
     )
+
+
+def test_an_edge_segment_with_a_text_id_pairs_with_the_profile_entry() -> None:
+    ospf: dict[str, Json] = {"enabled": True, "areas": [{"id": 0}]}
+    profile = _edge(segments=[_segment(1, ospf=ospf)])
+
+    def run(number: Json) -> dict[str, Json]:
+        held = _segment(1)
+        assert isinstance(held, dict)
+        segment = held["segment"]
+        assert isinstance(segment, dict)
+        segment["segmentId"] = number
+        edge = _edge(lan=_using(1), segments=[held])
+        (found,) = _segments(effective(DS, edge, profile, None).value)
+        assert isinstance(found, dict)
+        return found
+
+    text, number = run("1"), run(1)
+    assert "ospf" in text
+    assert "ospf" in number
+    assert {k: v for k, v in text.items() if k != "segment"} == {
+        k: v for k, v in number.items() if k != "segment"
+    }
+
+
+def _vlan_for(number: Json, binding: Json) -> Json:
+    metadata: dict[str, Json] = {"segmentId": number}
+    seen: dict[str, Json] = {"segments": [{"segment": metadata}]}
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": [{"data": {"segmentId": binding, "serviceVlan": 7}}]
+    }
+    project(seen, {}, None, refs, {}, merged=True, country=None)
+    return metadata.get("serviceVlan")
+
+
+def test_an_invalid_segment_number_does_not_pick_up_an_unrelated_binding() -> None:
+    assert _vlan_for("x", "y") is None
+    assert _vlan_for("x", "x") == 7
+
+
+def test_a_text_segment_number_matches_a_binding_at_that_number() -> None:
+    assert _vlan_for("1", 1) == 7
+
+
+def _auth_for(number: Json, binding: Json, *, own: bool = False) -> Json:
+    selector = "deviceSettings:authentication"
+    metadata: dict[str, Json] = {} if number is None else {"segmentId": number}
+    auth: Json = {} if own else {"ref": selector}
+    seen: dict[str, Json] = {
+        "segments": [{"segment": metadata, "authentication": auth}]
+    }
+    edge: dict[str, Json] = {
+        "segments": [{"segment": dict(metadata), "authentication": {}}] if own else []
+    }
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": [
+            {
+                "data": {"segmentId": binding},
+                "enterpriseObjectId": 13,
+                "logicalId": "bound",
+            }
+        ],
+        selector: [
+            {
+                "segmentObjectId": 13,
+                "segmentLogicalId": "bound",
+                "data": {"server": "192.0.2.1"},
+            }
+        ],
+    }
+    project(seen, edge, None, refs, {}, merged=True, country=None)
+    found = seen["segments"]
+    assert isinstance(found, list)
+    entry = found[0]
+    assert isinstance(entry, dict)
+    return entry["authentication"]
+
+
+_SERVER: dict[str, Json] = {"server": "192.0.2.1"}
+
+
+@pytest.mark.parametrize(
+    ("own", "matched"), [(False, _SERVER), (True, {**_SERVER, "sourceInterface": ""})]
+)
+def test_an_invalid_segment_number_matches_only_its_own_auth_row(
+    own: bool,  # noqa: FBT001 (a parametrized test's argument)
+    matched: Json,
+) -> None:
+    assert _auth_for("x", "y", own=own) == {}
+    assert _auth_for("x", "x", own=own) == matched
+    assert _auth_for("1", 1, own=own) == matched
+
+
+def test_a_segment_without_a_number_takes_every_auth_row() -> None:
+    assert _auth_for(None, "y") == _SERVER

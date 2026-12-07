@@ -747,3 +747,29 @@ def test_a_provider_read_from_its_row_is_sent_without_its_field() -> None:
     plan = plan_ds(dns_doc(sourceInterface="x"), refs)
     sent = cast("dict[str, Any]", plan.payload)["segments"][0]["dns"]
     assert sent["primaryProvider"] == {"ref": PRIMARY}
+
+
+@pytest.mark.parametrize("number", ["2", 2.0])
+def test_ref_rows_in_a_text_id_segment_keep_the_segment(number: Json) -> None:
+    rules = [rule("a", **css(CLOUD[0]))]
+    held = entry(2, rules)
+    held["segment"]["segmentId"] = number
+    found = derive(ROOT, module(held))
+    assert found
+    assert found == derive(ROOT, module(entry(2, rules)))
+
+
+@pytest.mark.parametrize("number", [2, "2", 2.0])
+def test_a_segment_entry_keys_its_own_row_by_number_whatever_its_form(
+    number: Json,
+) -> None:
+    value = cast("dict[str, Any]", ds_raw())
+    value["segments"][0]["segment"]["segmentId"] = number
+    row: Json = {
+        "ref": SEGMENT_REF,
+        "enterpriseObjectId": 502,
+        "data": {"segmentId": number},
+    }
+    expected = RowKey(SEGMENT_REF, "2", 2)
+    assert derive(DS_ROOT, value, "profile") == {expected}
+    assert key_of_facts(FACTS)(SEGMENT_REF, row) == expected

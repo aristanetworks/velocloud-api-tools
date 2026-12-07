@@ -1,17 +1,13 @@
 """What the configuration modules share: segment metadata, group refs, lookup."""
 
-import re
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Final, Literal, Protocol
+from typing import Annotated, Literal, Protocol
 
 from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.core import Alias, VcoModel
-from pyvelo.core.base import (
-    is_dict,
-)
 from pyvelo.core.fields import NameOf, Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,
@@ -49,32 +45,6 @@ class SegmentMetadata(VcoModel):
     segment_logical_id: Annotated[
         uuid.UUID | None, Resolvable(SegmentIdentity, lambda i: i.logical_id)
     ] = None
-
-
-_WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
-
-
-def segment_id_of(raw_segment: object) -> object | None:
-    """The segment ID of a raw segment entry as the model reads it, or None.
-
-    A whole number comes back as an ``int`` whatever form the VCO stored it in
-    (a number, a whole-number float, or a text of digits), so a raw entry is
-    matched with the parsed one. A ``bool`` and anything else come back as they
-    are; None means a step to the ID is missing.
-    """
-    if not is_dict(raw_segment):
-        return None
-    descriptor = raw_segment.get("segment")
-    if not is_dict(descriptor):
-        return None
-    value = descriptor.get("segmentId")
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, str) and _WHOLE_NUMBER.fullmatch(value):
-        return int(value)
-    return value
 
 
 class _HasSegment(Protocol):

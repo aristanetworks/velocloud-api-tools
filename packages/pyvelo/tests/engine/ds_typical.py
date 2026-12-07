@@ -285,7 +285,7 @@ class _Build:
             held["ospf"] = self.interface_ospf(number, *_GE, "ospf")
         if "subinterfaces" in fields and chance(self.rng, 0.3):
             held["subinterfaces"] = [
-                self.subinterface(n) for n in range(rng_count(self.rng))
+                self.subinterface(n, number) for n in range(rng_count(self.rng))
             ]
         return held
 
@@ -297,9 +297,9 @@ class _Build:
             ospf["area"] = [self.rng.choice(held)]
         return ospf
 
-    def subinterface(self, number: int) -> Raw:
+    def subinterface(self, number: int, parent: int) -> Raw:
         held = self.fill(*_GE, "subinterfaces", "[]")
-        segment = self.rng.choice([-1, *self.numbers()])
+        segment = self.rng.choice(self.numbers())
         held.update({"subinterfaceId": number + 1, "segmentId": segment})
         if chance(self.rng, 0.5):
             held["subinterfaceType"] = "SUB_INTERFACE"
@@ -309,6 +309,7 @@ class _Build:
                 )
         else:
             held["subinterfaceType"] = "SECONDARY_IP"
+            held["segmentId"] = max(parent, 0)
         return held
 
     def loopbacks(self) -> Raw:

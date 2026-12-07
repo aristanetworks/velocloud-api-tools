@@ -159,6 +159,9 @@ _COMPOSED_RULES = {
     "static_route_interface_needed",
     "ospf_area_known",
     "reference_wrong_segment",
+    "subinterface_needs_segment",
+    "secondary_ip_follows_parent",
+    "wan_overlay_interface_global_only",
 }
 
 

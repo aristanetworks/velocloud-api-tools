@@ -9,6 +9,16 @@ from pyvelo.client.models.configuration.device_settings.families import (
     ports,
 )
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.segment_ids import (
+    SEGMENT_ID,
+    UNBOUND,
+    entry_segment,
+    has_wan_overlay,
+    interface_segment,
+    is_secondary_ip,
+    segment_of,
+    subinterface_segment,
+)
 
 type _Hub = tuple[str, str]
 type Broken = tuple[tuple[str, Mapping[str, Json]], ...]
@@ -194,11 +204,7 @@ def _radius_users(root: Json) -> list[Json]:
 def radius_needs_global_authentication(root: Json) -> Broken:
     segments = _held(root, "segments")
     found = next(
-        (
-            s
-            for s in (segments if is_list(segments) else [])
-            if _whole(_held(s, "segment", "segmentId")) == 0
-        ),
+        (s for s in (segments if is_list(segments) else []) if entry_segment(s) == 0),
         None,
     )
     authentication = _held(found, "authentication")
@@ -264,7 +270,8 @@ def _items(value: Json | None) -> list[Json]:
 
 
 def _segment_key(segment: Json) -> int:
-    return _whole(_held(segment, "segment", "segmentId")) or 0
+    number = entry_segment(segment)
+    return 0 if number is None else number
 
 
 def multihop_with_local_ip(neighbour: Json) -> Broken:
@@ -435,11 +442,57 @@ def port_in_one_list(holder: Json) -> Broken:
     )
 
 
-def _wan_overlay(row: Mapping[str, Json]) -> bool:
-    return row.get("disabled") is not True and row.get("wanOverlay") in (
-        "AUTO_DISCOVERED",
-        "USER_DEFINED",
+def subinterface_needs_segment(holder: Json) -> Broken:
+    return tuple(
+        (
+            "subinterface_needs_segment",
+            {
+                "interface": parent,
+                "subinterface": row.get("subinterfaceId"),
+                "why": (
+                    f"Subinterface {parent}:{row.get('subinterfaceId')} has segmentId"
+                    " -1, which only a parent interface may have. Bind it to a segment."
+                ),
+            },
+        )
+        for interface in _rows(holder, "routedInterfaces")
+        if isinstance(parent := interface.get("name"), str)
+        for row in _rows(interface, "subinterfaces")
+        if not is_secondary_ip(row) and segment_of(row, UNBOUND) is UNBOUND
     )
+
+
+def secondary_ip_follows_parent(holder: Json) -> Broken:
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for interface in _rows(holder, "routedInterfaces"):
+        parent = interface.get("name")
+        folded = interface_segment(interface)
+        for row in _rows(interface, "subinterfaces"):
+            if (
+                not is_secondary_ip(row)
+                or SEGMENT_ID not in row
+                or folded is None
+                or segment_of(row) == folded
+            ):
+                continue
+            number = row.get("subinterfaceId")
+            why = (
+                f"Subinterface {parent}:{number} is a secondary IP, so it takes its "
+                f"parent's segment {folded}; it cannot be set."
+            )
+            found.append(
+                (
+                    "secondary_ip_follows_parent",
+                    {
+                        "interface": parent,
+                        "subinterface": number,
+                        "segment": row[SEGMENT_ID],
+                        "parent_segment": folded,
+                        "why": why,
+                    },
+                )
+            )
+    return tuple(found)
 
 
 def ha_on_switched_access_port(settings: Json) -> Broken:
@@ -471,7 +524,7 @@ def ha_on_switched_access_port(settings: Json) -> Broken:
 
 def segment_edge_needs_wan_overlay(settings: Json) -> Broken:
     if not _rows(settings, "segments") or any(
-        _wan_overlay(row) for row in _rows(settings, "routedInterfaces")
+        has_wan_overlay(row) for row in _rows(settings, "routedInterfaces")
     ):
         return ()
     why = "The edge has no operational WAN overlay. Enable it on a routed interface."
@@ -482,7 +535,7 @@ def one_to_one_nat_needs_wan_overlay(settings: Json, firewall: Json) -> Broken:
     wan = {
         name
         for row in _rows(settings, "routedInterfaces")
-        if _wan_overlay(row) and isinstance(name := row.get("name"), str)
+        if has_wan_overlay(row) and isinstance(name := row.get("name"), str)
     }
     found: list[tuple[str, Mapping[str, Json]]] = []
     for key in ("inbound", "inboundV6"):
@@ -507,31 +560,28 @@ def one_to_one_nat_needs_wan_overlay(settings: Json, firewall: Json) -> Broken:
     return tuple(found)
 
 
-def _segment_of(value: Mapping[str, Json]) -> int:
-    number = value.get("segmentId", 0)
-    return number if isinstance(number, int) and not isinstance(number, bool) else -1
-
-
 def _lan_networks(settings: Json) -> list[dict[str, Json]]:
     return _rows(settings, "lan", "networks")
 
 
-def _interface_rows(settings: Json) -> Iterator[tuple[Json, dict[str, Json]]]:
+def _interface_rows(
+    settings: Json,
+) -> Iterator[tuple[Json, dict[str, Json], int | None]]:
     for row in _rows(settings, "routedInterfaces"):
         if row.get("disabled") is True:
             continue
         name = row.get("name")
-        yield name, row
+        yield name, row, interface_segment(row)
         for child in _rows(row, "subinterfaces"):
             number = child.get("subinterfaceId")
-            yield f"{name}:{number}", child
+            yield f"{name}:{number}", child, subinterface_segment(row, child)
     for row in _lan_networks(settings):
-        yield row.get("name"), row
+        yield row.get("name"), row, interface_segment(row)
     loopbacks = _held(settings, "loopbackInterfaces")
     if is_dict(loopbacks):
         for key, row in loopbacks.items():
             if is_dict(row):
-                yield key, row
+                yield key, row, interface_segment(row)
 
 
 def _ip(value: Json) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -574,7 +624,9 @@ def _local_addresses(
     settings: Json,
 ) -> set[tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address]]:
     held: set[tuple[int, ipaddress.IPv4Address | ipaddress.IPv6Address]] = set()
-    for _, row in _interface_rows(settings):
+    for _, row, number in _interface_rows(settings):
+        if number is None:
+            continue
         for v6 in (False, True):
             if not _family_enabled(row, v6=v6):
                 continue
@@ -582,7 +634,7 @@ def _local_addresses(
             for key in ("cidrIp", "interfaceAddress"):
                 address = _ip(addressing.get(key))
                 if address is not None:
-                    held.add((_segment_of(row), address))
+                    held.add((number, address))
     return held
 
 
@@ -590,11 +642,10 @@ def bfd_local_address_owned(settings: Json) -> Broken:
     held = _local_addresses(settings)
     found: list[tuple[str, Mapping[str, Json]]] = []
     for segment in _rows(settings, "segments"):
-        metadata = segment.get("segment")
+        number = entry_segment(segment)
         bfd = segment.get("bfd")
-        if not is_dict(metadata) or not is_dict(bfd) or bfd.get("enabled") is not True:
+        if number is None or not is_dict(bfd) or bfd.get("enabled") is not True:
             continue
-        number = _segment_of(metadata)
         for key in ("rules", "rulesV6"):
             for rule in _rows(bfd, key):
                 local = rule.get("localAddress")
@@ -645,6 +696,9 @@ def _lan_subnets(
 ) -> dict[int, list[ipaddress.IPv4Network | ipaddress.IPv6Network]]:
     networks: dict[int, list[ipaddress.IPv4Network | ipaddress.IPv6Network]] = {}
     for row in _lan_networks(settings):
+        number = interface_segment(row)
+        if number is None:
+            continue
         for v6 in (False, True):
             if not _family_enabled(row, v6=v6) or (
                 not v6 and not row.get("interfaces")
@@ -658,7 +712,7 @@ def _lan_subnets(
             for item in addressing:
                 subnet = _network(item)
                 if subnet is not None:
-                    networks.setdefault(_segment_of(row), []).append(subnet)
+                    networks.setdefault(number, []).append(subnet)
     return networks
 
 
@@ -666,10 +720,9 @@ def static_route_interface_needed(settings: Json) -> Broken:
     networks = _lan_subnets(settings)
     found: list[tuple[str, Mapping[str, Json]]] = []
     for segment in _rows(settings, "segments"):
-        metadata = segment.get("segment")
-        if not is_dict(metadata):
+        number = entry_segment(segment)
+        if number is None:
             continue
-        number = _segment_of(metadata)
         routes = segment.get("routes")
         for key in ("static", "staticV6"):
             for route in _rows(routes, key):
@@ -705,18 +758,19 @@ def static_route_interface_needed(settings: Json) -> Broken:
 def ospf_area_known(settings: Json, profile: Json) -> Broken:
     areas: dict[tuple[int, bool], frozenset[str]] = {}
     for segment in _rows(profile if is_dict(profile) else settings, "segments"):
-        metadata = segment.get("segment")
-        if not is_dict(metadata):
+        entry = entry_segment(segment)
+        if entry is None:
             continue
         for v6, path in ((False, ("ospf",)), (True, ("ospf", "v6Detail"))):
-            areas[(_segment_of(metadata), v6)] = frozenset(
+            areas[(entry, v6)] = frozenset(
                 str(area["id"])
                 for area in _rows(segment, *path, "areas")
                 if "id" in area
             )
     found: list[tuple[str, Mapping[str, Json]]] = []
-    for name, row in _interface_rows(settings):
-        number = _segment_of(row)
+    for name, row, number in _interface_rows(settings):
+        if number is None:
+            continue
         for v6, path in ((False, ("ospf",)), (True, ("v6Detail", "ospf"))):
             ospf = _held(row, *path)
             if (
@@ -733,7 +787,11 @@ def ospf_area_known(settings: Json, profile: Json) -> Broken:
             ):
                 continue
             why = (
-                f"Interface {name} uses an unknown OSPF area in segment {number}. "
+                f"Interface {name} has segmentId -1, so it uses the global segment's "
+                f"OSPF areas, and {area} is not one of them. "
+                "Choose an area defined in the profile for the global segment."
+                if segment_of(row) is UNBOUND and not is_secondary_ip(row)
+                else f"Interface {name} uses an unknown OSPF area in segment {number}. "
                 "Choose an area defined in the profile for that segment."
             )
             found.append(

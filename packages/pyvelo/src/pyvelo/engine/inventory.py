@@ -5,6 +5,11 @@ from typing import Final
 
 from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.segment_ids import (
+    has_wan_overlay,
+    interface_segment,
+    subinterface_segment,
+)
 from pyvelo.engine.validate import PORT, Sets
 
 MODELS: Final = "models"
@@ -83,13 +88,29 @@ def _rows(data: Json, key: str) -> list[dict[str, Json]]:
     return [row for row in value if is_dict(row)] if is_list(value) else []
 
 
-def _segment_ids(rows: list[dict[str, Json]], key: str) -> dict[str | int, set[int]]:
+def _segment_ids(
+    rows: list[dict[str, Json]], key: str, parent: Json = None
+) -> dict[str | int, set[int]]:
     found: dict[str | int, set[int]] = {}
     for row in rows:
-        name, segment = row.get(key), row.get("segmentId", 0)
-        if isinstance(name, (str, int)) and type(segment) is int and segment >= 0:
+        segment = (
+            interface_segment(row)
+            if parent is None
+            else subinterface_segment(parent, row)
+        )
+        name = row.get(key)
+        if isinstance(name, (str, int)) and segment is not None:
             found.setdefault(name, set()).add(segment)
     return found
+
+
+def overlay_interfaces(settings: Json) -> frozenset[str]:
+    """The lower-cased names of the routed interfaces with WAN overlay."""
+    return frozenset(
+        name.lower()
+        for row in _rows(settings, ROUTED)
+        if has_wan_overlay(row) and isinstance(name := row.get("name"), str)
+    )
 
 
 def interface_segments(settings: Json) -> Mapping[str, frozenset[int]]:
@@ -105,7 +126,7 @@ def interface_segments(settings: Json) -> Mapping[str, frozenset[int]]:
         name = parent.get("name")
         if isinstance(name, str):
             for sub, segments in _segment_ids(
-                _rows(parent, "subinterfaces"), "subinterfaceId"
+                _rows(parent, "subinterfaces"), "subinterfaceId", parent
             ).items():
                 result.setdefault(f"{name.lower()}:{sub}", set()).update(segments)
     _switched_segments(settings.get(LAN), result)

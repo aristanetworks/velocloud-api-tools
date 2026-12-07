@@ -15,6 +15,7 @@ import json
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import (
+    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
@@ -57,7 +58,6 @@ from pyvelo.client.models.configuration import (
     QosData,
     WanData,
 )
-from pyvelo.client.models.configuration.common import segment_id_of
 from pyvelo.client.models.configuration.control_plane.root import (
     ControlPlaneData,
 )
@@ -82,6 +82,10 @@ from pyvelo.core.base import field_models
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
 from pyvelo.core.layers import Composed, Edge, Effective, L, Profile
+from pyvelo.engine.segment_ids import entry_segment
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
@@ -248,7 +252,7 @@ class ConfigurationModuleBase(VcoModel):
         item = self._parse_as(item_type, added)
         segment_id: int = item.segment.segment_id
         name: str = item.segment.name
-        if segment_id_of(added) != segment_id:
+        if entry_segment(cast("Json", added)) != segment_id:
             raise ValueError(
                 f"The entry for segment {name!r} has no `segment_id`: give its "
                 "`segment` descriptor the segment's ID."
@@ -319,7 +323,7 @@ class ConfigurationModuleBase(VcoModel):
         raw = with_additions(self._raw_data, self._additions)
         entries: object = raw.get("segments") if isinstance(raw, dict) else None
         for entry in entries if isinstance(entries, list) else []:
-            if isinstance(entry, dict) and segment_id_of(entry) == segment_id:
+            if isinstance(entry, dict) and entry_segment(entry) == segment_id:
                 found: object = entry.get("defaults")
                 return list(found) if isinstance(found, list) else []
         return []
