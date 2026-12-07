@@ -11,7 +11,15 @@ from pyvelo.core.identity import ProfileIdentity
 from pyvelo.engine import annotations as rules
 
 from .network_segment import NetworkSegmentData
-from .object_group import AddressGroupEntry, PortGroupEntry
+from .object_group import (
+    AddressGroupEntry,
+    IdpsConfiguration,
+    MaliciousIpFilteringConfiguration,
+    PortGroupEntry,
+    SecurityServiceGroupConfiguration,
+    UrlCategoryFilteringConfiguration,
+    UrlReputationFilteringConfiguration,
+)
 from .service_data import (
     DnsServiceData,
     NetflowCollectorData,
@@ -65,6 +73,26 @@ class PortGroupRow(_Row):
     data: Annotated[list[PortGroupEntry], rules.MostItems(256)]
 
 
+class SecurityServiceGroupRow(_Row):
+    data: SecurityServiceGroupConfiguration
+
+
+class IdpsRow(_Row):
+    data: IdpsConfiguration
+
+
+class UrlCategoryFilteringRow(_Row):
+    data: UrlCategoryFilteringConfiguration
+
+
+class UrlReputationFilteringRow(_Row):
+    data: UrlReputationFilteringConfiguration
+
+
+class MaliciousIpFilteringRow(_Row):
+    data: MaliciousIpFilteringConfiguration
+
+
 class SegmentRowData(NetworkSegmentData):
     segment_id: Annotated[int | MISSING, ServerOwned()] = MISSING  # pyright: ignore[reportIncompatibleVariableOverride] (the VCO picks it on insert)
     delegate_to_enterprise: Annotated[bool | MISSING, ServerOwned()] = MISSING  # pyright: ignore[reportIncompatibleVariableOverride] (only a higher-privilege user sets it)
@@ -112,10 +140,43 @@ class ObjectGroups(VcoModel):
     )
 
 
+class SecurityObjects(VcoModel):
+    service_group: Annotated[
+        list[SecurityServiceGroupRow],
+        Alias("service_group"),
+        _by_name(),
+        rules.OwnOrder(),
+    ] = Field(default_factory=list)
+    idps: Annotated[list[IdpsRow], Alias("idps"), _by_name(), rules.OwnOrder()] = Field(
+        default_factory=list
+    )
+    url_category_filtering: Annotated[
+        list[UrlCategoryFilteringRow],
+        Alias("url_category_filtering"),
+        _by_name(),
+        rules.OwnOrder(),
+    ] = Field(default_factory=list)
+    url_reputation_filtering: Annotated[
+        list[UrlReputationFilteringRow],
+        Alias("url_reputation_filtering"),
+        _by_name(),
+        rules.OwnOrder(),
+    ] = Field(default_factory=list)
+    malicious_ip_filtering: Annotated[
+        list[MaliciousIpFilteringRow],
+        Alias("malicious_ip_filtering"),
+        _by_name(),
+        rules.OwnOrder(),
+    ] = Field(default_factory=list)
+
+
 class EnterpriseObjects(VcoModel):
     services: Services = Field(default_factory=Services)
     object_groups: Annotated[ObjectGroups, Alias("object_groups")] = Field(
         default_factory=ObjectGroups
+    )
+    security_objects: Annotated[SecurityObjects, Alias("security_objects")] = Field(
+        default_factory=SecurityObjects
     )
     segments: Annotated[list[SegmentRow], _by_name(), rules.OwnOrder()] = Field(
         default_factory=list

@@ -34,6 +34,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, root_place
 from pyvelo.engine.records import Context, DocumentError, ItemNames
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
+from pyvelo.engine.requires import StoredRows
 from pyvelo.engine.roles import (
     HUB_ROW_REFS,
     ROLE_UNIT,
@@ -954,7 +955,10 @@ def plan_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents an
 
 
 def scheduled(
-    prepared: Prepared, kind: Literal["edge", "profile"], enterprise_id: int | None
+    prepared: Prepared,
+    kind: Literal["edge", "profile"],
+    enterprise_id: int | None,
+    objects: StoredRows | None = None,
 ) -> Plan:
     """The rounds that send what *prepared* found pending."""
     planned = schedule(
@@ -964,6 +968,7 @@ def scheduled(
         enterprise_id=enterprise_id,
         touched=prepared.touched,
         targets={m: Target(m, kind, None) for m in prepared.state.units},
+        objects=objects,
     )
     return Plan(
         planned.rounds,

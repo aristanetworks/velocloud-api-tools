@@ -13,10 +13,15 @@ from pyvelo.client.engine_save import (
     secret_run,
 )
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.object_reads import read_create_records, read_objects
+from pyvelo.client.object_reads import (
+    read_create_records,
+    read_objects,
+    read_referenced,
+)
 from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetConfiguration
+from pyvelo.config.registry import seed_object_groups
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.license import LicenseResolver
@@ -32,7 +37,13 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.minted import mint
-from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan, plan_objects, stored_objects
+from pyvelo.engine.objects import (
+    OBJECT_KINDS,
+    ObjectPlan,
+    kinds_to_read,
+    plan_objects,
+    stored_objects,
+)
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
@@ -162,6 +173,10 @@ def _unread_usage(objects: ObjectPlan) -> tuple[Finding, ...]:
     )
 
 
+def _modules(configurations: Mapping[ModuleTarget, Mapping[str, Json]]) -> set[str]:
+    return {m for documents in configurations.values() for m in documents}
+
+
 async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
     client: VcoClientProtocol,
     enterprise_id: int | None,
@@ -187,11 +202,22 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         licenses=creates is not None and _edges_named(creates),
     )
     ctx = Context(names=registry, route_services=facts, secrets=run)
-    stored = (
+    rows = (
         None
         if objects is None
-        else stored_objects(await read_objects(client, enterprise_id, OBJECT_KINDS))
+        else await read_objects(
+            client,
+            enterprise_id,
+            kinds_to_read(objects, before, modules=_modules(configurations)),
+        )
     )
+    stored = None if rows is None else stored_objects(rows)
+    references = (
+        await read_referenced(client, enterprise_id, _modules(configurations))
+        if rows is None
+        else None
+    )
+    seed_object_groups(registry, rows or references or {})
     create_plan = None
     if creates is not None:
         create_plan, held = await _plan_creates(client, enterprise_id, creates, ctx)
@@ -224,6 +250,7 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
             in_use=in_use,
             enterprise_id=enterprise_id,
             creates=create_plan,
+            references=references,
         )
         lacking = bool(reads) and await reads[0].load_lacking(plan.findings)
         if not lacking and not (run is not None and await run.resolve()):

@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal, cast
@@ -21,7 +21,13 @@ from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.records import Context, DocumentError
-from pyvelo.engine.requires import Fact, NameFree, ObjectKnown, SegmentNamed
+from pyvelo.engine.requires import (
+    Fact,
+    NameFree,
+    ObjectKnown,
+    SegmentNamed,
+    object_kinds_of,
+)
 from pyvelo.engine.schema import (
     OBJECTS_ROOT,
     List,
@@ -41,6 +47,7 @@ class ObjectKind:
     family: Family
     usage: bool
     data_type: str | None = None
+    writable: bool = True
 
 
 OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
@@ -76,6 +83,22 @@ OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
             "object_groups.port", "port_group", "object_group", usage=False
         ),
         "segments": ObjectKind("segments", None, "segment", usage=True),
+        **{
+            f"security_objects.{wire}": ObjectKind(
+                f"security_objects.{wire}",
+                type_text,
+                "object_group",
+                usage=False,
+                writable=False,
+            )
+            for wire, type_text in (
+                ("service_group", "securityServiceGroup"),
+                ("idps", "idps"),
+                ("url_category_filtering", "urlCategoryFiltering"),
+                ("url_reputation_filtering", "urlReputationFiltering"),
+                ("malicious_ip_filtering", "maliciousIpFiltering"),
+            )
+        },
     }
 )
 
@@ -521,7 +544,52 @@ def plan_objects(
             units[address] = ObjectUnit(
                 unit.kind, address, unit.stored, unit.end, unit.edits
             )
+    gated = _read_only_writes(units.values())
+    if gated:
+        return ObjectPlan({}, gated, stored)
     return ObjectPlan(MappingProxyType(units), tuple(findings), stored)
+
+
+def _read_only_writes(units: Iterable[ObjectUnit]) -> tuple[Finding, ...]:
+    kinds = dict.fromkeys(u.kind for u in units if not OBJECT_KINDS[u.kind].writable)
+    return tuple(
+        _ReadOnly(Path(tuple(FieldStep(s) for s in _steps(kind))), kind).finding
+        for kind in kinds
+    )
+
+
+def named_kinds(document: Json) -> frozenset[str]:
+    """The kinds whose collection *document* states."""
+    if not is_dict(document):
+        return frozenset()
+    found: set[str] = set()
+    for key, value in document.items():
+        field = ROOT.by_key(key)
+        if field is None:
+            continue
+        if isinstance(field.node, List):
+            found.add(field.wire)
+        elif isinstance(field.node, Object) and is_dict(value):
+            found.update(
+                f"{field.wire}.{wire}"
+                for sub in value
+                if (wire := _wire_of(field.node, sub)) is not None
+            )
+    return frozenset(found & OBJECT_KINDS.keys())
+
+
+def kinds_to_read(
+    *documents: Json, modules: Iterable[str] = (), writable: bool = True
+) -> frozenset[str]:
+    """The kinds a save reads: those named or *modules* name, and any *writable*."""
+    named = frozenset().union(
+        *(named_kinds(d) for d in documents), *(object_kinds_of(m) for m in modules)
+    )
+    return frozenset(
+        kind
+        for kind, held in OBJECT_KINDS.items()
+        if (writable and held.writable) or kind in named
+    )
 
 
 def _case_clashes(kind: str, end: Json, units: Sequence[ObjectUnit]) -> list[Finding]:

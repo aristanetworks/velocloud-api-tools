@@ -15,7 +15,12 @@ from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.profile_segments import descriptor_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetRoutableApplications
-from pyvelo.client.schemas.enterprise import GetObjectGroups, NetworkSegment
+from pyvelo.client.schemas.enterprise import (
+    GetAddressObjectGroups,
+    GetPortObjectGroups,
+    NetworkSegment,
+    ObjectGroupsRequest,
+)
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.resolver import BaseResolver, ResolverContext, ResolverRegistry
@@ -124,7 +129,7 @@ class FakeResolverClient:
         self.licenses: list[FakeLicense] = []
         self.profile_requests: list[GetEnterpriseConfigurations] = []
         self.application_requests: list[GetRoutableApplications] = []
-        self.object_group_requests: list[GetObjectGroups] = []
+        self.object_group_requests: list[ObjectGroupsRequest] = []
         self.license_requests: list[GetEnterpriseEdgeLicenses] = []
 
     @property
@@ -144,7 +149,7 @@ class FakeResolverClient:
         return self.applications
 
     async def get_object_groups(
-        self, request: GetObjectGroups
+        self, request: ObjectGroupsRequest
     ) -> Sequence[FakeObjectGroup]:
         self.object_group_requests.append(request)
         return self.object_groups
@@ -306,7 +311,7 @@ class TestAddressGroupResolver:
         r = AddressGroupResolver(mock_client.protocol)
         await r.load(ResolverContext(enterprise_id=1))
         request = mock_client.object_group_requests[0]
-        assert request.type_ == "address_group"
+        assert isinstance(request, GetAddressObjectGroups)
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +359,7 @@ class TestServiceGroupResolver:
         r = ServiceGroupResolver(mock_client.protocol)
         await r.load(ResolverContext(enterprise_id=1))
         request = mock_client.object_group_requests[0]
-        assert request.type_ == "port_group"
+        assert isinstance(request, GetPortObjectGroups)
 
 
 # ---------------------------------------------------------------------------

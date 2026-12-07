@@ -14,15 +14,28 @@ from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.application import ApplicationResolver
 from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.resolvers.network_service import NetworkServiceResolver
+from pyvelo.config.resolvers.object_group import ObjectGroupResolver
+from pyvelo.config.resolvers.security_object import (
+    IdpsResolver,
+    MaliciousIpFilteringResolver,
+    SecurityServiceGroupResolver,
+    UrlCategoryFilteringResolver,
+    UrlReputationFilteringResolver,
+)
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     ApplicationIdentity,
     HubIdentity,
+    IdpsIdentity,
+    MaliciousIpFilteringIdentity,
     NetworkServiceIdentity,
+    SecurityServiceGroupIdentity,
     SegmentIdentity,
     ServiceGroupIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
 )
 from pyvelo.engine.facts import (
     ClusterFact,
@@ -31,11 +44,18 @@ from pyvelo.engine.facts import (
     SegmentFact,
     ServiceFact,
 )
+from pyvelo.engine.objects import OBJECT_KINDS
+from pyvelo.engine.requires import StoredRows
 
 IDENTITIES: Final[tuple[type, ...]] = (
     SegmentIdentity,
     AddressGroupIdentity,
     ServiceGroupIdentity,
+    SecurityServiceGroupIdentity,
+    IdpsIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
+    MaliciousIpFilteringIdentity,
     ApplicationIdentity,
     HubIdentity,
     NetworkServiceIdentity,
@@ -61,6 +81,11 @@ def registry_for(
     registry.register(SegmentResolver(client))
     registry.register(AddressGroupResolver(client))
     registry.register(ServiceGroupResolver(client))
+    registry.register(SecurityServiceGroupResolver(client))
+    registry.register(IdpsResolver(client))
+    registry.register(UrlCategoryFilteringResolver(client))
+    registry.register(UrlReputationFilteringResolver(client))
+    registry.register(MaliciousIpFilteringResolver(client))
     registry.register(ApplicationResolver(client))
     registry.register(HubResolver(client))
     registry.register(NetworkServiceResolver(client))
@@ -81,6 +106,23 @@ async def load_identity(registry: ResolverRegistry, identity: type) -> None:
     if context is None or resolver is None:
         raise LookupError(f"no {identity.__name__} resolver to load")
     await resolver.load(context)
+
+
+def seed_object_groups(registry: ResolverRegistry, rows: StoredRows) -> None:
+    """Load each unloaded object group resolver whose listing *rows* already hold."""
+    listed = {
+        OBJECT_KINDS[kind].type_text: held
+        for kind, held in rows.items()
+        if OBJECT_KINDS[kind].family == "object_group"
+    }
+    for identity in IDENTITIES:
+        resolver = registry.resolver_for(identity)
+        if (
+            isinstance(resolver, ObjectGroupResolver)
+            and not resolver.loaded
+            and (held := listed.get(resolver.type_text)) is not None
+        ):
+            resolver.seed(held)
 
 
 def facts_of(registry: ResolverRegistry, hubs: HubServiceTable) -> Facts:

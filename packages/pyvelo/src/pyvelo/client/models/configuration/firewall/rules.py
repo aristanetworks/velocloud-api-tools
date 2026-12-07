@@ -6,6 +6,8 @@ from typing import Annotated, Any
 from pydantic import MISSING
 
 from pyvelo.core import ServerOwned, VcoModel
+from pyvelo.core.fields import Resolvable
+from pyvelo.core.identity import SecurityServiceGroupIdentity
 
 from .rule_action import InboundRuleAction, OutboundRuleAction
 from .rule_match import InboundRuleMatch, InboundRuleMatchV6, OutboundRuleMatch
@@ -20,7 +22,10 @@ class FirewallOutboundRule(VcoModel):
     hosted_logging_enabled: bool | MISSING = MISSING
     syslog_forwarding_enabled: bool | MISSING = MISSING
 
-    security_service_group: uuid.UUID | None = None
+    security_service_group: Annotated[
+        uuid.UUID | None,
+        Resolvable(SecurityServiceGroupIdentity, lambda i: i.logical_id),
+    ] = None
 
     comments: list[dict[str, Any]] | None = None
 

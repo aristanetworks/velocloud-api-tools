@@ -43,6 +43,7 @@ from pyvelo.engine.names import (
     canonical_key,
     fill_named,
     hub_entries,
+    id_text,
     is_loaded,
     is_name,
     loaded,
@@ -1336,7 +1337,7 @@ class Reader:
         value = written_form(slot.named, value)
         if isinstance(value, str) and is_name(slot.named, value):
             return self.resolved(slot, value)
-        return value
+        return id_text(slot.named, value)
 
     @staticmethod
     def mask(slot: _Slot, *, pinned: bool) -> _Outcome:

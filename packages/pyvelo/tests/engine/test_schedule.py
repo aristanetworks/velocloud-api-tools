@@ -1355,6 +1355,29 @@ def test_a_role_of_an_unknown_kind_is_refused_and_what_needs_it_waits() -> None:
     )
 
 
+def test_a_role_on_a_segment_the_profile_lacks_is_refused_as_an_unknown_reference() -> (
+    None
+):
+    stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
+    role_key = key(HUB_A, "hub", GUEST)
+    plan = plan_of(
+        stored, stored, (RoleEdit(role_key, None, entry(HUB_A, "hub", GUEST)),)
+    )
+    assert plan.findings == (
+        Finding(
+            ROLE_UNIT_PATH,
+            Path((ItemStep((HUB_A.logical_id, CONFIG, GUEST[0], "hub")),)),
+            "reference_unknown",
+            "refusal",
+            {
+                "requires": [
+                    f"configurations[{CONFIG}].device_settings.segments[{GUEST[0]}]"
+                ]
+            },
+        ),
+    )
+
+
 def test_a_job_waiting_on_one_refused_as_an_unknown_reference_stays_a_cycle() -> None:
     stored = {"deviceSettings": segments(ds_with_vpn(GLOBAL))}
     wanted = {

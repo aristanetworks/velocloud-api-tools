@@ -13,6 +13,7 @@ from enterprise_helpers import (
     PRIMARY,
     SERVERS,
     add_edge_configuration,
+    add_security_object,
     enterprise_client,
     insert_dns,
     provider_document,
@@ -251,6 +252,45 @@ async def test_a_delete_of_a_service_a_profile_not_in_the_save_uses_is_refused_b
     users: Any = refused.data["users"]
     assert [(u["id"], u["moduleId"]) for u in users] == [(P1, P1 + 10)]
     assert object_id in {o["id"] for o in client.store.objects.values()}
+
+
+async def test_a_security_object_in_an_objects_document_is_refused_and_nothing_is_sent() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    _ = add_security_object(client, "securityServiceGroup", "Group", {})
+    objects: Any = {
+        "security_objects": {"service_group": {"Group": {"description": "changed"}}}
+    }
+    planned = await plan_enterprise_save(client, None, objects=objects)
+    (refused,) = refusals(planned.plan.findings)
+    assert (refused.rule, dict(refused.data)) == (
+        "kind_read_only",
+        {"kind": "security_objects.service_group"},
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
+
+
+async def test_an_objects_document_naming_no_security_kind_reads_no_security_objects() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    _ = add_security_object(client, "securityServiceGroup", "Group", {})
+    _ = await insert_dns(client, "Corp")
+    client.store.requests.clear()
+    planned = await _plan(
+        client, objects={"services": {"dns": {"Corp": dict(SERVERS)}}}
+    )
+    assert refusals(planned.plan.findings) == ()
+    types = [
+        str(params.get("type"))
+        for method, params in client.store.requests
+        if method == "enterprise/getObjectGroups"
+    ]
+    assert sorted(types) == ["address_group", "port_group"]
 
 
 async def test_a_refused_object_delete_stops_later_deletes(
@@ -1448,3 +1488,130 @@ async def test_object_replan_must_use_fresh_metadata(*, fresh: bool) -> None:
         with pytest.raises(PlanChanged):
             _ = await send_save(client, planned, replan=replan)
         assert _writes(client) == []
+
+
+BOGUS: Final = "00000000-0000-4000-8000-0000000000bb"
+
+
+def _grouped_rule(group: str) -> dict[ModuleTarget, dict[str, Json]]:
+    rule: Json = {
+        "match": {"proto": 6},
+        "action": {"allow_or_deny": "allow"},
+        "security_service_group": group,
+    }
+    added: Json = {"firewall": {"segments": {GLOBAL[1]: {"outbound": {"Web": rule}}}}}
+    return {ModuleTarget(profile_id=P1): added}
+
+
+async def test_a_firewall_rule_naming_an_unknown_security_service_group_is_refused_before_anything_is_sent() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    planned = await plan_enterprise_save(
+        client, None, objects={}, configurations=_grouped_rule(BOGUS)
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert found.rule == "reference_unknown"
+    assert found.data == {"requires": [f"security_objects.service_group[{BOGUS}]"]}
+    assert planned.plan.rounds == ()
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
+
+
+@pytest.mark.parametrize("named", ["name", "logical_id", "upper_logical_id"])
+async def test_a_firewall_rule_naming_a_known_security_service_group_saves_and_then_plans_nothing(  # noqa: E501 (a test's name)
+    named: str,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    _, logical_id = add_security_object(client, "securityServiceGroup", "Group", {})
+    group = {
+        "name": "Group",
+        "logical_id": logical_id,
+        "upper_logical_id": logical_id.upper(),
+    }[named]
+    configurations = _grouped_rule(group)
+    planned = await _plan(client, objects={}, configurations=configurations)
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert result.ok, (result.failed, result.lost)
+    (write,) = [p for m, p in _writes(client) if m.endswith("ConfigurationModule")]
+    (sent,) = [
+        r
+        for r in write["_update"]["data"]["segments"][0]["outbound"]
+        if r["name"] == "Web"
+    ]
+    assert sent["securityServiceGroup"] == logical_id.lower()
+    again = await _plan(client, objects={}, configurations=configurations)
+    assert again.plan.rounds == ()
+
+
+async def _address_group(client: MockVcoClient) -> str:
+    _ = await client.insert_object_group(
+        InsertObjectGroup(name="Hosts", type_=ObjectGroupType.ADDRESS_GROUP, data=[])
+    )
+    (row,) = [o for o in client.store.objects.values() if o["name"] == "Hosts"]
+    return str(row["logicalId"])
+
+
+async def _idps(client: MockVcoClient) -> str:
+    return add_security_object(client, "idps", "Signatures", {})[1]
+
+
+@pytest.mark.parametrize("seed", [_address_group, _idps], ids=["address", "idps"])
+async def test_a_firewall_rule_naming_another_property_object_as_its_group_is_refused(
+    seed: Callable[[MockVcoClient], Any],
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    logical_id = await seed(client)
+    planned = await plan_enterprise_save(
+        client, None, objects={}, configurations=_grouped_rule(logical_id)
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert found.rule == "reference_unknown"
+    assert found.data == {
+        "requires": [f"security_objects.service_group[{logical_id.lower()}]"]
+    }
+
+
+async def test_an_unknown_security_service_group_name_is_refused() -> None:
+    client = enterprise_client((P1, "P1"))
+    _ = add_security_object(client, "securityServiceGroup", "Group", {})
+    planned = await plan_enterprise_save(
+        client, None, objects={}, configurations=_grouped_rule("Missing")
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert (found.rule, dict(found.data)) == (
+        "names",
+        {"identity": "SecurityServiceGroupIdentity", "text": "Missing"},
+    )
+
+
+@pytest.mark.parametrize("objects", [None, {}], ids=["without", "with"])
+async def test_an_enterprise_save_checks_object_references_with_or_without_objects(
+    objects: Json | None,
+) -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await plan_enterprise_save(
+        client, None, objects=objects, configurations=_grouped_rule(BOGUS)
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert found.rule == "reference_unknown"
+    assert found.data == {"requires": [f"security_objects.service_group[{BOGUS}]"]}
+    assert planned.plan.rounds == ()
+    assert (planned.objects.stored is None) is (objects is None)
+
+
+@pytest.mark.parametrize("objects", [None, {}], ids=["without", "with"])
+async def test_a_misspelled_module_is_refused_as_unknown(objects: Json | None) -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        objects=objects,
+        configurations={ModuleTarget(profile_id=P1): {"Firewall": {}}},
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert (found.rule, dict(found.data)) == ("unknown_module", {"module": "Firewall"})
+    assert planned.plan.rounds == ()

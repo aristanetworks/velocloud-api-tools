@@ -65,6 +65,12 @@ class EnterpriseCustomAppsParamsWith(StrEnum):
 class ObjectGroupType(StrEnum):
     ADDRESS_GROUP = "address_group"
     PORT_GROUP = "port_group"
+    IDPS = "idps"
+    URL_CATEGORY_FILTERING = "urlCategoryFiltering"
+    URL_REPUTATION_FILTERING = "urlReputationFiltering"
+    MALICIOUS_IP_FILTERING = "maliciousIpFiltering"
+    SECURITY_SERVICE_GROUP = "securityServiceGroup"
+    CUSTOM_APP = "customApp"
 
 
 class SecurityObjectType(StrEnum):

@@ -24,6 +24,7 @@ from pyvelo.client.models.configuration import (
     WanData,
 )
 from pyvelo.client.models.enterprise.service_data import EdgeRoles
+from pyvelo.client.object_reads import read_referenced
 from pyvelo.client.operations.edge import stack_with_levels
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
@@ -46,6 +47,7 @@ from pyvelo.config.registry import (
     identity_named,
     load_identity,
     registry_for,
+    seed_object_groups,
 )
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.layers import Edge, Profile
@@ -66,6 +68,7 @@ from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, whole
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.requires import StoredRows
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
@@ -353,6 +356,7 @@ class Loaded:
     roles: Mapping[RoleKey, Json] | None
     settings: tuple[Json, RowPlan | None] | None = None
     name: str | None = None
+    objects: StoredRows | None = None
 
 
 async def load_configuration(client: VcoClientProtocol, target: ModuleTarget) -> Loaded:
@@ -463,13 +467,23 @@ async def with_documents(  # noqa: PLR0913 (the documents and how they are read)
     before: Mapping[str, Json] | None = None,
     resets: Mapping[str, Owns] | None = None,
     enforce: bool = True,
+    references: bool = True,
 ) -> Loaded:
-    """*loaded* with the facts *documents* need read: the profiles of hubs they add."""
+    """*loaded* with what *documents* need read: objects they name, hubs they add."""
     units = _planned_units(loaded, documents)
     row = _settings_read(loaded, units, documents, before, resets, enforce=enforce)
+    objects = (
+        await read_referenced(
+            client, loaded.target.enterprise_id, documents, loaded.objects
+        )
+        if references
+        else loaded.objects
+    )
+    seed_object_groups(loaded.names, objects or {})
     loaded = replace(
         loaded,
         settings=(_settings_key(documents, before, resets, enforce=enforce), row),
+        objects=objects,
     )
     if loaded.roles is None and "QOS" in documents:
         loaded = await _with_roles(client, loaded)
@@ -532,7 +546,7 @@ def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an optio
             target=loaded.target,
         )
     return ConfigurationPlan(
-        scheduled(prepared, kind, loaded.target.enterprise_id),
+        scheduled(prepared, kind, loaded.target.enterprise_id, loaded.objects),
         units,
         loaded.configuration_id,
         secrets=secrets,
@@ -638,6 +652,7 @@ async def read_configuration(  # noqa: PLR0913 (the target, its documents, how t
         before=before,
         resets=resets,
         enforce=enforce,
+        references=False,
     )
     edge = target.edge_id is not None
     roles = loaded.roles is not None and (not edge or "QOS" in documents)
