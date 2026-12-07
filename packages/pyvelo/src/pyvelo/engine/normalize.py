@@ -1,6 +1,6 @@
 import functools
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import cast
@@ -361,7 +361,46 @@ def _object_as(
     dropped = [key for key in value if not is_dict(out) or key not in out]
     needed = frozenset(key for key in dropped if holds(read(frozenset({key}))))
     out = read(needed)
-    return out if holds(out) else read(frozenset(dropped))
+    if holds(out):
+        return out
+    restored = _restored(chosen, value, out, scope, holds)
+    return restored if restored is not None else read(frozenset(dropped))
+
+
+def _restored(
+    chosen: Place,
+    value: dict[str, Json],
+    out: Json,
+    scope: Scope,
+    holds: Callable[[Json], bool],
+) -> Json | None:
+    """*out* with the first declared nested defaults that make it read as *chosen*."""
+    if not is_dict(out) or not isinstance(chosen.node, Object):
+        return None
+    stated = [f for f in chosen.node.fields if f.held_key(value) is not None]
+    entries = [
+        (field.wire, key, item)
+        for field in stated
+        if is_dict(below := out.get(field.wire, {}))
+        and is_dict(default := default_of(field, scope))
+        for key, item in default.items()
+        if key not in below
+    ]
+    for entry in entries:
+        if holds(found := _with(out, [entry])):
+            return found
+    for count in range(2, len(entries) + 1):
+        if holds(found := _with(out, entries[:count])):
+            return found
+    return None
+
+
+def _with(out: dict[str, Json], entries: list[tuple[str, str, Json]]) -> Json:
+    found = dict(out)
+    for wire, key, item in entries:
+        below = found.get(wire, {})
+        found[wire] = {**below, key: copy_json(item)} if is_dict(below) else below
+    return found
 
 
 def _list(place: Place, node: List, value: list[Json], scope: Scope) -> Json:
