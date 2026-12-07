@@ -474,7 +474,15 @@ def test_a_segment_object_with_a_text_id_matches_its_entry() -> None:
     text = _row(9, GUEST, "Guest", {"segmentId": "1"}, type="REGULAR")
     document: Json = {"segments": {"Guest2": {"segmentId": 1}}}
     plan = _plan({"segments": [text]}, document)
-    assert {f.path.steps[1] for f in plan.findings} == {ItemStep("Guest")}
+    restated = Path(
+        (
+            FieldStep("segments"),
+            ItemStep("Guest"),
+            FieldStep("data"),
+            FieldStep("segmentId"),
+        )
+    )
+    assert {(f.rule, f.path) for f in plan.findings} == {("server_owned", restated)}
     unit = _only(_plan({"segments": [_segment(9, GUEST, "Guest", 1)]}, document))
     texted = replace(unit, stored=text)
     assert segment_named(texted) == segment_named(unit) != ()
