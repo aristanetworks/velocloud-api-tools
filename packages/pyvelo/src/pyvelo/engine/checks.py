@@ -9,6 +9,7 @@ from pyvelo.client.models.configuration.device_settings.families import (
     ports,
 )
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.segment_ids import has_wan_overlay
 
 type _Hub = tuple[str, str]
 type Broken = tuple[tuple[str, Mapping[str, Json]], ...]
@@ -435,13 +436,6 @@ def port_in_one_list(holder: Json) -> Broken:
     )
 
 
-def _wan_overlay(row: Mapping[str, Json]) -> bool:
-    return row.get("disabled") is not True and row.get("wanOverlay") in (
-        "AUTO_DISCOVERED",
-        "USER_DEFINED",
-    )
-
-
 def ha_on_switched_access_port(settings: Json) -> Broken:
     ha = _at(settings, ("ha",))
     if not is_dict(ha) or ha.get("enabled") is not True:
@@ -471,7 +465,7 @@ def ha_on_switched_access_port(settings: Json) -> Broken:
 
 def segment_edge_needs_wan_overlay(settings: Json) -> Broken:
     if not _rows(settings, "segments") or any(
-        _wan_overlay(row) for row in _rows(settings, "routedInterfaces")
+        has_wan_overlay(row) for row in _rows(settings, "routedInterfaces")
     ):
         return ()
     why = "The edge has no operational WAN overlay. Enable it on a routed interface."
@@ -482,7 +476,7 @@ def one_to_one_nat_needs_wan_overlay(settings: Json, firewall: Json) -> Broken:
     wan = {
         name
         for row in _rows(settings, "routedInterfaces")
-        if _wan_overlay(row) and isinstance(name := row.get("name"), str)
+        if has_wan_overlay(row) and isinstance(name := row.get("name"), str)
     }
     found: list[tuple[str, Mapping[str, Json]]] = []
     for key in ("inbound", "inboundV6"):
