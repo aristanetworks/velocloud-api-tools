@@ -75,6 +75,7 @@ from pyvelo.core import (
     discriminator_of,
     field_kind,
     get_key_spec,
+    is_value_type,
     kind_reader,
     list_kind,
     union_members,
@@ -84,9 +85,11 @@ from pyvelo.core import (
 from pyvelo.core import fields as markers
 from pyvelo.core import layers as core_layers
 from pyvelo.core.identity import AddressGroupIdentity as AddressGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import BgpFilterIdentity as BgpFilterIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import LicenseIdentity as LicenseIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import LinkClassIdentity as LinkClassIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import ProfileIdentity as ProfileIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
@@ -1094,7 +1097,7 @@ def _nested_identity(item: Node) -> Identity:
         isinstance(item, Union) and all(isinstance(v, Object) for v in item.variants)
     ):
         return Positional(declared=False)
-    if isinstance(item, Scalar) and all(t is str or t is int for t in item.types):
+    if isinstance(item, Scalar) and all(is_value_type(t) for t in item.types):
         return ByValue()
     return Whole()
 

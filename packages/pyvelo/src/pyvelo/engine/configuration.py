@@ -31,8 +31,8 @@ from pyvelo.engine.inventory import (
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Scope
-from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.places import Scope, root_place
+from pyvelo.engine.records import Context, DocumentError, ItemNames
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.roles import (
     HUB_ROW_REFS,
@@ -56,7 +56,9 @@ from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.validate import (
     Sets,
     composed_violations,
+    item_names,
     provided,
+    provider_modules,
     segment_reference_violations,
     violations,
 )
@@ -274,12 +276,30 @@ class _Planning:
     resets: Mapping[str, Owns]
     enforce: bool
     stored_sets: Sets | None
+    planned: dict[str, Json] = field(default_factory=dict[str, Json])
+    named: dict[str, tuple[Json, ItemNames]] = field(
+        default_factory=dict[str, tuple[Json, ItemNames]]
+    )
 
     def ctx_of(self, module: str) -> Context:
         held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
         model = self.facts.models.get(self.configuration_id)
         held = edge_profile(module, held, model)
-        return replace(self.ctx, scope=Scope(self.kind, module), profile=held)
+        items = self.ctx.items
+        for other in sorted(provider_modules() & self.units.keys() - {module}):
+            items = items | self.items_of(other)
+        return replace(
+            self.ctx, scope=Scope(self.kind, module), profile=held, items=items
+        )
+
+    def items_of(self, module: str) -> ItemNames:
+        value = self.planned.get(module, self.units[module].raw)
+        held = self.named.get(module)
+        if held is None or held[0] is not value:
+            root = root_place(schema_of(MODULE_ROOTS[module]))
+            held = (value, item_names(root, value, Scope(self.kind, module)))
+            self.named[module] = held
+        return held[1]
 
     def row(self, module: str, extra: Sequence[Edit] = ()) -> RowPlan | None:
         unit = self.units[module]
@@ -306,6 +326,7 @@ class _Planning:
             return None
         if found.read is not None:
             self.reads[module] = found.read
+        self.planned[module] = found.payload
         return found
 
     def derived(self, payloads: Mapping[str, Json]) -> dict[str, list[Edit]]:
@@ -810,6 +831,10 @@ class Prepared:
     drift: Mapping[str, tuple[Edit, ...]]
 
 
+def _providers_first(units: Mapping[str, Unit]) -> list[str]:
+    return sorted(units, key=lambda module: module not in provider_modules())
+
+
 def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents and what they are read against)
     kind: Literal["edge", "profile"],
     configuration_id: int,
@@ -860,7 +885,8 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
         for m in documents
         if m not in MODULE_ROOTS
     )
-    first = {m: planning.row(m) for m in units if m in documents}
+    read = {m: planning.row(m) for m in _providers_first(units) if m in documents}
+    first = {m: read[m] for m in units if m in read}
     payloads = {m: row.payload for m, row in first.items() if row is not None}
     if refusals(planning.findings):
         return Plan((), tuple(planning.findings), ends=payloads)

@@ -1,16 +1,16 @@
 """Stand-in IDs for the objects a save inserts, bound to the answers of their steps."""
 
 import uuid
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import ClassVar, Final, cast
+from typing import Final
 
 from pyvelo.engine.contracts import placeholder
 from pyvelo.engine.creates import CreatePlan
 from pyvelo.engine.facts import Answer, EdgeFact, Facts, ServiceFact
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.names import NameLookup, NameNotFound, NameTable
+from pyvelo.engine.names import NameLookup, NameOverlay, logical_text
 from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan
 from pyvelo.engine.schema import (
     AddressGroupIdentity,
@@ -43,82 +43,6 @@ def unbound_answer(value: Json) -> Answer | None:
     if not isinstance(unit, str) or not isinstance(name, str):
         return None
     return Answer(unit, name)
-
-
-@dataclass(frozen=True, slots=True)
-class _Ready:
-    requires_load: ClassVar[bool] = False
-    loaded: bool = True
-
-
-def _logical(identity: object) -> str:
-    return str(getattr(identity, "logical_id", "")).lower()
-
-
-class _Overlay:
-    def __init__(
-        self,
-        base: NameLookup,
-        added: Mapping[type, tuple[object, ...]],
-        moved: frozenset[str],
-    ) -> None:
-        self._base: NameLookup = base
-        self._added: Mapping[type, tuple[object, ...]] = added
-        self._moved: frozenset[str] = moved
-
-    def _kept[T](self, key: type[T], name: str, found: T) -> T:
-        if self._moved and _logical(found) in self._moved:
-            raise NameNotFound(key, name)
-        return found
-
-    def resolver_for[T](self, identity_type: type[T], /) -> NameTable | None:
-        found = self._base.resolver_for(identity_type)
-        if found is None and identity_type in self._added:
-            return _Ready()
-        return found
-
-    def _added_named[T](self, key: type[T], same: Callable[[str], bool]) -> T | None:
-        for identity in self._added.get(key, ()):
-            held: object = getattr(identity, "name", None)
-            if isinstance(held, str) and same(held):
-                return cast("T", identity)
-        return None
-
-    def lookup[T](self, key: type[T], name: str, /) -> T:
-        exact = self._added_named(key, lambda held: held == name)
-        if exact is not None:
-            return exact
-        try:
-            found = self._kept(key, name, self._base.lookup(key, name))
-        except LookupError:
-            folded = self._added_named(
-                key, lambda held: held.casefold() == name.casefold()
-            )
-            if folded is None:
-                raise
-            return folded
-        if getattr(found, "name", None) == name:
-            return found
-        folded = self._added_named(key, lambda held: held.casefold() == name.casefold())
-        return found if folded is None else folded
-
-    def lookup_by[T](
-        self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
-    ) -> T:
-        for identity in self._added.get(identity_type, ()):
-            if accessor(cast("T", identity)) == value:
-                return cast("T", identity)
-        return self._base.lookup_by(identity_type, accessor, value)
-
-    def identities[T](self, identity_type: type[T], /) -> Collection[T]:
-        added = cast("tuple[T, ...]", self._added.get(identity_type, ()))
-        try:
-            held = list(self._base.identities(identity_type))
-        except LookupError:
-            if not added:
-                raise
-            held = []
-        return [*added, *(i for i in held if _logical(i) not in self._moved)]
 
 
 def _identity(kind: str, name: str, logical: str, object_id: int) -> object | None:
@@ -175,8 +99,8 @@ class Minted:
     def names(self, base: NameLookup) -> NameLookup:
         """``base`` with each new or renamed object's name, found within its kind."""
         added = self._added()
-        moved = frozenset(_logical(i) for i in self.renamed)
-        return _Overlay(base, MappingProxyType(added), moved) if added else base
+        moved = frozenset(logical_text(i) for i in self.renamed)
+        return NameOverlay(base, MappingProxyType(added), moved) if added else base
 
     def facts(self, base: Facts) -> Facts:
         """``base`` with a fact for each new service and edge, IDs the answers'."""

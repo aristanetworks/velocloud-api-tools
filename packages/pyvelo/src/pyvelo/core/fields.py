@@ -947,11 +947,24 @@ def _check_resolvable(
 
     _check_holds(
         f"{cls.__name__}.{field_name}",
-        field_kind(fi).inner_type,
+        _list_items(field_kind(fi).inner_type),
         marker.identity_type,
         marker.attribute,
         _RESOLVABLE_WORDS,
     )
+
+
+def _list_items(tp: object) -> object:
+    """*tp* with each ``list[X]`` it allows read as ``X``, one name an item."""
+    while get_origin(tp) is Annotated:
+        tp = get_args(tp)[0]
+    if isinstance(tp, TypeAliasType):
+        return _list_items(tp.__value__)
+    if get_origin(tp) is list:
+        return get_args(tp)[0]
+    if get_origin(tp) in (Union, UnionType):  # pyright: ignore[reportDeprecated]
+        return Union[tuple(_list_items(m) for m in get_args(tp))]  # pyright: ignore[reportDeprecated]  # noqa: UP007 (the members are only known at run time)
+    return tp
 
 
 def _check_holds(

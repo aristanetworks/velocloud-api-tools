@@ -47,7 +47,12 @@ from pyvelo.core.fields import (
     Resolvable,
     WireOmit,
 )
-from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.identity import (
+    BgpFilterIdentity,
+    HubIdentity,
+    NetworkServiceIdentity,
+    SegmentIdentity,
+)
 from pyvelo.engine import annotations as rules
 from pyvelo.engine.annotations import Default, LayerFlag, Layering, Readded
 from pyvelo.engine.checks import invalid_bgp_neighbor_ip
@@ -121,10 +126,18 @@ class EdgeDirectIkeAuth(VcoModel):
     comment: Annotated[str | MISSING, Alias("__comment__")] = MISSING
 
 
+_FILTER_NAMES = Resolvable(BgpFilterIdentity, lambda i: i.id)
+_SAME_AS_OUTBOUND_OR_FILTER = rules.RefersTo(
+    "bgp_filter", none=("sameAsOutbound",), scope="segment"
+)
+
+
 class BgpFilterIds(VcoModel):
-    ids: Annotated[list[str], rules.RefersTo("bgp_filter", scope="segment")] = Field(
-        default_factory=list
-    )
+    ids: Annotated[
+        list[uuid.UUID],
+        _FILTER_NAMES,
+        rules.RefersTo("bgp_filter", scope="segment"),
+    ] = Field(default_factory=list)
 
 
 class EdgeDirectBgpNeighbor(VcoModel):
@@ -145,7 +158,12 @@ class EdgeDirectBgpNeighbor(VcoModel):
     connect: str | None | MISSING = MISSING
     inbound_filter: BgpFilterIds | MISSING = MISSING
     outbound_filter: BgpFilterIds | MISSING = MISSING
-    default_route_filter_ids: str | list[str] | MISSING = MISSING
+    default_route_filter_ids: Annotated[
+        str | list[uuid.UUID | Literal["sameAsOutbound"]] | MISSING,
+        _FILTER_NAMES,
+        rules.MostItems(1),
+        _SAME_AS_OUTBOUND_OR_FILTER,
+    ] = MISSING
 
 
 class EdgeDirectTunnel(VcoModel):
@@ -459,14 +477,11 @@ class BgpFilter(VcoModel):
     version: str | MISSING = MISSING
 
 
-def _same_as_outbound() -> list[str]:
+def _same_as_outbound() -> list[uuid.UUID | Literal["sameAsOutbound"]]:
     return ["sameAsOutbound"]
 
 
-type DefaultRouteFilterIds = list[str] | Literal[""]
-_SAME_AS_OUTBOUND_OR_FILTER = rules.RefersTo(
-    "bgp_filter", none=("sameAsOutbound",), scope="segment"
-)
+type DefaultRouteFilterIds = list[uuid.UUID | Literal["sameAsOutbound"]] | Literal[""]
 _SOURCE_INTERFACE = rules.RefersTo("source_interface", none=("",))
 
 
@@ -490,7 +505,10 @@ class BgpNeighbor(VcoModel):
     allow_as: Annotated[bool, Alias("allowAS")] = False
     default_route: bool = False
     default_route_filter_ids: Annotated[
-        DefaultRouteFilterIds, rules.MostItems(1), _SAME_AS_OUTBOUND_OR_FILTER
+        DefaultRouteFilterIds,
+        _FILTER_NAMES,
+        rules.MostItems(1),
+        _SAME_AS_OUTBOUND_OR_FILTER,
     ] = Field(default_factory=_same_as_outbound)
     enable_bfd: bool = False
     keepalive: str = "60"
@@ -509,7 +527,10 @@ class BgpDefaultRoute(VcoModel):
     enabled: bool = False
     advertise: Literal["CONDITIONAL"] = "CONDITIONAL"
     default_route_filter_ids: Annotated[
-        DefaultRouteFilterIds, rules.MostItems(1), _SAME_AS_OUTBOUND_OR_FILTER
+        DefaultRouteFilterIds,
+        _FILTER_NAMES,
+        rules.MostItems(1),
+        _SAME_AS_OUTBOUND_OR_FILTER,
     ] = Field(default_factory=_same_as_outbound)
 
 

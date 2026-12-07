@@ -18,7 +18,12 @@ from pyvelo.client.models.configuration.common import (
 )
 from pyvelo.core import Alias, NameOf, ServerOwned, VcoModel
 from pyvelo.core.fields import KeyField, OwnsRef, RefersTo, Resolvable
-from pyvelo.core.identity import ApplicationIdentity, HubIdentity, HubService
+from pyvelo.core.identity import (
+    ApplicationIdentity,
+    HubIdentity,
+    HubService,
+    LinkClassIdentity,
+)
 from pyvelo.engine import annotations as rules
 
 from .common import (
@@ -193,6 +198,7 @@ class RouteAction(VcoModel):
     wan_link_name: str = ""
     link_cos_logical_id: Annotated[
         uuid.UUID | None,
+        Resolvable(LinkClassIdentity, lambda i: i.id),
         rules.RefersTo(
             "link_class",
             none=(None,),

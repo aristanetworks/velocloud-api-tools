@@ -19,6 +19,8 @@ SCHEMA = schema_of(EdgeDirectSite)
 UNSCOPED = Scope()
 SITE_ID: Final = "11111111-1111-4111-8111-111111111111"
 LINK_ID: Final = "22222222-2222-4222-8222-222222222222"
+IN_FILTER: Final = "33333333-3333-4333-8333-333333333333"
+OUT_FILTER: Final = "44444444-4444-4444-8444-444444444444"
 
 
 def test_ipsec_site_round_trips_with_ike_auth_and_keepalive() -> None:
@@ -114,8 +116,8 @@ def test_gre_site_round_trips_with_a_list_of_bgp_neighbors() -> None:
                         "keepalive": "10",
                         "holdtime": "30",
                         "connect": "120",
-                        "inboundFilter": {"ids": ["in"]},
-                        "outboundFilter": {"ids": ["out"]},
+                        "inboundFilter": {"ids": [IN_FILTER]},
+                        "outboundFilter": {"ids": [OUT_FILTER]},
                         "defaultRouteFilterIds": ["sameAsOutbound"],
                     },
                     {"neighborIp": "192.0.2.3", "neighborAS": None},
@@ -137,7 +139,7 @@ def test_gre_site_round_trips_with_a_list_of_bgp_neighbors() -> None:
     assert is_dict(neighbor := neighbors[0])
     assert neighbor["md5_password"] == MASK
     assert neighbor["neighbor_as"] == 64512
-    assert neighbor["inbound_filter"] == {"ids": ["in"]}
+    assert neighbor["inbound_filter"] == {"ids": [IN_FILTER]}
     assert neighbors[1] == {"neighbor_ip": "192.0.2.3", "neighbor_as": None}
     assert read_document(SCHEMA, doc, stored).value == stored
 

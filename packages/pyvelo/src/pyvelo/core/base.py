@@ -8,6 +8,7 @@ import datetime as dt
 import functools
 import sys
 import types
+import uuid
 from collections.abc import (
     Callable,
     Collection,
@@ -513,12 +514,20 @@ def _collect_models(annotation: object, found: dict[type[VcoModel], None]) -> No
             _collect_models(member, found)
 
 
+def is_value_type(member: object) -> bool:
+    """Whether a list of *member* is a list of values, told apart by value."""
+    return (
+        any(member is t for t in (str, int, uuid.UUID)) or get_origin(member) is Literal
+    )
+
+
 def list_kind(field_info: FieldInfo) -> ListKind | None:  # noqa: C901 (existing: split it when it next changes)
     """How a list field's items are told apart, or None if it is not a list.
 
     A ``dict`` of models is ``"map"``. Of lists: ``"keyed"`` has a
     ``KeyField``, ``"positional"`` has ``Positional()``, ``"undeclared"`` is a
-    list of models with neither, ``"value"`` is a list of ``str`` or ``int``,
+    list of models with neither, ``"value"`` is a list of ``str``, ``int``,
+    ``UUID`` or ``Literal`` values,
     ``"untyped"`` is any other list. ``MISSING`` and ``None`` in a union are
     set aside.
     """
@@ -536,7 +545,7 @@ def list_kind(field_info: FieldInfo) -> ListKind | None:  # noqa: C901 (existing
             element_members = _members_without_missing_and_none(args[0]) if args else []
             if _is_model_members(element_members):
                 element_kind = "model"
-            elif element_members and all(m is str or m is int for m in element_members):
+            elif element_members and all(is_value_type(m) for m in element_members):
                 element_kind = "value"
     if is_dict_of_models and not has_list:
         return "map"
