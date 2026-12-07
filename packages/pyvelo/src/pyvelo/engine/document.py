@@ -1,4 +1,4 @@
-from pyvelo.engine.compose import compose, conflicts
+from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -72,7 +72,6 @@ __all__ = [
     "changed",
     "compose",
     "configuration_documents",
-    "conflicts",
     "covers",
     "document",
     "matches",

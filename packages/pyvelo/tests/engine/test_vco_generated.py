@@ -1,6 +1,6 @@
 import pytest
 from pyvelo.client.models.configuration import ControlPlaneData, QosData
-from pyvelo.engine.compose import compose, conflicts
+from pyvelo.engine.compose import compose
 from pyvelo.engine.document import read_document, target
 from pyvelo.engine.draft import edit_one
 from pyvelo.engine.export import named
@@ -51,9 +51,6 @@ def test_composing_documents_for_a_generated_module_is_refused(module: str) -> N
     root = schema_of(MODULE_ROOTS[module])
     with pytest.raises(DocumentError) as raised:
         compose(root, {}, {})
-    _refused(raised.value, module)
-    with pytest.raises(DocumentError) as raised:
-        conflicts(root, {}, {})
     _refused(raised.value, module)
 
 

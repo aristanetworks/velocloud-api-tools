@@ -11,7 +11,6 @@ from pyvelo.engine.document import (
     Context,
     DocumentError,
     compose,
-    conflicts,
     document,
     nest,
     read_document,
@@ -603,7 +602,6 @@ def test_a_deleted_item_then_the_id_added_by_a_later_document_composes(
 ) -> None:
     p: Json = {kind.k1: DELETE}
     q: Json = {kind.fresh_key: {"_op": "add", **kind.item(kind.fresh_key, kind.i1)}}
-    assert conflicts(kind.root, kind.doc(p), kind.doc(q)) == ()
     composed = compose(kind.root, kind.doc(p), kind.doc(q))
     found = target(kind.root, composed, kind.start, ctx=kind.ctx)
     assert kind.pairs_of(found) == sequential(kind, p, q)
@@ -615,7 +613,6 @@ def test_an_id_changed_by_one_document_and_taken_by_the_next_composes(
 ) -> None:
     p: Json = {kind.k1: kind.alt_body(kind.spare_id)}
     q: Json = {kind.k2: kind.alt_body(kind.i1)}
-    assert conflicts(kind.root, kind.doc(p), kind.doc(q)) == ()
     composed = compose(kind.root, kind.doc(p), kind.doc(q))
     found = target(kind.root, composed, kind.start, ctx=kind.ctx)
     assert kind.pairs_of(found) == sequential(kind, p, q)
@@ -628,7 +625,6 @@ def test_a_delete_then_a_hand_over_of_the_freed_id_is_refused_when_composed(
     p: Json = {kind.k1: DELETE}
     q: Json = {kind.k2: kind.alt_body(kind.i1)}
     assert sequential(kind, p, q) == [(kind.k0, kind.i0), (kind.k2, kind.i1)]
-    assert conflicts(kind.root, kind.doc(p), kind.doc(q)) == ()
     composed = compose(kind.root, kind.doc(p), kind.doc(q))
     with pytest.raises(DocumentError) as raised:
         _ = target(kind.root, composed, kind.start, ctx=kind.ctx)
