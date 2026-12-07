@@ -1,11 +1,12 @@
 from dataclasses import replace
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import UUID
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from layered_models import Holder
+from pydantic import MISSING
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.root import EdgeZscaler
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
@@ -14,9 +15,12 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
+    NatDualRule,
     SegmentEdgeDirect,
+    SegmentNat,
 )
 from pyvelo.engine import layers
+from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep, RowRead
@@ -38,11 +42,14 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
-from pyvelo.engine.views import effective_of, segment_entry
+from pyvelo.engine.views import effective_of, segment_entry, view
 from segment_helpers import GLOBAL, ds_entry
 
 from .laws import judged
 from .strategies import PROPERTY_SETTINGS, fills_its_layer_defaults
+
+if TYPE_CHECKING:
+    from pyvelo.core.owned import Owned
 
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
 DS: Final = schema_of(DeviceSettingsData)
@@ -158,6 +165,137 @@ def test_bfd_runs_with_the_edges_copy_else_the_profiles() -> None:
     assert layers.runs_with(field, ABSENT, profile, EDGE) == profile
     own: Json = {"enabled": True}
     assert layers.runs_with(field, own, profile, EDGE) == own
+
+
+NAT_RULE: Final[Json] = {
+    "type": "source",
+    "insideCidrIp": "10.0.0.1",
+    "insideCidrPrefix": 32,
+    "insideNetmask": "255.255.255.255",
+    "outsideCidrIp": "192.0.2.1",
+    "outsideCidrPrefix": 32,
+    "outsideNetmask": "255.255.255.255",
+}
+DUAL_RULE: Final[Json] = {
+    "srcInsideCidrIp": "10.1.0.0",
+    "srcInsideCidrPrefix": 24,
+    "srcInsideNetmask": "255.255.255.0",
+    "srcOutsideCidrIp": "198.51.100.0",
+    "srcOutsideCidrPrefix": 24,
+    "srcOutsideNetmask": "255.255.255.0",
+    "destInsideCidrIp": "10.2.0.0",
+    "destInsideCidrPrefix": 24,
+    "destInsideNetmask": "255.255.255.0",
+    "destOutsideCidrIp": "203.0.113.0",
+    "destOutsideCidrPrefix": 24,
+    "destOutsideNetmask": "255.255.255.0",
+}
+NAT_PROFILE: Final[Json] = {
+    "segments": [
+        _seg(
+            nat={
+                "rules": [],
+                "dualRules": [DUAL_RULE],
+                "lanSideNat": {"lanToLanEnabled": True},
+            }
+        )
+    ]
+}
+ONLY_RULES: Final[Json] = {
+    "segments": [_seg(nat={"override": True, "rules": [NAT_RULE]})]
+}
+BOTH_LISTS: Final[Json] = {
+    "segments": [_seg(nat={"override": True, "rules": [NAT_RULE], "dualRules": []})]
+}
+STATES_RULES: Final[Json] = {"segments": {"S0": {"nat": {"rules": [NAT_RULE]}}}}
+
+
+def _seg_at(*wires: str) -> Path:
+    return Path((FieldStep("segments"), ItemStep("S0"), *(FieldStep(w) for w in wires)))
+
+
+def _nat(saved: Json) -> Json | None:
+    assert is_dict(saved)
+    return cast("list[dict[str, Json]]", saved["segments"])[0].get("nat")
+
+
+def _nat_doc(nat: Json) -> Json:
+    return {"segments": {"S0": {"nat": nat}}}
+
+
+def _owned_dual_rules(place: object) -> "Owned[list[NatDualRule]]":
+    return cast("Owned[list[NatDualRule]]", place)
+
+
+def test_segment_nat_fields_each_inherit_by_presence() -> None:
+    assert layers.kind(schema_of(DeviceSegment).field("nat")) == "structural"
+    nat = schema_of(SegmentNat)
+    for attr in ("rules", "dual_rules", "lan_side_nat"):
+        assert layers.kind(nat.field(attr)) == "inheritable"
+
+
+def test_an_edge_nat_holding_only_rules_runs_the_profiles_dual_rules() -> None:
+    field = schema_of(SegmentNat).field("dual_rules")
+    assert layers.runs_with(field, ABSENT, [DUAL_RULE], EDGE) == [DUAL_RULE]
+    settings = view(DeviceSettingsData, ONLY_RULES, layer="edge", profile=NAT_PROFILE)
+    seg = settings.segments[0]
+    assert seg.nat is not MISSING
+    dual_rules = _owned_dual_rules(seg.nat.dual_rules)
+    assert dual_rules.is_local is False
+    assert len(effective_of(dual_rules)) == 1
+
+
+def test_an_edge_document_stating_only_nat_rules_leaves_dual_rules_inherited() -> None:
+    _, saved = _read(_ds(), STATES_RULES, NAT_PROFILE)
+    assert _nat(saved) == {"rules": [NAT_RULE], "override": True}
+
+
+def test_an_edge_asking_for_no_dual_rules_over_inherited_ones_writes_an_empty_list() -> (  # noqa: E501 (a test's name)
+    None
+):
+    doc = _nat_doc({"rules": [NAT_RULE], "dual_rules": []})
+    edits, _ = _read(ONLY_RULES, doc, NAT_PROFILE)
+    assert _sets(edits) == {_seg_at("nat", "dualRules"): []}
+
+
+def test_restating_the_dual_rules_an_edge_inherits_is_no_change() -> None:
+    doc = _nat_doc({"rules": [NAT_RULE], "dual_rules": [DUAL_RULE]})
+    edits, _ = _read(ONLY_RULES, doc, NAT_PROFILE)
+    assert edits == ()
+
+
+def test_null_hands_nat_dual_rules_back_to_the_profile() -> None:
+    _, saved = _read(BOTH_LISTS, _nat_doc({"dual_rules": None}), NAT_PROFILE)
+    assert _nat(saved) == {"override": True, "rules": [NAT_RULE]}
+
+
+def test_removing_nat_hands_every_nat_list_back_to_the_profile() -> None:
+    _, saved = _read(BOTH_LISTS, _nat_doc(None), NAT_PROFILE)
+    assert is_dict(saved)
+    assert "nat" not in cast("list[dict[str, Json]]", saved["segments"])[0]
+
+
+def test_lan_side_nat_inherits_by_its_own_presence() -> None:
+    off = _nat_doc({"lan_side_nat": {"lan_to_lan_enabled": False}})
+    edits, _ = _read(BOTH_LISTS, off, NAT_PROFILE)
+    assert _sets(edits) == {_seg_at("nat", "lanSideNat"): {"lanToLanEnabled": False}}
+    same = _nat_doc({"lan_side_nat": {"lan_to_lan_enabled": True}})
+    edits, _ = _read(BOTH_LISTS, same, NAT_PROFILE)
+    assert edits == ()
+
+
+def test_three_way_of_nat_rules_sends_no_profile_dual_rules() -> None:
+    change = three_way(
+        DS, {}, STATES_RULES, _ds(), ctx=Context(EDGE, profile=NAT_PROFILE)
+    )
+    assert _nat(change.payload) == {"rules": [NAT_RULE], "override": True}
+
+
+def test_an_edge_three_way_stating_only_nat_rules_without_the_profile_is_not_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    change = three_way(DS, {}, STATES_RULES, _ds(), ctx=Context(EDGE))
+    assert _nat(change.payload) == {"rules": [NAT_RULE], "override": True}
 
 
 def _ge(**held: Json) -> dict[str, Json]:

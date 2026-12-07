@@ -303,7 +303,6 @@ INHERITING_ROOT = (
 )
 INHERITING_SEGMENT = (
     "bfd",
-    "nat",
     "syslog",
     "ecmp",
     "multicast",
@@ -337,6 +336,9 @@ def _segment(table: Table) -> None:
     ]
     for attr in INHERITING_SEGMENT:
         table["segment.DeviceSegment", attr] = [INHERITS]
+    for attr in ("rules", "dual_rules"):
+        table["segment.SegmentNat", attr] = [INHERITS, _default([], ON_PROFILE)]
+    table["segment.SegmentNat", "lan_side_nat"] = [INHERITS]
     for attr in ("dns", "netflow"):
         table["segment.DeviceSegment", attr] = [
             Layering("inheritable", Presence(inherit_on_owned_omission=True))

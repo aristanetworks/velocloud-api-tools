@@ -869,10 +869,22 @@ class NatDualRule(VcoModel):
     dest_outside_netmask: str
 
 
+_EMPTY_ON_PROFILE = rules.Default([], ON_PROFILE)
+
+
+class SegmentLanSideNat(VcoModel):
+    lan_to_lan_enabled: bool = False
+
+
 class SegmentNat(VcoModel):
     override: Annotated[bool, MARKER] = True
-    rules: Annotated[list[NatRule], Positional()] = Field(default_factory=list)
-    dual_rules: Annotated[list[NatDualRule], Positional()] = Field(default_factory=list)
+    rules: Annotated[
+        list[NatRule] | MISSING, Positional(), _EMPTY_ON_PROFILE, _INHERITS
+    ] = MISSING
+    dual_rules: Annotated[
+        list[NatDualRule] | MISSING, Positional(), _EMPTY_ON_PROFILE, _INHERITS
+    ] = MISSING
+    lan_side_nat: Annotated[SegmentLanSideNat | MISSING, _INHERITS] = MISSING
 
 
 class NetflowCollectorFilter(VcoModel):
@@ -1281,7 +1293,7 @@ class DeviceSegment(VcoModel):
     authentication: Annotated[
         SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
     ] = MISSING
-    nat: Annotated[SegmentNat | MISSING, _INHERITS] = MISSING
+    nat: SegmentNat | MISSING = MISSING
     netflow: Annotated[SegmentNetflow | MISSING, _INHERITS_WHEN_OMITTED] = MISSING
     syslog: Annotated[SegmentSyslog | MISSING, _INHERITS] = MISSING
     dns: Annotated[
