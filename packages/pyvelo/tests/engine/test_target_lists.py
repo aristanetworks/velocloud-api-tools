@@ -232,12 +232,12 @@ def test_a_place_the_item_has_is_no_change() -> None:
     )
 
 
-def _stored_with_an_invalid_web() -> Json:
+def _stored_with_an_invalid_web(*others: dict[str, Json]) -> Json:
     web = built_rule({"name": "Web", "match": {"appid": 5}})
     match = web["match"]
     assert is_dict(match)
     match["dport_low"] = "x"
-    return qos(web)
+    return qos(web, *others)
 
 
 def test_an_item_added_above_a_stored_invalid_item_keeps_its_error_tolerated() -> None:
@@ -260,6 +260,36 @@ def test_an_added_item_with_its_own_invalid_value_is_still_refused_beside_a_stor
         QOS,
         nest(RULES, {"Mail": mail}),
         _stored_with_an_invalid_web(),
+        ctx=Context(PROFILE_QOS),
+    )
+    assert error.rule == "invalid"
+    assert error.path == Path(
+        (
+            FieldStep("segments"),
+            AtStep(0),
+            FieldStep("rules"),
+            AtStep(1),
+            FieldStep("match"),
+            FieldStep("dport_low"),
+        )
+    )
+
+
+def test_a_deleted_stored_invalid_item_tolerates_no_error_of_its_kind_elsewhere() -> (
+    None
+):
+    stored = _stored_with_an_invalid_web(
+        built_rule({"name": "Keep", "match": {"appid": 6}})
+    )
+    mail: dict[str, Json] = {
+        "_op": "add",
+        "_position": {"after": "Keep"},
+        **body(match={"dport_low": "y"}),
+    }
+    error = refused(
+        QOS,
+        nest(RULES, {"Web": {"_op": "delete"}, "Mail": mail}),
+        stored,
         ctx=Context(PROFILE_QOS),
     )
     assert error.rule == "invalid"

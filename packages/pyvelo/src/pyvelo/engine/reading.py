@@ -656,14 +656,20 @@ def _loc_path(root: Object, loc: Sequence[str | int]) -> Path:
     return Path(tuple(steps))
 
 
-def _carried(
-    root: Object, loc: Sequence[str | int], stored: Json, value: Json, scope: Scope
+def _carried(  # noqa: PLR0913 (the walk's inputs and its pairing cache)
+    root: Object,
+    loc: Sequence[str | int],
+    stored: Json,
+    value: Json,
+    scope: Scope,
+    *,
+    paired_at: dict[tuple[str | int, ...], dict[int, int]],
 ) -> tuple[str | int, ...] | None:
     """*loc* of a stored error moved to its item's place in *value*; None if gone."""
     place = root_place(root)
     a, b = stored, value
     out: list[str | int] = []
-    for part in loc:
+    for at, part in enumerate(loc):
         chosen = place_variant(place, a)
         if chosen is None:
             out.append(part)
@@ -675,8 +681,13 @@ def _carried(
                 place = field_place(chosen, found)
                 a, b = a.get(found.wire), b.get(found.wire)
             case List(), int() if is_list(a) and is_list(b) and 0 <= part < len(a):
-                matching = pair_items(chosen, a, b, scope)
-                paired = next((j for i, j in matching.pairs if i == part), None)
+                prefix = tuple(loc[:at])
+                pairs = paired_at.get(prefix)
+                if pairs is None:
+                    pairs = paired_at[prefix] = dict(
+                        pair_items(chosen, a, b, scope).pairs
+                    )
+                paired = pairs.get(part)
                 if paired is None:
                     return None
                 place, a, b = item_place(chosen, AtStep(part)), a[part], b[paired]
@@ -707,10 +718,16 @@ def check_valid(root: Object, value: Json, stored: Json, scope: Scope) -> None:
         if (loc, kind_of) in known:
             continue
         if moved is None:
+            paired_at: dict[tuple[str | int, ...], dict[int, int]] = {}
             moved = {
                 (carried, kind)
                 for at, kind in stored_errors
-                if (carried := _carried(root, at, stored, value, scope)) is not None
+                if (
+                    carried := _carried(
+                        root, at, stored, value, scope, paired_at=paired_at
+                    )
+                )
+                is not None
             }
         if (loc, kind_of) not in moved:
             raise DocumentError(_loc_path(root, loc), "invalid", {"type": kind_of})
