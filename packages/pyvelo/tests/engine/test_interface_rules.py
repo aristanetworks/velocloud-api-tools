@@ -760,13 +760,15 @@ def test_a_ha_port_named_nowhere_is_a_repair_once_the_profile_is_read() -> None:
     assert _unknown_repairs(raw, _running(raw)) == ["ha.interface"]
 
 
-def _subinterface_plan(segment: int | None, edits: Raw) -> Any:
+def _subinterface_plan(
+    segment: int | None, edits: Raw, kind: str = "SUB_INTERFACE"
+) -> Any:
     raw = _edge()
     ge3 = _row(raw, "GE3", "routedInterfaces")
     ge3["segmentId"] = 0
     sub = ge3["subinterfaces"][0]
     sub.pop("segmentId")
-    sub.update(override=True, subinterfaceType="SUB_INTERFACE")
+    sub.update(override=True, subinterfaceType=kind)
     if segment is not None:
         sub["segmentId"] = segment
     units = {"deviceSettings": Unit("deviceSettings", 10, 5, raw, {})}
@@ -775,11 +777,12 @@ def _subinterface_plan(segment: int | None, edits: Raw) -> Any:
     )
 
 
-def test_a_subinterface_set_to_segment_id_minus_one_is_refused() -> None:
+@pytest.mark.parametrize("kind", ["SUB_INTERFACE", "SECONDARY_IP"])
+def test_a_subinterface_set_to_segment_id_minus_one_is_refused(kind: str) -> None:
     edits = {
         "routed_interfaces": {"GE3": {"subinterfaces": {"10": {"segment_id": -1}}}}
     }
-    plan = _subinterface_plan(0, edits)
+    plan = _subinterface_plan(0, edits, kind)
     (found,) = refusals(plan.findings)
     assert found.rule == "subinterface_needs_segment"
     assert found.data == {
@@ -817,3 +820,12 @@ def test_a_bound_subinterface_of_an_unbound_parent_is_accepted() -> None:
     parent["subinterfaces"] = [{"subinterfaceId": 10, "segmentId": 2}]
     held: Json = {"routedInterfaces": [parent]}
     assert checks.subinterface_needs_segment(held) == ()
+
+
+def test_a_profile_model_subinterface_set_to_segment_id_minus_one_is_refused() -> None:
+    broken = copy.deepcopy(PROFILE_DS)
+    rows = broken["models"][MODEL]["routedInterfaces"]
+    sub = next(r["subinterfaces"][0] for r in rows if r.get("subinterfaces"))
+    sub["segmentId"] = -1
+    found = _judged(PROFILE_DS, broken, "profile")
+    assert {(r, v) for _, r, v in found} == {("subinterface_needs_segment", "refusal")}
