@@ -5,6 +5,7 @@ from enterprise_helpers import (
     P2,
     PRIMARY,
     SERVERS,
+    add_security_object,
     enterprise_client,
     flat_steps,
     insert_dns,
@@ -22,6 +23,7 @@ from pyvelo.client.schemas.profiles import CreateProfile
 from pyvelo.core.enums import ModelNumber
 from pyvelo.engine.contracts import CallStep, ModuleStep, ObjectStep, placeholder
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.objects import OBJECT_KINDS
 from segment_helpers import GLOBAL, GUEST
 
 
@@ -42,6 +44,27 @@ async def test_read_objects_lists_each_kind_once_as_the_vco_answers_it() -> None
         GLOBAL[1],
         GUEST[1],
     }
+
+
+async def test_read_objects_lists_each_security_kind_apart() -> None:
+    client = enterprise_client()
+    seeded = {
+        "object_groups.address": ("address_group", "Servers"),
+        "security_objects.service_group": ("securityServiceGroup", "Group"),
+        "security_objects.idps": ("idps", "Strict"),
+        "security_objects.url_category_filtering": ("urlCategoryFiltering", "Cats"),
+        "security_objects.url_reputation_filtering": (
+            "urlReputationFiltering",
+            "Reputation",
+        ),
+        "security_objects.malicious_ip_filtering": ("maliciousIpFiltering", "Bad"),
+    }
+    for type_text, name in seeded.values():
+        _ = add_security_object(client, type_text, name, {})
+    rows = await read_objects(client, None, OBJECT_KINDS)
+    assert {
+        kind: [r["name"] for r in rows[kind] if isinstance(r, dict)] for kind in seeded
+    } == {kind: [name] for kind, (_, name) in seeded.items()}
 
 
 async def test_object_usage_answers_the_configuration_rows_and_nothing_for_groups() -> (

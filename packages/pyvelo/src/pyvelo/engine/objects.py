@@ -41,6 +41,7 @@ class ObjectKind:
     family: Family
     usage: bool
     data_type: str | None = None
+    writable: bool = True
 
 
 OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
@@ -76,6 +77,22 @@ OBJECT_KINDS: Final[Mapping[str, ObjectKind]] = MappingProxyType(
             "object_groups.port", "port_group", "object_group", usage=False
         ),
         "segments": ObjectKind("segments", None, "segment", usage=True),
+        **{
+            f"security_objects.{wire}": ObjectKind(
+                f"security_objects.{wire}",
+                type_text,
+                "object_group",
+                usage=False,
+                writable=False,
+            )
+            for wire, type_text in (
+                ("service_group", "securityServiceGroup"),
+                ("idps", "idps"),
+                ("url_category_filtering", "urlCategoryFiltering"),
+                ("url_reputation_filtering", "urlReputationFiltering"),
+                ("malicious_ip_filtering", "maliciousIpFiltering"),
+            )
+        },
     }
 )
 
@@ -178,7 +195,10 @@ class _ReadOnly(Exception):  # noqa: N818 (a document entry refused, not an erro
 
 def _kind_of(steps: tuple[str, ...]) -> str | None:
     text = ".".join(steps)
-    return text if text in OBJECT_KINDS else None
+    held = OBJECT_KINDS.get(text)
+    if held is not None and not held.writable:
+        raise _ReadOnly(Path(tuple(FieldStep(s) for s in steps)), text)
+    return text if held is not None else None
 
 
 def _wire_of(obj: Object, key: str) -> str | None:

@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import assert_type
 
 from enterprise_helpers import add_security_object
-from pyvelo.client.models.enterprise import SecurityServiceGroupRef
+from pyvelo.client.models.enterprise import IdpsRef
 from pyvelo.client.schemas.enterprise import (
     AddressObjectGroup,
     GetAddressObjectGroups,
@@ -38,7 +38,7 @@ async def test_a_typed_listing_returns_only_its_type_as_its_row_class() -> None:
     rows = await client.get_object_groups(GetSecurityServiceGroupObjectGroups())
     assert [type(r) for r in rows] == [SecurityServiceGroupObjectGroup]
     held = rows[0].data.idps
-    assert isinstance(held, SecurityServiceGroupRef)
+    assert isinstance(held, IdpsRef)
     assert held.id == idps
 
 

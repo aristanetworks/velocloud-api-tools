@@ -6,6 +6,13 @@ from typing import Annotated, Any, Literal
 from pydantic import MISSING, Discriminator, Field, Tag
 
 from pyvelo.core import Alias, VcoModel
+from pyvelo.core.fields import Resolvable
+from pyvelo.core.identity import (
+    IdpsIdentity,
+    MaliciousIpFilteringIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
+)
 
 
 def _address_entry_discriminator(v: Any) -> str:
@@ -101,13 +108,28 @@ class MaliciousIpFilteringConfiguration(VcoModel):
     action: Literal["allowAndLog", "block"]
 
 
-class SecurityServiceGroupRef(VcoModel):
-    id: int
+class IdpsRef(VcoModel):
+    id: Annotated[int, Resolvable(IdpsIdentity, lambda i: i.id)]
+    logical_id: uuid.UUID | MISSING = MISSING
+
+
+class UrlCategoryFilteringRef(VcoModel):
+    id: Annotated[int, Resolvable(UrlCategoryFilteringIdentity, lambda i: i.id)]
+    logical_id: uuid.UUID | MISSING = MISSING
+
+
+class UrlReputationFilteringRef(VcoModel):
+    id: Annotated[int, Resolvable(UrlReputationFilteringIdentity, lambda i: i.id)]
+    logical_id: uuid.UUID | MISSING = MISSING
+
+
+class MaliciousIpFilteringRef(VcoModel):
+    id: Annotated[int, Resolvable(MaliciousIpFilteringIdentity, lambda i: i.id)]
     logical_id: uuid.UUID | MISSING = MISSING
 
 
 class SecurityServiceGroupConfiguration(VcoModel):
-    idps: SecurityServiceGroupRef | MISSING = MISSING
-    url_category_filtering: SecurityServiceGroupRef | MISSING = MISSING
-    url_reputation_filtering: SecurityServiceGroupRef | MISSING = MISSING
-    malicious_ip_filtering: SecurityServiceGroupRef | MISSING = MISSING
+    idps: IdpsRef | MISSING = MISSING
+    url_category_filtering: UrlCategoryFilteringRef | MISSING = MISSING
+    url_reputation_filtering: UrlReputationFilteringRef | MISSING = MISSING
+    malicious_ip_filtering: MaliciousIpFilteringRef | MISSING = MISSING

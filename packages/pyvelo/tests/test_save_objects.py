@@ -13,6 +13,7 @@ from enterprise_helpers import (
     PRIMARY,
     SERVERS,
     add_edge_configuration,
+    add_security_object,
     enterprise_client,
     insert_dns,
     provider_document,
@@ -251,6 +252,26 @@ async def test_a_delete_of_a_service_a_profile_not_in_the_save_uses_is_refused_b
     users: Any = refused.data["users"]
     assert [(u["id"], u["moduleId"]) for u in users] == [(P1, P1 + 10)]
     assert object_id in {o["id"] for o in client.store.objects.values()}
+
+
+async def test_a_security_object_in_an_objects_document_is_refused_and_nothing_is_sent() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    _ = add_security_object(client, "securityServiceGroup", "Group", {})
+    objects: Any = {
+        "security_objects": {"service_group": {"Group": {"description": "changed"}}}
+    }
+    planned = await plan_enterprise_save(client, None, objects=objects)
+    (refused,) = refusals(planned.plan.findings)
+    assert (refused.rule, dict(refused.data)) == (
+        "kind_read_only",
+        {"kind": "security_objects.service_group"},
+    )
+    client.store.requests.clear()
+    result = await send_save(client, planned)
+    assert not result.ok
+    assert _writes(client) == []
 
 
 async def test_a_refused_object_delete_stops_later_deletes(
