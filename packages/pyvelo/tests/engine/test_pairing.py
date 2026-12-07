@@ -731,7 +731,7 @@ def test_a_list_with_no_one_key_field_steps_every_item_in_linear_time(
 
     def counted(*args: object, **kwargs: object) -> object:
         calls.append(1)
-        return original(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        return original(*args, **kwargs)  # pyright: ignore[reportArgumentType] (forwards the counted call)
 
     monkeypatch.setattr(pairing, "key_of", counted)
     steps = [keys.step(items, i) for i in range(size)]
@@ -747,7 +747,7 @@ def test_reading_a_key_part_resolves_no_path(
 
     def counted(*args: object, **kwargs: object) -> object:
         calls[0] += 1
-        return original(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        return original(*args, **kwargs)  # pyright: ignore[reportArgumentType] (forwards the counted call)
 
     monkeypatch.setattr(pairing, "value_at", counted)
     found = read_attr(qos_rule_place(), qos_rule(1), "name")

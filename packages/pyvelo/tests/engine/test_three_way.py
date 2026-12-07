@@ -1932,7 +1932,7 @@ def test_a_large_edge_left_out_check_matches_the_pairwise_answer() -> None:
         for p in held.owned
         if not any(p.steps[: len(at.steps)] == at.steps for at in stating.owned)
     }
-    left_out = set(change_module._left_out(held, stating))  # pyright: ignore[reportPrivateUsage]
+    left_out = set(change_module._left_out(held, stating))  # pyright: ignore[reportPrivateUsage] (the check under test)
     assert left_out == expected
     assert path(0, 0, 9) not in left_out
     assert path(500, 0) in left_out

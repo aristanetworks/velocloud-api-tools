@@ -2,11 +2,11 @@ from collections.abc import Iterable, Sequence
 
 from pyvelo.engine.json import Json
 from pyvelo.engine.pairing import (
-    _CLOSE_DISTANCE,  # pyright: ignore[reportPrivateUsage]
-    _CLOSE_LENGTH,  # pyright: ignore[reportPrivateUsage]
-    _distance,  # pyright: ignore[reportPrivateUsage]
-    _fold,  # pyright: ignore[reportPrivateUsage]
-    _selector,  # pyright: ignore[reportPrivateUsage]
+    _CLOSE_DISTANCE,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)
+    _CLOSE_LENGTH,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)
+    _distance,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)
+    _fold,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)
+    _selector,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)
     selection,
 )
 from pyvelo.engine.places import Place, Scope

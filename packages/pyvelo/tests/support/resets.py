@@ -1,15 +1,14 @@
 from pyvelo.engine.owned import (
     OwnedPattern,
-    _end_fields,  # pyright: ignore[reportPrivateUsage]
-    _ends,  # pyright: ignore[reportPrivateUsage]
-    _pattern,  # pyright: ignore[reportPrivateUsage]
+    _end_fields,  # pyright: ignore[reportPrivateUsage] (the parser walks owned's patterns)
+    _ends,  # pyright: ignore[reportPrivateUsage] (the parser walks owned's patterns)
+    _pattern,  # pyright: ignore[reportPrivateUsage] (the parser walks owned's patterns)
 )
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import List, Map, Object
 
 
 def parse_reset(text: str, root: Object) -> OwnedPattern:
-    """A pattern of fields to reset; items and lists need the record's applied state."""
     path, pattern = _pattern(text, root)
     ends = _ends(root, path)
     if (

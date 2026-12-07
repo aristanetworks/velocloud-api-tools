@@ -635,7 +635,7 @@ def _segments(length: int) -> Iterator[tuple[int, int]]:
 
 @final
 class CloseNames:
-    """A list's names prepared once, answering as `close_names` does."""
+    """A list's names prepared once, for close-name suggestions."""
 
     __slots__ = ("_by_fold", "_cost", "_near", "_parts", "_scanned", "_short")
 
