@@ -117,6 +117,7 @@ from pyvelo.client.schemas.enterprise import (
     MaliciousIpFilteringObjectGroup,
     NetworkSegment,
     ObjectGroupBase,
+    ObjectGroupsRequest,
     PortObjectGroup,
     PrivateNetwork,
     SecurityServiceGroupObjectGroup,
@@ -155,7 +156,7 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
 
-_GROUP_ROWS: Final[dict[type[GetObjectGroups], type[ObjectGroupBase]]] = {
+_GROUP_ROWS: Final[dict[type[ObjectGroupsRequest], type[ObjectGroupBase]]] = {
     GetAddressObjectGroups: AddressObjectGroup,
     GetPortObjectGroups: PortObjectGroup,
     GetIdpsObjectGroups: IdpsObjectGroup,
@@ -385,7 +386,7 @@ class EnterpriseMixin(Protocol):
     @domain_tag(CONFIG)
     async def get_object_groups(
         self: VcoClientBaseProtocol,
-        request: GetObjectGroups,
+        request: ObjectGroupsRequest,
     ) -> Sequence[AnyObjectGroup]:
         """List the object groups of the type a typed request names, else every type."""
         return await self.portal_list(

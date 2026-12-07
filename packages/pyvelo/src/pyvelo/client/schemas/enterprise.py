@@ -521,58 +521,55 @@ class PrivateNetwork(VcoModel):
     configuration: list[ServiceConfiguration] | MISSING = MISSING
 
 
-class GetObjectGroups(VcoModel):
+class ObjectGroupsRequest(VcoModel):
+    """The fields every ``enterprise/getObjectGroups`` request shares."""
+
     enterprise_id: int | MISSING = MISSING
-    type_: Annotated[ObjectGroupType | MISSING, Alias("type")] = MISSING
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
 
 
-class GetAddressObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["address_group"], Alias("type")
-    ] = "address_group"
+class GetObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[ObjectGroupType | MISSING, Alias("type")] = MISSING
 
 
-class GetPortObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["port_group"], Alias("type")
-    ] = "port_group"
+class GetAddressObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["address_group"], Alias("type")] = "address_group"
 
 
-class GetIdpsObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["idps"], Alias("type")
-    ] = "idps"
+class GetPortObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["port_group"], Alias("type")] = "port_group"
 
 
-class GetUrlCategoryFilteringObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["urlCategoryFiltering"], Alias("type")
-    ] = "urlCategoryFiltering"
+class GetIdpsObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["idps"], Alias("type")] = "idps"
 
 
-class GetUrlReputationFilteringObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["urlReputationFiltering"], Alias("type")
-    ] = "urlReputationFiltering"
+class GetUrlCategoryFilteringObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["urlCategoryFiltering"], Alias("type")] = (
+        "urlCategoryFiltering"
+    )
 
 
-class GetMaliciousIpFilteringObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["maliciousIpFiltering"], Alias("type")
-    ] = "maliciousIpFiltering"
+class GetUrlReputationFilteringObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["urlReputationFiltering"], Alias("type")] = (
+        "urlReputationFiltering"
+    )
 
 
-class GetSecurityServiceGroupObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["securityServiceGroup"], Alias("type")
-    ] = "securityServiceGroup"
+class GetMaliciousIpFilteringObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["maliciousIpFiltering"], Alias("type")] = (
+        "maliciousIpFiltering"
+    )
 
 
-class GetCustomAppObjectGroups(GetObjectGroups):
-    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
-        Literal["customApp"], Alias("type")
-    ] = "customApp"
+class GetSecurityServiceGroupObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["securityServiceGroup"], Alias("type")] = (
+        "securityServiceGroup"
+    )
+
+
+class GetCustomAppObjectGroups(ObjectGroupsRequest):
+    type_: Annotated[Literal["customApp"], Alias("type")] = "customApp"
 
 
 class InsertObjectGroup(VcoModel):
