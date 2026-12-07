@@ -37,6 +37,7 @@ from segment_helpers import (
     firewall_entry,
     qos_entry,
     qos_rule,
+    segments,
 )
 
 CONFIG: Final = 100
@@ -263,7 +264,7 @@ def test_a_plan_with_a_cycle_keeps_its_refusal() -> None:
 
 @pytest.mark.slow
 def test_a_large_profile_plans_in_seconds() -> None:
-    many = _segments(50)
+    many = segments(50)
     qos: dict[str, Any] = {"segments": [qos_entry(s) for s in many]}
     qos["segments"][0]["rules"] = [qos_rule(i) for i in range(1000)]
     stored: dict[str, Json] = {
@@ -294,14 +295,6 @@ def test_a_large_profile_plans_in_seconds() -> None:
     assert refusals(found.findings) == ()
     assert modules_of(found) == ["QOS", "firewall"]
     assert took < 5
-
-
-def _segments(count: int) -> list[Segment]:
-    made: list[Segment] = [GLOBAL]
-    for number in range(1, count):
-        logical = f"{number:08d}-1111-4111-8111-111111111111"
-        made.append((number + 10, f"Segment-{number}", logical, 5000 + number))
-    return made
 
 
 def test_a_module_the_edge_lacks_is_inserted_with_the_profiles_segment_order() -> None:

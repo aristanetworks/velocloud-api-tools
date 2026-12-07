@@ -1,5 +1,5 @@
-from collections.abc import Mapping
-from typing import Any, Final
+from collections.abc import Iterator, Mapping
+from typing import Annotated, Any, Final, cast
 
 import pytest
 from hub_helpers import HUB_A, HUB_B, Hub, ds_with_vpn, hub_entry
@@ -8,6 +8,8 @@ from pyvelo.client.models.configuration.profile_segments import (
     insert_defaults,
     repaired_entry,
 )
+from pyvelo.core.base import VcoModel
+from pyvelo.engine import validate
 from pyvelo.engine.annotations import Check
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import plan_row
@@ -20,8 +22,25 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.segments import template_entry
-from pyvelo.engine.validate import Violation, judge, provided, violations
-from segment_helpers import GLOBAL, GUEST, Segment, descriptor, ds_entry
+from pyvelo.engine.validate import (
+    Violation,
+    _Collect,  # pyright: ignore[reportPrivateUsage] (the walk's modes are the unit)
+    _path,  # pyright: ignore[reportPrivateUsage] (counted to show passing data builds none)
+    _walked,  # pyright: ignore[reportPrivateUsage] (the walk's modes are the unit)
+    judge,
+    provided,
+    violations,
+)
+from segment_helpers import (
+    GLOBAL,
+    GUEST,
+    Segment,
+    descriptor,
+    ds_entry,
+    qos_entry,
+    qos_rule,
+    segments,
+)
 from timing import fastest
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
@@ -698,4 +717,91 @@ def test_judge_save_preserves_bgp_max_hop_bound(
     assert (
         tuple(finding.rule for finding in findings if finding.severity == "refusal")
         == expected
+    )
+
+
+def _counted_paths(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls = [0]
+    original = _path
+
+    def counted(trail: Any) -> Path:
+        calls[0] += 1
+        return original(trail)
+
+    monkeypatch.setattr(validate, "_path", counted)
+    return calls
+
+
+def test_a_passing_profile_builds_no_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings: dict[str, Any] = {"segments": [ds_entry(s) for s in segments(50)]}
+    qos: dict[str, Any] = {"segments": [qos_entry(GLOBAL)]}
+    qos["segments"][0]["rules"] = [qos_rule(i) for i in range(200)]
+    calls = _counted_paths(monkeypatch)
+    for module, data in (("deviceSettings", settings), ("QOS", qos)):
+        root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
+        assert violations(root, data, scope, stored=ABSENT, whole=False) == ()
+    assert calls[0] == 0
+
+
+BROKEN: Final[Json] = {
+    "segments": [
+        {
+            "segment": descriptor(GLOBAL),
+            "bgp": {
+                "neighbors": [
+                    {
+                        "neighborIp": "10.0.0.1",
+                        "neighborAS": "65001",
+                        "localIP": "10.1.1.1",
+                        "maxHop": "--2",
+                    }
+                ]
+            },
+        }
+    ],
+    "models": {"edge510": {"lan": {"interfaces": []}}},
+    "loopbackInterfaces": {
+        "LO1": {"cidrIp": "10.0.0.1", "segmentId": 0},
+        "LO2": {"cidrIp": "10.0.0.1", "segmentId": 0},
+    },
+}
+
+
+def test_a_walk_collecting_sets_judges_nothing_and_finds_the_same_sets() -> None:
+    scope = Scope("edge", "deviceSettings")
+    judged = _walked(DS, BROKEN, scope)
+    collected = _walked(DS, BROKEN, scope, collect=_Collect(0))
+    assert {v.rule for v in judged.found} == {
+        "invalid_bgp_max_hop",
+        "wrong_layer",
+        "not_unique",
+    }
+    assert collected.found == []
+    assert collected.sets == judged.sets
+    assert collected.pending == judged.pending
+    assert collected.provided == []
+    assert collected.named == {}
+
+
+def _two_breaks(value: Json) -> Iterator[tuple[str, Mapping[str, Json]]]:
+    yield "first_break", {"value": value}
+    yield "second_break", {}
+
+
+class _Judged(VcoModel):
+    value: Annotated[
+        str,
+        Check(
+            "two_breaks",
+            cast("Any", _two_breaks),
+        ),
+    ] = ""
+
+
+def test_a_check_returning_a_generator_reports_every_violation() -> None:
+    found = violations(schema_of(_Judged), {"value": "x"}, Scope(), stored=ABSENT)
+    at = Path((FieldStep("value"),))
+    assert found == (
+        Violation(at, "first_break", {"value": "x"}),
+        Violation(at, "second_break"),
     )

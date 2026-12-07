@@ -71,6 +71,14 @@ def descriptor(segment: Segment) -> dict[str, Any]:
     }
 
 
+def segments(count: int) -> list[Segment]:
+    made: list[Segment] = [GLOBAL]
+    for number in range(1, count):
+        logical = f"{number:08d}-1111-4111-8111-111111111111"
+        made.append((number + 10, f"Segment-{number}", logical, 5000 + number))
+    return made
+
+
 def qos_rule(index: int) -> dict[str, Any]:
     rule = segment_template("QOS")["rules"][0]
     rule["name"] = f"rule-{index}"
