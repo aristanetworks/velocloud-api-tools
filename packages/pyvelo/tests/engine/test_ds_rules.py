@@ -16,24 +16,15 @@ from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
-from pyvelo.engine.repairs import Repair, stored_repairs
+from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
-    from pyvelo.engine.validate import Sets
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 type Layer = Literal["edge", "profile"]
 type Raw = dict[str, Any]
-
-
-def _rule_repairs(
-    stored: Raw, scope: Scope, sets: "Sets | None" = None
-) -> tuple[Repair, ...]:
-    found = stored_repairs(DS, stored, scope, sets=sets)
-    return tuple(r for r in found if r.kind != "nat_missing")
-
 
 FILTER: Final = "11111111-1111-4111-8111-111111111111"
 FILTER_V6: Final = "22222222-2222-4222-8222-222222222222"
@@ -60,9 +51,16 @@ class RuleCase:
         return raw
 
 
+UI_NAT: Final[Raw] = {
+    "rules": [],
+    "dualRules": [],
+    "lanSideNat": {"lanToLanEnabled": False},
+}
+
+
 def _seg(number: int, **sections: Any) -> Raw:
     descriptor = {"segmentId": number, "name": f"S{number}", "type": "REGULAR"}
-    return {"segment": descriptor, **sections}
+    return {"segment": descriptor, "nat": copy.deepcopy(UI_NAT), **sections}
 
 
 def _ds(*segments: Raw, **root: Any) -> Raw:
@@ -826,7 +824,7 @@ def _repair_rules(stored: Raw, layer: Layer) -> set[str]:
     sets = running_sets({"deviceSettings": stored}, None, None)
     return {
         str(r.reason["rule"]) if r.kind == "rule_broken" else r.kind
-        for r in _rule_repairs(stored, _scope(layer), sets)
+        for r in stored_repairs(DS, stored, _scope(layer), sets=sets)
         if isinstance(r.reason, dict)
     }
 
@@ -849,7 +847,7 @@ def test_stored_data_breaking_the_rule_is_a_warning_and_a_repair(
 @pytest.mark.parametrize("case", RULES, ids=lambda c: c.name)
 def test_the_valid_module_breaks_nothing(case: RuleCase) -> None:
     assert _judged(case.valid, case.valid, case.scope) == set()
-    assert _rule_repairs(case.valid, _scope(case.scope)) == ()
+    assert stored_repairs(DS, case.valid, _scope(case.scope)) == ()
 
 
 def test_an_edited_nsd_cost_is_valid() -> None:
@@ -935,7 +933,7 @@ def test_a_cell_port_the_vco_stores_in_an_edge510_block_is_valid() -> None:
     stored = _models(edge510=_block("GE3"))
     edited = _models(edge510=_block("GE3", "CELL1"))
     assert _judged(stored, edited, "profile") == set()
-    assert _rule_repairs(edited, _scope("profile")) == ()
+    assert stored_repairs(DS, edited, _scope("profile")) == ()
 
 
 def test_a_port_in_neither_list_of_an_edge510_block_is_refused() -> None:

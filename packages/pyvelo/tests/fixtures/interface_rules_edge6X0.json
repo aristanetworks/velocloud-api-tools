@@ -52,6 +52,13 @@
      "name": "Global Segment",
      "type": "REGULAR"
     },
+    "nat": {
+     "rules": [],
+     "dualRules": [],
+     "lanSideNat": {
+      "lanToLanEnabled": false
+     }
+    },
     "ospf": {
      "enabled": false,
      "aggregation": [],
