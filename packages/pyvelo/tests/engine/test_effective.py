@@ -1506,3 +1506,56 @@ def test_an_invalid_segment_number_does_not_pick_up_an_unrelated_binding() -> No
 
 def test_a_text_segment_number_matches_a_binding_at_that_number() -> None:
     assert _vlan_for("1", 1) == 7
+
+
+def _auth_for(number: Json, binding: Json, *, own: bool = False) -> Json:
+    selector = "deviceSettings:authentication"
+    metadata: dict[str, Json] = {} if number is None else {"segmentId": number}
+    auth: Json = {} if own else {"ref": selector}
+    seen: dict[str, Json] = {
+        "segments": [{"segment": metadata, "authentication": auth}]
+    }
+    edge: dict[str, Json] = {
+        "segments": [{"segment": dict(metadata), "authentication": {}}] if own else []
+    }
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": [
+            {
+                "data": {"segmentId": binding},
+                "enterpriseObjectId": 13,
+                "logicalId": "bound",
+            }
+        ],
+        selector: [
+            {
+                "segmentObjectId": 13,
+                "segmentLogicalId": "bound",
+                "data": {"server": "192.0.2.1"},
+            }
+        ],
+    }
+    project(seen, edge, None, refs, {}, merged=True, country=None)
+    found = seen["segments"]
+    assert isinstance(found, list)
+    entry = found[0]
+    assert isinstance(entry, dict)
+    return entry["authentication"]
+
+
+_SERVER: dict[str, Json] = {"server": "192.0.2.1"}
+
+
+@pytest.mark.parametrize(
+    ("own", "matched"), [(False, _SERVER), (True, {**_SERVER, "sourceInterface": ""})]
+)
+def test_an_invalid_segment_number_matches_only_its_own_auth_row(
+    own: bool,  # noqa: FBT001 (a parametrized test's argument)
+    matched: Json,
+) -> None:
+    assert _auth_for("x", "y", own=own) == {}
+    assert _auth_for("x", "x", own=own) == matched
+    assert _auth_for("1", 1, own=own) == matched
+
+
+def test_a_segment_without_a_number_takes_every_auth_row() -> None:
+    assert _auth_for(None, "y") == _SERVER

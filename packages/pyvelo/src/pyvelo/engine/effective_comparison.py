@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
-from pyvelo.engine.segment_ids import segment_of
+from pyvelo.engine.segment_ids import SEGMENT_ID, segment_of
 
 _DNS = "deviceSettings:dns:"
 _AUTH = "deviceSettings:authentication"
@@ -92,12 +92,13 @@ def _auth(
     segments: list[dict[str, Json]],
 ) -> None:
     auth = segment.get("authentication")
-    number = segment_of(_metadata(segment))
+    metadata = _metadata(segment)
+    numbered = SEGMENT_ID in metadata
     if "authentication" in own:
         local = _metadata(own).get("segmentLogicalId")
-        if local is None and number is not None:
+        if local is None and numbered:
             for row in _objects(edge_refs.get(_SEGMENT)):
-                if segment_of(_data(row)) == number:
+                if _same_segment(_data(row), metadata):
                     local = row.get("logicalId")
         row = next(
             (
@@ -118,12 +119,12 @@ def _auth(
     for row in _objects(edge_refs.get(_AUTH, profile_refs.get(_AUTH))):
         object_id = row.get("segmentObjectId")
         associated = [
-            segment_of(_data(binding))
+            _data(binding)
             for binding in segments
             if object_id is not None
             and same_json(binding.get("enterpriseObjectId"), object_id)
         ]
-        if number is None or (associated and number == associated[-1]):
+        if not numbered or (associated and _same_segment(associated[-1], metadata)):
             auth.update(_service(row))
 
 
