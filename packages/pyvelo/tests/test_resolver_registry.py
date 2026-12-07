@@ -691,7 +691,7 @@ def test_no_stock_resolver_overrides_load() -> None:
     ]
     for resolver in stock:
         assert "load" not in vars(resolver), resolver.__name__
-        assert "_load" in vars(resolver), resolver.__name__
+        assert resolver._load is not BaseResolver._load, resolver.__name__  # pyright: ignore[reportPrivateUsage] (the contract under test)
 
 
 class DupResolver(BaseResolver[FooIdentity]):

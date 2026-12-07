@@ -88,12 +88,25 @@ from pyvelo.core.identity import AddressGroupIdentity as AddressGroupIdentity  #
 from pyvelo.core.identity import BgpFilterIdentity as BgpFilterIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubIdentity as HubIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import HubService as HubService  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import IdpsIdentity as IdpsIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import LicenseIdentity as LicenseIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import LinkClassIdentity as LinkClassIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import (
+    MaliciousIpFilteringIdentity as MaliciousIpFilteringIdentity,  # noqa: PLC0414 (re-exported for the engine modules)
+)
 from pyvelo.core.identity import NetworkServiceIdentity as NetworkServiceIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import ProfileIdentity as ProfileIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import (
+    SecurityServiceGroupIdentity as SecurityServiceGroupIdentity,  # noqa: PLC0414 (re-exported for the engine modules)
+)
 from pyvelo.core.identity import SegmentIdentity as SegmentIdentity  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.core.identity import ServiceGroupIdentity as ServiceGroupIdentity  # noqa: PLC0414 (re-exported for the engine modules)
+from pyvelo.core.identity import (
+    UrlCategoryFilteringIdentity as UrlCategoryFilteringIdentity,  # noqa: PLC0414 (re-exported for the engine modules)
+)
+from pyvelo.core.identity import (
+    UrlReputationFilteringIdentity as UrlReputationFilteringIdentity,  # noqa: PLC0414 (re-exported for the engine modules)
+)
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.core.owned import Owned as Owned  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.engine import checks

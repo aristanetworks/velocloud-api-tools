@@ -14,15 +14,27 @@ from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.application import ApplicationResolver
 from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.resolvers.network_service import NetworkServiceResolver
+from pyvelo.config.resolvers.security_object import (
+    IdpsResolver,
+    MaliciousIpFilteringResolver,
+    SecurityServiceGroupResolver,
+    UrlCategoryFilteringResolver,
+    UrlReputationFilteringResolver,
+)
 from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     ApplicationIdentity,
     HubIdentity,
+    IdpsIdentity,
+    MaliciousIpFilteringIdentity,
     NetworkServiceIdentity,
+    SecurityServiceGroupIdentity,
     SegmentIdentity,
     ServiceGroupIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
 )
 from pyvelo.engine.facts import (
     ClusterFact,
@@ -36,6 +48,11 @@ IDENTITIES: Final[tuple[type, ...]] = (
     SegmentIdentity,
     AddressGroupIdentity,
     ServiceGroupIdentity,
+    SecurityServiceGroupIdentity,
+    IdpsIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
+    MaliciousIpFilteringIdentity,
     ApplicationIdentity,
     HubIdentity,
     NetworkServiceIdentity,
@@ -61,6 +78,11 @@ def registry_for(
     registry.register(SegmentResolver(client))
     registry.register(AddressGroupResolver(client))
     registry.register(ServiceGroupResolver(client))
+    registry.register(SecurityServiceGroupResolver(client))
+    registry.register(IdpsResolver(client))
+    registry.register(UrlCategoryFilteringResolver(client))
+    registry.register(UrlReputationFilteringResolver(client))
+    registry.register(MaliciousIpFilteringResolver(client))
     registry.register(ApplicationResolver(client))
     registry.register(HubResolver(client))
     registry.register(NetworkServiceResolver(client))

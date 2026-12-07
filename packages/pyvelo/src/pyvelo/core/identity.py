@@ -542,6 +542,181 @@ class ServiceGroupName(IdentityKey[ServiceGroupIdentity]):
 
 
 # ---------------------------------------------------------------------------
+# SecurityServiceGroup
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SecurityServiceGroupIdentity:
+    """A ``securityServiceGroup`` object, by name, ``id`` and logical ID."""
+
+    name: str
+    id: int
+    logical_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class SecurityServiceGroupId(IdentityKey[SecurityServiceGroupIdentity]):
+    """The key of a security service group by its ``id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class SecurityServiceGroupLogicalId(IdentityKey[SecurityServiceGroupIdentity]):
+    """The key of a security service group by its logical ID."""
+
+    value: uuid.UUID
+
+
+@dataclass(frozen=True)
+class SecurityServiceGroupName(IdentityKey[SecurityServiceGroupIdentity]):
+    """The key of a security service group by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
+# Idps
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class IdpsIdentity:
+    """An ``idps`` object, by name, ``id`` and logical ID."""
+
+    name: str
+    id: int
+    logical_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class IdpsId(IdentityKey[IdpsIdentity]):
+    """The key of an IDPS object by its ``id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class IdpsLogicalId(IdentityKey[IdpsIdentity]):
+    """The key of an IDPS object by its logical ID."""
+
+    value: uuid.UUID
+
+
+@dataclass(frozen=True)
+class IdpsName(IdentityKey[IdpsIdentity]):
+    """The key of an IDPS object by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
+# UrlCategoryFiltering
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class UrlCategoryFilteringIdentity:
+    """A ``urlCategoryFiltering`` object, by name, ``id`` and logical ID."""
+
+    name: str
+    id: int
+    logical_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UrlCategoryFilteringId(IdentityKey[UrlCategoryFilteringIdentity]):
+    """The key of a URL category filtering object by its ``id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class UrlCategoryFilteringLogicalId(IdentityKey[UrlCategoryFilteringIdentity]):
+    """The key of a URL category filtering object by its logical ID."""
+
+    value: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UrlCategoryFilteringName(IdentityKey[UrlCategoryFilteringIdentity]):
+    """The key of a URL category filtering object by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
+# UrlReputationFiltering
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class UrlReputationFilteringIdentity:
+    """A ``urlReputationFiltering`` object, by name, ``id`` and logical ID."""
+
+    name: str
+    id: int
+    logical_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UrlReputationFilteringId(IdentityKey[UrlReputationFilteringIdentity]):
+    """The key of a URL reputation filtering object by its ``id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class UrlReputationFilteringLogicalId(IdentityKey[UrlReputationFilteringIdentity]):
+    """The key of a URL reputation filtering object by its logical ID."""
+
+    value: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UrlReputationFilteringName(IdentityKey[UrlReputationFilteringIdentity]):
+    """The key of a URL reputation filtering object by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
+# MaliciousIpFiltering
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MaliciousIpFilteringIdentity:
+    """A ``maliciousIpFiltering`` object, by name, ``id`` and logical ID."""
+
+    name: str
+    id: int
+    logical_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class MaliciousIpFilteringId(IdentityKey[MaliciousIpFilteringIdentity]):
+    """The key of a malicious IP filtering object by its ``id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class MaliciousIpFilteringLogicalId(IdentityKey[MaliciousIpFilteringIdentity]):
+    """The key of a malicious IP filtering object by its logical ID."""
+
+    value: uuid.UUID
+
+
+@dataclass(frozen=True)
+class MaliciousIpFilteringName(IdentityKey[MaliciousIpFilteringIdentity]):
+    """The key of a malicious IP filtering object by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
 # License
 # ---------------------------------------------------------------------------
 
