@@ -95,8 +95,11 @@ def _inheriting_above(
 
 
 def _left_out(held: StatedPlaces, stating: StatedPlaces) -> Iterator[Path]:
+    covering = stating.owned
     for path in held.owned:
-        if not any(_at_or_under(path, at) for at in stating.owned):
+        if not any(
+            Path(path.steps[:depth]) in covering for depth in range(len(path.steps) + 1)
+        ):
             yield path
 
 

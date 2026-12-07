@@ -119,12 +119,16 @@ class StatedPlaces:
     )
     false_flags: frozenset[Path] = frozenset()
     whole_sections: frozenset[Path] = frozenset()
+    _owned: frozenset[Path] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        named = self.places | self.created | self.items | self.whole_sections
+        object.__setattr__(self, "_owned", named - self.selecting - self.selectors)
 
     @property
     def owned(self) -> frozenset[Path]:
         """Stated places, items and fully owned sections eligible to inherit."""
-        named = self.places | self.created | self.items | self.whole_sections
-        return named - self.selecting - self.selectors
+        return self._owned
 
     def __or__(self, other: "StatedPlaces") -> "StatedPlaces":
         return StatedPlaces(

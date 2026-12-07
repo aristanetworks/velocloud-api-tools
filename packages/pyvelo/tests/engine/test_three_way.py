@@ -8,6 +8,7 @@ from typing import Any, cast
 import pytest
 from hypothesis import assume, event, example, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine import change as change_module
 from pyvelo.engine import pairing
 from pyvelo.engine.change import Change, three_way
 from pyvelo.engine.configuration import Unit, plan_configuration
@@ -53,7 +54,7 @@ from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope
 from pyvelo.engine.records import PROFILE_NEEDED
 from pyvelo.engine.schema import Object, schema_of
-from pyvelo.engine.stated import stated
+from pyvelo.engine.stated import StatedPlaces, stated
 
 from .document_names import is_segment_entry, names_of
 from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
@@ -1910,3 +1911,29 @@ def test_a_field_under_an_object_the_vco_stored_as_a_list_clashes() -> None:
     change = three_way(DEVICE, before, after, now, ctx=ctx)
     assert [clash.path.steps[-1] for clash in change.clashes] == [FieldStep("ref")]
     assert change.clashes[0].stored == []
+
+
+def test_a_large_edge_left_out_check_matches_the_pairwise_answer() -> None:
+    def path(*parts: int) -> Path:
+        return Path(tuple(ItemStep(f"k{part}") for part in parts))
+
+    stating_paths = {path(i // 50, i % 50) for i in range(2000)}
+    stating_paths |= {path(100 + i) for i in range(50)}
+    held_paths = {path(i // 50, i % 50) for i in range(0, 4000, 2)}
+    held_paths |= {path(100 + i, 7) for i in range(50)}
+    held_paths |= {path(i // 50, i % 50, 9) for i in range(1000)}
+    held_paths |= {path(500 + i, i) for i in range(500)}
+    held_paths |= {path(), path(0)}
+    held = StatedPlaces(places=frozenset(held_paths))
+    stating = StatedPlaces(places=frozenset(stating_paths))
+    expected = {
+        p
+        for p in held.owned
+        if not any(p.steps[: len(at.steps)] == at.steps for at in stating.owned)
+    }
+    left_out = set(change_module._left_out(held, stating))  # pyright: ignore[reportPrivateUsage]
+    assert left_out == expected
+    assert path(0, 0, 9) not in left_out
+    assert path(500, 0) in left_out
+    assert len(held.owned) >= 2000
+    assert len(stating.owned) >= 2000

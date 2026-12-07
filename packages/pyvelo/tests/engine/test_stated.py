@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -405,3 +406,25 @@ def test_a_vpn_section_with_hubs_a_document_builds_adds_only_its_fixed_refs() ->
     unheld = found.unheld(edits)
     assert unheld == [Set(at, ABSENT, built)]
     assert fills_its_layer_defaults(DS, found, unheld[0], scope)
+
+
+def _fields(*names: str) -> Path:
+    return Path(tuple(FieldStep(name) for name in names))
+
+
+def test_owned_follows_a_union_and_a_replace() -> None:
+    a = StatedPlaces(
+        places=frozenset({_fields("a"), _fields("b")}),
+        created=frozenset({_fields("c")}),
+        selecting=frozenset({_fields("b")}),
+    )
+    b = StatedPlaces(
+        items=frozenset({_fields("d")}),
+        whole_sections=frozenset({_fields("e")}),
+        selectors=frozenset({_fields("e")}),
+    )
+    assert a.owned == {_fields("a"), _fields("c")}
+    assert (a | b).owned == {_fields("a"), _fields("c"), _fields("d")}
+    moved = replace(a, selecting=frozenset({_fields("a")}))
+    assert moved.owned == {_fields("b"), _fields("c")}
+    assert a == replace(a)
