@@ -12,7 +12,7 @@ from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, Union, schema_of
-from pyvelo.engine.segments import segment_id
+from pyvelo.engine.segment_ids import entry_segment
 
 type HubKind = Literal["edge", "cluster"]
 
@@ -100,7 +100,7 @@ def _held(value: Json, trail: tuple[Field, ...]) -> Json:
 
 
 def _segment(entry: dict[str, Json]) -> tuple[int, str] | None:
-    number = segment_id(entry)
+    number = entry_segment(entry)
     if type(number) is not int:
         return None
     held = entry.get("segment")

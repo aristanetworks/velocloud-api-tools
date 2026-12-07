@@ -53,7 +53,8 @@ from pyvelo.engine.requires import (
 )
 from pyvelo.engine.roles import ROLE_UNIT, ROLES, RoleEdit, RoleKey, role_places
 from pyvelo.engine.schema import MODULE_ROOTS
-from pyvelo.engine.segments import segment_id, segment_numbers
+from pyvelo.engine.segment_ids import entry_segment
+from pyvelo.engine.segments import segment_numbers
 
 type Step = ModuleStep | CallStep
 type SaveStep = ModuleStep | CallStep | ObjectStep | CreateStep
@@ -160,7 +161,7 @@ def _listed(ends: Ends | None, config: int | None, *, end: bool) -> dict[RoleKey
 
 
 def _stage_hub_list(entry: Json, waiting: set[int]) -> Json:
-    number = whole(segment_id(entry))
+    number = entry_segment(entry)
     if number not in waiting or not is_dict(entry):
         return entry
     vpn = entry.get("vpn")

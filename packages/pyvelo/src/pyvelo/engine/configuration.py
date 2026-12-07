@@ -47,10 +47,10 @@ from pyvelo.engine.roles import (
 )
 from pyvelo.engine.schedule import Plan, SimState, schedule
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.segments import (
     SEGMENTS,
     inherited_segments,
-    segment_id,
     shared_segments,
 )
 from pyvelo.engine.stated import StatedPlaces, stated
@@ -585,7 +585,7 @@ def _netflow_disabled(
             and is_dict(netflow)
             and netflow.get("enabled") is True
             and not netflow.get("collectors")
-            and segment_id(entry) in before
+            and entry_segment(entry) in before
         ):
             after.append({**entry, "netflow": {**netflow, "enabled": False}})
         else:
@@ -606,7 +606,7 @@ def _segment_netflow(settings: Json) -> frozenset[int | None]:
         number
         for entry in segments
         if is_dict(entry)
-        and isinstance(number := segment_id(entry), int)
+        and (number := entry_segment(entry)) is not None
         and is_dict(netflow := entry.get("netflow"))
         and netflow.get("collectors")
     )
@@ -616,10 +616,10 @@ def _conditional_backhaul(settings: Json) -> dict[int, bool]:
     entries = settings.get(SEGMENTS) if is_dict(settings) else None
     found: dict[int, bool] = {}
     for entry in entries if is_list(entries) else []:
-        number = segment_id(entry)
+        number = entry_segment(entry)
         vpn = entry.get("vpn") if is_dict(entry) else None
         held = vpn.get("conditionalBackhaul") if is_dict(vpn) else None
-        if type(number) is int and isinstance(held, bool):
+        if number is not None and isinstance(held, bool):
             found[number] = held
     return found
 

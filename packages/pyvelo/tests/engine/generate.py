@@ -40,7 +40,7 @@ from pyvelo.engine.schema import (
     Union,
     fields_reaching,
 )
-from pyvelo.engine.segments import segment_id
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.validate import Member, Sets, judged
 
 from .chooser import Chooser, chance, pick
@@ -540,8 +540,8 @@ class _Naming:
                 pass
 
     def record(self, node: Object, value: dict[str, Json], segment: int | None) -> None:
-        found = segment_id(value)
-        if isinstance(found, int) and not isinstance(found, bool):
+        found = entry_segment(value)
+        if found is not None:
             segment = found
         for f in node.fields:
             refers = f.annotation(RefersTo)

@@ -20,15 +20,17 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib.resources import files
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from pydantic import MISSING
 
 from pyvelo.core.base import VcoModel, is_dict, is_list
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.engine.segment_ids import entry_segment
 
-from .common import segment_id_of
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 TEMPLATE_RESOURCE: Final = "new_segment_templates.json"
 DEFAULT_NAMES: Final = (
@@ -343,7 +345,9 @@ def with_additions(raw: object, additions: Sequence[SegmentAddition]) -> object:
         segments = []
         result["segments"] = segments
     for addition in additions:
-        held = [e for e in segments if segment_id_of(e) == addition.segment_id]
+        held = [
+            e for e in segments if entry_segment(cast("Json", e)) == addition.segment_id
+        ]
         if isinstance(addition, AddedSegment):
             if held:
                 raise ValueError(

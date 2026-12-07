@@ -65,7 +65,8 @@ from pyvelo.engine.schema import (
     fields_reaching,
     reaches,
 )
-from pyvelo.engine.segments import SEGMENTS, segment_id, segment_numbers
+from pyvelo.engine.segment_ids import entry_segment
+from pyvelo.engine.segments import SEGMENTS, segment_numbers
 from pyvelo.engine.text import KeyValue
 from pyvelo.engine.validate import Located, located
 from pyvelo.engine.writing import within
@@ -640,7 +641,7 @@ class _Walk:
         binds = found is not None and found.reader == "enclosing_item"
         for index, item in enumerate(value):
             at = path.child(keys.step(value, index))
-            held = whole(segment_id(item)) if binds else segment
+            held = entry_segment(item) if binds else segment
             self.value(item_place(place, AtStep(index)), item, at, held)
 
     def mark(
@@ -721,7 +722,7 @@ def _segment_items(data: Json, scope: Scope, root: Object) -> list[tuple[int, Pa
     return [
         (number, Path((FieldStep(SEGMENTS), keys.step(held, index))))
         for index, item in enumerate(held)
-        if (number := whole(segment_id(item))) is not None
+        if (number := entry_segment(item)) is not None
     ]
 
 

@@ -9,7 +9,7 @@ from pyvelo.client.models.configuration.device_settings.families import (
     ports,
 )
 from pyvelo.engine.json import Json, is_dict, is_list
-from pyvelo.engine.segment_ids import has_wan_overlay
+from pyvelo.engine.segment_ids import entry_segment, has_wan_overlay
 
 type _Hub = tuple[str, str]
 type Broken = tuple[tuple[str, Mapping[str, Json]], ...]
@@ -195,11 +195,7 @@ def _radius_users(root: Json) -> list[Json]:
 def radius_needs_global_authentication(root: Json) -> Broken:
     segments = _held(root, "segments")
     found = next(
-        (
-            s
-            for s in (segments if is_list(segments) else [])
-            if _whole(_held(s, "segment", "segmentId")) == 0
-        ),
+        (s for s in (segments if is_list(segments) else []) if entry_segment(s) == 0),
         None,
     )
     authentication = _held(found, "authentication")
@@ -265,7 +261,8 @@ def _items(value: Json | None) -> list[Json]:
 
 
 def _segment_key(segment: Json) -> int:
-    return _whole(_held(segment, "segment", "segmentId")) or 0
+    number = entry_segment(segment)
+    return 0 if number is None else number
 
 
 def multihop_with_local_ip(neighbour: Json) -> Broken:

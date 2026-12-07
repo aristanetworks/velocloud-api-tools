@@ -65,7 +65,8 @@ from pyvelo.engine.schema import (
     required_items_below,
     schema_of,
 )
-from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, segment_id, template_entry
+from pyvelo.engine.segment_ids import entry_segment
+from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, template_entry
 from pyvelo.engine.text import KeyValue, key_text
 
 type Member = str | int
@@ -141,11 +142,6 @@ def _member(value: Json) -> Member | None:
             return value.lower()
         case _:
             return None
-
-
-def _segment_number(entry: Json) -> int | None:
-    found = segment_id(entry)
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -671,7 +667,7 @@ class _Walk:
         for index, item in enumerate(items):
             step = functools.partial(keyed.step, index)
             at = item_place(chosen, AtStep(index))
-            number = _segment_number(item)
+            number = entry_segment(item)
             self.segment_steps[step() if number is None else number] = step
             self.value(at, item, (*trail, step), _Within(number))
 

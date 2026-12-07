@@ -9,12 +9,12 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.engine.diff import Edit, diff, differs
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json, whole
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, root_place
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import SecretRun, confirmed_held, masked, reference_keys
-from pyvelo.engine.segments import segment_id
+from pyvelo.engine.segment_ids import entry_segment
 
 type GroupKey = tuple[int, str]
 type _Operation = Literal["add", "update", "delete", "retain"]
@@ -50,7 +50,7 @@ def _providers(value: Json) -> dict[GroupKey, _Provider]:
     found: dict[GroupKey, _Provider] = {}
     segments = value.get(_SEGMENTS.wire) if is_dict(value) else None
     for index, segment in _rows(segments):
-        direct, number = segment.get(_SECTION.wire), whole(segment_id(segment))
+        direct, number = segment.get(_SECTION.wire), entry_segment(segment)
         if not is_dict(direct) or number is None:
             continue
         for _, provider in _rows(direct.get(_PROVIDERS.wire)):

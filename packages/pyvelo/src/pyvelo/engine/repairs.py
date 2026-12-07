@@ -35,7 +35,8 @@ from pyvelo.engine.schema import (
     Object,
     any_below,
 )
-from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
+from pyvelo.engine.segment_ids import entry_segment
+from pyvelo.engine.segments import TEMPLATE_FILE, template_entry
 from pyvelo.engine.templates import (
     PACKAGE,
     Declared,
@@ -442,7 +443,7 @@ class _MissingItems:
     def fix(
         self, value: dict[str, Json], items: list[Json], paired: dict[str, int]
     ) -> Json:
-        number = segment_id(value)
+        number = entry_segment(value)
         backhaul = self.backhaul.get(number) if isinstance(number, int) else None
         added = _added(items, self.template, paired, backhaul=backhaul)
         before: Json = {self.holder: [value]}

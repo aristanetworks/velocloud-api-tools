@@ -9,11 +9,12 @@ from typing import Final, cast
 from pyvelo.engine.annotations import InheritedItems, SharedAcross
 from pyvelo.engine.diff import Add, Edit, Set
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list, whole
+from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Field, schema_of
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.templates import PACKAGE
 
 TEMPLATE_FILE: Final = "new_segment_templates.json"
@@ -74,24 +75,11 @@ def shared_modules() -> tuple[str, ...]:
     return ()
 
 
-def segment_id(entry: Json) -> object | None:
-    """An entry's ``segmentId`` as the VCO's forms of a whole number read, or None."""
-    held = entry.get("segment") if is_dict(entry) else None
-    found = held.get("segmentId") if is_dict(held) else None
-    if isinstance(found, bool):
-        return found
-    if isinstance(found, float) and found.is_integer():
-        return int(found)
-    if isinstance(found, str) and _WHOLE_NUMBER.fullmatch(found):
-        return int(found)
-    return found
-
-
 def segment_numbers(data: Json) -> frozenset[int]:
     """The segment IDs a module's ``segments`` list holds."""
     held = data.get(SEGMENTS) if is_dict(data) else None
     entries = held if is_list(held) else []
-    return frozenset(n for e in entries if (n := whole(segment_id(e))) is not None)
+    return frozenset(n for e in entries if (n := entry_segment(e)) is not None)
 
 
 def _name(entry: dict[str, Json], number: int) -> str:
@@ -110,8 +98,8 @@ def _items(data: Json) -> list[Json] | None:
 def _held(data: Json) -> _Held:
     found: _Held = {}
     for entry in _items(data) or []:
-        number = segment_id(entry)
-        if is_dict(entry) and type(number) is int and number not in found:
+        number = entry_segment(entry)
+        if is_dict(entry) and number is not None and number not in found:
             found[number] = (_name(entry, number), entry)
     return found
 
@@ -158,7 +146,7 @@ def _completed(
     keys = ListKeys(place, items, scope)
     found: list[Set] = []
     for index, entry in enumerate(items):
-        if not is_dict(entry) or segment_id(entry) not in numbers:
+        if not is_dict(entry) or entry_segment(entry) not in numbers:
             continue
         at = place.path.child(keys.step(items, index))
         found.extend(
@@ -177,7 +165,7 @@ def _named(
     for index, entry in enumerate(items):
         held = entry.get("segment") if is_dict(entry) else None
         name = held.get("name") if is_dict(held) else None
-        if segment_id(entry) is None and isinstance(name, str) and name in known:
+        if entry_segment(entry) is None and isinstance(name, str) and name in known:
             number, descriptor = known[name]
             found.setdefault(number, (index, descriptor))
     return found
@@ -350,16 +338,16 @@ def inherited_segments(
     if not is_dict(edge) or not is_dict(profile) or items is None or held is None:
         return (), ()
     if any(
-        is_dict(e) and is_dict(e.get("segment")) and type(segment_id(e)) is not int
+        is_dict(e) and is_dict(e.get("segment")) and entry_segment(e) is None
         for e in items
     ):
         return (), ()
-    seen = {segment_id(entry) for entry in items}
+    seen = {entry_segment(entry) for entry in items}
     missing: list[Json] = []
     inherited: list[int] = []
     for entry in held:
-        number = segment_id(entry)
-        if type(number) is int and number not in inherited:
+        number = entry_segment(entry)
+        if number is not None and number not in inherited:
             inherited.append(number)
         if number is None or number in seen or not is_dict(entry):
             continue
