@@ -237,11 +237,8 @@ def test_a_guest_qos_route_action_on_a_wan_overlay_interface_is_refused() -> Non
     assert found.rule == "wan_overlay_interface_global_only"
 
 
-@pytest.mark.parametrize("segment", [0, -1])
-def test_a_port_forward_through_a_wan_overlay_interface_into_a_segment_is_accepted(
-    segment: int,
-) -> None:
-    units = _units(naming=False, overlay="AUTO_DISCOVERED", segment=segment)
+def _port_forward_refusals(overlay: str, segment: int) -> list[str]:
+    units = _units(naming=False, overlay=overlay, segment=segment)
     firewall: Json = {
         "segments": [firewall_entry(GLOBAL), firewall_entry(GUEST)],
         "inbound": [],
@@ -259,7 +256,21 @@ def test_a_port_forward_through_a_wan_overlay_interface_into_a_segment_is_accept
     units[FW] = Unit(FW, 2, 1, firewall, {})
     edits: Json = {FW: {"inbound": {"https": rule}}}
     plan = plan_configuration("edge", EDGE, units, edits, Facts(), Context())
-    assert refusals(plan.findings) == ()
+    return [f.rule for f in refusals(plan.findings)]
+
+
+@pytest.mark.parametrize("segment", [0, -1])
+def test_a_port_forward_through_a_wan_overlay_interface_into_a_segment_is_accepted(
+    segment: int,
+) -> None:
+    assert _port_forward_refusals("AUTO_DISCOVERED", segment) == []
+
+
+@pytest.mark.parametrize("segment", [0, -1])
+def test_a_port_forward_through_an_interface_without_overlay_into_a_segment_is_wrong_segment(  # noqa: E501 (a test's name)
+    segment: int,
+) -> None:
+    assert _port_forward_refusals("DISABLED", segment) == ["reference_wrong_segment"]
 
 
 def test_a_guest_rule_naming_a_disabled_wan_overlay_interface_is_wrong_segment() -> (
