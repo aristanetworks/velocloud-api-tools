@@ -828,6 +828,8 @@ def marks(
 @functools.cache
 def object_kinds_of(module: str) -> frozenset[str]:
     """The enterprise object kinds other than segments that *module* can name."""
+    if module not in MODULE_ROOTS:
+        return frozenset()
     found: set[str] = set()
 
     def collect(node: Node) -> bool:

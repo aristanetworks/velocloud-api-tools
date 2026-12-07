@@ -1600,3 +1600,17 @@ async def test_an_enterprise_save_without_objects_still_checks_object_references
     assert found.data == {"requires": [f"security_objects.service_group[{BOGUS}]"]}
     assert planned.plan.rounds == ()
     assert planned.objects.stored is None
+
+
+@pytest.mark.parametrize("objects", [None, {}], ids=["without", "with"])
+async def test_a_misspelled_module_is_refused_as_unknown(objects: Json | None) -> None:
+    client = enterprise_client((P1, "P1"))
+    planned = await plan_enterprise_save(
+        client,
+        None,
+        objects=objects,
+        configurations={ModuleTarget(profile_id=P1): {"Firewall": {}}},
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert (found.rule, dict(found.data)) == ("unknown_module", {"module": "Firewall"})
+    assert planned.plan.rounds == ()

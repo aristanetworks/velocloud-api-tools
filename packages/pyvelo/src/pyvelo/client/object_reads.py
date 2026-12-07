@@ -32,7 +32,6 @@ from pyvelo.engine.creates import CreateKind
 from pyvelo.engine.json import Json
 from pyvelo.engine.objects import OBJECT_KINDS, holds, kinds_to_read
 from pyvelo.engine.requires import StoredRows
-from pyvelo.engine.schema import MODULE_ROOTS
 
 
 def _enterprise(enterprise_id: int | None) -> int | MISSING:
@@ -216,9 +215,7 @@ async def read_referenced(
     held: StoredRows | None = None,
 ) -> StoredRows | None:
     """*held* with the rows of each further object group kind *modules* can name."""
-    kinds = kinds_to_read(
-        modules=(m for m in modules if m in MODULE_ROOTS), writable=False
-    )
+    kinds = kinds_to_read(modules=modules, writable=False)
     unread = {
         kind
         for kind in kinds - (held or {}).keys()
