@@ -148,7 +148,12 @@ def _segment_number(entry: Json) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
-type _Key = KeyValue | int
+@dataclass(frozen=True, slots=True)
+class _Unkeyed:
+    index: int
+
+
+type _Key = KeyValue | _Unkeyed
 type _Occurrence = tuple[_Key, int]
 
 
@@ -159,7 +164,7 @@ def _keyed(
     repeated: Counter[_Key] = Counter()
     for index, item in enumerate(items):
         key = key_of(place, item, scope)
-        held = index if key is None else key
+        held = _Unkeyed(index) if key is None else key
         if (held, 0) in found:
             repeated[held] += 1
             if not keep_repeats:
@@ -178,6 +183,8 @@ def _template_items(module: str | None, wire: str) -> tuple[Json, ...]:
 
 
 def _key_json(key: _Key) -> Json:
+    if isinstance(key, _Unkeyed):
+        return key.index
     return key_text(key) if isinstance(key, str | tuple) else key
 
 

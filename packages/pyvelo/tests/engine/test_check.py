@@ -1,12 +1,14 @@
 import copy
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pytest
+from pydantic import MISSING, Discriminator
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
 from pyvelo.engine import pairing
+from pyvelo.engine.annotations import ServerOwned
 from pyvelo.engine.check import Checked, check, redo
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
@@ -134,6 +136,40 @@ def test_a_field_the_vco_readds_is_left_out() -> None:
     assert found.left_out == edits
     assert found.lost == ()
     assert found.server == ()
+
+
+class _KindA(VcoModel):
+    kind: Literal["a"] = "a"
+    stamp: Annotated[str, ServerOwned()] = ""
+
+
+class _KindB(VcoModel):
+    kind: Literal["b"] = "b"
+
+
+class _Kinded(VcoModel):
+    item: Annotated[_KindA | _KindB, Discriminator("kind")] | MISSING = MISSING
+
+
+def test_an_owned_edit_the_vco_stored_under_a_value_of_no_known_kind_is_held() -> None:
+    root, scope = schema_of(_Kinded), Scope()
+    before: Json = {"item": {"kind": "a", "stamp": "s0"}}
+    sent: Json = {"item": {"kind": "a", "stamp": "s1"}}
+    stored: Json = {"item": {"kind": "c", "stamp": "s1"}}
+    edits = diff(root, before, sent, scope, "exact")
+    assert [type(e) for e in edits] == [Set]
+    assert check(root, edits, sent, stored, scope) == Checked(
+        held=edits, left_out=(), lost=(), server=()
+    )
+
+
+def test_an_owned_edit_the_vco_stored_differently_under_no_known_kind_is_lost() -> None:
+    root, scope = schema_of(_Kinded), Scope()
+    before: Json = {"item": {"kind": "a", "stamp": "s0"}}
+    sent: Json = {"item": {"kind": "a", "stamp": "s1"}}
+    stored: Json = {"item": {"kind": "c", "stamp": "s9"}}
+    edits = diff(root, before, sent, scope, "exact")
+    assert check(root, edits, sent, stored, scope).lost == edits
 
 
 def test_a_default_the_vco_readds_where_the_write_had_none_is_no_server_change() -> (
