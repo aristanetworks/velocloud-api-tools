@@ -1,18 +1,21 @@
-from typing import Annotated
+import copy
+from typing import Annotated, Any
 
 import pytest
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
+from pyvelo.engine import pairing
 from pyvelo.engine.check import Checked, check, redo
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
-from pyvelo.engine.schema import schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.secrets import MASK
+from segment_helpers import GLOBAL, qos_entry, qos_rule
 
 from .document_support import (
     EDGE_FW,
@@ -634,3 +637,32 @@ def test_a_dropped_add_of_a_rule_given_another_id_beside_its_namesake_is_lost() 
     found = check(QOS, edits, sent, stored, PROFILE_QOS)
     assert found.held == ()
     assert found.lost == edits
+
+
+def _key_reads(monkeypatch: pytest.MonkeyPatch, count: int) -> int:
+    root, scope = schema_of(MODULE_ROOTS["QOS"]), Scope("profile", "QOS")
+    segment = qos_entry(GLOBAL)
+    segment["rules"] = [qos_rule(i) for i in range(count)]
+    before: Json = {"segments": [segment]}
+    sent: Any = copy.deepcopy(before)
+    for rule in sent["segments"][0]["rules"]:
+        rule["match"]["dscp"] = 7
+    edits = diff(root, before, sent, scope)
+    calls = [0]
+    original = pairing.key_of
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pairing, "key_of", counted)
+    check(root, edits, sent, sent, scope)
+    monkeypatch.setattr(pairing, "key_of", original)
+    return calls[0]
+
+
+def test_checking_a_save_reads_keys_in_proportion_to_its_rules(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small, large = _key_reads(monkeypatch, 100), _key_reads(monkeypatch, 200)
+    assert large <= 2.3 * small

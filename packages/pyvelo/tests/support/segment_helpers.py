@@ -71,6 +71,13 @@ def descriptor(segment: Segment) -> dict[str, Any]:
     }
 
 
+def qos_rule(index: int) -> dict[str, Any]:
+    rule = segment_template("QOS")["rules"][0]
+    rule["name"] = f"rule-{index}"
+    rule["ruleLogicalId"] = f"{index:08d}-0000-4000-8000-000000000000"
+    return rule
+
+
 def qos_entry(
     segment: Segment,
     *,
