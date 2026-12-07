@@ -6,6 +6,7 @@ from pyvelo.engine.segment_ids import (
     UNBOUND,
     SegmentOf,
     entry_segment,
+    global_if_unbound,
     has_wan_overlay,
     interface_segment,
     segment_of,
@@ -54,6 +55,16 @@ def test_an_interface_segment_folds_unbound_and_missing_to_global() -> None:
     assert interface_segment({}) == 0
     assert interface_segment({"segmentId": "2"}) == 2
     assert interface_segment({"segmentId": True}) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(-1, 0), ("-1", 0), (-1.0, 0), (0, 0), ("2", 2), (-2, None), ("x", None)],
+)
+def test_global_if_unbound_folds_only_unbound_to_global(
+    value: Json, expected: int | None
+) -> None:
+    assert global_if_unbound(value) == expected
 
 
 def test_a_segment_entry_is_never_unbound() -> None:

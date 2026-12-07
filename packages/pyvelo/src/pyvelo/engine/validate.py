@@ -65,7 +65,12 @@ from pyvelo.engine.schema import (
     required_items_below,
     schema_of,
 )
-from pyvelo.engine.segment_ids import UNBOUND, Unbound, entry_segment, segment_value
+from pyvelo.engine.segment_ids import (
+    UNBOUND,
+    entry_segment,
+    global_if_unbound,
+    segment_value,
+)
 from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, template_entry
 from pyvelo.engine.text import KeyValue, key_text
 
@@ -256,11 +261,6 @@ class _Within:
     holders: tuple[dict[str, Json], ...] = ()
 
 
-def _segment_of(value: Json) -> int | None:
-    found = segment_value(value)
-    return 0 if isinstance(found, Unbound) else found
-
-
 def _held_at(key: str, within: _Within) -> Json | Absent:
     return next((h[key] for h in reversed(within.holders) if key in h), ABSENT)
 
@@ -269,7 +269,7 @@ def _segment_at(key: str, within: _Within) -> int | None:
     held = _held_at(key, within)
     if isinstance(held, Absent):
         return 0 if within.segment is None else within.segment
-    return _segment_of(held)
+    return global_if_unbound(held)
 
 
 def _number(value: Json | Absent) -> int | None:

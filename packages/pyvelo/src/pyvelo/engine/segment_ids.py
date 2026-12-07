@@ -44,9 +44,15 @@ def segment_of(holder: Json, default: SegmentOf = None) -> SegmentOf:
     return segment_value(holder[SEGMENT_ID])
 
 
-def interface_segment(row: Json) -> int | None:
-    segment = segment_of(row, UNBOUND)
+def global_if_unbound(value: Json) -> int | None:
+    segment = segment_value(value)
     return 0 if isinstance(segment, Unbound) else segment
+
+
+def interface_segment(row: Json) -> int | None:
+    if not is_dict(row) or SEGMENT_ID not in row:
+        return 0
+    return global_if_unbound(row[SEGMENT_ID])
 
 
 def entry_segment(entry: Json) -> int | None:
