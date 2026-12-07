@@ -2,6 +2,7 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
+from pyvelo.engine.effective_comparison import project
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
@@ -1486,3 +1487,22 @@ def test_an_edge_segment_with_a_text_id_pairs_with_the_profile_entry() -> None:
     assert {k: v for k, v in text.items() if k != "segment"} == {
         k: v for k, v in number.items() if k != "segment"
     }
+
+
+def _vlan_for(number: Json, binding: Json) -> Json:
+    metadata: dict[str, Json] = {"segmentId": number}
+    seen: dict[str, Json] = {"segments": [{"segment": metadata}]}
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": [{"data": {"segmentId": binding, "serviceVlan": 7}}]
+    }
+    project(seen, {}, None, refs, {}, merged=True, country=None)
+    return metadata.get("serviceVlan")
+
+
+def test_an_invalid_segment_number_does_not_pick_up_an_unrelated_binding() -> None:
+    assert _vlan_for("x", "y") is None
+    assert _vlan_for("x", "x") == 7
+
+
+def test_a_text_segment_number_matches_a_binding_at_that_number() -> None:
+    assert _vlan_for("1", 1) == 7

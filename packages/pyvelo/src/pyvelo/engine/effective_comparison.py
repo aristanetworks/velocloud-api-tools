@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from pyvelo.engine.json import Json, is_dict, is_list, same_json
+from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.segment_ids import segment_of
 
 _DNS = "deviceSettings:dns:"
@@ -127,6 +127,16 @@ def _auth(
             auth.update(_service(row))
 
 
+def _same_segment(left: Json, right: Json) -> bool:
+    found, other = segment_of(left), segment_of(right)
+    if isinstance(found, int) and isinstance(other, int):
+        return found == other
+    return same_json(
+        left.get("segmentId", ABSENT) if is_dict(left) else ABSENT,
+        right.get("segmentId", ABSENT) if is_dict(right) else ABSENT,
+    )
+
+
 def _segment_bindings(
     edge: Mapping[str, Json], profile: Mapping[str, Json]
 ) -> list[dict[str, Json]]:
@@ -174,15 +184,14 @@ def _expand_segments(
 
     for segment in _objects(service_targets):
         metadata = _metadata(segment)
-        number = segment_of(metadata)
         if merged and bindings and metadata:
             binding = next(
-                (row for row in bindings if segment_of(_data(row)) == number),
+                (row for row in bindings if _same_segment(_data(row), metadata)),
                 {},
             )
             metadata["serviceVlan"] = _data(binding).get("serviceVlan")
         own = next(
-            (row for row in own_segments if segment_of(_metadata(row)) == number),
+            (row for row in own_segments if _same_segment(_metadata(row), metadata)),
             {},
         )
         if merged:
