@@ -2728,7 +2728,11 @@ def read_added(
     scope = ctx.scope
     prof = layers.profile_counterpart(here, profile, AtStep(0), item, scope)
     given = parse_value(at, item, scope)
-    return Reader(ctx).built(at, given, prof, step_text(step), whole=False)
+    reader = Reader(ctx)
+    value = reader.built(at, given, prof, step_text(step), whole=False)
+    refuse_generated(at, value)
+    reader.refuse_unrecorded(here, at.path, value)
+    return value
 
 
 def read_field(  # noqa: PLR0913 (the field's place, statement, values and context)
