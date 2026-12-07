@@ -20,15 +20,18 @@ RULE: Final = {
 }
 
 
-def _units(*, naming: bool) -> dict[str, Unit]:
+def _units(
+    *, naming: bool, overlay: str | None = None, segment: int = 0
+) -> dict[str, Unit]:
     global_rules = firewall_entry(GLOBAL)
     guest_rules = firewall_entry(GUEST)
     if naming:
         guest_rules["outbound"] = [RULE, *guest_rules["outbound"]]
+    row: dict[str, Json] = {"name": "GE1", "segmentId": segment}
+    if overlay is not None:
+        row["wanOverlay"] = overlay
     settings: Json = {
-        "routedInterfaces": [
-            {"name": "GE1", "segmentId": GLOBAL[0], "wanOverlay": "AUTO_DISCOVERED"}
-        ],
+        "routedInterfaces": [row],
         "segments": [{"segment": descriptor(GLOBAL)}, {"segment": descriptor(GUEST)}],
     }
     return {
@@ -48,21 +51,45 @@ def _add_rule() -> Json:
 
 def test_a_rule_naming_an_interface_on_a_different_segment_is_refused() -> None:
     plan = plan_configuration(
-        "edge", EDGE, _units(naming=False), {FW: _add_rule()}, Facts(), Context()
+        "edge",
+        EDGE,
+        _units(naming=False, overlay="AUTO_DISCOVERED"),
+        {FW: _add_rule()},
+        Facts(),
+        Context(),
     )
     (found,) = refusals(plan.findings)
     assert found.rule == "reference_wrong_segment"
     assert found.data["segment"] == GUEST[0]
 
 
+def test_a_guest_rule_naming_an_unbound_interface_without_overlay_is_wrong_segment() -> (  # noqa: E501 (a test's name)
+    None
+):
+    units = _units(naming=False, overlay="DISABLED", segment=-1)
+    plan = plan_configuration(
+        "edge", EDGE, units, {FW: _add_rule()}, Facts(), Context()
+    )
+    (found,) = refusals(plan.findings)
+    assert found.rule == "reference_wrong_segment"
+    assert found.data["interface_segments"] == [0]
+
+
 def test_a_stored_cross_segment_selector_is_a_warning() -> None:
-    plan = plan_configuration("edge", EDGE, _units(naming=True), {}, Facts(), Context())
+    plan = plan_configuration(
+        "edge",
+        EDGE,
+        _units(naming=True, overlay="AUTO_DISCOVERED"),
+        {},
+        Facts(),
+        Context(),
+    )
     (found,) = (f for f in plan.findings if f.rule == "reference_wrong_segment")
     assert found.severity == "warning"
 
 
 def test_a_profile_rule_is_judged_per_loaded_edge() -> None:
-    units = _units(naming=False)
+    units = _units(naming=False, overlay="AUTO_DISCOVERED")
     profile_data: Json = {
         "segments": [{"segment": descriptor(GLOBAL)}, {"segment": descriptor(GUEST)}],
         "models": {
@@ -99,7 +126,7 @@ def test_a_profile_rule_is_judged_per_loaded_edge() -> None:
 
 
 def test_moving_a_profile_port_to_another_segment_refuses_the_edge_rule() -> None:
-    units = _units(naming=True)
+    units = _units(naming=True, overlay="AUTO_DISCOVERED")
     settings: Json = {
         "segments": [{"segment": descriptor(GLOBAL)}, {"segment": descriptor(GUEST)}],
         "models": {

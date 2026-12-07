@@ -5,6 +5,7 @@ from typing import Final
 
 from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.segment_ids import interface_segment
 from pyvelo.engine.validate import PORT, Sets
 
 MODELS: Final = "models"
@@ -86,8 +87,8 @@ def _rows(data: Json, key: str) -> list[dict[str, Json]]:
 def _segment_ids(rows: list[dict[str, Json]], key: str) -> dict[str | int, set[int]]:
     found: dict[str | int, set[int]] = {}
     for row in rows:
-        name, segment = row.get(key), row.get("segmentId", 0)
-        if isinstance(name, (str, int)) and type(segment) is int and segment >= 0:
+        name, segment = row.get(key), interface_segment(row)
+        if isinstance(name, (str, int)) and segment is not None:
             found.setdefault(name, set()).add(segment)
     return found
 

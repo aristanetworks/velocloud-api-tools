@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Final
 
 import pytest
@@ -299,3 +299,102 @@ def test_an_ipv6_ospf_area_is_read_from_the_profiles_v6_detail(
         "edge", EDGE, _units(settings), {}, Facts(), Context(), profile={DS: profile}
     )
     assert ("ospf_area_known" in {f.rule for f in plan.findings}) is broken
+
+
+def _global_ospf_plan(
+    ospf: Json, edits: Mapping[str, Json], segment: int | None = None
+) -> Plan:
+    metadata: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    profile: Json = {
+        "segments": [
+            {"segment": metadata, "ospf": {"enabled": True, "areas": [{"id": 1}]}}
+        ]
+    }
+    settings: Json = {
+        "segments": [{"segment": metadata, "ospf": {"enabled": True}}],
+        "routedInterfaces": [
+            _routed(override=True, ospf=ospf)
+            if segment is None
+            else _routed(override=True, ospf=ospf, segmentId=segment)
+        ],
+    }
+    return plan_configuration(
+        "edge", EDGE, _units(settings), edits, Facts(), Context(), profile={DS: profile}
+    )
+
+
+@pytest.mark.parametrize(("area", "broken"), [(1, False), (2, True)])
+def test_an_unbound_parent_uses_the_global_segments_ospf_areas(
+    area: int, *, broken: bool
+) -> None:
+    plan = _global_ospf_plan({"enabled": True, "area": [area]}, {}, -1)
+    found = [f for f in plan.findings if f.rule == "ospf_area_known"]
+    assert bool(found) is broken
+    if broken:
+        (finding,) = found
+        assert finding.data["segment"] == 0
+        assert "segmentId -1" in str(finding.data["why"])
+
+
+def test_a_missing_routed_segment_id_reads_as_the_global_segment() -> None:
+    edits: Mapping[str, Json] = {
+        DS: {"routed_interfaces": {"GE1": {"ospf": {"enabled": True, "area": [1]}}}}
+    }
+    plan = _global_ospf_plan({"enabled": False, "area": [1]}, edits)
+    assert "ospf_area_known" not in {f.rule for f in plan.findings}
+
+
+def test_single_hop_bfd_on_an_unbound_parents_address_is_global() -> None:
+    settings: Json = {
+        "routedInterfaces": [
+            _routed(segmentId=-1, addressing={"cidrIp": "192.0.2.1", "cidrPrefix": 24})
+        ],
+        "segments": [
+            {
+                "segment": {"segmentId": 0},
+                "bfd": {
+                    "enabled": True,
+                    "rules": [
+                        {
+                            "localAddress": "192.0.2.1",
+                            "peerAddress": "192.0.2.8",
+                            "multiHop": False,
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    assert "bfd_local_address_owned" not in _composed_findings(settings)
+
+
+def test_an_unknown_area_on_an_unbound_parent_names_the_global_segment() -> None:
+    def segment(number: int, name: str, area: int) -> Json:
+        return {
+            "segment": {"segmentId": number, "name": name, "type": "REGULAR"},
+            "ospf": {"enabled": True, "areas": [{"id": area, "name": f"a{area}"}]},
+        }
+
+    row: Json = {
+        "name": "GE1",
+        "wanOverlay": "AUTO_DISCOVERED",
+        "segmentId": -1,
+        "ospf": {"enabled": True, "area": [1]},
+    }
+    settings: Json = {
+        "segments": [segment(0, "Global Segment", 1), segment(2, "Guest", 2)],
+        "models": {"edge6X0": {"routedInterfaces": [row]}},
+    }
+    edits: Json = {
+        DS: {
+            "models": {
+                "edge6X0": {"routed_interfaces": {"GE1": {"ospf": {"area": [2]}}}}
+            }
+        }
+    }
+    plan = plan_configuration(
+        "profile", PROFILE, _units(settings), edits, Facts(), Context()
+    )
+    (found,) = (f for f in plan.findings if f.rule == "reference_unknown")
+    assert "global segment" in str(found.data["why"])
+    assert "segmentId -1" in str(found.data["why"])

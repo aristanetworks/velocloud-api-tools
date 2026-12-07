@@ -65,7 +65,7 @@ from pyvelo.engine.schema import (
     required_items_below,
     schema_of,
 )
-from pyvelo.engine.segment_ids import entry_segment
+from pyvelo.engine.segment_ids import UNBOUND, Unbound, entry_segment, segment_value
 from pyvelo.engine.segments import SEGMENTS, TEMPLATE_KEYS, template_entry
 from pyvelo.engine.text import KeyValue, key_text
 
@@ -233,6 +233,7 @@ class _Pending:
     value: Json
     segment: int | None
     in_use: bool = True
+    unbound: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,14 +243,16 @@ class _Within:
 
 
 def _segment_of(value: Json) -> int | None:
-    found = _member(value)
-    if not isinstance(found, int):
-        return None
-    return 0 if found == -1 else found
+    found = segment_value(value)
+    return 0 if isinstance(found, Unbound) else found
+
+
+def _held_at(key: str, within: _Within) -> Json | Absent:
+    return next((h[key] for h in reversed(within.holders) if key in h), ABSENT)
 
 
 def _segment_at(key: str, within: _Within) -> int | None:
-    held = next((h[key] for h in reversed(within.holders) if key in h), ABSENT)
+    held = _held_at(key, within)
     if isinstance(held, Absent):
         return 0 if within.segment is None else within.segment
     return _segment_of(held)
@@ -724,12 +727,15 @@ class _Walk:
         within: _Within,
     ) -> None:
         segment = within.segment
+        unbound = False
         if (
             refers.scope == "segment" or refers.per_segment
         ) and refers.segment_at is not None:
             segment = _segment_at(refers.segment_at, within)
             if segment is None:
                 return
+            bound = _held_at(refers.segment_at, within)
+            unbound = not isinstance(bound, Absent) and segment_value(bound) is UNBOUND
         chosen = variant(place, held)
         if is_list(held) and chosen is not None and isinstance(chosen.node, List):
             keyed = _Keyed(chosen, held, self.scope)
@@ -745,7 +751,14 @@ class _Walk:
         beside = _beside(refers, within)
         in_use = not self.unused
         self.pending.extend(
-            _Pending(at, refers, _paired(refers, value, beside), segment, in_use=in_use)
+            _Pending(
+                at,
+                refers,
+                _paired(refers, value, beside),
+                segment,
+                in_use=in_use,
+                unbound=unbound,
+            )
             for at, value in values
             if value is not None and value not in refers.none
         )
@@ -1028,6 +1041,11 @@ class _Walk:
                         f"{pending.value} is a member of {lag}, and the VCO does not "
                         "match a rule naming a port inside a LAG; name "
                         f"{lag} instead"
+                    )
+                elif refers.scope == "segment" and pending.unbound:
+                    data["why"] = (
+                        f"{pending.value} is not a {refers.set} of the global "
+                        "segment, which a row with segmentId -1 uses."
                     )
                 self.found.append(
                     Violation(
