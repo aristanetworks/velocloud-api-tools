@@ -21,6 +21,7 @@ from pyvelo.client.object_reads import (
 from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetConfiguration
+from pyvelo.config.registry import seed_object_groups
 from pyvelo.config.resolver import ResolverContext, ResolverRegistry
 from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.license import LicenseResolver
@@ -201,22 +202,22 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
         licenses=creates is not None and _edges_named(creates),
     )
     ctx = Context(names=registry, route_services=facts, secrets=run)
-    stored = (
+    rows = (
         None
         if objects is None
-        else stored_objects(
-            await read_objects(
-                client,
-                enterprise_id,
-                kinds_to_read(objects, before, modules=_modules(configurations)),
-            )
+        else await read_objects(
+            client,
+            enterprise_id,
+            kinds_to_read(objects, before, modules=_modules(configurations)),
         )
     )
+    stored = None if rows is None else stored_objects(rows)
     references = (
         await read_referenced(client, enterprise_id, _modules(configurations))
-        if objects is None
+        if rows is None
         else None
     )
+    seed_object_groups(registry, rows or references or {})
     create_plan = None
     if creates is not None:
         create_plan, held = await _plan_creates(client, enterprise_id, creates, ctx)

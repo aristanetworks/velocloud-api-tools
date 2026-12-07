@@ -14,6 +14,7 @@ from pyvelo.config.resolvers.address_group import AddressGroupResolver
 from pyvelo.config.resolvers.application import ApplicationResolver
 from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.resolvers.network_service import NetworkServiceResolver
+from pyvelo.config.resolvers.object_group import ObjectGroupResolver
 from pyvelo.config.resolvers.security_object import (
     IdpsResolver,
     MaliciousIpFilteringResolver,
@@ -43,6 +44,8 @@ from pyvelo.engine.facts import (
     SegmentFact,
     ServiceFact,
 )
+from pyvelo.engine.objects import OBJECT_KINDS
+from pyvelo.engine.requires import StoredRows
 
 IDENTITIES: Final[tuple[type, ...]] = (
     SegmentIdentity,
@@ -103,6 +106,23 @@ async def load_identity(registry: ResolverRegistry, identity: type) -> None:
     if context is None or resolver is None:
         raise LookupError(f"no {identity.__name__} resolver to load")
     await resolver.load(context)
+
+
+def seed_object_groups(registry: ResolverRegistry, rows: StoredRows) -> None:
+    """Load each unloaded object group resolver whose listing *rows* already hold."""
+    listed = {
+        OBJECT_KINDS[kind].type_text: held
+        for kind, held in rows.items()
+        if OBJECT_KINDS[kind].family == "object_group"
+    }
+    for identity in IDENTITIES:
+        resolver = registry.resolver_for(identity)
+        if (
+            isinstance(resolver, ObjectGroupResolver)
+            and not resolver.loaded
+            and (held := listed.get(resolver.type_text)) is not None
+        ):
+            resolver.seed(held)
 
 
 def facts_of(registry: ResolverRegistry, hubs: HubServiceTable) -> Facts:

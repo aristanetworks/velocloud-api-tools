@@ -47,6 +47,7 @@ from pyvelo.config.registry import (
     identity_named,
     load_identity,
     registry_for,
+    seed_object_groups,
 )
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.layers import Edge, Profile
@@ -478,6 +479,7 @@ async def with_documents(  # noqa: PLR0913 (the documents and how they are read)
         if references
         else loaded.objects
     )
+    seed_object_groups(loaded.names, objects or {})
     loaded = replace(
         loaded,
         settings=(_settings_key(documents, before, resets, enforce=enforce), row),
