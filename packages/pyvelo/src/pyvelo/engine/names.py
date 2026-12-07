@@ -12,10 +12,15 @@ from pyvelo.engine.schema import (
     AddressGroupIdentity,
     Field,
     HubIdentity,
+    IdpsIdentity,
+    MaliciousIpFilteringIdentity,
     Object,
     Scalar,
+    SecurityServiceGroupIdentity,
     SegmentIdentity,
     ServiceGroupIdentity,
+    UrlCategoryFilteringIdentity,
+    UrlReputationFilteringIdentity,
 )
 
 NAME_ANNOTATIONS: Final = (Names,)
@@ -24,6 +29,11 @@ _NAMED_KINDS: Final[Mapping[type, str]] = MappingProxyType(
         AddressGroupIdentity: "object_groups.address",
         ServiceGroupIdentity: "object_groups.port",
         SegmentIdentity: "segments",
+        SecurityServiceGroupIdentity: "security_objects.service_group",
+        IdpsIdentity: "security_objects.idps",
+        UrlCategoryFilteringIdentity: "security_objects.url_category_filtering",
+        UrlReputationFilteringIdentity: "security_objects.url_reputation_filtering",
+        MaliciousIpFilteringIdentity: "security_objects.malicious_ip_filtering",
     }
 )
 
