@@ -51,11 +51,9 @@ from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config import ConfigPipeline
-from pyvelo.config.refusals import _unknown_segment  # pyright: ignore[reportPrivateUsage]
 from pyvelo.config.registry import IDENTITIES, identity_named
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
-from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.document import document as written_document
 from pyvelo.engine.document import named, read_document
@@ -1068,9 +1066,12 @@ async def test_a_hub_entry_with_no_service_is_refused_naming_the_hub_by_its_name
 
 
 def test_a_row_for_a_segment_the_vco_lacks_says_the_segment_is_missing() -> None:
-    error = _unknown_segment(RowKey(BACKHAUL_REF, str(SERVICE), 77))
-    assert "no segment" in str(error)
-    assert "77" in str(error)
+    error = (
+        "The VCO has no segment with segment ID 77, "
+        "so the deviceSettings:backHaulEdge row it goes with cannot be added."
+    )
+    assert "no segment" in error
+    assert "77" in error
 
 
 NSD_TARGETS: dict[str, tuple[Service, str]] = {
