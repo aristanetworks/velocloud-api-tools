@@ -2,7 +2,7 @@ import dataclasses
 import functools
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Self
@@ -117,6 +117,7 @@ class RowsPlanned:
     removed: frozenset[RowKey]
     findings: tuple[Note, ...]
     refused: tuple[Finding, ...] = ()
+    kept: frozenset[RowKey] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,7 +708,7 @@ def plan_rows(  # noqa: PLR0913 (the two values, the rows read, how a row is key
             _another_kind(root, payload, layer) - _another_kind(root, read, layer)
         )
     )
-    return RowsPlanned(added, removed, findings, refused)
+    return RowsPlanned(added, removed, findings, refused, before - removed)
 
 
 def rows_sent(
@@ -744,6 +745,15 @@ def rows_sent(
             sent[key.ref] = [*_rows(sent.get(key.ref)), row]
             present.add(key)
     return RowsSent(sent, tuple(dropped), tuple(built))
+
+
+def stored_referents(keys: Iterable[RowKey], facts: Facts) -> tuple[Finding, ...]:
+    """A warning for each stored row key whose referent the facts lack."""
+    return tuple(
+        dataclasses.replace(found, severity="warning")
+        for key in sorted(keys)
+        if isinstance(found := new_row(key, None, None, facts), Finding)
+    )
 
 
 def _refused(rule: str, data: dict[str, Json]) -> Finding:

@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
+import pytest
 from hub_helpers import HUB_A, ds_with_vpn
 from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.contracts import RowIds, plan_row
@@ -10,6 +11,7 @@ from pyvelo.engine.derive import client_refs
 from pyvelo.engine.diff import Add, Edit, Remove, diff
 from pyvelo.engine.emit import emit
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import EditJob, Pointer, root_of, scope_of
 from pyvelo.engine.json import Json
 from pyvelo.engine.objects import (
@@ -406,6 +408,66 @@ def test_the_three_rows_are_declared_and_a_new_service_plans_its_row() -> None:
     assert {(f.rule, f.data["ref"]) for f in planned.findings} == {
         ("unknown_referent", "deviceSettings:segment:netflowFilters")
     }
+
+
+def _stored_ref(ref: str, object_id: int, logical_id: str) -> Json:
+    return {
+        "configurationId": PROFILE,
+        "moduleId": 10,
+        "enterpriseObjectId": object_id,
+        "ref": ref,
+        "segmentObjectId": GLOBAL[3],
+        "logicalId": logical_id,
+    }
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_stored_row_naming_a_missing_service_is_a_warning(*, edited: bool) -> None:
+    raw: dict[str, Any] = {"segments": [ds_entry(GLOBAL)]}
+    raw["segments"][0]["netflow"] = {
+        "enabled": True,
+        "collectors": [
+            {
+                "logicalId": FLOWS,
+                "name": "Flows",
+                "type": "netflowCollector",
+                "filterList": [
+                    {"logicalId": FILTER, "name": "F", "type": "netflowFilter"}
+                ],
+                "allowAllSegment": False,
+            }
+        ],
+    }
+    document: dict[str, Any] = copy.deepcopy(raw)
+    if edited:
+        document["segments"][0]["netflow"]["enabled"] = False
+    collectors = "deviceSettings:segment:netflowCollectors"
+    filters = "deviceSettings:segment:netflowFilters"
+    refs: dict[str, Json] = {
+        "deviceSettings:segment": [
+            {
+                "enterpriseObjectId": GLOBAL[3],
+                "logicalId": GLOBAL[2],
+                "data": {"segmentId": GLOBAL[0]},
+            }
+        ],
+        collectors: [_stored_ref(collectors, 61, FLOWS)],
+        filters: [_stored_ref(filters, 999, FILTER)],
+    }
+    planned = plan_row(
+        "deviceSettings",
+        raw,
+        document,
+        Context(scope=Scope("profile", "deviceSettings")),
+        refs=refs,
+        facts=FACTS,
+        send_refs=True,
+        ids=RowIds(PROFILE, 10),
+    )
+    assert [(f.rule, f.severity, f.data["ref"]) for f in planned.findings] == [
+        ("unknown_referent", "warning", filters)
+    ]
+    assert refusals(planned.findings) == ()
 
 
 def test_a_prefix_tag_is_declared_but_plans_no_row() -> None:

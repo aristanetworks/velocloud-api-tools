@@ -14,6 +14,7 @@ from pyvelo.engine.derive import (
     plan_rows,
     repeated_keys,
     rows_sent,
+    stored_referents,
     with_row_values,
     without_row_values,
 )
@@ -213,9 +214,11 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
     if facts is not None and ids is not None and edits:
         send = send_refs and _with_segments(payload)
         sent = _sent_rows(rows, rows_read, keyed, facts, ids, send=send)
+    stored = () if facts is None else stored_referents(rows.kept, facts)
     findings = (
         *(of_note(UNIT, note) for note in (*reading.notes, *rows.findings)),
         *rows.refused,
+        *stored,
         *(_repeated(key) for key in repeated),
         *sent.refused,
     )
