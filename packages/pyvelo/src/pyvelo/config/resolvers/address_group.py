@@ -5,8 +5,7 @@ Resolution is via the VCO API.
 
 from typing import override
 
-from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.client.schemas.enterprise import GetObjectGroups
+from pyvelo.client.schemas.enterprise import GetAddressObjectGroups
 from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     AddressGroupId,
@@ -46,7 +45,7 @@ class AddressGroupResolver(BaseResolver[AddressGroupIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        request = GetObjectGroups(type_=ObjectGroupType.ADDRESS_GROUP)
+        request = GetAddressObjectGroups()
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 

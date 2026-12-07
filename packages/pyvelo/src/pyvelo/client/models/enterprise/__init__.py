@@ -20,9 +20,15 @@ from .object_group import (
     AddressGroupEntry,
     DomainAddressEntry,
     IcmpPortEntry,
+    IdpsConfiguration,
     IpAddressEntry,
+    MaliciousIpFilteringConfiguration,
     PortGroupEntry,
+    SecurityServiceGroupConfiguration,
+    SecurityServiceGroupRef,
     TcpUdpPortEntry,
+    UrlCategoryFilteringConfiguration,
+    UrlReputationFilteringConfiguration,
 )
 from .rows import (
     AddressGroupRow,
@@ -117,6 +123,12 @@ __all__ = [  # noqa: RUF022
     "PortGroupEntry",
     "TcpUdpPortEntry",
     "IcmpPortEntry",
+    "IdpsConfiguration",
+    "UrlCategoryFilteringConfiguration",
+    "UrlReputationFilteringConfiguration",
+    "MaliciousIpFilteringConfiguration",
+    "SecurityServiceGroupRef",
+    "SecurityServiceGroupConfiguration",
     # Service data models
     "RadiusServer",
     "RadiusAttributeModel",

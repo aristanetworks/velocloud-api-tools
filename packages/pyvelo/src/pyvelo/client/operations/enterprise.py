@@ -7,7 +7,7 @@ properties, alerts, routes and users, the hub roles of a cluster, and
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol, overload
 
 from pydantic import MISSING, RootModel
 
@@ -28,10 +28,12 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.client.schemas.enterprise import (
+    AddressObjectGroup,
     AnyEnterpriseService,
     AnyObjectGroup,
     AuthMigrationStatusResult,
     CustomApp,
+    CustomAppObjectGroup,
     DecodedKey,
     DecodeEnterpriseKey,
     DeleteEnterpriseNetworkSegment,
@@ -66,7 +68,9 @@ from pyvelo.client.schemas.enterprise import (
     EnterprisesWithPropertyResult,
     EnterpriseUseNsdPolicyResult,
     EnterpriseUser,
+    GetAddressObjectGroups,
     GetAuthMigrationStatus,
+    GetCustomAppObjectGroups,
     GetEnterprise,
     GetEnterpriseAddresses,
     GetEnterpriseAlertConfigurations,
@@ -98,16 +102,29 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterprisesWithProperty,
     GetEnterpriseUseNsdPolicy,
     GetEnterpriseUsers,
+    GetIdpsObjectGroups,
+    GetMaliciousIpFilteringObjectGroups,
     GetNsdConfiguration,
     GetObjectGroups,
+    GetPortObjectGroups,
+    GetSecurityServiceGroupObjectGroups,
+    GetUrlCategoryFilteringObjectGroups,
+    GetUrlReputationFilteringObjectGroups,
+    IdpsObjectGroup,
     InsertEnterpriseNetworkSegment,
     InsertEnterpriseService,
     InsertObjectGroup,
+    MaliciousIpFilteringObjectGroup,
     NetworkSegment,
+    ObjectGroupBase,
+    PortObjectGroup,
     PrivateNetwork,
+    SecurityServiceGroupObjectGroup,
     UpdateEnterpriseNetworkSegment,
     UpdateEnterpriseService,
     UpdateObjectGroup,
+    UrlCategoryFilteringObjectGroup,
+    UrlReputationFilteringObjectGroup,
 )
 from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyResult,
@@ -136,6 +153,18 @@ if TYPE_CHECKING:
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+
+
+_GROUP_ROWS: Final[dict[type[GetObjectGroups], type[ObjectGroupBase]]] = {
+    GetAddressObjectGroups: AddressObjectGroup,
+    GetPortObjectGroups: PortObjectGroup,
+    GetIdpsObjectGroups: IdpsObjectGroup,
+    GetUrlCategoryFilteringObjectGroups: UrlCategoryFilteringObjectGroup,
+    GetUrlReputationFilteringObjectGroups: UrlReputationFilteringObjectGroup,
+    GetMaliciousIpFilteringObjectGroups: MaliciousIpFilteringObjectGroup,
+    GetSecurityServiceGroupObjectGroups: SecurityServiceGroupObjectGroup,
+    GetCustomAppObjectGroups: CustomAppObjectGroup,
+}
 
 
 class _Row(RootModel[dict[str, Any]]):
@@ -317,19 +346,52 @@ class EnterpriseMixin(Protocol):
             PrivateNetwork,
         )
 
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetAddressObjectGroups
+    ) -> Sequence[AddressObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetPortObjectGroups
+    ) -> Sequence[PortObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetIdpsObjectGroups
+    ) -> Sequence[IdpsObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetUrlCategoryFilteringObjectGroups
+    ) -> Sequence[UrlCategoryFilteringObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetUrlReputationFilteringObjectGroups
+    ) -> Sequence[UrlReputationFilteringObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetMaliciousIpFilteringObjectGroups
+    ) -> Sequence[MaliciousIpFilteringObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetSecurityServiceGroupObjectGroups
+    ) -> Sequence[SecurityServiceGroupObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetCustomAppObjectGroups
+    ) -> Sequence[CustomAppObjectGroup]: ...
+    @overload
+    async def get_object_groups(
+        self: VcoClientBaseProtocol, request: GetObjectGroups
+    ) -> Sequence[AnyObjectGroup]: ...
     @domain_tag(CONFIG)
     async def get_object_groups(
         self: VcoClientBaseProtocol,
         request: GetObjectGroups,
     ) -> Sequence[AnyObjectGroup]:
-        """List object groups used in firewall and business policies.
-
-        Object groups are address groups and port groups.
-        """
+        """List the object groups of the type a typed request names, else every type."""
         return await self.portal_list(
             "enterprise/getObjectGroups",
             request,
-            AnyObjectGroup,  # pyright: ignore[reportArgumentType]
+            _GROUP_ROWS.get(type(request), AnyObjectGroup),  # pyright: ignore[reportArgumentType]
         )
 
     @domain_tag(CONFIG)

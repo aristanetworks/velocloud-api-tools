@@ -5,8 +5,7 @@ Resolution is via the VCO API.
 
 from typing import override
 
-from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.client.schemas.enterprise import GetObjectGroups
+from pyvelo.client.schemas.enterprise import GetPortObjectGroups
 from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     IdentityKey,
@@ -48,7 +47,7 @@ class ServiceGroupResolver(BaseResolver[ServiceGroupIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        request = GetObjectGroups(type_=ObjectGroupType.PORT_GROUP)
+        request = GetPortObjectGroups()
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 

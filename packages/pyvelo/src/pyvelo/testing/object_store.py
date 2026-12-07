@@ -360,12 +360,12 @@ class ObjectStore:
         }
 
     def _list_groups(self, params: dict[str, Any]) -> object:
-        type_ = self._required(params, "type", "enterprise/getObjectGroups")
+        type_ = params.get("type")
         return [
             self._group_row(o)
             for o in self.store.objects.values()
             if o["object"] == _GROUP
-            and o["type"] == type_
+            and type_ in (None, o["type"])
             and params.get("id") in (None, o["id"])
         ]
 

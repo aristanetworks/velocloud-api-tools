@@ -1,8 +1,9 @@
-"""The entries of an address group and a port group, one class per entry kind."""
+"""The ``data`` of object groups: address and port entries and the security kinds."""
 
+import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import Discriminator, Field, Tag
+from pydantic import MISSING, Discriminator, Field, Tag
 
 from pyvelo.core import Alias, VcoModel
 
@@ -76,3 +77,37 @@ PortGroupEntry = Annotated[
     Annotated[TcpUdpPortEntry, Tag("port")] | Annotated[IcmpPortEntry, Tag("icmp")],
     Discriminator(_port_entry_discriminator),
 ]
+
+
+class IdpsConfiguration(VcoModel):
+    ids_enabled: bool
+    ips_enabled: bool
+    log_enabled: bool
+
+
+class UrlCategoryFilteringConfiguration(VcoModel):
+    allow_and_log_categories: list[int]
+    blocked_categories: list[int]
+    unknown_category_action: Literal["allow", "block"]
+
+
+class UrlReputationFilteringConfiguration(VcoModel):
+    min_reputation_score: int
+    allow_and_log_reputations: list[int]
+    unknown_reputation_action: Literal["allow", "block"]
+
+
+class MaliciousIpFilteringConfiguration(VcoModel):
+    action: Literal["allowAndLog", "block"]
+
+
+class SecurityServiceGroupRef(VcoModel):
+    id: int
+    logical_id: uuid.UUID | MISSING = MISSING
+
+
+class SecurityServiceGroupConfiguration(VcoModel):
+    idps: SecurityServiceGroupRef | MISSING = MISSING
+    url_category_filtering: SecurityServiceGroupRef | MISSING = MISSING
+    url_reputation_filtering: SecurityServiceGroupRef | MISSING = MISSING
+    malicious_ip_filtering: SecurityServiceGroupRef | MISSING = MISSING

@@ -45,7 +45,9 @@ from pyvelo.client.models.enterprise import (
     EdgeHubClusterServiceData,
     EdgeHubServiceData,
     Gateway,
+    IdpsConfiguration,
     LocalUiCredentialsData,
+    MaliciousIpFilteringConfiguration,
     NetflowCollectorData,
     NetflowFilterData,
     NetworkSegmentData,
@@ -53,11 +55,14 @@ from pyvelo.client.models.enterprise import (
     PortGroupEntry,
     PrefixTagData,
     RadiusServiceData,
+    SecurityServiceGroupConfiguration,
     ServiceConfiguration,
     ServiceEdgeUsage,
     ServiceQosUsage,
     SymantecWssLocationUsage,
     TacacsServiceData,
+    UrlCategoryFilteringConfiguration,
+    UrlReputationFilteringConfiguration,
     WssIntegrationData,
 )
 from pyvelo.client.models.enterprise.service_data import IaasSubscriptionData
@@ -518,8 +523,56 @@ class PrivateNetwork(VcoModel):
 
 class GetObjectGroups(VcoModel):
     enterprise_id: int | MISSING = MISSING
-    type_: Annotated[ObjectGroupType, Alias("type")]
+    type_: Annotated[ObjectGroupType | MISSING, Alias("type")] = MISSING
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
+
+
+class GetAddressObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["address_group"], Alias("type")
+    ] = "address_group"
+
+
+class GetPortObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["port_group"], Alias("type")
+    ] = "port_group"
+
+
+class GetIdpsObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["idps"], Alias("type")
+    ] = "idps"
+
+
+class GetUrlCategoryFilteringObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["urlCategoryFiltering"], Alias("type")
+    ] = "urlCategoryFiltering"
+
+
+class GetUrlReputationFilteringObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["urlReputationFiltering"], Alias("type")
+    ] = "urlReputationFiltering"
+
+
+class GetMaliciousIpFilteringObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["maliciousIpFiltering"], Alias("type")
+    ] = "maliciousIpFiltering"
+
+
+class GetSecurityServiceGroupObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["securityServiceGroup"], Alias("type")
+    ] = "securityServiceGroup"
+
+
+class GetCustomAppObjectGroups(GetObjectGroups):
+    type_: Annotated[  # pyright: ignore[reportIncompatibleVariableOverride] (one type)
+        Literal["customApp"], Alias("type")
+    ] = "customApp"
 
 
 class InsertObjectGroup(VcoModel):
@@ -591,21 +644,9 @@ class PortObjectGroup(ObjectGroupBase):
     data: list[PortGroupEntry]
 
 
-class IdpsConfiguration(VcoModel):
-    ids_enabled: bool
-    ips_enabled: bool
-    log_enabled: bool
-
-
 class IdpsObjectGroup(ObjectGroupBase):
     type_: Annotated[Literal["idps"], Alias("type")] = "idps"
     data: IdpsConfiguration
-
-
-class UrlCategoryFilteringConfiguration(VcoModel):
-    allow_and_log_categories: list[int]
-    blocked_categories: list[int]
-    unknown_category_action: Literal["allow", "block"]
 
 
 class UrlCategoryFilteringObjectGroup(ObjectGroupBase):
@@ -615,12 +656,6 @@ class UrlCategoryFilteringObjectGroup(ObjectGroupBase):
     data: UrlCategoryFilteringConfiguration
 
 
-class UrlReputationFilteringConfiguration(VcoModel):
-    min_reputation_score: int
-    allow_and_log_reputations: list[int]
-    unknown_reputation_action: Literal["allow", "block"]
-
-
 class UrlReputationFilteringObjectGroup(ObjectGroupBase):
     type_: Annotated[Literal["urlReputationFiltering"], Alias("type")] = (
         "urlReputationFiltering"
@@ -628,27 +663,11 @@ class UrlReputationFilteringObjectGroup(ObjectGroupBase):
     data: UrlReputationFilteringConfiguration
 
 
-class MaliciousIpFilteringConfiguration(VcoModel):
-    action: Literal["allowAndLog", "block"]
-
-
 class MaliciousIpFilteringObjectGroup(ObjectGroupBase):
     type_: Annotated[Literal["maliciousIpFiltering"], Alias("type")] = (
         "maliciousIpFiltering"
     )
     data: MaliciousIpFilteringConfiguration
-
-
-class SecurityServiceGroupRef(VcoModel):
-    id: int
-    logical_id: uuid.UUID | MISSING = MISSING
-
-
-class SecurityServiceGroupConfiguration(VcoModel):
-    idps: SecurityServiceGroupRef | MISSING = MISSING
-    url_category_filtering: SecurityServiceGroupRef | MISSING = MISSING
-    url_reputation_filtering: SecurityServiceGroupRef | MISSING = MISSING
-    malicious_ip_filtering: SecurityServiceGroupRef | MISSING = MISSING
 
 
 class SecurityServiceGroupObjectGroup(ObjectGroupBase):
