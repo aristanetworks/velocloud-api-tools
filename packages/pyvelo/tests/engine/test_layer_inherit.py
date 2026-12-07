@@ -298,6 +298,18 @@ def test_an_edge_three_way_stating_only_nat_rules_without_the_profile_is_not_ref
     assert _nat(change.payload) == {"rules": [NAT_RULE], "override": True}
 
 
+def test_leaving_out_inherited_dual_rules_plans_the_same_nat_with_or_without_the_profile() -> (  # noqa: E501 (a test's name)
+    None
+):
+    before = _nat_doc({"rules": [NAT_RULE], "dual_rules": [DUAL_RULE]})
+    alone = three_way(DS, before, STATES_RULES, ONLY_RULES, ctx=Context(EDGE))
+    assert _nat(alone.payload) == {"override": True, "rules": [NAT_RULE]}
+    with_profile = three_way(
+        DS, before, STATES_RULES, ONLY_RULES, ctx=Context(EDGE, profile=NAT_PROFILE)
+    )
+    assert alone.payload == with_profile.payload
+
+
 def _ge(**held: Json) -> dict[str, Json]:
     return {"name": "GE3", "segmentId": -1, **held}
 
