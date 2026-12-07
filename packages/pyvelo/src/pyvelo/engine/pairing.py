@@ -74,10 +74,10 @@ def read_attr(place: Place, item: Json, dotted: str) -> tuple[Place, Json] | Non
         chosen = variant(here, value)
         if chosen is None or not isinstance(chosen.node, Object):
             return None
-        field = next((f for f in chosen.node.fields if f.attr == attr), None)
+        field = chosen.node.by_attr(attr)
         if field is None or not is_dict(value):
             return None
-        found = value_at(chosen.node, value, Path((FieldStep(field.wire),)))
+        found = field.held_value(value)
         if isinstance(found, Absent):
             return None
         here, value = field_place(chosen, field), found

@@ -305,6 +305,9 @@ class Object(_Item):
     def field(self, attr: str) -> Field:
         return self._by_attr[attr]
 
+    def by_attr(self, attr: str) -> Field | None:
+        return self._by_attr.get(attr)
+
     def by_key(self, key: str) -> Field | None:
         return self.by_wire_or_key.get(key)
 

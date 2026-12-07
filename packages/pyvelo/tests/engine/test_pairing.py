@@ -27,6 +27,7 @@ from pyvelo.engine.pairing import (
     item_step,
     key_of,
     pair_items,
+    read_attr,
     select,
     selection,
     selector_of,
@@ -58,7 +59,9 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
+from segment_helpers import qos_rule
 
+from .document_support import qos_rule_place
 from .laws import judged
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, edited, values
 
@@ -735,3 +738,26 @@ def test_a_list_with_no_one_key_field_steps_every_item_in_linear_time(
     steps = [keys.step(items, i) for i in range(size)]
     assert steps == [ItemStep(f"GE{i}") for i in range(size)]
     assert len(calls) <= 2 * size
+
+
+def test_reading_a_key_part_resolves_no_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = [0]
+    original = pairing.value_at
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls[0] += 1
+        return original(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(pairing, "value_at", counted)
+    found = read_attr(qos_rule_place(), qos_rule(1), "name")
+    assert found is not None
+    assert found[1] == "rule-1"
+    assert calls[0] == 0
+
+
+def test_reading_a_key_part_through_an_alternate_key() -> None:
+    found = read_attr(qos_rule_place(), {"rule_logical_id": "abc"}, "rule_logical_id")
+    assert found is not None
+    assert found[1] == "abc"
