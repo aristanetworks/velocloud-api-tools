@@ -381,7 +381,7 @@ class EnterpriseMixin(Protocol):
     ) -> Sequence[CustomAppObjectGroup]: ...
     @overload
     async def get_object_groups(
-        self: VcoClientBaseProtocol, request: GetObjectGroups
+        self: VcoClientBaseProtocol, request: ObjectGroupsRequest
     ) -> Sequence[AnyObjectGroup]: ...
     @domain_tag(CONFIG)
     async def get_object_groups(

@@ -20,6 +20,7 @@ from pyvelo.core.identity import (
     MaliciousIpFilteringIdentity,
     MaliciousIpFilteringLogicalId,
     MaliciousIpFilteringName,
+    ResolutionError,
     SecurityServiceGroupId,
     SecurityServiceGroupIdentity,
     SecurityServiceGroupLogicalId,
@@ -115,7 +116,7 @@ async def test_each_security_object_is_found_by_name_id_and_logical_id(
 ) -> None:
     client = MockVcoClient()
     object_id, logical_id = add_security_object(client, type_text, "Shared", data)
-    _ = add_security_object(client, "address_group", "Shared", ADDRESSES)
+    address_id, _ = add_security_object(client, "address_group", "Shared", ADDRESSES)
     resolver = resolver_type(client)
     await resolver.load(ResolverContext(enterprise_id=1))
     by_name, by_id, by_logical = keys
@@ -124,6 +125,7 @@ async def test_each_security_object_is_found_by_name_id_and_logical_id(
         resolver.lookup_key(by_id(object_id)),
         resolver.lookup_key(by_logical(uuid.UUID(logical_id))),
     ]
+    assert all(each.id != address_id for each in found)
     assert found == [identity("Shared", object_id, uuid.UUID(logical_id))] * 3
 
 
@@ -132,5 +134,5 @@ async def test_the_address_resolver_does_not_return_a_security_object() -> None:
     _ = add_security_object(client, "idps", "Only", {})
     resolver = AddressGroupResolver(client)
     await resolver.load(ResolverContext(enterprise_id=1))
-    with pytest.raises(Exception):  # noqa: B017, PT011
+    with pytest.raises(ResolutionError):
         _ = resolver.lookup("Only")
