@@ -164,6 +164,16 @@ def test_a_lasting_id_selector_renames_and_is_idempotent() -> None:
     assert plan_edits(QOS, first, again, PROFILE_QOS) == ()
 
 
+def test_a_selector_that_is_the_items_name_and_own_lasting_id_is_idempotent() -> None:
+    stored = qos(rule(WEB_ID, ruleLogicalId=WEB_ID))
+    document = nest(RULES, {WEB_ID: {"name": "Web2"}})
+    assert not _not_idempotent(document, stored)
+    first = target(QOS, document, stored, ctx=CTX)
+    assert diff(QOS, qos(rule("Web2", ruleLogicalId=WEB_ID)), first, PROFILE_QOS) == ()
+    again = read_document(QOS, document, first, ctx=CTX)
+    assert plan_edits(QOS, first, again, PROFILE_QOS) == ()
+
+
 def test_a_body_stating_a_lasting_id_renames_the_item_its_name_does_not_find() -> None:
     stored = qos(rule("Web", ruleLogicalId=WEB_ID))
     edits = _plan({"Web2": {"ruleLogicalId": WEB_ID}}, stored)

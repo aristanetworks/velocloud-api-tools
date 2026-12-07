@@ -933,16 +933,17 @@ def selection(
     for by, found in readings:
         if not found:
             continue
+        by_id: tuple[int, ...] = ()
         if by == "key" and _has_alt(place):
-            by_id = next((f for b, f in readings if b == "alt"), ())
+            by_id = tuple(next((f for b, f in readings if b == "alt"), ()))
             other = tuple(i for i in by_id if i not in found)
             if other:
                 return Selection((*found, *other), "name_and_id", other)
         if by == "key" and _labelled(place):
             named = (i for b, f in readings if b == "label" for i in f)
             labelled = tuple(dict.fromkeys(i for i in named if i not in found))
-            return Selection(tuple(found), by, by_label=labelled)
-        return Selection(tuple(found), by)
+            return Selection(tuple(found), by, by_id, labelled)
+        return Selection(tuple(found), by, by_id)
     return Selection(())
 
 

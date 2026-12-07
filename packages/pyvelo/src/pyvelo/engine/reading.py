@@ -2111,7 +2111,8 @@ class _Items:
             raise DocumentError(where, "several_items", data)
         if found.positions:
             by_name = found.by in {"was", "stated_id"}
-            kept = by_name or (found.by == "alt" and lasting(self.here))
+            own_id = found.by == "alt" or found.positions == found.by_id
+            kept = by_name or (own_id and lasting(self.here))
             unstable = (
                 found.by == "position"
                 or (found.by == "alt" and not kept)

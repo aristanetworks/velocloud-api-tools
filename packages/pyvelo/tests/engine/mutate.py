@@ -46,6 +46,7 @@ from .generate import (
     NoVariantError,
     Want,
     capped,
+    declared_ids,
     holds,
     most_items,
     opaque,
@@ -423,7 +424,10 @@ def _rekey(root: Object, doc: Json, rng: Chooser, *, alt: bool) -> Value:
             return ABSENT
         siblings = [x for n, x in enumerate(site.items) if n != key.at]
         reshaped = [] if alt else key.parts
-        for candidate in shapes(put_at(item, key.wires, new), reshaped, rng):
+        renamed = put_at(item, key.wires, new)
+        if alt:
+            renamed = declared_ids(site.node, renamed, rng)
+        for candidate in shapes(renamed, reshaped, rng):
             if not admits(site.node, siblings, candidate):
                 continue
             if _item_variant(site.node, item) != _item_variant(site.node, candidate):
