@@ -40,8 +40,6 @@ from pydantic import (
     ValidationInfo,
 )
 
-from .identity import SERVICE_TYPES
-
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -140,40 +138,6 @@ def get_ref_only(field_info: FieldInfo) -> RefOnly | None:
         if isinstance(m, RefOnly):
             return m
     return None
-
-
-def service_type_of(model: BaseModel | type[BaseModel], field_name: str) -> str | None:
-    """The type of network service the field *field_name* of *model* takes.
-
-    ``None`` for a field that is no provider field: one with neither a ``RefOnly``
-    nor an ``OwnsRef`` marker, or whose ref name is not in ``SERVICE_TYPES``. The
-    ref name is the ``ref`` of *model* when it is an instance that has one as
-    text, else the field's ``RefOnly`` default, else its ``OwnsRef`` name. A
-    *field_name* that is no field of *model* raises ``KeyError``.
-    """
-    if isinstance(model, type):
-        return _service_type(model.model_fields[field_name])
-    field_info = type(model).model_fields[field_name]
-    return _service_type(field_info, getattr(model, "ref", None))
-
-
-def _service_type(field_info: FieldInfo, stub_ref: object = None) -> str | None:
-    """``service_type_of`` from a field's *field_info*.
-
-    *stub_ref* is the ``ref`` its model holds, or ``None``.
-    """
-    ref_only = get_ref_only(field_info)
-    owns_ref = get_owns_ref(field_info)
-    if ref_only is None and owns_ref is None:
-        return None
-    name: str | None
-    if isinstance(stub_ref, str) and stub_ref:
-        name = stub_ref
-    elif ref_only is not None:
-        name = ref_only.default
-    else:
-        name = None if owns_ref is None else owns_ref.name
-    return None if name is None else SERVICE_TYPES.get(name)
 
 
 def get_provides(field_info: FieldInfo) -> Provides | None:
@@ -844,16 +808,6 @@ class RefOnly:
         return _StoredInput(lambda _: MISSING).__get_pydantic_core_schema__(
             source, handler
         )
-
-
-def ref_only_defaults(cls: type[BaseModel]) -> dict[str, str | None]:
-    """Each ``RefOnly`` field of *cls* with its marker's *default*."""
-    found: dict[str, str | None] = {}
-    for name, field_info in cls.model_fields.items():
-        marker = get_ref_only(field_info)
-        if marker is not None:
-            found[name] = marker.default
-    return found
 
 
 @dataclass(frozen=True, slots=True)

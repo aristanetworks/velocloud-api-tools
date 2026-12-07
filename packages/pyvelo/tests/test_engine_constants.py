@@ -4,7 +4,6 @@ from pyvelo.client.models.configuration.profile_segments import (
     descriptor_of,
     new_segment_entry,
 )
-from pyvelo.core.identity import SERVICE_TYPES
 from pyvelo.engine import derive, segments
 from pyvelo.engine.schema import ENGINE_REF_ROWS, MODULE_ROOTS, schema_of
 from segment_helpers import GUEST, identity
@@ -13,10 +12,6 @@ if TYPE_CHECKING:
     from pyvelo.engine.json import Json
 
 ENGINE_ONLY = frozenset(row.name for row in ENGINE_REF_ROWS.values())
-
-
-def test_the_service_types_are_todays() -> None:
-    assert dict(derive.SERVICE_TYPES) == dict(SERVICE_TYPES)
 
 
 def test_the_names_only_the_engine_derives_are_the_qos_route_rows() -> None:

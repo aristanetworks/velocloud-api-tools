@@ -41,7 +41,6 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.schema import (
-    MODULE_ROOTS,
     Field,
     Keyed,
     List,
@@ -52,7 +51,6 @@ from pyvelo.engine.schema import (
     Tuple,
     Union,
     node_variants,
-    schema_of,
     section_flag,
 )
 from pyvelo.engine.text import key_text
@@ -89,17 +87,7 @@ MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class RewriteFacts:
-    server_owned: tuple[Pattern, ...]
-    readded: tuple[Pattern, ...]
-    ipv6: bool
-    own_order: tuple[Pattern, ...]
-
-
 _NO_RULES = ModuleRules()
-
-NO_REWRITE_FACTS = RewriteFacts(server_owned=(), readded=(), ipv6=False, own_order=())
 
 
 def _rules(scope: Scope) -> ModuleRules:
@@ -520,51 +508,3 @@ def holds_default(place: Place, value: Json, scope: Scope) -> bool:
 
 def normalize(root: Object, value: Json, scope: Scope) -> Json:
     return _walk(root_place(root), value, scope)
-
-
-def _patterns(
-    node: Node, here: Pattern, seen: frozenset[type]
-) -> list[tuple[bool, Pattern]]:
-    match node:
-        case Object(cls) as obj if cls not in seen:
-            found: list[tuple[bool, Pattern]] = []
-            for field in obj.fields:
-                below = (*here, field.wire)
-                if field.annotation(Readded) is not None:
-                    found.append((True, below))
-                if field.annotation(OwnOrder) is not None:
-                    found.append((False, below))
-                found.extend(_patterns(field.node, below, seen | {cls}))
-            return found
-        case List(item) | Map(_, item):
-            return _patterns(item, (*here, "*"), seen)
-        case Tuple(items):
-            return [
-                pattern
-                for item in items
-                for pattern in _patterns(item, (*here, "*"), seen)
-            ]
-        case Union(variants):
-            return [
-                pattern
-                for choice in variants
-                for pattern in _patterns(choice, here, seen)
-            ]
-        case _:
-            return []
-
-
-def _unique(patterns: list[Pattern]) -> tuple[Pattern, ...]:
-    return tuple(dict.fromkeys(patterns))
-
-
-@functools.cache
-def vco_rewrites(module: str) -> RewriteFacts:
-    rules = MODULE_RULES.get(module, _NO_RULES)
-    walked = _patterns(schema_of(MODULE_ROOTS[module]), (), frozenset())
-    return RewriteFacts(
-        server_owned=rules.server_owned,
-        readded=_unique([*(p for readded, p in walked if readded), *rules.readded]),
-        ipv6=rules.ipv6,
-        own_order=_unique([p for readded, p in walked if not readded]),
-    )

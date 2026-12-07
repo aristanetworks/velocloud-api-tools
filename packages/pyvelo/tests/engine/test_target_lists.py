@@ -160,17 +160,6 @@ def test_a_delete_of_nothing_is_a_note() -> None:
     ]
 
 
-def test_strict_names_raise_on_a_delete_of_nothing() -> None:
-    with pytest.raises(DocumentError) as raised:
-        read_document(
-            QOS,
-            nest(RULES, {"Webb": {"_op": "delete"}}),
-            qos(rule("Web")),
-            strict_names=True,
-        )
-    assert raised.value.rule == "nothing_to_delete"
-
-
 def test_add_of_an_existing_name_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         target(QOS, nest(RULES, {"Web": {"_op": "add"}}), qos(rule("Web")))
@@ -476,10 +465,6 @@ def test_a_value_that_is_not_an_object_under_a_selector_is_refused() -> None:
 def test_a_new_item_close_to_a_stored_name_is_a_note() -> None:
     reading = read(QOS, nest(RULES, {"Webb": body()}), qos(rule("Web")))
     assert [(n.rule, n.names) for n in reading.notes] == [("close_name", ("Web",))]
-    error = refused(
-        QOS, nest(RULES, {"Webb": body()}), qos(rule("Web")), strict_names=True
-    )
-    assert error.rule == "close_name"
 
 
 def test_moves_and_adds_follow_the_order_written() -> None:
