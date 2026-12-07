@@ -902,3 +902,25 @@ def test_a_secondary_ip_is_a_member_of_its_parents_segment() -> None:
         "ge2": frozenset({3}),
         "ge2:5": frozenset({3}),
     }
+
+
+def test_an_unknown_ospf_area_on_a_secondary_ip_names_its_parents_segment() -> None:
+    sub: dict[str, Json] = {
+        "subinterfaceId": 5,
+        "subinterfaceType": "SECONDARY_IP",
+        "segmentId": -1,
+        "ospf": {"enabled": True, "area": [9]},
+    }
+    settings: Json = {
+        "segments": [
+            {"segment": {"segmentId": n}, "ospf": {"areas": [{"id": 1}]}}
+            for n in (0, OTHER_SEGMENT)
+        ],
+        "routedInterfaces": [
+            {"name": "GE2", "segmentId": OTHER_SEGMENT, "subinterfaces": [sub]}
+        ],
+    }
+    ((rule, data),) = checks.ospf_area_known(settings, None)
+    assert rule == "ospf_area_known"
+    assert data["segment"] == OTHER_SEGMENT
+    assert "segmentId -1" not in str(data["why"])

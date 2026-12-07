@@ -790,7 +790,7 @@ def ospf_area_known(settings: Json, profile: Json) -> Broken:
                 f"Interface {name} has segmentId -1, so it uses the global segment's "
                 f"OSPF areas, and {area} is not one of them. "
                 "Choose an area defined in the profile for the global segment."
-                if segment_of(row) is UNBOUND
+                if segment_of(row) is UNBOUND and not is_secondary_ip(row)
                 else f"Interface {name} uses an unknown OSPF area in segment {number}. "
                 "Choose an area defined in the profile for that segment."
             )
