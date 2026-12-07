@@ -1588,18 +1588,19 @@ async def test_an_unknown_security_service_group_name_is_refused() -> None:
     )
 
 
-async def test_an_enterprise_save_without_objects_still_checks_object_references() -> (
-    None
-):
+@pytest.mark.parametrize("objects", [None, {}], ids=["without", "with"])
+async def test_an_enterprise_save_checks_object_references_with_or_without_objects(
+    objects: Json | None,
+) -> None:
     client = enterprise_client((P1, "P1"))
     planned = await plan_enterprise_save(
-        client, None, configurations=_grouped_rule(BOGUS)
+        client, None, objects=objects, configurations=_grouped_rule(BOGUS)
     )
     (found,) = refusals(planned.plan.findings)
     assert found.rule == "reference_unknown"
     assert found.data == {"requires": [f"security_objects.service_group[{BOGUS}]"]}
     assert planned.plan.rounds == ()
-    assert planned.objects.stored is None
+    assert (planned.objects.stored is None) is (objects is None)
 
 
 @pytest.mark.parametrize("objects", [None, {}], ids=["without", "with"])
