@@ -1,12 +1,10 @@
 from dataclasses import dataclass
-from typing import Literal, Self
+from typing import Self
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json
 from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.places import Place, variant
 from pyvelo.engine.schema import List, Object
-
-type Origin = Literal["edge", "profile", "default"]
 
 _INDEX_LIMIT = 2**32 - 1
 
@@ -14,7 +12,6 @@ _INDEX_LIMIT = 2**32 - 1
 @dataclass(frozen=True, slots=True)
 class Here:
     path: Path
-    origins: dict[Path, Origin]
 
     def child(self, step: Step | str | int) -> Self:
         match step:
@@ -24,37 +21,27 @@ class Here:
                 step = AtStep(step)
             case _:
                 pass
-        return type(self)(self.path.child(step), self.origins)
+        return type(self)(self.path.child(step))
 
     def below(self, wires: tuple[str, ...]) -> Self:
         steps = (*self.path.steps, *(FieldStep(w) for w in wires))
-        return type(self)(Path(steps), self.origins)
+        return type(self)(Path(steps))
 
-    def mark(self, origin: Origin) -> None:
-        self.origins[self.path] = origin
-
-    def take(self, value: Value, origin: Origin) -> Value:
+    def take(self, value: Value) -> Value:
         if isinstance(value, Absent):
             return ABSENT
-        self.mark(origin)
         return copy_json(value)
 
     def either(self, mine: Value, theirs: Value) -> Value:
         if not isinstance(mine, Absent):
-            return self.take(mine, "edge")
-        return self.take(theirs, "profile")
+            return self.take(mine)
+        return self.take(theirs)
 
     def pick(self, mine: Value, theirs: Value, default: Json) -> Json:
         found = self.either(mine, theirs)
         if isinstance(found, Absent):
-            self.mark("default")
             return copy_json(default)
         return found
-
-    def forget(self) -> None:
-        size = len(self.path.steps)
-        for path in [p for p in self.origins if p.steps[:size] == self.path.steps]:
-            del self.origins[path]
 
 
 def put(out: dict[str, Json], key: str, value: Value) -> None:

@@ -3,7 +3,6 @@ import hashlib
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.effective import effective
 from pyvelo.engine.json import Json
-from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.schema import schema_of
 
 DS = schema_of(DeviceSettingsData)
@@ -571,7 +570,6 @@ def test_route_maps_are_rebuilt_for_each_parent_ipv4_before_ipv6() -> None:
         _hash("inet6"),
     ]
     assert seen.value["routeMapsVersion"] == "62"
-    assert seen.origin(Path((FieldStep("routeMapsVersion"),))) == "default"
     segments = seen.value["segments"]
     assert isinstance(segments, list)
     segment = segments[0]
@@ -586,9 +584,3 @@ def test_route_maps_are_rebuilt_for_each_parent_ipv4_before_ipv6() -> None:
         }
     ]
     assert segment["routeMapsVersion"] == "63"
-    assert (
-        seen.origin(
-            Path((FieldStep("segments"), AtStep(0), FieldStep("routeMapsVersion")))
-        )
-        == "default"
-    )

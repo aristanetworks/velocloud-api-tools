@@ -29,12 +29,11 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.draft import UnitKey, edit_one
 from pyvelo.engine.effective import _inherited  # pyright: ignore[reportPrivateUsage]
-from pyvelo.engine.effective_base import Here, Origin
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine.owned import Owns, parse_owned
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
@@ -1013,26 +1012,17 @@ def test_an_absent_or_version_only_section_has_no_effective_value() -> None:
             assert effective_of(direct) is None
 
 
-def test_the_effective_origin_of_paired_site_data_is_the_edge() -> None:
+def test_paired_site_data_is_kept_on_the_edge_provider() -> None:
     stored = _inheriting_edge_direct(_nsd(NSD_A, sites=[SITE]))
     profile = _inheriting_edge_direct(_nsd(NSD_B), _nsd(NSD_A))
     field = schema_of(DeviceSegment).field("edge_direct")
-    here = Path((FieldStep("edgeDirect"),))
-    origins: dict[Path, Origin] = {}
 
     runs = _inherited(
-        field,
-        _segment(stored)["edgeDirect"],
-        _segment(profile)["edgeDirect"],
-        Here(here, origins),
+        field, _segment(stored)["edgeDirect"], _segment(profile)["edgeDirect"]
     )
 
     assert is_dict(runs)
     assert runs["providers"] == [_nsd(NSD_B), _nsd(NSD_A, sites=[SITE])]
-    sites = (
-        here.child(FieldStep("providers")).child(AtStep(1)).child(FieldStep("sites"))
-    )
-    assert origins == {here: "profile", sites: "edge"}
 
 
 def _drawn_site(number: int, *, enabled: bool) -> dict[str, Json]:
