@@ -465,11 +465,11 @@ class Exists:
         self.held: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
 
     def stored(self, kind: str) -> tuple[frozenset[str], frozenset[str]] | None:
-        """The logical IDs and names of the stored objects of *kind*, if given."""
-        if self.objects is None:
+        """The logical IDs and names of the stored objects of *kind*, if it was read."""
+        if self.objects is None or kind not in self.objects:
             return None
         if kind not in self.held:
-            rows = self.objects.get(kind, ())
+            rows = self.objects[kind]
             ids = (_row_text(row, "logicalId") for row in rows)
             names = (_row_text(row, "name") for row in rows)
             self.held[kind] = (

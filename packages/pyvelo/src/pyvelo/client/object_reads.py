@@ -215,11 +215,15 @@ async def read_referenced(
     modules: Iterable[str],
     held: StoredRows | None = None,
 ) -> StoredRows | None:
-    """*held* with the rows of each further kind *modules* can name; read only those."""
+    """*held* with the rows of each further object group kind *modules* can name."""
     kinds = kinds_to_read(
         modules=(m for m in modules if m in MODULE_ROOTS), writable=False
     )
-    unread = kinds - (held or {}).keys()
+    unread = {
+        kind
+        for kind in kinds - (held or {}).keys()
+        if OBJECT_KINDS[kind].family == "object_group"
+    }
     if not unread:
         return held
     return {**(held or {}), **await read_objects(client, enterprise_id, unread)}

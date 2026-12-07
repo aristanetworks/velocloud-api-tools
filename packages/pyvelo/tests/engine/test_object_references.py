@@ -541,3 +541,10 @@ def test_the_object_kinds_a_module_can_reference() -> None:
         "services.netflowFilter",
         "services.prefixTag",
     }
+
+
+def test_a_kind_missing_from_the_rows_is_unread_and_an_empty_kind_refuses() -> None:
+    known = ObjectKnown("object_groups.port", "00000000-0000-4000-8000-0000000000aa")
+    assert Exists(_state({}), None, objects=ROWS).object_holds(known)
+    empty = {**ROWS, "object_groups.port": []}
+    assert not Exists(_state({}), None, objects=empty).object_holds(known)

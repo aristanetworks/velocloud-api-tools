@@ -1810,4 +1810,31 @@ async def test_a_device_settings_document_reads_no_object_kinds() -> None:
     _ = await plan_configuration_document(
         client, TARGETS["profile"], {"deviceSettings": {}}
     )
-    assert OBJECT_GROUPS not in [m for m, _ in client.store.requests]
+    assert [
+        (m, p.get("type"))
+        for m, p in client.store.requests
+        if m in {OBJECT_GROUPS, SERVICES}
+    ] == [
+        (SERVICES, "edgeHubCluster"),
+        (SERVICES, "edgeHubClusterMember"),
+        (SERVICES, None),
+        (SERVICES, "edgeHub"),
+        (SERVICES, "edgeHubCluster"),
+    ]
+
+
+async def test_a_device_settings_document_naming_a_stored_prefix_tag_is_not_refused() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = _held_edge(_holding_port(world(), "GE3"), "edge510")
+    serve_segments(client)
+    client.add_service(803, logical_id=PREFIX_TAG, name="Delegated", type_="prefixTag")
+    tagged: dict[str, Any] = {
+        "addressing": {"type": "DHCP_PD", "tag_logical_id": PREFIX_TAG}
+    }
+    documents: Any = {
+        "deviceSettings": {"routedInterfaces": {"GE3": {"v6_detail": tagged}}}
+    }
+    planned = await plan_configuration_document(client, TARGETS["edge"], documents)
+    assert refusals(planned.plan.findings) == ()
+    assert len(planned.plan.rounds) == 1

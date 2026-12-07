@@ -515,6 +515,8 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     findings.extend(_composed(prepared, facts, address))
     if refusals(findings):
         return Plan((), tuple(findings))
+    if objects.stored is not None and references is not None:
+        raise ValueError("a save is planned against one set of stored object rows")
     rows = references if objects.stored is None else stored_rows(objects)
     made = [
         (
