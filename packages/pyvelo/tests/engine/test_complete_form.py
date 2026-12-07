@@ -112,3 +112,22 @@ def test_fallback_order_on_each_kind_of_field(
 ) -> None:
     named = obj.field(attr)
     assert fallback(obj, named, Path((FieldStep(named.wire),)), scope) == expected
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"QOS": {"_form": "complete"}},
+        {"_form": "complete", "QOS": {"_form": "complete"}},
+    ],
+    ids=["module_only", "doubled"],
+)
+def test_form_inside_a_module_of_a_configuration_is_refused(
+    document: dict[str, Json],
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        configuration_documents(document)
+    assert (raised.value.rule, raised.value.path) == (
+        "directive",
+        Path((FieldStep("QOS"), FieldStep("_form"))),
+    )

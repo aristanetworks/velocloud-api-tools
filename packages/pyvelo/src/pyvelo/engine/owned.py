@@ -94,14 +94,14 @@ def step_name(step: Step) -> str:
 
 
 def nest(path: Path, document: Json) -> Json:
+    form: dict[str, Json] = {}
     if path.steps and is_dict(document) and FORM in document:
-        body = {k: v for k, v in document.items() if k != FORM}
-        nested = nest(path, body)
-        return {FORM: document[FORM], **nested} if is_dict(nested) else nested
+        form = {FORM: document[FORM]}
+        document = {k: v for k, v in document.items() if k != FORM}
     nested: Json = document
     for step in reversed(path.steps):
         nested = {step_name(step): nested}
-    return nested
+    return {**form, **nested} if form and is_dict(nested) else nested
 
 
 def address(root: Object, at: str | Path | None) -> Path:
@@ -136,6 +136,8 @@ def configuration_documents(document: Json) -> dict[str, Json]:
             raise DocumentError(here, "duplicate")
         if not is_dict(value):
             raise DocumentError(here, "not_json")
+        if FORM in value:
+            raise DocumentError(here.child(FieldStep(FORM)), "directive")
         split[module] = {**form, **value}
     return split
 
