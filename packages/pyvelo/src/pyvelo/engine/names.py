@@ -171,6 +171,15 @@ def is_name(field: Field, text: str) -> bool:
     )
 
 
+def id_text(field: Field, value: Json) -> Json:
+    """*value* as lower-case UUID text where *field* names an object by its UUID."""
+    found = names_of(field)
+    if found is None or found.attribute is None or not isinstance(value, str):
+        return value
+    parsed = _uuid(value) if uuid.UUID in _types(field) else None
+    return value if parsed is None else str(parsed)
+
+
 def _json(value: object) -> Json:
     if isinstance(value, uuid.UUID):
         return str(value)
