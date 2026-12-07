@@ -6,10 +6,19 @@ from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 import pytest
-from pyvelo.engine.configuration import judge_save, running_sets
-from pyvelo.engine.json import ABSENT
+from pyvelo.engine import checks
+from pyvelo.engine.configuration import (
+    Unit,
+    judge_save,
+    plan_configuration,
+    running_sets,
+)
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import refusals
+from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, render
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import Context
 from pyvelo.engine.repairs import Repair, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import Sets, provided, violations
@@ -107,7 +116,7 @@ def _edge(
     ge3["subinterfaces"] = [
         {
             "subinterfaceId": 10,
-            "segmentId": -1,
+            "segmentId": 0,
             "subinterfaceType": "SECONDARY_IP",
             "vlanId": 57,
         }
@@ -749,3 +758,62 @@ def test_an_edge_read_without_its_profile_gets_no_unknown_reference_repair() -> 
 def test_a_ha_port_named_nowhere_is_a_repair_once_the_profile_is_read() -> None:
     raw = _ha_on("GE99")
     assert _unknown_repairs(raw, _running(raw)) == ["ha.interface"]
+
+
+def _subinterface_plan(segment: int | None, edits: Raw) -> Any:
+    raw = _edge()
+    ge3 = _row(raw, "GE3", "routedInterfaces")
+    ge3["segmentId"] = 0
+    sub = ge3["subinterfaces"][0]
+    sub.pop("segmentId")
+    sub.update(override=True, subinterfaceType="SUB_INTERFACE")
+    if segment is not None:
+        sub["segmentId"] = segment
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, raw, {})}
+    return plan_configuration(
+        "edge", 100, units, {"deviceSettings": edits}, Facts(), Context()
+    )
+
+
+def test_a_subinterface_set_to_segment_id_minus_one_is_refused() -> None:
+    edits = {
+        "routed_interfaces": {"GE3": {"subinterfaces": {"10": {"segment_id": -1}}}}
+    }
+    plan = _subinterface_plan(0, edits)
+    (found,) = refusals(plan.findings)
+    assert found.rule == "subinterface_needs_segment"
+    assert found.data == {
+        "interface": "GE3",
+        "subinterface": 10,
+        "why": (
+            "Subinterface GE3:10 has segmentId -1, which only a parent interface"
+            " may have. Bind it to a segment."
+        ),
+    }
+
+
+def test_a_stored_unbound_subinterface_is_a_warning() -> None:
+    plan = _subinterface_plan(-1, {})
+    found = [f for f in plan.findings if f.rule == "subinterface_needs_segment"]
+    assert [(f.rule, f.severity) for f in found] == [
+        ("subinterface_needs_segment", "warning")
+    ]
+
+
+def test_a_subinterface_without_a_segment_id_is_refused() -> None:
+    held: Json = {
+        "routedInterfaces": [{"name": "GE3", "subinterfaces": [{"subinterfaceId": 10}]}]
+    }
+    ((name, _),) = checks.subinterface_needs_segment(held)
+    assert name == "subinterface_needs_segment"
+
+
+def test_a_bound_subinterface_of_an_unbound_parent_is_accepted() -> None:
+    parent: dict[str, Json] = {
+        "name": "GE3",
+        "segmentId": -1,
+        "wanOverlay": "AUTO_DISCOVERED",
+    }
+    parent["subinterfaces"] = [{"subinterfaceId": 10, "segmentId": 2}]
+    held: Json = {"routedInterfaces": [parent]}
+    assert checks.subinterface_needs_segment(held) == ()

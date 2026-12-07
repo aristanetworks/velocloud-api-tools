@@ -439,6 +439,26 @@ def port_in_one_list(holder: Json) -> Broken:
     )
 
 
+def subinterface_needs_segment(holder: Json) -> Broken:
+    return tuple(
+        (
+            "subinterface_needs_segment",
+            {
+                "interface": parent,
+                "subinterface": row.get("subinterfaceId"),
+                "why": (
+                    f"Subinterface {parent}:{row.get('subinterfaceId')} has segmentId"
+                    " -1, which only a parent interface may have. Bind it to a segment."
+                ),
+            },
+        )
+        for interface in _rows(holder, "routedInterfaces")
+        if isinstance(parent := interface.get("name"), str)
+        for row in _rows(interface, "subinterfaces")
+        if segment_of(row, UNBOUND) is UNBOUND
+    )
+
+
 def ha_on_switched_access_port(settings: Json) -> Broken:
     ha = _at(settings, ("ha",))
     if not is_dict(ha) or ha.get("enabled") is not True:

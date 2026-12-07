@@ -299,7 +299,7 @@ class _Build:
 
     def subinterface(self, number: int) -> Raw:
         held = self.fill(*_GE, "subinterfaces", "[]")
-        segment = self.rng.choice([-1, *self.numbers()])
+        segment = self.rng.choice(self.numbers())
         held.update({"subinterfaceId": number + 1, "segmentId": segment})
         if chance(self.rng, 0.5):
             held["subinterfaceType"] = "SUB_INTERFACE"

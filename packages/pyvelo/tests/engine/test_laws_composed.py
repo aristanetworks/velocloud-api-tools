@@ -159,6 +159,7 @@ _COMPOSED_RULES = {
     "static_route_interface_needed",
     "ospf_area_known",
     "reference_wrong_segment",
+    "subinterface_needs_segment",
 }
 
 

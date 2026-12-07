@@ -659,7 +659,11 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
             **{
                 (cls, "routed_interfaces"): tuple(
                     Check(fn.__name__, fn, holder=True)
-                    for fn in (checks.lag_members, checks.port_in_one_list)
+                    for fn in (
+                        checks.lag_members,
+                        checks.port_in_one_list,
+                        checks.subinterface_needs_segment,
+                    )
                 )
                 for cls in (DeviceSettingsData, ModelInterfaces)
             },
