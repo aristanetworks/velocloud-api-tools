@@ -493,6 +493,7 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     in_use: Literal["refuse", "warn"] = "refuse",
     enterprise_id: int | None = None,
     creates: CreatePlan | None = None,
+    references: StoredRows | None = None,
 ) -> Plan[SaveStep]:
     """The rounds that take every part and object to its documents, or the refusals."""
     records = creates or NO_CREATES
@@ -514,7 +515,7 @@ def plan_save(  # noqa: PLR0913 (the parts, the objects, what they are read agai
     findings.extend(_composed(prepared, facts, address))
     if refusals(findings):
         return Plan((), tuple(findings))
-    rows = stored_rows(objects)
+    rows = references if objects.stored is None else stored_rows(objects)
     made = [
         (
             part.configuration_id,

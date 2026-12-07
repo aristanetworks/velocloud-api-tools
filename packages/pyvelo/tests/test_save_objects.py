@@ -1586,3 +1586,17 @@ async def test_an_unknown_security_service_group_name_is_refused() -> None:
         "names",
         {"identity": "SecurityServiceGroupIdentity", "text": "Missing"},
     )
+
+
+async def test_an_enterprise_save_without_objects_still_checks_object_references() -> (
+    None
+):
+    client = enterprise_client((P1, "P1"))
+    planned = await plan_enterprise_save(
+        client, None, configurations=_grouped_rule(BOGUS)
+    )
+    (found,) = refusals(planned.plan.findings)
+    assert found.rule == "reference_unknown"
+    assert found.data == {"requires": [f"security_objects.service_group[{BOGUS}]"]}
+    assert planned.plan.rounds == ()
+    assert planned.objects.stored is None

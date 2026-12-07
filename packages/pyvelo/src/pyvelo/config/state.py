@@ -11,6 +11,7 @@ from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.engine.configuration import Unit, edge_profile
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.json import Absent, Json
+from pyvelo.engine.requires import StoredRows
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS
 from pyvelo.engine.secrets import HeldSecrets
@@ -32,6 +33,7 @@ class ConfigState:
     roles: Mapping[RoleKey, Json] | None = None
     documents: Mapping[str, Json] = _NO_DOCUMENTS
     secrets: HeldSecrets = field(default_factory=HeldSecrets)
+    objects: StoredRows | None = None
 
     @classmethod
     def of(cls, loaded: Loaded, secrets: HeldSecrets | None = None) -> "ConfigState":
@@ -45,6 +47,7 @@ class ConfigState:
             loaded.names,
             loaded.roles,
             secrets=HeldSecrets() if secrets is None else secrets,
+            objects=loaded.objects,
         )
 
     @property
@@ -63,11 +66,14 @@ class ConfigState:
             self.facts,
             self.names,
             self.roles,
+            objects=self.objects,
         )
 
     def with_loaded(self, loaded: Loaded) -> "ConfigState":
-        """The state with the facts and roles a later read of *loaded* added."""
-        return replace(self, facts=loaded.facts, roles=loaded.roles)
+        """The state with the facts, roles and objects a later read added."""
+        return replace(
+            self, facts=loaded.facts, roles=loaded.roles, objects=loaded.objects
+        )
 
     def view(self, module: str) -> object:
         """A read-only typed view of the stored *module*."""

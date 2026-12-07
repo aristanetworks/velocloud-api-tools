@@ -13,7 +13,11 @@ from pyvelo.client.engine_save import (
     secret_run,
 )
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.object_reads import read_create_records, read_objects
+from pyvelo.client.object_reads import (
+    read_create_records,
+    read_objects,
+    read_referenced,
+)
 from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetConfiguration
@@ -208,6 +212,11 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
             )
         )
     )
+    references = (
+        await read_referenced(client, enterprise_id, _modules(configurations))
+        if objects is None
+        else None
+    )
     create_plan = None
     if creates is not None:
         create_plan, held = await _plan_creates(client, enterprise_id, creates, ctx)
@@ -240,6 +249,7 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
             in_use=in_use,
             enterprise_id=enterprise_id,
             creates=create_plan,
+            references=references,
         )
         lacking = bool(reads) and await reads[0].load_lacking(plan.findings)
         if not lacking and not (run is not None and await run.resolve()):

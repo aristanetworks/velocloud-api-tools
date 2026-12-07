@@ -578,13 +578,17 @@ def named_kinds(document: Json) -> frozenset[str]:
     return frozenset(found & OBJECT_KINDS.keys())
 
 
-def kinds_to_read(*documents: Json, modules: Iterable[str] = ()) -> frozenset[str]:
-    """The kinds a save reads: the writable ones and those named or *modules* name."""
+def kinds_to_read(
+    *documents: Json, modules: Iterable[str] = (), writable: bool = True
+) -> frozenset[str]:
+    """The kinds a save reads: those named or *modules* name, and any *writable*."""
     named = frozenset().union(
         *(named_kinds(d) for d in documents), *(object_kinds_of(m) for m in modules)
     )
     return frozenset(
-        kind for kind, held in OBJECT_KINDS.items() if held.writable or kind in named
+        kind
+        for kind, held in OBJECT_KINDS.items()
+        if (writable and held.writable) or kind in named
     )
 
 
