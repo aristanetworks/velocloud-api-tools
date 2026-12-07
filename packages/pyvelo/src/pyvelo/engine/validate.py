@@ -1018,7 +1018,7 @@ class _Walk:
             member = _member(pending.value)
             if not refers.per_segment or number is None or member is None:
                 continue
-            if member in overlay:
+            if refers.set == "interface" and member in overlay:
                 if refers.segment_at is None and number != 0:
                     found.append(_overlay_named(pending, number))
                 continue
