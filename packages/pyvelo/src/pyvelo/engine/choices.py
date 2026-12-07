@@ -34,9 +34,9 @@ from pyvelo.engine.places import (
     object_children,
 )
 from pyvelo.engine.records import DocumentError
-from pyvelo.engine.schema import Field, List, Node, Object, node_objects
-from pyvelo.engine.template_files import PACKAGE, Declared
+from pyvelo.engine.schema import PACKAGE, Field, List, Node, Object, node_objects
 from pyvelo.engine.templates import (
+    Declared,
     declaration,
     family_change_of,
     family_changed,

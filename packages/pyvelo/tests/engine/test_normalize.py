@@ -36,7 +36,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
-from pyvelo.engine.schema import MODULE_ROOTS, Scalar, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, Scalar, family_keyed, schema_of
 
 from .document_support import PROFILE_QOS, QOS, qos
 from .schema_support import stated_defaults
@@ -400,8 +400,22 @@ def test_normalize_drops_a_stated_default(layer: Layer) -> None:
         (scope.module, obj.cls.__name__, wire)
         for scope, obj, wire, default in stated_defaults(layer)
         if normalize(obj, {wire: default}, scope) != {}
+        and not family_keyed(obj.by_wire_or_key[wire])
     ]
     assert kept == []
+
+
+@pytest.mark.parametrize("layer", get_args(Layer.__value__))
+def test_normalize_keeps_a_stated_default_its_family_holds_by_presence(
+    layer: Layer,
+) -> None:
+    dropped = [
+        (scope.module, obj.cls.__name__, wire)
+        for scope, obj, wire, default in stated_defaults(layer)
+        if family_keyed(obj.by_wire_or_key[wire])
+        and normalize(obj, {wire: default}, scope) == {}
+    ]
+    assert dropped == []
 
 
 def _rules(n: int) -> list[dict[str, Json]]:

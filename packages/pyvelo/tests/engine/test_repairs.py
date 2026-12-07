@@ -146,20 +146,6 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
     assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
 
 
-@pytest.mark.parametrize("scope", SCOPES)
-def test_two_fixes_of_one_key_at_different_paths_are_reported_as_a_conflict(
-    scope: Scope,
-) -> None:
-    held = qos(unmigrated(scope, "IPv4"))
-    first, *_ = stored_repairs(QOS, held, scope)
-    whole = Repair(key_path("Web", "match"), "nsd_via_edge_auto", None, first.fix)
-    with pytest.raises(DocumentError) as caught:
-        _ = repair_document(QOS, [first, whole])
-    assert caught.value.data == {
-        "repairs": ["family_keys_missing", "nsd_via_edge_auto"]
-    }
-
-
 def test_every_declared_kind_is_covered() -> None:
     declared = {k.kind for row in repairs.TABLE for k in repairs.loaded(row.file)}
     assert declared == {kind for _, kind, _, _ in KINDS} | {
@@ -519,8 +505,9 @@ def key_path(name: str, dotted: str) -> Path:
     return Path((*RULES.steps, ItemStep(name), *keys))
 
 
-def missing_of(repair: Repair) -> set[str]:
-    return set(cast("list[str]", cast("dict[str, Json]", repair.reason)["missing"]))
+def key_of(repair: Repair) -> str:
+    keys = repair.path.steps[len(RULES.steps) + 1 :]
+    return ".".join(cast("FieldStep", step).wire for step in keys)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -531,10 +518,9 @@ def test_a_rule_without_its_familys_nat_and_flags_is_repaired_with_their_resets(
     held = qos(unmigrated(scope, family))
     found = stored_repairs(QOS, held, scope)
     assert {r.kind for r in found} == {"family_keys_missing"}
-    assert {key for r in found for key in missing_of(r)} == set(FAMILY_KEYS[family])
+    assert {key_of(r) for r in found} == set(FAMILY_KEYS[family])
     for repair in found:
-        (key,) = missing_of(repair)
-        assert repair.path == key_path("Web", key)
+        assert repair.path == key_path("Web", key_of(repair))
     fix = repair_document(QOS, found)
     plan = plan_row("QOS", held, fix, context(scope, NSD_NAMES))
     (sent,) = rules_of(plan.payload)
@@ -617,8 +603,7 @@ def test_a_mixed_rule_holding_nat_or_pre_nat_on_is_repaired_to_off(
     held = mixed_with(scope, part, key, value)
     (repair,) = stored_repairs(QOS, held, scope)
     assert repair.kind == "family_keys_not_applied"
-    assert cast("dict[str, Json]", repair.reason)["set"] == [f"{part}.{key}"]
-    assert repair.path == key_path("Web", f"{part}.{key.partition('.')[0]}")
+    assert repair.path == key_path("Web", f"{part}.{key}")
     plan = plan_row("QOS", held, repair.fix, context(scope, NSD_NAMES))
     (sent,) = rules_of(plan.payload)
     assert at(sent, "action.nat") == NAT_OFF
@@ -672,7 +657,7 @@ def test_a_nat_field_set_to_no_over_a_held_nat_address_is_taken(scope: Scope) ->
     (sent,) = rules_of(plan.payload)
     assert at(sent, "action.nat") == {"sourceIp": "192.0.2.1", "destIp": "no"}
     (repair,) = stored_repairs(QOS, plan.payload, scope)
-    assert cast("dict[str, Json]", repair.reason)["set"] == ["action.nat.sourceIp"]
+    assert repair.path == key_path("Web", "action.nat.sourceIp")
 
 
 @pytest.mark.parametrize("scope", SCOPES)

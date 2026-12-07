@@ -34,7 +34,8 @@ from pyvelo.engine.schema import List, Object, schema_of
 from pyvelo.engine.templates import template_for
 from pyvelo.engine.views import items, segment_entry, value_of
 
-from .document_support import qos, save_refusals
+from .document_support import qos, rules_of, save_refusals
+from .test_backhaul import at
 from .test_draft_layers import c6_holds
 from .test_target_lists import rule as target_rule
 
@@ -1049,11 +1050,17 @@ def saved(d: Draft, key: UnitKey, raw: Json) -> set[tuple[str, Step]]:
     return {(f.rule, f.path.steps[-1]) for f in found}
 
 
-def test_removing_an_address_of_the_rules_own_family_is_refused_on_save() -> None:
+def broken(raised: pytest.ExceptionInfo[DocumentError]) -> tuple[Json, Step]:
+    assert raised.value.rule == "rule_broken"
+    return raised.value.data["rule"], raised.value.path.steps[-1]
+
+
+def test_removing_an_address_of_the_rules_own_family_is_refused_at_the_line() -> None:
     raw = firewall(fw_rule("Web", match={"ipVersion": "IPv6", "sipV6": "fd00::1"}))
-    with profile_edit(raw) as (fw, d):
+    with profile_edit(raw) as (fw, d), pytest.raises(DocumentError) as raised:
         del items(fw.segments[0].outbound)["Web"].match.source_ip_v6
-    assert saved(d, FIREWALL, raw) == {("active_field_missing", FieldStep("sipV6"))}
+    assert broken(raised) == ("active_field_missing", FieldStep("sipV6"))
+    assert d.edits() == {}
 
 
 def test_removing_an_own_family_address_the_rule_does_not_hold_changes_nothing() -> (
@@ -1065,11 +1072,12 @@ def test_removing_an_own_family_address_the_rule_does_not_hold_changes_nothing()
     assert d.edits() == {}
 
 
-def test_removing_an_address_of_a_rule_with_no_family_is_refused_on_save() -> None:
+def test_removing_an_address_of_a_rule_with_no_family_is_refused_at_the_line() -> None:
     raw = firewall(fw_rule("Web", match={"ipVersion": None, "sipV6": "fd00::1"}))
-    with profile_edit(raw) as (fw, d):
+    with profile_edit(raw) as (fw, d), pytest.raises(DocumentError) as raised:
         del items(fw.segments[0].outbound)["Web"].match.source_ip_v6
-    assert saved(d, FIREWALL, raw) == {("active_field_missing", FieldStep("sipV6"))}
+    assert broken(raised) == ("active_field_missing", FieldStep("sipV6"))
+    assert d.edits() == {}
 
 
 def test_removing_an_address_of_the_other_family_is_a_removal() -> None:
@@ -1083,23 +1091,24 @@ def test_removing_an_address_of_the_other_family_is_a_removal() -> None:
     assert saved(d, FIREWALL, raw) == set()
 
 
-def test_setting_an_address_of_the_other_family_is_refused_on_save() -> None:
+def test_setting_an_address_of_the_other_family_is_refused_at_the_line() -> None:
     raw = firewall(fw_rule("Web", match={"sip": "any", "dip": "any"}))
-    with profile_edit(raw) as (fw, d):
+    with profile_edit(raw) as (fw, d), pytest.raises(DocumentError) as raised:
         items(fw.segments[0].outbound)["Web"].match.source_ip_v6 = "fd00::1"
-    assert saved(d, FIREWALL, raw) == {("other_family", FieldStep("sipV6"))}
+    assert broken(raised) == ("other_family", FieldStep("sipV6"))
+    assert d.edits() == {}
 
 
-def test_a_match_without_the_rules_own_family_addresses_is_refused_on_save() -> None:
+def test_a_match_without_the_rules_own_family_addresses_is_refused_at_the_line() -> (
+    None
+):
     raw = firewall(fw_rule("Web", match={"sip": "any", "dip": "any", "proto": 6}))
     with profile_edit(raw) as (fw, d):
-        items(fw.segments[0].outbound)["Web"].match = OutboundRuleMatch.model_validate(
-            {}
-        )
-    assert saved(d, FIREWALL, raw) == {
-        ("active_field_missing", FieldStep("sip")),
-        ("active_field_missing", FieldStep("dip")),
-    }
+        rule = items(fw.segments[0].outbound)["Web"]
+        with pytest.raises(DocumentError) as raised:
+            rule.match = OutboundRuleMatch.model_validate({})
+    assert broken(raised) == ("active_field_missing", FieldStep("dip"))
+    assert d.edits() == {}
 
 
 def mixed_rule() -> Json:
@@ -1110,12 +1119,14 @@ def mixed_rule() -> Json:
     return qos(held)
 
 
-def test_a_nat_field_set_on_a_mixed_rule_is_refused_on_save() -> None:
-    raw = mixed_rule()
-    with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
+def test_a_nat_field_set_on_a_mixed_rule_is_refused_at_the_line() -> None:
+    with edit_one(QosData[Profile], mixed_rule(), layer="profile") as (q, d):
         nat = items(segment_entry(q, "Global Segment").rules)["a"].action.nat
-        nat.source_ip = "192.0.2.1"
-    assert saved(d, QOS_PROFILE, raw) == {("not_applied", FieldStep("sourceIp"))}
+        with pytest.raises(DocumentError) as raised:
+            nat.source_ip = "192.0.2.1"
+        assert nat.source_ip == "no"
+    assert broken(raised) == ("not_applied", FieldStep("sourceIp"))
+    assert d.edits() == {}
 
 
 def test_a_nat_field_set_to_no_over_a_held_nat_address_is_taken() -> None:
@@ -1139,7 +1150,7 @@ def test_a_nat_field_set_to_no_over_a_held_nat_address_is_taken() -> None:
     assert saved(d, QOS_PROFILE, held) == set()
 
 
-def test_another_nat_address_over_a_held_one_is_refused_on_save() -> None:
+def test_another_nat_address_over_a_held_one_is_refused_at_the_line() -> None:
     held = cast("dict[str, Any]", mixed_rule())
     held["segments"][0]["rules"][0]["action"]["nat"] = {
         "sourceIp": "192.0.2.1",
@@ -1147,15 +1158,38 @@ def test_another_nat_address_over_a_held_one_is_refused_on_save() -> None:
     }
     with edit_one(QosData[Profile], held, layer="profile") as (q, d):
         nat = items(segment_entry(q, "Global Segment").rules)["a"].action.nat
-        nat.source_ip = "192.0.2.9"
-    assert saved(d, QOS_PROFILE, held) == {("not_applied", FieldStep("sourceIp"))}
+        with pytest.raises(DocumentError) as raised:
+            nat.source_ip = "192.0.2.9"
+    assert broken(raised) == ("not_applied", FieldStep("sourceIp"))
+    assert d.edits() == {}
 
 
-def test_a_pre_nat_flag_set_on_a_mixed_rule_is_refused_on_save() -> None:
-    raw = mixed_rule()
-    with edit_one(QosData[Profile], raw, layer="profile") as (q, d):
+def test_a_pre_nat_flag_set_on_a_mixed_rule_is_refused_at_the_line() -> None:
+    with edit_one(QosData[Profile], mixed_rule(), layer="profile") as (q, d):
         match = items(segment_entry(q, "Global Segment").rules)["a"].match
-        match.source_ip_pre_nat_enabled = 1
-    assert saved(d, QOS_PROFILE, raw) == {
-        ("not_applied", FieldStep("sip_prenat_enabled"))
-    }
+        with pytest.raises(DocumentError) as raised:
+            match.source_ip_pre_nat_enabled = 1
+    assert broken(raised) == ("not_applied", FieldStep("sip_prenat_enabled"))
+    assert d.edits() == {}
+
+
+def test_a_line_moving_a_rule_with_a_nat_address_to_both_families_resets_it() -> None:
+    held = cast("dict[str, Any]", mixed_rule())
+    rule = held["segments"][0]["rules"][0]
+    rule["match"]["ipVersion"] = "IPv4"
+    for key in ("sipV6", "dipV6", "sip_prenat_enabledV6", "dip_prenat_enabledV6"):
+        rule["match"].pop(key, None)
+    rule["match"].update(
+        sip="any", dip="any", sip_prenat_enabled=0, dip_prenat_enabled=0
+    )
+    rule["action"].pop("natV6")
+    rule["action"]["nat"] = {"sourceIp": "192.0.2.1", "destIp": "no"}
+    with edit_one(QosData[Profile], held, layer="profile") as (q, d):
+        match = items(segment_entry(q, "Global Segment").rules)["a"].match
+        match.ip_version = "IPv4v6"
+    (moved,) = rules_of(d.working(QOS_PROFILE))
+    off = {"sourceIp": "no", "destIp": "no"}
+    assert (at(moved, "action.nat"), at(moved, "action.natV6")) == (off, off)
+    assert at(moved, "match.sipV6") == "any"
+    assert at(moved, "match.sip_prenat_enabledV6") == 0
+    assert saved(d, QOS_PROFILE, held) == set()

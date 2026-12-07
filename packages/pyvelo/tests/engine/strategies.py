@@ -98,8 +98,9 @@ from pyvelo.engine.secrets import (
     reference,
 )
 from pyvelo.engine.stated import StatedPlaces
-from pyvelo.engine.template_files import TABLE, Steps, loaded
 from pyvelo.engine.templates import (
+    TABLE,
+    Steps,
     declaration,
     family_changed,
     held_at,
@@ -107,6 +108,7 @@ from pyvelo.engine.templates import (
     templated,
 )
 from pyvelo.engine.text import KeyScalar
+from pyvelo.engine.validate import unused_keys
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
@@ -472,11 +474,10 @@ def _one_family(
     if row is None or not isinstance(place.node, Object):
         return value
     node = place.node
-    change = loaded(row.file).family_change
     family, was = held_family(place, scope, value), held_family(place, scope, held)
-    if change is None or family is None or family == was:
+    if family is None or family == was:
         return value
-    dropped = change.drop.get(family, ())
+    dropped = unused_keys(node, family)
 
     def changed(steps: Steps) -> bool:
         now = held_at(node, value, steps)

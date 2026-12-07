@@ -1,4 +1,3 @@
-import functools
 import random
 from collections.abc import Iterator
 from uuid import UUID
@@ -31,7 +30,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of, is_owned, new_item_id_field
-from pyvelo.engine.pairing import index_of, item_step, value_at
+from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
     Layer,
@@ -59,8 +58,8 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
-from pyvelo.engine.templates import is_other_family_key
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import unused
 
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
@@ -233,7 +232,6 @@ def cases_with_place(draw: st.DrawFn) -> PlaceCase:
 
 def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
     found: list[tuple[Path, Json]] = []
-    held = functools.partial(value_at, root, s, scope=scope)
     places = [(root_place(root), s), *_walk(root_place(root), s, scope)]
     for place, value in places:
         chosen = variant(place, value)
@@ -250,7 +248,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
                 and layers.writable(child, scope.layer)
                 and not is_owned(here, scope)
                 and not is_secret(child)
-                and not is_other_family_key(here.path, scope, held)
+                and not unused(root, s, here.path, scope)
             ):
                 found.append((here.path, fallback))
     return found

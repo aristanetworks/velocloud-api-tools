@@ -10,9 +10,9 @@ from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
-from pyvelo.engine.schema import Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 from pyvelo.engine.segments import template_entry
-from pyvelo.engine.templates import template_for
+from pyvelo.engine.templates import Declared, template_for
 
 QOS = schema_of(QosData)
 FIREWALL = schema_of(FirewallData)
@@ -20,6 +20,16 @@ PROFILE_QOS = Scope(layer="profile", module="QOS")
 EDGE_QOS = Scope(layer="edge", module="QOS")
 PROFILE_FW = Scope(layer="profile", module="firewall")
 EDGE_FW = Scope(layer="edge", module="firewall")
+
+
+def declared_item(row: Declared) -> Object:
+    node = schema_of(MODULE_ROOTS[row.module])
+    for name in row.place.split("."):
+        named = node.by_key(name.removesuffix("[*]"))
+        assert named is not None
+        found = named.node
+        node = cast("Object", found.item if isinstance(found, List) else found)
+    return node
 
 
 def _segment(*rules: dict[str, Json]) -> dict[str, Json]:

@@ -13,8 +13,7 @@ from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
-from pyvelo.engine.schema import MODULE_ROOTS, Field, schema_of
-from pyvelo.engine.template_files import PACKAGE
+from pyvelo.engine.schema import MODULE_ROOTS, PACKAGE, Field, schema_of
 
 TEMPLATE_FILE: Final = "new_segment_templates.json"
 TEMPLATE_KEYS: Final[Mapping[str, str]] = MappingProxyType(

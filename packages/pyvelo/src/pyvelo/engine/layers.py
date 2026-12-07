@@ -51,10 +51,10 @@ from pyvelo.engine.schema import (
     Object,
     Union,
     any_below,
+    family_keyed,
     is_layered,
     section_flag,
 )
-from pyvelo.engine.template_files import family_keyed
 
 _PRESENCE = Presence()
 
@@ -208,10 +208,10 @@ def inherits_here(field: Field, scope: Scope) -> bool:
 type NullReading = Literal["inherit", "null", "remove", "refused"]
 
 
-def null_reads_as(field: Field, scope: Scope, path: Path | None = None) -> NullReading:
+def null_reads_as(field: Field, scope: Scope) -> NullReading:
     if inherits_here(field, scope):
         return "inherit"
-    if path is not None and family_keyed(path, scope):
+    if family_keyed(field):
         return "remove"
     if field.nullable:
         return "null"

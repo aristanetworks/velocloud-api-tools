@@ -32,12 +32,12 @@ from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
+    family_keyed,
     node_objects,
     schema_of,
 )
 from pyvelo.engine.stated import StatedPlaces, stated
-from pyvelo.engine.template_files import family_keyed_rule
-from pyvelo.engine.templates import family_field_of, held_family
+from pyvelo.engine.templates import family_change_of, held_family
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -1308,22 +1308,33 @@ def c8c_outside(
 def _follows_a_stated_family(
     edit: Edit, later: StatedPlaces, root: Object, reads: tuple[Json, Json]
 ) -> bool:
-    steps = edit.path.steps
-    found = next(
+    steps, scope = edit.path.steps, later.scope
+    places = [
+        found[0]
+        for size in range(len(steps), 0, -1)
+        for read in reads
+        if (found := place_at(root, read, Path(steps[:size]), scope=scope))
+    ]
+    switch = next(
         (
-            (keyed[0], Path(steps[:size]))
-            for size in range(len(steps), 0, -1)
-            if (keyed := family_keyed_rule(Path(steps[:size]), later.scope))
+            (place.path, found)
+            for place in places
+            if (found := family_change_of(place, scope))
         ),
         None,
     )
-    if found is None or family_field_of(found[1], later.scope) not in later.places:
+    if switch is None or not any(
+        place.field is not None and family_keyed(place.field) for place in places
+    ):
+        return False
+    item, at = switch
+    if Path((*item.steps, *map(FieldStep, at))) not in later.places:
         return False
     families = set[str | None]()
     for read in reads:
-        held = place_at(root, read, found[0], scope=later.scope)
+        held = place_at(root, read, item, scope=scope)
         if held is not None:
-            families.add(held_family(held[0], later.scope, held[1]))
+            families.add(held_family(held[0], scope, held[1]))
     return len(families) > 1
 
 

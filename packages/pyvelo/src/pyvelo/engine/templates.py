@@ -1,33 +1,95 @@
 import functools
-from collections.abc import Callable, Container
-from typing import Final, cast
+import json
+from collections.abc import Callable, Container, Mapping
+from dataclasses import dataclass, field
+from importlib.resources import files
+from typing import Final, Literal, cast
 
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope, field_place
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
-    List,
-    Node,
+    PACKAGE,
     Object,
     node_objects,
     schema_of,
 )
-from pyvelo.engine.template_files import (
-    TABLE,
-    Declared,
-    FamilyChange,
-    Fixed,
-    Steps,
-    Template,
-    family_keyed_rule,
-    loaded,
-    written,
-)
+from pyvelo.engine.validate import family_keys, fixed_keys, unused_keys
 
 NONE_STATED: Final[frozenset[Path]] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class Declared:
+    module: str
+    layer: Literal["edge", "profile", "both"]
+    place: str
+    file: str
+
+
+TABLE: Final[tuple[Declared, ...]] = (
+    Declared(
+        "QOS", "both", "segments[*].rules", "qos/templates/business_policy_rule.json"
+    ),
+    Declared(
+        "firewall",
+        "both",
+        "segments[*].outbound",
+        "firewall/templates/outbound_rule.json",
+    ),
+    Declared(
+        "deviceSettings",
+        "both",
+        "segments[*].bgp.neighbors",
+        "device_settings/templates/bgp_neighbor.json",
+    ),
+    Declared(
+        "deviceSettings",
+        "both",
+        "segments[*].bgp.v6Detail.neighbors",
+        "device_settings/templates/bgp_v6_neighbor.json",
+    ),
+    Declared("WAN", "edge", "links", "wan/templates/link.json"),
+)
+
+
+type Steps = tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Template:
+    rule: dict[str, Json]
+    switch: tuple[str, ...]
+    sets: Mapping[str, tuple[tuple[Steps, Json], ...]] = field(
+        default_factory=dict[str, tuple[tuple[Steps, Json], ...]]
+    )
+
+
+def _steps(text: str) -> tuple[str, ...]:
+    return tuple(text.split("."))
+
+
+@functools.cache
+def loaded(file: str) -> Template:
+    text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
+    data = cast("dict[str, Json]", json.loads(text))
+    variants = cast("dict[str, Json] | None", data.get("variants"))
+    puts = (
+        {}
+        if variants is None
+        else cast("dict[str, dict[str, Json]]", variants.get("set", {}))
+    )
+    return Template(
+        cast("dict[str, Json]", data["template"]),
+        () if variants is None else _steps(cast("str", variants["at"])),
+        {
+            value: tuple((_steps(path), put) for path, put in values.items())
+            for value, values in puts.items()
+        },
+    )
 
 
 @functools.cache
@@ -137,38 +199,28 @@ def templated(
     if isinstance(switched, Absent):
         switched = held_at(place.node, rule, template.switch)
     if isinstance(switched, str):
-        for steps in template.drops.get(switched, ()):
+        for steps in unused_keys(place.node, switched):
             _pruned(rule, steps)
         for steps, put in template.sets.get(switched, ()):
             rule = _changed(rule, steps, put)
     return _merged(place, scope, rule, value, stated)
 
 
-def put_at(held: Value, steps: Steps, value: Value) -> Value:
-    """*held* with *value* at the wire *steps*, made where absent; ABSENT removes it."""
-    if not steps:
-        return value if isinstance(value, Absent) else copy_json(value)
-    body = dict(held) if is_dict(held) else {}
-    below = put_at(body.get(steps[0], ABSENT), steps[1:], value)
-    if isinstance(below, Absent):
-        _ = body.pop(steps[0], None)
-    else:
-        body[steps[0]] = below
-    return body
-
-
 def _changed(
     body: dict[str, Json], steps: Steps, value: Json | Absent
 ) -> dict[str, Json]:
-    parent: Json = body
-    for step in steps[:-1]:
-        parent = parent.get(step) if is_dict(parent) else None
-    return (
-        cast("dict[str, Json]", put_at(body, steps, value)) if is_dict(parent) else body
-    )
+    head, rest = steps[0], steps[1:]
+    below = body.get(head)
+    if rest:
+        if not is_dict(below):
+            return body
+        return {**body, head: _changed(below, rest, value)}
+    if isinstance(value, Absent):
+        return {k: v for k, v in body.items() if k != head}
+    return {**body, head: copy_json(value)}
 
 
-def _rule_value(rule: Value, steps: Steps) -> Value:
+def _rule_value(rule: Json, steps: Steps) -> Value:
     for step in steps:
         if not is_dict(rule) or step not in rule:
             return ABSENT
@@ -189,47 +241,24 @@ def _variant_values(
     )
 
 
-@functools.cache
-def declared_item(row: Declared) -> Object:
-    """The schema object of the items a declaration's place names."""
-    obj = schema_of(MODULE_ROOTS[row.module])
-    for name in row.place.split("."):
-        found: Node = obj.field(name.removesuffix("[*]")).node
-        obj = cast("Object", found.item if isinstance(found, List) else found)
-    return obj
-
-
-def _family_of(template: Template, obj: Object, value: Value) -> str | None:
-    found = held_at(obj, value, template.switch)
-    if isinstance(found, Absent):
-        found = held_at(obj, template.rule, template.switch)
-    return found if isinstance(found, str) else None
-
-
 def held_family(place: Place, scope: Scope, stored: Value) -> str | None:
     """The stored item's family, the template's where it states none."""
     row = _declared(place, scope)
     if row is None or not isinstance(place.node, Object):
         return None
-    return _family_of(loaded(row.file), place.node, stored)
-
-
-def own_family(change: FamilyChange, family: str | None) -> frozenset[Steps]:
-    """The written keys *family* holds: all of them where the family is unknown."""
-    other = change.drop.get(family or "", ())
-    return frozenset(steps for steps in written(change) if steps not in other)
+    template = loaded(row.file)
+    found = held_at(place.node, stored, template.switch)
+    if isinstance(found, Absent):
+        found = held_at(place.node, template.rule, template.switch)
+    return found if isinstance(found, str) else None
 
 
 def family_change_of(place: Place, scope: Scope) -> Steps | None:
     """Where a family change is declared for the item, the steps its family is at."""
     row = _declared(place, scope)
-    if row is None or loaded(row.file).family_change is None:
+    if row is None or not isinstance(place.node, Object):
         return None
-    return loaded(row.file).switch
-
-
-def _family_keys(change: FamilyChange, family: str | None) -> dict[Steps, None]:
-    return {} if family is None else dict.fromkeys(change.drop.get(family, ()))
+    return loaded(row.file).switch if family_keys(place.node) else None
 
 
 def family_changed(
@@ -241,18 +270,18 @@ def family_changed(
 ) -> tuple[dict[str, Json], tuple[Steps, ...]]:
     """The item with the keys another family holds dropped or reset, unless stated."""
     row = _declared(place, scope)
-    template = None if row is None else loaded(row.file)
-    change = None if template is None else template.family_change
-    if template is None or change is None:
+    obj = place.node
+    if row is None or not isinstance(obj, Object) or not family_keys(obj):
         return value, ()
+    template = loaded(row.file)
     was, family = moved
-    dropped = _family_keys(change, family)
-    gained = (s for s in _family_keys(change, was) if s not in dropped)
+    dropped = dict.fromkeys(unused_keys(obj, family))
+    gained = (s for s in unused_keys(obj, was) if s not in dropped)
     puts = [
         *_variant_values(template, *moved),
         *((steps, ABSENT) for steps in dropped),
         *((steps, _rule_value(template.rule, steps)) for steps in gained),
-        *change.reset.get(family, ()),
+        *fixed_keys(obj, family),
     ]
     result, reached = value, list[Steps]()
     for steps, put in puts:
@@ -281,104 +310,3 @@ def moved_to(
     if not isinstance(family, str) or family == was:
         return before
     return family_changed(place, scope, before, (was, family), lambda _: False)[0]
-
-
-def missing_family_keys(
-    place: Place, scope: Scope, stored: Value
-) -> tuple[str, dict[Steps, Json]] | None:
-    """The stored item's family and the keys of it with a reset form it lacks."""
-    row = _declared(place, scope)
-    change = None if row is None else loaded(row.file).family_change
-    family = held_family(place, scope, stored)
-    if change is None or family is None or not isinstance(place.node, Object):
-        return None
-    own = own_family(change, family)
-    resets = {steps: put for puts in change.reset.values() for steps, put in puts}
-    missing = {
-        steps: copy_json(put)
-        for steps, put in resets.items()
-        if steps in own and isinstance(held_at(place.node, stored, steps), Absent)
-    }
-    return (family, missing) if missing else None
-
-
-def _fixed_at(
-    template: Template, family: str | None
-) -> dict[Steps, tuple[Json, Fixed]]:
-    change = template.family_change
-    reset = {} if change is None else dict(change.reset.get(family or "", ()))
-    return {
-        steps: (reset[steps], fixed)
-        for fixed in template.fixed
-        for steps in fixed.at.get(family or "", ())
-    }
-
-
-def _unfixed(held: Value, put: Json) -> dict[Steps, Json]:
-    """The leaves of *held* that differ from the fixed value *put*, with *put*'s."""
-    if isinstance(held, Absent):
-        return {}
-    if is_dict(put) and is_dict(held):
-        return {
-            (key,): copy_json(value)
-            for key, value in put.items()
-            if key in held and held[key] != value
-        }
-    return {} if held == put else {(): copy_json(put)}
-
-
-def unapplied_family_keys(
-    place: Place, scope: Scope, stored: Value
-) -> tuple[str, tuple[tuple[Fixed, Steps, dict[Steps, Json]], ...]] | None:
-    """The stored item's family and each fixed key it holds other than its value."""
-    row = _declared(place, scope)
-    template = None if row is None else loaded(row.file)
-    family = held_family(place, scope, stored)
-    if template is None or family is None or not isinstance(place.node, Object):
-        return None
-    found = tuple(
-        (entry, steps, unfixed)
-        for steps, (put, entry) in _fixed_at(template, family).items()
-        if (
-            unfixed := {
-                (*steps, *leaf): value
-                for leaf, value in _unfixed(
-                    held_at(place.node, stored, steps), put
-                ).items()
-            }
-        )
-    )
-    return (family, found) if found else None
-
-
-def _key_family(
-    path: Path, scope: Scope, value_at: Callable[[Path], Value]
-) -> tuple[str | None, bool] | None:
-    """The family of the rule the key at *path* is in, and whether it holds the key."""
-    found = family_keyed_rule(path, scope)
-    if found is None:
-        return None
-    at, steps, row = found
-    template = loaded(row.file)
-    change = template.family_change
-    if change is None:
-        return None
-    family = _family_of(template, declared_item(row), value_at(at))
-    return family, steps in own_family(change, family)
-
-
-def is_other_family_key(
-    path: Path, scope: Scope, value_at: Callable[[Path], Value]
-) -> bool:
-    """Whether the key at *path* is of another IP family than its rule's."""
-    found = _key_family(path, scope, value_at)
-    return found is not None and not found[1]
-
-
-def family_field_of(path: Path, scope: Scope) -> Path | None:
-    """Where the rule a family-keyed key at *path* is in states its family."""
-    found = family_keyed_rule(path, scope)
-    if found is None:
-        return None
-    at, _, row = found
-    return Path((*at.steps, *map(FieldStep, loaded(row.file).switch)))

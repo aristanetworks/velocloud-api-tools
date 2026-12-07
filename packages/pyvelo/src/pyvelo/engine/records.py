@@ -60,6 +60,7 @@ type DocumentRule = Literal[
     "reference_not_secret",
     "literal_secret",
     "profile_needed",
+    "rule_broken",
 ]
 
 

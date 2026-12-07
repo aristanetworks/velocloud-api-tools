@@ -7,17 +7,16 @@ from pyvelo.engine.schema import (
     Object,
     node_objects,
 )
-from pyvelo.engine.template_files import (
+from pyvelo.engine.templates import (
     TABLE,
-    FamilyChange,
     Template,
+    held_at,
     loaded,
-    written,
 )
-from pyvelo.engine.templates import declared_item, held_at
+from pyvelo.engine.validate import family_keys, fixed_keys, unused_keys
 
 from .chooser import Chooser, chance
-from .document_support import PROFILE_QOS, QOS_RULE, qos_rule_place
+from .document_support import PROFILE_QOS, QOS_RULE, declared_item, qos_rule_place
 
 type Steps = tuple[str, ...]
 
@@ -105,17 +104,17 @@ def apply_row(body: dict[str, Json], rng: Chooser) -> dict[str, Json]:
 
 
 @functools.cache
-def _family_rules() -> tuple[tuple[Object, Template, FamilyChange], ...]:
+def _family_rules() -> tuple[tuple[Object, Template], ...]:
     return tuple(
-        (declared_item(row), template, change)
+        (item, loaded(row.file))
         for row in TABLE
-        if (change := (template := loaded(row.file)).family_change) is not None
+        if family_keys(item := declared_item(row))
     )
 
 
 def family_rule(node: object) -> bool:
     return isinstance(node, Object) and any(
-        node.cls is held.cls for held, _, _ in _family_rules()
+        node.cls is held.cls for held, _ in _family_rules()
     )
 
 
@@ -127,21 +126,19 @@ def _template_value(rule: Json, steps: Steps) -> Json:
 
 
 def in_family(node: Object, body: dict[str, Json]) -> dict[str, Json]:
-    held, template, change = next(r for r in _family_rules() if r[0].cls is node.cls)
+    held, template = next(r for r in _family_rules() if r[0].cls is node.cls)
     found = held_at(held, body, template.switch)
     if isinstance(found, Absent):
         found = held_at(held, template.rule, template.switch)
     family = found if isinstance(found, str) else ""
-    other = change.drop.get(family, ())
+    other = unused_keys(held, family)
     for steps in other:
         body = without(held, body, steps)
-    for steps in written(change):
+    for steps, _ in family_keys(held):
         if steps not in other and not stated_in(held, body, steps):
             body = with_value(held, body, steps, _template_value(template.rule, steps))
-    reset = dict(change.reset.get(family, ()))
-    for fixed in template.fixed:
-        for steps in fixed.at.get(family, ()):
-            body = with_value(held, body, steps, reset[steps])
+    for steps, value in fixed_keys(held, family):
+        body = with_value(held, body, steps, copy_json(value))
     return body
 
 

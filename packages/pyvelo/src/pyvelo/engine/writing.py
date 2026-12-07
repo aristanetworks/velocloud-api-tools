@@ -103,8 +103,9 @@ from pyvelo.engine.schema import (
     node_objects,
     section_flag,
 )
-from pyvelo.engine.templates import as_moved, is_other_family_key
+from pyvelo.engine.templates import as_moved
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import unused
 
 
 def _stripped(place: Place, value: Json, scope: Scope) -> Json:
@@ -122,7 +123,7 @@ def removal(child: Place, scope: Scope) -> Json:
     reset = layers.removal_reset(named, child.path)
     if not isinstance(reset, Absent):
         return reset
-    reading = layers.null_reads_as(named, scope, child.path)
+    reading = layers.null_reads_as(named, scope)
     if reading in {"inherit", "remove"}:
         return None
     default = default_of(named, scope)
@@ -461,9 +462,7 @@ class _Writer:
                 if not isinstance(found, Absent):
                     return found
             if local:
-                return Null(
-                    child.path, layers.null_reads_as(named, self.scope, child.path)
-                )
+                return Null(child.path, layers.null_reads_as(named, self.scope))
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
         # Only a retained edge copy gives the writer a known base for takeover.
@@ -797,6 +796,11 @@ def _merged_json(base: Json, over: Json) -> dict[str, Json]:
     return _merged(base, over)
 
 
+def _unused_pin(root: Object, after: Json, pin: Path, scope: Scope) -> bool:
+    held = isinstance(value_at(root, after, pin, scope=scope), Absent)
+    return held and unused(root, after, pin, scope)
+
+
 def document_parsed(
     root: Object,
     edits: Sequence[Edit],
@@ -813,7 +817,6 @@ def document_parsed(
         raise _refused(Path(), "a_document_that_is_not_an_object")
     shown = unparse(written)
     if pins:
-        after_at = functools.partial(value_at, root, after, scope=scope)
 
         def index_of_item(path: Path, step: ItemStep) -> int | None:
             held = place_at(root, after, path, scope=scope)
@@ -830,10 +833,7 @@ def document_parsed(
                     edits,
                     lambda path: place_at(root, after, path, scope=scope) is not None,
                 )
-                if not (
-                    isinstance(after_at(pin), Absent)
-                    and is_other_family_key(pin, scope, after_at)
-                )
+                if not _unused_pin(root, after, pin, scope)
             ],
             lambda pin: _pin_value(root, base, after, pin, scope),
             index_of_item,
