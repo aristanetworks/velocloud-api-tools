@@ -12,11 +12,18 @@ from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
-from pyvelo.engine.repairs import repair_document, stored_repairs
+from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, descriptor
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
+
+
+def _rule_repairs(stored: Json, scope: Scope) -> tuple[Repair, ...]:
+    found = stored_repairs(DS, stored, scope)
+    return tuple(r for r in found if r.kind != "nat_missing")
+
+
 NEIGHBOR: Final = "87654321-0000-4000-8000-000000000001"
 FILTER: Final = "87654321-0000-4000-8000-000000000002"
 EDGE_FILTER: Final = "87654321-0000-4000-8000-000000000003"
@@ -83,7 +90,7 @@ def test_a_stored_prefixed_neighbor_has_a_fix_that_keeps_its_other_fields(
 
     plan = plan_row("deviceSettings", raw, {}, ctx)
     assert plan.payload == raw
-    (repair,) = plan.repairs
+    (repair,) = [r for r in plan.repairs if r.kind != "nat_missing"]
     assert is_dict(repair.reason)
     assert repair.reason["rule"] == "invalid_bgp_neighbor_ip"
     assert repair.fix is not None
@@ -96,7 +103,7 @@ def test_a_stored_prefixed_neighbor_has_a_fix_that_keeps_its_other_fields(
         layer, 10, units, {"deviceSettings": repair.fix}, Facts(), ctx
     )
     assert refusals(checked.findings) == ()
-    assert stored_repairs(DS, fixed, ctx.scope) == ()
+    assert _rule_repairs(fixed, ctx.scope) == ()
 
 
 @pytest.mark.parametrize(
@@ -115,7 +122,7 @@ def test_a_stored_neighbor_with_no_safe_bare_address_has_no_automatic_fix(
 ) -> None:
     raw = _stored(_neighbors(at, _neighbor(prefixed), _neighbor(existing)))
 
-    repairs = stored_repairs(DS, raw, _context("profile").scope)
+    repairs = _rule_repairs(raw, _context("profile").scope)
 
     assert len(repairs) == repair_count
     assert all(repair.fix is None for repair in repairs)
@@ -270,7 +277,7 @@ def test_a_bare_address_under_its_attribute_name_blocks_the_fix() -> None:
         )
     )
 
-    (repair,) = stored_repairs(DS, raw, _context("profile").scope)
+    (repair,) = _rule_repairs(raw, _context("profile").scope)
 
     assert repair.fix is None
 

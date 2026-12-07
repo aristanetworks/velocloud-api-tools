@@ -59,6 +59,12 @@ TABLE: Final[tuple[Declared, ...]] = (
     Declared(
         "firewall", "both", "segments[*].outbound", "firewall/templates/repairs.json"
     ),
+    Declared(
+        "deviceSettings",
+        "profile",
+        "segments",
+        "device_settings/templates/repairs.json",
+    ),
 )
 
 
@@ -79,6 +85,7 @@ type RepairKind = Literal[
     "wrong_layer",
     "rule_broken",
     "family_addresses",
+    "nat_missing",
     "number_as_text",
     "stale_inherited",
 ]

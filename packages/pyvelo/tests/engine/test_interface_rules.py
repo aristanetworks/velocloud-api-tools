@@ -611,7 +611,8 @@ def _repairs(stored: Raw, layer: Layer, module: str) -> tuple[Repair, ...]:
     root = schema_of(MODULE_ROOTS[module])
     sets = _running(stored if module == "deviceSettings" else BESIDE)
     sets = sets if layer == "edge" else None
-    return stored_repairs(root, stored, Scope(layer, module), sets=sets)
+    found = stored_repairs(root, stored, Scope(layer, module), sets=sets)
+    return tuple(r for r in found if r.kind != "nat_missing")
 
 
 def _repair_rules(stored: Raw, layer: Layer, module: str) -> set[str]:

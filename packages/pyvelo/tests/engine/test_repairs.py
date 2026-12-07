@@ -135,7 +135,10 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
 
 def test_every_declared_kind_is_covered() -> None:
     declared = {k.kind for row in repairs.TABLE for k in repairs.loaded(row.file)}
-    assert declared == {kind for _, kind, _, _ in KINDS} | {"family_addresses"}
+    assert declared == {kind for _, kind, _, _ in KINDS} | {
+        "family_addresses",
+        "nat_missing",
+    }
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -468,3 +471,41 @@ def test_firewall_and_qos_edges_report_nothing_stale() -> None:
     fw = stored_repairs(FIREWALL, held_fw, EDGE_FW, profile={"segments": []})
     by_qos = stored_repairs(QOS, held_qos, EDGE_QOS, profile=qos())
     assert [r for r in (*fw, *by_qos) if r.kind == "stale_inherited"] == []
+
+
+def nat_segment(number: int, name: str, **held: Json) -> Json:
+    return {"segment": {"segmentId": number, "name": name, "type": "REGULAR"}, **held}
+
+
+def nat_missing(held: Json, scope: Scope) -> tuple[Repair, ...]:
+    return tuple(r for r in stored_repairs(DS, held, scope) if r.kind == "nat_missing")
+
+
+def test_a_profile_segment_without_nat_is_repaired_to_an_empty_nat() -> None:
+    scope = Scope("profile", "deviceSettings")
+    held: Json = {
+        "segments": [
+            nat_segment(0, "Global Segment"),
+            nat_segment(1, "Guest", nat={"rules": []}),
+        ]
+    }
+    path = Path((FieldStep("segments"), ItemStep("Global Segment")))
+    fix = nest(path, {"nat": {"rules": [], "dual_rules": []}})
+    assert nat_missing(held, scope) == (
+        Repair(path, "nat_missing", {"missing": "nat"}, fix),
+    )
+    fixed = target(
+        DS, repair_document(DS, nat_missing(held, scope)), held, ctx=Context(scope)
+    )
+    assert fixed == {
+        "segments": [
+            nat_segment(0, "Global Segment", nat={"rules": [], "dualRules": []}),
+            nat_segment(1, "Guest", nat={"rules": []}),
+        ]
+    }
+    assert nat_missing(fixed, scope) == ()
+
+
+def test_an_edge_segment_without_nat_needs_no_repair() -> None:
+    held: Json = {"segments": [nat_segment(0, "Global Segment")]}
+    assert nat_missing(held, EDGE_DS) == ()
