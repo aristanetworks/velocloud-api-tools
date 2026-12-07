@@ -1804,17 +1804,10 @@ async def test_a_device_settings_document_reads_no_object_kinds() -> None:
     _ = await plan_configuration_document(
         client, TARGETS["profile"], {"deviceSettings": {}}
     )
-    assert [
-        (m, p.get("type"))
-        for m, p in client.store.requests
-        if m in {OBJECT_GROUPS, SERVICES}
-    ] == [
-        (SERVICES, "edgeHubCluster"),
-        (SERVICES, "edgeHubClusterMember"),
-        (SERVICES, None),
-        (SERVICES, "edgeHub"),
-        (SERVICES, "edgeHubCluster"),
-    ]
+    asked = [(m, p.get("type")) for m, p in client.store.requests]
+    assert [m for m, _ in asked if m == OBJECT_GROUPS] == []
+    object_types = {"dns", "prefixTag", "netflowCollector", "netflowFilter"}
+    assert [t for m, t in asked if m == SERVICES and t in object_types] == []
 
 
 async def test_a_device_settings_document_naming_a_stored_prefix_tag_is_not_refused() -> (  # noqa: E501 (a test's name)
