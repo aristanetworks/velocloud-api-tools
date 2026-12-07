@@ -36,6 +36,7 @@ from pyvelo.engine.requires import (
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schedule import SimState
 from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
+from pyvelo.engine.validate import located
 from segment_helpers import GLOBAL, GUEST, qos_entry
 
 CONFIG: Final = 100
@@ -221,11 +222,10 @@ def test_a_set_member_exists_when_a_target_creates_it() -> None:
 
 def test_a_footprint_walks_its_module_once(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = [0]
-    walk = requires.located
 
     def counted(*args: Any, **kwargs: Any) -> Any:
         calls[0] += 1
-        return walk(*args, **kwargs)
+        return located(*args, **kwargs)
 
     monkeypatch.setattr(requires, "located", counted)
     marks("QOS", qos_data(), CONFIG, FACTS, "profile")
