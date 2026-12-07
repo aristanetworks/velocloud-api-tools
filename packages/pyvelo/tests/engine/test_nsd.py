@@ -114,8 +114,11 @@ def wire_rule(scope: Scope, nsd: NetworkServiceIdentity) -> Json:
     held_match = cast("dict[str, Json]", template["match"])
     match, _ = nsd_rule_parts(nsd, "CS0")
     marked = in_family({**held_match, **match}, family_of(nsd))
+    action = cast("dict[str, Json]", template["action"])
+    if family_of(nsd) == "IPv4":
+        action = {key: value for key, value in action.items() if key != "natV6"}
     return over(
-        {**template, "match": marked},
+        {**template, "match": marked, "action": action},
         {
             "name": "Web",
             "action": {
@@ -237,7 +240,11 @@ def test_a_rule_stating_only_its_destination_via_edge_is_the_wire_rule(
 def test_the_two_kinds_differ_only_in_policy_and_target(scope: Scope) -> None:
     gw = leaf_paths(read_rule(scope, None, to("gw")))
     ve = leaf_paths(read_rule(scope, None, to("ve")))
-    assert set(gw) - set(ve) == {f"match.{key}" for key in V6_KEYS}
+    assert set(gw) - set(ve) == {
+        *(f"match.{key}" for key in V6_KEYS),
+        "action.natV6.sourceIp",
+        "action.natV6.destIp",
+    }
     assert set(ve) <= set(gw)
     assert {path for path in ve if gw[path] != ve[path]} == {
         "match.ipVersion",

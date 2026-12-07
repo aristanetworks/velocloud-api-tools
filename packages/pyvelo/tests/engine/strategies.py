@@ -105,10 +105,10 @@ from pyvelo.engine.templates import (
     family_changed,
     held_at,
     held_family,
-    loaded,
     templated,
 )
 from pyvelo.engine.text import KeyScalar
+from pyvelo.engine.validate import unused_keys
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
@@ -474,11 +474,10 @@ def _one_family(
     if row is None or not isinstance(place.node, Object):
         return value
     node = place.node
-    change = loaded(row.file).family_change
     family, was = held_family(place, scope, value), held_family(place, scope, held)
-    if change is None or family is None or family == was:
+    if family is None or family == was:
         return value
-    dropped = change.drop.get(family, ())
+    dropped = unused_keys(node, family)
 
     def changed(steps: Steps) -> bool:
         now = held_at(node, value, steps)
@@ -794,6 +793,11 @@ def fills_its_layer_defaults(
     return False
 
 
+def no_profile(scope: Scope) -> Value:
+    """The profile a generated case is read under: empty on an edge."""
+    return {} if scope.layer == "edge" else ABSENT
+
+
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
@@ -846,7 +850,7 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
         event("not expressible")
         reject()
     try:
-        _ = target(root, doc, stripped_s, ctx=Context(scope))
+        _ = target(root, doc, stripped_s, ctx=Context(scope, profile=no_profile(scope)))
     except DocumentError as error:
         if not expected_refusal(root, error, stripped_s, stripped_t, scope):
             raise
@@ -1563,7 +1567,7 @@ def three_way_cases(
             event("ordered rules")
             return ordered
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    ctx = Context(scope, names=names)
+    ctx = Context(scope, profile=no_profile(scope), names=names)
     s = own_layer(root, strip_secrets(root, draw(documents(root, layer))), layer)
     try:
         before = draw(patches(root, s, scope))
@@ -1766,7 +1770,11 @@ def _section_effect(
     else:
         flag = path.child(FieldStep(key))
         stated = flag in held.false_flags if was_local else held.says(flag)
-    if not stated:
+    if not stated or (
+        not was_local
+        and layers.profile_unknown(ctx.scope, ctx.profile)
+        and not layers.runs_local(field, old)
+    ):
         return None
     profile = _section_profile_at(path, before, after, ctx)
     if was_local and key is not None:

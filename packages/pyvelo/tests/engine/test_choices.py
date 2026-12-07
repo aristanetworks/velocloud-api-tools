@@ -4,7 +4,7 @@ from typing import cast
 import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
-from pyvelo.engine import choices, templates
+from pyvelo.engine import choices, templates, validate
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
@@ -1297,7 +1297,7 @@ def kept_by_template(
     switched = held_at(obj, stated, template.switch)
     if isinstance(switched, Absent):
         switched = held_at(obj, template.rule, template.switch)
-    dropped = template.drops.get(switched, ()) if isinstance(switched, str) else ()
+    dropped = validate.unused_keys(obj, switched) if isinstance(switched, str) else ()
     puts = dict(template.sets.get(switched, ())) if isinstance(switched, str) else {}
     return [
         (steps, puts.get(steps, value))

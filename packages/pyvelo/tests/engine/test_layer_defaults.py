@@ -151,9 +151,9 @@ def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
     assert default_of(root.field("models"), profile) == {}
     for scope in (edge, profile):
         assert default_of(root.field("radio_settings"), scope) is ABSENT
-    assert target(root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge)) == {
-        "ntp": {"override": True, "enabled": True, "servers": []}
-    }
+    assert target(
+        root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge, profile={})
+    ) == {"ntp": {"override": True, "enabled": True, "servers": []}}
     assert target(
         root,
         {"radioSettings": {"country": "CA"}},

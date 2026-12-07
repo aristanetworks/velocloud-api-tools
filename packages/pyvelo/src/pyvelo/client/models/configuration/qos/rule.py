@@ -5,7 +5,8 @@ route (direct, Gateway or backhaul to a hub) and its NAT.
 """
 
 import uuid
-from typing import Annotated, Any, Literal, override
+from dataclasses import replace
+from typing import Annotated, Any, Final, Literal, override
 
 from pydantic import MISSING, Field
 
@@ -25,6 +26,7 @@ from pyvelo.core.identity import (
     LinkClassIdentity,
 )
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import nat_needs_ipv4, nat_v6_needs_ipv6
 
 from .common import (
     BackhaulEdgeType,
@@ -40,6 +42,19 @@ _VLAN = rules.RefersTo("vlan", none=(-1,))
 _INTERFACE = rules.RefersTo("interface", none=("",), per_segment=True)
 
 
+_NO_NAT: Final[dict[str, rules.Json]] = {"sourceIp": "no", "destIp": "no"}
+_V4 = rules.UsedOnlyWhen("ipVersion", unless=("IPv6",), unused="other_family")
+_V6 = rules.UsedOnlyWhen("ipVersion", unless=("IPv4",), unused="other_family")
+_V4_PRE_NAT = replace(_V4, fixed_when=("IPv4v6",), fixed=0)
+_V6_PRE_NAT = replace(_V6, fixed_when=("IPv6", "IPv4v6"), fixed=0)
+_V4_NAT = replace(
+    _V4, field="match.ipVersion", above=1, fixed_when=("IPv4v6",), fixed=_NO_NAT
+)
+_V6_NAT = replace(
+    _V6, field="match.ipVersion", above=1, fixed_when=("IPv4v6",), fixed=_NO_NAT
+)
+
+
 def _subnet_mask_normalizer(v: Any) -> Any:
     return "any" if isinstance(v, str) and v == "255.255.255.255" else v
 
@@ -47,19 +62,23 @@ def _subnet_mask_normalizer(v: Any) -> Any:
 class QosRuleMatch(VcoModel):
     # IP addressing
     ip_version: AddressType = "IPv4v6"
-    source_ip: Annotated[str | MISSING, Alias("sip")] = "any"
-    source_ip_pre_nat_enabled: Annotated[int | MISSING, Alias("sip_prenat_enabled")] = 0
-    source_ip_v6: Annotated[str | MISSING, Alias("sipV6"), rules.IPV6_TEXT] = "any"
+    source_ip: Annotated[str | MISSING, Alias("sip"), _V4] = "any"
+    source_ip_pre_nat_enabled: Annotated[
+        int | MISSING, Alias("sip_prenat_enabled"), _V4_PRE_NAT
+    ] = 0
+    source_ip_v6: Annotated[str | MISSING, Alias("sipV6"), rules.IPV6_TEXT, _V6] = "any"
     source_ip_v6_pre_nat_enabled: Annotated[
-        int | MISSING, Alias("sip_prenat_enabledV6")
+        int | MISSING, Alias("sip_prenat_enabledV6"), _V6_PRE_NAT
     ] = 0
-    destination_ip: Annotated[str | MISSING, Alias("dip")] = "any"
+    destination_ip: Annotated[str | MISSING, Alias("dip"), _V4] = "any"
     destination_ip_pre_nat_enabled: Annotated[
-        int | MISSING, Alias("dip_prenat_enabled")
+        int | MISSING, Alias("dip_prenat_enabled"), _V4_PRE_NAT
     ] = 0
-    destination_ip_v6: Annotated[str | MISSING, Alias("dipV6"), rules.IPV6_TEXT] = "any"
+    destination_ip_v6: Annotated[
+        str | MISSING, Alias("dipV6"), rules.IPV6_TEXT, _V6
+    ] = "any"
     destination_ip_v6_pre_nat_enabled: Annotated[
-        int | MISSING, Alias("dip_prenat_enabledV6")
+        int | MISSING, Alias("dip_prenat_enabledV6"), _V6_PRE_NAT
     ] = 0
 
     @override
@@ -222,7 +241,6 @@ class SlaSettings(VcoModel):
 
 
 class QosNatSettings(VcoModel):
-    enabled: bool = False
     source_ip: Annotated[str, rules.IPV6_TEXT] = "no"
     destination_ip: Annotated[str, Alias("destIp"), rules.IPV6_TEXT] = "no"
 
@@ -247,10 +265,15 @@ class QosRuleAction(VcoModel):
 
     # NAT configuration
     nat_ip_version: AddressType | None = None
-    nat: QosNatSettings = Field(default_factory=QosNatSettings)
-    nat_v6: Annotated[QosNatSettings, Alias("natV6")] = Field(
-        default_factory=QosNatSettings
-    )
+    nat: Annotated[
+        QosNatSettings, rules.Check(nat_needs_ipv4.__name__, nat_needs_ipv4), _V4_NAT
+    ] = Field(default_factory=QosNatSettings)
+    nat_v6: Annotated[
+        QosNatSettings,
+        Alias("natV6"),
+        rules.Check(nat_v6_needs_ipv6.__name__, nat_v6_needs_ipv6),
+        _V6_NAT,
+    ] = Field(default_factory=QosNatSettings)
 
     # Security settings
     edge_to_edge_encryption: bool = True

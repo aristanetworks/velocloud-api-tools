@@ -29,6 +29,7 @@ from pyvelo.engine.places import Place, Scope, field_place, item_place, root_pla
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
+    PACKAGE,
     List,
     NetworkServiceIdentity,
     Node,
@@ -37,7 +38,6 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.segments import TEMPLATE_FILE, segment_id, template_entry
 from pyvelo.engine.templates import (
-    PACKAGE,
     Declared,
     declaration,
     held_at,
@@ -49,6 +49,8 @@ from pyvelo.engine.validate import (
     Sets,
     Violation,
     fixed_repeats,
+    holds_fixed,
+    item_violations,
     violations,
 )
 from pyvelo.engine.writing import document
@@ -78,8 +80,11 @@ type RepairKind = Literal[
     "wrong_layer",
     "rule_broken",
     "family_addresses",
+    "family_keys_missing",
+    "family_keys_not_applied",
     "number_as_text",
     "stale_inherited",
+    "unmodeled_key",
 ]
 type Steps = tuple[str, ...]
 
@@ -107,6 +112,7 @@ class _Declared:
     other_kind: bool
     reason: str
     fix: Json
+    why: str | None
 
 
 def _steps(text: str) -> Steps:
@@ -141,6 +147,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         names.get("kind") == "other",
         cast("str", entry["reason"]),
         entry["fix"],
+        cast("str | None", entry.get("why")),
     )
 
 
@@ -262,9 +269,12 @@ def _found(
     if found.family is not None:
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
-    reason: Json = given if found.listed is not None else given[0]
+    listed = found.listed is not None or found.fields is not None
+    reason: dict[str, Json] = {found.reason: given if listed else given[0]}
+    if found.why is not None:
+        reason["why"] = found.why
     fixable = bool(given) and all(isinstance(name, str) for name in given)
-    return {found.reason: reason}, _filled(found.fix, given) if fixable else None
+    return reason, _filled(found.fix, given) if fixable else None
 
 
 def _table(place: Place, scope: Scope) -> tuple[_Declared, ...]:
@@ -287,6 +297,10 @@ class _Keyed:
 
 
 type _Trail = tuple[Step | Callable[[], Step], ...]
+
+
+def _trail_path(trail: _Trail, keyed: _Keyed, index: int) -> Path:
+    return Path(tuple(s() if callable(s) else s for s in (*trail, keyed.step(index))))
 
 
 @final
@@ -340,15 +354,15 @@ class _Walk:
         keyed = _Keyed(place, value, self.scope)
         for index, item in enumerate(value):
             at = item_place(place, AtStep(index))
+            path = functools.partial(_trail_path, trail, keyed, index)
             for found in _table(at, self.scope):
                 hit = _found(found, at, self.scope, item, self.names)
                 if hit is None:
                     continue
-                step = keyed.step(index)
-                path = Path(tuple(s() if callable(s) else s for s in (*trail, step)))
                 reason, fix = hit
-                fixed = None if fix is None else nest(path, fix)
-                self.found.append(Repair(path, found.kind, reason, fixed))
+                fixed = None if fix is None else nest(path(), fix)
+                self.found.append(Repair(path(), found.kind, reason, fixed))
+            self.found.extend(_family_keys(at, item, self.scope, path))
 
 
 def _pairs(items: list[Json], template: Sequence[dict[str, Json]]) -> dict[str, int]:
@@ -522,6 +536,28 @@ def _neighbor_fix(broken: Violation, addresses: Callable[[Path], Counter[str]]) 
     if bare is None or addresses(Path(broken.path.steps[:-2]))[bare] != 1:
         return None
     return nest(broken.path, bare)
+
+
+FAMILY_KINDS: Final[Mapping[str, RepairKind]] = {
+    "active_field_missing": "family_keys_missing",
+    "not_applied": "family_keys_not_applied",
+}
+
+
+def _family_keys(
+    at: Place, item: Json, scope: Scope, path: Callable[[], Path]
+) -> Iterator[Repair]:
+    """The stored item's family keys that are missing or not at their fixed value."""
+    if not isinstance(at.node, Object) or not holds_fixed(at.node):
+        return
+    here = Place(Path(()), at.node, at.field)
+    for broken in item_violations(here, item, ABSENT, scope):
+        kind = FAMILY_KINDS.get(broken.rule)
+        if kind is None or "fixed" not in broken.data:
+            continue
+        where = Path((*path().steps, *broken.path.steps))
+        reason: Json = {"rule": broken.rule, **broken.data}
+        yield Repair(where, kind, reason, nest(where, broken.data["fixed"]))
 
 
 def _broken_rules(

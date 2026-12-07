@@ -65,11 +65,14 @@ from pyvelo.engine.findings import refusals
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
-from pyvelo.engine.schema import schema_of
+from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.templates import TABLE, loaded
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import unused_keys
 from pyvelo.engine.views import items as keyed
 from pyvelo.engine.views import segment_entry, value_of
+
+from tests.engine.document_support import declared_item  # pyright: ignore[reportImplicitRelativeImport]
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
@@ -142,11 +145,15 @@ def template_of(module: str) -> Template:
     return loaded(next(row.file for row in TABLE if row.module == module))
 
 
+def item_of(module: str) -> Object:
+    return declared_item(next(row for row in TABLE if row.module == module))
+
+
 def missing_template_keys(module: str, rule: dict[str, Any]) -> list[str]:
     template = template_of(module)
     stated = held(rule, template.switch)[1]
     expected = leaves(template.rule)
-    dropped = template.drops.get(stated, ()) if isinstance(stated, str) else ()
+    dropped = unused_keys(item_of(module), stated) if isinstance(stated, str) else ()
     return [
         ".".join(steps)
         for steps in expected

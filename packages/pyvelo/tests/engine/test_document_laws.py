@@ -25,7 +25,6 @@ from pyvelo.engine.json import (
     ABSENT,
     Absent,
     Json,
-    Value,
     is_dict,
     is_list,
     same_json,
@@ -60,6 +59,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import unused
 
 from .document_support import PROFILE_QOS, QOS, RULES, qos
 from .generate import Gen
@@ -71,6 +71,7 @@ from .strategies import (
     fields_at,
     fills_its_layer_defaults,
     follows_section_transition,
+    no_profile,
     patches,
     strip_secrets,
 )
@@ -95,7 +96,7 @@ def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
 
 @st.composite
 def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
-    profile: Value = ABSENT
+    profile = no_profile(scope)
     if scope.layer == "edge" and draw(st.booleans()):
         profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")
@@ -247,6 +248,7 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
                 and layers.writable(child, scope.layer)
                 and not is_owned(here, scope)
                 and not is_secret(child)
+                and not unused(root, s, here.path, scope)
             ):
                 found.append((here.path, fallback))
     return found
@@ -262,7 +264,8 @@ def cases_with_absent_default(draw: st.DrawFn) -> PlaceCase:
         event("no absent default")
         reject()
     path, held = draw(st.sampled_from(found))
-    return root, Context(scope, names=LOOKUP), s, path, held
+    ctx = Context(scope, profile=no_profile(scope), names=LOOKUP)
+    return root, ctx, s, path, held
 
 
 def _first_secret_value() -> tuple[Object, Scope, Json, Path]:
@@ -348,6 +351,9 @@ def test_c1_a_document_read_twice_plans_nothing(case: Case) -> None:
     ] == []
 
 
+_TAKEN_OVER_AT = Path((FieldStep("segments"), ItemStep("S0"), FieldStep("edgeDirect")))
+
+
 def _inheriting_without_a_profile() -> Case:
     root = schema_of(MODULE_ROOTS["deviceSettings"])
     scope = Scope("edge", "deviceSettings")
@@ -375,10 +381,13 @@ def _inheriting_without_a_profile() -> Case:
     )
 
 
+_EMPTY_PROFILE: Json = {"lan": {}, "segments": []}
+
+
 def _new_zscaler_config() -> Case:
     return (
         schema_of(MODULE_ROOTS["deviceSettings"]),
-        Context(Scope("edge", "deviceSettings")),
+        Context(Scope("edge", "deviceSettings"), profile=_EMPTY_PROFILE),
         {"lan": {}, "segments": []},
         {"lan": {}, "segments": [], "zscaler": {"config_": {"cloud": "1"}}},
     )
@@ -387,7 +396,7 @@ def _new_zscaler_config() -> Case:
 def _new_snmp_config() -> Case:
     return (
         schema_of(MODULE_ROOTS["deviceSettings"]),
-        Context(Scope("edge", "deviceSettings")),
+        Context(Scope("edge", "deviceSettings"), profile=_EMPTY_PROFILE),
         {"lan": {}, "segments": []},
         {"snmp": {"v2c": {"enabled": True}}},
     )
@@ -458,7 +467,13 @@ def _returns_with_a_site_edit() -> Case:
 @given(cases_with_patch())
 def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
-    reading = read_document(root, d, s, ctx=ctx)
+    try:
+        reading = read_document(root, d, s, ctx=ctx)
+    except DocumentError as error:
+        if (error.rule, error.path) != ("profile_needed", _TAKEN_OVER_AT):
+            raise
+        event("a take-over with no profile refused")
+        return
     found = stated(root, d, s, ctx.scope)
     edits = plan_edits(root, s, reading, ctx.scope)
     if ctx.scope.layer == "profile" and any(_builds_edge_only(root, e) for e in edits):

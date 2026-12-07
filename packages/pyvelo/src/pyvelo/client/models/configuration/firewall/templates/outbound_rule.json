@@ -33,27 +33,11 @@
   },
   "variants": {
     "at": "match.ipVersion",
-    "drop": {
-      "IPv4": [
-        "match.sipV6",
-        "match.dipV6"
-      ],
-      "IPv6": [
-        "match.sip",
-        "match.dip"
-      ]
-    },
     "set": {
       "IPv6": {
         "match.ssm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
         "match.dsm": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
       }
-    }
-  },
-  "family_change": {
-    "drop": {
-      "IPv4": ["match.sipV6", "match.dipV6"],
-      "IPv6": ["match.sip", "match.dip"]
     }
   }
 }

@@ -1,9 +1,10 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from dataclasses import field as field_of
 from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
 
-from pyvelo.engine.json import ABSENT, Value
+from pyvelo.engine.json import ABSENT, Absent, Value, same_json
 from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
 
 type LayerName = Literal["edge", "profile", "composed"]
@@ -215,13 +216,35 @@ class Check:
     refused_if_stated: bool = False
 
 
+def _among(now: Value, values: tuple[Json, ...]) -> bool:
+    return not isinstance(now, Absent) and any(same_json(now, v) for v in values)
+
+
 @dataclass(frozen=True, slots=True)
 class UsedOnlyWhen:
+    """Used only while *field*, a dotted path *above* holders up, is among *values*.
+
+    With *unused*, held exactly while used, and only as *fixed* in *fixed_when*.
+    """
+
     field: str
     values: tuple[Json, ...] = ()
     unless: tuple[Json, ...] = ()
     required: bool = False
     above: int = 0
+    unused: str | None = None
+    fixed_when: tuple[Json, ...] = ()
+    fixed: Json = field_of(default=None, compare=False)
+
+    def used_by(self, now: Value) -> bool:
+        """Whether the field is used while *field* holds *now*."""
+        return not (
+            (self.values and not _among(now, self.values)) or _among(now, self.unless)
+        )
+
+    def fixed_by(self, now: Value) -> bool:
+        """Whether the field holds only *fixed* while *field* holds *now*."""
+        return _among(now, self.fixed_when)
 
 
 @dataclass(frozen=True, slots=True)

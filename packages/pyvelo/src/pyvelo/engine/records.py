@@ -60,6 +60,7 @@ type DocumentRule = Literal[
     "reference_not_secret",
     "literal_secret",
     "profile_needed",
+    "rule_broken",
 ]
 
 
@@ -81,6 +82,17 @@ PROFILE_NEEDED = (
     "this section inherits from the edge's profile, and without the profile the "
     "change cannot tell whether what the edge stores here is kept or removed; "
     "give the profile to make the change"
+)
+PROFILE_NEEDED_TO_RESTATE = (
+    "this part inherits from the edge's profile, and without the profile the "
+    "change cannot tell whether the stated value is already what the edge runs "
+    "or overrides the profile, so it could leave the edge running the profile's "
+    "value instead; give the profile to make the change"
+)
+PROFILE_NEEDED_TO_TAKE_OVER = (
+    "this section inherits from the edge's profile, and without the profile taking "
+    "it over would delete or guess what the edge runs here; give the profile to "
+    "make the change"
 )
 
 

@@ -46,13 +46,14 @@ from .generate import (
     NoVariantError,
     Want,
     capped,
+    declared_ids,
     holds,
     most_items,
     opaque,
     other_scalar,
     shapes,
 )
-from .rows import apply_row
+from .rows import apply_row, family_rule, in_family
 
 type Tags = tuple[tuple[Where, Union, int], ...]
 type Mutation = Callable[[Object, Json, Chooser], Value]
@@ -423,7 +424,10 @@ def _rekey(root: Object, doc: Json, rng: Chooser, *, alt: bool) -> Value:
             return ABSENT
         siblings = [x for n, x in enumerate(site.items) if n != key.at]
         reshaped = [] if alt else key.parts
-        for candidate in shapes(put_at(item, key.wires, new), reshaped, rng):
+        renamed = put_at(item, key.wires, new)
+        if alt:
+            renamed = declared_ids(site.node, renamed, rng)
+        for candidate in shapes(renamed, reshaped, rng):
             if not admits(site.node, siblings, candidate):
                 continue
             if _item_variant(site.node, item) != _item_variant(site.node, candidate):
@@ -506,9 +510,19 @@ MUTATIONS: tuple[Mutation, ...] = (
 )
 
 
+def _in_family(root: Object, doc: Json) -> Json:
+    for site in _walk(root, doc).lists:
+        node = site.node.item
+        if isinstance(node, Object) and family_rule(node):
+            kept = [in_family(node, i) if is_dict(i) else i for i in site.items]
+            if not same_json(kept, site.items):
+                doc = put_at(doc, site.where, kept)
+    return doc
+
+
 def _apply(root: Object, doc: Json, rng: Chooser) -> Json:
     changed = _first(rng, MUTATIONS, lambda mutation: mutation(root, doc, rng))
-    return doc if isinstance(changed, Absent) else changed
+    return doc if isinstance(changed, Absent) else _in_family(root, changed)
 
 
 def edit(root: Object, doc: Json, rng: Chooser) -> Json:

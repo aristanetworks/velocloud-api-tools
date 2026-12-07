@@ -55,7 +55,7 @@ from .conform import (
     put_at,
 )
 from .document_support import is_qos_rule
-from .rows import apply_row
+from .rows import apply_row, family_rule, in_family
 
 OPTIONAL = 0.3
 NULL = 0.1
@@ -275,6 +275,8 @@ class Gen:
             self.conditional(node, out, f, depth)
         if is_qos_rule(node) and chance(self.rng, ROW):
             out = apply_row(out, self.rng)
+        if family_rule(node):
+            out = in_family(node, out)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
                 out[f"__extra_{n}"] = opaque(self.rng, 3)
@@ -387,7 +389,7 @@ class Gen:
         identity = cast("Keyed", node.identity)
         want = Want(attr_paths(identity), identity, avoid)
         for _ in range(ATTEMPTS):
-            item = self.value(node.item, depth + 1, want)
+            item = declared_ids(node, self.value(node.item, depth + 1, want), self.rng)
             if admits(node, siblings, item):
                 return item
         return ABSENT
@@ -453,6 +455,18 @@ class Gen:
             value = {**value, named.wire: scalar(named.node, self.rng)}
         parts = [] if shape is None else [w for w, _ in key_parts(shape.key, variant)]
         yield from shapes(value, parts, self.rng)
+
+
+def declared_ids(node: List, item: Json, rng: Chooser) -> Json:
+    identity = cast("Keyed", node.identity)
+    if identity.alt_form != "uuid" or identity.alt is None:
+        return item
+    if not isinstance(node.item, Object):
+        return item
+    for where, _ in key_parts((identity.alt,), node.item):
+        if isinstance(find_at(item, where), str):
+            item = put_at(item, where, str(uuid.UUID(int=rng.randrange(2**128))))
+    return item
 
 
 def bare(node: Node, rng: Chooser) -> Json:

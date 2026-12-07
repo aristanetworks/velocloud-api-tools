@@ -72,7 +72,13 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import HeldSecrets, is_secret, referenced
-from pyvelo.engine.templates import family_change_of
+from pyvelo.engine.templates import (
+    family_change_of,
+    family_changed,
+    held_at,
+    held_family,
+)
+from pyvelo.engine.validate import item_violations
 from pyvelo.engine.views import (
     At,
     ListNode,
@@ -266,7 +272,7 @@ class _Unit:
     def __init__(self, draft: "Draft", unit: Unit, raw: Json, ctx: Context) -> None:
         self.draft: Draft = draft
         self.unit: Unit = unit
-        self.ctx: Context = replace(ctx, scope=unit.scope)
+        self.ctx: Context = replace(ctx, scope=unit.scope, profile=unit.profile())
         self.raw: Json = raw
         self.stored: Locator = Locator(unit.root, raw, unit.scope)
         self.locator: Locator = self.stored
@@ -497,7 +503,9 @@ class _Unit:
             return copy_json(item) if made else None
         step = cast("ItemStep | AtStep", prefix[-1])
         here = item_place(replace(anchor.place, path=Path(prefix[:-1])), step)
-        return copy_json(item) if choices.declared(here, self.unit.scope) else None
+        scope = self.unit.scope
+        whole = choices.declared(here, scope) or family_change_of(here, scope)
+        return copy_json(item) if whole else None
 
     def reread(self, at: At, anchor: _Anchor, kept: Json) -> None:
         """Read the item at *anchor* whole where the reading of its document would."""
@@ -514,22 +522,68 @@ class _Unit:
         step = cast("ItemStep | AtStep", prefix[-1])
         here = item_place(place, step)
         quiet = replace(at, defaults=())
-        origin = self.origins.get(id(item))
         try:
-            if origin is not None and origin[0] is item:
-                read, held = self.chosen_read(place, step, anchor, item), origin[1]
-            else:
-                read, held = self.made_read(place, step, anchor, item)
+            read, held = self.read_whole(quiet, (place, step), anchor, (item, kept))
         except DocumentError:
-            for edit in diff_at(here, item, kept, self.unit.scope, "exact"):
+            now = cast("Json", self.json_at(here.path))
+            for edit in diff_at(here, now, kept, self.unit.scope, "exact"):
                 self.change(quiet, edit)
             raise
-        if read is None:
-            return
-        for edit in diff_at(here, item, read, self.unit.scope, "exact"):
-            self.change(quiet, edit)
-        if held is not None:
+        if read is not None and held is not None:
             self.origins[id(item)] = (item, held)
+
+    def read_whole(
+        self,
+        at: At,
+        where: tuple[Place, ItemStep | AtStep],
+        anchor: _Anchor,
+        items: tuple[Json, Json],
+    ) -> tuple[Json | None, Json | None]:
+        """The item read whole, and the stored item it is judged against."""
+        (place, step), (item, kept) = where, items
+        here = item_place(place, step)
+        origin = self.origins.get(id(item))
+        if origin is not None and origin[0] is item:
+            self.family_moved(at, here, kept, origin[1])
+            read, held = self.chosen_read(place, step, anchor, item), origin[1]
+        else:
+            read, held = self.made_read(place, step, anchor, item)
+        if read is not None:
+            for edit in diff_at(here, item, read, self.unit.scope, "exact"):
+                self.change(at, edit)
+        if held is not None:
+            self.refuse_broken(here, self.json_at(here.path), held)
+        return read, held
+
+    def family_moved(self, at: At, here: Place, kept: Json, stored: Json) -> None:
+        """Move the item's keys earlier lines left as stored to the family set now."""
+        scope, obj, item = self.unit.scope, here.node, self.json_at(here.path)
+        if not isinstance(obj, Object) or not is_dict(item) or not is_dict(kept):
+            return
+        was, family = held_family(here, scope, kept), held_family(here, scope, item)
+        if family is None or family == was:
+            return
+        moved, _ = family_changed(
+            here,
+            scope,
+            item,
+            (was, family),
+            lambda steps: (
+                not same_json(held_at(obj, kept, steps), held_at(obj, stored, steps))
+            ),
+        )
+        for edit in diff_at(here, item, moved, scope, "exact"):
+            self.change(at, edit)
+
+    def refuse_broken(self, here: Place, item: Value, stored: Json) -> None:
+        """Refuse a rule the item breaks now that the stored item did not."""
+        if not is_dict(item):
+            return
+        found = item_violations(here, item, stored, self.unit.scope)
+        if found:
+            broken = found[0]
+            data: dict[str, Json] = {"rule": broken.rule, **broken.data}
+            raise DocumentError(broken.path, "rule_broken", data)
 
     def chosen_read(
         self, place: Place, step: ItemStep | AtStep, anchor: _Anchor, item: Json

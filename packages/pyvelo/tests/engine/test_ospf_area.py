@@ -32,7 +32,7 @@ def _routed(ospf: Json) -> Json:
 
 def _refusal(document: Json, stored: Json) -> DocumentError:
     with pytest.raises(DocumentError) as raised:
-        _ = read_document(DEVICE, document, stored, ctx=Context(EDGE))
+        _ = read_document(DEVICE, document, stored, ctx=Context(EDGE, profile={}))
     return raised.value
 
 
@@ -71,7 +71,9 @@ def test_a_loopback_stating_two_areas_is_refused() -> None:
 
 def test_one_area_is_read() -> None:
     stored = _stored(1)
-    reading = read_document(DEVICE, _routed({"area": [2]}), stored, ctx=Context(EDGE))
+    reading = read_document(
+        DEVICE, _routed({"area": [2]}), stored, ctx=Context(EDGE, profile={})
+    )
     assert plan_edits(DEVICE, stored, reading, EDGE) != ()
 
 
@@ -85,7 +87,7 @@ def test_one_area_is_read() -> None:
 )
 def test_two_stored_areas_are_read_as_stored(document: Json) -> None:
     stored = _stored(1, 2)
-    reading = read_document(DEVICE, document, stored, ctx=Context(EDGE))
+    reading = read_document(DEVICE, document, stored, ctx=Context(EDGE, profile={}))
     edits = plan_edits(DEVICE, stored, reading, EDGE)
     assert all(
         edit.path.steps[: len(ROUTED_AREA.steps)] != ROUTED_AREA.steps for edit in edits
@@ -94,5 +96,7 @@ def test_two_stored_areas_are_read_as_stored(document: Json) -> None:
 
 def test_two_stored_areas_may_be_replaced_by_one() -> None:
     stored = _stored(1, 2)
-    reading = read_document(DEVICE, _routed({"area": [3]}), stored, ctx=Context(EDGE))
+    reading = read_document(
+        DEVICE, _routed({"area": [3]}), stored, ctx=Context(EDGE, profile={})
+    )
     assert plan_edits(DEVICE, stored, reading, EDGE) != ()

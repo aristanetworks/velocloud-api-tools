@@ -33,7 +33,7 @@ def ctx(scope: Scope) -> Context:
     return context(scope, NSD_NAMES)
 
 
-def body_of(choice: Json, *, leaving_nsd: bool) -> dict[str, Json]:
+def body_of(choice: Json, *, leaving_nsd: Json = None) -> dict[str, Json]:
     if isinstance(choice, str) and choice in NSDS:
         family = {"ipVersion": "IPv4"} if choice == "ve" else {}
         return {"match": {"nsd": choice, **family}}
@@ -42,8 +42,10 @@ def body_of(choice: Json, *, leaving_nsd: bool) -> dict[str, Json]:
         match["destination"] = "internet"
     if choice in (CLOUD_SS, WEB_SS):
         match["ipVersion"] = "IPv4"
-    if leaving_nsd:
-        match = {"dip": "any", "dipV6": "any", "destination": "any", **match}
+    if leaving_nsd is not None:
+        four = leaving_nsd == "ve" or match.get("ipVersion") == "IPv4"
+        six: dict[str, Json] = {} if four else {"dipV6": "any"}
+        match = {"dip": "any", **six, "destination": "any", **match}
     return (
         {"match": match, "network_service": choice}
         if match
@@ -52,7 +54,7 @@ def body_of(choice: Json, *, leaving_nsd: bool) -> dict[str, Json]:
 
 
 def added(scope: Scope, choice: Json) -> dict[str, Json]:
-    body = body_of(choice, leaving_nsd=False)
+    body = body_of(choice)
     match = cast("dict[str, Json]", body.pop("match", {}))
     document = web({"_op": "add", "match": {"appid": 5, **match}, **body})
     (rule,) = rules_of(read_document(QOS, document, qos(), ctx=ctx(scope)).value)
@@ -72,7 +74,7 @@ def dumped(rule: dict[str, Json]) -> dict[str, Json]:
 
 def switched(scope: Scope, first: Json, then: Json) -> dict[str, Json]:
     held = added(scope, first)
-    leaving = isinstance(first, str) and first in NSDS
+    leaving = first if isinstance(first, str) and first in NSDS else None
     document = web(body_of(then, leaving_nsd=leaving))
     plan = plan_row("QOS", qos(held), document, ctx(scope))
     assert plan.changed

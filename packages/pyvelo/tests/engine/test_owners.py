@@ -496,6 +496,8 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "models_block_ports": "a data table",
     "lag_members": "each LAG's members across the rows of one list",
     "port_in_one_list": "a name across two lists of one holder",
+    "nat_needs_ipv4": "an IPv4 address or the literal no in either field",
+    "nat_v6_needs_ipv6": "an IPv6 address or the literal no in either field",
 }
 
 

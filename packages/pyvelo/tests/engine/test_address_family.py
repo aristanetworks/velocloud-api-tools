@@ -12,11 +12,11 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.json import Json, copy_json, is_dict
-from pyvelo.engine.paths import FieldStep
+from pyvelo.engine.paths import FieldStep, Step
 from pyvelo.engine.places import Scope
 
 from .backhaul_support import CSS, GW, NSD_NAMES, VE, Names, context, nsd_rule_parts
-from .document_support import QOS, qos, rules_of, stored
+from .document_support import QOS, qos, rules_of, save_refusals, stored
 from .test_backhaul import CLOUD_SS, SCOPES, WEB_SS, at, reading_of, web
 
 CSS6 = NetworkServiceIdentity(
@@ -55,6 +55,13 @@ def sent(scope: Scope, held: dict[str, Json], body: dict[str, Json]) -> Json:
     assert plan.changed
     (rule,) = rules_of(plan.payload)
     return rule
+
+
+def refused_on_save(
+    scope: Scope, held: dict[str, Json], body: dict[str, Json]
+) -> tuple[str, Step]:
+    (found,) = save_refusals("QOS", scope, qos(held), web(body), ctx(scope))
+    return found.rule, found.path.steps[-1]
 
 
 def with_family(rule: dict[str, Json], family: str) -> dict[str, Json]:
@@ -263,7 +270,12 @@ def addressed(scope: Scope) -> dict[str, Json]:
 @pytest.mark.parametrize(
     ("family", "gone", "kept", "masks"),
     [
-        ("IPv4", {"sipV6", "dipV6", "natV6"}, {"sip", "dip", "nat"}, set[str]()),
+        (
+            "IPv4",
+            {"sipV6", "dipV6", "natV6", "sip_prenat_enabledV6", "dip_prenat_enabledV6"},
+            {"sip", "dip", "nat"},
+            set[str](),
+        ),
         ("IPv6", {"sip", "dip", "nat"}, {"sipV6", "dipV6", "natV6"}, {"ssm", "dsm"}),
     ],
 )
@@ -276,9 +288,15 @@ def test_a_family_change_drops_the_other_familys_keys(
     present = keys_of(rule, "match") | keys_of(rule, "action")
     assert present & gone == set()
     assert kept <= present
-    assert {"sip_prenat_enabledV6", "sip_prenat_enabled"} <= keys_of(rule, "match")
+    match = at(rule, "match")
+    assert is_dict(match)
+    flags = {k: v for k, v in match.items() if "prenat" in k}
+    v6 = {"sip_prenat_enabledV6": 0, "dip_prenat_enabledV6": 0}
+    v4 = {"sip_prenat_enabled": 0, "dip_prenat_enabled": 0}
+    assert flags == (v6 if family == "IPv6" else v4)
+    prenat = () if family == "IPv4" else ("sip_prenat_enabled", "dip_prenat_enabled")
     assert {e.path.steps[-1] for e in plan.edits} == {
-        FieldStep(key) for key in ("ipVersion", *gone, *masks)
+        FieldStep(key) for key in ("ipVersion", *gone, *masks, *prenat)
     }
 
 
@@ -293,12 +311,87 @@ def test_a_change_to_mixed_resets_both_nat_objects(scope: Scope) -> None:
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_a_key_of_the_other_family_stated_beside_the_change_is_kept(
+def test_a_key_of_the_other_family_stated_beside_the_change_is_refused(
     scope: Scope,
 ) -> None:
     body: dict[str, Json] = {"match": {"ipVersion": "IPv4", "dipV6": "2001:db8::3"}}
-    rule = sent(scope, addressed(scope), body)
-    assert at(rule, "match.dipV6") == "2001:db8::3"
+    assert refused_on_save(scope, addressed(scope), body) == (
+        "other_family",
+        FieldStep("dipV6"),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("family", "key", "value"),
+    [
+        ("IPv4", "sipV6", "any"),
+        ("IPv4", "sip_prenat_enabledV6", 0),
+        ("IPv6", "sip", "any"),
+        ("IPv6", "sip_prenat_enabled", 0),
+    ],
+)
+def test_a_key_of_the_other_family_is_refused(
+    scope: Scope, family: str, key: str, value: Json
+) -> None:
+    held = flagged(scope, family, 0)
+    assert refused_on_save(scope, held, {"match": {key: value}}) == (
+        "other_family",
+        FieldStep(key),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_held_key_of_the_other_family_restated_unchanged_is_read(
+    scope: Scope,
+) -> None:
+    held = flagged(scope, "IPv4", 0)
+    cast("dict[str, Json]", held["match"])["sipV6"] = "2001:db8::1"
+    body: dict[str, Json] = {"match": {"sipV6": "2001:db8::1", "proto": 6}}
+    rule = sent(scope, held, body)
+    assert at(rule, "match.proto") == 6
+    assert save_refusals("QOS", scope, qos(held), web(body), ctx(scope)) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_the_export_of_a_rule_holding_a_key_of_the_other_family_reads_back(
+    scope: Scope,
+) -> None:
+    held = flagged(scope, "IPv4", 0)
+    cast("dict[str, Json]", held["match"])["sipV6"] = "2001:db8::1"
+    reading = read_document(
+        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+    )
+    assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_held_key_of_the_other_family_given_a_new_value_is_refused(
+    scope: Scope,
+) -> None:
+    held = flagged(scope, "IPv4", 0)
+    cast("dict[str, Json]", held["match"])["sipV6"] = "2001:db8::1"
+    body: dict[str, Json] = {"match": {"sipV6": "2001:db8::2"}}
+    assert refused_on_save(scope, held, body) == ("other_family", FieldStep("sipV6"))
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("key", ["sip", "dip", "sip_prenat_enabled"])
+def test_a_null_on_a_key_of_the_rules_own_family_is_refused(
+    scope: Scope, key: str
+) -> None:
+    held = flagged(scope, "IPv4", 0)
+    assert refused_on_save(scope, held, {"match": {key: None}}) == (
+        "active_field_missing",
+        FieldStep(key),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_null_on_a_held_key_of_the_other_family_removes_it(scope: Scope) -> None:
+    held = flagged(scope, "IPv4", 0)
+    cast("dict[str, Json]", held["match"])["sipV6"] = "2001:db8::1"
+    rule = sent(scope, held, {"match": {"sipV6": None}})
     assert "sipV6" not in keys_of(rule, "match")
 
 
@@ -425,3 +518,102 @@ def test_a_family_change_beside_another_row_field_still_writes_the_marker(
     assert at(rule, "match.dipV6") == f"dc:{GW.logical_id}"
     assert "dip" not in keys_of(rule, "match")
     assert not plan_row("QOS", plan.payload, document, ctx(scope)).changed
+
+
+PRENAT = ("sip_prenat_enabled", "dip_prenat_enabled")
+PRENAT_V6 = ("sip_prenat_enabledV6", "dip_prenat_enabledV6")
+
+
+def flagged(scope: Scope, family: str, value: int) -> dict[str, Json]:
+    held = stored(scope, network_service="direct", match={"ipVersion": family})
+    match = cast("dict[str, Json]", held["match"])
+    own = {"IPv4": ("sip", "dip", *PRENAT), "IPv6": ("sipV6", "dipV6", *PRENAT_V6)}
+    for other, keys in own.items():
+        for key in keys if family not in {other, "IPv4v6"} else ():
+            match.pop(key, None)
+    flags = {"IPv4": PRENAT, "IPv6": PRENAT_V6}.get(family, (*PRENAT, *PRENAT_V6))
+    match |= dict.fromkeys(flags, value)
+    return held
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_change_to_mixed_sets_every_pre_nat_flag_to_zero(scope: Scope) -> None:
+    rule = sent(scope, flagged(scope, "IPv4", 1), {"match": {"ipVersion": "IPv4v6"}})
+    assert [at(rule, f"match.{key}") for key in (*PRENAT, *PRENAT_V6)] == [0] * 4
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_change_to_ipv6_drops_the_ipv4_pre_nat_flags_and_zeroes_the_v6_ones(
+    scope: Scope,
+) -> None:
+    rule = sent(scope, flagged(scope, "IPv4", 1), {"match": {"ipVersion": "IPv6"}})
+    match = at(rule, "match")
+    assert is_dict(match)
+    assert set(PRENAT).isdisjoint(match)
+    assert [match[key] for key in PRENAT_V6] == [0, 0]
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("family", ["IPv6", "IPv4v6"])
+@pytest.mark.parametrize("key", PRENAT_V6)
+def test_a_set_ipv6_pre_nat_flag_is_refused(
+    scope: Scope, family: str, key: str
+) -> None:
+    held = flagged(scope, family, 0)
+    assert refused_on_save(scope, held, {"match": {key: 1}}) == (
+        "not_applied",
+        FieldStep(key),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("key", PRENAT)
+def test_a_set_ipv4_pre_nat_flag_is_refused_on_a_mixed_rule(
+    scope: Scope, key: str
+) -> None:
+    held = flagged(scope, "IPv4v6", 0)
+    assert refused_on_save(scope, held, {"match": {key: 1}}) == (
+        "not_applied",
+        FieldStep(key),
+    )
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("key", PRENAT)
+def test_a_set_ipv4_pre_nat_flag_is_kept_on_an_ipv4_rule(
+    scope: Scope, key: str
+) -> None:
+    rule = sent(scope, flagged(scope, "IPv4", 0), {"match": {key: 1}})
+    assert at(rule, f"match.{key}") == 1
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("nat", "key", "value"),
+    [("nat", "sourceIp", "192.0.2.1"), ("natV6", "destIp", "2001:db8::1")],
+)
+def test_a_nat_field_other_than_no_is_refused_on_a_mixed_rule(
+    scope: Scope, nat: str, key: str, value: str
+) -> None:
+    held = flagged(scope, "IPv4v6", 0)
+    (found,) = save_refusals(
+        "QOS", scope, qos(held), web({"action": {nat: {key: value}}}), ctx(scope)
+    )
+    assert found.rule == "not_applied"
+    assert found.path.steps[-2:] == (FieldStep(nat), FieldStep(key))
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_nat_fields_stated_no_on_a_mixed_rule_change_nothing(scope: Scope) -> None:
+    held = flagged(scope, "IPv4v6", 0)
+    off: Json = {"sourceIp": "no", "destIp": "no"}
+    body: dict[str, Json] = {"action": {"nat": off, "natV6": off}}
+    plan = plan_row("QOS", qos(held), web(body), ctx(scope))
+    assert not plan.changed
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_nat_address_is_kept_on_an_ipv4_rule(scope: Scope) -> None:
+    body: dict[str, Json] = {"action": {"nat": {"sourceIp": "192.0.2.1"}}}
+    rule = sent(scope, flagged(scope, "IPv4", 0), body)
+    assert at(rule, "action.nat") == {"sourceIp": "192.0.2.1", "destIp": "no"}

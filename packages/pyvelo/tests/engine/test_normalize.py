@@ -18,6 +18,7 @@ from pyvelo.engine.annotations import (
     ServerOwned,
     ipv6_text,
 )
+from pyvelo.engine.diff import diff
 from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
     MODULE_RULES,
@@ -35,7 +36,7 @@ from pyvelo.engine.normalize import (
 )
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
-from pyvelo.engine.schema import MODULE_ROOTS, Scalar, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, Scalar, family_keyed, schema_of
 
 from .document_support import PROFILE_QOS, QOS, qos
 from .schema_support import stated_defaults
@@ -307,6 +308,45 @@ def test_a_stated_edge_route_holding_data_center_keys_is_an_edge_route() -> None
     assert "gateway" not in item
 
 
+def _css_config(config: Json, layer: Layer) -> tuple[Json, Json]:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope(layer, "deviceSettings")
+    segment: Json = {"name": "Global Segment", "segmentId": 0}
+    doc: Json = {"segments": [{"segment": segment, "css": {"config": config}}]}
+    once = normalize(root, doc, scope)
+    assert diff(root, doc, once, scope) == ()
+    assert same_json(normalize(root, once, scope), once)
+    assert is_dict(once)
+    segments = once["segments"]
+    assert is_list(segments)
+    item = segments[0]
+    assert is_dict(item)
+    css = item["css"]
+    assert is_dict(css)
+    kept = css["config"]
+    assert is_dict(kept)
+    return kept, kept["IKEPROP"]
+
+
+_GENERIC_IKE: list[dict[str, Json]] = [
+    {"idProtect": False},
+    {"idProtect": False, "PFS": 0},
+    {"PFS": 0, "idProtect": False, "DHGroup": 2, "lifeTimeSeconds": 86400},
+]
+
+
+@pytest.mark.parametrize("layer", get_args(Layer.__value__))
+@pytest.mark.parametrize("head", [{"encryptionAlgorithm": "AES_128_CBC"}, {}])
+def test_a_nested_default_that_tells_the_variant_apart_is_kept_alone(
+    head: dict[str, Json], layer: Layer
+) -> None:
+    forms = [_css_config({**head, "IKEPROP": ike}, layer) for ike in _GENERIC_IKE]
+    first, ike = forms[0]
+    assert is_dict(ike)
+    assert len(ike) == 1
+    assert all(same_json(form, first) for form, _ in forms)
+
+
 @given(
     st.sampled_from(LAW_MODULES).flatmap(
         lambda m: st.tuples(
@@ -360,8 +400,22 @@ def test_normalize_drops_a_stated_default(layer: Layer) -> None:
         (scope.module, obj.cls.__name__, wire)
         for scope, obj, wire, default in stated_defaults(layer)
         if normalize(obj, {wire: default}, scope) != {}
+        and not family_keyed(obj.by_wire_or_key[wire])
     ]
     assert kept == []
+
+
+@pytest.mark.parametrize("layer", get_args(Layer.__value__))
+def test_normalize_keeps_a_stated_default_its_family_holds_by_presence(
+    layer: Layer,
+) -> None:
+    dropped = [
+        (scope.module, obj.cls.__name__, wire)
+        for scope, obj, wire, default in stated_defaults(layer)
+        if family_keyed(obj.by_wire_or_key[wire])
+        and normalize(obj, {wire: default}, scope) == {}
+    ]
+    assert dropped == []
 
 
 def _rules(n: int) -> list[dict[str, Json]]:

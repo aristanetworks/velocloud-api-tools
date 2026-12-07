@@ -2,14 +2,17 @@ import itertools
 from typing import cast
 
 from pyvelo.client.models.configuration import FirewallData, QosData
+from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.document import Context, nest, read_document, target
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
-from pyvelo.engine.schema import Object, schema_of
+from pyvelo.engine.schema import MODULE_ROOTS, List, Object, schema_of
 from pyvelo.engine.segments import template_entry
-from pyvelo.engine.templates import template_for
+from pyvelo.engine.templates import Declared, template_for
 
 QOS = schema_of(QosData)
 FIREWALL = schema_of(FirewallData)
@@ -17,6 +20,16 @@ PROFILE_QOS = Scope(layer="profile", module="QOS")
 EDGE_QOS = Scope(layer="edge", module="QOS")
 PROFILE_FW = Scope(layer="profile", module="firewall")
 EDGE_FW = Scope(layer="edge", module="firewall")
+
+
+def declared_item(row: Declared) -> Object:
+    node = schema_of(MODULE_ROOTS[row.module])
+    for name in row.place.split("."):
+        named = node.by_key(name.removesuffix("[*]"))
+        assert named is not None
+        found = named.node
+        node = cast("Object", found.item if isinstance(found, List) else found)
+    return node
 
 
 def _segment(*rules: dict[str, Json]) -> dict[str, Json]:
@@ -128,3 +141,13 @@ def css_config(*configs: Json) -> Json:
         for name, config in zip("abcdefgh", configs, strict=False)
     ]
     return {"segments": segments}
+
+
+def save_refusals(
+    module: str, scope: Scope, held: Json, document: Json, ctx: Context | None = None
+) -> tuple[Finding, ...]:
+    layer = "edge" if scope.layer == "edge" else "profile"
+    units = {module: Unit(module, 10, 5, held, {})}
+    given = Context() if ctx is None else ctx
+    found = plan_configuration(layer, 10, units, {module: document}, Facts(), given)
+    return refusals(found.findings)

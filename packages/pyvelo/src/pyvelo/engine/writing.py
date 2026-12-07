@@ -57,6 +57,7 @@ from pyvelo.engine.pairing import (
     pair_document,
     pair_items,
     place_at,
+    value_at,
 )
 from pyvelo.engine.parsed import (
     Entries,
@@ -102,7 +103,9 @@ from pyvelo.engine.schema import (
     node_objects,
     section_flag,
 )
+from pyvelo.engine.templates import as_moved
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import unused
 
 
 def _stripped(place: Place, value: Json, scope: Scope) -> Json:
@@ -121,7 +124,7 @@ def removal(child: Place, scope: Scope) -> Json:
     if not isinstance(reset, Absent):
         return reset
     reading = layers.null_reads_as(named, scope)
-    if reading == "inherit":
+    if reading in {"inherit", "remove"}:
         return None
     default = default_of(named, scope)
     if not isinstance(default, Absent):
@@ -315,6 +318,7 @@ class _Writer:
         self, place: Place, a: dict[str, Json], b: dict[str, Json], *, exact: bool
     ) -> Fields:
         stated: list[Stated | Refused] = []
+        held, a = a, as_moved(place, self.scope, a, b)
         keys: dict[str, Json] = dict.fromkeys([*b, *(k for k in a if k not in b)])
         for key, child in object_children(place, keys):
             if is_owned(child, self.scope) or (
@@ -340,14 +344,14 @@ class _Writer:
                     or key in b
                 ):
                     raise
-                return self.exactly(place, a, b, error)
+                return self.exactly(place, held, b, error)
             if isinstance(found, Absent):
                 continue
             if child.field is not None:
                 stated.append(Stated(key, child.field, found))
             else:
                 stated.append(unmodeled(key, unparse(found)))
-        return self.choosing(place, a, b, Fields(place.path, tuple(stated)))
+        return self.choosing(place, held, b, Fields(place.path, tuple(stated)))
 
     def refuse_fixed(  # noqa: PLR0913 (the field's place, key and both values)
         self,
@@ -792,6 +796,11 @@ def _merged_json(base: Json, over: Json) -> dict[str, Json]:
     return _merged(base, over)
 
 
+def _unused_pin(root: Object, after: Json, pin: Path, scope: Scope) -> bool:
+    held = isinstance(value_at(root, after, pin, scope=scope), Absent)
+    return held and unused(root, after, pin, scope)
+
+
 def document_parsed(
     root: Object,
     edits: Sequence[Edit],
@@ -817,11 +826,15 @@ def document_parsed(
 
         shown = _pinned(
             shown,
-            _kept(
-                pins,
-                edits,
-                lambda path: place_at(root, after, path, scope=scope) is not None,
-            ),
+            [
+                pin
+                for pin in _kept(
+                    pins,
+                    edits,
+                    lambda path: place_at(root, after, path, scope=scope) is not None,
+                )
+                if not _unused_pin(root, after, pin, scope)
+            ],
             lambda pin: _pin_value(root, base, after, pin, scope),
             index_of_item,
         )

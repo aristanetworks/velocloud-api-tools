@@ -10,9 +10,15 @@ from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope, field_place
-from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
+from pyvelo.engine.schema import (
+    MODULE_ROOTS,
+    PACKAGE,
+    Object,
+    node_objects,
+    schema_of,
+)
+from pyvelo.engine.validate import family_keys, fixed_keys, unused_keys
 
-PACKAGE: Final = "pyvelo.client.models.configuration"
 NONE_STATED: Final[frozenset[Path]] = frozenset()
 
 
@@ -54,17 +60,9 @@ type Steps = tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class FamilyChange:
-    drop: Mapping[str, tuple[Steps, ...]]
-    reset: Mapping[str, tuple[tuple[Steps, Json], ...]]
-
-
-@dataclass(frozen=True, slots=True)
 class Template:
     rule: dict[str, Json]
     switch: tuple[str, ...]
-    drops: Mapping[str, tuple[tuple[str, ...], ...]]
-    family_change: FamilyChange | None = None
     sets: Mapping[str, tuple[tuple[Steps, Json], ...]] = field(
         default_factory=dict[str, tuple[tuple[Steps, Json], ...]]
     )
@@ -79,36 +77,17 @@ def loaded(file: str) -> Template:
     text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
     data = cast("dict[str, Json]", json.loads(text))
     variants = cast("dict[str, Json] | None", data.get("variants"))
-    drop = {} if variants is None else cast("dict[str, list[str]]", variants["drop"])
     puts = (
         {}
         if variants is None
         else cast("dict[str, dict[str, Json]]", variants.get("set", {}))
     )
-    change = cast("dict[str, dict[str, Json]] | None", data.get("family_change"))
     return Template(
         cast("dict[str, Json]", data["template"]),
         () if variants is None else _steps(cast("str", variants["at"])),
-        {value: tuple(_steps(path) for path in paths) for value, paths in drop.items()},
-        None if change is None else _family_change(change),
         {
             value: tuple((_steps(path), put) for path, put in values.items())
             for value, values in puts.items()
-        },
-    )
-
-
-def _family_change(data: dict[str, dict[str, Json]]) -> FamilyChange:
-    drop = cast("dict[str, list[str]]", data.get("drop", {}))
-    reset = cast("dict[str, dict[str, Json]]", data.get("reset", {}))
-    return FamilyChange(
-        {
-            family: tuple(_steps(path) for path in paths)
-            for family, paths in drop.items()
-        },
-        {
-            family: tuple((_steps(path), value) for path, value in puts.items())
-            for family, puts in reset.items()
         },
     )
 
@@ -220,7 +199,7 @@ def templated(
     if isinstance(switched, Absent):
         switched = held_at(place.node, rule, template.switch)
     if isinstance(switched, str):
-        for steps in template.drops.get(switched, ()):
+        for steps in unused_keys(place.node, switched):
             _pruned(rule, steps)
         for steps, put in template.sets.get(switched, ()):
             rule = _changed(rule, steps, put)
@@ -277,9 +256,9 @@ def held_family(place: Place, scope: Scope, stored: Value) -> str | None:
 def family_change_of(place: Place, scope: Scope) -> Steps | None:
     """Where a family change is declared for the item, the steps its family is at."""
     row = _declared(place, scope)
-    if row is None or loaded(row.file).family_change is None:
+    if row is None or not isinstance(place.node, Object):
         return None
-    return loaded(row.file).switch
+    return loaded(row.file).switch if family_keys(place.node) else None
 
 
 def family_changed(
@@ -291,15 +270,18 @@ def family_changed(
 ) -> tuple[dict[str, Json], tuple[Steps, ...]]:
     """The item with the keys another family holds dropped or reset, unless stated."""
     row = _declared(place, scope)
-    template = None if row is None else loaded(row.file)
-    change = None if template is None else template.family_change
-    if template is None or change is None:
+    obj = place.node
+    if row is None or not isinstance(obj, Object) or not family_keys(obj):
         return value, ()
-    family = moved[1]
+    template = loaded(row.file)
+    was, family = moved
+    dropped = dict.fromkeys(unused_keys(obj, family))
+    gained = (s for s in unused_keys(obj, was) if s not in dropped)
     puts = [
         *_variant_values(template, *moved),
-        *((steps, ABSENT) for steps in change.drop.get(family, ())),
-        *change.reset.get(family, ()),
+        *((steps, ABSENT) for steps in dropped),
+        *((steps, _rule_value(template.rule, steps)) for steps in gained),
+        *fixed_keys(obj, family),
     ]
     result, reached = value, list[Steps]()
     for steps, put in puts:
@@ -308,3 +290,23 @@ def family_changed(
         result = _changed(result, steps, put)
         reached.append(steps)
     return result, tuple(reached)
+
+
+def as_moved(
+    place: Place, scope: Scope, before: dict[str, Json], after: dict[str, Json]
+) -> dict[str, Json]:
+    """The stored item as a family change to *after*'s family alone leaves it."""
+    switch = family_change_of(place, scope)
+    if not switch or not isinstance(place.node, Object):
+        return before
+    return moved_to(place, scope, before, held_at(place.node, after, switch))
+
+
+def moved_to(
+    place: Place, scope: Scope, before: dict[str, Json], family: Value
+) -> dict[str, Json]:
+    """The stored item as a change to *family* alone leaves it."""
+    was = held_family(place, scope, before)
+    if not isinstance(family, str) or family == was:
+        return before
+    return family_changed(place, scope, before, (was, family), lambda _: False)[0]

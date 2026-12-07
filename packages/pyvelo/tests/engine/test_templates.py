@@ -3,7 +3,7 @@ from importlib.resources import files
 from typing import cast
 
 import pytest
-from pyvelo.engine import templates
+from pyvelo.engine import schema, templates, validate
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, nest, read_document
 from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
@@ -25,6 +25,7 @@ from .document_support import (
     qos,
     rules_of,
     rules_place,
+    save_refusals,
 )
 from .test_target_lists import rule
 
@@ -201,7 +202,12 @@ def test_a_stated_value_wins_over_the_template_even_when_it_is_null_or_false(
     scope: Scope,
 ) -> None:
     stated: Json = {
-        "match": {"hostname": "host", "sip": "10.0.0.1", "ssm": "any"},
+        "match": {
+            "ipVersion": "IPv4",
+            "hostname": "host",
+            "sip": "10.0.0.1",
+            "ssm": "any",
+        },
         "action": {
             "natIpVersion": "IPv4",
             "edgeToEdgeEncryption": False,
@@ -210,7 +216,7 @@ def test_a_stated_value_wins_over_the_template_even_when_it_is_null_or_false(
                 "routePolicy": "direct",
                 "linkOuterDscpTag": "CS1",
             },
-            "nat": {"sourceIp": "yes"},
+            "nat": {"sourceIp": "192.0.2.1"},
         },
     }
     added = added_qos(scope, stated)
@@ -224,7 +230,7 @@ def test_a_stated_value_wins_over_the_template_even_when_it_is_null_or_false(
     assert at(added, "action.edge2CloudRouteAction.routePolicy") == "direct"
     assert at(added, "action.edge2CloudRouteAction.linkOuterDscpTag") == "CS1"
     assert at(added, "action.edge2CloudRouteAction.interface") == "auto"
-    assert at(added, "action.nat.sourceIp") == "yes"
+    assert at(added, "action.nat.sourceIp") == "192.0.2.1"
     assert at(added, "action.nat.destIp") == "no"
 
 
@@ -312,7 +318,7 @@ def test_a_rule_logical_id_is_never_written_into_an_added_rule(
     with_id = Template(
         {**copy_json(held.rule), "ruleLogicalId": "from-the-template"},
         held.switch,
-        held.drops,
+        held.sets,
     )
     monkeypatch.setattr(templates, "loaded", lambda _file: with_id)
     assert "ruleLogicalId" not in added_qos(scope)
@@ -430,12 +436,14 @@ def test_a_stated_mask_wins_over_the_variants_value() -> None:
     assert (at(added, "match.ssm"), at(added, "match.dsm")) == ("ffff:ffff::", V6_MASK)
 
 
-def test_a_stated_address_of_the_other_family_is_kept_as_stated() -> None:
+def test_a_stated_address_of_the_other_family_is_refused() -> None:
     stated: dict[str, Json] = {
         **STATED_FIREWALL,
         "match": {"ipVersion": "IPv6", "sip": "x"},
     }
-    assert at(added_firewall(EDGE_FW, stated), "match.sip") == "x"
+    document = nest(OUTBOUND, {"block": {"_op": "add", **stated}})
+    (found,) = save_refusals("firewall", EDGE_FW, STORED_FIREWALL, document)
+    assert (found.rule, found.path.steps[-1]) == ("other_family", FieldStep("sip"))
 
 
 @pytest.mark.parametrize(
@@ -512,7 +520,9 @@ def _unknown_keys(obj: Object, rule: Json, prefix: str = "") -> list[str]:
 
 
 @pytest.mark.parametrize("row", TABLE, ids=lambda row: row.file)
-def test_every_template_key_is_a_field_of_the_rule(row: templates.Declared) -> None:
+def test_every_template_key_is_a_field_of_the_rule(
+    row: templates.Declared,
+) -> None:
     item = declared_item(row).node
     assert isinstance(item, Object)
     assert _unknown_keys(item, templates.loaded(row.file).rule) == []
@@ -522,7 +532,7 @@ def test_every_template_key_is_a_field_of_the_rule(row: templates.Declared) -> N
 def test_a_template_holds_no_name_id_or_address_of_a_real_system(
     row: templates.Declared,
 ) -> None:
-    text = files(templates.PACKAGE).joinpath(row.file).read_text()
+    text = files(schema.PACKAGE).joinpath(row.file).read_text()
     uuid = (
         r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     )
@@ -536,9 +546,8 @@ def test_a_template_holds_no_name_id_or_address_of_a_real_system(
 def test_the_variants_of_a_template_name_keys_the_template_holds() -> None:
     for row in TABLE:
         loaded = templates.loaded(row.file)
-        for paths in loaded.drops.values():
-            for steps in paths:
-                assert at(loaded.rule, ".".join(steps)) is not ABSENT
+        for steps, _ in validate.family_keys(cast("Object", declared_item(row).node)):
+            assert at(loaded.rule, ".".join(steps)) is not ABSENT
         for puts in loaded.sets.values():
             for steps, _ in puts:
                 assert at(loaded.rule, ".".join(steps)) is not ABSENT

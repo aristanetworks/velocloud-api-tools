@@ -257,7 +257,11 @@ def with_first_default(**changed: Json) -> Json:
 
 
 def test_changing_a_defaults_match_is_refused() -> None:
-    after = with_first_default(match={"dport_low": 53})
+    first = rules_of(DEFAULT_NAMES)[0]
+    assert is_dict(first)
+    match = first["match"]
+    assert is_dict(match)
+    after = with_first_default(match={**match, "dport_low": 53})
     before = violations(QOS, STORED_DEFAULTS, PROFILE_QOS, stored=STORED_DEFAULTS)
 
     (finding,) = judge(UNIT, before, fixed_violations(after))

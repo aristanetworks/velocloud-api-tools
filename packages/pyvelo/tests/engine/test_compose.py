@@ -25,17 +25,19 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
-from pyvelo.engine.pairing import key_of
+from pyvelo.engine.json import ABSENT, Json, is_dict
+from pyvelo.engine.pairing import key_of, place_at
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
+    family_keyed,
     node_objects,
     schema_of,
 )
 from pyvelo.engine.stated import StatedPlaces, stated
+from pyvelo.engine.templates import family_change_of, held_family
 
 from tests import sequence_agreement  # pyright: ignore[reportImplicitRelativeImport]
 from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -65,6 +67,7 @@ from .strategies import (
     expected_refusal,
     fills_its_layer_defaults,
     follows_section_transition,
+    no_profile,
     patches,
     reachable_edits,
     strip_secrets,
@@ -100,7 +103,7 @@ def _rule_at(name: str) -> Path:
 def _sequential(root: Object, scope: Scope, s: Json, *docs: Json) -> Json:
     here = s
     for doc in docs:
-        here = target(root, doc, here, ctx=Context(scope))
+        here = target(root, doc, here, ctx=Context(scope, profile=no_profile(scope)))
     return blank_new_ids(root, s, here)
 
 
@@ -214,7 +217,7 @@ def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
     composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: later})
     assert composed == {SERVICES: {"_exact": later}}
     held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
-    ctx = Context(EDGE_FW)
+    ctx = Context(EDGE_FW, profile={})
     found = target(FIREWALL, composed, held, ctx=ctx)
     in_turn = target(
         FIREWALL,
@@ -614,7 +617,7 @@ def _written(
     t = strip_secrets(root, draw(reachable_edits(root, s, scope)))
     built = _read(root, _expressed(root, scope, s, t), s, t, _numbered(scope, ids))
     doc = _expressed(root, scope, s, built)
-    return doc, _read(root, doc, s, built, Context(scope))
+    return doc, _read(root, doc, s, built, Context(scope, profile=no_profile(scope)))
 
 
 def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
@@ -650,7 +653,11 @@ def _patched(
 
 
 def _numbered(scope: Scope, ids: Iterator[int]) -> Context:
-    return Context(scope, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
+    return Context(
+        scope,
+        profile=no_profile(scope),
+        new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}",
+    )
 
 
 type Case = tuple[Object, Scope, Json, tuple[Json, ...]]
@@ -814,7 +821,7 @@ def test_a_replaced_stored_rule_and_an_added_rule_follow_document_order() -> Non
     q: Json = {"inbound": {"a": {"name": "a", **_PORT, "match": {"dip": "a"}}}}
     for first, second in ((p, q), (q, p)):
         composed = target(
-            root, compose(root, first, second), stored, ctx=Context(scope)
+            root, compose(root, first, second), stored, ctx=Context(scope, profile={})
         )
         in_turn = _sequential(root, scope, stored, first, second)
         edits = diff(root, blank_new_ids(root, stored, composed), in_turn, scope)
@@ -1093,7 +1100,7 @@ def _profiled(
     if scope.layer == "edge" and any(_mixes_a_group(root, d) for d in docs):
         event("a group stated half null (a pinned defect)")
         reject()
-    profile: Value = ABSENT
+    profile = no_profile(scope)
     if scope.layer == "edge" and draw(st.booleans()):
         profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")
@@ -1294,7 +1301,41 @@ def c8c_outside(
         for e in held.unheld(diff(root, t, again, scope))
         if not _above(e, later.places | later.items | later.merged)
         and not _readds_a_removed_item(e, later)
+        and not _follows_a_stated_family(e, later, root, (t, again))
     ]
+
+
+def _follows_a_stated_family(
+    edit: Edit, later: StatedPlaces, root: Object, reads: tuple[Json, Json]
+) -> bool:
+    steps, scope = edit.path.steps, later.scope
+    places = [
+        found[0]
+        for size in range(len(steps), 0, -1)
+        for read in reads
+        if (found := place_at(root, read, Path(steps[:size]), scope=scope))
+    ]
+    switch = next(
+        (
+            (place.path, found)
+            for place in places
+            if (found := family_change_of(place, scope))
+        ),
+        None,
+    )
+    if switch is None or not any(
+        place.field is not None and family_keyed(place.field) for place in places
+    ):
+        return False
+    item, at = switch
+    if Path((*item.steps, *map(FieldStep, at))) not in later.places:
+        return False
+    families = set[str | None]()
+    for read in reads:
+        held = place_at(root, read, item, scope=scope)
+        if held is not None:
+            families.add(held_family(held[0], scope, held[1]))
+    return len(families) > 1
 
 
 def _readds_a_removed_item(edit: Edit, later: StatedPlaces) -> bool:
@@ -1413,6 +1454,38 @@ def test_c8c_an_item_the_later_level_deletes_may_come_back_from_the_earlier() ->
     again = target(ds, p, t, ctx=Context(scope))
     assert diff(ds, t, again, scope) != ()
     assert c8c_outside(ds, scope, (p, q), (t, again)) == []
+
+
+def test_c8c_the_keys_an_earlier_family_change_writes_follow_the_later_family() -> None:
+    match = {"ipVersion": "IPv4", "sip": "any", "dip": "any"}
+    flags = {"sip_prenat_enabled": 0, "dip_prenat_enabled": 0}
+    nat: Json = {"sourceIp": "no", "destIp": "no"}
+    s = qos(rule("Web", match={**match, **flags}, action={"nat": nat}))
+
+    def family(value: Json) -> Json:
+        return {"segments": {'"Global Segment"': {"rules": {'"Web"': value}}}}
+
+    masks = {"ssm": "255.255.255.255", "dsm": "255.255.255.255"}
+    p = family({"match": {"ipVersion": "IPv6", **masks}})
+    q = family({"match": {"ipVersion": "IPv4"}})
+    t = _read_in(PROFILE_QOS, compose(QOS, p, q), s)
+    again = _read_in(PROFILE_QOS, p, t)
+    assert diff(QOS, t, again, PROFILE_QOS) != ()
+    assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again)) == []
+
+
+def test_c8c_finds_an_earlier_address_dropped_where_the_family_stays() -> None:
+    s = qos(rule("Web", match={"ipVersion": "IPv4", "sip": "any", "dip": "any"}))
+
+    def family(value: Json) -> Json:
+        return {"segments": {'"Global Segment"': {"rules": {'"Web"': value}}}}
+
+    p = family({"match": {"ipVersion": "IPv4", "sip": "10.0.0.1"}})
+    q = family({"match": {"ipVersion": "IPv4"}})
+    t = _read_in(PROFILE_QOS, q, s)
+    again = _read_in(PROFILE_QOS, p, t)
+    sip = Path((*RULES.steps, ItemStep("Web"), FieldStep("match"), FieldStep("sip")))
+    assert [e.path for e in c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again))] == [sip]
 
 
 def test_c8b_finds_a_composer_that_lets_the_earlier_level_win() -> None:

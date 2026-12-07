@@ -51,6 +51,7 @@ from pyvelo.engine.schema import (
     Object,
     Union,
     any_below,
+    family_keyed,
     is_layered,
     section_flag,
 )
@@ -210,6 +211,8 @@ type NullReading = Literal["inherit", "null", "remove", "refused"]
 def null_reads_as(field: Field, scope: Scope) -> NullReading:
     if inherits_here(field, scope):
         return "inherit"
+    if family_keyed(field):
+        return "remove"
     if field.nullable:
         return "null"
     if isinstance(default_of(field, scope), Absent) and not field.required:
@@ -269,6 +272,22 @@ def _kept(field: Field, edge: Value) -> bool:
 
 def runs_local(field: Field, edge: Value) -> bool:
     return is_local(field, edge) or _kept(field, edge)
+
+
+def profile_unknown(scope: Scope, profile: Value) -> bool:
+    return scope.layer == "edge" and isinstance(profile, Absent)
+
+
+def section_inherits(field: Field, stored: Value, scope: Scope) -> bool:
+    return inherits_here(field, scope) and not runs_local(field, stored)
+
+
+def check_profile_given(
+    path: Path, scope: Scope, profile: Value, *, inherits: bool, why: str
+) -> None:
+    """Refuse changing what an edge inherits when no profile says what it runs."""
+    if inherits and profile_unknown(scope, profile):
+        raise DocumentError(path, "profile_needed", {"why": why})
 
 
 def _without_flag(field: Field, value: Value) -> Value:

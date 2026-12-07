@@ -8,6 +8,7 @@ from types import MappingProxyType, NoneType
 from typing import (
     Annotated,
     Any,
+    Final,
     Literal,
     NamedTuple,
     NewType,
@@ -126,6 +127,7 @@ from pyvelo.engine.annotations import (
     SegmentBinding,
     ServerOwned,
     SharedAcross,
+    UsedOnlyWhen,
 )
 from pyvelo.engine.json import ABSENT, Value
 from pyvelo.engine.order import components
@@ -307,6 +309,12 @@ class Object(_Item):
 
     def by_key(self, key: str) -> Field | None:
         return self.by_wire_or_key.get(key)
+
+
+def family_keyed(field: Field) -> bool:
+    """Whether *field* is held only while its item's family uses it."""
+    used = field.annotation(UsedOnlyWhen)
+    return used is not None and used.unused is not None
 
 
 def section_flag(field: Field) -> LayerFlag | None:
@@ -1142,6 +1150,7 @@ OBJECTS_ROOT: type[BaseModel] = EnterpriseObjects
 CREATES_ROOT: type[BaseModel] = Creates
 
 
+PACKAGE: Final = "pyvelo.client.models.configuration"
 MODULE_ROOTS: Mapping[str, type[BaseModel]] = MappingProxyType(
     {
         "deviceSettings": DeviceSettingsData,

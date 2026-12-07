@@ -39,13 +39,19 @@ OutboundServiceGroupRef = Annotated[
 ]
 
 
+_V4 = rules.UsedOnlyWhen("ipVersion", unless=("IPv6",), unused="other_family")
+_V6 = rules.UsedOnlyWhen("ipVersion", unless=("IPv4",), unused="other_family")
+
+
 class OutboundRuleMatch(VcoModel):
     # IP addressing
     ip_version: AddressType = "IPv4"
-    source_ip: Annotated[str | MISSING, Alias("sip")] = "any"
-    source_ip_v6: Annotated[str | MISSING, Alias("sipV6"), rules.IPV6_TEXT] = "any"
-    destination_ip: Annotated[str | MISSING, Alias("dip")] = "any"
-    destination_ip_v6: Annotated[str | MISSING, Alias("dipV6"), rules.IPV6_TEXT] = "any"
+    source_ip: Annotated[str | MISSING, Alias("sip"), _V4] = "any"
+    source_ip_v6: Annotated[str | MISSING, Alias("sipV6"), rules.IPV6_TEXT, _V6] = "any"
+    destination_ip: Annotated[str | MISSING, Alias("dip"), _V4] = "any"
+    destination_ip_v6: Annotated[
+        str | MISSING, Alias("dipV6"), rules.IPV6_TEXT, _V6
+    ] = "any"
 
     @override
     def model_post_init(self, __context: Any, /) -> None:

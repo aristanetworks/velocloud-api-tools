@@ -156,8 +156,8 @@ def test_an_earlier_list_value_of_ha_nodes_holds_outside_a_later_one() -> None:
 
 def test_dropping_an_enabled_netflow_with_its_collectors_reads() -> None:
     root = schema_of(DeviceSettingsData)
-    ctx = Context(Scope("edge", "deviceSettings"))
     segment: Json = {"segment": {"name": "a"}}
+    ctx = Context(Scope("edge", "deviceSettings"), profile={"segments": [segment]})
     collector: Json = {"logical_id": "00000000-0000-0000-0000-000000000001"}
     netflow: Json = {
         "enabled": True,
