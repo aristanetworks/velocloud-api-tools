@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal, cast
@@ -195,10 +195,7 @@ class _ReadOnly(Exception):  # noqa: N818 (a document entry refused, not an erro
 
 def _kind_of(steps: tuple[str, ...]) -> str | None:
     text = ".".join(steps)
-    held = OBJECT_KINDS.get(text)
-    if held is not None and not held.writable:
-        raise _ReadOnly(Path(tuple(FieldStep(s) for s in steps)), text)
-    return text if held is not None else None
+    return text if text in OBJECT_KINDS else None
 
 
 def _wire_of(obj: Object, key: str) -> str | None:
@@ -541,7 +538,46 @@ def plan_objects(
             units[address] = ObjectUnit(
                 unit.kind, address, unit.stored, unit.end, unit.edits
             )
+    gated = _read_only_writes(units.values())
+    if gated:
+        return ObjectPlan({}, gated, stored)
     return ObjectPlan(MappingProxyType(units), tuple(findings), stored)
+
+
+def _read_only_writes(units: Iterable[ObjectUnit]) -> tuple[Finding, ...]:
+    kinds = dict.fromkeys(u.kind for u in units if not OBJECT_KINDS[u.kind].writable)
+    return tuple(
+        _ReadOnly(Path(tuple(FieldStep(s) for s in _steps(kind))), kind).finding
+        for kind in kinds
+    )
+
+
+def named_kinds(document: Json) -> frozenset[str]:
+    """The kinds whose collection *document* states."""
+    if not is_dict(document):
+        return frozenset()
+    found: set[str] = set()
+    for key, value in document.items():
+        field = ROOT.by_key(key)
+        if field is None:
+            continue
+        if isinstance(field.node, List):
+            found.add(field.wire)
+        elif isinstance(field.node, Object) and is_dict(value):
+            found.update(
+                f"{field.wire}.{wire}"
+                for sub in value
+                if (wire := _wire_of(field.node, sub)) is not None
+            )
+    return frozenset(found & OBJECT_KINDS.keys())
+
+
+def kinds_to_read(*documents: Json) -> frozenset[str]:
+    """The kinds a save of *documents* reads: every writable kind and each named one."""
+    named = frozenset().union(*(named_kinds(d) for d in documents))
+    return frozenset(
+        kind for kind, held in OBJECT_KINDS.items() if held.writable or kind in named
+    )
 
 
 def _case_clashes(kind: str, end: Json, units: Sequence[ObjectUnit]) -> list[Finding]:

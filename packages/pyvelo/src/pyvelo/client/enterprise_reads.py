@@ -32,7 +32,13 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.minted import mint
-from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan, plan_objects, stored_objects
+from pyvelo.engine.objects import (
+    OBJECT_KINDS,
+    ObjectPlan,
+    kinds_to_read,
+    plan_objects,
+    stored_objects,
+)
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
@@ -190,7 +196,9 @@ async def plan_enterprise_save(  # noqa: PLR0913 (a public operation: each argum
     stored = (
         None
         if objects is None
-        else stored_objects(await read_objects(client, enterprise_id, OBJECT_KINDS))
+        else stored_objects(
+            await read_objects(client, enterprise_id, kinds_to_read(objects, before))
+        )
     )
     create_plan = None
     if creates is not None:

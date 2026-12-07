@@ -274,6 +274,25 @@ async def test_a_security_object_in_an_objects_document_is_refused_and_nothing_i
     assert _writes(client) == []
 
 
+async def test_an_objects_document_naming_no_security_kind_reads_no_security_objects() -> (  # noqa: E501 (a test's name)
+    None
+):
+    client = enterprise_client()
+    _ = add_security_object(client, "securityServiceGroup", "Group", {})
+    _ = await insert_dns(client, "Corp")
+    client.store.requests.clear()
+    planned = await _plan(
+        client, objects={"services": {"dns": {"Corp": dict(SERVERS)}}}
+    )
+    assert refusals(planned.plan.findings) == ()
+    types = [
+        str(params.get("type"))
+        for method, params in client.store.requests
+        if method == "enterprise/getObjectGroups"
+    ]
+    assert sorted(types) == ["address_group", "port_group"]
+
+
 async def test_a_refused_object_delete_stops_later_deletes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

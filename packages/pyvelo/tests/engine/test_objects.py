@@ -298,12 +298,17 @@ SECURITY: Final[dict[str, Json]] = {
     },
     "malicious_ip_filtering": {"action": "block"},
 }
-SECURITY_ENTRIES: Final[dict[str, Json]] = {
-    "insert": {"Fresh": {"description": "new"}},
-    "update": {"Strict": {"description": "changed"}},
-    "rename": {"Stricter": {"_was": ["Strict"]}},
-    "delete": {"Strict": {"_op": "delete"}},
-}
+SECURITY_ENTRIES: Final = ("insert", "update", "rename", "delete")
+
+
+def _security_entry(wire: str, entry: str) -> Json:
+    entries: dict[str, Json] = {
+        "insert": {"Fresh": SECURITY[wire]},
+        "update": {"Strict": {"description": "changed"}},
+        "rename": {"Stricter": {"_was": ["Strict"]}},
+        "delete": {"Strict": {"_op": "delete"}},
+    }
+    return entries[entry]
 
 
 def _security_rows() -> dict[str, list[Json]]:
@@ -314,23 +319,31 @@ def _security_rows() -> dict[str, list[Json]]:
     }
 
 
-@pytest.mark.parametrize("entry", sorted(SECURITY_ENTRIES))
+@pytest.mark.parametrize("entry", SECURITY_ENTRIES)
 @pytest.mark.parametrize("wire", sorted(SECURITY))
 def test_a_security_object_entry_is_refused_as_read_only(wire: str, entry: str) -> None:
     kind = f"security_objects.{wire}"
-    document: Json = {"security_objects": {wire: SECURITY_ENTRIES[entry]}}
+    document: Json = {"security_objects": {wire: _security_entry(wire, entry)}}
     found = _refusal(_plan(_security_rows(), document))
     assert (found.rule, dict(found.data)) == ("kind_read_only", {"kind": kind})
     assert found.path == Path((FieldStep("security_objects"), FieldStep(wire)))
 
 
-def test_stored_security_objects_plan_nothing() -> None:
+def test_restating_stored_security_objects_plans_nothing() -> None:
     rows = _security_rows()
-    plan = _plan(rows, {"services": {}})
-    assert (dict(plan.units), plan.findings) == ({}, ())
-    held = stored_rows(plan)
-    assert held is not None
-    assert {kind: held[kind] for kind in rows} == rows
+    restated: Json = {
+        "security_objects": {
+            wire: {"Strict": {"data": data}} for wire, data in SECURITY.items()
+        }
+    }
+    empty: Json = {"security_objects": {wire: {} for wire in SECURITY}}
+    unstated: Json = {"services": {}}
+    for document in (restated, empty, unstated):
+        plan = _plan(rows, document)
+        assert (dict(plan.units), plan.findings) == ({}, ())
+        held = stored_rows(plan)
+        assert held is not None
+        assert {kind: held[kind] for kind in rows} == rows
 
 
 def test_the_writable_kinds_are_the_nine_and_the_security_kinds_are_read_only() -> None:
