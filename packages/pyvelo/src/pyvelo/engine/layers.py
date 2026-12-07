@@ -1,5 +1,5 @@
 import functools
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator, Mapping
 from typing import Literal, NamedTuple, cast
 
 from pyvelo.engine.annotations import (
@@ -20,7 +20,7 @@ from pyvelo.engine.json import (
     copy_json,
     is_dict,
     is_list,
-    same_json,
+    json_token,
 )
 from pyvelo.engine.normalize import (
     default_of,
@@ -470,9 +470,9 @@ def _filter_list(
     if tail:
         _filter_list(here, mine, theirs, tuple(tail))
     elif is_list(mine):
-        rows = theirs if is_list(theirs) else []
+        index = _profile_index(here, theirs if is_list(theirs) else [])
         edge[key] = [
-            item for item in mine if not isinstance(_paired(here, rows, item), Absent)
+            item for item in mine if not isinstance(_paired(here, index, item), Absent)
         ]
 
 
@@ -485,8 +485,9 @@ def _lay_items(
 ) -> None:
     if not is_list(mine) or not is_list(theirs):
         return
+    profile = _profile_index(here, theirs)
     for index, item in enumerate(mine):
-        paired = _paired(here, theirs, item)
+        paired = _paired(here, profile, item)
         if not isinstance(paired, Absent):
             _lay_kept(item_place(here, AtStep(index)), item, paired, rest, kept)
 
@@ -616,27 +617,44 @@ def _named_by(place: Place, identity: Keyed, item: Json) -> tuple[str, Json]:
     return ("key", [_raw_at(place, item, path) for path in identity.key])
 
 
-def _paired(place: Place, items: list[Json], edge_item: Json) -> Value:
+def _identity(place: Place) -> Keyed | None:
     identity = place.node.identity if isinstance(place.node, List) else None
-    if not isinstance(identity, Keyed):
+    return identity if isinstance(identity, Keyed) else None
+
+
+def _name_token(place: Place, identity: Keyed, item: Json) -> Hashable:
+    kind, value = _named_by(_item_at(place), identity, item)
+    return kind, json_token(value)
+
+
+def _item_at(place: Place) -> Place:
+    return item_place(place, AtStep(0))
+
+
+def _profile_index(place: Place, items: list[Json]) -> Mapping[Hashable, Json] | None:
+    identity = _identity(place)
+    if identity is None:
+        return None
+    index: dict[Hashable, Json] = {}
+    for item in items:
+        index.setdefault(_name_token(place, identity, item), item)
+    return index
+
+
+def _paired(
+    place: Place, index: Mapping[Hashable, Json] | None, edge_item: Json
+) -> Value:
+    identity = _identity(place)
+    if index is None or identity is None:
         return ABSENT
-    item_at = item_place(place, AtStep(0))
-    wanted = _named_by(item_at, identity, edge_item)
-    return next(
-        (
-            item
-            for item in items
-            if same_json(_named_by(item_at, identity, item), wanted)
-        ),
-        ABSENT,
-    )
+    return index.get(_name_token(place, identity, edge_item), ABSENT)
 
 
 def _item(
     place: Place, profile: list[Json], step: Step, edge_item: Json | None, scope: Scope
 ) -> Value:
     if edge_item is not None:
-        return _paired(place, profile, edge_item)
+        return _paired(place, _profile_index(place, profile), edge_item)
     if isinstance(step, ItemStep):
         index = index_of(place, profile, step.key, scope)
         return ABSENT if index is None else profile[index]
