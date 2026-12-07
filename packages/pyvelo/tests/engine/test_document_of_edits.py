@@ -56,6 +56,7 @@ from .strategies import (
     completed,
     documents,
     expected_refusal,
+    no_profile,
     reachable_edits,
     strip_secrets,
 )
@@ -114,7 +115,8 @@ def written(root: Object, s: Json, t: Json, scope: Scope) -> Json:
     kept_s, kept_t = copy_json(s), copy_json(t)
     edits = diff(root, s, t, scope)
     doc = document(root, edits, s, scope)
-    assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+    ctx = Context(scope, profile=no_profile(scope))
+    assert diff(root, t, target(root, doc, s, ctx=ctx), scope) == ()
     assert same_json(s, kept_s)
     assert same_json(t, kept_t)
     return doc
@@ -552,7 +554,7 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
         event(f"not expressible: {listed_kind(error)}")
         reject()
     try:
-        _ = target(root, doc, stripped_s, ctx=Context(scope))
+        _ = target(root, doc, stripped_s, ctx=Context(scope, profile=no_profile(scope)))
     except DocumentError as error:
         if not expected_refusal(root, error, stripped_s, stripped_t, scope):
             raise
@@ -572,7 +574,7 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     s, t = strip_secrets(root, s), strip_secrets(root, t)
     doc = document(root, diff(root, s, t, scope), s, scope)
     judged()
-    read = target(root, doc, s, ctx=Context(scope))
+    read = target(root, doc, s, ctx=Context(scope, profile=no_profile(scope)))
     changes = diff(root, t, read, scope)
     if changes and all(_holds_a_repair(root, scope, t, e) for e in changes):
         event("the target holds a declared repair where it reads back otherwise")

@@ -104,7 +104,7 @@ def test_an_explicitly_restated_invalid_edge_management_address_is_refused() -> 
         "lan": {"management": {"cidr_ip": "bad-address"}},
         "ntp": {"enabled": True},
     }
-    found = _plan("edge", stored, document)
+    found = _plan("edge", stored, document, profile={})
     assert found.rounds == ()
     (refused,) = refusals(found.findings)
     assert "IPv4" in str(refused.data["why"])
@@ -220,12 +220,15 @@ def test_css_sites_keep_their_wire_variant_and_accept_an_edit(
     assert model.model_dump(mode="json", by_alias=True, exclude_unset=True) == css
 
     stored = _with_css(css)
-    untouched = _payload(_plan(layer, stored, {"ntp": {"enabled": True}}))
+    profile = stored if layer == "edge" else None
+    untouched = _payload(
+        _plan(layer, stored, {"ntp": {"enabled": True}}, profile=profile)
+    )
     assert isinstance(untouched, dict)
     assert untouched["segments"] == stored["segments"]
 
     document = _css_edit({"sites": {SITE_ID: {"data": change}}})
-    sent = _payload(_plan(layer, stored, document))
+    sent = _payload(_plan(layer, stored, document, profile=profile))
     expected: dict[str, Json] = {
         **css,
         "sites": [{"logicalId": SITE_ID, "data": edited}],
@@ -233,7 +236,7 @@ def test_css_sites_keep_their_wire_variant_and_accept_an_edit(
     if layer == "edge":
         expected["override"] = True
     assert sent == _with_css(expected)
-    assert _plan(layer, sent, document).rounds == ()
+    assert _plan(layer, sent, document, profile=profile).rounds == ()
 
 
 @pytest.mark.parametrize("layer", ["profile", "edge"])

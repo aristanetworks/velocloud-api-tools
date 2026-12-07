@@ -247,6 +247,45 @@ def test_leaving_out_an_inheriting_edge_section_with_no_profile_is_refused() -> 
     )
 
 
+_HANDED_BACK: Json = {
+    "segments": [
+        {
+            **GLOBAL,
+            "edgeDirect": {
+                "enabled": False,
+                "override": False,
+                "providers": [{"logicalId": _EDGE_DIRECT_PROVIDER, "config": {}}],
+            },
+        }
+    ]
+}
+
+
+_HANDED_BACK_CTX = Context(Scope("edge", "deviceSettings"), names=LOOKUP)
+_TAKEN_OVER: Json = {"segments": {"Global Segment": {"edgeDirect": {"enabled": True}}}}
+
+
+def test_a_take_over_the_vco_handed_back_then_nulled_is_no_change() -> None:
+    after: Json = {"segments": {"Global Segment": {"edgeDirect": None}}}
+    change = three_way(DEVICE, _TAKEN_OVER, after, _HANDED_BACK, ctx=_HANDED_BACK_CTX)
+    assert change.clashes == ()
+    assert change.payload == _HANDED_BACK
+
+
+@pytest.mark.parametrize(
+    "after",
+    [{"segments": {"Global Segment": {"edgeDirect": {"override": False}}}}, {}],
+    ids=["override false", "left out"],
+)
+def test_a_take_over_the_vco_handed_back_then_left_out_needs_the_profile(
+    after: Json,
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = three_way(DEVICE, _TAKEN_OVER, after, _HANDED_BACK, ctx=_HANDED_BACK_CTX)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED}
+
+
 def test_leaving_out_an_inheriting_edge_section_keeps_what_the_profile_runs() -> None:
     ctx = Context(
         Scope("edge", "deviceSettings"), profile=_EDGE_DIRECT_STORED, names=LOOKUP
@@ -297,7 +336,7 @@ def test_omitting_dns_after_stating_empty_providers_hands_it_back(empty: Json) -
         "privateProviders": empty,
     }
     raw: Json = {"segments": [GLOBAL]}
-    ctx = Context(Scope("edge", "deviceSettings"))
+    ctx = Context(Scope("edge", "deviceSettings"), profile=raw)
     before = _segment_feature("dns", providers)
 
     first = plan_row("deviceSettings", raw, before, ctx)
@@ -564,7 +603,7 @@ def test_dropping_a_required_field_with_no_default_keeps_it(service: str) -> Non
 
 
 def test_an_edge_inheritable_field_the_after_leaves_out_inherits() -> None:
-    ctx = Context(Scope("edge", "firewall"))
+    ctx = Context(Scope("edge", "firewall"), profile={})
     before: Json = {"syslog_forwarding": True}
     now = target(FIREWALL, before, _firewall(), ctx=ctx)
     change = three_way(FIREWALL, before, {}, now, ctx=ctx)
@@ -1758,7 +1797,7 @@ def test_a_reset_leaves_a_place_the_after_states() -> None:
 
 
 def test_a_reset_on_an_edge_inherits() -> None:
-    ctx = Context(Scope("edge", "firewall"))
+    ctx = Context(Scope("edge", "firewall"), profile={})
     now = target(FIREWALL, {"syslog_forwarding": True}, _firewall(), ctx=ctx)
     reset = parse_reset("syslog_forwarding", FIREWALL)
     change = three_way(FIREWALL, {}, {}, now, resets=(reset,), ctx=ctx)

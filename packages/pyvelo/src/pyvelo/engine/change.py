@@ -19,7 +19,7 @@ from pyvelo.engine.diff import (
     place_at,
 )
 from pyvelo.engine.document import plan_edits, read_document
-from pyvelo.engine.json import Absent, Json, is_dict, is_list
+from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.owned import (
     OwnedPattern,
     OwnedPlace,
@@ -41,7 +41,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.reading import NO_CONTEXT
 from pyvelo.engine.records import PROFILE_NEEDED, Context, DocumentError, Note
-from pyvelo.engine.schema import Keyed, List, Map, Object, Positional
+from pyvelo.engine.schema import Field, Keyed, List, Map, Object, Positional
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
 
@@ -77,21 +77,17 @@ def _at_or_under(path: Path, above: Path) -> bool:
 
 
 def _inheriting_above(
-    path: Path, stored: Locator, wanted: Locator, scope: Scope
-) -> Path | None:
+    path: Path, stored: Locator, scope: Scope
+) -> Iterator[tuple[Path, Field]]:
     for size in range(1, len(path.steps)):
         above = Path(path.steps[:size])
         place = stored.place_at(above)
-        if place is None or place.field is None:
-            continue
-        field_ = place.field
         if (
-            layers.inherits_here(field_, scope)
-            and not layers.runs_local(field_, stored.value_at(above))
-            and not layers.runs_local(field_, wanted.value_at(above))
+            place is not None
+            and place.field is not None
+            and layers.inherits_here(place.field, scope)
         ):
-            return above
-    return None
+            yield above, place.field
 
 
 def _left_out(held: StatedPlaces, stating: StatedPlaces) -> Iterator[Path]:
@@ -105,13 +101,22 @@ def _check_profile_given(
 ) -> None:
     """Without the profile, what an inheriting edge section runs with is unknown."""
     scope = ctx.scope
-    if scope.layer != "edge" or not isinstance(ctx.profile, Absent):
+    if not layers.profile_unknown(scope, ctx.profile):
         return
     stored, wanted = Locator(root, now, scope), Locator(root, goal, scope)
     for path in left_out:
-        section = _inheriting_above(path, stored, wanted, scope)
-        if section is not None:
-            raise DocumentError(section, "profile_needed", {"why": PROFILE_NEEDED})
+        for section, field_ in _inheriting_above(path, stored, scope):
+            if not layers.runs_local(field_, wanted.value_at(section)):
+                inherits = layers.section_inherits(
+                    field_, stored.value_at(section), scope
+                )
+                layers.check_profile_given(
+                    section,
+                    scope,
+                    ctx.profile,
+                    inherits=inherits,
+                    why=PROFILE_NEEDED,
+                )
 
 
 def _exact(

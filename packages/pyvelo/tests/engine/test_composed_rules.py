@@ -140,6 +140,7 @@ def test_disabling_the_last_wan_overlay_on_a_segment_based_edge_is_refused() -> 
         {DS: {"routed_interfaces": {"GE1": {"wan_overlay": "DISABLED"}}}},
         Facts(),
         Context(),
+        profile={DS: {}},
     )
     assert "segment_edge_needs_wan_overlay" in {f.rule for f in refusals(plan.findings)}
 

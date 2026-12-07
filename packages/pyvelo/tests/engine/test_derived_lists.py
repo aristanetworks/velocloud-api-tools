@@ -51,7 +51,7 @@ def _stored() -> Raw:
 def _plan(stored: Any, doc: Any, profile: Any = None, model: str | None = None) -> Plan:
     units = {DS: Unit(DS, 10, 5, stored, {})}
     facts = Facts(models={CONFIG: model} if model else {})
-    held = None if profile is None else {DS: profile}
+    held = {DS: {} if profile is None else profile}
     return plan_configuration(
         "edge", CONFIG, units, {DS: doc}, facts, Context(EDGE), profile=held
     )

@@ -274,6 +274,22 @@ def runs_local(field: Field, edge: Value) -> bool:
     return is_local(field, edge) or _kept(field, edge)
 
 
+def profile_unknown(scope: Scope, profile: Value) -> bool:
+    return scope.layer == "edge" and isinstance(profile, Absent)
+
+
+def section_inherits(field: Field, stored: Value, scope: Scope) -> bool:
+    return inherits_here(field, scope) and not runs_local(field, stored)
+
+
+def check_profile_given(
+    path: Path, scope: Scope, profile: Value, *, inherits: bool, why: str
+) -> None:
+    """Refuse changing what an edge inherits when no profile says what it runs."""
+    if inherits and profile_unknown(scope, profile):
+        raise DocumentError(path, "profile_needed", {"why": why})
+
+
 def _without_flag(field: Field, value: Value) -> Value:
     encoding = _encoding(field)
     if not isinstance(encoding, Flag) or not is_dict(value):

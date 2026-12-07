@@ -36,6 +36,10 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine.owned import Owns, parse_owned
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import (
+    PROFILE_NEEDED_TO_RESTATE,
+    PROFILE_NEEDED_TO_TAKE_OVER,
+)
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.views import effective_of, segment_entry
@@ -93,10 +97,15 @@ def test_an_edge_change_takes_ntp_over_from_the_profiles_value() -> None:
     }
 
 
-def test_an_edge_ntp_taken_over_with_no_profile_starts_from_the_profile_default() -> (
-    None
-):
-    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, ABSENT)
+def test_taking_ntp_over_with_no_profile_is_refused() -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, ABSENT)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.path == _at("ntp")
+
+
+def test_ntp_taken_over_under_a_profile_without_it_starts_from_the_default() -> None:
+    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, _ds())
     assert is_dict(saved)
     assert saved["ntp"] == {
         "override": True,
@@ -104,6 +113,139 @@ def test_an_edge_ntp_taken_over_with_no_profile_starts_from_the_profile_default(
         "servers": [],
         "sourceInterface": "091",
     }
+
+
+_PROVIDERS: Final[list[Json]] = [
+    {"logicalId": str(UUID(int=1)), "config": {}},
+    {"logicalId": str(UUID(int=2)), "config": {}},
+]
+_EDGE_DIRECT_AT: Final = Path(
+    (FieldStep("segments"), ItemStep("S0"), FieldStep("edgeDirect"))
+)
+_TAKE_OVER: Final[Json] = {"segments": {"S0": {"edgeDirect": {"override": True}}}}
+
+
+def _edge_direct(**section: Json) -> dict[str, Json]:
+    return {"segments": [_seg(edgeDirect=cast("Json", section))]}
+
+
+def test_taking_an_inheriting_section_over_with_no_profile_is_refused() -> None:
+    stored = _edge_direct(enabled=False, override=False, providers=_PROVIDERS)
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, _TAKE_OVER, ABSENT)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_TAKE_OVER}
+    assert raised.value.path == _EDGE_DIRECT_AT
+
+
+def test_taking_an_inheriting_section_over_fills_it_from_the_profile() -> None:
+    stored = _edge_direct(enabled=False, override=False, providers=_PROVIDERS)
+    profile = _edge_direct(enabled=True, override=False, providers=_PROVIDERS[:1])
+    _, saved = _read(stored, _TAKE_OVER, profile)
+    assert is_dict(saved)
+    segment = cast("list[dict[str, Json]]", saved["segments"])[0]
+    assert segment["edgeDirect"] == {
+        "enabled": True,
+        "override": True,
+        "providers": _PROVIDERS[:1],
+    }
+
+
+def test_an_edge_section_already_local_changes_with_no_profile() -> None:
+    stored = _edge_direct(enabled=False, override=True, providers=_PROVIDERS)
+    doc: Json = {"segments": {"S0": {"edgeDirect": {"enabled": True}}}}
+    edits, _ = _read(stored, doc, ABSENT)
+    assert _sets(edits) == {_EDGE_DIRECT_AT.child(FieldStep("enabled")): True}
+
+
+_STALE_EDGE_DIRECT: Final[Json] = {
+    "segments": {"S0": {"edgeDirect": {"enabled": False}}}
+}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"enabled": False}, {"_exact": {"enabled": False, "providers": []}}],
+    ids=["fields", "exact"],
+)
+def test_restating_a_stale_inheriting_section_with_no_profile_is_refused(
+    body: Json,
+) -> None:
+    stored = _edge_direct(enabled=False, override=False, providers=[])
+    doc: Json = {"segments": {"S0": {"edgeDirect": body}}}
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, doc, ABSENT)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_RESTATE}
+    assert raised.value.path == _EDGE_DIRECT_AT
+
+
+def test_an_exact_restatement_of_a_stale_section_takes_it_over_given_the_profile() -> (
+    None
+):
+    stored = _edge_direct(enabled=False, override=False, providers=[])
+    profile = _edge_direct(enabled=True, override=False, providers=[])
+    doc: Json = {
+        "segments": {
+            "S0": {"edgeDirect": {"_exact": {"enabled": False, "providers": []}}}
+        }
+    }
+    edits, _ = _read(stored, doc, profile)
+    assert _sets(edits) == {_EDGE_DIRECT_AT.child(FieldStep("override")): True}
+
+
+ZSCALER_STORED: Final = _ds(
+    zscaler={
+        "config": {
+            "enabled": False,
+            "cloud": "a",
+            "override": False,
+            "subLocations": [],
+        }
+    }
+)
+
+
+@pytest.mark.parametrize("key", ["subLocations", "sub_locations"])
+def test_restating_a_stale_section_field_in_either_spelling_is_refused(
+    key: str,
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(ZSCALER_STORED, {"zscaler": {"config": {key: []}}}, ABSENT)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.path == _at("zscaler", "config")
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [ABSENT, _edge_direct(enabled=True, override=False)],
+    ids=["none", "given"],
+)
+def test_a_malformed_statement_under_an_inheriting_section_gets_its_own_error(
+    profile: Any,
+) -> None:
+    stored = _edge_direct(enabled=False, override=False)
+    doc: Json = {
+        "segments": {"S0": {"edgeDirect": {"_op": "replace", "enabled": False}}}
+    }
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, doc, profile)
+    assert raised.value.rule == "directive"
+
+
+def test_restating_a_stale_inheriting_section_takes_it_over_given_the_profile() -> None:
+    stored = _edge_direct(enabled=False, override=False)
+    profile = _edge_direct(enabled=True, override=False)
+    edits, _ = _read(stored, _STALE_EDGE_DIRECT, profile)
+    assert _sets(edits) == {_EDGE_DIRECT_AT.child(FieldStep("override")): True}
+
+
+def test_a_profile_document_states_a_section_with_no_profile_given() -> None:
+    stored = _edge_direct(enabled=False, override=False, providers=_PROVIDERS)
+    scope = Scope("profile", "deviceSettings")
+    reading = read_document(DS, _TAKE_OVER, stored, ctx=Context(scope))
+    edits = plan_edits(DS, stored, reading, scope)
+    assert _sets(edits) == {_EDGE_DIRECT_AT.child(FieldStep("override")): True}
 
 
 def test_a_pinned_empty_ntp_takes_the_profiles_value_as_is() -> None:
@@ -219,6 +361,80 @@ def test_override_true_takes_a_routed_parent_over_as_it_runs() -> None:
     assert item == {**RUNS_GE, "override": True}
 
 
+def test_taking_a_routed_parent_over_with_no_profile_is_refused() -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(
+            _ds(routedInterfaces=[STORED_GE]),
+            {"routedInterfaces": {"GE3": {"override": True}}},
+            ABSENT,
+        )
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_TAKE_OVER}
+    assert raised.value.path == _routed_at()
+
+
+def test_restating_a_stale_routed_parent_with_no_profile_is_refused() -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(
+            _ds(routedInterfaces=[STORED_GE]),
+            {"routedInterfaces": {"GE3": {"natDirect": False}}},
+            ABSENT,
+        )
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.path == _routed_at()
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_RESTATE}
+
+
+def test_restating_a_stale_routed_parent_takes_it_over_given_the_profile() -> None:
+    edits, item = _parent({"GE3": {"natDirect": False}})
+    assert _sets(edits) == {_routed_at("override"): True}
+    assert item["natDirect"] is False
+
+
+@pytest.mark.parametrize(
+    ("cidr", "sets"),
+    [("10.0.0.1", {}), ("10.0.0.9", {_routed_at("addressing", "cidrIp"): "10.0.0.9"})],
+    ids=["restated", "changed"],
+)
+def test_an_edge_kept_address_with_no_profile_plans_as_before(
+    cidr: str, sets: dict[Path, Json]
+) -> None:
+    edits, _ = _read(
+        _ds(routedInterfaces=[STORED_GE]),
+        {"routedInterfaces": {"GE3": {"addressing": {"cidrIp": cidr}}}},
+        ABSENT,
+    )
+    assert _sets(edits) == sets
+    assert len(edits) == len(sets)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"advertise": True},
+        {"override": True, "natDirect": False},
+        {
+            "_op": "replace",
+            **{k: v for k, v in STORED_GE.items() if k != "override"},
+            "override": True,
+        },
+    ],
+    ids=["change", "override with a field", "replace with override"],
+)
+def test_taking_a_routed_parent_over_with_no_profile_says_it_takes_over(
+    body: Json,
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(
+            _ds(routedInterfaces=[STORED_GE]),
+            {"routedInterfaces": {"GE3": body}},
+            ABSENT,
+        )
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_TAKE_OVER}
+    assert raised.value.path == _routed_at()
+
+
 def test_a_kept_address_change_leaves_a_routed_parent_inherited() -> None:
     edits, _ = _parent({"GE3": {"addressing": {"cidrIp": "10.0.0.9"}}})
     assert _sets(edits) == {_routed_at("addressing", "cidrIp"): "10.0.0.9"}
@@ -322,6 +538,27 @@ def test_an_inherited_subinterface_takes_only_its_listed_fields_from_the_profile
 def test_a_change_takes_a_subinterface_over_from_what_it_runs_with() -> None:
     _, item = _subinterface({"1": {"advertise": True}})
     assert item == {**RUNS_SUB, "advertise": True, "override": True}
+
+
+def test_taking_a_subinterface_over_with_no_profile_is_refused() -> None:
+    stored = _ds(routedInterfaces=[_ge(override=True, subinterfaces=[STORED_SUB])])
+    doc: Json = {
+        "routedInterfaces": {"GE3": {"subinterfaces": {"1": {"override": True}}}}
+    }
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, doc, ABSENT)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.path.steps[:3] == _routed_at("subinterfaces").steps
+
+
+def test_restating_a_stale_subinterface_with_no_profile_is_refused() -> None:
+    stored = _ds(routedInterfaces=[_ge(override=True, subinterfaces=[STORED_SUB])])
+    doc: Json = {
+        "routedInterfaces": {"GE3": {"subinterfaces": {"1": {"trusted": False}}}}
+    }
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, doc, ABSENT)
+    assert raised.value.rule == "profile_needed"
 
 
 def test_a_kept_subinterface_change_leaves_it_inherited() -> None:

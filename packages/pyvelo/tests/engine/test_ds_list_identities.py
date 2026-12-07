@@ -9,7 +9,7 @@ from pyvelo.engine.document import Context, DocumentError, plan_edits, read_docu
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import AtStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
@@ -249,14 +249,21 @@ def _warned(stored: Raw, doc: Json, scope: Scope) -> set[str]:
     assert scope.layer is not None
     units = {"deviceSettings": Unit("deviceSettings", 10, 5, stored, {})}
     found = plan_configuration(
-        scope.layer, 100, units, {"deviceSettings": doc}, Facts(), Context(scope)
+        scope.layer,
+        100,
+        units,
+        {"deviceSettings": doc},
+        Facts(),
+        Context(scope),
+        profile={"deviceSettings": {}} if scope.layer == "edge" else None,
     )
     assert refusals(found.findings) == ()
     return {f.rule for f in found.findings if f.severity == "warning"}
 
 
 def _edits(stored: Raw, doc: Json, scope: Scope) -> tuple[Edit, ...]:
-    reading = read_document(DS, doc, stored, ctx=Context(scope))
+    ctx = Context(scope, profile={} if scope.layer == "edge" else ABSENT)
+    reading = read_document(DS, doc, stored, ctx=ctx)
     return tuple(plan_edits(DS, stored, reading, scope))
 
 

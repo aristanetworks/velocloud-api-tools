@@ -25,7 +25,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.pairing import key_of, place_at
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
@@ -67,6 +67,7 @@ from .strategies import (
     expected_refusal,
     fills_its_layer_defaults,
     follows_section_transition,
+    no_profile,
     patches,
     reachable_edits,
     strip_secrets,
@@ -102,7 +103,7 @@ def _rule_at(name: str) -> Path:
 def _sequential(root: Object, scope: Scope, s: Json, *docs: Json) -> Json:
     here = s
     for doc in docs:
-        here = target(root, doc, here, ctx=Context(scope))
+        here = target(root, doc, here, ctx=Context(scope, profile=no_profile(scope)))
     return blank_new_ids(root, s, here)
 
 
@@ -216,7 +217,7 @@ def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
     composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: later})
     assert composed == {SERVICES: {"_exact": later}}
     held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
-    ctx = Context(EDGE_FW)
+    ctx = Context(EDGE_FW, profile={})
     found = target(FIREWALL, composed, held, ctx=ctx)
     in_turn = target(
         FIREWALL,
@@ -616,7 +617,7 @@ def _written(
     t = strip_secrets(root, draw(reachable_edits(root, s, scope)))
     built = _read(root, _expressed(root, scope, s, t), s, t, _numbered(scope, ids))
     doc = _expressed(root, scope, s, built)
-    return doc, _read(root, doc, s, built, Context(scope))
+    return doc, _read(root, doc, s, built, Context(scope, profile=no_profile(scope)))
 
 
 def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
@@ -652,7 +653,11 @@ def _patched(
 
 
 def _numbered(scope: Scope, ids: Iterator[int]) -> Context:
-    return Context(scope, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
+    return Context(
+        scope,
+        profile=no_profile(scope),
+        new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}",
+    )
 
 
 type Case = tuple[Object, Scope, Json, tuple[Json, ...]]
@@ -816,7 +821,7 @@ def test_a_replaced_stored_rule_and_an_added_rule_follow_document_order() -> Non
     q: Json = {"inbound": {"a": {"name": "a", **_PORT, "match": {"dip": "a"}}}}
     for first, second in ((p, q), (q, p)):
         composed = target(
-            root, compose(root, first, second), stored, ctx=Context(scope)
+            root, compose(root, first, second), stored, ctx=Context(scope, profile={})
         )
         in_turn = _sequential(root, scope, stored, first, second)
         edits = diff(root, blank_new_ids(root, stored, composed), in_turn, scope)
@@ -1095,7 +1100,7 @@ def _profiled(
     if scope.layer == "edge" and any(_mixes_a_group(root, d) for d in docs):
         event("a group stated half null (a pinned defect)")
         reject()
-    profile: Value = ABSENT
+    profile = no_profile(scope)
     if scope.layer == "edge" and draw(st.booleans()):
         profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")

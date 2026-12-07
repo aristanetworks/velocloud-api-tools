@@ -131,6 +131,8 @@ from pyvelo.engine.records import (
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
+    PROFILE_NEEDED_TO_RESTATE,
+    PROFILE_NEEDED_TO_TAKE_OVER,
     Context,
     DocumentError,
     DocumentRule,
@@ -197,12 +199,14 @@ def _object_variant(
     return chosen, chosen.node
 
 
-def _judged_changed(
+def _judged_changed(  # noqa: PLR0913 (the comparison is optional)
     place: Place,
     judged: layers.Judged,
     before: dict[str, Json],
     after: dict[str, Json],
     scope: Scope,
+    *,
+    differ: Callable[[Place, Json, Json, Scope], bool] = differs,
 ) -> bool:
     field, kept, only, items = judged
     old = before.get(field.wire, ABSENT)
@@ -218,12 +222,12 @@ def _judged_changed(
             held = old if is_dict(old) else {}
             made = new if is_dict(new) else {}
             return any(
-                _judged_changed(inner[0], below, held, made, scope)
+                _judged_changed(inner[0], below, held, made, scope, differ=differ)
                 for below in layers.judged_below(inner[1], kept, only)
             )
     was_held = {} if isinstance(old, Absent) else {field.wire: old}
     now_held = {} if isinstance(new, Absent) else {field.wire: new}
-    return differs(place, was_held, now_held, scope)
+    return differ(place, was_held, now_held, scope)
 
 
 def _judged_items_changed(
@@ -268,6 +272,20 @@ def changed(
     held = before if is_dict(before) else {}
     return any(
         _judged_changed(here, judged, held, after, scope)
+        for judged in layers.judged_fields(obj)
+    )
+
+
+def _stated(_place: Place, _was: Json, now: Json, _scope: Scope) -> bool:
+    return bool(now)
+
+
+def states_judged(
+    place: Place, obj: Object, said: dict[str, Json], scope: Scope
+) -> bool:
+    """Whether *said* states any value that turns the flags of *obj* on."""
+    return any(
+        _judged_changed(place, judged, {}, said, scope, differ=_stated)
         for judged in layers.judged_fields(obj)
     )
 
@@ -908,12 +926,29 @@ class Reader:
         result = self.assembled(place, obj, stored, outcomes)
         result = self.chosen(place, fields, stored, result)
         if result is None and runs is None:
+            self.restated_item(place, obj, given, original)
             return stored if is_dict(stored) else {}
         if result is None:
             result = dict(cast("dict[str, Json]", stored))
         result = self.belonging(place, obj, original, result)
         result = self.stubbed(obj, original, result)
-        return self.flagged(place, obj, stated, (original, profile), result)
+        result = self.flagged(place, obj, stated, (original, profile), result)
+        if runs is None and layers.inherits_item(obj, result):
+            self.restated_item(place, obj, given, original)
+        return result
+
+    def restated_item(
+        self, place: Place, obj: Object, given: _Given, original: Value
+    ) -> None:
+        """Refuse restating an item that stays inheriting for want of a profile."""
+        if place.field is not None or _states_off(layers.flag_fields(obj), given):
+            return
+        base = original if is_dict(original) else self.rebuilds.get(place.path, ABSENT)
+        self.refuse_guess(
+            place,
+            {w: _said(s) for w, (_, s) in given.items()},
+            inherits=layers.inherits_item(obj, base),
+        )
 
     def with_removal_resets(
         self, within: _Within, stated: _Given, original: Value, *, exact: bool
@@ -986,6 +1021,13 @@ class Reader:
                     raise DocumentError(
                         at, "flag_contradicts", {"why": FLAG_CONTRADICTS}
                     )
+        if (
+            not self.applied
+            and place.field is None
+            and is_dict(base)
+            and not layers.inherits_item(obj, turned)
+        ):
+            self.refuse_take_over(place.path, inherits=layers.inherits_item(obj, base))
         return turned
 
     def stubbed(
@@ -1238,11 +1280,53 @@ class Reader:
                 and _returns_kept(named, stmt)
             )
         ):
-            return self.returned(slot, stmt, pinned=pinned, whole=whole)
+            return self.taken_over(
+                slot, stmt, self.returned(slot, stmt, pinned=pinned, whole=whole)
+            )
         if inherits and (whole or not layers.is_local(named, slot.old)):
-            return self.inherited(slot, stmt, pinned=pinned, whole=whole)
+            return self.taken_over(
+                slot, stmt, self.inherited(slot, stmt, pinned=pinned, whole=whole)
+            )
         new = self.plain(slot.here, stmt, slot.old, slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
+
+    def taken_over(self, slot: _Slot, stmt: Statement, outcome: _Outcome) -> _Outcome:
+        inherits = layers.section_inherits(slot.named, slot.old, self.scope)
+        if (
+            not self.applied
+            and not isinstance(outcome, _Keep | Absent)
+            and layers.runs_local(slot.named, outcome)
+        ):
+            self.refuse_take_over(slot.here.path, inherits=inherits)
+        if not _states_section_false(slot.named, stmt):
+            self.refuse_guess(slot.here, _said(stmt), inherits=inherits)
+        return outcome
+
+    def refuse_guess(self, place: Place, said: Json, *, inherits: bool) -> None:
+        """Refuse stating what the profile decides under an inheriting part."""
+        if (
+            self.applied
+            or not inherits
+            or not layers.profile_unknown(self.scope, self.ctx.profile)
+        ):
+            return
+        chosen = place_variant(place, said) if is_dict(said) else None
+        obj = None if chosen is None else chosen.node
+        decided = (
+            chosen is None
+            or not isinstance(obj, Object)
+            or states_judged(chosen, obj, cast("dict[str, Json]", said), self.scope)
+        )
+        self.refuse_take_over(
+            place.path, inherits=decided, why=PROFILE_NEEDED_TO_RESTATE
+        )
+
+    def refuse_take_over(
+        self, path: Path, *, inherits: bool, why: str = PROFILE_NEEDED_TO_TAKE_OVER
+    ) -> None:
+        layers.check_profile_given(
+            path, self.scope, self.ctx.profile, inherits=inherits, why=why
+        )
 
     def same_secret(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether the references *stmt* gives equal the secrets *slot* holds."""
@@ -2635,6 +2719,30 @@ def _states_off(flags: Sequence[Field], stated: _Given) -> bool:
         and given.value is False
         for f in flags
     )
+
+
+def _said(stmt: Statement) -> Json:
+    """The wire-keyed values *stmt* states, pins and exact forms unwrapped."""
+    match stmt:
+        case Pin(value=value):
+            return _said(value)
+        case Fields(stated=entries):
+            return {
+                entry.field.wire: _said(entry.value)
+                for entry in entries
+                if isinstance(entry, Stated)
+            } | {
+                entry.name: entry.value
+                for entry in entries
+                if isinstance(entry, Chosen)
+            }
+        case _:
+            return unparse(stmt)
+
+
+def _states_section_false(named: Field, stmt: Statement) -> bool:
+    key = layers.flag_key(named)
+    return key is not None and _states_false(named, stmt, key)
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:

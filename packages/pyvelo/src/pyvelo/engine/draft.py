@@ -270,7 +270,7 @@ class _Unit:
     def __init__(self, draft: "Draft", unit: Unit, raw: Json, ctx: Context) -> None:
         self.draft: Draft = draft
         self.unit: Unit = unit
-        self.ctx: Context = replace(ctx, scope=unit.scope)
+        self.ctx: Context = replace(ctx, scope=unit.scope, profile=unit.profile())
         self.raw: Json = raw
         self.stored: Locator = Locator(unit.root, raw, unit.scope)
         self.locator: Locator = self.stored
