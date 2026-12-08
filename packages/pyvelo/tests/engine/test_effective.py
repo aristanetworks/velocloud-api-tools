@@ -47,7 +47,7 @@ def _edge(**extra: Json) -> dict[str, Json]:
 
 
 def _profile(**extra: Json) -> dict[str, Json]:
-    data = ui_bases.ui_module("deviceSettings", [])
+    data = ui_bases.ui_module("deviceSettings", [], models=["edge840", "edge6X0"])
     data.update(extra)
     return data
 
@@ -76,7 +76,7 @@ _PROFILE_RUNS: Final = (
 
 
 def _composed(block: str = "edge840", **extra: Json) -> dict[str, Json]:
-    profile = ui_bases.ui_module("deviceSettings")
+    profile = ui_bases.ui_module("deviceSettings", models=[block])
     data = ui_bases.ui_module("deviceSettings", [], layer="edge")
     for key in _PROFILE_RUNS:
         data.setdefault(key, profile[key])
@@ -277,7 +277,7 @@ def _addressing(kind: str, ip: str, prefix: int, gateway: str) -> dict[str, Json
 
 
 def _block(**block: Json) -> dict[str, Json]:
-    models = ui_bases.ui_module("deviceSettings")["models"]
+    models = ui_bases.ui_module("deviceSettings", models=["edge840"])["models"]
     models["edge840"].update(block)
     return {"models": models}
 

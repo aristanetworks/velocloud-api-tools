@@ -1608,7 +1608,7 @@ def _inheriting_ge3(client: MockVcoClient) -> MockVcoClient:
         for row in client.store.rows.values()
         if row["name"] == "deviceSettings" and row["configurationId"] == CONFIG
     ]
-    blocks = copy.deepcopy(profile["data"]["models"])
+    blocks = ui_module("deviceSettings", models=["edge510"])["models"]
     (held,) = [r for r in blocks["edge510"]["routedInterfaces"] if r["name"] == "GE3"]
     blocks["edge510"]["routedInterfaces"] = [
         _ge3(
