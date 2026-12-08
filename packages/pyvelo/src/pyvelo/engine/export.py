@@ -297,7 +297,10 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
             and child.path not in left
             and (child.path in kept or not is_owned(child, scope))
             and not unstatable_null(child.field, value[key], scope)
-            and layers.refused_at(child, scope) != "layer"
+            and (
+                layers.is_selector(child.field)
+                or layers.refused_at(child, scope) != "layer"
+            )
         ):
             template = within.template
             below = child.field.held_value(template) if is_dict(template) else ABSENT

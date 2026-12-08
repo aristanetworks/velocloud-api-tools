@@ -79,6 +79,11 @@ def is_marker(field: Field) -> bool:
     return found is not None and not found.shown
 
 
+def is_selector(field: Field) -> bool:
+    found = field.annotation(LayerFlag)
+    return found is not None and found.shown
+
+
 def kept_paths(obj: Object) -> tuple[str, ...]:
     return tuple(path for _, flag in _layer_flags(obj) for path in flag.keep)
 
