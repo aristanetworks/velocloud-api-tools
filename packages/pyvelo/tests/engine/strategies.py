@@ -1691,6 +1691,7 @@ def three_way_cases(
     *,
     drifting: bool = True,
     dropping: bool = False,
+    complete: bool = True,
 ) -> ThreeWayCase:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
@@ -1706,9 +1707,9 @@ def three_way_cases(
     ctx = Context(scope, names=names)
     s = own_layer(root, strip_secrets(root, draw(documents(root, layer))), layer)
     try:
-        before = draw(patches(root, s, scope))
+        before = draw(patches(root, s, scope, complete=complete))
         applied = _stored_read(root, ctx, target(root, before, s, ctx=ctx))
-        patch = draw(patches(root, applied, scope))
+        patch = draw(patches(root, applied, scope, complete=complete))
         composed = compose(root, before, patch)
     except DocumentError as error:
         event(f"case refused: {error.rule}")

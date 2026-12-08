@@ -1169,7 +1169,7 @@ def _under(path: Path, above: Path) -> bool:
 
 
 @PROPERTY_SETTINGS
-@given(three_way_cases(LOOKUP, drifting=False))
+@given(three_way_cases(LOOKUP, drifting=False, complete=False))
 def test_t1_with_no_drift_the_intent_is_the_two_way_reading_owning_the_before(
     case: ThreeWayCase,
 ) -> None:
@@ -1190,7 +1190,7 @@ def test_t1_with_no_drift_the_intent_is_the_two_way_reading_owning_the_before(
 
 
 @PROPERTY_SETTINGS
-@given(three_way_cases(LOOKUP, drifting=False, dropping=True))
+@given(three_way_cases(LOOKUP, drifting=False, dropping=True, complete=False))
 def test_t1_a_place_the_before_stated_and_the_after_leaves_out_is_owned(
     case: ThreeWayCase,
 ) -> None:
@@ -1568,7 +1568,7 @@ def _without_an_edge_copy(after: Json) -> ThreeWayCase:
         }
     )
 )
-@given(three_way_cases(LOOKUP))
+@given(three_way_cases(LOOKUP, complete=False))
 def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -> None:
     root, ctx, _, after, stored, _ = case
     change = _three_way(case)
