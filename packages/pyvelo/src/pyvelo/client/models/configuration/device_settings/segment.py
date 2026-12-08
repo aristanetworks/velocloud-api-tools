@@ -312,7 +312,7 @@ class EdgeToEdgeDetail(VcoModel):
     isolation_groups: Annotated[list[Any], rules.MostItems(0)] = Field(
         default_factory=list
     )
-    profile_isolation: VpnProfileIsolation = Field(default_factory=VpnProfileIsolation)
+    profile_isolation: VpnProfileIsolation | MISSING = MISSING
 
 
 class EdgeToEdgeHub(VcoModel):
