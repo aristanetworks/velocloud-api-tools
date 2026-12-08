@@ -284,3 +284,27 @@ def test_a_class_inserted_before_an_edited_class_saves_ok() -> None:
     result = saved(store_for(save), save)
     assert result.failed is None
     assert result.ok
+
+
+def test_a_first_profile_save_failed_then_run_again_holds_the_qos_segments() -> None:
+    entry: Json = {
+        "segment": {"segment_id": 0, "name": "Global Segment", "type_": "REGULAR"},
+        "outbound": [],
+    }
+    save = Save(
+        "profile",
+        {"firewall": None, "QOS": None},
+        {
+            "firewall": {"segments": [entry]},
+            "QOS": {"service_rate_limit": {"input_type": "rate"}, "qoe": {}},
+        },
+    )
+    unbroken = store_for(save)
+    assert saved(unbroken, save).ok
+    for fault in range(1, writes_of(plan_of(store_for(save), save)) + 1):
+        client = store_for(save)
+        client.store.fail_writes = {fault}
+        assert saved(client, save).failed is not None
+        client.store.fail_writes = set()
+        assert saved(client, save).ok
+        assert lasting_rows(client, save) == lasting_rows(unbroken, save)

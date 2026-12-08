@@ -249,7 +249,7 @@ def _removed(now: Mapping[str, _Held], was: Mapping[str, _Held]) -> list[Finding
 def shared_segments(
     modules: Mapping[str, Json], stored: Mapping[str, Json], scope: Scope
 ) -> tuple[Mapping[str, tuple[Edit, ...]], tuple[Finding, ...]]:
-    """What each segment new to one shared module gives every shared module."""
+    """Segments each shared module takes: new to another, or all if it held no list."""
     group = shared_modules()
     if scope.layer == "edge" or not group:
         return _NO_EDITS, ()
@@ -259,15 +259,21 @@ def shared_segments(
         if m in modules or m in stored
     }
     now = {m: _held(value) for m, value in given.items()}
-    was = {m: _held(stored[m]) for m in group if m in stored}
+    was = {
+        m: _held(stored[m])
+        for m in group
+        if is_dict(row := stored.get(m)) and SEGMENTS in row
+    }
     findings = [
         *_disagreements(was),
         *_renamed(now, was, group[0]),
         *_removed(now, was),
     ]
     new: dict[int, Json] = {}
+    every: dict[int, Json] = {}
     for module, held in now.items():
         for number, (_, entry) in held.items():
+            every.setdefault(number, entry["segment"])
             if number not in was.get(module, {}):
                 new.setdefault(number, entry["segment"])
     known = {
@@ -283,7 +289,7 @@ def shared_segments(
         named = _named(items, known)
         wanted = (
             template_entry(module, descriptor)
-            for number, descriptor in new.items()
+            for number, descriptor in (new if module in was else every).items()
             if number not in now[module] and number not in named
         )
         at = Scope(scope.layer, module)
