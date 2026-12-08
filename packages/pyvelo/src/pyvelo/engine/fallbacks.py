@@ -17,11 +17,15 @@ class Fallback:
     value: Json = None
 
 
+def _inherits(obj: Object, named: Field, scope: Scope) -> bool:
+    return scope.layer == "edge" and (
+        layers.group_of(obj, named) is not None or layers.kind(named) == "inheritable"
+    )
+
+
 def fallback(obj: Object, named: Field, scope: Scope) -> Fallback:
     """What a field left out of a document reads as."""
-    if scope.layer == "edge" and (
-        layers.group_of(obj, named) is not None or layers.kind(named) == "inheritable"
-    ):
+    if _inherits(obj, named, scope):
         return Fallback("inherit")
     reset = named.annotation(ResetOnRemove)
     if reset is not None:
@@ -39,7 +43,9 @@ def fallback(obj: Object, named: Field, scope: Scope) -> Fallback:
 
 
 def baseline(obj: Object, named: Field, template: Value, scope: Scope) -> Fallback:
-    """What a left-out field reads as: its item template's value, else its fallback."""
+    """A left-out field: inherited on an edge, else its template, else its fallback."""
+    if _inherits(obj, named, scope):
+        return Fallback("inherit")
     held = named.held_value(template) if is_dict(template) else ABSENT
     if not isinstance(held, Absent):
         return Fallback("value", held)

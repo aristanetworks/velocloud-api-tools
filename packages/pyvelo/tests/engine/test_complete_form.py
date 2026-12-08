@@ -22,6 +22,7 @@ from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import Object, schema_of
 
 from .document_support import (
+    COS_MAPPING,
     EDGE_QOS,
     PROFILE_QOS,
     QOS,
@@ -30,6 +31,7 @@ from .document_support import (
     built_rule,
     qos,
     rules_of,
+    with_segment,
 )
 from .test_target_lists import ACTION, names_of, object_map, rule
 from .test_wan_links import COMCAST, COMCAST_NET, EDGE_WAN, MPLS, MPLS_NET, WAN
@@ -178,21 +180,6 @@ def _action(item: Json) -> dict[str, Json]:
     return found
 
 
-def _with_segment(stored: Json, **extra: Json) -> Json:
-    assert is_dict(stored)
-    segments = cast("list[dict[str, Json]]", stored["segments"])
-    return {**stored, "segments": [{**segments[0], **extra}, *segments[1:]]}
-
-
-COS_MAPPING: Json = {
-    "transactional": {
-        "high": {"value": 21, "ratelimit": False},
-        "normal": {"value": 7, "ratelimit": False},
-        "low": {"value": 1, "ratelimit": False},
-    }
-}
-
-
 def test_a_left_out_field_reads_as_its_default() -> None:
     action = {**cast("dict[str, Json]", ACTION), "edgeToEdgeEncryption": False}
     stored = qos(built_rule(rule("a", action=action)))
@@ -282,7 +269,7 @@ def test_a_stated_item_merges_over_its_stored_item_keeping_its_ids() -> None:
 
 
 def test_a_left_out_required_field_without_default_is_refused() -> None:
-    stored = _with_segment(qos(built_rule(rule("a"))), cosMapping=COS_MAPPING)
+    stored = with_segment(qos(built_rule(rule("a"))), cosMapping=COS_MAPPING)
     document = _complete(QOS, stored, PROFILE_QOS)
     mapping = _segment(document)["cos_mapping"]
     assert is_dict(mapping)
@@ -416,3 +403,33 @@ def test_a_stated_map_keeps_only_the_entries_it_names() -> None:
         if left.kind == "absent"
         else {"cidrIp": "10.0.0.1", "description": left.value}
     )
+
+
+ZSCALER: Json = {
+    "override": False,
+    "enabled": True,
+    "vendor": "zscaler",
+    "cloud": "zscloud.net",
+    "provider": {"ref": None, "logicalId": None},
+    "location": {"name": None},
+    "subLocations": [],
+}
+
+
+@pytest.mark.parametrize("document", [{}, {"zscaler": {}}])
+def test_a_left_out_zscaler_config_on_an_edge_inherits_the_profiles(
+    document: dict[str, Json],
+) -> None:
+    assert is_dict(ZSCALER)
+    profile: Json = {"zscaler": {"config": ZSCALER}}
+    held: Json = {"zscaler": {"config": {**ZSCALER, "override": True, "cloud": "a"}}}
+    ctx = Context(EDGE_DS, profile=profile)
+    root = schema_of(DeviceSettingsData)
+    handed_back = target(root, {"zscaler": {"config": None}}, held, ctx=ctx)
+    after = target(root, {"_form": "complete", **document}, held, ctx=ctx)
+    assert is_dict(after)
+    assert is_dict(handed_back)
+    assert after["zscaler"] == handed_back["zscaler"]
+    zscaler = after["zscaler"]
+    assert is_dict(zscaler)
+    assert zscaler["config"] == {**ZSCALER, "override": False, "cloud": "a"}

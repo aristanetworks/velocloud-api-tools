@@ -1,19 +1,25 @@
 from typing import cast
 
+from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.qos.segment import CosMapping
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.export import named
+from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import schema_of
 
-from .document_support import PROFILE_QOS, QOS, built_rule, qos, rules_of, stored
-from .test_complete_form import COS_MAPPING
+from .document_support import (
+    COS_MAPPING,
+    PROFILE_QOS,
+    QOS,
+    built_rule,
+    qos,
+    rules_of,
+    stored,
+    with_segment,
+)
 from .test_target_lists import rule
-
-
-def _with_segment(value: Json, **extra: Json) -> Json:
-    assert is_dict(value)
-    segments = cast("list[dict[str, Json]]", value["segments"])
-    return {**value, "segments": [{**segments[0], **extra}, *segments[1:]]}
 
 
 def _segment_of(value: Json) -> dict[str, Json]:
@@ -67,7 +73,7 @@ def test_choice_keys_replace_the_route_actions_they_set() -> None:
 
 
 def test_a_field_with_no_fallback_is_always_exported() -> None:
-    value = _with_segment(qos(built_rule(rule("a"))), cosMapping=COS_MAPPING)
+    value = with_segment(qos(built_rule(rule("a"))), cosMapping=COS_MAPPING)
     segment = _segment_of(named(QOS, value, PROFILE_QOS))
     mapping = segment["cos_mapping"]
     assert is_dict(mapping)
@@ -79,8 +85,22 @@ def test_a_field_with_no_fallback_is_always_exported() -> None:
 
 def test_a_section_at_its_default_is_left_out_and_reads_back_as_its_default() -> None:
     default = CosMapping().model_dump(mode="json", by_alias=True)
-    value = _with_segment(qos(built_rule(rule("a"))), cosMapping=default)
+    value = with_segment(qos(built_rule(rule("a"))), cosMapping=default)
     document = named(QOS, value, PROFILE_QOS)
     assert "cos_mapping" not in _segment_of(document)
     reading = read_document(QOS, document, value, ctx=Context(PROFILE_QOS))
     assert plan_edits(QOS, value, reading, PROFILE_QOS) == ()
+
+
+def test_a_local_edge_zscaler_config_at_its_default_is_exported_and_kept() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope(layer="edge", module="deviceSettings")
+    held = fallback(root, root.field("zscaler"), scope)
+    assert held.kind == "value"
+    value: Json = {"zscaler": held.value}
+    document = named(root, value, scope)
+    assert is_dict(document)
+    assert "zscaler" in document
+    profile: Json = {"zscaler": {"config": {"enabled": True, "override": False}}}
+    reading = read_document(root, document, value, ctx=Context(scope, profile=profile))
+    assert plan_edits(root, value, reading, scope) == ()

@@ -208,20 +208,20 @@ class _Within:
 def _reads_the_same(
     within: _Within, child: Place, shown: Json, scope: Scope, held: _Held
 ) -> bool:
-    named = cast("Field", child.field)
+    field = cast("Field", child.field)
     if (
-        named.annotation(NewItemId) is not None
+        field.annotation(NewItemId) is not None
         or layers.refused_at(child, scope) is not None
     ):
         return False
-    found = baseline(within.obj, named, within.template, scope)
+    found = baseline(within.obj, field, within.template, scope)
     if found.kind == "inherit":
         return False
-    stored = named.held_value(within.value)
+    stored = field.held_value(within.value)
     chosen = place_variant(child, stored) if is_dict(stored) else None
     if is_dict(stored) and chosen is not None and isinstance(chosen.node, Object):
         given = (
-            named.held_value(within.template) if is_dict(within.template) else ABSENT
+            field.held_value(within.template) if is_dict(within.template) else ABSENT
         )
         if found.kind == "value" and is_dict(found.value) and isinstance(given, Absent):
             return _named(child, stored, scope, held, found.value) == {}
