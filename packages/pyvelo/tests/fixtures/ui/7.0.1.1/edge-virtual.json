@@ -1069,7 +1069,7 @@
     "vnfs": {
       "edge": {
         "ref": "deviceSettings:vnfs:edge",
-        "logicalId": "00000056-0000-4000-8000-000000000056"
+        "logicalId": "7b2533da-32c3-42ca-9763-2edaac711a31"
       },
       "hasVnfs": true
     },
@@ -1077,13 +1077,13 @@
       "networks": [
         {
           "vlanId": 1,
-          "name": "amber",
+          "name": "Corporate",
           "segmentId": 0,
           "disabled": false,
           "advertise": true,
           "pingResponse": true,
           "cost": 10,
-          "cidrIp": "192.0.2.2",
+          "cidrIp": "192.0.2.1",
           "cidrPrefix": 24,
           "netmask": "255.255.255.0",
           "dhcp": {
@@ -1111,7 +1111,7 @@
             "addressing": {
               "cidrIp": null,
               "cidrPrefix": null,
-              "netmask": "2001:db8::1",
+              "netmask": "ffff:ffff:ffff:ffff:0000:0000:0000:0000",
               "type": "STATIC",
               "interfaceAddress": null,
               "tagLogicalId": null
@@ -1220,8 +1220,8 @@
       },
       {
         "segment": {
-          "segmentId": 2,
-          "name": "Guest",
+          "segmentId": 8,
+          "name": "ui-base-seg-1",
           "type": "REGULAR"
         },
         "routes": {
@@ -1231,8 +1231,8 @@
       },
       {
         "segment": {
-          "segmentId": 4,
-          "name": "Voice",
+          "segmentId": 9,
+          "name": "ui-base-seg-2",
           "type": "REGULAR"
         },
         "routes": {
@@ -1272,7 +1272,7 @@
           "segmentId": 0,
           "name": "Global Segment",
           "type": "REGULAR",
-          "segmentLogicalId": "11111111-1111-4111-8111-111111111111"
+          "segmentLogicalId": "5f9474bd-85db-46e5-81af-4131d4bc5f6f"
         },
         "firewall_logging_enabled": null,
         "outbound": [
@@ -1308,7 +1308,7 @@
             "action": {
               "allow_or_deny": "allow"
             },
-            "ruleLogicalId": "p1/4CwvyRU2ZtmKAQ/pr0g",
+            "ruleLogicalId": "9dpgrvqvSY6WEUHFZ43pJw",
             "securityServiceGroup": null,
             "comments": null,
             "loggingEnabled": false,
@@ -1440,25 +1440,25 @@
               "allowConditionalBh": false,
               "userDisableConditionalBh": false
             },
-            "ruleLogicalId": "00000057-0000-4000-8000-000000000057"
+            "ruleLogicalId": "75af4444-42aa-4546-b438-22a3945a4d34"
           }
         ]
       },
       {
         "segment": {
-          "segmentId": 2,
-          "name": "Guest",
+          "segmentId": 8,
+          "name": "ui-base-seg-1",
           "type": "REGULAR",
-          "segmentLogicalId": "22222222-2222-4222-8222-222222222222"
+          "segmentLogicalId": "60d9a3e9-ce47-41cd-b110-e0845600e024"
         },
         "rules": []
       },
       {
         "segment": {
-          "segmentId": 4,
-          "name": "Voice",
+          "segmentId": 9,
+          "name": "ui-base-seg-2",
           "type": "REGULAR",
-          "segmentLogicalId": "44444444-4444-4444-8444-444444444444"
+          "segmentLogicalId": "a3a81920-5945-4fe8-b12f-7737565523e2"
         },
         "rules": []
       }
@@ -1477,7 +1477,7 @@
           "classId": null,
           "classesOfService": [
             {
-              "id": "00000058-0000-4000-8000-000000000058",
+              "id": "3f60617a-7c69-44dc-959a-5ba1beecf196",
               "name": "ui-base-cos",
               "policing": false,
               "dscpTags": [
@@ -1495,8 +1495,8 @@
           ]
         },
         "description": "",
-        "logicalId": "00000054-0000-4000-8000-000000000054",
-        "internalId": "00000059-0000-4000-8000-000000000059",
+        "logicalId": "04b3834e-a55b-4104-8527-c1872fab44b2",
+        "internalId": "850b0c4c-dd08-4b31-98db-5764fed4e67d",
         "discovery": "USER_DEFINED",
         "addressingVersion": "IPv4",
         "mode": "PUBLIC",
