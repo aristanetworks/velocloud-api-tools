@@ -1314,7 +1314,29 @@ class DeviceSegment(VcoModel):
     analytics_settings: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     multi_source_qos: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     auth_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
-    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
+    ecmp: Annotated[
+        SegmentEcmp | MISSING,
+        Readded(("profile",)),
+        _INHERITS,
+        rules.Default(
+            {
+                "enabledForNSD": False,
+                "enabledForInterface": False,
+                "maximumPaths": 2,
+                "loadSharing": {
+                    "hashParams": {
+                        "srcIp": True,
+                        "destIp": True,
+                        "srcPort": True,
+                        "destPort": True,
+                        "protocol": True,
+                    }
+                },
+                "asPathMultipathRelax": False,
+            },
+            ON_PROFILE,
+        ),
+    ] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes
     )

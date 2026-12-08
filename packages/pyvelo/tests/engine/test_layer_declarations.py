@@ -301,10 +301,24 @@ INHERITING_ROOT = (
     "radio_settings",
     "vnfs",
 )
+ECMP = {
+    "enabledForNSD": False,
+    "enabledForInterface": False,
+    "maximumPaths": 2,
+    "loadSharing": {
+        "hashParams": {
+            "srcIp": True,
+            "destIp": True,
+            "srcPort": True,
+            "destPort": True,
+            "protocol": True,
+        }
+    },
+    "asPathMultipathRelax": False,
+}
 INHERITING_SEGMENT = (
     "bfd",
     "syslog",
-    "ecmp",
     "multicast",
     "handoff_gateways",
     "handoff_controllers",
@@ -339,6 +353,7 @@ def _segment(table: Table) -> None:
     for attr in ("rules", "dual_rules"):
         table["segment.SegmentNat", attr] = [INHERITS, _default([], ON_PROFILE)]
     table["segment.SegmentNat", "lan_side_nat"] = [INHERITS]
+    table["segment.DeviceSegment", "ecmp"] = [INHERITS, _default(ECMP, ON_PROFILE)]
     for attr in ("dns", "netflow"):
         table["segment.DeviceSegment", attr] = [
             Layering("inheritable", Presence(inherit_on_owned_omission=True))
