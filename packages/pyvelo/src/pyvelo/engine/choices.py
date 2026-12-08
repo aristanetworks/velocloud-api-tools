@@ -51,7 +51,6 @@ TABLE: Final[tuple[Declared, ...]] = (
 
 HUBS_KEY: Final = "backhaulEdges"
 HUB_ENTRY_KEYS: Final = ("name", "logicalId", "edgeLogicalId")
-UNREAD_KEYS: Final = frozenset({"bypassGateway"})
 ARGUMENT_KEYS: Final = {"hubs": (HUBS_KEY,), "service": ("name", "logicalId")}
 ANY_FAMILY: Final = "IPv4v6"
 SERVICE_FAMILY: Final = "service"
@@ -628,7 +627,7 @@ def _held_argument(look: _Look, stored: Value, row: Row, target: Target) -> Json
     if not is_dict(cfg):
         return None
     allowed = {*cast("dict[str, Json]", target.sets), *ARGUMENT_KEYS[target.argument]}
-    if not set(cfg) - UNREAD_KEYS <= allowed:
+    if not set(cfg) <= allowed:
         return None
     if target.argument == "service":
         named = cfg.get("name")
@@ -709,9 +708,7 @@ def _binding(look: _Look, stored: Value, option: Option) -> dict[str, str] | Non
     for steps, template in cast("Row", option.common).whole:
         held_cfg = look.bare(stored, steps)
         if not (
-            is_dict(held_cfg)
-            and is_dict(template)
-            and set(held_cfg) - UNREAD_KEYS <= set(template)
+            is_dict(held_cfg) and is_dict(template) and set(held_cfg) <= set(template)
         ):
             return None
         for key, text in template.items():
