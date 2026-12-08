@@ -132,6 +132,18 @@ DEFAULTS_ADDED: Final[tuple[tuple[str, str], ...]] = (
     *(("firewall", f"services.{service}") for service in _SERVICES),
 )
 
+_DNS_PROVIDERS: Final = ("primaryProvider", "backupProvider", "privateProviders")
+
+FORMS_REPLACED: Final[tuple[tuple[str, str, Json, Json], ...]] = tuple(
+    (
+        "deviceSettings",
+        f"segments[*].dns.{key}",
+        [],
+        {"ref": f"deviceSettings:dns:{key}"},
+    )
+    for key in _DNS_PROVIDERS
+)
+
 INVALID_AREAS: Final = (
     ("deviceSettings", "segments[*].ospf.areas"),
     ("deviceSettings", "segments[*].ospf.v6Detail.areas"),
@@ -157,6 +169,7 @@ type RepairKind = Literal[
     "switched_off",
     "invalid_area",
     "default_missing",
+    "old_form",
 ]
 type Steps = tuple[str, ...]
 
@@ -749,6 +762,24 @@ def _defaults_added(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     return found
 
 
+def _forms_replaced(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+    for module, place, old, new in FORMS_REPLACED:
+        if module != scope.module:
+            continue
+
+        def at(
+            _place: Place, value: Json, trail: _Trail, old: Json = old, new: Json = new
+        ) -> None:
+            if same_json(value, old):
+                path = Path(tuple(s() if callable(s) else s for s in trail))
+                found.append(Repair(path, "old_form", {"held": old}, nest(path, new)))
+
+        walk = _Walk(scope, None, at)
+        walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return found
+
+
 def _bare_address(value: Json) -> str | None:
     if not isinstance(value, str):
         return None
@@ -1062,6 +1093,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *_numbers_as_text(root, stored, scope),
         *_invalid_areas(root, stored, scope),
         *_defaults_added(root, stored, scope),
+        *_forms_replaced(root, stored, scope),
         *(
             r
             for r in _stale_inherited(root, stored, profile, scope)

@@ -103,3 +103,32 @@ def test_a_pin_below_a_value_that_reads_the_same_is_still_written() -> None:
     assert reading.value == {
         "services": {"loggingEnabled": False, "console": {"enabled": False}}
     }
+
+
+DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
+DS_PROFILE: Final = Scope("profile", "deviceSettings")
+GLOBAL: Final[Json] = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+PROVIDERS: Final = ("primaryProvider", "backupProvider", "privateProviders")
+
+
+def _dns(**held: Json) -> Json:
+    dns: dict[str, Json] = {k: {"ref": f"deviceSettings:dns:{k}"} for k in PROVIDERS}
+    return {"segments": [{"segment": GLOBAL, "dns": {**dns, **held}}]}
+
+
+@pytest.mark.parametrize("key", PROVIDERS)
+def test_a_dns_provider_stored_as_an_empty_list_is_repaired_to_its_ref(
+    key: str,
+) -> None:
+    stored = _dns(**{key: []})
+    found = [r for r in stored_repairs(DS, stored, DS_PROFILE) if r.kind == "old_form"]
+    assert [r.reason for r in found] == [{"held": []}]
+    reading = read_document(
+        DS, repair_document(DS, found), stored, ctx=Context(DS_PROFILE)
+    )
+    assert plan_edits(DS, stored, reading, DS_PROFILE) != ()
+    assert reading.value == _dns()
+    assert stored_repairs(DS, reading.value, DS_PROFILE) == ()
+    document = named(DS, reading.value, DS_PROFILE)
+    again = read_document(DS, document, reading.value, ctx=Context(DS_PROFILE))
+    assert plan_edits(DS, reading.value, again, DS_PROFILE) == ()
