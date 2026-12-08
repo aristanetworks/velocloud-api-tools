@@ -107,7 +107,7 @@ OspfAreaV4 = Annotated[
     BeforeValidator(_normalize_ospf_area),
     rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
     Positional(),
-    rules.UsedOnlyWhen("enabled", (True,)),
+    rules.UsedOnlyWhen("enabled", (True,), section=True),
     rules.MostItems(1, least=1),
     rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
 ]
@@ -116,35 +116,40 @@ OspfAreaV6 = Annotated[
     BeforeValidator(_normalize_ospf_area),
     rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
     Positional(),
-    rules.UsedOnlyWhen("enabled", (True,)),
+    rules.UsedOnlyWhen("enabled", (True,), section=True),
     rules.MostItems(1, least=1),
     rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
 ]
 
 
+_OSPF_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
+
+
 class RoutedInterfaceOspfBase(VcoModel):
     enabled: bool = False
     area: OspfAreaV6 = Field(default_factory=lambda: [0])
-    hello_timer: int = 10
-    dead_timer: int = 40
-    mode: OspfMode = "BCAST"
-    cost: int = 1
-    mtu: Annotated[int, Alias("MTU")] = 1380
-    passive: bool = False
-    inbound_route_learning: OspfRoute = Field(
+    hello_timer: Annotated[int, _OSPF_ON] = 10
+    dead_timer: Annotated[int, _OSPF_ON] = 40
+    mode: Annotated[OspfMode, _OSPF_ON] = "BCAST"
+    cost: Annotated[int, _OSPF_ON] = 1
+    mtu: Annotated[int, Alias("MTU"), _OSPF_ON] = 1380
+    passive: Annotated[bool, _OSPF_ON] = False
+    inbound_route_learning: Annotated[OspfRoute, _OSPF_ON] = Field(
         default_factory=lambda: OspfRoute(default_action="LEARN")
     )
-    outbound_route_advertisement: OspfRoute = Field(
+    outbound_route_advertisement: Annotated[OspfRoute, _OSPF_ON] = Field(
         default_factory=lambda: OspfRoute(default_action="IGNORE")
     )
-    exclusion_routes: Annotated[list[OspfRouteFilter], Positional()] = Field(
+    exclusion_routes: Annotated[list[OspfRouteFilter], Positional(), _OSPF_ON] = Field(
         default_factory=list
     )
-    enable_bfd: bool = False
-    authentication: bool = False
-    authentication_id: Annotated[int | str, Alias("authId")] = 0
-    authentication_passphrase: Annotated[str, Alias("authPassphrase"), Secret()] = ""
-    md5_authentication: bool = False
+    enable_bfd: Annotated[bool, _OSPF_ON] = False
+    authentication: Annotated[bool, _OSPF_ON] = False
+    authentication_id: Annotated[int | str, Alias("authId"), _OSPF_ON] = 0
+    authentication_passphrase: Annotated[
+        str, Alias("authPassphrase"), Secret(), _OSPF_ON
+    ] = ""
+    md5_authentication: Annotated[bool, _OSPF_ON] = False
 
 
 class RoutedInterfaceOspf(RoutedInterfaceOspfBase):

@@ -147,7 +147,7 @@ def _profile(bgp_neighbor_source: str | None = None, **block: Any) -> Raw:
     raw = copy.deepcopy(PROFILE_DS)
     if bgp_neighbor_source is not None:
         neighbour = _neighbour(sourceInterface=bgp_neighbor_source)
-        _global(raw)["bgp"] = {"neighbors": [neighbour]}
+        _global(raw)["bgp"] = {"enabled": True, "neighbors": [neighbour]}
     raw["models"][MODEL].update(block)
     return raw
 
@@ -232,10 +232,13 @@ _AUTHENTICATION: Final = {
         "sourceInterface": "LO1",
     }
 }
-_BGP: Final = {"bgp": {"neighbors": [_neighbour(sourceInterface="LO1")]}}
+_BGP: Final = {
+    "bgp": {"enabled": True, "neighbors": [_neighbour(sourceInterface="LO1")]}
+}
 _BGP_V6: Final = {
     "bgp": {
-        "v6Detail": {"neighbors": [_neighbour("2001:db8::1", sourceInterface="LO1")]}
+        "enabled": True,
+        "v6Detail": {"neighbors": [_neighbour("2001:db8::1", sourceInterface="LO1")]},
     }
 }
 NEIGHBOUR: Final = f'{S0}.bgp.neighbors["10.0.0.1"].sourceInterface'

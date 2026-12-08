@@ -323,7 +323,7 @@ def test_an_edge_hub_interconnect_enabled_is_wrong_layer() -> None:
 
 
 def _bgp(**bgp: Any) -> dict[str, Any]:
-    return _edge_module(_segment(0, "edge", bgp=bgp))
+    return _edge_module(_segment(0, "edge", bgp={"enabled": True, **bgp}))
 
 
 def test_hold_time_under_three_keepalives_breaks_the_relation() -> None:

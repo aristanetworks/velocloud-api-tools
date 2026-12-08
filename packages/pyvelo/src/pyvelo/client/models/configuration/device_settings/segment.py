@@ -319,7 +319,10 @@ class EdgeToEdgeHub(VcoModel):
     enabled: bool = False
     ref: DeviceSettingsRef = "deviceSettings:vpn:edgeHub"
     vpn_hubs: Annotated[
-        list[VpnHub], KeyField("logical_id", label="name"), HubRole("hub")
+        list[VpnHub],
+        KeyField("logical_id", label="name"),
+        HubRole("hub"),
+        rules.UsedOnlyWhen("enabled", (True,), section=True),
     ] = Field(default_factory=list)
 
 
@@ -332,7 +335,9 @@ class SegmentVpn(VcoModel):
         default_factory=EdgeToEdgeHub
     )
     edge_to_edge: bool = False
-    edge_to_edge_detail: EdgeToEdgeDetail = Field(default_factory=EdgeToEdgeDetail)
+    edge_to_edge_detail: Annotated[
+        EdgeToEdgeDetail, rules.UsedOnlyWhen("edgeToEdge", (True,), section=True)
+    ] = Field(default_factory=EdgeToEdgeDetail)
     backhaul_edges: Annotated[
         list[VpnHub],
         Alias("backHaulEdges"),
@@ -363,16 +368,19 @@ class PimOnWanOverlay(VcoModel):
     source_interface: str | None = None
 
 
+_MULTICAST_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
+
+
 class SegmentMulticast(VcoModel):
     enabled: bool = False
-    rp: Annotated[MulticastRp, rules.UsedOnlyWhen("enabled", (True,))] = Field(
-        default_factory=MulticastRp
+    rp: Annotated[MulticastRp, _MULTICAST_ON] = Field(default_factory=MulticastRp)
+    pim_on_wan_overlay: Annotated[PimOnWanOverlay, _MULTICAST_ON] = Field(
+        default_factory=PimOnWanOverlay
     )
-    pim_on_wan_overlay: PimOnWanOverlay = Field(default_factory=PimOnWanOverlay)
-    pim_keep_alive_timer_seconds: int | None = None
-    pim_prune_interval_seconds: int | None = None
-    igmp_host_query_interval_seconds: int | None = None
-    igmp_max_query_response: int | None = None
+    pim_keep_alive_timer_seconds: Annotated[int | None, _MULTICAST_ON] = None
+    pim_prune_interval_seconds: Annotated[int | None, _MULTICAST_ON] = None
+    igmp_host_query_interval_seconds: Annotated[int | None, _MULTICAST_ON] = None
+    igmp_max_query_response: Annotated[int | None, _MULTICAST_ON] = None
     override: Annotated[bool, MARKER] = True
 
 
@@ -552,34 +560,40 @@ def _none_to_empty_object(value: Any) -> Any:
     return {} if value is None else value
 
 
+# A v6Detail has no enabled of its own: its fields follow the enclosing BGP switch.
+_BGP_ON = rules.UsedOnlyWhen("enabled", unless=(False,), section=True)
+
+
 class BgpBase(VcoModel):
     aggregation: Annotated[
-        list[BgpAggregation], KeyField("prefix", "prefix_length")
+        list[BgpAggregation], KeyField("prefix", "prefix_length"), _BGP_ON
     ] = Field(default_factory=list)
-    propagate_uplink: Annotated[bool, NoneIsFalse] = False
-    overlay_prefix: Annotated[bool, NoneIsTrue] = True
-    connected_routes: Annotated[bool, NoneIsTrue] = True
-    ospf: Annotated[BgpOspfConfig, Lenient(_none_to_empty_object)] = Field(
+    propagate_uplink: Annotated[bool, NoneIsFalse, _BGP_ON] = False
+    overlay_prefix: Annotated[bool, NoneIsTrue, _BGP_ON] = True
+    connected_routes: Annotated[bool, NoneIsTrue, _BGP_ON] = True
+    ospf: Annotated[BgpOspfConfig, Lenient(_none_to_empty_object), _BGP_ON] = Field(
         default_factory=BgpOspfConfig
     )
     disable_as_path_carry_over: Annotated[
-        bool, NoneIsFalse, Alias("disableASPathCarryOver")
+        bool, NoneIsFalse, Alias("disableASPathCarryOver"), _BGP_ON
     ] = False
-    default_route: Annotated[BgpDefaultRoute, Lenient(_none_to_empty_object)] = Field(
-        default_factory=BgpDefaultRoute
-    )
-    neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip")] = Field(
+    default_route: Annotated[
+        BgpDefaultRoute, Lenient(_none_to_empty_object), _BGP_ON
+    ] = Field(default_factory=BgpDefaultRoute)
+    neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip"), _BGP_ON] = Field(
         default_factory=list
     )
     filters: Annotated[
         list[BgpFilter],
         KeyField("name", alt="id_", renames=True),
         rules.MostItems(0),
+        _BGP_ON,
     ] = Field(default_factory=list)
     networks: Annotated[
         list[BgpNetwork],
         DefaultingModel(list[BgpNetwork], default_factory=list),
         KeyField("cidr_ip", "prefix_length"),
+        _BGP_ON,
     ] = Field(default_factory=list)
 
 
@@ -588,23 +602,25 @@ class SegmentBgp(BgpBase):
         list[BgpFilter],
         KeyField("name", alt="id_", renames=True),
         rules.Provides("bgp_filter", key="id_", scope="segment"),
+        _BGP_ON,
     ] = Field(default_factory=list)
     enabled: bool = False
     override: Annotated[bool, NoneIsFalse, MARKER] = True
-    asn: Annotated[str | None, Alias("ASN")] = None
-    router_id: str | None = None
-    uplink_community: str | None = None
+    asn: Annotated[str | None, Alias("ASN"), _BGP_ON] = None
+    router_id: Annotated[str | None, _BGP_ON] = None
+    uplink_community: Annotated[str | None, _BGP_ON] = None
     is_edge: Annotated[bool, WireOmit.PROFILE, rules.NoDefault()] = True
-    keepalive: Annotated[str, DefaultingScalar(str, default="60")] = "60"
+    keepalive: Annotated[str, DefaultingScalar(str, default="60"), _BGP_ON] = "60"
     holdtime: Annotated[
         str,
         DefaultingScalar(str, default="180"),
         rules.Related("at_least_times", ("holdtime", "keepalive"), factor=3),
+        _BGP_ON,
     ] = "180"
-    enable_graceful_restart: bool = False
-    gr_restart_time: Annotated[str, Alias("restarttime")] = "120"
-    gr_stale_path_time: Annotated[str, Alias("stalepathtime")] = "300"
-    v6_detail: BgpBase = Field(default_factory=BgpBase)
+    enable_graceful_restart: Annotated[bool, _BGP_ON] = False
+    gr_restart_time: Annotated[str, Alias("restarttime"), _BGP_ON] = "120"
+    gr_stale_path_time: Annotated[str, Alias("stalepathtime"), _BGP_ON] = "300"
+    v6_detail: Annotated[BgpBase, _BGP_ON] = Field(default_factory=BgpBase)
 
 
 class EcmpHashParams(VcoModel):
@@ -949,6 +965,9 @@ SyslogSeverity = Literal[
 SyslogRole = Literal["EDGE EVENT", "FIREWALL EVENT", "EDGE AND FIREWALL EVENT"]
 
 
+_SYSLOG_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
+
+
 class SyslogCollector(VcoModel):
     host: str
     port: int = 514
@@ -963,10 +982,13 @@ class SyslogCollector(VcoModel):
 
 
 class SegmentSyslog(VcoModel):
-    facility_code: str = "local0"
+    facility_code: Annotated[str, _SYSLOG_ON] = "local0"
     enabled: bool = False
     collectors: Annotated[
-        list[SyslogCollector], KeyField("host", "protocol", "port"), rules.MostItems(2)
+        list[SyslogCollector],
+        KeyField("host", "protocol", "port"),
+        rules.MostItems(2),
+        _SYSLOG_ON,
     ] = Field(default_factory=list)
     override: Annotated[bool, MARKER] = True
 

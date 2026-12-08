@@ -112,7 +112,9 @@ def _neighbour(ip: str = "10.0.0.1", **held: Any) -> Raw:
 
 
 def _bgp(**held: Any) -> Raw:
-    return _global(bgp={"filters": [_filter(FILTER, "f4", "10.0.0.0/8")], **held})
+    return _global(
+        bgp={"enabled": True, "filters": [_filter(FILTER, "f4", "10.0.0.0/8")], **held}
+    )
 
 
 def _with_filters(ids: list[str]) -> Raw:
@@ -122,7 +124,7 @@ def _with_filters(ids: list[str]) -> Raw:
 def _v6_neighbours(ids: list[str], *filters: Raw) -> Raw:
     held = [*filters] or [_filter(FILTER, "f6", "2001:db8::/32")]
     v6 = {"neighbors": [_neighbour("2001:db8::1", inboundFilter={"ids": ids})]}
-    return _global(bgp={"filters": held, "v6Detail": v6})
+    return _global(bgp={"enabled": True, "filters": held, "v6Detail": v6})
 
 
 def _areas(*ids: int) -> Raw:
@@ -512,7 +514,7 @@ RULES: Final = (
     ),
     RuleCase(
         "global_hold_time_under_three_keepalives",
-        _global(bgp={"holdtime": "180", "keepalive": "60"}),
+        _global(bgp={"enabled": True, "holdtime": "180", "keepalive": "60"}),
         _set("segments", 0, "bgp", "holdtime", value="100"),
         f"{S0}.bgp.holdtime",
         "relation_broken",
@@ -889,11 +891,21 @@ def test_stored_nsd_routes_repeated_under_the_key_are_a_repair() -> None:
 
 def test_an_unrelated_edit_over_broken_stored_data_refuses_nothing() -> None:
     stored = _ds(
-        _seg(0, syslog={"collectors": [_collector("10.0.0.5", roles=[])]}),
+        _seg(
+            0,
+            syslog={
+                "enabled": True,
+                "collectors": [_collector("10.0.0.5", roles=[])],
+            },
+        ),
         _seg(1, dns={"sourceInterface": "GE3"}),
         ntp={"enabled": False, "servers": [{"server": "time.example.com"}]},
     )
-    stored["segments"][0]["bgp"] = {"holdtime": "60", "keepalive": "60"}
+    stored["segments"][0]["bgp"] = {
+        "enabled": True,
+        "holdtime": "60",
+        "keepalive": "60",
+    }
     units = {"deviceSettings": Unit("deviceSettings", 10, 5, stored, {})}
     documents: dict[str, Json] = {"deviceSettings": {"ntp": {"enabled": True}}}
     facts = Facts(segments={0: SegmentFact(30, "S0"), 1: SegmentFact(31, "S1")})

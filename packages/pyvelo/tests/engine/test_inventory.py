@@ -94,7 +94,7 @@ def _ds_segment(
             "neighborAS": "65000",
             "sourceInterface": bgp_neighbor_source,
         }
-        sections["bgp"] = {"neighbors": [neighbor]}
+        sections["bgp"] = {"enabled": True, "neighbors": [neighbor]}
     if syslog_source is not None:
         collector: Json = {"host": "10.0.0.9", "sourceInterface": syslog_source}
         sections["syslog"] = {"collectors": [collector]}

@@ -716,7 +716,7 @@ def test_c10_a_field_stored_under_two_spellings_exports_the_value_read(
 ) -> None:
     root = schema_of(SegmentBgp)
     scope = Scope(layer, "deviceSettings")
-    s: Json = {"ASN": "65001", "asn": None}
+    s: Json = {"enabled": True, "ASN": "65001", "asn": None}
     exported = named(root, s, scope)
     assert is_dict(exported)
     assert exported["asn"] == "65001"
