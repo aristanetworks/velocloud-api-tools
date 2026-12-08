@@ -159,3 +159,23 @@ async def test_a_name_list_the_vco_refuses_to_read_raises_its_error(
     monkeypatch.setattr(client, method, refused)
     with pytest.raises(type(error)):
         await ConfigPipeline(client).load_profile(CONFIG)
+
+
+async def test_the_union_note_is_in_the_plan() -> None:
+    client = profile_without_guest()
+    pipeline = ConfigPipeline(client)
+    added: Any = {"segments": {GUEST_NAME: {"_op": "add"}}}
+    state = await pipeline.apply(
+        await pipeline.load_profile(CONFIG), added, at="deviceSettings"
+    )
+    client.store.requests.clear()
+
+    planned = await pipeline.plan(state)
+
+    notes = [
+        (f.severity, f.data["segment"], f.data["modules"])
+        for f in planned.plan.findings
+        if f.rule == "shared_segment_added"
+    ]
+    assert notes == [("note", GUEST_NAME, ["QOS", "firewall"])]
+    assert updated(client) == []
